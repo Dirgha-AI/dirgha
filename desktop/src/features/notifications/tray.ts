@@ -10,6 +10,12 @@
  * to the webview's visibility. Quitting is the only action that ends them.
  */
 
+import {
+  buildTraySnapshot,
+  type TrayCommand,
+  type TraySnapshot,
+} from "./os/trayModel";
+
 export type TrayAction = "show" | "new-session" | "quit";
 
 export interface TrayMenuItem {
@@ -178,9 +184,120 @@ export function createNoopTrayHost(): TrayHost {
   };
 }
 
+/**
+ * The native host injected by the Rust shell (`notifications.rs` INIT_SCRIPT)
+ * exposes the newer OS tray contract: `apply(TraySnapshot)` + `onAction`. Map
+ * the legacy TrayHost calls onto it so the shell keeps working with the
+ * injected host instead of throwing `setMenu is not a function`.
+ */
+interface NativeTrayHost {
+  apply(snapshot: TraySnapshot): Promise<unknown> | unknown;
+  onAction(
+    listener: (command: TrayCommand) => void,
+  ): (() => void) | Promise<() => void>;
+}
+
+function createNativeTrayHostAdapter(native: NativeTrayHost): TrayHost {
+  const listeners = new Set<(action: TrayAction) => void>();
+  let windowVisible = true;
+  let unread = 0;
+  let canCreateSession = false;
+  let stopped = false;
+  let stopNative: (() => void) | null = null;
+
+  try {
+    const subscription = native.onAction((command) => {
+      if (stopped) return;
+      const action: TrayAction | null =
+        command.type === "show-window"
+          ? "show"
+          : command.type === "new-session"
+            ? "new-session"
+            : command.type === "quit"
+              ? "quit"
+              : null;
+      if (!action) return;
+      for (const listener of listeners) listener(action);
+    });
+    if (typeof subscription === "function") {
+      stopNative = subscription;
+    } else if (subscription && typeof subscription.then === "function") {
+      void subscription
+        .then((cleanup) => {
+          if (stopped) cleanup();
+          else stopNative = cleanup;
+        })
+        .catch(() => undefined);
+    }
+  } catch {
+    stopNative = null;
+  }
+
+  const apply = () => {
+    const snapshot = buildTraySnapshot({
+      windowVisible,
+      sessions: [],
+      unread,
+      canCreateSession,
+      trayHostPresent: true,
+    });
+    try {
+      void Promise.resolve(native.apply(snapshot)).catch(() => undefined);
+    } catch {
+      // A refused tray update must never take down the shell.
+    }
+  };
+
+  return {
+    setMenu(items) {
+      const show = items.find((item) => item.action === "show");
+      if (show) windowVisible = !show.enabled;
+      const next = items.find((item) => item.action === "new-session");
+      if (next) canCreateSession = next.enabled;
+      apply();
+    },
+    setBadge(count) {
+      unread = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+      apply();
+    },
+    setTooltip() {
+      // Tooltip text is derived from the snapshot by the native tray model.
+    },
+    onAction(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    quit() {
+      stopped = true;
+      try {
+        stopNative?.();
+      } catch {
+        // ignore cleanup errors
+      }
+      stopNative = null;
+    },
+  };
+}
+
 /** The shell's tray when injected, otherwise a host that does nothing. */
 export function resolveTrayHost(scope: unknown = globalThis): TrayHost {
-  return (scope as DesktopHostScope | null)?.__DIRGHA_DESKTOP__?.tray ?? createNoopTrayHost();
+  const injected = (scope as DesktopHostScope | null)?.__DIRGHA_DESKTOP__?.tray as
+    | unknown;
+  if (injected && typeof injected === "object") {
+    if (typeof (injected as TrayHost).setMenu === "function") {
+      return injected as TrayHost;
+    }
+    const native = injected as Partial<NativeTrayHost>;
+    if (
+      typeof native.apply === "function" &&
+      typeof native.onAction === "function"
+    ) {
+      return createNativeTrayHostAdapter(native as NativeTrayHost);
+    }
+  }
+  return createNoopTrayHost();
 }
 
 /** In-memory tray for tests and previews. */

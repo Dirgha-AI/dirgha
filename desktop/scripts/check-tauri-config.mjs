@@ -185,6 +185,7 @@ const allowedPermissions = new Set([
   "process:allow-restart",
   "updater:allow-check",
   "updater:allow-download-and-install",
+  "notification:default",
 ]);
 const permissions = new Set(capability.permissions ?? []);
 for (const required of [

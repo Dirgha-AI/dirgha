@@ -88,6 +88,43 @@ describe("tray controller against a fake tray", () => {
       stop();
     }).not.toThrow();
   });
+
+  it("adapts the injected OS tray host ({apply,onAction}) without throwing", () => {
+    const applied: unknown[] = [];
+    const emitter: { fn: ((command: { type: string }) => void) | null } = {
+      fn: null,
+    };
+    const scope = {
+      __DIRGHA_DESKTOP__: {
+        tray: {
+          apply: (snapshot: unknown) => {
+            applied.push(snapshot);
+            return { ok: true };
+          },
+          onAction: (listener: (command: { type: string }) => void) => {
+            emitter.fn = listener;
+            return () => undefined;
+          },
+        },
+      },
+    };
+    const host = resolveTrayHost(scope);
+    const handlers = { showWindow: vi.fn(), newSession: vi.fn(), quit: vi.fn() };
+    const controller = createTrayController(host, handlers);
+    expect(() =>
+      controller.sync(
+        state({ windowVisible: false, unread: 2, canCreateSession: true }),
+      ),
+    ).not.toThrow();
+    expect(applied.length).toBeGreaterThan(0);
+    emitter.fn?.({ type: "show-window" });
+    emitter.fn?.({ type: "new-session" });
+    emitter.fn?.({ type: "quit" });
+    expect(handlers.showWindow).toHaveBeenCalledTimes(1);
+    expect(handlers.newSession).toHaveBeenCalledTimes(1);
+    expect(handlers.quit).toHaveBeenCalledTimes(1);
+    controller.dispose();
+  });
 });
 
 describe("background sessions", () => {
