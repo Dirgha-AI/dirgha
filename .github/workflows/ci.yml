@@ -61,6 +61,19 @@ jobs:
         run: npm run typecheck
       - name: Build
         run: npm run build
+      - name: CLI smoke (help and module map)
+        if: runner.os == 'Linux'
+        env:
+          # No network side effects on CI: skip the startup update check and
+          # hard-disable opt-in telemetry.
+          DIRGHA_NO_UPDATE_CHECK: '1'
+          DIRGHA_TELEMETRY: '0'
+        run: |
+          node bin/dirgha.mjs --help > /dev/null
+          node bin/dirgha.mjs modules --json
+      - name: Cross-surface parity smoke
+        if: runner.os == 'Linux'
+        run: node scripts/parity-smoke.mjs --json
       - name: Safety and receipts micro-benchmark
         if: runner.os == 'Linux'
         run: node scripts/bench-safety.mjs --json --out bench-safety.json
@@ -85,6 +98,23 @@ jobs:
         run: npm run test:pack-hygiene
       - name: Packaged-install smoke test
         run: npm run test:pack
+
+  smoke-scripts:
+    name: Script smoke (backup drill, soak self-test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # No npm ci: these scripts use Node builtins only (node:sqlite ships with
+      # Node 24). parity-smoke needs dist/ from `npm run build`, so it runs in
+      # the typescript job's Linux leg after Build instead of here.
+      - name: Backup and restore drill
+        run: node scripts/backup-restore-drill.mjs --json
+      - name: Soak memory self-test
+        run: node scripts/soak-memory.mjs --self-test
 
   docs-freeze:
     name: Docs truth and freeze gates

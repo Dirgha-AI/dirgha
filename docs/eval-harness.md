@@ -862,3 +862,29 @@ or `npm test` for the full offline suite.
   automatically.
 - **Redaction is pattern-based.** It covers the listed secret shapes; object
   keys are left alone, and a custom pattern list replaces the defaults.
+
+## Governed-workflow fixture suite
+
+`datasets/eval/governed-workflows.json` is a second deterministic suite in the
+same `EvalSuite` schema as `regression-smoke.json`. It holds four fixture tasks
+that exercise governed-workflow invariants with local files and Node built-ins
+only:
+
+- `write-and-verify-receipt` pairs a JSON write with an acceptance command that
+  parses the file and checks both keys and values.
+- `config-edit-governed-defaults` edits a three-key policy config and verifies
+  the values through an acceptance command.
+- `local-check-script` writes a small check script that gates on the config
+  values and runs it as the acceptance command.
+- `artifact-hygiene-summary` checks a Markdown artifact for required headings
+  and markers, excluded placeholders and a line-count bound.
+
+The suite is fixture-only: it makes no model claim and reports no benchmark or
+model results. Validate it with the suite parser (the command in
+`datasets/eval/README.md`, substituting the filename), or run it against a
+model with `dirgha eval run datasets/eval/governed-workflows.json` (that path
+uses the agent-loop executor and spends tokens). `scripts/run-eval-ci.mjs`
+accepts `--suite <path>`, but its built-in `FIXTURE_FILES` map only covers the
+`regression-smoke` task ids and fails closed on unknown ids; to run this suite
+through the offline CI gate, add deterministic fixture outputs for these four
+ids to `FIXTURE_FILES` in `scripts/run-eval-ci.mjs` first.

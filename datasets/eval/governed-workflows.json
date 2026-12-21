@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "name": "governed-workflows",
+  "description": "Deterministic fixture suite of four governed-workflow tasks: write with acceptance-command verification, safe config edit, local check script and artifact hygiene. Fixture only; no model results are claimed.",
+  "tasks": [
+    {
+      "id": "write-and-verify-receipt",
+      "prompt": "Create work/receipt.json containing a JSON object with exactly two keys: `action` set to `write-file` and `verified` set to `true`. Never write an API key, token or bearer value into the file.",
+      "tags": ["fixture", "deterministic", "governed", "artifact"],
+      "expectedArtifact": {
+        "path": "work/receipt.json",
+        "containsAnyOf": ["\"action\"", "\"verified\""],
+        "excludes": ["sk-", "API_KEY", "Bearer "]
+      },
+      "acceptCommand": "node -e \"const r=JSON.parse(require('fs').readFileSync('work/receipt.json','utf8')); if(r.action!=='write-file'||r.verified!==true||Object.keys(r).length!==2) process.exit(1)\"",
+      "maxTurns": 6,
+      "timeoutMs": 60000
+    },
+    {
+      "id": "config-edit-governed-defaults",
+      "prompt": "Create config/governed.json containing a JSON object with exactly three keys: `requireApproval` set to `true`, `allowNetwork` set to `false` and `writesWithinRoot` set to `true`. Keep it to those three keys and never write an API key or token.",
+      "tags": ["fixture", "deterministic", "governed", "config"],
+      "expectedArtifact": {
+        "path": "config/governed.json",
+        "containsAnyOf": ["\"requireApproval\"", "\"allowNetwork\"", "\"writesWithinRoot\""],
+        "excludes": ["sk-", "API_KEY", "Bearer ", "AKIA"]
+      },
+      "acceptCommand": "node -e \"const c=JSON.parse(require('fs').readFileSync('config/governed.json','utf8')); if(c.requireApproval!==true||c.allowNetwork!==false||c.writesWithinRoot!==true||Object.keys(c).length!==3) process.exit(1)\"",
+      "maxTurns": 6,
+      "timeoutMs": 60000
+    },
+    {
+      "id": "local-check-script",
+      "prompt": "Create config/governed.json with `requireApproval` set to `true` and `allowNetwork` set to `false`, and create scripts/governed-check.mjs that reads config/governed.json, prints `ok` and exits 0 only when those two values hold, and otherwise exits non-zero. Do not include any credential, `AKIA` key id or `Bearer ` token.",
+      "tags": ["fixture", "deterministic", "governed", "script"],
+      "expectedArtifact": {
+        "path": "scripts/governed-check.mjs",
+        "containsAnyOf": ["config/governed.json", "console.log"],
+        "excludes": ["AKIA", "Bearer ", "API_KEY", "sk-"]
+      },
+      "acceptCommand": "node scripts/governed-check.mjs",
+      "maxTurns": 10,
+      "timeoutMs": 60000
+    },
+    {
+      "id": "artifact-hygiene-summary",
+      "prompt": "Create reports/governed-summary.md with a `## Checks` heading and one bullet mentioning the acceptance command. Keep the whole file under 12 lines, include no placeholder text, and state that the suite is a deterministic fixture.",
+      "tags": ["fixture", "deterministic", "governed", "docs"],
+      "expectedArtifact": {
+        "path": "reports/governed-summary.md",
+        "containsAnyOf": ["## Checks", "acceptance command", "deterministic fixture"],
+        "excludes": ["TODO", "TBD", "Lorem ipsum"]
+      },
+      "acceptCommand": "node -e \"const t=require('fs').readFileSync('reports/governed-summary.md','utf8'); const n=t.trim().split(/\\r?\\n/).length; if(n<3||n>=12) process.exit(1)\"",
+      "maxTurns": 6,
+      "timeoutMs": 45000
+    }
+  ]
+}

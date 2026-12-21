@@ -13,6 +13,11 @@ work live in the private workspace only — see `docs/PUBLIC-PRIVATE-POLICY.md`.
 | [`../experience/SCREENS-AND-FLOWS.md`](../experience/SCREENS-AND-FLOWS.md) | Screen inventory per surface + 8 canonical flows × 6 surfaces matrix, with honest gaps |
 | [`../experience/INDUSTRY-STANDARDS.md`](../experience/INDUSTRY-STANDARDS.md) | WCAG/Nielsen/agent-UX standards traceability, per-surface evidence audit, P0/P1/P2 gap table |
 | [`../validation/desktop-gap-matrix.json`](../validation/desktop-gap-matrix.json) | Dated desktop gap-matrix artifact (34 rows) |
+| [`../experience/PARITY-PROOF.md`](../experience/PARITY-PROOF.md) | Cross-surface approval and receipt parity smoke and how to run it |
+| [`../experience/HIG-CHECKLIST.md`](../experience/HIG-CHECKLIST.md) | Platform-conventions (HIG) checklist: proven vs unchecked per convention |
+| [`../validation/benchmarks/README.md`](../validation/benchmarks/README.md) | Safety and receipt micro-benchmarks (`scripts/bench-safety.mjs`) |
+| [`../operations/BACKUP-RESTORE-DRILL.md`](../operations/BACKUP-RESTORE-DRILL.md) | Backup and restore drill runbook for the single-writer SQLite design |
+| [`../PUBLIC-PRIVATE-POLICY.md`](../PUBLIC-PRIVATE-POLICY.md) | Public vs private documentation policy for this repository and the private workspace |
 
 ## Rules for editing this set
 

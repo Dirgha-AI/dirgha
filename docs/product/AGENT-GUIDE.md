@@ -88,6 +88,20 @@ Read [`KNOWN-LIMITS.md`](../KNOWN-LIMITS.md) before relying on any surface. In s
 - Anything not backed by a proof-backed claim is out of scope until a proof ID says
   otherwise.
 
+## 5. More references
+
+- [`../experience/PARITY-PROOF.md`](../experience/PARITY-PROOF.md) — cross-surface
+  approval and receipt parity smoke (`scripts/parity-smoke.mjs`) and how to run it.
+- [`../experience/HIG-CHECKLIST.md`](../experience/HIG-CHECKLIST.md) — platform-conventions
+  (HIG) checklist: what the desktop shell proves per convention and what has not been checked.
+- [`../validation/benchmarks/README.md`](../validation/benchmarks/README.md) — safety and
+  receipt micro-benchmarks (`scripts/bench-safety.mjs`): gate decision, receipt verify,
+  hash-chain and ledger append.
+- [`../operations/BACKUP-RESTORE-DRILL.md`](../operations/BACKUP-RESTORE-DRILL.md) — backup
+  and restore drill runbook for the single-writer SQLite design.
+- [`../PUBLIC-PRIVATE-POLICY.md`](../PUBLIC-PRIVATE-POLICY.md) — what lives in the public
+  repository versus the private workspace.
+
 ## Verification note
 
 Repository paths cited in this document were checked to exist in this worktree on
