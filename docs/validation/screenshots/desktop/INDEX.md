@@ -28,6 +28,9 @@ cd desktop && node scripts/desktop-screenshots.mjs
 | settings-updates | 320 | 320x800 | [320/settings-updates.png](320/settings-updates.png) | 53912 |
 | settings-updates | 768 | 768x1024 | [768/settings-updates.png](768/settings-updates.png) | 128189 |
 | settings-updates | 1440 | 1440x900 | [1440/settings-updates.png](1440/settings-updates.png) | 185611 |
+| settings-search | 320 | 320x800 | [320/settings-search.png](320/settings-search.png) | 69677 |
+| settings-search | 768 | 768x1024 | [768/settings-search.png](768/settings-search.png) | 141786 |
+| settings-search | 1440 | 1440x900 | [1440/settings-search.png](1440/settings-search.png) | 202660 |
 | enterprise-control-plane | 320 | 320x800 | [320/enterprise-control-plane.png](320/enterprise-control-plane.png) | 47215 |
 | enterprise-control-plane | 768 | 768x1024 | [768/enterprise-control-plane.png](768/enterprise-control-plane.png) | 98612 |
 | enterprise-control-plane | 1440 | 1440x900 | [1440/enterprise-control-plane.png](1440/enterprise-control-plane.png) | 100108 |

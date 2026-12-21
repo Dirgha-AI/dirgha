@@ -4,6 +4,18 @@
 
 ### Fixed
 
+- **Desktop tests follow the lean 2.2.5 shell.** Vitest registers the real
+  zh-CN catalog up front (`src/app/i18n-test-setup.ts`) so
+  `__setLocaleForTests("zh-CN")` switches synchronously in tests while the
+  production build still ships the table as its own chunk; the settings
+  tests read/click within the Settings sections rail because the breadcrumb
+  repeats the active label; the release config compares its version with the
+  root `package.json` and `desktop/README.md` names 2.2.5; the
+  `settings-search` renders are in the screenshot matrix and its index;
+  `ConversationSplitter` reads the consolidated settings envelope
+  (`dirgha.desktop.settings.v1`) and expects a reset to drop the override.
+  The lazy Settings dialog waits use a 15s budget for slow hosts.
+
 - **Browser QA: platform-aware Chromium resolution and a favicon the fixture
   actually serves.** Two CI reds, one shared failure mode (the run's own
   environment decided the outcome instead of the code):

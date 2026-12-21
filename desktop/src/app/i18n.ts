@@ -88,5 +88,10 @@ export function initI18n(): typeof i18n {
  * lazily loaded table (zh-CN).
  */
 export function __setLocaleForTests(locale: Locale): Promise<void> {
+  // In tests the zh-CN table is registered up front (i18n-test-setup.ts), so
+  // the switch can happen synchronously; awaiting still works either way.
+  if (locale === "en" || i18n.hasResourceBundle("zh-CN", "translation")) {
+    return i18n.changeLanguage(locale).then(() => undefined);
+  }
   return applyLocale(locale);
 }

@@ -35,11 +35,12 @@ function runScript(script: string, args: string[] = [], env = process.env) {
 describe("desktop release config", () => {
   it("aligns productName, identifier and version across all metadata", () => {
     const pkg = readJson("package.json");
+    const root = readJson("../package.json");
     const conf = readJson("src-tauri/tauri.conf.json");
     const lock = readJson("package-lock.json");
     const cargo = readFileSync(join(desktopRoot, "src-tauri/Cargo.toml"), "utf8");
     const cargoLock = readFileSync(join(desktopRoot, "src-tauri/Cargo.lock"), "utf8");
-    expect(pkg.version).toBe("2.2.5");
+    expect(pkg.version).toBe(root.version);
     expect(conf.version).toBe(pkg.version);
     expect(conf.productName).toBe("Dirgha");
     expect(conf.identifier).toBe("ai.dirgha.desktop");
