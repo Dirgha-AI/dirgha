@@ -2399,6 +2399,21 @@ Mobile observability and Android GA gates (M11).
   - Docs: `docs/lab/PROTOCOLS.md`.
 
 
+## [2.2.8] - 2026-12-21
+
+Supersedes `v2.2.7`, which was tagged but whose publish workflow failed at
+the prepublish `modules:check` gate: `modules.manifest.json` still pinned
+`dirgha`, `avatars` and `receipts` at `2.2.3` while `package.json` was
+`2.2.7` (the check is not part of the main CI job, so it only surfaced at
+publish time). The manifest now carries the package version, the in-process
+test reads the repository version instead of a hardcoded one, and the
+`v2.2.7` tag is left untouched.
+
+### Fixed (release line)
+- `modules.manifest.json` aligned with the release version and the current
+  compatibility manifest; `scripts/check-modules-manifest.test.mjs` reads the
+  repo version so a bump cannot stale it.
+
 ## [2.2.7] - 2026-12-21
 
 Supersedes `v2.2.6`, which was tagged but whose publish workflow failed at
