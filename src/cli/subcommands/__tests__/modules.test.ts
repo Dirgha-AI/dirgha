@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { findSubcommand } from "../index.js";
 import {
   buildModulesReport,
@@ -12,6 +13,14 @@ import {
   modulesSubcommand,
   type ModuleEntry,
 } from "../modules.js";
+
+// The manifest carries the package version; read it instead of hardcoding a
+// release number so a version bump cannot stale this test.
+const PACKAGE_VERSION = (
+  JSON.parse(
+    readFileSync(fileURLToPath(new URL("../../../../package.json", import.meta.url)), "utf8"),
+  ) as { version: string }
+).version;
 
 function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;]*m/g, "");
@@ -77,7 +86,7 @@ describe("dirgha modules subcommand", () => {
         expect(typeof mod.source, `${mod.id} recorded version needs a source`).toBe("string");
       }
     }
-    expect(manifest.modules.find((m) => m.id === "dirgha")?.version).toBe("2.2.3");
+    expect(manifest.modules.find((m) => m.id === "dirgha")?.version).toBe(PACKAGE_VERSION);
     expect(manifest.modules.find((m) => m.id === "witness")?.version).toBeNull();
   });
 
@@ -100,7 +109,7 @@ describe("dirgha modules subcommand", () => {
     expect(text).toContain("Dirgha modules");
     expect(text).toContain("Dirgha Guard (Lokahi)");
     expect(text).toContain("Dirgha Computer Use (Savvy)");
-    expect(text).toContain("2.2.3");
+    expect(text).toContain(PACKAGE_VERSION);
     expect(text).toContain("unknown");
     expect(text).toContain("built-in");
     expect(text).toContain("separate");
@@ -120,7 +129,7 @@ describe("dirgha modules subcommand", () => {
     expect(parsed.data.modules).toHaveLength(12);
     const byId = new Map(parsed.data.modules.map((m) => [m.id, m]));
     expect(byId.get("dirgha")?.installed).toBe(true);
-    expect(byId.get("dirgha")?.version).toBe("2.2.3");
+    expect(byId.get("dirgha")?.version).toBe(PACKAGE_VERSION);
     expect(byId.get("guard")?.detection).toBe("installed");
     expect(byId.get("witness")?.installed).toBeNull();
     expect(byId.get("witness")?.detection).toBe("unknown");
@@ -137,7 +146,7 @@ describe("dirgha modules subcommand", () => {
     };
     expect(parsed.ok).toBe(true);
     expect(parsed.data.id).toBe("dirgha");
-    expect(parsed.data.version).toBe("2.2.3");
+    expect(parsed.data.version).toBe(PACKAGE_VERSION);
     expect(parsed.data.install).toContain("@dirgha/code");
     expect(parsed.data.source).toBe("package.json");
 
