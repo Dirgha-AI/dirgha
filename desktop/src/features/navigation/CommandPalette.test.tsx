@@ -521,6 +521,68 @@ describe("CommandPalette", () => {
     expect(screen.getByText("Files")).toBeTruthy();
   }, 15_000);
 
+  it("does not query providers for an empty or whitespace query", async () => {
+    const fileSearch = vi.fn(() => []);
+    const sessionSearch = vi.fn(() => []);
+    renderPalette({
+      fileProvider: { search: fileSearch },
+      sessionProvider: { search: sessionSearch },
+    });
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "   " } });
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    expect(fileSearch).not.toHaveBeenCalled();
+    expect(sessionSearch).not.toHaveBeenCalled();
+    expect(document.querySelectorAll("[data-provider]")).toHaveLength(0);
+    expect(screen.queryByText("Files")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy();
+  }, 15_000);
+
+  it("clears session results gracefully when the session provider fails", async () => {
+    const sessionSearch = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    renderPalette({
+      sessionProvider: { search: sessionSearch },
+      onSelectThread: vi.fn(),
+    });
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "zzzzzz" },
+    });
+    await waitForProvider(() =>
+      expect(sessionSearch).toHaveBeenCalledWith("zzzzzz"),
+    );
+    await waitForProvider(() =>
+      expect(screen.getByText("No matching commands.")).toBeTruthy(),
+    );
+    expect(document.querySelectorAll('[data-provider="session"]')).toHaveLength(0);
+    expect(screen.queryByText("Recovered task")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy();
+  }, 15_000);
+
+  it("handles a provider that throws synchronously", async () => {
+    renderPalette({
+      fileProvider: {
+        search: () => {
+          throw new Error("boom");
+        },
+      },
+      sessionProvider: {
+        search: () => {
+          throw new Error("boom");
+        },
+      },
+    });
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "app" },
+    });
+    await waitForProvider(() =>
+      expect(screen.getByText("File index is unavailable.")).toBeTruthy(),
+    );
+    expect(document.querySelectorAll('[data-provider="session"]')).toHaveLength(0);
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy();
+  }, 15_000);
+
   it("renders provider search at 320, 768 and 1440 widths", async () => {
     const entries: FileEntry[] = [
       {

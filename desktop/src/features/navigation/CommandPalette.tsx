@@ -195,12 +195,16 @@ export function CommandPalette({
     let cancelled = false;
     setFileError(null);
     setFileLoading(Boolean(fileProvider));
-    const fileTask = fileProvider
-      ? Promise.resolve(fileProvider.search(trimmed))
-      : Promise.resolve([]);
-    const sessionTask = sessionProvider
-      ? Promise.resolve(sessionProvider.search(trimmed))
-      : Promise.resolve([]);
+    // Invoke inside a microtask so a provider that throws synchronously is
+    // handled by the same rejection path as an async failure.
+    const runProvider = <Result,>(
+      provider: PaletteSearchProvider<Result> | undefined,
+    ): Promise<Result[]> =>
+      provider
+        ? Promise.resolve().then(() => provider.search(trimmed))
+        : Promise.resolve([]);
+    const fileTask = runProvider(fileProvider);
+    const sessionTask = runProvider(sessionProvider);
     sessionTask
       .then((results) => {
         if (!cancelled) setSessionResults(results);

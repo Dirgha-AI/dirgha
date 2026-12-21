@@ -117,6 +117,7 @@ describe("searchSessions", () => {
     const provider = createSessionSearchProvider(threads);
     const results = await provider.search("Recovered");
     expect(results.map((r) => r.thread.id)).toEqual(["thread-1", "thread-2"]);
+    expect(await provider.search("   ")).toEqual([]);
   });
 });
 
@@ -167,5 +168,15 @@ describe("createFileSearchProvider", () => {
     );
     expect(await noThread.search("app")).toEqual([]);
     expect(noThreadRequest).not.toHaveBeenCalled();
+  });
+
+  it("returns empty for a blank query without loading the file index", async () => {
+    const request = vi.fn();
+    const provider = createFileSearchProvider(
+      { request } as unknown as ClientRuntime,
+      "thread-1",
+    );
+    expect(await provider.search("   ")).toEqual([]);
+    expect(request).not.toHaveBeenCalled();
   });
 });
