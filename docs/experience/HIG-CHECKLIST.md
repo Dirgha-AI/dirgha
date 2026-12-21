@@ -1,0 +1,153 @@
+# Platform-conventions (HIG) checklist
+
+The desktop shell runs on Windows, macOS and Linux through Tauri v2. This file
+inventories the platform conventions a desktop app is usually held to, records
+what this repository actually proves for each one, and states plainly what has
+not been checked. It is an evidence map and a checklist, not a HIG verdict.
+
+**Method (2026-12-21).** Static review of the desktop shell in this worktree:
+Tauri configuration, Rust host code, TypeScript window/tray/notification/dialog
+code, styles and existing evidence documents. No macOS or Windows machine was
+available, and no HIG review was performed. A row can be
+`verified-with-file` for the code and still leave the platform experience
+unverified; the last column says which.
+
+**Status legend** (the same legend as `docs/experience/INDUSTRY-STANDARDS.md`):
+
+- **verified-with-file** - a file, config key or test in this worktree proves
+  the statement. It does not mean the behaviour was observed on that OS.
+- **claimed-unverified** - asserted in a doc or implied by code, with no
+  committed OS-level artifact.
+- **missing (gap)** - no file, test or gate found.
+
+## 1. Shared conventions (all three platforms)
+
+| Convention | Repo evidence | Status | What is not proven |
+|---|---|---|---|
+| Visible focus indicator | `desktop/src/styles/tokens.css:136-139` (`:focus-visible`, 2px signal ring); `desktop/src/styles/shell-states.test.ts`; `desktop/src/styles/tokens.test.ts` | verified-with-file | No real-browser focus-order audit; jsdom does not exercise focus order (`docs/experience/INDUSTRY-STANDARDS.md:10`, `docs/experience/KEYBOARD-AND-A11Y.md:315`) |
+| Reduced motion | `desktop/src/styles/tokens.css:162-171`; `desktop/src/styles/startup.css:111`; `desktop/evidence/responsive-matrix/INDEX.md` captures with `reducedMotion: reduce` | verified-with-file | No test that the Tauri webview reflects each OS's reduce-motion setting |
+| 24px pointer target | `desktop/src/styles/tokens.css:116-125` (`--target-size-min`, icon-only buttons) | verified-with-file (CSS) | No test or browser measurement; the token is not in `design/tokens.json` (`docs/experience/INDUSTRY-STANDARDS.md:12`) |
+| Contrast themes | `desktop/src/styles/generated-tokens.css:345` (`data-theme="contrast"`); `scripts/design-conformance.mjs`; `docs/DESIGN.md` | verified-with-file | Palette contrast only; no rendered-screen contrast audit |
+| Platform chord labels | `desktop/src/platform/modKey.ts:10-23` (`⌘` on macOS, `Ctrl+` elsewhere); `docs/experience/KEYBOARD-AND-A11Y.md:33-36` | verified-with-file | Labels depend on `navigator.platform` inside the webview; not checked on a real macOS, Windows or Linux webview |
+| Reserved OS chords | `desktop/src/app/settings/chords.ts:231-266`; `desktop/src/app/settings/keybindings.ts:214-219` | verified-with-file (policy) | The list is product policy, not proof the OS reserves each chord |
+| Settings shortcut | `Mod+,` in `desktop/src/app/settings/keybindings.ts`; `docs/experience/KEYBOARD-AND-A11Y.md:50` | verified-with-file | The macOS convention is met in-app, but there is no native Preferences menu item |
+| Command palette | `desktop/src/app/useCommandKeybindings.ts`; `desktop/src/features/navigation/CommandPalette.tsx`; `CommandPalette.test.tsx` | verified-with-file (jsdom) | No real-browser or screen-reader pass |
+| Dialog focus trap, Escape, focus return | `desktop/src/components/Dialog.tsx:99-155`; `desktop/src/components/Dialog.test.tsx` | verified-with-file (jsdom) | No native webview or screen-reader test |
+| Native open, confirm and save dialogs | `desktop/src/rpc/tauriRuntime.ts:52-61,134-160`; `desktop/src-tauri/src/diagnostics.rs:45-54`; `desktop/src-tauri/capabilities/main.json:8-9` | verified-with-file (code) | Dialog appearance and behaviour on each OS not audited |
+| Tray model and adapter | `desktop/src/features/notifications/tray.ts`; `os/trayModel.ts`; `os/trayAdapter.ts`; `useDesktopTray.ts`; `desktop/src-tauri/src/notifications.rs` | verified-with-file (unit/adapter) | The native tray is not part of the Linux smoke (`docs/experience/INDUSTRY-STANDARDS.md:54`) |
+| Notification center and OS adapter | `desktop/src/features/notifications/osNotifier.ts`; `prefs.ts`; `docs/desktop-notifications.md:92-104` | verified-with-file (unit) | OS permission prompts, toasts and click activation per platform not verified |
+| Update policy | `desktop/src/features/settings/updates/updateChannel.ts:120-165,258-277,315-355`; `desktop/src/features/settings/sections/UpdatesCard.tsx` | verified-with-file (unit) | The native updater has an empty `pubkey` and no endpoints (`desktop/src-tauri/tauri.conf.json:50-54`), so no update can be checked or installed in this build |
+| Last-window behaviour | `desktop/src/app/window/layoutSnapshot.ts:19-23` (default `keep`); `desktop/src/features/windows/WindowsCard.tsx:296-319`; `requestClose` in `desktop/src/app/window/lifecycle.ts` | verified-with-file (logic) | The native adapter was not exercised on a real window (`docs/release/desktop-window-lifecycle.md:84-89`); the OS's own exit policy may differ |
+| Multi-window placement and restore | `desktop/src/app/window/windowPlacement.ts:9-33` (24px cascade, clamped); `windowState.ts`; `layoutRestore.ts`; `docs/release/desktop-window-lifecycle.md:96-97` | verified-with-file (pure logic) | Mixed-DPI desktops may need host correction; no native multi-window run |
+| Single instance and deep links | `desktop/src/app/window/singleInstance.ts` (pure parsing/forwarding); `desktop/src-tauri/Cargo.toml:23-28` has no single-instance or deep-link plugin | claimed-unverified | OS-level second launch and `dirgha://` delivery are untested; `docs/release/desktop-multiwindow-recovery.md:64-72` calls the Tauri host the next integration step |
+| Window chrome and controls | `desktop/src-tauri/tauri.conf.json:13-24` sets no `decorations`, `titleBarStyle`, `transparent` or `hiddenTitle` keys, so framework-default native chrome applies | verified-with-file (config) | The resulting appearance on any OS has not been captured or reviewed |
+| Application menu bar | No application menu is defined in the repository; `Menu` is used only for the tray (`desktop/src-tauri/src/notifications.rs:345`) | missing (gap) | Whatever menu the framework or OS provides by default has not been audited |
+| Secondary-window permissions | `desktop/src-tauri/capabilities/main.json:5` targets only the `main` window; no capability is defined for `win-*` labels | missing (gap) | Whether Tauri injects any default IPC permissions into secondary windows was not verified |
+| Context menus and file drag-and-drop | No `onContextMenu`/`ContextMenu` or drop/dragover handler in `desktop/src` (scoped grep) | missing (gap) | The webview's default context-menu and drop behaviour per platform is unknown |
+
+## 2. Windows
+
+| Convention | Repo evidence | Status | What is not proven |
+|---|---|---|---|
+| Window controls and chrome | Native decorations by default (`desktop/src-tauri/tauri.conf.json:13-24`); NSIS bundle (`desktop/src-tauri/tauri.windows.conf.json:1-5`) | verified-with-file (config) | No Windows native UI review or screenshot |
+| Menu bar and Alt mnemonics | No application menu defined | missing (gap) | Default menu, Alt access keys and the Edit menu for clipboard chords unverified |
+| Tray and notifications | Rust tray (`desktop/src-tauri/src/notifications.rs`); delivered notifications cannot be removed on Windows (`notifications.rs:265-272`) | verified-with-file (code) | No Windows run; toast identity, permission state and tray overflow unverified |
+| Installer and updates | NSIS target; signing needs `WINDOWS_CERTIFICATE` (`docs/desktop/RELEASE.md:108-116`); PFX import not proven (`docs/desktop/RELEASE.md:158-163`); empty updater config (`desktop/src-tauri/tauri.conf.json:50-54`) | missing (gap) | No signed installer, SmartScreen reputation, install/uninstall UX or working update channel |
+| High Contrast / forced colors | No `forced-colors` media query in `desktop/src/styles` (scoped grep) | missing (gap) | The app has its own contrast theme (`desktop/src/styles/generated-tokens.css:345`) but no explicit response to the Windows system high-contrast mode |
+| Display scaling and mixed DPI | `desktop/src/app/window/windowState.ts` clamps to the work area; `docs/release/desktop-window-lifecycle.md:96-97` | claimed-unverified | No test at 125/150/200% or on a mixed-DPI desktop |
+| Keyboard conventions | `Alt+F4`, `Alt+Tab`, `Alt+Space`, `Ctrl+Alt+Delete`, `Ctrl+Shift+Escape` reserved (`desktop/src/app/settings/chords.ts:245-253`); Ctrl shortcuts (`docs/experience/KEYBOARD-AND-A11Y.md:47-55`) | verified-with-file (policy) | No Windows keyboard review; Alt mnemonic navigation does not exist |
+| WebView2 runtime | `desktop/README.md:101` names Microsoft Edge WebView2 on Windows | verified-with-file (doc) | Runtime bootstrap and its failure UX in the NSIS installer not reviewed |
+| Screen reader | None | missing (gap) | No Narrator test or accessibility-tree inspection |
+
+## 3. macOS
+
+| Convention | Repo evidence | Status | What is not proven |
+|---|---|---|---|
+| Application menu | No native app menu defined in the repository; `Mod+,` is bound in-app (`docs/experience/KEYBOARD-AND-A11Y.md:50`) | missing (gap) | About, Services, Hide, Quit items and their keyboard equivalents unverified |
+| Traffic lights and titlebar | Default decorations; no `titleBarStyle`/`hiddenTitle` (`desktop/src-tauri/tauri.conf.json:13-24`) | verified-with-file (config) | Green-button fullscreen, titlebar double-click zoom and appearance not reviewed |
+| `⌘Q` / `⌘W` / `⌘M` / `⌘H` | Reserved but not bound (`desktop/src/app/settings/chords.ts:232-236`) | claimed-unverified | Relies on the framework/OS default menu; no test proves it works |
+| Dock and second launch | No `ActivationPolicy`/dock code in `desktop/src-tauri/src` (scoped grep); no single-instance plugin (`desktop/src-tauri/Cargo.toml:23-28`) | missing (gap) | Dock reopen, hide/show and second-launch behaviour are not implemented or tested natively |
+| Tray icon appearance | Tray is built from the app icon (`desktop/src-tauri/src/notifications.rs`); no `icon_as_template` found | claimed-unverified | Menu-bar light/dark appearance and template rendering not verified |
+| Notifications | Delivered notifications cannot be removed on macOS (`desktop/src-tauri/src/notifications.rs:265-272`) | verified-with-file (code) | Permission prompt, Notification Center behaviour and click activation untested |
+| File dialogs | Native dialog plugin (`desktop/src/rpc/tauriRuntime.ts:134-160`); save dialog (`desktop/src-tauri/src/diagnostics.rs:45-54`) | verified-with-file (code) | NSOpenPanel/NSSavePanel behaviour and security-scoped paths untested |
+| Packaging and updates | `dmg` + `app` (`desktop/src-tauri/tauri.macos.conf.json:1-5`); codesign/notarization unproven (`docs/desktop/RELEASE.md:158-163`); empty updater config | missing (gap) | No signed or notarized build and no update path |
+| Fullscreen and zoom | `fullscreen: false` initially (`desktop/src-tauri/tauri.conf.json:22`); no fullscreen handling in `desktop/src` (scoped grep) | claimed-unverified | Native green-button behaviour not audited |
+| Deep links | `dirgha://` parsing exists (`desktop/src/app/window/singleInstance.ts`); no deep-link plugin or URL-scheme registration in `desktop/src-tauri/Cargo.toml` or `tauri.conf.json` | missing (gap) | The OS cannot deliver `dirgha://` links yet |
+| VoiceOver / accessibility tree | None | missing (gap) | No macOS AX test |
+
+## 4. Linux
+
+| Convention | Repo evidence | Status | What is not proven |
+|---|---|---|---|
+| Window chrome and window manager | Native decorations by default; AppImage (`desktop/src-tauri/tauri.linux.conf.json:1-5`) | verified-with-file (config) | No review across GNOME, KDE, Wayland or X11 |
+| Native launch-to-receipt smoke | `docs/release/desktop-native-e2e.md:8-14` records a pass on `dirgha-server` (Ubuntu 24.04, WebKitGTK 2.52.6) | verified-with-file (documented run) | Used the deterministic stdio stub, not a production model or network; tray, dialogs and updates are not part of it |
+| Tray | Rust tray (`desktop/src-tauri/src/notifications.rs`); `desktop/src/features/notifications/os/trayAdapter.ts` | verified-with-file (code) | Whether a given desktop environment shows a tray at all, and how it looks, is unverified |
+| Notifications | On Linux (not macOS) an active notification can be removed (`desktop/src-tauri/src/notifications.rs:256-262`) | verified-with-file (code) | No real desktop run |
+| File dialogs | Native dialog plugin (`desktop/src/rpc/tauriRuntime.ts:134-160`) | verified-with-file (code) | No portal/GTK dialog check |
+| Packaging and updates | AppImage; GPG signing secrets (`docs/desktop/RELEASE.md:108-116`); empty updater config | missing (gap) | No signed AppImage and no working update channel |
+| Display scaling | `desktop/src/app/window/windowState.ts`; mixed-DPI caveat (`docs/release/desktop-window-lifecycle.md:96-97`) | claimed-unverified | No fractional-scaling test |
+| Keyboard | Ctrl shortcuts (`docs/experience/KEYBOARD-AND-A11Y.md:47-55`); `Ctrl+Alt+F1..F12` reserved (`desktop/src/app/settings/chords.ts:257-264`) | verified-with-file (policy) | No Linux keyboard review |
+| Orca / screen reader | None | missing (gap) | No accessibility test |
+
+## 5. Ranked gaps
+
+| Priority | Gap | Evidence in repo | Next concrete step |
+|---|---|---|---|
+| P0 | No HIG review on any platform; no Windows native runner | `docs/experience/INDUSTRY-STANDARDS.md:17`; `docs/experience/KEYBOARD-AND-A11Y.md:323,343`; `docs/release/desktop-native-e2e.md:8-14` | This checklist is the inventory; it still needs a person on macOS and Windows and a Windows native job |
+| P0 | No application menu defined, so clipboard/edit chords rely on webview defaults | `desktop/src-tauri/src/notifications.rs:345` (the only `Menu` use) | Build a Tauri menu per platform (File/Edit/View/Window/Help) and test copy, paste, select-all |
+| P0 | Updater unconfigured | `desktop/src-tauri/tauri.conf.json:50-54` | Configure a signed endpoint, or keep the honest not-configured message and hide install actions |
+| P0 | Windows packaging and updates unproven | `docs/desktop/RELEASE.md:158-163`; `docs/release/desktop-native-e2e.md:14` | Add a Windows native runner and a signed NSIS smoke |
+| P1 | Single instance and deep links are pure logic only | `desktop/src-tauri/Cargo.toml:23-28`; `docs/release/desktop-multiwindow-recovery.md:64-72` | Add the plugins and a two-launch test |
+| P1 | Secondary windows have no declared capability | `desktop/src-tauri/capabilities/main.json:5` | Add a capability for `win-*` (or widen the main one), then a native multi-window test |
+| P1 | No forced-colors handling | No `forced-colors` query in `desktop/src/styles` | Add a `forced-colors` block and a Windows high-contrast check |
+| P1 | Tray icon likely not a macOS template image | `desktop/src-tauri/src/notifications.rs` (no `icon_as_template`) | Set template mode where appropriate and check both menu-bar appearances |
+| P1 | No app context menus or file drag-and-drop | No handlers in `desktop/src` (scoped grep) | Add native context menus and a file-drop target, or document their absence |
+| P2 | No About panel | No About command in `desktop/src/features/navigation/commands.ts` | Add About with version, licence and notices |
+| P2 | No text zoom handling | No zoom handling in `desktop/src` (scoped grep) | Check webview zoom shortcuts per platform |
+
+## 6. What has not been checked
+
+- No HIG review was performed on any platform; no macOS or Windows host was
+  used for this document.
+- No native macOS accessibility-tree or VoiceOver test exists.
+- No platform menu-bar audit exists: the macOS app menu, the Windows Alt menu
+  and any Linux global-menu integration are unexamined.
+- No Windows native smoke exists; `docs/release/desktop-native-e2e.md:14`
+  records that the harness does not run on Windows.
+- The native tray is not covered by the Linux smoke.
+- No real-browser focus, keyboard-trap or target-size audit exists
+  (`docs/experience/KEYBOARD-AND-A11Y.md:315`).
+- No Windows High Contrast / forced-colors test exists.
+- No mixed-DPI or multi-monitor native test exists.
+- No screen-reader test exists on any platform.
+- No signed/notarized macOS or Windows build exists in this worktree, so
+  installer and update HIG cannot be assessed.
+- The Tauri adapters for windows, single instance, deep links and window state
+  are not wired or exercised natively.
+
+## 7. Verification
+
+Run on 2026-12-21 from the worktree root:
+
+- `node scripts/docs-truth.mjs`:
+
+```text
+docs-truth: 213 files, 0 unsupported claim(s), 29 allowlisted
+```
+
+- Cited-path check: a PowerShell pass extracted every backticked repository
+  path in this file and ran `Test-Path` on each one:
+
+```text
+Checked 48 unique cited paths.
+All cited paths exist.
+```
+
+No native run was performed for this document; every row is a static evidence
+row plus the caveat in its last column.
+
+Related documents: `docs/experience/INDUSTRY-STANDARDS.md`,
+`docs/experience/KEYBOARD-AND-A11Y.md`, `docs/desktop-notifications.md`,
+`docs/release/desktop-window-lifecycle.md`,
+`docs/release/desktop-multiwindow-recovery.md`,
+`docs/release/desktop-native-e2e.md`, `docs/desktop/RELEASE.md`.
