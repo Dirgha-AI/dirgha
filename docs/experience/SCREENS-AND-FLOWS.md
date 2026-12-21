@@ -499,13 +499,21 @@ automated evidence, with file-level next steps:
    unavailable state; the real enterprise tables live in the Enterprise
    destination (`EnterpriseSurfacesPage.tsx`). This is intentional but should
    be cross-linked so users are not left searching.
-7. **Known narrow-width limitation is recorded, not fixed.** At 320px the
-   Settings dialog keeps its 200px rail and squeezes the content column
-   (`docs/desktop/VISUAL-EVIDENCE.md`); the inspector tab strip's last five
-   tabs (`tests`, `checkpoints`, `terminal`, `details`, `git`) sit beyond the
-   initial scroll position at every width (`desktop/evidence/responsive-matrix/INDEX.md`).
-   *Next step:* a design decision on collapsing the rail and whether five
-   overflow tabs at 1440px is the intended IA.
+7. **Resolved — narrow-width Settings rail squeeze and inspector tab overflow.**
+   - *320px Settings rail squeeze (S7-6) — resolved.* Below ~560px the dialog
+     body stacks and the fixed 200px rail becomes a horizontal strip above the
+     content, so the content column is no longer squeezed at the 320px floor
+     (`desktop/src/features/settings/SettingsDialog.module.css`,
+     `@media (max-width: 560px)` block / `.rail`).
+   - *Inspector tab overflow (S7-7) — resolved.* The eleven-tab strip is a
+     horizontal scroller with a thin scrollbar and edge fade, and the selected
+     tab is scrolled into view on every change, including deep-linked tabs
+     chosen from outside the strip
+     (`desktop/src/features/inspector/Inspector.module.css` `.tabs`,
+     `desktop/src/features/inspector/Inspector.tsx` `scrollIntoView` effect).
+   The screenshots in `docs/desktop/VISUAL-EVIDENCE.md` and
+   `desktop/evidence/responsive-matrix/INDEX.md` predate these fixes; re-capture
+   if fresh visual evidence of the resolved states is required.
 8. **TUI and CLI flows lack journey tests.** CLI verbs and TUI components have
    frame/registry evidence JSONs (`docs/validation/evidence/cli/`) but no
    end-to-end journey equivalent to `desktop/src/e2e/desktopJourneys.test.tsx`
@@ -517,3 +525,10 @@ automated evidence, with file-level next steps:
    screenshot of the Agent-DOM/Lokahi gate in a real browser.
    *Next step:* a Playwright-driven load of the unpacked extension with a
    fixture page capturing gate deny/allow frames.
+10. **Resolved — TUI HelpOverlay shortcut list synced.** `KEYBOARD_SHORTCUTS`
+    in `src/tui/ink/components/HelpOverlay.tsx` is the exported shortcut list,
+    kept in sync with the `useInput` handlers in `App.tsx`, `InputBox.tsx`,
+    `use-transcript-scroll.ts`, `ApprovalPrompt.tsx`, `ModelSwitchPrompt.tsx`
+    and the overlay pickers, and asserted by
+    `src/tui/__tests__/help-overlay.test.tsx`. The CLI/TUI journey-test gap
+    (item 8) remains open.
