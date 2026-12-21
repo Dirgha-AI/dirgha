@@ -19,6 +19,7 @@ import {
   applyApprovedFix,
   assertLoopbackUrl,
   chromiumCandidatesForPlatform,
+  chromiumLaunchArgs,
   createApprovalRecord,
   findChromium,
   pickPageTarget,
@@ -289,6 +290,17 @@ describe("browser QA journey loop", () => {
     expect(
       chromiumCandidatesForPlatform("win32").some((path) => path.endsWith("chrome.exe")),
     ).toBe(true);
+  });
+
+  it("keeps macOS Chrome off the login keychain", () => {
+    const mac = chromiumLaunchArgs("/tmp/profile", "darwin");
+    expect(mac).toContain("--use-mock-keychain");
+    expect(mac).toContain("--password-store=basic");
+    expect(mac).toContain("--headless=new");
+    expect(mac).toContain("about:blank");
+    const linux = chromiumLaunchArgs("/tmp/profile", "linux");
+    expect(linux).not.toContain("--use-mock-keychain");
+    expect(linux).toContain("--no-sandbox");
   });
 
   it("picks the blank page target over a Chrome WebUI tab", () => {
