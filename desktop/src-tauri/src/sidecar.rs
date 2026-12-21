@@ -957,7 +957,7 @@ mod tests {
             .map(|(_, value)| value.map(|value| value.to_string_lossy().into_owned()))
     }
 
-    fn lookup_from(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + '_ {
+    fn lookup_from<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |name| {
             pairs
                 .iter()

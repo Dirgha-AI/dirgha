@@ -271,8 +271,8 @@ mod tests {
             delta.remove,
             vec![
                 "GDK_PIXBUF_MODULE_FILE",
-                "GI_TYPELIB_PATH",
                 "GIO_MODULE_DIR",
+                "GI_TYPELIB_PATH",
                 "GTK_DATA_PREFIX",
                 "GTK_PATH",
             ]
@@ -297,7 +297,11 @@ mod tests {
         // Split on ':' the whole value is one entry; because it starts with
         // appdir + '/', the scrub drops it and removes PATH instead of
         // rewriting it. The separator, not the platform, decides the split.
-        let posix = scrub_launcher_env(&env, Some("C:/app.AppDir"), ':');
+        let colon_env = env_of(&[
+            ("PATH", "/app.AppDir/bin:/usr/bin"),
+            ("PYTHONHOME", "/app.AppDir/python"),
+        ]);
+        let posix = scrub_launcher_env(&colon_env, Some("/app.AppDir"), ':');
         assert!(posix.remove.iter().any(|name| name == "PATH"));
         assert!(posix.set.is_empty());
     }
