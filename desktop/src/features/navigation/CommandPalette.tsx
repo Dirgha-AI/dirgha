@@ -6,9 +6,17 @@
  * focus restoration. Commands come from the central registry in `commands.ts`;
  * this component only renders groups, keybinding hints and recent items.
  */
-import { Command, defaultFilter } from "cmdk";
+import { Command, defaultFilter, useCommandState } from "cmdk";
 import { Search } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { Dialog } from "../../components/Dialog";
@@ -108,6 +116,54 @@ function ariaShortcutFor(commandId: string): string | undefined {
   return [...modifiers, chord.key].join("+");
 }
 
+/**
+ * cmdk 1.1.1 updates its internal `value` (and item `aria-selected`) during
+ * its scheduler pass, but its `selectedItemId` sync can run before the new
+ * option has rendered (or keep a stale id). That leaves `aria-activedescendant`
+ * unset/stale on open and after filtering even though an option is selected.
+ * Reconcile both attributes from cmdk's committed `value` on every render;
+ * keyboard handling still uses cmdk's own DOM lookups and state. Render this
+ * after `Command.List` so its recreated ref is attached before this layout
+ * effect runs.
+ */
+function ActiveDescendantSync({
+  inputRef,
+  listRef,
+}: {
+  inputRef: RefObject<HTMLInputElement | null>;
+  listRef: RefObject<HTMLDivElement | null>;
+}) {
+  const cmdkValue = useCommandState((state) => state.value);
+  const cmdkSelectedItemId = useCommandState((state) => state.selectedItemId);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const items = Array.from(
+      list.querySelectorAll<HTMLElement>('[cmdk-item=""]'),
+    );
+    const active =
+      (cmdkValue
+        ? items.find((item) => item.getAttribute("data-value") === cmdkValue)
+        : undefined) ??
+      (cmdkSelectedItemId
+        ? items.find(
+            (item) =>
+              item.id === cmdkSelectedItemId &&
+              item.getAttribute("aria-selected") === "true",
+          )
+        : undefined);
+    const activeId = active?.id ?? null;
+    for (const element of [inputRef.current, list]) {
+      if (!element) continue;
+      if (activeId) element.setAttribute("aria-activedescendant", activeId);
+      else element.removeAttribute("aria-activedescendant");
+    }
+  });
+
+  return null;
+}
+
 export interface CommandPaletteProps {
   open: boolean;
   onClose(): void;
@@ -144,6 +200,8 @@ export function CommandPalette({
   const [fileLoading, setFileLoading] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [selectedValue, setSelectedValue] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const debouncedQuery = useDebouncedValue(query, 120);
   const commands = useMemo(() => resolveCommands(context), [context]);
   const byId = useMemo(
@@ -310,6 +368,7 @@ export function CommandPalette({
         <div className={styles.searchRow}>
           <Search size={16} aria-hidden="true" />
           <Command.Input
+            ref={inputRef}
             autoFocus
             value={query}
             onValueChange={setQuery}
@@ -321,7 +380,7 @@ export function CommandPalette({
             aria-label={t("commandPalette.search", "Search commands")}
           />
         </div>
-        <Command.List className={styles.list}>
+        <Command.List ref={listRef} className={styles.list}>
           <Command.Empty className={styles.empty}>
             <strong>{t("commandPalette.empty", "No matching commands.")}</strong>
             <small>
@@ -440,6 +499,7 @@ export function CommandPalette({
             );
           })}
         </Command.List>
+        <ActiveDescendantSync inputRef={inputRef} listRef={listRef} />
         <div className={styles.footer}>
           <span>↑↓ navigate</span>
           <span>↵ select</span>
