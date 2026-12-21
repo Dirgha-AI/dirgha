@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- **`dirgha modules` tests read the package version.** The modules subcommand
+  tests hardcoded `2.2.3` and broke when `modules.manifest.json` was aligned
+  with the release; they now read `package.json`'s version.
+
 - **`modules:check` matches the current release version.** The prepublish
   `modules:check` gate failed because `modules.manifest.json` still listed
   `dirgha`, `avatars` and `receipts` at `2.2.3` while `package.json` was
