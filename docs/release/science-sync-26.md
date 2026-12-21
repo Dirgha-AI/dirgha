@@ -12,7 +12,7 @@ standalone HEAD `c992078`. Local verification only; no version bump, tag, push o
 
 The M29 import was audited against the standalone history: the base copy is file-for-file
 the tree at standalone `72f4dd2` minus seven files that were never imported
-(`docs/CONSTRAINTS.md`, `docs/ENTERPRISE.md`, `docs/INVESTOR-STORY.md`,
+(`docs/CONSTRAINTS.md`, `docs/ENTERPRISE.md`, an internal business-strategy document,
 `docs/MLAI-OPENCODE.md`, `docs/PILOT-SOW.md`, `integration/dirgha/README.md`,
 `integration/dirgha/science.ts`). Of the 58 base files, 55 were blob-identical to
 `72f4dd2`; the exceptions are itemised under *Excluded itemisation* below.
@@ -48,8 +48,8 @@ The audited delta is exactly `72f4dd2..c992078`, 13 files / 498 insertions / 4 d
 
 Present at `c992078`, absent from the monorepo, and **outside** the audited delta — not copied:
 
-- `docs/ENTERPRISE.md` (`f3fc3df`), `docs/INVESTOR-STORY.md` (`b45a8fd`),
-  `docs/MLAI-OPENCODE.md` (`d3f461a`), `docs/PILOT-SOW.md` (`af9d34e`) — pre-M29 business
+- `docs/ENTERPRISE.md` (`f3fc3df`), an internal business-strategy document (`b45a8fd`),
+  `docs/MLAI-OPENCODE.md` (`d3f461a`), `docs/PILOT-SOW.md` (`af9d34e`) - pre-M29 business
   documents that the M29 import intentionally left out of `packages/`.
 - `integration/dirgha/README.md`, `integration/dirgha/science.ts` (`af9d34e`) — pre-M29
   staging TS draft, superseded by the monorepo `src/cli/subcommands/science.ts`; no TS

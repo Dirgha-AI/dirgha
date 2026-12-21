@@ -235,3 +235,61 @@ honest `[soak-memory] SKIP: ...` line (or `{"skipped": true, ...}` with
 JSON schema id: `dirgha.desktop.soak-memory/v1`. Each sample carries
 `totals` and `byName` (per process name), and `summary` carries `drift`,
 `rssDrift`, `peak`, `perName`, `disappeared` and `failures`.
+
+## Regression check against the baseline
+
+`scripts/check-bench-regression.mjs` compares a fresh bench report with the
+committed baseline and fails on a regression. Stdlib-only Node ESM. This
+replaces the "future `--check <baseline>` mode" suggestion above.
+
+```sh
+# 1. produce a fresh report (needs `npm run build` first)
+node scripts/bench-safety.mjs --json --out bench-safety.json
+
+# 2. compare against the committed baseline
+node scripts/check-bench-regression.mjs
+
+# machine-readable report, also written to a file
+node scripts/check-bench-regression.mjs --json --out bench-regression.json
+
+# custom thresholds or files
+node scripts/check-bench-regression.mjs --max-p50-ratio 1.5 --max-p95-ratio 2.0 \
+  --baseline docs/validation/benchmarks/bench-safety-2026-12-21.json \
+  --candidate bench-safety.json
+
+# syntax check (no bench artifact required)
+node --check scripts/check-bench-regression.mjs
+```
+
+### Flags
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--baseline <path>` | `docs/validation/benchmarks/bench-safety-2026-12-21.json` | Committed baseline report |
+| `--candidate <path>` | `bench-safety.json` | Fresh report from `scripts/bench-safety.mjs` |
+| `--max-p50-ratio <n>` | 2.0 | Fail when candidate `p50_us` / baseline `p50_us` exceeds `n` |
+| `--max-p95-ratio <n>` | 3.0 | Fail when candidate `p95_us` / baseline `p95_us` exceeds `n` |
+| `--json` | off | Print the JSON report to stdout |
+| `--out <file>` | none | Also write the JSON report to `<file>` (parent dirs created; not written on SKIP) |
+| `-h`, `--help` | — | Usage text |
+
+For each result id the check compares `p50_us` and `p95_us` as
+`candidate / baseline`. It also fails when a result id is missing from the
+candidate or newly added, because the benchmark set then no longer matches the
+baseline. A baseline metric of 0 is reported as not comparable instead of
+dividing by zero. Paths passed on the command line resolve from the current
+directory; the defaults resolve from the repository root.
+
+If the candidate file is missing (or holds the bench script's own
+`{"skipped": true, ...}` JSON), the check prints an honest `SKIP` line and
+exits 0, so CI can run it before a bench artifact exists.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | All ratios within thresholds, or SKIP (candidate missing) |
+| 1 | At least one ratio exceeded its threshold, or a result id was missing/added |
+| 2 | Usage error, or baseline/candidate unreadable or malformed |
+
+JSON schema id: `dirgha.bench-regression/v1`.

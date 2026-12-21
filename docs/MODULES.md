@@ -47,7 +47,7 @@ do not agree. The tested combination lives in
 ## Naming and alias policy
 
 - Public surfaces (READMEs, websites, CLI banners, release notes, grants and
-  investor docs) lead with **Dirgha <Module>**; the repository alias stays in
+  externally published materials) lead with **Dirgha <Module>**; the repository alias stays in
   URLs, package names and code for continuity.
 - Internal references keep aliases in parentheses for one transition cycle
   (for example `Dirgha Guard (Lokahi)`) and then drop them from primary
