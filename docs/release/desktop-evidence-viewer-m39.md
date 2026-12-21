@@ -9,12 +9,11 @@ bump, no tag, no publish. Capabilities untouched.
 
 Sources inspected:
 
-- Standalone science-kit: `D:\Programs\Capy\workspace\xprize-qc\science-kit`
+- Standalone science-kit staging repository (outside this monorepo)
   (writers: `science_kit/loop.py`, `science_kit/evidence.py`,
   `science_kit/cli.py`, `science_kit/interop.py`;
   contract: `docs/DESKTOP-INSPECTOR.md` §3).
-- Sealed real runs:
-  `D:\Programs\Capy\workspace\xprize-qc\science-runs\<task>\<run>\evidence\`.
+- Sealed real runs: `<staging-root>/science-runs/<task>/<run>/evidence/`.
 
 The seven real runs inspected and the evidence files they actually contain:
 

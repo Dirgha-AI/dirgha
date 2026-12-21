@@ -1,11 +1,11 @@
 {
   "schema": "dirgha.desktop-gap-matrix/v1",
   "date": "2026-12-21",
-  "source": "Dated status (2026-12-21) carried from the private gap-matrix ledger; row statuses are not re-derived per row here. Every evidence path below is a repository-relative file present in this worktree.",
+  "source": "Dated status (2026-12-21); row statuses are not re-derived per row here. Every evidence path below is a repository-relative file present in this worktree.",
   "statusLegend": {
-    "verified": "Internal matrix class IMPLEMENTED+VERIFIED (test-level or rendered evidence cited in the internal matrix).",
-    "unverified": "Internal matrix class IMPLEMENTED-UNVERIFIED (code or partial evidence exists; a named check is outstanding).",
-    "not_started": "Internal matrix class NOT STARTED."
+    "verified": "Class IMPLEMENTED+VERIFIED (test-level or rendered evidence cited in the row).",
+    "unverified": "Class IMPLEMENTED-UNVERIFIED (code or partial evidence exists; a named check is outstanding).",
+    "not_started": "Class NOT STARTED."
   },
   "summary": {
     "total": 34,
@@ -13,16 +13,6 @@
     "unverified": 18,
     "notStarted": 0,
     "percentVerified": 47.1
-  },
-  "programSummary": {
-    "label": "internal dated status (not re-derived in this worktree)",
-    "date": "2026-12-21",
-    "source": "Internal dated status carried in the wave brief and mission-control/STACK-STATUS.md (21 Dec 2026): whole program 229 rows, 124 verified / 102 unverified / 16 not started (54.1%).",
-    "total": 229,
-    "verified": 124,
-    "unverified": 102,
-    "notStarted": 16,
-    "percentVerified": 54.1
   },
   "rows": [
     {

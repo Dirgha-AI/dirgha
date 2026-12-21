@@ -46,7 +46,7 @@ directory, runs the repository's `tsc --noEmit`, and prints:
 {
   "ok": true,
   "package": "lab-conformance",
-  "out": "D:\\Programs\\Cache\\temp\\dirgha-extract-check",
+  "out": "C:\\temp\\dirgha-extract-check",
   "rewritten": [{ "package": "lab-conformance", "file": "./src/index.ts", "from": "../../lab-contracts/src/index.js", "to": "@dirgha/lab-contracts" }],
   "externals": ["lab-contracts", "lab-drivers", "lab-evidence"],
   "errors": []
@@ -74,14 +74,14 @@ dependency; it imports `lab-contracts`. The graph is acyclic.
 ## Commands
 
 ```bash
-# Stage only, default --out under D:\Programs\Cache\temp\dirgha-extract\<package>
+# Stage only, default --out under C:\temp\dirgha-extract\<package>
 node scripts/lab-extract.mjs --package lab-runtime
 
 # Stage and typecheck, reporting externals instead of staging them
-node scripts/lab-extract.mjs --package lab-conformance --out D:\Programs\Cache\temp\dirgha-extract-check --check
+node scripts/lab-extract.mjs --package lab-conformance --out C:\temp\dirgha-extract-check --check
 
 # Stage the dependency closure as sibling packages and typecheck everything
-node scripts/lab-extract.mjs --package lab-conformance --out D:\Programs\Cache\temp\dirgha-extract-deps --check --with-dependencies
+node scripts/lab-extract.mjs --package lab-conformance --out C:\temp\dirgha-extract-deps --check --with-dependencies
 ```
 
 ## Verified results
@@ -92,14 +92,14 @@ directory links created in the staged directory; nothing was installed.
 
 | Command | Result |
 |---|---|
-| `node scripts/lab-extract.mjs --package lab-conformance --out D:\Programs\Cache\temp\dirgha-extract-check --check` | `ok: true`, 4 rewrites, 3 externals, 0 errors |
-| `node scripts/lab-extract.mjs --package lab-contracts --out D:\Programs\Cache\temp\dirgha-extract-lab-contracts --check` | `ok: true`, 0 rewrites, 0 externals |
-| `node scripts/lab-extract.mjs --package lab-runtime --out D:\Programs\Cache\temp\dirgha-extract-lab-runtime --check` | `ok: true`, 2 rewrites, 1 external (`lab-contracts`) |
-| `node scripts/lab-extract.mjs --package lab-drivers --out D:\Programs\Cache\temp\dirgha-extract-lab-drivers --check` | `ok: true`, 4 rewrites, 1 external (`lab-contracts`) |
-| `node scripts/lab-extract.mjs --package lab-conformance --out D:\Programs\Cache\temp\dirgha-extract-with-deps --check --with-dependencies` | `ok: true`, 10 rewrites, 0 externals, 3 staged dependencies |
-| `node scripts/lab-extract.mjs --package lab-runtime --out D:\Programs\Cache\temp\dirgha-extract-with-deps-runtime --check --with-dependencies` | `ok: true`, 2 rewrites, 0 externals |
-| `node scripts/lab-extract.mjs --package lab-drivers --out D:\Programs\Cache\temp\dirgha-extract-with-deps-drivers --check --with-dependencies` | `ok: true`, 4 rewrites, 0 externals |
-| `node scripts/lab-extract.mjs --package lab-contracts --out D:\Programs\Cache\temp\dirgha-extract-with-deps-contracts --check --with-dependencies` | `ok: true`, 0 rewrites, 0 externals |
+| `node scripts/lab-extract.mjs --package lab-conformance --out C:\temp\dirgha-extract-check --check` | `ok: true`, 4 rewrites, 3 externals, 0 errors |
+| `node scripts/lab-extract.mjs --package lab-contracts --out C:\temp\dirgha-extract-lab-contracts --check` | `ok: true`, 0 rewrites, 0 externals |
+| `node scripts/lab-extract.mjs --package lab-runtime --out C:\temp\dirgha-extract-lab-runtime --check` | `ok: true`, 2 rewrites, 1 external (`lab-contracts`) |
+| `node scripts/lab-extract.mjs --package lab-drivers --out C:\temp\dirgha-extract-lab-drivers --check` | `ok: true`, 4 rewrites, 1 external (`lab-contracts`) |
+| `node scripts/lab-extract.mjs --package lab-conformance --out C:\temp\dirgha-extract-with-deps --check --with-dependencies` | `ok: true`, 10 rewrites, 0 externals, 3 staged dependencies |
+| `node scripts/lab-extract.mjs --package lab-runtime --out C:\temp\dirgha-extract-with-deps-runtime --check --with-dependencies` | `ok: true`, 2 rewrites, 0 externals |
+| `node scripts/lab-extract.mjs --package lab-drivers --out C:\temp\dirgha-extract-with-deps-drivers --check --with-dependencies` | `ok: true`, 4 rewrites, 0 externals |
+| `node scripts/lab-extract.mjs --package lab-contracts --out C:\temp\dirgha-extract-with-deps-contracts --check --with-dependencies` | `ok: true`, 0 rewrites, 0 externals |
 
 Guard rails:
 

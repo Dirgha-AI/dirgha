@@ -1,9 +1,8 @@
 # Gateway Verification Record
 
-Environment: Linux, Node.js v22.23.5, repo worktree
-`/tmp/opencode/work/gw-hardening` (branch `feat/gateway-v3-verification`, base
-`44ca1fa`). `node_modules` is a symlink to a complete checkout's
-`node_modules` (`/tmp/opencode/work/cli-compact/node_modules`).
+Environment: Linux, Node.js v22.23.5, repository worktree on branch
+`feat/gateway-v3-verification` (base `44ca1fa`). `node_modules` is a symlink to a
+complete dependency checkout.
 
 ## 1. Audit-ledger failing test root cause
 
@@ -13,11 +12,10 @@ The previously reported failure was in
 
 ```
 Error [ERR_MODULE_NOT_FOUND]: Cannot find module
-'/tmp/opencode/work/gw-hardening/node_modules/vite/dist/node/index.js'
+'<worktree>/node_modules/vite/dist/node/index.js'
 ```
 
-Root cause: the originally assigned symlink target
-`/tmp/opencode/dirgha-latest/node_modules` was incomplete (contained only
+Root cause: the originally assigned symlink target was incomplete (contained only
 `.vite/` and no `vite` package), so the child-process test runner could not
 import Vite. This was an environment/link issue, not a nondeterministic test
 or a ledger bug. Re-linking `node_modules` to a complete dependency tree made
@@ -26,7 +24,7 @@ the test pass deterministically; no assertion was loosened.
 ## 2. TypeScript check
 
 ```bash
-cd /tmp/opencode/work/gw-hardening
+cd <worktree>
 npx tsc --noEmit -p tsconfig.json
 ```
 
@@ -35,7 +33,7 @@ Result: exit code 0, no diagnostics.
 ## 3. Targeted gateway suite
 
 ```bash
-cd /tmp/opencode/work/gw-hardening
+cd <worktree>
 npx vitest run src/gateway --config vitest.config.ts
 ```
 
@@ -95,10 +93,9 @@ What the tests cover:
 
 ## 5. Gateway hardening pass (injection scan, credential maps, model routing, streaming usage)
 
-Environment: Linux, Node.js v22.23.5, worktree
-`/tmp/opencode/work/gw-hardening2` (branch `feat/gateway-injection-routing`,
-base `6a23d545`). `node_modules` is a symlink to
-`/tmp/opencode/work/cli-compact/node_modules`.
+Environment: Linux, Node.js v22.23.5, repository worktree on branch
+`feat/gateway-injection-routing` (base `6a23d545`). `node_modules` is a symlink to a
+complete dependency checkout.
 
 Commands and results:
 

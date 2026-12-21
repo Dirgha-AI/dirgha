@@ -76,9 +76,9 @@ Counts below derived in this worktree at `7f7f975c`, 21 Dec 2026:
 - **Desktop calls 87 of 128** per the coverage guard `desktop/src/rpc/contract-inventory.test.ts`
   (`EXPECTED_UNCALLED` = 41, including all 8 `thread/goal/*`, `workflow/list·read`, OAuth and
   `git/branch|pull-request|worktree` methods).
-- The wave brief's figures "Desktop 16/34 verified, program 124/229 per STACK-STATUS" are
-  **brief-provided, not re-derived here** — those ratios do not appear in this worktree; the
-  87/128 figure above is the reproducible in-repo number.
+- Ratios measured outside this worktree are not quoted here: only numbers that can be
+  re-derived from committed files belong in this matrix, and the 87/128 figure above is the
+  reproducible in-repo number.
 
 | Capability | Desktop | CLI | TUI | Web/CP | Mobile | MCP | State |
 |---|---|---|---|---|---|---|---|
@@ -87,9 +87,10 @@ Counts below derived in this worktree at `7f7f975c`, 21 Dec 2026:
 | Receipt viewer / verify | Verified (evidence page, `desktop/src/features/evidence/EvidencePage.tsx`) | Verified (`receipts` subcommand + vectors) | Gap | Verified (`packages/control-plane/src/evidence/`) | Partial (evidence read, `mobile/evidence/`) | Gap | one chain, few viewers |
 | Settings model | Verified (`settings/read·update`) | Verified | Partial | Verified | Partial | Gap | subsets only |
 | Automations / runners / avatars | Verified (`features/automations/`, `features/agents/`) | Partial (goal CLI, no avatar RPC in desktop-uncalled list) | Gap | Verified (control-plane modules) | Gap | Gap | control-plane-first; desktop 41 methods uncalled |
-| Signers/SBOM in release | Verified (`desktop/release-manifest.json`, SBOM in release assets per `mission-control/STACK-STATUS.md`) | Verified (npm provenance) | n/a | Partial | Gap | n/a | unsigned desktop installers remain a gap |
+| Signers/SBOM in release | Verified (`desktop/release-manifest.json`, SBOM in release assets) | Verified (npm provenance) | n/a | Partial | Gap | n/a | unsigned desktop installers remain a gap |
 
-Honest gaps, 21 Dec 2026: no `STACK-STATUS.md` inside this repo (canonical copy lives in
-`mission-control/` outside the worktree); native mobile has no live RPC; MCP surface exposes a
-tool bridge, not the full 128-method contract; the 16/34 and 124/229 ratios cited in the wave
-brief need a re-derivation pass before they can be quoted anywhere public.
+Honest gaps, 21 Dec 2026: the canonical cross-surface status ledger is maintained outside
+this repository, so no status file ships here; native mobile has no live RPC; MCP surface
+exposes a tool bridge, not the full 128-method contract; surface-wide parity ratios are
+re-derived from committed artifacts only (see
+[`../validation/desktop-gap-matrix.json`](../validation/desktop-gap-matrix.json)).

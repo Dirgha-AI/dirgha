@@ -213,8 +213,8 @@ desktop/src-tauri/capabilities` prints nothing). App commands registered with
 - No persisted root and no default root: the user picks the folder each session.
 - No filesystem watch: the list refreshes on demand.
 - Read-only: no run/init/pack/paper/import-robin, no writes, no key handling.
-- Local machine only. The page makes no claim about a remote host or a
-  Codex-style host bridge; it reads the local folder named by the picker.
+- Local machine only. The page makes no claim about a remote host or an
+  agent-host bridge; it reads the local folder named by the picker.
 - One environment workaround, disclosed above (empty sidecar resource
   directory for `tauri-build`); it is not part of the diff.
 

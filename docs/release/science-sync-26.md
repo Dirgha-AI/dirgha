@@ -5,7 +5,7 @@ standalone HEAD `c992078`. Local verification only; no version bump, tag, push o
 
 ## Sync target
 
-- Standalone tree: `D:\Programs\Capy\workspace\xprize-qc\science-kit`.
+- Standalone tree: the Science Kit staging repository (outside this monorepo).
 - Target commit confirmed at start and unchanged for the whole milestone: **`c992078`**
   (`feat(M2): standalone inspector server ...`, 26 tests + 1 docker-skip).
 - Monorepo base: `211e003` (branch `mlai/dirgha-M32-science-sync`).

@@ -1,7 +1,7 @@
 # Public vs private documentation policy
 
 **Status:** policy, 21 Dec 2026. Applies to `Dirgha-AI/dirgha` (public repository) and the
-private workspace (`D:\Programs\Capy\workspace\mission-control\`).
+private workspace (`mission-control/`, outside this repository).
 
 ## Public repository (`Dirgha-AI/dirgha`) may contain
 
@@ -27,7 +27,7 @@ private workspace (`D:\Programs\Capy\workspace\mission-control\`).
 - Competitive/positioning teardowns, SWOT, moat/risk analysis, grant strategy.
 - Any secret, token, key or credential (never, in any branch).
 
-## Private workspace (`D:\Programs\Capy\workspace\mission-control\`) holds
+## Private workspace (`mission-control/`, outside this repository) holds
 
 - `product-research/` — the strategy/benchmark/risk/pitch/first-principles research set
   (`01`–`06`), pricing ladder, unit economics, pilot-readiness findings, unfixed-risk

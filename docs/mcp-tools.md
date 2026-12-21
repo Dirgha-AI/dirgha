@@ -31,7 +31,7 @@ Total: 24 tools.
 | `hardware_vendor_quote_order` | Demo: [Robotics & PCB Vendor Gateway] Produce a deterministic local quote only; no vendor is contacted and no order is placed. | `quote_id`*, `vendor`*, `design_artifact_blake3`*, `quantity_units`, `place_order`, `lokahi_rule14_approved`, `vault_origin_verified` |
 | `robotics_skill_invoke` | Demo: [Assembled Robotics Skills Pack] Invoke deterministic offline skill stubs; fixed outputs are marked simulated. | `skill_id`*, `target_subject`*, `params` |
 | `cockpit_state_snapshot` | [Desktop & Mobile Remote Control Cockpit] Return the live multi-tile state snapshot (3D MuJoCo/PCB/Anatomy viewports, WebXR/Touch Teleop joystick, Lokahi Rule 14 approval queue, and event inbox) and write data/cockpit.html. | `active_viewport` |
-| `dirgha_acceptance_run` | [Integrator Site Acceptance Pack ($3K-$7K Wedge)] Execute the 20-scenario MuJoCo perturbation matrix (Nominal, Payload +30%, Sensor Noise, Nominal Seed Variations, and Voltage Droop) and emit an Ed25519-signed SiteAcceptanceDossier + customer sign-off HTML... | `site_name`*, `robot_id`*, `safety_limit_rad_s` |
+| `dirgha_acceptance_run` | [Integrator Site Acceptance Pack] Execute the 20-scenario MuJoCo perturbation matrix (Nominal, Payload +30%, Sensor Noise, Nominal Seed Variations, and Voltage Droop) and emit an Ed25519-signed SiteAcceptanceDossier + customer sign-off HTML... | `site_name`*, `robot_id`*, `safety_limit_rad_s` |
 
 `*` marks required inputs. Run `tools/list` yourself for the full JSON schemas.
 
