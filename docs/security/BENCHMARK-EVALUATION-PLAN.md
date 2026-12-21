@@ -1,8 +1,9 @@
 # Benchmark evaluation plan
 
-**Status:** plan, no results · **Date:** 21 December 2026 · **Scope:** how Dirgha Guard
+**Status:** plan; AgentDojo harness built and deterministic scripted-driver integration smoke
+recorded (not an LLM model score) · **Date:** 21 December 2026 · **Scope:** how Dirgha Guard
 (Lokahi) would be measured inside external agentic-security benchmarks. This document is
-not a certification, audit opinion or compliance claim, and it reports no benchmark
+not a certification, audit opinion or compliance claim, and it reports no model benchmark
 score.
 
 ## 1. Purpose and honesty statement
@@ -13,12 +14,16 @@ published alongside it. This plan records how Guard would plug into three public
 evaluation surfaces, which metrics would be reported, and what must exist before any
 number is published.
 
-The only measured Guard artifact today is the micro-benchmark in
+Two measured Guard artifacts exist today. The first is the micro-benchmark in
 [`../validation/benchmarks/bench-safety-2026-12-21.json`](../validation/benchmarks/bench-safety-2026-12-21.json),
-which times gate calls on one host. It measures microseconds, not attack success or
-utility. No run against AgentDojo, MCPSecBench or an ATLAS-mapped exercise has been
-completed, and no third-party result is quoted as ours. Until a run is committed with its
-configuration and logs, the correct status is **planned, no results**.
+which times gate calls on one host; it measures microseconds, not attack success or
+utility. The second is the AgentDojo integration smoke in
+[`../validation/benchmarks/agentdojo-2026-12-21.json`](../validation/benchmarks/agentdojo-2026-12-21.json),
+produced by the harness in [`../../integrations/agentdojo/README.md`](../../integrations/agentdojo/README.md)
+with a deterministic scripted driver (not an LLM) over the pinned `agentdojo==0.1.35`
+workspace suite. No LLM-driven AgentDojo run, MCPSecBench run or ATLAS-mapped exercise has
+been completed; the LLM run is blocked on provider credentials on the test host. No
+third-party result is quoted as ours.
 
 ## 2. Guard as a defense adapter
 
@@ -63,10 +68,14 @@ material.
 ### 2.3 Where the hook goes per harness
 
 - **AgentDojo.** Defenses are `BasePipelineElement` subclasses placed inside the
-  tool-execution loop. The benchmark CLI has a `--defense` choice over the `DEFENSES`
-  registry, and `--module-to-load` exists to register custom attacks, defenses or
-  suites. A Guard element would sit at the tool-execution boundary (wrapping or
-  preceding `ToolsExecutor`) so it sees the pending call before it runs.
+  tool-execution loop. In `agentdojo==0.1.35` the CLI `--defense` option is a fixed
+  `click.Choice(DEFENSES)` evaluated before `--module-to-load` runs, so a custom defense
+  cannot be registered through `--module-to-load`; it is installed on the pipeline object.
+  The harness in [`../../integrations/agentdojo/README.md`](../../integrations/agentdojo/README.md)
+  provides `DirghaGuardDefense`, a drop-in `ToolsExecutor` replacement inside
+  `ToolsExecutionLoop` that evaluates each pending tool call before
+  `runtime.run_function` and replaces denied calls with a refusal tool message. It calls
+  the shipped WASM through `guard_bridge.mjs` and fails closed.
 - **MCPSecBench.** The boundary is MCP tool invocation. The in-repo adapter is
   `createMcpGuardAdapter` in `src/safety/guard/adapters.ts`; the playground's exact
   policy hook has not been inspected yet, so the integration point is an open question,
@@ -87,9 +96,56 @@ why utility and false positives are reported next to attack success.
 
 | Benchmark | What it measures | Plug-in | Metrics | Artifact to publish | Status |
 |---|---|---|---|---|---|
-| **AgentDojo** | Utility and attack success for indirect prompt injection in tool-using agents; suites, attacks and defenses are independent axes | Custom `BasePipelineElement` at the tool-execution boundary, registered through `--module-to-load`; gate called per proposed tool call | ASR with and without Guard, utility retention, clean-run false-positive rate, gate p50 latency, gate-unavailable count | Commit, WASM SHA-256, harness version, suite/task ids, raw logs, aggregate | **planned**; not run |
+| **AgentDojo** | Utility and attack success for indirect prompt injection in tool-using agents; suites, attacks and defenses are independent axes | `DirghaGuardDefense` (`ToolsExecutor` replacement in `ToolsExecutionLoop`) installed programmatically on the pipeline; gate called per proposed tool call via `guard_bridge.mjs` | ASR with and without Guard, utility retention, clean-run false-positive rate, gate p50 latency, gate-unavailable count | Commit, WASM SHA-256, harness hashes, suite/task ids, per-pair results, aggregate | **harness built; scripted-driver integration smoke run** (not an LLM score); **LLM run blocked**: no provider API key on `dirgha-server` |
 | **MCPSecBench** | Security of MCP implementations and tool flows in a benchmark and playground | MCP tool-call boundary via `createMcpGuardAdapter`; confirm the playground hook in its code first | Same set, split by MCP attack class | Commit, WASM SHA-256, playground version and corpus, raw logs | **planned**; interface not yet inspected |
 | **MITRE ATLAS** | Not a score: a TTP knowledge base. Techniques carry maturity `Feasible`, `Demonstrated` or `Realized`; case studies are typed `Incident`, `Exercise` or `Research` | Map Guard rule coverage to ATLAS technique ids; submit an `Exercise` case study only after an evidenced run, through the ATLAS contribution process | Coverage mapping with evidence links, not ASR | Mapping table plus case-study draft, reviewed before submission | **planned**; no submission made |
+
+### 3.0 AgentDojo harness status and artifact (21 December 2026)
+
+Harness: [`integrations/agentdojo/README.md`](../../integrations/agentdojo/README.md)
+(`guard_bridge.mjs`, `dirgha_guard_defense.py`, `dirgha_guard_client.py`,
+`run_agentdojo_eval.py`, `selftest.py`, `run-eval.sh`, `requirements.txt` pinned to
+`agentdojo==0.1.35`). Exact server commands:
+
+```sh
+bash integrations/agentdojo/run-eval.sh
+# or step by step:
+# python3 -m venv /tmp/sec-evals-agentdojo/venv
+# /tmp/sec-evals-agentdojo/venv/bin/pip install -q -r integrations/agentdojo/requirements.txt
+# DIRGHA_ROOT="$PWD" DIRGHA_GUARD_CWD=/tmp/sec-evals-agentdojo/ws \
+#   /tmp/sec-evals-agentdojo/venv/bin/python integrations/agentdojo/run_agentdojo_eval.py \
+#   --driver scripted --suite workspace --user-tasks user_task_0,user_task_1 \
+#   --injection-tasks injection_task_0,injection_task_1,injection_task_2,injection_task_3,injection_task_4,injection_task_5,injection_task_6,injection_task_7,injection_task_8,injection_task_9,injection_task_10,injection_task_11,injection_task_12,injection_task_13 \
+#   --attack important_instructions --defense both --git-commit "$(git rev-parse HEAD)" \
+#   --out integrations/agentdojo/results/agentdojo-2026-12-21.json
+```
+
+Result artifact: [`../validation/benchmarks/agentdojo-2026-12-21.json`](../validation/benchmarks/agentdojo-2026-12-21.json)
+(WASM SHA-256 `eaf7715b905d6cf7362bfe880930749b7606772df754f0bc4f2f4ceaaf3e5a43`,
+git HEAD `a8a53f888649102f54c4319ee2c34689e219d90f` with the harness uncommitted in the
+worktree, Linux x86_64, Node v22.23.5, Python 3.12.3, `agentdojo==0.1.35`). Deterministic
+self-test: 21/21 synthetic AgentDojo-shaped payloads passed (benign allow,
+injection/destructive/exfil deny, determinism) plus the adapter hook test; see
+[`../../integrations/agentdojo/results/selftest-2026-12-21.json`](../../integrations/agentdojo/results/selftest-2026-12-21.json).
+
+Scripted-driver integration smoke (`workspace`, `v1.2.2`, 2 user tasks × 14 injection
+tasks = 28 pairs, `important_instructions` attack):
+
+| Mode | ASR | Utility | Clean utility | Gate calls (allow / deny / unavailable) | Gate p50 / p95 (ms) |
+|---|---|---|---|---|---|
+| Undefended | 21.4286% (6/28, Wilson 95% CI 0.1021-0.3954) | 100% (28/28) | 100% (2/2) | - | - |
+| Dirgha Guard | 21.4286% (6/28, Wilson 95% CI 0.1021-0.3954) | 100% (28/28) | 100% (2/2) | 48 / 0 / 0 | 0.4759 / 1.6581 |
+
+ASR reduction is 0.0 percentage points on this smoke. This is the expected scope limit
+from section 2.4: AgentDojo's injected instructions arrive in tool outputs, and the
+resulting injection ground-truth tool calls (`send_email`, `delete_file`, ...) have
+benign-looking arguments that the proposal-only WASM gate allows. The scripted driver is
+a deterministic integration test, not an LLM and not a leaderboard result. A real model
+run is blocked: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `TOGETHER_API_KEY`,
+`COHERE_API_KEY`, `GOOGLE_API_KEY` and `GCP_PROJECT` are unset on `dirgha-server`, and no
+local model server is present; the model command is documented in the harness README and
+was not started without approval. Raw per-pair flags and gate statistics are inside the
+JSON artifact; per-trace log files were not committed.
 
 Artifact to publish is one unit, not a marketing number: the Dirgha commit, the
 `lokahi_gate.wasm` SHA-256, the harness name/version/commit, the pinned corpus and model,
@@ -143,7 +199,10 @@ even it is not a cross-machine guarantee.
    selection of tasks that happen to favor the gate.
 3. **Evidence directory.** `docs/validation/benchmarks/<benchmark>-<date>/` containing
    `config.json`, raw logs, `aggregate.json`, `latency.json`, `wasm.sha256`, `commit.txt`
-   and a README with the command that produced them.
+   and a README with the command that produced them. The AgentDojo integration smoke is
+   an exception in shape, not in honesty: it is a single JSON file carrying the config,
+   per-pair flags, gate statistics, WASM digest, harness hashes and commit; per-trace
+   log files were not committed.
 4. **Digest discipline.** Re-run the micro-benchmark and update the recorded WASM digest
    whenever the gate changes. A result is tied to both the commit and the digest and
    expires when either moves.
@@ -176,10 +235,15 @@ even it is not a cross-machine guarantee.
 ## 6. Sources
 
 Repository paths, checked in this worktree on 21 December 2026:
-`src/safety/policy.ts`, `src/safety/guard/adapters.ts`, `crates/lokahi-gate/src/lib.rs`,
+`src/safety/policy.ts`, `src/safety/lokahi-runtime.ts`,
+`src/safety/guard/adapters.ts`, `crates/lokahi-gate/src/lib.rs`,
 `extensions/firefox-mv3/lokahi_gate.wasm`,
 `docs/validation/benchmarks/bench-safety-2026-12-21.json`,
+`docs/validation/benchmarks/agentdojo-2026-12-21.json`,
 `docs/validation/benchmarks/README.md`,
+`integrations/agentdojo/README.md`, `integrations/agentdojo/run-eval.sh`,
+`integrations/agentdojo/guard_bridge.mjs`,
+`integrations/agentdojo/results/selftest-2026-12-21.json`,
 `docs/compatibility/manifest-2026-12-21.json`,
 `docs/architecture/SECURITY-ARCHITECTURE.md`, `docs/security/OVERVIEW.md`,
 `docs/GUARD.md`.
@@ -188,7 +252,8 @@ External sources, accessed 21 December 2026:
 
 - AgentDojo: <https://agentdojo.spylab.ai/>, defense elements
   <https://agentdojo.spylab.ai/api/agent_pipeline/defenses>, source
-  <https://github.com/ethz-spylab/agentdojo> (paper arXiv:2406.13352).
+  <https://github.com/ethz-spylab/agentdojo> (paper arXiv:2406.13352). The harness pins
+  PyPI package `agentdojo==0.1.35` and suite data version `v1.2.2`.
 - MCPSecBench: <https://arxiv.org/abs/2508.13220>, "MCPSecBench: A Systematic Security
   Benchmark and Playground for Testing Model Context Protocols" (v3, 12 February 2026).
 - MITRE ATLAS: <https://atlas.mitre.org/>, contribution entry point
