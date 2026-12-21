@@ -8,6 +8,7 @@ import * as http from "node:http";
 import {
   authenticateGatewayToken,
   DEFAULT_HEADERS_TIMEOUT_MS,
+  DEFAULT_MAX_BODY_BYTES,
   DEFAULT_KEEP_ALIVE_TIMEOUT_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
   DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS,
@@ -128,6 +129,22 @@ function buildProviderList(primary: string, fallbacks: string[]): Array<{ id: st
     id: index === 0 ? "primary" : `fallback-${index}`,
     baseUrl,
   }));
+}
+
+/**
+ * Drain a request body that was rejected before it was read. The response is
+ * sent first; keeping the socket readable until the client finishes writing
+ * avoids the reset (EPIPE/ECONNRESET) an early close causes mid-upload.
+ * Bounded so an endless upload still gets cut off.
+ */
+function drainRejectedRequest(req: http.IncomingMessage): void {
+  const cap = 2 * DEFAULT_MAX_BODY_BYTES;
+  let drained = 0;
+  req.on("data", (chunk: Buffer) => {
+    drained += chunk.length;
+    if (drained > cap) req.destroy();
+  });
+  req.resume();
 }
 
 export function startGatewayServer(options: GatewayServerOptions = {}): http.Server {
@@ -391,17 +408,15 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
           error: "Payload Too Large",
           message: error.message,
         });
-        res.shouldKeepAlive = false;
+        // Keep the connection open while draining the rejected upload: a
+        // close/reset while the client is still writing surfaces as
+        // EPIPE/ECONNRESET (seen on macOS). Draining is bounded so a runaway
+        // upload cannot hold the connection open indefinitely.
         res.writeHead(413, {
           "Content-Type": "application/json",
           "Content-Length": Buffer.byteLength(body),
-          Connection: "close",
         });
-        // Drain whatever the client is still writing instead of resetting the
-        // socket: an early destroy surfaces as EPIPE/ECONNRESET on clients
-        // that are mid-upload (seen on macOS). The response still closes the
-        // connection (Connection: close).
-        req.resume();
+        drainRejectedRequest(req);
         res.end(body);
         return;
       }
@@ -412,13 +427,11 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
           code: error.code,
           message: error.message,
         });
-        res.shouldKeepAlive = false;
         res.writeHead(error.status, {
           "Content-Type": "application/json",
           "Content-Length": Buffer.byteLength(body),
-          Connection: "close",
         });
-        req.resume();
+        drainRejectedRequest(req);
         res.end(body);
         return;
       }
