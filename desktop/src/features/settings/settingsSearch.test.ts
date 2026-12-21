@@ -72,6 +72,17 @@ describe("settings search index", () => {
     expect(groups[0].results[0].entry.anchor).toBeUndefined();
   });
 
+  it("keeps Git & PRs searchable as a backed Session-scoped section", () => {
+    const groups = searchSettings("pull request");
+    const git = groups.find((group) => group.sectionId === "git-prs");
+    expect(git).toBeTruthy();
+    expect(git?.availability).toBe("available");
+    expect(git?.results[0].entry.description).toMatch(/Session/);
+    expect(git?.results[0].entry.description).not.toMatch(
+      /not available|not configured/i,
+    );
+  });
+
   it("matches labels, keywords, and setting keys across sections", () => {
     expect(searchSettings("theme")[0].results[0].entry.title).toBe("Appearance");
     expect(searchSettings("language")[0].results[0].entry.title).toBe(

@@ -57,6 +57,14 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
     defaultChord: "Mod+,",
   },
   {
+    id: "nav.keyboard-shortcuts",
+    title: "Show keyboard shortcuts",
+    description: "Open the quick reference for every global shortcut.",
+    group: "navigation",
+    keywords: ["shortcuts", "help", "keys", "cheat sheet", "reference"],
+    defaultChord: "Mod+/",
+  },
+  {
     id: "action.new-thread",
     title: "New thread",
     description: "Start a new Session in the selected project.",

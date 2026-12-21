@@ -71,6 +71,11 @@ interface SettingsDialogProps {
   onClose(): void;
   /** Starts a Session that authors a Skill; threaded into Skills. */
   onCreateSkill?(skill: SkillInfo): Promise<void>;
+  /**
+   * The active Session, when one is open. Session-scoped sections (Git &
+   * PRs) read it; the rest ignore it.
+   */
+  threadId?: string | null;
   initialSection?: SettingsSectionId;
   /** Where focus goes on close when the button that opened it is gone. */
   returnFocus?: RefObject<HTMLElement | null>;
@@ -85,6 +90,7 @@ export function SettingsDialog({
   onUpdate,
   onClose,
   onCreateSkill,
+  threadId,
   initialSection,
   returnFocus,
 }: SettingsDialogProps) {
@@ -607,6 +613,7 @@ export function SettingsDialog({
             busy={busy}
             scope={effectiveScope}
             onCreateSkill={onCreateSkill}
+            threadId={threadId ?? null}
             onRefresh={onRefresh}
             onUpdate={onUpdate}
           />

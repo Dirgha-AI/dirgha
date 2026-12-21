@@ -44,6 +44,8 @@ export interface CommandContext {
   navigate(destination: DesktopDestination): void;
   /** Opens (or closes) the command palette; absent on embedded surfaces. */
   openCommandPalette?(): void;
+  /** Opens the read-only keyboard shortcuts cheat sheet; absent when embedded. */
+  openKeyboardShortcuts?(): void;
   openSettings(section?: SettingsSectionId): void;
   closeSettings(): void;
   createThread(mode?: ThreadMode): void;
@@ -335,6 +337,15 @@ export const COMMANDS: readonly CommandDefinition[] = [
     group: "navigate",
     keywords: ["settings", "preferences"],
     run: (context) => context.openSettings(),
+  },
+  {
+    id: "nav.keyboard-shortcuts",
+    title: "Show keyboard shortcuts",
+    group: "navigate",
+    keywords: ["shortcuts", "keys", "help", "cheat sheet", "reference"],
+    run: (context) => context.openKeyboardShortcuts?.(),
+    when: (context) => Boolean(context.openKeyboardShortcuts),
+    disabledReason: () => "Shortcut help is not available in this surface.",
   },
 
   ...SETTINGS_COMMANDS,

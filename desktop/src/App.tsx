@@ -25,6 +25,7 @@ import {
 } from "./features/execution/Composer";
 import { runtimeAdvertisesSteer } from "./features/execution/queue/queueModel";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
+import { KeyboardShortcutsDialog } from "./features/navigation/KeyboardShortcutsDialog";
 import { createRuntimeLanesClient } from "./features/lanes/lanesClient";
 import { RenameThreadDialog } from "./features/navigation/RenameThreadDialog";
 import type { CommandContext } from "./features/navigation/commands";
@@ -183,6 +184,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const [composerIntent, setComposerIntent] =
     useState<ComposerLaunchIntent | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
   const [fileOpenRequest, setFileOpenRequest] = useState<{
     path: string;
     nonce: number;
@@ -466,6 +468,11 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       void ui.navigateTo(destination);
     },
     openCommandPalette: () => setCommandPaletteOpen((open) => !open),
+    openKeyboardShortcuts: () => {
+      closeNavigation();
+      setCommandPaletteOpen(false);
+      setShortcutsHelpOpen(true);
+    },
     openSettings: (section) => {
       closeNavigation();
       ui.openSettings(section);
@@ -593,6 +600,8 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
     "nav.command-palette": () =>
       setCommandPaletteOpen((open) => !open),
     "nav.settings": () => ui.openSettings(),
+    "nav.keyboard-shortcuts": () =>
+      setShortcutsHelpOpen((open) => !open),
     // Same availability rules as the palette rows these chords stand for.
     "action.open-project": () => {
       if (!state.busy) commandContext.openProject();
@@ -1249,6 +1258,10 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         />
       ) : null}
 
+      {shortcutsHelpOpen ? (
+        <KeyboardShortcutsDialog onClose={() => setShortcutsHelpOpen(false)} />
+      ) : null}
+
       {handoffOpen ? (
         <Suspense fallback={null}>
           <HandoffDialog
@@ -1298,6 +1311,9 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
             onUpdate={controller.updateSettings}
             onCreateSkill={createSkillThread}
             onClose={ui.closeSettings}
+            // Git & PRs reads the active Session's workspace; other
+            // sections ignore it, and without one the section says so.
+            threadId={selectedThread?.id ?? null}
             initialSection={ui.settingsInitialSection}
             // Opened from the drawer, its button is hidden once it closes.
             returnFocus={narrow ? navigationButtonRef : undefined}

@@ -82,7 +82,7 @@ const SECTION_SEARCH_META: Record<SettingsSectionId, SectionSearchMeta> = {
   },
   "git-prs": {
     description:
-      "Not configured in Settings; the Inspector's git tab shows branch, changed files and pull requests.",
+      "The open Session's Git workspace: branch, working-tree changes and pull requests; a Session is needed to read them.",
     keywords: [
       "git",
       "pull request",
@@ -91,6 +91,10 @@ const SECTION_SEARCH_META: Record<SettingsSectionId, SectionSearchMeta> = {
       "prs",
       "commits",
       "branch",
+      "branches",
+      "working tree",
+      "changed files",
+      "checkout",
       "review changes",
     ],
     keys: ["git"],

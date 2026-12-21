@@ -98,6 +98,28 @@ function fakeRuntime(): ClientRuntime {
       authoringSkillId: null,
     },
     "plugins/list": { plugins: [], diagnostics: [], revision: "" },
+    // Git & PRs reads through the same app-server contract as the
+    // Inspector's git tab; these are the shapes its client unwraps.
+    "git/status": {
+      status: {
+        repositoryRoot: "/workspace/demo-repo",
+        branch: "main",
+        upstream: "origin/main",
+        ahead: 0,
+        behind: 0,
+        detached: false,
+        entries: [],
+      },
+    },
+    "git/branch/list": {
+      branches: [{ name: "main", current: true, remote: false }],
+    },
+    "git/pull-request/list": {
+      available: true,
+      source: "api",
+      reason: null,
+      pullRequests: [],
+    },
   };
   return {
     request: vi.fn(async (method: string) => emptyCatalogByMethod[method] ?? {}),
@@ -208,14 +230,7 @@ describe("settings section registry (T-238 IA)", () => {
       SETTINGS_SECTIONS.filter(
         (section) => section.availability === "unavailable",
       ).map((section) => section.id),
-    ).toEqual([
-      "git-prs",
-      "policy",
-      "members",
-      "billing",
-      "activity",
-      "audit-log",
-    ]);
+    ).toEqual(["policy", "members", "billing", "activity", "audit-log"]);
   });
 
   it("keeps pre-T-238 section ids working as aliases", () => {
@@ -406,6 +421,50 @@ describe("Settings dialog navigation", () => {
     expect(await within(dialog).findByRole("table")).toBeTruthy();
   });
 
+  it("renders the real Git panel when a Session is active", async () => {
+    const runtime = fakeRuntime();
+    render(
+      <SettingsDialog
+        runtime={runtime}
+        project={project}
+        settings={settings}
+        busy={false}
+        onRefresh={vi.fn(async () => {})}
+        onUpdate={vi.fn(async () => true)}
+        onClose={vi.fn()}
+        initialSection="git-prs"
+        threadId="thread-1"
+      />,
+    );
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 5_000 },
+    );
+    const statusLine = await within(dialog).findByTestId("git-status-line");
+    expect(statusLine.textContent).toContain("main");
+    expect(statusLine.textContent).toContain("clean worktree");
+    // The panel is bound to the active Session, not to an arbitrary thread.
+    expect(runtime.request).toHaveBeenCalledWith("git/status", {
+      threadId: "thread-1",
+    });
+  });
+
+  it("states that a Session is needed for Git & PRs when none is active", async () => {
+    const dialog = await renderDialog("git-prs");
+    const content = settingsContent(dialog);
+    expect(within(content).getByText(/Open or start a Session/)).toBeTruthy();
+    expect(within(content).queryByTestId("git-status-line")).toBeNull();
+    // The section is backed (it works with a Session), so the rail does not
+    // tag it "Not available yet".
+    const gitButton = within(nav(dialog)).getByRole("button", {
+      name: "Git & PRs",
+    });
+    expect(
+      gitButton.querySelector("[data-settings-unavailable-tag]"),
+    ).toBeNull();
+  });
+
   it("renders the usage table from the configured models", async () => {
     const dialog = await renderDialog("usage");
     const table = await within(dialog).findByRole("table");
@@ -454,7 +513,6 @@ describe("Settings dialog navigation", () => {
     // Each placeholder's `Missing` line names its own subject: no shared
     // boilerplate standing in for the answer.
     const subjects: Record<string, RegExp> = {
-      "git-prs": /Git|pull request/i,
       policy: /policy/i,
       members: /member|role/i,
       billing: /plan|payment|invoice/i,

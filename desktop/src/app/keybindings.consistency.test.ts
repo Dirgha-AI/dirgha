@@ -45,6 +45,7 @@ const PALETTE_BY_ID = new Map(COMMANDS.map((command) => [command.id, command]));
 const TRIGGERED_COMMAND_IDS = [
   "nav.command-palette",
   "nav.settings",
+  "nav.keyboard-shortcuts",
   "action.new-thread",
   "action.open-project",
   "view.toggle-sidebar",

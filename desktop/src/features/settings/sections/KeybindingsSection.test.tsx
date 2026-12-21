@@ -135,6 +135,7 @@ describe("registry alignment", () => {
     expect(rendered).toEqual([
       { title: "Open command palette", chord: displayChord("Mod+K") },
       { title: "Open Settings", chord: displayChord("Mod+,") },
+      { title: "Show keyboard shortcuts", chord: displayChord("Mod+/") },
       { title: "New thread", chord: displayChord("Mod+N") },
       { title: "Open project folder", chord: displayChord("Mod+Shift+O") },
       { title: "Toggle navigation pane", chord: displayChord("Mod+B") },

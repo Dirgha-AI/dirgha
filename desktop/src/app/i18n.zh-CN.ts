@@ -64,6 +64,7 @@ export const ZH_CN: Record<string, string> = {
   "settings.section.skills": "技能",
   "settings.section.sessions": "会话",
   "settings.section.gitPrs": "Git 与 PR",
+  "settings.gitPrs.noSession": "Git 与 PR 会读取当前打开会话工作区的工作树、分支和拉取请求。请打开或启动一个会话以在此查看。",
   "settings.section.repositories": "仓库",
   "settings.section.agentConfig": "智能体配置",
   "settings.section.identityAccess": "身份与访问",
@@ -97,6 +98,11 @@ export const ZH_CN: Record<string, string> = {
   "settings.keybindings.group.navigation": "导航",
   "settings.keybindings.group.sessions": "会话",
   "settings.keybindings.group.view": "视图",
+  // Keyboard shortcuts cheat sheet (opened from the palette or its chord)
+  "shortcuts.title": "键盘快捷键",
+  "shortcuts.intro":
+    "此窗口中的所有全局快捷键。可在“设置 → 键盘快捷键”中重新绑定。",
+  "shortcuts.close": "关闭键盘快捷键",
   "settings.unavailable.title": "尚未提供",
   "settings.contextMeter.title": "上下文用量表",
   "settings.usage.model": "模型",
@@ -414,7 +420,7 @@ export const ZH_CN: Record<string, string> = {
   "goal.review.finding.incomplete": "部分完成",
   "goal.review.finding.weak": "证据不足",
   "goal.review.finding.missing": "没有证据",
-  "goal.review.requirementsProved": "{{total}} 项需求中 {{proved}} 项已证明",
+  "goal.review.requirementsProved": "已证明 {{proved}} 项，共 {{total}} 项需求",
   "goal.review.requirement": "需求",
   "goal.review.finding": "结论",
   "goal.review.evidence": "证据",

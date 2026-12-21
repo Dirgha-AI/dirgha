@@ -38,6 +38,7 @@ import {
   SlidersHorizontal,
   Users,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 import type {
   ConfigScope,
@@ -47,6 +48,7 @@ import type {
   SkillInfo,
 } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { GitPanel, useGitPanelClient } from "../gitprs/GitPanel";
 import { IdentitySection } from "../identity/IdentitySection";
 import { GeneralSection } from "./sections/GeneralSection";
 import { InstructionsSection } from "./sections/InstructionsSection";
@@ -65,6 +67,7 @@ import {
   type SettingsSectionId,
   type SettingsSectionMeta,
 } from "./settingsSectionMeta";
+import styles from "../management/ManagementWorkspace.module.css";
 
 // Metadata and the id/group vocabulary stay owned by settingsSectionMeta.ts;
 // re-exported here so every existing import site keeps working unchanged.
@@ -93,6 +96,12 @@ export interface SettingsSectionProps {
    * SkillsPage disables its create action rather than faking one.
    */
   onCreateSkill?(skill: SkillInfo): Promise<void>;
+  /**
+   * The active Session, when one is open. Git & PRs reads that Session's
+   * workspace; the other sections ignore it. Optional because isolated hosts
+   * and tests can render the dialog without a Session.
+   */
+  threadId?: string | null;
   onRefresh(): Promise<void>;
   onUpdate(
     patch: JsonObject,
@@ -106,21 +115,44 @@ export interface SettingsSection extends SettingsSectionMeta {
   component: ComponentType<SettingsSectionProps>;
 }
 
-// Every placeholder says the same two things: what Settings cannot do yet,
-// and which real surface already holds that information (DESK-01). The
-// pointers name only in-app places verified to exist in this build — the
-// Inspector's git tab, the Enterprise workspace, General diagnostics.
+/**
+ * Git & PRs (Agent group): the real Git panel for the open Session's
+ * workspace, and an honest no-Session state otherwise. It is the same panel
+ * the Inspector's git tab renders, so Settings adds no second Git
+ * implementation and no settings writes of its own.
+ */
+function GitPrsSection({ runtime, threadId }: SettingsSectionProps) {
+  const { t } = useTranslation();
+  const client = useGitPanelClient(runtime, threadId ?? null);
+  return (
+    <section
+      className={styles.section}
+      data-settings-git-prs={threadId ? "panel" : "no-session"}
+    >
+      <header className={styles.sectionHeader}>
+        <div>
+          <h2>{t("settings.section.gitPrs", "Git & PRs")}</h2>
+        </div>
+      </header>
+      {threadId ? (
+        <GitPanel client={client} workspaceKey={threadId} />
+      ) : (
+        <p className={styles.note} data-settings-git-prs-no-session="">
+          {t(
+            "settings.gitPrs.noSession",
+            "Git & PRs reads the working tree, branches and pull requests for the open Session's workspace. Open or start a Session to see them here.",
+          )}
+        </p>
+      )}
+    </section>
+  );
+}
 
-const gitPrsUnavailable = unavailableSettingsSection("git-prs", {
-  titleKey: "settings.section.gitPrs",
-  title: "Git & PRs",
-  missingKey: "settings.unavailable.gitPrs",
-  missing:
-    "Git and pull-request settings are not configured from Desktop Settings; nothing here writes a commit, branch or pull request.",
-  whereKey: "settings.unavailable.gitPrsWhere",
-  where:
-    "The Inspector's git tab, opened with a Session, reads the branch, changed files and pull requests from the app server, and states the reason when pull requests cannot be read.",
-});
+// Every remaining placeholder says the same two things: what Settings cannot
+// do yet, and which real surface already holds that information (DESK-01). The
+// pointers name only in-app places verified to exist in this build — the
+// Enterprise workspace and General diagnostics.
+
 const policyUnavailable = unavailableSettingsSection("policy", {
   titleKey: "settings.section.policy",
   title: "Policy",
@@ -183,7 +215,7 @@ const SECTION_RENDERERS = {
   skills: { icon: Puzzle, component: SkillsSection },
   plugins: { icon: SlidersHorizontal, component: PluginsSection },
   sessions: { icon: History, component: SessionsSection },
-  "git-prs": { icon: GitBranch, component: gitPrsUnavailable },
+  "git-prs": { icon: GitBranch, component: GitPrsSection },
   repositories: { icon: Folder, component: RepositoriesSection },
   "agent-config": { icon: Bot, component: ModelsSection },
   general: { icon: SettingsIcon, component: GeneralSection },
@@ -204,9 +236,24 @@ const SECTION_RENDERERS = {
   }
 >;
 
+/**
+ * Availability overrides for sections whose backing is live app state rather
+ * than a statically present feature. Git & PRs renders the real Git panel when
+ * a Session is open and an honest no-Session state otherwise, so the dialog
+ * and search treat it as backed. `settingsSectionMeta.ts` stays conservative
+ * for the command palette, which registers its settings commands without a
+ * Session-aware context.
+ */
+const AVAILABILITY_OVERRIDES: Partial<
+  Record<SettingsSectionId, SettingsSectionMeta["availability"]>
+> = {
+  "git-prs": "available",
+};
+
 export const SETTINGS_SECTIONS: readonly SettingsSection[] =
   SETTINGS_SECTION_META.map((meta) => ({
     ...meta,
+    availability: AVAILABILITY_OVERRIDES[meta.id] ?? meta.availability,
     icon: SECTION_RENDERERS[meta.id].icon,
     component: SECTION_RENDERERS[meta.id].component,
   }));
