@@ -1,14 +1,18 @@
-//! `dirgha-hostd` CLI: `init`, `serve`, `host`, `head`, `anchor`, `fingerprint`, `pair`, `connect`.
+//! `dirgha-hostd` CLI: `init`, `serve`, `host`, `head`, `anchor`, `fingerprint`, `pair`, `connect`,
+//! `rotate-key`, `revoke`, `scrub-env`.
 //!
 //! `serve` is loopback only. `connect` is dial-out only: it opens one outbound connection and no
-//! listening socket. No privileges, no configuration beyond a state directory.
+//! listening socket. `scrub-env` is a pure JSON transform on stdin/stdout (no state directory).
+//! No privileges, no configuration beyond a state directory.
 
 use dirgha_hostd::dialout::{dial_out, DialOutConfig};
 use dirgha_hostd::session::ReconnectPolicy;
 use dirgha_hostd::{
     bind, load_or_create_channel_key, revoke_channel_peer, rotate_channel_key, serve, HostState, LOOPBACK,
 };
-use std::io::Write;
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 
 fn main() {
@@ -185,6 +189,7 @@ fn main() {
                 Err(e) => fail(&format!("cannot serialise the segment head: {e}")),
             }
         }
+        "scrub-env" => run_scrub_env(),
         "anchor" => {
             let heads: Vec<dirgha_core::segment::SegmentHead> = args
                 .iter()
@@ -222,9 +227,86 @@ fn print_fingerprint(state_dir: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Deserialize)]
+struct ScrubEnvRequest {
+    #[serde(default)]
+    schema: Option<String>,
+    env: BTreeMap<String, String>,
+    #[serde(default)]
+    appdir: Option<String>,
+    #[serde(rename = "pathSeparator", default)]
+    path_separator: Option<String>,
+}
+
+fn default_path_separator() -> char {
+    if cfg!(windows) {
+        ';'
+    } else {
+        ':'
+    }
+}
+
+fn scrub_env_delta(raw: &str) -> Result<dirgha_core::ScrubDelta, String> {
+    let request: ScrubEnvRequest =
+        serde_json::from_str(raw).map_err(|error| format!("invalid request JSON: {error}"))?;
+    if let Some(schema) = request.schema.as_deref() {
+        if schema != dirgha_core::EXEC_ENV_SCHEMA {
+            return Err(format!(
+                "unsupported schema {schema:?}; expected {:?}",
+                dirgha_core::EXEC_ENV_SCHEMA
+            ));
+        }
+    }
+    let separator = match request.path_separator.as_deref() {
+        None => default_path_separator(),
+        Some(":") => ':',
+        Some(";") => ';',
+        Some(other) => {
+            return Err(format!(
+                "pathSeparator must be \":\" or \";\", got {other:?}"
+            ))
+        }
+    };
+    Ok(dirgha_core::scrub_launcher_env(
+        &request.env,
+        request.appdir.as_deref(),
+        separator,
+    ))
+}
+
+/// CLI Subcommand: `dirgha-hostd scrub-env` (pure JSON transform: stdin request -> stdout delta).
+fn run_scrub_env() {
+    let mut raw = String::new();
+    let mut stdin = std::io::stdin();
+    if let Err(error) = stdin.read_to_string(&mut raw) {
+        scrub_env_fail(&format!("cannot read stdin: {error}"));
+    }
+    let delta = match scrub_env_delta(&raw) {
+        Ok(delta) => delta,
+        Err(message) => scrub_env_fail(&message),
+    };
+    match serde_json::to_string(&delta) {
+        Ok(json) => println!("{json}"),
+        Err(error) => scrub_env_fail(&format!("cannot serialise delta: {error}")),
+    }
+}
+
+fn scrub_env_fail(message: &str) -> ! {
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "error": {
+                "code": "INVALID_EXEC_ENV_REQUEST",
+                "message": message,
+            }
+        })
+    );
+    std::process::exit(2);
+}
+
 fn usage() {
     eprintln!(
-        "usage:\n  dirgha-hostd init  [--state <dir>] [--port <n>]\n  dirgha-hostd serve [--state <dir>] [--port <n>]\n  dirgha-hostd host  [--state <dir>]\n  dirgha-hostd fingerprint [--state <dir>]\n  dirgha-hostd pair  [--state <dir>] --fingerprint <orch-fingerprint> [--label <name>]\n  dirgha-hostd connect [--state <dir>] --relay <host:port> --slot <hex> [--pair] [--expect <fingerprint>] [--allow-remote] [--reconnect-attempts <n>] [--queue <n>] [--backoff-ms <n>]\n  dirgha-hostd rotate-key [--state <dir>]\n  dirgha-hostd revoke [--state <dir>] --fingerprint <peer-fingerprint> [--reason <text>]"
+        "usage:\n  dirgha-hostd init  [--state <dir>] [--port <n>]\n  dirgha-hostd serve [--state <dir>] [--port <n>]\n  dirgha-hostd host  [--state <dir>]\n  dirgha-hostd fingerprint [--state <dir>]\n  dirgha-hostd pair  [--state <dir>] --fingerprint <orch-fingerprint> [--label <name>]\n  dirgha-hostd connect [--state <dir>] --relay <host:port> --slot <hex> [--pair] [--expect <fingerprint>] [--allow-remote] [--reconnect-attempts <n>] [--queue <n>] [--backoff-ms <n>]\n  dirgha-hostd rotate-key [--state <dir>]\n  dirgha-hostd revoke [--state <dir>] --fingerprint <peer-fingerprint> [--reason <text>]\n  dirgha-hostd scrub-env  # read {env, appdir?, pathSeparator?} JSON on stdin, write {remove, set} delta on stdout"
     );
 }
 

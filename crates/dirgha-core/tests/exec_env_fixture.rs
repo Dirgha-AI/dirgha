@@ -2,24 +2,26 @@
 //!
 //! `fixtures/exec-env/launcher-scrub-v1.json` is the single corpus for
 //! launcher/AppImage environment scrubbing: `app_server/env_scrub.py`,
-//! `desktop/src-tauri/src/sidecar.rs` (`scrub_launcher_env_with`) and the
-//! `dirgha-core` exec-env module planned in
-//! `docs/architecture/RUST-CONVERSION.md` section 3 all assert against it.
+//! `desktop/src-tauri/src/sidecar.rs` (`scrub_launcher_env_with`) and
+//! `dirgha_core::exec_env` (`crates/dirgha-core/src/exec_env.rs`) all assert
+//! against it.
 //!
 //! This file guards the fixture's `dirgha.exec-env/v1` shape so a bad edit
-//! cannot silently weaken the other suites. It deliberately does not
-//! re-implement the scrub: the behaviour comparison for the Python and Tauri
-//! implementations lives beside each implementation (so `cargo test
-//! --workspace` here stays cheap and does not pull the desktop crate in).
-//! When the `dirgha-core` exec-env module lands, compare
-//! `dirgha_core::exec_env`'s delta with each case's `expected` in this file.
+//! cannot silently weaken the other suites, and compares
+//! `dirgha_core::exec_env::scrub_launcher_env`'s delta with each case's
+//! `expected` (all cases, on every OS, because the pure function takes the
+//! path separator as an argument). The Python and Tauri comparisons live
+//! beside each implementation so `cargo test --workspace` stays cheap and
+//! does not pull the desktop crate in.
 
+use dirgha_core::{scrub_launcher_env, EXEC_ENV_SCHEMA};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 /// Relative to `crates/dirgha-core/tests/`, so it resolves to the repo root.
 const PARITY_FIXTURE: &str = include_str!("../../../fixtures/exec-env/launcher-scrub-v1.json");
 
-const SCHEMA: &str = "dirgha.exec-env/v1";
+const SCHEMA: &str = EXEC_ENV_SCHEMA;
 const INTERPRETER_VARS: [&str; 3] = ["PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP"];
 
 fn fixture() -> Value {
@@ -187,4 +189,53 @@ fn boundary_case_pins_the_sibling_prefix_decision() {
         !path.contains("/tmp/app.AppDir/bin"),
         "a child of appdir must be scrubbed, got {path:?}"
     );
+}
+
+#[test]
+fn dirgha_core_scrub_matches_every_fixture_case() {
+    let fixture = fixture();
+    let cases = cases(&fixture);
+    assert_eq!(cases.len(), 7, "the parity corpus has seven cases");
+
+    for case in cases {
+        let name = case["name"].as_str().unwrap_or("<unnamed>");
+        let appdir = case["appdir"].as_str().unwrap_or_default();
+        let separator = case["pathSeparator"]
+            .as_str()
+            .and_then(|value| value.chars().next())
+            .unwrap_or(':');
+        let env: BTreeMap<String, String> = env_of(case)
+            .iter()
+            .map(|(key, value)| {
+                (
+                    key.clone(),
+                    value
+                        .as_str()
+                        .unwrap_or_else(|| panic!("{name}: env value for {key} must be a string"))
+                        .to_owned(),
+                )
+            })
+            .collect();
+        let expected_remove = string_list(case, "/expected/remove");
+        let expected_set: BTreeMap<String, String> = set_of(case)
+            .iter()
+            .map(|(key, value)| {
+                (
+                    key.clone(),
+                    value
+                        .as_str()
+                        .unwrap_or_else(|| panic!("{name}: set value for {key} must be a string"))
+                        .to_owned(),
+                )
+            })
+            .collect();
+
+        let delta = scrub_launcher_env(
+            &env,
+            if appdir.is_empty() { None } else { Some(appdir) },
+            separator,
+        );
+        assert_eq!(delta.remove, expected_remove, "{name}: removed keys differ");
+        assert_eq!(delta.set, expected_set, "{name}: rewritten values differ");
+    }
 }

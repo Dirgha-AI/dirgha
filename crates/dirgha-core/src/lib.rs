@@ -7,10 +7,15 @@
 //! 4. **Safety Classes (`S0`/`S1`/`S2`) & L3 Lazy-Load Plugin Manifests**.
 
 
+pub mod exec_env;
 pub mod host;
 pub mod ml_dsa;
 pub mod segment;
 
+pub use exec_env::{
+    is_appimage_path, scrub_launcher_env, ScrubDelta, EXEC_ENV_SCHEMA, APPIMAGE_SCOPED_VARS,
+    INTERPRETER_VARS, PATH_LIST_VARS,
+};
 pub use segment::{verify_anchored_run, Anchor, AnchorReport, Segment, SegmentHead};
 pub use host::{
     verify_receipt_chain, verify_receipt_chain_with_key, ActionEnvelope, Host, HostError, HostManifest,

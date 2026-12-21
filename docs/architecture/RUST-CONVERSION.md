@@ -49,7 +49,7 @@ not the same as the desktop runtime using it.
 
 | Rank | Primitive | Existing Rust target(s) | Current owner(s) | Readiness | Leverage |
 |---|---|---|---|---|---|
-| 1 | **Sandbox / exec env** | `dirgha-core` (shared env policy), `native-host` (stdio surface), `desktop/src-tauri/src/sidecar.rs` (existing Rust twin). Sandbox backends would later target `dirgha-hostd` / `lokahi-gate`. | Launcher env scrub is duplicated in Rust (`desktop/src-tauri/src/sidecar.rs` `scrub_launcher_env_with`, with tests) and Python (`app_server/env_scrub.py`, tests in `app_server/test_env_scrub.py`). Sandboxing lives in TS `src/safety/sandbox/` and Python `app_server/_upstream/core/harness/sandbox.py`; `dirgha-hostd` honestly declares `CONTAINMENT_NONE`. | **Env scrub: mature** (two tested implementations, exact rule set). **Full sandbox: not mature in Rust** (no Rust bwrap/Seatbelt/Landlock/Windows backend crate). | Medium: runs at every sidecar launch and every child spawn; small code, but creates the Rust↔Python seam. |
+| 1 | **Sandbox / exec env** | `dirgha-core` (`crates/dirgha-core/src/exec_env.rs`, shared env policy), `dirgha-hostd` (`scrub-env` JSON CLI), `native-host` (stdio surface), `desktop/src-tauri/src/sidecar.rs` (existing Rust twin). Sandbox backends would later target `dirgha-hostd` / `lokahi-gate`. | Launcher env scrub now has a shared Rust module and CLI, but is still duplicated in Rust (`desktop/src-tauri/src/sidecar.rs` `scrub_launcher_env_with`, with fixture test) and Python (`app_server/env_scrub.py`, fixture test in `app_server/test_env_scrub.py`); neither consumer calls the Rust module yet. Sandboxing lives in TS `src/safety/sandbox/` and Python `app_server/_upstream/core/harness/sandbox.py`; `dirgha-hostd` honestly declares `CONTAINMENT_NONE`. | **Env scrub: mature** (shared fixture across Rust module, Tauri and Python; consumer wiring still pending). **Full sandbox: not mature in Rust** (no Rust bwrap/Seatbelt/Landlock/Windows backend crate). | Medium: runs at every sidecar launch and every child spawn; small code, but creates the Rust↔Python seam. |
 | 2 | **Policy decision** | `lokahi-gate` (gate + signed audit ledger + WASM C-ABI), `native-host` (`dirgha_gate_check` tool already exists). | Rust gate is consumed by TS via `extensions/firefox-mv3/lokahi_gate.wasm` (`src/safety/policy.ts` `evaluateLokahiGateSync`) and has 39 unit tests in `crates/lokahi-gate/src/lib.rs`. Desktop policy is still Python: `execution_security_policy.py`, `harness/policy.py`, `harness/permissions.py`, `harness/exec_policy.py`, `harness/command_guard.py`; TS rules live in `src/safety/permission-rules.ts`. | **Gate mature; policy decision not unified.** Rust gate and Python permission engine are different rule systems with different inputs. | High: evaluated before every tool call; needed for the "one approval model" goal. |
 | 3 | **Receipt chain / ledger** | `dirgha-core` (receipt chain `dirgha.host.receipt/v1`, segment anchors), `dirgha-hostd` (append-only fsynced ledger), `native-host`. | TS `src/receipts/` is mature for `dirgha.receipt/v1` with chain, Merkle checkpoints, trust store and frozen vectors (`src/receipts/vectors/receipts-v1.json`, `src/receipts/__tests__/vectors.test.ts`). Rust verifies its own `dirgha.host.receipt/v1` schema (`crates/dirgha-core/src/host.rs`). | **Mature separately, not unified.** Different schemas, no cross-language parity vectors, and no RFC 8785 JCS module in the Rust workspace. | Medium-high: offline verification without Node/Python and one chain across surfaces. |
 | 4 | **Approvals state** | `lokahi-gate` (S2 approval tickets/grants, `GrantStore`), `dirgha-core` types. No Rust runtime approval store. | TS `src/approvals/model.ts` + `src/approvals/store.ts` (JSONL hash-chained queue, statuses `pending/approved/denied/expired/cancelled`). Python upstream `domain/approval.py` + `application/approval_service.py` (SQLite, statuses `pending/approved_once/approved_session/denied/cancelled/expired`; desktop `approval/respond` delegates upstream). | **Not mature.** Two divergent state machines and persistence formats; Rust covers S2 gate tickets, not the runtime queue. | High for the unified-approvals goal, but requires model unification first. |
@@ -63,13 +63,34 @@ not be started until the parity/flag/packaging seam from #1 exists.
 
 ## 3. Phase-1 concrete slice: exec environment scrub
 
+### Phase-1 status (21 December 2026)
+
+| Piece | Status | Where |
+|---|---|---|
+| Shared scrub rules in Rust | **Implemented** — pure delta function taking the env map, optional appdir and path separator | `crates/dirgha-core/src/exec_env.rs`, re-exported from `crates/dirgha-core/src/lib.rs` |
+| Fixture-driven core parity tests | **Implemented** — all seven fixture cases, independent of the host OS | `crates/dirgha-core/tests/exec_env_fixture.rs`, plus module unit tests in `crates/dirgha-core/src/exec_env.rs` |
+| One-shot JSON CLI | **Implemented** as `dirgha-hostd scrub-env` (not `native-host`, see note below) | `crates/dirgha-hostd/src/main.rs` |
+| CLI integration test | **Implemented** — drives the real binary over stdin/stdout, including error exits | `crates/dirgha-hostd/tests/scrub_env.rs` |
+| Tauri fixture test | **Implemented** — existing local Rust twin checked against the same fixture | `desktop/src-tauri/src/sidecar.rs` |
+| Python fixture test | **Implemented** — local Python twin checked against the same fixture | `app_server/test_env_scrub.py` |
+| Python sidecar calls the Rust CLI | **Pending** — `app_server/env_scrub.py` still runs only its local Python implementation | `app_server/env_scrub.py` |
+| `DIRGHA_RUST_EXEC_ENV` flag and fallback | **Pending** — not read anywhere yet | `app_server/env_scrub.py` (planned) |
+| Packaging the CLI binary into the sidecar bundle | **Pending** — frozen sidecar has no host binary bundled today | `desktop/scripts/build-sidecar.py`, `desktop/scripts/prepare-sidecar.mjs` |
+| Tauri crate depends on `dirgha-core` | **Deferred** — Tauri keeps its local implementation for phase 1 | `desktop/src-tauri/Cargo.toml` |
+
+**Placement note:** the plan below originally named the `native-host` binary for the
+one-shot subcommand. The implemented slice puts `scrub-env` in `dirgha-hostd` instead
+(`crates/dirgha-hostd/src/main.rs`), which already depends on `dirgha-core`; `native-host`
+and the Python/Tauri consumers are still pending wiring to the CLI or module.
+
 ### What moves
 
 Move the **launcher environment scrub** rules into a single Rust implementation in the
-existing `dirgha-core` crate (new module, re-exported), and let the Python sidecar call
-that implementation through the existing `native-host` binary instead of its local
-`app_server/env_scrub.py` logic. This is the smallest hot-path primitive with a
-ready-made test corpus and a real latent drift bug.
+existing `dirgha-core` crate (`crates/dirgha-core/src/exec_env.rs`, re-exported), and let
+the Python sidecar call that implementation through the one-shot `scrub-env` CLI instead
+of its local `app_server/env_scrub.py` logic. The module and CLI are implemented; the
+Python/Tauri consumer switch is still pending (see the status table above). This is the
+smallest hot-path primitive with a ready-made test corpus and a real latent drift bug.
 
 Why this slice and not a larger one:
 
@@ -88,16 +109,19 @@ rule set and is explicitly not in phase 1.
 
 ### Interface
 
-Add a one-shot CLI subcommand to the existing `native-host` binary (alongside `audit`,
-`scan-repo`, `--mcp` in `crates/native-host/src/main.rs`), plus a Rust module in
-`dirgha-core` that owns the logic and unit tests. The CLI is a pure JSON transform so it
-is testable from Rust, Python and shell without a long-lived process.
+The Rust module owns the logic and unit tests: `scrub_launcher_env(env, appdir,
+path_separator) -> ScrubDelta` in `crates/dirgha-core/src/exec_env.rs`, re-exported from
+`crates/dirgha-core/src/lib.rs`. The one-shot CLI subcommand is implemented as
+`dirgha-hostd scrub-env` in `crates/dirgha-hostd/src/main.rs` (following the existing
+subcommand dispatch there); the plan originally named `native-host` for this subcommand.
+The CLI is a pure JSON transform so it is testable from Rust, Python and shell without a
+long-lived process.
 
-Contract (`dirgha.exec-env/v1`, planned):
+Contract (`dirgha.exec-env/v1`, implemented):
 
 ```text
-$ dirgha-native-host scrub-env
-stdin:
+$ dirgha-hostd scrub-env
+stdin (schema is optional; when present it must be dirgha.exec-env/v1):
 {
   "schema": "dirgha.exec-env/v1",
   "appdir": "/tmp/.mount_Dirgha123",
@@ -106,60 +130,71 @@ stdin:
 }
 stdout:
 {
-  "schema": "dirgha.exec-env/v1",
   "remove": ["PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "GTK_PATH"],
   "set": { "PATH": "/usr/bin:/bin", "LD_LIBRARY_PATH": "/usr/lib/x86_64-linux-gnu" }
 }
 ```
 
+`appdir` and `pathSeparator` are optional; `pathSeparator` defaults to `:` on POSIX and
+`;` on Windows and rejects anything else. The Rust function takes the separator as a
+`char` argument, so the same code runs both fixture separators on every OS.
+
 Semantics, matching the current pair with one deliberate fix:
 
-1. Always remove `PYTHONHOME`, `PYTHONPATH`, `PYTHONSTARTUP`.
+1. Always remove `PYTHONHOME`, `PYTHONPATH`, `PYTHONSTARTUP` when present.
 2. For `PATH`, `LD_LIBRARY_PATH`, `XDG_DATA_DIRS`: split on the supplied path separator
    (`:` POSIX, `;` Windows), drop empty entries and AppImage-scoped entries, then:
    remove the variable if nothing remains; set it only when the filtered value differs
    from the input; leave it untouched (not in the delta) when unchanged, preserving the
-   existing Tauri "unchanged host values stay inherited" behaviour.
+   existing Tauri "unchanged host values stay inherited" behaviour. An empty input value
+   is left untouched.
 3. For the eight AppImage-scoped GTK/GLib variables (`GTK_DATA_PREFIX`, `GTK_EXE_PREFIX`,
    `GTK_PATH`, `GTK_IM_MODULE_FILE`, `GDK_PIXBUF_MODULE_FILE`, `GSETTINGS_SCHEMA_DIR`,
    `GI_TYPELIB_PATH`, `GIO_MODULE_DIR`): remove only when non-empty and AppImage-scoped.
 4. An entry is AppImage-scoped when it contains `squashfs-root`, contains `/.mount_`,
    equals `appdir` after trimming trailing `/`, or starts with `appdir` followed by `/`.
-5. Output arrays/keys are sorted; malformed JSON or wrong `schema` exits non-zero and
-   writes nothing, so callers apply either a complete delta or none.
+5. Output `remove` is sorted and `set` keys are sorted (`BTreeMap`); the CLI writes only
+   `{remove, set}` to stdout and exits 0. Malformed JSON, missing or non-string `env`, an
+   invalid `pathSeparator`, or a wrong `schema` exits 2 with an error JSON object on
+   stderr and writes nothing to stdout, so callers apply either a complete delta or none.
 
-**Deliberate parity fix:** Python `_in_appimage` currently uses
+**Deliberate parity fix:** the old Python `_in_appimage` used
 `os.path.abspath(value).startswith(os.path.abspath(appdir))` without a separator boundary,
 while Rust checks exact equality or `appdir` + `/`. For `appdir=/tmp/app.AppDir` and a
-sibling `/tmp/app.AppDir2/bin`, Python treats the sibling as bundled and Rust keeps it.
-Phase 1 adopts the Rust boundary-exact behaviour and updates the Python fallback to match;
-a parity fixture pins this case.
+sibling `/tmp/app.AppDir2/bin`, Python treated the sibling as bundled and Rust keeps it.
+Both the Rust module and `app_server/env_scrub.py` now use boundary-exact appdir matching;
+the fixture case `appdir_boundary_sibling` pins it. The Python relative-path resolution
+difference remains documented in the fixture's `knownDivergences` block.
 
 ### Consumer wiring
 
+Status: **pending** — the module and CLI exist, but no consumer calls them yet.
+
 - `app_server/env_scrub.py`: add a native path controlled by the flag below. Resolve
-  `dirgha-native-host` the same way `app_server/kernel.py` does (PATH or repo release
-  build), run `scrub-env` once with the current environment, apply `remove`/`set` to
-  `os.environ`; on flag off, missing binary, non-zero exit or invalid output, run the
-  existing local function and emit a single diagnostic line. The frozen sidecar has no
-  `dirgha-native-host` bundled today (neither `desktop/scripts/build-sidecar.py` nor
-  `desktop/scripts/prepare-sidecar.mjs` references it), so packaging is part of this
-  slice, not an assumption.
-- `desktop/src-tauri/src/sidecar.rs`: keep its existing Rust implementation for phase 1
-  (it is already Rust and runs before spawn), but add a fixture-driven test so the Tauri
-  path is proven equal to the new crate. The Tauri crate is its own workspace
+  the host binary the same way `app_server/kernel.py` resolves `dirgha-native-host`
+  (PATH or repo release build), run `scrub-env` once with the current environment, apply
+  `remove`/`set` to `os.environ`; on flag off, missing binary, non-zero exit or invalid
+  output, run the existing local function and emit a single diagnostic line. The frozen
+  sidecar has no `dirgha-native-host` (or `dirgha-hostd`) bundled today (neither
+  `desktop/scripts/build-sidecar.py` nor `desktop/scripts/prepare-sidecar.mjs` references
+  it), so packaging is still pending, not an assumption.
+- `desktop/src-tauri/src/sidecar.rs`: keeps its existing Rust implementation for phase 1
+  (it is already Rust and runs before spawn) and already has the fixture-driven test so
+  the Tauri path is proven equal to the new crate. The Tauri crate is its own workspace
   (`desktop/src-tauri/Cargo.toml` has `[workspace]`), so making it depend on `dirgha-core`
   directly is deferred to avoid pulling the crate graph into the desktop build in phase 1.
 
 ### Parity tests
 
-Shared fixture (planned) consumed by all three implementations:
+Shared fixture consumed by all implementations (implemented):
 
 ```text
-fixtures/exec-env/launcher-scrub-v1.json   # schema, cases, expected {remove,set}
-crates/dirgha-core/tests/exec_env_parity.rs  # reads fixture
-desktop/src-tauri/src/sidecar.rs tests       # reads fixture (or copies generated cases)
-app_server/test_env_scrub.py                 # reads same fixture
+fixtures/exec-env/launcher-scrub-v1.json        # schema, cases, expected {remove,set}
+crates/dirgha-core/src/exec_env.rs              # module unit tests, including all 7 fixture cases
+crates/dirgha-core/tests/exec_env_fixture.rs    # fixture shape + dirgha_core delta parity
+crates/dirgha-hostd/tests/scrub_env.rs          # real scrub-env binary parity + error contract
+desktop/src-tauri/src/sidecar.rs tests          # reads fixture (platform-separator cases)
+app_server/test_env_scrub.py                    # reads same fixture
 ```
 
 Cases derived from the existing tests in `sidecar.rs` and `app_server/test_env_scrub.py`:
@@ -177,14 +212,16 @@ Cases derived from the existing tests in `sidecar.rs` and `app_server/test_env_s
 
 The Rust job already exists in `.github/workflows/ci.yml` (`rust`, matrix
 Ubuntu/Windows/macOS) and runs `cargo test --workspace` plus
-`cargo build --release -p native-host`. Phase 1 adds:
+`cargo build --release -p native-host`. The implemented tests are picked up by that
+workspace run; the targeted commands are `cargo test -p dirgha-core` (module unit tests
+plus `crates/dirgha-core/tests/exec_env_fixture.rs`) and `cargo test -p dirgha-hostd`
+(including `crates/dirgha-hostd/tests/scrub_env.rs`). No workflow file was changed in
+this slice; add a named step (`cargo test -p dirgha-core exec_env`) only if failure
+legibility is needed.
 
-- the fixture-driven parity test to `dirgha-core`, which `cargo test --workspace` already
-  executes on all three OSes; add a named step (`cargo test -p dirgha-core exec_env`) only
-  if failure legibility is needed;
-- the Python fixture parity in the existing `app-server-python` job, which already runs
-  `python -m unittest app_server.test_env_scrub app_server.test_sandbox_probe -v`;
-- a packaging check that the built `dirgha-native-host` binary is present in the packaged
+- The Python fixture parity already runs in the existing `app-server-python` job, which
+  runs `python -m unittest app_server.test_env_scrub app_server.test_sandbox_probe -v`.
+- **Pending:** a packaging check that the built host binary is present in the packaged
   sidecar bundle when the flag is enabled, or that the fallback path is taken when absent.
 
 No new workflow is required for the Rust gate.
@@ -193,22 +230,24 @@ No new workflow is required for the Rust gate.
 
 | Risk | Concrete exposure here | Mitigation |
 |---|---|---|
-| **Two implementations / contract drift** | Three copies exist during phase 1 (new `dirgha-core` module, existing `sidecar.rs`, Python fallback). The prefix-boundary divergence is already latent. | One shared fixture, schema tag `dirgha.exec-env/v1`, fail-closed on malformed input, fixture includes the known divergence. Delete the Python rule logic only after one release with no fallback. |
+| **Two implementations / contract drift** | Three copies exist during phase 1 (new `dirgha-core` module, existing `sidecar.rs`, Python fallback); consumers are not switched yet. The prefix-boundary divergence is fixed in Rust and Python and pinned by the fixture. | One shared fixture, schema tag `dirgha.exec-env/v1`, fail-closed on malformed input, fixture keeps the known divergence cases. Delete the Python rule logic only after one release with no fallback. |
 | **RPC parity** | No `dirgha.rpc` method is added or changed; the CLI subcommand is outside the 128-method contract. | Keep `protocol/app-server.schema.json` untouched; run the existing `protocol:check` and contract-inventory tests unchanged. If a later phase exposes this over `dirgha.rpc`, update schema, generated types and `desktop/src/rpc/contract-inventory.test.ts` together. |
-| **Packaging** | Frozen sidecar bundle is Python-only and currently has no `dirgha-native-host`; the sidecar runs without a system Rust toolchain. | Bundle the release `dirgha-native-host` beside the sidecar or in Tauri resources; resolve bundle-relative path before PATH; keep Python fallback so an absent binary degrades to today's behaviour. Add bundle check to the sidecar build test path. |
+| **Packaging** | Frozen sidecar bundle is Python-only and currently has no `dirgha-native-host` or `dirgha-hostd`; the sidecar runs without a system Rust toolchain. | Pending: bundle the release host binary beside the sidecar or in Tauri resources; resolve bundle-relative path before PATH; keep Python fallback so an absent binary degrades to today's behaviour. Add bundle check to the sidecar build test path. |
 | **Memory expectation** | Scrub is a startup-only, small allocation path; it will not visibly move the 86–112 MB sidecar figure. | State the win honestly: this phase removes a duplicate rule set and proves parity/flag/packaging. Memory movement is judged only when policy/provider/session paths move, against the perf README's measured baseline. |
 | **Cross-workspace build coupling** | `desktop/src-tauri` is a separate Cargo workspace; adding `dirgha-core` as a path dependency changes its build graph. | Phase 1 does not add that dependency; Tauri keeps its tested local implementation and is checked against the same fixture. |
 
 ### Rollback and flag plan
 
-- Flag: `DIRGHA_RUST_EXEC_ENV`, read once at sidecar startup in `app_server/env_scrub.py`.
-  `0`/unset = existing Python implementation (default for the first release); `1` = call
-  `dirgha-native-host scrub-env` and apply the delta, falling back to Python on any
-  failure with a diagnostic line.
-- Rollout: land the Rust module, CLI subcommand, fixture and three test consumers with the
-  flag default off; enable it in CI/e2e; after one release cycle with green parity, flip
-  the default to on while keeping fallback; remove the Python rule logic only after a
-  further release with no fallback diagnostics.
+- Flag (**pending**): `DIRGHA_RUST_EXEC_ENV`, read once at sidecar startup in
+  `app_server/env_scrub.py`. `0`/unset = existing Python implementation (default for the
+  first release); `1` = call `dirgha-hostd scrub-env` (or a native-host wrapper if one is
+  added) and apply the delta, falling back to Python on any failure with a diagnostic
+  line.
+- Rollout: the Rust module, `scrub-env` CLI and fixture tests have landed; still pending
+  are the Python consumer call, the flag defaulting to off, packaging, and enabling it in
+  CI/e2e. After one release cycle with green parity, flip the default to on while keeping
+  fallback; remove the Python rule logic only after a further release with no fallback
+  diagnostics.
 - Rollback: set the flag to `0` (no code revert, no data migration). The operation is
   idempotent and mutates only the sidecar process environment before serving; both paths
   produce identical deltas on the fixture corpus. There is no RPC, database or receipt
