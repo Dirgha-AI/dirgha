@@ -64,6 +64,9 @@ jobs:
       - name: Safety and receipts micro-benchmark
         if: runner.os == 'Linux'
         run: node scripts/bench-safety.mjs --json --out bench-safety.json
+      - name: Safety benchmark regression gate
+        if: runner.os == 'Linux'
+        run: node scripts/check-bench-regression.mjs --candidate bench-safety.json
       - name: Upload safety benchmark report
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -100,6 +103,10 @@ jobs:
         run: node scripts/design-conformance.mjs --check
       - name: Docs truth
         run: node scripts/docs-truth.mjs
+      - name: Doc paths exist
+        run: node scripts/check-doc-paths.mjs
+      - name: Public docs clean
+        run: node scripts/check-public-docs.mjs
       - name: Docs and freeze gates
         run: npm run docs:gates
 

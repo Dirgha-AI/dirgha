@@ -33,9 +33,13 @@ import {
 } from "../../app/projectPresentation";
 import type { Project, Thread } from "../../generated/app-server";
 import type { DesktopDestination } from "../../app/useDesktopUi";
-import { matchesKeybinding } from "../../app/settings/keybindings";
+import { parseChord } from "../../app/settings/chords";
+import {
+  effectiveChord,
+  matchesKeybinding,
+} from "../../app/settings/keybindings";
 import type { SidecarStatus } from "../../rpc/contracts";
-import { modKey } from "../../platform/modKey";
+import { isMacPlatform, modKey } from "../../platform/modKey";
 import { runtimePhaseLabel } from "./runtimePhaseLabel";
 import { SessionTree } from "./SessionTree";
 import { matchesThreadQuery } from "./sessionTree.logic";
@@ -107,6 +111,25 @@ function projectDescription(project: Project): string {
   return `…/${segments.slice(-2).join("/")}`;
 }
 
+/**
+ * Translate a bound command chord into the ARIA `aria-keyshortcuts` syntax
+ * (`Control+N`; `Meta+N` on macOS). Returns undefined when the command has no
+ * valid binding, so an attribute is never invented.
+ */
+function ariaShortcutFor(commandId: string): string | undefined {
+  const text = effectiveChord(commandId);
+  const chord = text ? parseChord(text) : null;
+  if (!chord) return undefined;
+  const mac = isMacPlatform();
+  const modifiers = new Set<string>();
+  if (chord.mod) modifiers.add(mac ? "Meta" : "Control");
+  if (chord.ctrl) modifiers.add("Control");
+  if (chord.meta) modifiers.add("Meta");
+  if (chord.alt) modifiers.add("Alt");
+  if (chord.shift) modifiers.add("Shift");
+  return [...modifiers, chord.key].join("+");
+}
+
 export function DesktopSidebar({
   projects,
   threads,
@@ -137,6 +160,9 @@ export function DesktopSidebar({
 }: DesktopSidebarProps) {
   const { t } = useTranslation();
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const newThreadShortcut = ariaShortcutFor("action.new-thread");
+  const paletteShortcut = ariaShortcutFor("nav.command-palette");
+  const settingsShortcut = ariaShortcutFor("nav.settings");
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const selectedProject =
     projects.find((project) => project.id === selectedProjectId) ?? null;
@@ -284,6 +310,7 @@ export function DesktopSidebar({
             type="button"
             onClick={onCreateThread}
             disabled={busy || !canCreateThread}
+            aria-keyshortcuts={newThreadShortcut}
           >
             <Plus size={16} strokeWidth={1.9} />
             {t("sidebar.newThread", "New Session")}
@@ -455,6 +482,7 @@ export function DesktopSidebar({
             onClick={onOpenCommandPalette}
             title={`${modKey()}K`}
             aria-label={t("sidebar.commandPalette", "Command palette")}
+            aria-keyshortcuts={paletteShortcut}
           >
             <Search size={16} />
             {t("sidebar.commandPalette", "Command palette")}
@@ -465,6 +493,7 @@ export function DesktopSidebar({
           type="button"
           data-active={settingsOpen}
           onClick={onOpenSettings}
+          aria-keyshortcuts={settingsShortcut}
         >
           <Settings size={16} />
           {t("sidebar.settings", "Settings")}

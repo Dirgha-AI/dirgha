@@ -9,6 +9,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../../app/i18n";
+import { setKeybinding } from "../../app/settings/keybindings";
 import { useCommandKeybindings } from "../../app/useCommandKeybindings";
 import type { Project, Thread } from "../../generated/app-server";
 import type { SidecarStatus } from "../../rpc/contracts";
@@ -90,6 +91,7 @@ function renderSidebar(
         drawer={options.drawer}
         inert={false}
         onRevealDrawer={onRevealDrawer}
+        onOpenCommandPalette={palette}
         onDestination={noop}
         onOpenSettings={noop}
         onQueryChange={onQueryChange}
@@ -164,6 +166,29 @@ describe("DesktopSidebar keyboard routing", () => {
 
     expect(onCreateThread).toHaveBeenCalledTimes(1);
     expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("exposes the real global bindings via aria-keyshortcuts on sidebar actions", () => {
+    renderSidebar();
+
+    const newSession = screen.getByRole("button", { name: /New Session/ });
+    expect(newSession.getAttribute("aria-keyshortcuts")).toBe("Control+N");
+    const palette = screen.getByRole("button", { name: "Command palette" });
+    expect(palette.getAttribute("aria-keyshortcuts")).toBe("Control+K");
+    const settings = screen.getByRole("button", { name: "Settings" });
+    expect(settings.getAttribute("aria-keyshortcuts")).toBe("Control+,");
+
+    // Ctrl/Cmd+K is owned by the shell dispatcher, not the search input.
+    const search = screen.getByRole("textbox", { name: "Search Sessions" });
+    expect(search.getAttribute("aria-keyshortcuts")).toBeNull();
+  });
+
+  it("reflects remapped keybindings in aria-keyshortcuts", () => {
+    expect(setKeybinding("nav.settings", "Mod+Shift+,")).toMatchObject({ ok: true });
+    renderSidebar();
+
+    const settings = screen.getByRole("button", { name: "Settings" });
+    expect(settings.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+,");
   });
 
   it("clears and blurs Sessions search on Escape without dismissing an outer layer", () => {
