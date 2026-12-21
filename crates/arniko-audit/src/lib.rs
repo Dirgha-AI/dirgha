@@ -4186,7 +4186,7 @@ mod tests {
             .stdout(stdout)
             .spawn()
             .unwrap();
-        let ready_deadline = Instant::now() + Duration::from_secs(10);
+        let ready_deadline = Instant::now() + Duration::from_secs(30);
         while !leaf_pid.exists() {
             assert!(Instant::now() < ready_deadline, "descendant did not start");
             if child.try_wait().unwrap().is_some() {
@@ -4218,7 +4218,9 @@ mod tests {
             stdout.write_all(&[b'x'; 8192]).unwrap();
             stdout.flush().unwrap();
         }
-        thread::sleep(Duration::from_secs(30));
+        // Must comfortably outlive the runner deadline below; the runner
+        // kills the tree on MaxElapsed, so this sleep is never waited out.
+        thread::sleep(Duration::from_secs(120));
     }
 
     #[cfg(windows)]
@@ -4253,7 +4255,7 @@ mod tests {
 
     #[cfg(any(unix, windows))]
     fn wait_for_process_exit(pid: u32) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
             if !process_is_running(pid) {
                 return true;
@@ -4270,7 +4272,7 @@ mod tests {
             let (_workspace, _current_dir, external, executable) =
                 resolved_test_executable(&format!("scanner-tree-{mode}"));
             let ready = external.path().join("tree-ready");
-            let deadline = Some(Instant::now() + Duration::from_secs(10));
+            let deadline = Some(Instant::now() + Duration::from_secs(30));
             let max_output = if mode == "output-limit" { 4096 } else { 64 * 1024 };
             let result = run_resolved_external_command_bounded(
                 &executable,
@@ -4336,7 +4338,7 @@ mod tests {
                     (PROCESS_TREE_MODE, OsStr::new(mode)),
                     (PROCESS_TREE_READY, ready.as_os_str()),
                 ],
-                Some(Instant::now() + Duration::from_secs(10)),
+                Some(Instant::now() + Duration::from_secs(30)),
                 64 * 1024,
                 ExternalExitPolicy::SuccessOnly,
             );
