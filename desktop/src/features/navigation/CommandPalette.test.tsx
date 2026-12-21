@@ -233,6 +233,51 @@ describe("CommandPalette", () => {
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("opens with the first available option active", async () => {
+    renderPalette();
+    const input = screen.getByRole("combobox");
+    const listbox = screen.getByRole("listbox", { name: "Suggestions" });
+
+    await waitFor(() => {
+      const activeId = listbox.getAttribute("aria-activedescendant");
+      expect(activeId).toBeTruthy();
+      const active = document.getElementById(activeId ?? "");
+      expect(active?.getAttribute("role")).toBe("option");
+      expect(active?.getAttribute("aria-selected")).toBe("true");
+    });
+
+    const firstAvailable = Array.from(
+      document.querySelectorAll<HTMLElement>('[cmdk-item=""]'),
+    ).find((item) => item.getAttribute("aria-disabled") !== "true");
+    expect(firstAvailable).toBeTruthy();
+    const activeId = listbox.getAttribute("aria-activedescendant");
+    expect(activeId).toBe(firstAvailable?.id);
+    expect(input.getAttribute("aria-activedescendant")).toBe(activeId);
+  });
+
+  it("keeps an active option after filtering", async () => {
+    renderPalette();
+    const input = screen.getByRole("combobox");
+    const listbox = screen.getByRole("listbox", { name: "Suggestions" });
+
+    fireEvent.change(input, { target: { value: "Agents" } });
+    await waitFor(() => expect(screen.queryByText("Control Plane")).toBeNull());
+
+    await waitFor(() => {
+      const activeId = listbox.getAttribute("aria-activedescendant");
+      expect(activeId).toBeTruthy();
+      const active = document.getElementById(activeId ?? "");
+      expect(active?.getAttribute("role")).toBe("option");
+      expect(active?.getAttribute("aria-selected")).toBe("true");
+      expect(active?.getAttribute("aria-disabled")).not.toBe("true");
+      const visibleOptions = Array.from(
+        document.querySelectorAll<HTMLElement>('[cmdk-item=""]'),
+      ).filter((item) => item.getAttribute("aria-disabled") !== "true");
+      expect(visibleOptions.length).toBeGreaterThan(0);
+      expect(active).toBe(visibleOptions[0]);
+    });
+  });
+
   it("opens a settings section and closes", async () => {
     const { props, context } = renderPalette();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "General" } });

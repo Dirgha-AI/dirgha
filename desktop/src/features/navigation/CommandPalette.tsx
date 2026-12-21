@@ -159,15 +159,15 @@ export function CommandPalette({
     setSessionResults([]);
     setFileLoading(false);
     setFileError(null);
-    setSelectedValue("");
+    // Leave `selectedValue` empty so cmdk's own registration pass selects the
+    // first available (non-disabled) option on open. Writing `""` here after
+    // cmdk has auto-selected would clear `aria-selected` and
+    // `aria-activedescendant` until the first arrow key.
   }, [open]);
 
-  // A new query starts with no stale selection; once ranked provider results
-  // land, select the top result so Enter opens it and arrows walk the list.
-  useEffect(() => {
-    setSelectedValue("");
-  }, [query]);
-
+  // Once ranked provider results land, select the top result so Enter opens it
+  // and arrows walk the list. Query changes are otherwise handled by cmdk,
+  // which selects the first available match when the search changes.
   useEffect(() => {
     if (!open || query.trim() === "") {
       if (!open) setSelectedValue("");
