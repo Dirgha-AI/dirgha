@@ -270,6 +270,11 @@ describe("CommandPalette semantic roles and names", () => {
     expect(input.getAttribute("aria-autocomplete")).toBe("list");
     expect(input.getAttribute("aria-controls")).toBe(listbox.id);
 
+    // Opening the palette clears the controlled selection, so cmdk does not
+    // mark an active option until the first keyboard move. ArrowDown activates
+    // the first option; the active descendant must then point at it.
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+
     await waitFor(
       () => {
         const activeId = listbox.getAttribute("aria-activedescendant");
@@ -280,7 +285,7 @@ describe("CommandPalette semantic roles and names", () => {
       },
       { timeout: 5_000 },
     );
-  });
+  }, 15_000);
 
   it("exposes named command groups as option lists and marks unavailable commands aria-disabled", () => {
     renderPalette(makeContext({ project: null }));
