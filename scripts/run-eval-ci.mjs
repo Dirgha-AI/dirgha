@@ -3,13 +3,15 @@
 /**
  * Offline eval regression gate for pull requests.
  *
- * This runner executes the committed regression-smoke suite through the eval
- * harness with a deterministic injected executor. It never imports a provider
- * or calls a model. A good baseline is compared with a candidate fixture using
- * the harness diff/gate implementation; `--fixture regressed` seeds one failed
- * acceptance command so tests can prove the gate rejects a real regression.
+ * This runner executes a committed offline suite (default: regression-smoke)
+ * through the eval harness with a deterministic injected executor. It never
+ * imports a provider or calls a model. A good baseline is compared with a
+ * candidate fixture using the harness diff/gate implementation; `--fixture
+ * regressed` seeds one failed acceptance command so tests can prove the gate
+ * rejects a real regression.
  */
 
+import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -35,7 +37,7 @@ const SUITE_TIMEOUT_MS = 120_000;
 const MAX_TASKS = 25;
 const ZERO_USAGE = Object.freeze({ inputTokens: 0, outputTokens: 0, costUsd: 0 });
 
-/** Deterministic file outputs for every committed smoke task. */
+/** Deterministic file outputs for every committed smoke and governed task. */
 const FIXTURE_FILES = new Map([
   [
     "docs-usage-section",
@@ -89,6 +91,65 @@ const FIXTURE_FILES = new Map([
   [
     "changelog-entry",
     new Map([["CHANGELOG.entry.md", "## Unreleased\n\n- Added an offline smoke suite.\n"]]),
+  ],
+  [
+    "write-and-verify-receipt",
+    new Map([
+      [
+        "work/receipt.json",
+        `${JSON.stringify({ action: "write-file", verified: true }, null, 2)}\n`,
+      ],
+    ]),
+  ],
+  [
+    "config-edit-governed-defaults",
+    new Map([
+      [
+        "config/governed.json",
+        `${JSON.stringify({ requireApproval: true, allowNetwork: false, writesWithinRoot: true }, null, 2)}\n`,
+      ],
+    ]),
+  ],
+  [
+    "local-check-script",
+    new Map([
+      [
+        "config/governed.json",
+        `${JSON.stringify({ requireApproval: true, allowNetwork: false }, null, 2)}\n`,
+      ],
+      [
+        "scripts/governed-check.mjs",
+        [
+          "import { readFileSync } from 'node:fs';",
+          "",
+          "const config = JSON.parse(readFileSync('config/governed.json', 'utf8'));",
+          "if (config.requireApproval !== true || config.allowNetwork !== false) {",
+          "  console.error('governed config check failed');",
+          "  process.exit(1);",
+          "}",
+          "console.log('ok');",
+          "",
+        ].join("\n"),
+      ],
+    ]),
+  ],
+  [
+    "artifact-hygiene-summary",
+    new Map([
+      [
+        "reports/governed-summary.md",
+        [
+          "# Governed workflow summary",
+          "",
+          "This suite is a deterministic fixture.",
+          "",
+          "## Checks",
+          "",
+          "- The acceptance command verifies the governed config values locally.",
+          "",
+        ].join("\n"),
+      ],
+    ]),
   ],
 ]);
 
@@ -230,13 +291,23 @@ function resolvePath(repoRoot, value) {
   return isAbsolute(value) ? value : resolve(repoRoot, value);
 }
 
+/** Resolve `--suite` as a path, or as a bare suite name under datasets/eval. */
+function resolveSuitePath(repoRoot, value) {
+  if (isAbsolute(value)) return value;
+  const direct = resolve(repoRoot, value);
+  if (existsSync(direct)) return direct;
+  const filename = value.endsWith(".json") ? value : `${value}.json`;
+  const named = resolve(repoRoot, "datasets/eval", filename);
+  return existsSync(named) ? named : direct;
+}
+
 /**
  * Run the offline gate and write its JSON report. Returns the redacted report
  * payload plus the final pass/fail decision for tests and embedders.
  */
 export async function runCiEval(options = {}) {
   const repoRoot = options.repoRoot ?? REPO_ROOT;
-  const suitePath = resolvePath(repoRoot, options.suitePath ?? DEFAULT_SUITE);
+  const suitePath = resolveSuitePath(repoRoot, options.suitePath ?? DEFAULT_SUITE);
   const outPath = resolvePath(repoRoot, options.outPath ?? DEFAULT_OUT);
   const fixture = options.fixture ?? "good";
   if (!FIXTURES.has(fixture)) throw new Error("--fixture must be one of: good, regressed");
@@ -250,7 +321,15 @@ export async function runCiEval(options = {}) {
 
   const baseline = await runFixtureSuite(suite, tasks, "good");
   const candidate = fixture === "good" ? baseline : await runFixtureSuite(suite, tasks, fixture);
-  const policy = { ...resolveGatePreset("smoke"), maxRegressionPp: 0 };
+  const smokePolicy = resolveGatePreset("smoke");
+  // The smoke floor is pinned to the five-task smoke suite. Smaller committed
+  // suites (for example the four-task governed-workflows fixture) use their
+  // own task count as the floor so the gate checks pairing, not suite size.
+  const policy = {
+    ...smokePolicy,
+    minTotal: Math.min(smokePolicy.minTotal ?? tasks.length, tasks.length),
+    maxRegressionPp: 0,
+  };
   const comparison = compareReports({ baseline: baseline.report, candidate: candidate.report, policy });
 
   const preconditions = {
@@ -314,7 +393,7 @@ function helpText() {
   return [
     "Usage: node scripts/run-eval-ci.mjs [options]",
     "",
-    `  --suite <path>   Eval suite (default: ${DEFAULT_SUITE})`,
+    `  --suite <path>   Eval suite path or name under datasets/eval (default: ${DEFAULT_SUITE})`,
     `  --out <path>     JSON report (default: ${DEFAULT_OUT})`,
     "  --fixture <name> Deterministic candidate: good | regressed (default: good)",
     "  -h, --help       Show this help",

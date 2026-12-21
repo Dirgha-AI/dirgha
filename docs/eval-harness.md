@@ -883,8 +883,25 @@ The suite is fixture-only: it makes no model claim and reports no benchmark or
 model results. Validate it with the suite parser (the command in
 `datasets/eval/README.md`, substituting the filename), or run it against a
 model with `dirgha eval run datasets/eval/governed-workflows.json` (that path
-uses the agent-loop executor and spends tokens). `scripts/run-eval-ci.mjs`
-accepts `--suite <path>`, but its built-in `FIXTURE_FILES` map only covers the
-`regression-smoke` task ids and fails closed on unknown ids; to run this suite
-through the offline CI gate, add deterministic fixture outputs for these four
-ids to `FIXTURE_FILES` in `scripts/run-eval-ci.mjs` first.
+uses the agent-loop executor and spends tokens).
+
+It also runs through the offline CI gate, with no model or network call. After
+`npm ci && npm run build` (Node 24; the runner imports `dist/eval/`), run:
+
+```bash
+node scripts/run-eval-ci.mjs --suite governed-workflows
+# equivalent explicit path:
+node scripts/run-eval-ci.mjs --suite datasets/eval/governed-workflows.json
+```
+
+`--suite` accepts either a path or a bare suite name resolved under
+`datasets/eval/`. The report is written to `eval-ci-report/report.json` (or
+`--out <path>`) and the command exits `0` when the gate passes. `FIXTURE_FILES`
+in `scripts/run-eval-ci.mjs` holds deterministic outputs for all four task ids
+(receipt JSON, governed config, the check script plus config, and the summary
+Markdown) and still fails closed on any unknown id. The gate keeps the `smoke`
+preset with `maxRegressionPp: 0`, but lowers `minTotal` to the suite's task
+count when the suite is smaller than the five-task smoke suite, so this
+four-task suite is gated on pairing and zero regressions rather than rejected
+for size. `regression-smoke` behavior, including `--fixture regressed`, is
+unchanged.
