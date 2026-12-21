@@ -277,8 +277,41 @@ async fn sso_cancel(
         .map_err(|error| BridgeError::new("BRIDGE_TASK_FAILED", format!("SSO cancel task failed: {error}"), true))?
 }
 
+/// Host-side glibc tuning applied before Tauri/WebKit start on Linux.
+///
+/// `MALLOC_ARENA_MAX=2` caps glibc's per-thread malloc arenas (default: up to
+/// 8 * cores). Each arena reserves a 64 MiB address-space chunk and retains
+/// freed pages, which inflates RSS in a process that spawns many short-lived
+/// threads (Tauri async runtime, sidecar bridge, LSP/SSO workers). Two arenas
+/// keep contention low while bounding that bloat.
+///
+/// This is low-risk: it only affects glibc's allocator, not WebKit rendering
+/// (deliberately no `WEBKIT_*` overrides here). The effect is unmeasured until
+/// the memory harness runs on a rebuilt AppImage
+/// (`desktop/scripts/measure-memory.mjs`).
+fn linux_memory_env_defaults() -> &'static [(&'static str, &'static str)] {
+    &[("MALLOC_ARENA_MAX", "2")]
+}
+
+/// Apply Linux memory defaults only when the user has not already set them.
+/// Edition 2021: `std::env::set_var` is safe here (it became `unsafe` only in
+/// edition 2024). Called at the top of `run()`, before any thread is spawned,
+/// so no concurrent environment access is possible. Child processes (sidecar,
+/// LSPs) inherit the value.
+#[cfg(target_os = "linux")]
+fn apply_linux_memory_env_defaults() {
+    for (key, value) in linux_memory_env_defaults() {
+        if std::env::var_os(key).is_none() {
+            std::env::set_var(key, value);
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    apply_linux_memory_env_defaults();
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -348,4 +381,19 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linux_memory_env_defaults_caps_glibc_arenas_only() {
+        let defaults = linux_memory_env_defaults();
+        assert_eq!(defaults, &[("MALLOC_ARENA_MAX", "2")]);
+        // Guard against accidental WebKit rendering overrides creeping in.
+        for (key, _) in defaults {
+            assert!(!key.starts_with("WEBKIT_"), "unexpected WebKit override: {key}");
+        }
+    }
 }
