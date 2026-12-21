@@ -1805,6 +1805,11 @@ const workflowEvents: Event[] = [
   },
 ];
 
+/** The Settings section rail, scoped away from the breadcrumb of the same name. */
+function settingsRail(dialog: HTMLElement): HTMLElement {
+  return within(dialog).getByRole("navigation", { name: "Settings sections" });
+}
+
 describe("desktop command center", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -1856,8 +1861,12 @@ describe("desktop command center", () => {
       { name: "Settings" },
       { timeout: 5_000 },
     );
+    // The breadcrumb repeats the active section's label as a link, so the
+    // rail is the unambiguous place to read which section is open.
     expect(
-      within(dialog).getByRole("button", { name: "Agent config" }).getAttribute("data-active"),
+      within(settingsRail(dialog))
+        .getByRole("button", { name: "Agent config" })
+        .getAttribute("data-active"),
     ).toBe("true");
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Close settings" }));
@@ -1898,7 +1907,7 @@ describe("desktop command center", () => {
       { timeout: 5_000 },
     );
     expect(
-      within(dialog)
+      within(settingsRail(dialog))
         .getByRole("button", { name: "Agent config" })
         .getAttribute("data-active"),
     ).toBe("true");
@@ -1971,7 +1980,9 @@ describe("desktop command center", () => {
       { name: "Settings" },
       { timeout: 5_000 },
     );
-    fireEvent.click(within(dialog).getByRole("button", { name: "General" }));
+    fireEvent.click(
+      within(settingsRail(dialog)).getByRole("button", { name: "General" }),
+    );
     expect(
       await within(dialog).findByRole("heading", {
         name: "Application updates",

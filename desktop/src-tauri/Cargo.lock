@@ -776,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "dirgha-desktop"
-version = "2.2.3"
+version = "2.2.5"
 dependencies = [
  "libc",
  "serde",
