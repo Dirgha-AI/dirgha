@@ -4,6 +4,19 @@
 
 ### Fixed
 
+- **Sandbox: expose the runtime outside `/usr` so payloads can exec.** The
+  bwrap adapter mounted only `/usr`, `/bin`, `/lib` and `/lib64`; on hosts
+  whose node lives elsewhere (GitHub runners' `actions/setup-node`
+  toolcache under `/opt/hostedtoolcache`, nvm, `~/.local`) every payload
+  addressed by `process.execPath` died with bwrap's exec failure (exit 1)
+  and the red-team runtime probe printed `runtime=broken`. `buildBwrapArgs`
+  now binds the resolved directory of both the sandbox's own runtime and
+  the command executable read-only (never writable, never the host root;
+  a root-level executable is bound as a file), so the private `/tmp`,
+  `/etc/passwd`, `/root` and host-`/tmp` blocks stay exactly as strict.
+  `sandbox-redteam` checks `test -x "$(process.execPath)"` instead of a
+  hardcoded `/usr/bin/node`, which does not exist on the runners.
+
 - **Docs freeze gate: refresh `docs/EVIDENCE-INDEX.md`.** The index was two test
   files behind the tree (938 scanned vs 941 present), so `docs:evidence:check`
   failed on `main` before any other docs gate ran. Regenerated with
