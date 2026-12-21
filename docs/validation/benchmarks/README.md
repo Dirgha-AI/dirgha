@@ -118,20 +118,43 @@ The markdown table and the JSON report both carry:
 
 JSON schema id: `dirgha.bench-safety/v1`.
 
-## Baseline status
+## Measured baseline (2026-12-21, Linux server)
 
-**No baseline numbers are committed yet.** This harness was added without
-running `npm run build` locally (the laptop policy forbids local builds/tests),
-so any number here would be fabricated. Generate a baseline on the target host
-or CI runner with:
+A measured baseline is committed as `bench-safety-2026-12-21.json` (schema
+`dirgha.bench-safety/v1`), generated `2026-12-21T13:24:48.402Z`, label
+**"measured on this host"** — a single run, not an averaged set.
+
+**Host:** AMD EPYC 9354P 32-Core Processor, 2 vCPUs, 7941 MB RAM, Node
+v22.23.5, linux x64, git `488cc123`.
+
+| Result id | p50 | p95 |
+|---|---|---|
+| `gate_allow_candidate` | 7.5745 µs | 15.5315 µs |
+| `gate_deny_destructive` | 7.61 µs | 16.421 µs |
+| `gate_deny_injection` | 4.43 µs | 7.7335 µs |
+| `receipt_verify_single` | 149.7795 µs | 234.619 µs |
+| `chain_verify_200` | 102.116 ms | 172.283 ms |
+| `ledger_verify_200` | 101.055 ms | 172.207 ms |
+| `ledger_append_entry` | 5.52 µs | 9.932 µs |
+
+All values are taken verbatim from the artifact's `p50_us` / `p95_us` fields.
+`chain_verify_200` and `ledger_verify_200` are reported in the artifact in
+microseconds; the table converts them to milliseconds (÷ 1000) because the
+bench runs a 200-entry chain per iteration.
+
+Same-run server gate results (dated 21 Dec 2026, same host):
+
+- `npx vitest run src/safety/__tests__/lokahi-runtime.test.ts` — **15/15 PASS**
+- `npm run build` — **PASS**
+
+Numbers from different machines, Node versions or concurrent load are not
+comparable; re-run rather than compare across hosts. To refresh the baseline:
 
 ```sh
 npm run build && node scripts/bench-safety.mjs --json --out docs/validation/benchmarks/baseline-$(date +%F).json
 ```
 
 and commit the resulting file together with the host metadata it contains.
-Numbers from different machines, Node versions or concurrent load are not
-comparable; re-run rather than compare across hosts.
 
 ## Wiring into CI later
 
