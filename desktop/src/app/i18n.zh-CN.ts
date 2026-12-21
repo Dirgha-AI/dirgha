@@ -1048,7 +1048,6 @@ export const ZH_CN: Record<string, string> = {
   "composer.queue.announcement.removed": "已取消第 {{number}} 条消息。",
   "composer.queue.announcement.saved": "第 {{number}} 条消息已更新。",
   // Composer: transcript detail
-  "composer.transcript.title": "对话详细程度 · Ctrl+O 切换模式",
   "composer.transcript.label": "对话详细程度",
   "composer.transcript.normal": "标准",
   "composer.transcript.verbose": "详细",
