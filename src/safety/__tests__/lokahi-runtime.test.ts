@@ -108,6 +108,44 @@ describe("Modular profiles & Enterprise Org Policy Lock", () => {
     expect(res.errors.some((e) => e.includes("--no-arniko"))).toBe(true);
   });
 
+  it("loadOrgPolicyLock accepts the documented nested policy shape (lokahi/arniko/gpuMarket)", () => {
+    const dir = makeTempDir();
+    const path = join(dir, "policy.json");
+    writeFileSync(
+      path,
+      JSON.stringify({
+        locked: true,
+        profile: "enterprise",
+        lokahi: {
+          mode: "enforce",
+          failClosed: true,
+          manifestPath: "/etc/dirgha/lokahi-manifest.json",
+        },
+        arniko: { enabled: true, blockOnHigh: true },
+        ahimsa: { enabled: true, requireSignedManifest: true },
+        gpuMarket: {
+          enabled: true,
+          allowedJurisdictions: ["EU", "US"],
+          maxHourlyUsd: 12.0,
+        },
+      }),
+      "utf8",
+    );
+    const lock = loadOrgPolicyLock({ DIRGHA_ORG_POLICY: path });
+    expect(lock?.locked).toBe(true);
+    expect(lock?.minLokahiMode).toBe("enforce");
+    expect(lock?.requireArniko).toBe(true);
+    expect(lock?.manifestPath).toBe("/etc/dirgha/lokahi-manifest.json");
+    expect(lock?.allowedJurisdictions).toEqual(["EU", "US"]);
+    expect(lock?.maxGpuBudgetUsd).toBe(12.0);
+  });
+
+  it("warns when enterprise/robotics enforce policy without a signed manifest", () => {
+    const res = resolveModulesConfig({ profile: "enterprise", env: {}, orgLock: null });
+    expect(res.modules.lokahi.mode).toBe("enforce");
+    expect(res.warnings.some((w) => w.includes("without a signed manifest"))).toBe(true);
+  });
+
   it("loadOrgPolicyLock fails closed when DIRGHA_ORG_POLICY points to missing or malformed JSON", () => {
     const dir = makeTempDir();
     const missing = loadOrgPolicyLock({ DIRGHA_ORG_POLICY: join(dir, "missing.json") });

@@ -132,6 +132,10 @@ const LOKAHI_RANK: Record<LokahiMode, number> = {
   enforce: 2,
 };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export function isValidProfile(value: unknown): value is DirghaProfile {
   return (
     value === "developer" ||
@@ -168,23 +172,58 @@ export function loadOrgPolicyLock(
     return null;
   }
   try {
-    const parsed = JSON.parse(readFileSync(candidatePath, "utf8")) as Partial<OrgPolicyLock>;
+    const parsed = JSON.parse(readFileSync(candidatePath, "utf8")) as Record<string, unknown>;
+    const flat = parsed as Partial<OrgPolicyLock>;
+    // The documented shape in docs/ENTERPRISE_STACK.md nests lokahi / arniko /
+    // gpuMarket; older locks use the flat OrgPolicyLock fields. Accept both,
+    // with flat fields taking precedence when both are present.
+    const nestedLokahi = isRecord(parsed.lokahi) ? parsed.lokahi : {};
+    const nestedArniko = isRecord(parsed.arniko) ? parsed.arniko : {};
+    const nestedGpu = isRecord(parsed.gpuMarket) ? parsed.gpuMarket : {};
+    const rawProfile = parsed.profile;
+    const profileHint = isValidProfile(rawProfile)
+      ? PROFILE_PRESETS[rawProfile].lokahi.mode
+      : undefined;
+    const nestedMode = isValidLokahiMode(nestedLokahi.mode)
+      ? nestedLokahi.mode
+      : undefined;
+    const minLokahiMode: LokahiMode = isValidLokahiMode(flat.minLokahiMode)
+      ? flat.minLokahiMode
+      : (nestedMode ?? profileHint ?? "enforce");
+    const manifestPath =
+      typeof flat.manifestPath === "string"
+        ? flat.manifestPath
+        : typeof nestedLokahi.manifestPath === "string"
+          ? nestedLokahi.manifestPath
+          : undefined;
+    const publicKeyPath =
+      typeof flat.publicKeyPath === "string"
+        ? flat.publicKeyPath
+        : typeof nestedLokahi.publicKeyPath === "string"
+          ? nestedLokahi.publicKeyPath
+          : undefined;
+    const requireArniko =
+      flat.requireArniko === true || nestedArniko.enabled === true;
+    const allowedJurisdictions = Array.isArray(flat.allowedJurisdictions)
+      ? flat.allowedJurisdictions.map(String)
+      : Array.isArray(nestedGpu.allowedJurisdictions)
+        ? nestedGpu.allowedJurisdictions.map(String)
+        : undefined;
+    const maxGpuBudgetUsd =
+      typeof flat.maxGpuBudgetUsd === "number" && Number.isFinite(flat.maxGpuBudgetUsd)
+        ? flat.maxGpuBudgetUsd
+        : typeof nestedGpu.maxHourlyUsd === "number" && Number.isFinite(nestedGpu.maxHourlyUsd)
+          ? nestedGpu.maxHourlyUsd
+          : undefined;
     return {
-      orgName: parsed.orgName,
-      locked: parsed.locked !== false,
-      minLokahiMode: isValidLokahiMode(parsed.minLokahiMode)
-        ? parsed.minLokahiMode
-        : "enforce",
-      requireArniko: parsed.requireArniko === true,
-      manifestPath: parsed.manifestPath,
-      publicKeyPath: parsed.publicKeyPath,
-      allowedJurisdictions: Array.isArray(parsed.allowedJurisdictions)
-        ? parsed.allowedJurisdictions.map(String)
-        : undefined,
-      maxGpuBudgetUsd:
-        typeof parsed.maxGpuBudgetUsd === "number" && Number.isFinite(parsed.maxGpuBudgetUsd)
-          ? parsed.maxGpuBudgetUsd
-          : undefined,
+      orgName: typeof flat.orgName === "string" ? flat.orgName : undefined,
+      locked: flat.locked !== false,
+      minLokahiMode,
+      requireArniko,
+      manifestPath,
+      publicKeyPath,
+      allowedJurisdictions,
+      maxGpuBudgetUsd,
     };
   } catch {
     return {
@@ -354,6 +393,19 @@ export function resolveModulesConfig(
     ) {
       modules.gpuMarket.budgetUsd = orgLock.maxGpuBudgetUsd;
     }
+  }
+
+  // Enterprise / robotics profiles promise signed-manifest verification, but a
+  // preset alone has no manifest path; surface that honestly instead of
+  // implying signed manifests are active.
+  if (
+    (profile === "enterprise" || profile === "robotics") &&
+    modules.lokahi.mode === "enforce" &&
+    !modules.lokahi.manifestPath
+  ) {
+    warnings.push(
+      `${profile} profile enforces the Guard policy without a signed manifest; set modules.lokahi.manifestPath (or DIRGHA_LOKAHI_MANIFEST / org lock manifestPath) to require one.`,
+    );
   }
 
   return { profile, modules, orgLocked, warnings, errors };
