@@ -27,15 +27,34 @@ export interface HelpOverlayProps {
   onClose: () => void;
 }
 
-const KEYBOARD_SHORTCUTS: ReadonlyArray<{ key: string; desc: string }> = [
-  { key: 'Ctrl+C ×2', desc: 'exit' },
-  { key: 'Ctrl+M',   desc: 'model picker' },
-  { key: 'Ctrl+H',   desc: 'this help' },
-  { key: '?',        desc: 'help (when input empty)' },
-  { key: 'Tab',      desc: 'autocomplete @file' },
-  { key: 'Ctrl+E',   desc: 'expand / collapse pasted block' },
-  { key: 'Esc',      desc: 'close overlay · vim NORMAL mode' },
-  { key: 'i',        desc: 'vim INSERT mode' },
+/**
+ * TUI keyboard shortcuts, kept in sync with the `useInput` handlers in
+ * App.tsx, InputBox.tsx, use-transcript-scroll.ts, ApprovalPrompt.tsx,
+ * ModelSwitchPrompt.tsx and the overlay pickers. Exported so tests can
+ * assert the overlay renders every entry.
+ */
+export const KEYBOARD_SHORTCUTS: ReadonlyArray<{ key: string; desc: string }> = [
+  { key: 'Enter',         desc: 'submit prompt' },
+  { key: 'Ctrl+C',        desc: 'clear draft · ×2 exit · abort turn' },
+  { key: 'Ctrl+M',        desc: 'model picker' },
+  { key: 'Ctrl+H',        desc: 'this help' },
+  { key: '?',             desc: 'help (when input empty)' },
+  { key: 'Ctrl+U',        desc: 'self-upgrade' },
+  { key: 'Ctrl+Y',        desc: 'toggle yolo mode' },
+  { key: 'Ctrl+T',        desc: 'toggle steer / queue' },
+  { key: 'Ctrl+E',        desc: 'expand / collapse pasted block' },
+  { key: 'Alt+M',         desc: 'toggle render metrics' },
+  { key: 'Alt+↑/↓',       desc: 'reorder queued message' },
+  { key: '↑ / ↓',         desc: 'prompt history · edit queued (busy)' },
+  { key: 'Tab / ⇧Tab',    desc: 'complete @file / slash · cycle suggestions' },
+  { key: 'PgUp / PgDn',   desc: 'scroll transcript (Ctrl+ while typing)' },
+  { key: 'End',           desc: 'jump to latest (Ctrl+End while typing)' },
+  { key: 'Esc',           desc: 'close overlay · abort · clear · vim NORMAL' },
+  { key: 'i',             desc: 'vim INSERT mode' },
+  { key: 'y / a / n / d', desc: 'approval: once/session · deny once/all' },
+  { key: 'y / n / p',     desc: 'model failover: accept · reject · picker' },
+  { key: 'Model picker',  desc: '↑↓ / Ctrl+P,N · 1-9 · Enter · Esc' },
+  { key: 'Theme/sandbox', desc: '↑↓ or j/k · Enter · Esc/q' },
 ];
 
 function inferGroup(name: string): string {
