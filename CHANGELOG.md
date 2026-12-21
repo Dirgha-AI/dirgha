@@ -2375,6 +2375,39 @@ Mobile observability and Android GA gates (M11).
   - Docs: `docs/lab/PROTOCOLS.md`.
 
 
+## [2.2.6] - 2026-12-21
+
+Supersedes `v2.2.5`, which was tagged but whose publish workflow failed at
+`npm test` on three environment-dependent tests (two bwrap sandbox red-team
+cases on hosted runners, one browser-qa console-error case). All three are
+fixed at root cause; the `v2.2.5` tag is left untouched.
+
+### Fixed (release line)
+- Sandbox bwrap adapter binds the resolved runtime and executable directory
+  read-only so payloads exec when node lives outside `/usr` (runner
+  toolcache, nvm, `~/.local`); the red-team runtime probe checks
+  `process.execPath` instead of `/usr/bin/node`.
+- Browser QA resolves Chromium per platform (macOS app bundle, Homebrew,
+  darwin/win32 Playwright layouts, still gated on a real executable check);
+  the fixture ships and serves `favicon.svg` and answers `/favicon.ico` with
+  `204`, so the clean-console journey assertion no longer depends on which
+  Chromium build runs. The CDP driver prefers the `about:blank` page target
+  (or any non-`chrome://` page) over Chrome's internal WebUI tab, which stock
+  macOS Chrome can list first and which hangs on `Page.navigate`; on darwin
+  the launch adds `--use-mock-keychain --password-store=basic` so headless
+  Chrome never blocks on the login Keychain prompt.
+- Gateway answers an oversized `413` without resetting a client that is still
+  uploading: the request is drained (`req.resume()`) instead of destroyed on
+  response finish, so macOS clients no longer see `EPIPE`/`ECONNRESET`.
+- Desktop tests follow the lean shell: vitest registers the real zh-CN catalog
+  so `__setLocaleForTests` switches synchronously in tests (production keeps
+  the lazy chunk); settings tests read the Settings sections rail; the release
+  config compares against the root version; `desktop/README.md`, the desktop
+  package, lockfile, Tauri config and Cargo metadata are aligned to 2.2.6; the
+  `settings-search` renders are in the screenshot matrix and its index; the
+  ConversationSplitter tests read the consolidated settings envelope.
+- Docs freeze: refreshed `docs/EVIDENCE-INDEX.md` to the current test count.
+
 ## [2.2.5] - 2026-12-20
 
 Supersedes `v2.2.4`, which was tagged but not published: its release workflow
