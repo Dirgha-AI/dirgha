@@ -152,6 +152,13 @@ jobs:
       - name: Use npm 11 (the lock files are written by npm 11)
         run: npm install -g npm@11
 
+      # The sidecar build requires Python 3.12 on every runner (ubuntu-22.04
+      # does not ship it on PATH by default).
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: "3.12"
+
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.target }}
@@ -319,16 +326,18 @@ jobs:
         working-directory: desktop
         env:
           DIRGHA_BUILD_SIDECAR: ${{ steps.mode.outputs.require_sidecar }}
+          DIRGHA_SIDECAR_BOOTSTRAP_PYTHON: ${{ steps.python.outputs.python-path }}
         run: node scripts/prepare-sidecar.mjs
 
-      - name: Build and upload native installers
+      # Production-signed build: every platform credential is passed only on
+      # this path (require_signing == 'true').
+      - name: Build and upload native installers (production signed)
         id: tauri
+        if: steps.mode.outputs.require_signing == 'true'
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Production runs have already validated the platform credentials.
-          # Draft runs receive no signing material, so an explicit unsigned
-          # draft cannot silently become a signed build when secrets exist.
           APPLE_SIGNING_IDENTITY: ${{ steps.mode.outputs.require_signing == 'true' && secrets.APPLE_SIGNING_IDENTITY || '' }}
           APPLE_CERTIFICATE: ${{ steps.mode.outputs.require_signing == 'true' && secrets.APPLE_CERTIFICATE || '' }}
           APPLE_CERTIFICATE_PASSWORD: ${{ steps.mode.outputs.require_signing == 'true' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
@@ -350,6 +359,24 @@ jobs:
           prerelease: false
           generateReleaseNotes: true
           args: ${{ matrix.tauri_args }} ${{ steps.updater_config.outputs.config_args }} ${{ steps.windows_certificate.outputs.config_args }}
+
+      # Unsigned draft build: signing env vars are deliberately ABSENT (not
+      # empty strings) so Tauri never attempts a certificate import/codesign
+      # on macOS or Linux.
+      - name: Build and upload native installers (unsigned draft)
+        id: tauri-unsigned
+        if: steps.mode.outputs.require_signing != 'true'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop
+          tagName: ${{ env.RELEASE_TAG }}
+          releaseName: "Dirgha Desktop __VERSION__"
+          releaseDraft: true
+          prerelease: false
+          generateReleaseNotes: true
+          args: ${{ matrix.tauri_args }}
 
       # Verify the installers that were just built, before they are staged
       # and before checksums are published. Production verification requires
