@@ -1,0 +1,348 @@
+# Desktop installer install smoke (unsigned prerelease assets).
+#
+# Scope: downloads the installers already attached to a PUBLISHED release
+# (typically an unsigned prerelease such as `desktop-v2.2.8-unsigned-r3`) and
+# smoke-tests that each one installs/mounts/extracts on its native GitHub-hosted
+# runner and contains the desktop binary plus the bundled Python app-server
+# sidecar (`deepcode-app-server*`).
+#
+# This workflow intentionally uses NO signing secrets and does NOT verify
+# signatures or notarization: the assets it exercises are unsigned prerelease
+# builds. Signing/notarization verification lives in the production path of
+# `desktop-release.yml` (`verify-release-bundle.py --signed --notarized`), not
+# here. This is also not a functional/model test: it never launches the GUI or
+# runs agent workloads, it only proves the shipped installers unpack/install
+# with the expected files present.
+#
+# Fail-closed: a missing release asset or a missing expected installed file
+# fails the job with a clear `::error::` line. Jobs run independently
+# (`fail-fast: false` semantics via separate jobs) and can be toggled with the
+# `run_linux` / `run_macos` / `run_windows` inputs.
+#
+# Manual dispatch only:
+#   gh workflow run desktop-install-smoke.yml -f tag=desktop-v2.2.8-unsigned-r3
+
+name: Desktop installer install smoke (unsigned prerelease)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag whose assets to smoke-test (e.g. desktop-v2.2.8-unsigned-r3)"
+        required: true
+        type: string
+      run_linux:
+        description: "Run the Linux AppImage extract smoke on ubuntu-22.04"
+        required: false
+        default: true
+        type: boolean
+      run_macos:
+        description: "Run the macOS DMG mount smoke on macos-latest (arm64)"
+        required: false
+        default: true
+        type: boolean
+      run_windows:
+        description: "Run the Windows NSIS install smoke on windows-latest"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-install-smoke-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: Linux AppImage extract smoke
+    if: ${{ inputs.run_linux }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Download Linux AppImage asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/dirgha-smoke"
+          mkdir -p "$work"
+          if ! gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'Dirgha_*_amd64.AppImage' --dir "$work"; then
+            echo "::error::Failed to download Dirgha_*_amd64.AppImage from release $TAG"
+            exit 1
+          fi
+          shopt -s nullglob
+          images=("$work"/Dirgha_*_amd64.AppImage)
+          if [ "${#images[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one Dirgha_*_amd64.AppImage asset for release $TAG, found ${#images[@]}"
+            exit 1
+          fi
+          echo "APPIMAGE=${images[0]}" >> "$GITHUB_ENV"
+          ls -l "${images[0]}"
+
+      - name: Extract AppImage and verify contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/dirgha-appimage"
+          mkdir -p "$work"
+          appimage="$APPIMAGE"
+          chmod +x "$appimage"
+          (cd "$work" && "$appimage" --appimage-extract >/dev/null)
+          root="$work/squashfs-root"
+          if [ ! -d "$root" ]; then
+            echo "::error::AppImage extraction did not create squashfs-root in $work"
+            exit 1
+          fi
+
+          required_files=(
+            "$root/AppRun"
+            "$root/usr/bin/dirgha-desktop"
+            "$root/usr/lib/Dirgha/app-server/deepcode-app-server"
+          )
+          for required in "${required_files[@]}"; do
+            if [ ! -f "$required" ]; then
+              echo "::error::AppImage is missing expected file: $required"
+              exit 1
+            fi
+            if [ ! -x "$required" ]; then
+              echo "::error::AppImage file is not executable: $required"
+              exit 1
+            fi
+          done
+
+          echo "AppImage asset: $(basename "$appimage")"
+          sha256sum "$appimage" || true
+          ls -l "${required_files[@]}"
+          file "$root/usr/bin/dirgha-desktop" || true
+          echo "--- desktop binary version (best effort) ---"
+          timeout 15 "$root/usr/bin/dirgha-desktop" --version 2>&1 || \
+            echo "(desktop --version unavailable or requires a display; ignored)"
+          echo "--- bundled app-server runtime probe (version print, best effort) ---"
+          timeout 60 "$root/usr/lib/Dirgha/app-server/deepcode-app-server" --verify-runtime 2>&1 || \
+            echo "::warning::bundled app-server --verify-runtime probe failed (non-fatal version print only)"
+
+  macos:
+    name: macOS DMG mount smoke
+    if: ${{ inputs.run_macos }}
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Download macOS DMG asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          arch="$(uname -m)"
+          if [ "$arch" != "arm64" ]; then
+            echo "::error::macos-latest runner is expected to be arm64 for Dirgha_*_aarch64.dmg, got $arch"
+            exit 1
+          fi
+          work="$RUNNER_TEMP/dirgha-smoke"
+          mkdir -p "$work"
+          if ! gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'Dirgha_*_aarch64.dmg' --dir "$work"; then
+            echo "::error::Failed to download Dirgha_*_aarch64.dmg from release $TAG"
+            exit 1
+          fi
+          shopt -s nullglob
+          dmgs=("$work"/Dirgha_*_aarch64.dmg)
+          if [ "${#dmgs[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one Dirgha_*_aarch64.dmg asset for release $TAG, found ${#dmgs[@]}"
+            exit 1
+          fi
+          echo "DMG=${dmgs[0]}" >> "$GITHUB_ENV"
+          ls -l "${dmgs[0]}"
+
+      - name: Mount DMG and verify app bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          dmg="$DMG"
+          mount_point=""
+          cleanup() {
+            if [ -n "$mount_point" ] && [ -d "$mount_point" ]; then
+              if ! hdiutil detach "$mount_point" -quiet; then
+                echo "::warning::hdiutil detach failed for $mount_point; retrying with -force"
+                hdiutil detach "$mount_point" -force -quiet || true
+              fi
+            fi
+          }
+          trap cleanup EXIT
+
+          attach_output="$(hdiutil attach -nobrowse -readonly "$dmg")"
+          printf '%s\n' "$attach_output"
+          mount_point="$(printf '%s\n' "$attach_output" | awk -F '\t' 'NF >= 3 { sub(/^[ \t]+/, "", $3); print $3 }' | tail -n 1)"
+          if [ -z "$mount_point" ] || [ ! -d "$mount_point" ]; then
+            echo "::error::hdiutil attach did not report a mounted volume for $dmg"
+            exit 1
+          fi
+          echo "Mounted volume: $mount_point"
+
+          app="$(find "$mount_point" -maxdepth 2 -type d -name '*.app' | sort)"
+          app_count="$(printf '%s\n' "$app" | sed '/^$/d' | wc -l | tr -d ' ')"
+          if [ "$app_count" -ne 1 ]; then
+            echo "::error::Expected exactly one .app inside $dmg, found $app_count"
+            exit 1
+          fi
+          echo "App bundle: $app"
+
+          binaries="$(find "$app/Contents/MacOS" -maxdepth 1 -type f | sort)"
+          if [ -z "$binaries" ]; then
+            echo "::error::No main binary found under $app/Contents/MacOS"
+            exit 1
+          fi
+          first_binary="$(printf '%s\n' "$binaries" | head -n 1)"
+          if [ ! -x "$first_binary" ]; then
+            echo "::error::Main binary is not executable: $first_binary"
+            exit 1
+          fi
+          printf 'Main binary: %s\n' "$binaries"
+
+          sidecar="$app/Contents/Resources/app-server/deepcode-app-server"
+          if [ ! -f "$sidecar" ]; then
+            echo "::error::Bundled sidecar is missing from the app bundle: $sidecar"
+            exit 1
+          fi
+          if [ ! -x "$sidecar" ]; then
+            echo "::error::Bundled sidecar is not executable: $sidecar"
+            exit 1
+          fi
+          echo "Bundled sidecar: $sidecar"
+          ls -l "$app/Contents/MacOS" "$sidecar"
+
+          echo "--- codesign -dv (unsigned prerelease expected) ---"
+          if ! codesign -dv "$app" 2>&1; then
+            echo "::warning::codesign -dv reported no signature (expected for unsigned prerelease build; signing is verified in desktop-release.yml production path)"
+          fi
+
+          hdiutil detach "$mount_point" -quiet
+          mount_point=""
+
+  windows:
+    name: Windows NSIS install smoke
+    if: ${{ inputs.run_windows }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Download Windows installer asset
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'dirgha-smoke'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          gh release download "$env:TAG" --repo "$env:GITHUB_REPOSITORY" `
+            --pattern "Dirgha_*_x64-setup.exe" --dir "$dir"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::Failed to download Dirgha_*_x64-setup.exe from release $env:TAG"
+            exit 1
+          }
+          $installers = @(Get-ChildItem -Path $dir -Filter 'Dirgha_*_x64-setup.exe' -File -ErrorAction SilentlyContinue)
+          if ($installers.Count -ne 1) {
+            Write-Host "::error::Expected exactly one Dirgha_*_x64-setup.exe asset for release $env:TAG, found $($installers.Count)"
+            exit 1
+          }
+          "INSTALLER=$($installers[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-Item $installers[0].FullName | Select-Object FullName, Length | Format-List
+
+      - name: Install silently and verify installed files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = $env:INSTALLER
+          Write-Host "Running NSIS installer silently: $installer /S"
+          $proc = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            Write-Host "::error::NSIS installer exited with code $($proc.ExitCode)"
+            exit 1
+          }
+
+          $candidateRoots = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs'),
+            $env:LOCALAPPDATA,
+            $env:ProgramFiles,
+            ${env:ProgramFiles(x86)}
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+
+          $exe = $null
+          $deadline = (Get-Date).AddSeconds(60)
+          do {
+            foreach ($root in $candidateRoots) {
+              $found = Get-ChildItem -LiteralPath $root -Recurse -Depth 4 -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -ieq 'Dirgha.exe' -or $_.Name -ieq 'dirgha-desktop.exe' } |
+                Select-Object -First 1
+              if ($found) { $exe = $found; break }
+            }
+            if (-not $exe) { Start-Sleep -Seconds 2 }
+          } while (-not $exe -and (Get-Date) -lt $deadline)
+
+          if (-not $exe) {
+            Write-Host "::error::Installed Dirgha.exe / dirgha-desktop.exe not found under LOCALAPPDATA\\Programs, LOCALAPPDATA, or ProgramFiles after silent install"
+            exit 1
+          }
+          $installRoot = Split-Path -Parent $exe.FullName
+          Write-Host "Installed executable: $($exe.FullName)"
+          "INSTALL_ROOT=$installRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          $sidecars = @(Get-ChildItem -LiteralPath $installRoot -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -like 'deepcode-app-server*' })
+          if ($sidecars.Count -lt 1) {
+            Write-Host "::error::Bundled Python sidecar (deepcode-app-server*) is missing under $installRoot"
+            exit 1
+          }
+          Write-Host "Bundled sidecar(s): $($sidecars.FullName -join ', ')"
+
+          Write-Host "--- installed file list ---"
+          Get-ChildItem -LiteralPath $installRoot -Recurse -File -ErrorAction SilentlyContinue |
+            Select-Object @{Name='Path';Expression={$_.FullName.Substring($installRoot.Length).TrimStart('\')}}, Length |
+            Sort-Object Path |
+            Format-Table -AutoSize | Out-String | Write-Host
+          Write-Host "--- desktop executable version ---"
+          Get-Item -LiteralPath $exe.FullName | Select-Object FullName, Length,
+            @{Name='FileVersion';Expression={$_.VersionInfo.FileVersion}},
+            @{Name='ProductVersion';Expression={$_.VersionInfo.ProductVersion}} | Format-List | Out-String | Write-Host
+
+      - name: Uninstall and clean up (best effort)
+        if: always()
+        shell: pwsh
+        run: |
+          $installRoot = $env:INSTALL_ROOT
+          if (-not $installRoot -or -not (Test-Path -LiteralPath $installRoot)) {
+            Write-Host "No install root recorded; nothing to clean up."
+            exit 0
+          }
+          try {
+            $uninstaller = Get-ChildItem -LiteralPath $installRoot -Filter 'uninstall*.exe' -File -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+            if ($uninstaller) {
+              Write-Host "Running uninstaller silently: $($uninstaller.FullName)"
+              Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -ErrorAction SilentlyContinue
+            } else {
+              Write-Host "No uninstaller found under $installRoot; removing directory."
+            }
+          } catch {
+            Write-Host "::warning::Uninstall step failed (best effort): $($_.Exception.Message)"
+          }
+          try {
+            if (Test-Path -LiteralPath $installRoot) {
+              Remove-Item -LiteralPath $installRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            Write-Host "Cleanup complete for $installRoot"
+          } catch {
+            Write-Host "::warning::Cleanup removal failed (best effort): $($_.Exception.Message)"
+          }

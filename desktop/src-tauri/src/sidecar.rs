@@ -155,6 +155,7 @@ impl RpcBridge {
             }
         };
         let mut command = Command::new(&launch.program);
+        scrub_launcher_env(&mut command);
         command
             .args(&launch.args)
             .stdin(Stdio::piped())
@@ -759,6 +760,88 @@ fn database_args() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Launcher-scoped variables the Linux AppImage `AppRun` exports. They point
+/// into the mounted `squashfs-root` and break host tools the sidecar spawns.
+const INTERPRETER_VARS: [&str; 3] = ["PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP"];
+const PATH_LIST_VARS: [&str; 3] = ["PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS"];
+const APPIMAGE_SCOPED_VARS: [&str; 8] = [
+    "GTK_DATA_PREFIX",
+    "GTK_EXE_PREFIX",
+    "GTK_PATH",
+    "GTK_IM_MODULE_FILE",
+    "GDK_PIXBUF_MODULE_FILE",
+    "GSETTINGS_SCHEMA_DIR",
+    "GI_TYPELIB_PATH",
+    "GIO_MODULE_DIR",
+];
+
+#[cfg(windows)]
+const PATH_LIST_SEPARATOR: &str = ";";
+#[cfg(not(windows))]
+const PATH_LIST_SEPARATOR: &str = ":";
+
+/// Strip the AppImage launcher environment from the sidecar command before
+/// it is spawned. Mirrors `app_server/env_scrub.py` so the host and the
+/// service agree on what a clean environment is.
+pub(crate) fn scrub_launcher_env(command: &mut Command) {
+    let appdir = env::var("APPDIR").unwrap_or_default();
+    scrub_launcher_env_with(command, &appdir, |name| env::var(name).ok());
+}
+
+fn scrub_launcher_env_with(
+    command: &mut Command,
+    appdir: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+) {
+    for name in INTERPRETER_VARS {
+        command.env_remove(name);
+    }
+    for name in PATH_LIST_VARS {
+        let Some(raw) = lookup(name) else {
+            continue;
+        };
+        if raw.is_empty() {
+            continue;
+        }
+        let kept: Vec<&str> = raw
+            .split(PATH_LIST_SEPARATOR)
+            .filter(|part| !part.is_empty() && !is_appimage_path(part, appdir))
+            .collect();
+        if kept.is_empty() {
+            command.env_remove(name);
+        } else {
+            let filtered = kept.join(PATH_LIST_SEPARATOR);
+            if filtered != raw {
+                command.env(name, filtered);
+            }
+        }
+    }
+    for name in APPIMAGE_SCOPED_VARS {
+        if let Some(value) = lookup(name) {
+            if !value.is_empty() && is_appimage_path(&value, appdir) {
+                command.env_remove(name);
+            }
+        }
+    }
+}
+
+fn is_appimage_path(value: &str, appdir: &str) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+    if value.contains("squashfs-root") || value.contains("/.mount_") {
+        return true;
+    }
+    let appdir = appdir.trim_end_matches('/');
+    if appdir.is_empty() {
+        return false;
+    }
+    value == appdir
+        || value
+            .strip_prefix(appdir)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 /// How long to wait for `method`, from the budgets the service sent in its
 /// `initialize` reply. A service too old to send them gets the old waits.
 fn request_timeout(server_info: Option<&Value>, method: &str) -> Duration {
@@ -865,5 +948,162 @@ mod tests {
         assert!(!is_safe_retry(None, "project/list", &json!({})));
         let no_policy = json!({"capabilities": {}});
         assert!(!is_safe_retry(Some(&no_policy), "project/list", &json!({})));
+    }
+
+    fn command_env(command: &Command, key: &str) -> Option<Option<String>> {
+        command
+            .get_envs()
+            .find(|(name, _)| *name == std::ffi::OsStr::new(key))
+            .map(|(_, value)| value.map(|value| value.to_string_lossy().into_owned()))
+    }
+
+    fn lookup_from(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + '_ {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        }
+    }
+
+    fn joined(parts: &[&str]) -> String {
+        parts.join(PATH_LIST_SEPARATOR)
+    }
+
+    #[test]
+    fn scrub_strips_bundled_entries_and_keeps_host_entries() {
+        let appdir = "/tmp/app.AppDir";
+        let path = joined(&[
+            "/tmp/.mount_Dirgha123/usr/bin",
+            "/usr/local/bin",
+            "/tmp/app.AppDir/bin",
+            "/tmp/app-other/bin",
+            "/usr/bin",
+        ]);
+        let ld_library_path = joined(&[
+            "/home/user/squashfs-root/lib",
+            "/usr/lib/x86_64-linux-gnu",
+        ]);
+        let xdg_data_dirs = joined(&["/usr/local/share", "/usr/share"]);
+        let env = [
+            ("PATH", path.as_str()),
+            ("LD_LIBRARY_PATH", ld_library_path.as_str()),
+            ("XDG_DATA_DIRS", xdg_data_dirs.as_str()),
+            ("PYTHONHOME", "/tmp/app.AppDir/usr"),
+            ("PYTHONPATH", "/tmp/app.AppDir/usr/lib/python3.12"),
+            ("PYTHONSTARTUP", "/tmp/app.AppDir/startup.py"),
+            ("GTK_DATA_PREFIX", appdir),
+            ("GTK_EXE_PREFIX", "/usr"),
+            ("GTK_PATH", "/tmp/.mount_Dirgha123/usr/lib/gtk-3.0"),
+            ("GTK_IM_MODULE_FILE", "/home/user/squashfs-root/lib/gtk.immodules"),
+            (
+                "GDK_PIXBUF_MODULE_FILE",
+                "/home/user/squashfs-root/lib/loaders.cache",
+            ),
+            ("GSETTINGS_SCHEMA_DIR", "/usr/share/glib-2.0/schemas"),
+            ("GI_TYPELIB_PATH", "/tmp/app.AppDir/usr/lib/girepository-1.0"),
+            ("GIO_MODULE_DIR", "/tmp/app.AppDir/usr/lib/gio/modules"),
+        ];
+        let mut command = Command::new("/bin/true");
+        scrub_launcher_env_with(&mut command, appdir, lookup_from(&env));
+
+        assert_eq!(
+            command_env(&command, "PATH"),
+            Some(Some(joined(&[
+                "/usr/local/bin",
+                "/tmp/app-other/bin",
+                "/usr/bin"
+            ])))
+        );
+        assert_eq!(
+            command_env(&command, "LD_LIBRARY_PATH"),
+            Some(Some("/usr/lib/x86_64-linux-gnu".into()))
+        );
+        // Unchanged host values are left inherited rather than re-exported.
+        assert_eq!(command_env(&command, "XDG_DATA_DIRS"), None);
+        for name in INTERPRETER_VARS {
+            assert_eq!(
+                command_env(&command, name),
+                Some(None),
+                "{name} should be removed"
+            );
+        }
+        for name in [
+            "GTK_DATA_PREFIX",
+            "GTK_PATH",
+            "GTK_IM_MODULE_FILE",
+            "GDK_PIXBUF_MODULE_FILE",
+            "GI_TYPELIB_PATH",
+            "GIO_MODULE_DIR",
+        ] {
+            assert_eq!(
+                command_env(&command, name),
+                Some(None),
+                "{name} should be removed"
+            );
+        }
+        for name in ["GTK_EXE_PREFIX", "GSETTINGS_SCHEMA_DIR"] {
+            assert_eq!(command_env(&command, name), None, "{name} should be kept");
+        }
+    }
+
+    #[test]
+    fn scrub_removes_path_vars_with_only_bundled_entries() {
+        let appdir = "/tmp/app.AppDir";
+        let path = joined(&["/tmp/.mount_Dirgha123/usr/bin", "/tmp/app.AppDir/bin"]);
+        let env = [
+            ("PATH", path.as_str()),
+            ("LD_LIBRARY_PATH", "/home/user/squashfs-root/lib"),
+            ("XDG_DATA_DIRS", "/tmp/app.AppDir/share"),
+            ("GTK_PATH", "/tmp/app.AppDir/usr/lib/gtk-3.0"),
+        ];
+        let mut command = Command::new("/bin/true");
+        scrub_launcher_env_with(&mut command, appdir, lookup_from(&env));
+
+        assert_eq!(command_env(&command, "PATH"), Some(None));
+        assert_eq!(command_env(&command, "LD_LIBRARY_PATH"), Some(None));
+        assert_eq!(command_env(&command, "XDG_DATA_DIRS"), Some(None));
+        assert_eq!(command_env(&command, "GTK_PATH"), Some(None));
+    }
+
+    #[test]
+    fn scrub_is_a_no_op_for_host_env_without_appdir() {
+        let path = joined(&["/usr/local/bin", "/usr/bin"]);
+        let xdg_data_dirs = joined(&["/usr/local/share", "/usr/share"]);
+        let env = [
+            ("PATH", path.as_str()),
+            ("LD_LIBRARY_PATH", "/usr/lib/x86_64-linux-gnu"),
+            ("XDG_DATA_DIRS", xdg_data_dirs.as_str()),
+            ("GTK_DATA_PREFIX", "/usr"),
+            ("GTK_PATH", "/usr/lib/gtk-3.0"),
+            ("GSETTINGS_SCHEMA_DIR", "/usr/share/glib-2.0/schemas"),
+        ];
+        let mut command = Command::new("/bin/true");
+        scrub_launcher_env_with(&mut command, "", lookup_from(&env));
+
+        for name in PATH_LIST_VARS {
+            assert_eq!(command_env(&command, name), None, "{name} should be untouched");
+        }
+        for name in APPIMAGE_SCOPED_VARS {
+            assert_eq!(command_env(&command, name), None, "{name} should be untouched");
+        }
+    }
+
+    #[test]
+    fn scrub_still_removes_interpreter_vars_without_appdir() {
+        let path = joined(&["/usr/bin", "/tmp/.mount_Dirgha123/usr/bin"]);
+        let env = [
+            ("PATH", path.as_str()),
+            ("PYTHONHOME", "/opt/python"),
+            ("PYTHONPATH", "/opt/python/lib"),
+            ("PYTHONSTARTUP", "/opt/python/startup.py"),
+        ];
+        let mut command = Command::new("/bin/true");
+        scrub_launcher_env_with(&mut command, "", lookup_from(&env));
+
+        for name in INTERPRETER_VARS {
+            assert_eq!(command_env(&command, name), Some(None));
+        }
+        assert_eq!(command_env(&command, "PATH"), Some(Some("/usr/bin".into())));
     }
 }
