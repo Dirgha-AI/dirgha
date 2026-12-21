@@ -167,6 +167,7 @@ async function runAndSettle(
 }
 
 let originalPlatformDesc: PropertyDescriptor | undefined;
+let originalExecPathDesc: PropertyDescriptor | undefined;
 
 /**
  * process.platform is a non-writable but CONFIGURABLE data property in
@@ -182,11 +183,29 @@ function stubProcessPlatform(value: string): void {
   });
 }
 
+/**
+ * Pin process.execPath so runtime binds are host-independent: the suite must
+ * produce the same argv on a dev box with nvm as it does in CI. Idempotent,
+ * so a test may re-stub to a different path.
+ */
+function stubProcessExecPath(value: string): void {
+  if (!originalExecPathDesc) {
+    originalExecPathDesc = Object.getOwnPropertyDescriptor(process, "execPath");
+  }
+  Object.defineProperty(process, "execPath", {
+    configurable: true,
+    enumerable: true,
+    value,
+    writable: true,
+  });
+}
+
 beforeEach(() => {
   spawns.length = 0;
   spawnSyncMock.mockReset();
   spawnSyncMock.mockReturnValue({ status: 0, stdout: "", stderr: "" } as never);
   stubAvailable([]); // deterministic: nothing installed by default
+  stubProcessExecPath("/usr/bin/node"); // deterministic runtime binds
   accessMock.mockClear();
   spawnMock.mockReset();
   spawnMock.mockImplementation(((file: string, args: readonly string[], options?: unknown) => {
@@ -205,6 +224,10 @@ afterEach(() => {
   if (originalPlatformDesc) {
     Object.defineProperty(process, "platform", originalPlatformDesc);
     originalPlatformDesc = undefined;
+  }
+  if (originalExecPathDesc) {
+    Object.defineProperty(process, "execPath", originalExecPathDesc);
+    originalExecPathDesc = undefined;
   }
 });
 
@@ -453,6 +476,77 @@ describe("BwrapSandbox (Linux bubblewrap)", () => {
       (p) => p === "/ws/proj",
     );
     expect(cwdMounts).toHaveLength(1);
+  });
+
+  it("binds a runtime outside /usr read-only so the payload can exec", async () => {
+    // GitHub runners install node outside /usr (actions/setup-node's
+    // toolcache), so a payload addressed by process.execPath must remain
+    // executable inside the sandbox without the rest of the host appearing.
+    const node = "/opt/hostedtoolcache/node/24.13.0/x64/bin/node";
+    stubAvailable([node]);
+    await runAndSettle(bwrap(), baseOpts({ command: [node, "-e", "1"] }), {});
+    const args = lastSpawn().args;
+    expect(flagSources(args, "--ro-bind")).toContain("/opt/hostedtoolcache/node/24.13.0/x64/bin");
+    expect(flagSources(args, "--bind")).not.toContain("/opt/hostedtoolcache/node/24.13.0/x64/bin");
+  });
+
+  it("keeps the sandbox's own runtime visible even when the payload is a shell", async () => {
+    // The shell must be able to exec the runtime that owns the sandbox (npm
+    // scripts, node one-liners, test runners), so it is bound for every
+    // command, not only when it is the payload itself.
+    stubProcessExecPath("/opt/hostedtoolcache/node/24.13.0/x64/bin/node");
+    await runAndSettle(bwrap(), baseOpts({ command: ["/bin/sh", "-c", "node -v"] }), {});
+    expect(flagSources(lastSpawn().args, "--ro-bind")).toContain(
+      "/opt/hostedtoolcache/node/24.13.0/x64/bin",
+    );
+  });
+
+  it("adds no runtime bind when the command is already covered by /usr", async () => {
+    stubAvailable(["/usr/bin/node"]);
+    await runAndSettle(bwrap(), baseOpts({ command: ["/usr/bin/node", "-e", "1"] }), {});
+    const args = lastSpawn().args;
+    const runtimeMounts = flagSources(args, "--ro-bind").filter((p) => p.startsWith("/usr/"));
+    expect(runtimeMounts).toEqual([]);
+  });
+
+  it("resolves a bare command name through the PATH the payload receives", async () => {
+    stubAvailable(["/opt/node/bin/node"]);
+    await runAndSettle(
+      bwrap(),
+      baseOpts({
+        command: ["node", "-e", "1"],
+        env: { PATH: "/opt/node/bin:/usr/bin:/bin" },
+      }),
+      {},
+    );
+    expect(flagSources(lastSpawn().args, "--ro-bind")).toContain("/opt/node/bin");
+  });
+
+  it("never binds the host root for a root-level executable", async () => {
+    stubAvailable(["/dirgha-toplevel"]);
+    await runAndSettle(bwrap(), baseOpts({ command: ["/dirgha-toplevel"] }), {});
+    const sources = flagSources(lastSpawn().args, "--ro-bind");
+    expect(sources).toContain("/dirgha-toplevel");
+    expect(sources).not.toContain("/");
+  });
+
+  it("mounts a runtime under /tmp after the private tmpfs", async () => {
+    const node = "/tmp/node-runtime/bin/node";
+    stubAvailable([node]);
+    await runAndSettle(bwrap(), baseOpts({ command: [node] }), {});
+    const args = lastSpawn().args;
+    expect(args.indexOf("/tmp/node-runtime/bin")).toBeGreaterThan(args.lastIndexOf("--tmpfs"));
+  });
+
+  it("does not double-mount a runtime directory already granted read-only", async () => {
+    stubAvailable(["/opt/node/bin/node"]);
+    await runAndSettle(
+      bwrap(),
+      baseOpts({ command: ["/opt/node/bin/node"], readOnlyPaths: ["/opt/node/bin"] }),
+      {},
+    );
+    const mounts = flagSources(lastSpawn().args, "--ro-bind").filter((p) => p === "/opt/node/bin");
+    expect(mounts).toHaveLength(1);
   });
 
   it("ends its own options with `--` so a `--`-prefixed payload cannot be read as a bwrap flag", async () => {

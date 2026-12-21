@@ -7,9 +7,9 @@
 
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
@@ -18,9 +18,11 @@ import {
   DEFAULT_JOURNEY,
   applyApprovedFix,
   assertLoopbackUrl,
+  chromiumCandidatesForPlatform,
   createApprovalRecord,
   findChromium,
   isGitCommandAllowed,
+  playwrightChromiumCandidates,
   pushFix,
   runJourney,
   sha256Hex,
@@ -274,6 +276,62 @@ describe("browser QA journey loop", () => {
     expect(existsSync(join(outDir, "regression"))).toBe(false);
     expect(findChromium({ DIRGHA_CHROMIUM_PATH: "/nonexistent/chromium" }, undefined)).toBeUndefined();
     expect(findChromium({}, "/nonexistent/chromium")).toBeUndefined();
+  });
+
+  it("resolves Chromium per host platform rather than assuming Linux paths", () => {
+    expect(chromiumCandidatesForPlatform("linux")).toContain("/usr/bin/google-chrome");
+    // A stock macOS runner ships Chrome as an app bundle; a Linux-only list
+    // reports it as missing and the CLI degrades to exit 2 ("unavailable").
+    expect(chromiumCandidatesForPlatform("darwin")).toContain(
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    );
+    expect(
+      chromiumCandidatesForPlatform("win32").some((path) => path.endsWith("chrome.exe")),
+    ).toBe(true);
+  });
+
+  it("finds a Playwright Chromium build in the host platform's layout", async () => {
+    const root = await tempDir("dirgha-bqa-playwright-");
+    const macBinary = join(
+      root,
+      "chromium-1234",
+      "chrome-mac-arm64",
+      "Chromium.app",
+      "Contents",
+      "MacOS",
+      "Chromium",
+    );
+    await mkdir(dirname(macBinary), { recursive: true });
+    await writeFile(macBinary, "fake-binary", "utf8");
+    await chmod(macBinary, 0o755);
+
+    expect(playwrightChromiumCandidates({ PLAYWRIGHT_BROWSERS_PATH: root }, "darwin")).toContain(
+      macBinary,
+    );
+    expect(findChromium({ PLAYWRIGHT_BROWSERS_PATH: root }, undefined, "darwin")).toBe(macBinary);
+    // The same tree is not a Linux layout: resolution stays platform-honest.
+    expect(
+      playwrightChromiumCandidates({ PLAYWRIGHT_BROWSERS_PATH: root }, "linux"),
+    ).not.toContain(macBinary);
+  });
+
+  it("serves the favicon it references so a clean page load logs no resource error", async () => {
+    const fixture = await startFixtureApp();
+    try {
+      const index = await (await fetch(`${fixture.url}/`)).text();
+      expect(index).toContain('href="/favicon.svg"');
+
+      const icon = await fetch(`${fixture.url}/favicon.svg`);
+      expect(icon.status).toBe(200);
+      expect(icon.headers.get("content-type")).toContain("image/svg+xml");
+      expect((await icon.text()).length).toBeGreaterThan(0);
+
+      // Legacy probe path: "no icon", never a 404 the browser logs as an error.
+      expect((await fetch(`${fixture.url}/favicon.ico`)).status).toBe(204);
+      expect(fixture.requests).toContain("GET /favicon.svg");
+    } finally {
+      await fixture.close();
+    }
   });
 
   it("refuses non-loopback targets", () => {

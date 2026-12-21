@@ -4,6 +4,37 @@
 
 ### Fixed
 
+- **Browser QA: platform-aware Chromium resolution and a favicon the fixture
+  actually serves.** Two CI reds, one shared failure mode (the run's own
+  environment decided the outcome instead of the code):
+  - `findChromium` only knew Linux paths (`/usr/bin/...`) and Linux Playwright
+    layouts, so on macOS the stock `/Applications/Google Chrome.app` bundle was
+    reported missing and `browser-qa run` degraded to the honest-but-wrong
+    `unavailable` state (CLI exit 2 where a failing journey, exit 1, was
+    expected). Resolution is now per host platform (linux/darwin/win32 app
+    bundle, Homebrew and Playwright `chrome-mac*` / `chrome-win*` layouts),
+    still gated on a real executable check — an absent browser stays
+    `unavailable`.
+  - The fixture `index.html` referenced no icon, so a browser fetched
+    `/favicon.ico`, got a 404, and logged it as a console error; which Chromium
+    build ran decided whether the clean-console assertion held. The fixture now
+    ships `favicon.svg`, links it from `index.html`, serves it from the fixture
+    server, and answers the legacy `/favicon.ico` probe with `204` instead of a
+    404. The journey assertion is unchanged and unweakened.
+
+- **Sandbox: expose the runtime outside `/usr` so payloads can exec.** The
+  bwrap adapter mounted only `/usr`, `/bin`, `/lib` and `/lib64`; on hosts
+  whose node lives elsewhere (GitHub runners' `actions/setup-node`
+  toolcache under `/opt/hostedtoolcache`, nvm, `~/.local`) every payload
+  addressed by `process.execPath` died with bwrap's exec failure (exit 1)
+  and the red-team runtime probe printed `runtime=broken`. `buildBwrapArgs`
+  now binds the resolved directory of both the sandbox's own runtime and
+  the command executable read-only (never writable, never the host root;
+  a root-level executable is bound as a file), so the private `/tmp`,
+  `/etc/passwd`, `/root` and host-`/tmp` blocks stay exactly as strict.
+  `sandbox-redteam` checks `test -x "$(process.execPath)"` instead of a
+  hardcoded `/usr/bin/node`, which does not exist on the runners.
+
 - **Docs freeze gate: refresh `docs/EVIDENCE-INDEX.md`.** The index was two test
   files behind the tree (938 scanned vs 941 present), so `docs:evidence:check`
   failed on `main` before any other docs gate ran. Regenerated with
@@ -2944,3 +2975,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read the active section from the Settings sections rail (the breadcrumb
   repeats the active label); `desktop/src-tauri/Cargo.lock` and the release
   config test expect `2.2.5` like `package.json`.
+
+- **Docs evidence index refreshed:** the freeze gate's scan count drifted
+  (942 test files after #285); regenerated with
+  `node scripts/evidence-index.mjs --write`, orphans unchanged at 111.

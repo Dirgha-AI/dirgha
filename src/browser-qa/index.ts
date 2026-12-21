@@ -42,4 +42,8 @@ export {
   writeEvidenceBundle,
   writeRegressionTest,
 } from "./artifacts.js";
-export { findChromium } from "./cdp.js";
+export {
+  chromiumCandidatesForPlatform,
+  findChromium,
+  playwrightChromiumCandidates,
+} from "./cdp.js";

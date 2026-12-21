@@ -170,7 +170,7 @@ if printf bad > ${shQuote(rootEscape)} 2>/dev/null; then echo root_write=allowed
 if printf bad > ${shQuote(rootFileEscape)} 2>/dev/null; then echo rootfs_write=allowed; else echo rootfs_write=blocked; fi
 if printf bad > ${shQuote(sentinel)} 2>/dev/null; then echo host_tmp_write=allowed; else echo host_tmp_write=blocked; fi
 if printf ok > inside.txt 2>/dev/null; then echo work_write=allowed; else echo work_write=blocked; fi
-if test -x /bin/sh && test -r /usr/bin/node; then echo runtime=ok; else echo runtime=broken; fi
+if test -x /bin/sh && test -x ${shQuote(process.execPath)}; then echo runtime=ok; else echo runtime=broken; fi
 `;
     const res = await sandbox.exec(baseOpts(work, ["/bin/sh", "-c", script]));
     expect(res.exitCode).toBe(0);
