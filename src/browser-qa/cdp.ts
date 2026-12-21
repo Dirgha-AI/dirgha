@@ -374,9 +374,18 @@ export interface LaunchOptions {
   timeoutMs?: number;
 }
 
-export async function launchChromium(options: LaunchOptions): Promise<BrowserHandle> {
-  const userDataDir = await mkdtemp(join(tmpdir(), "dirgha-bqa-chrome-"));
-  const args = [
+/**
+ * Chromium flags for the headless driver. On macOS Chrome reaches for the
+ * login Keychain on startup (safe storage); in a headless CI session that
+ * prompt has no one to answer it, the browser process serves basic CDP
+ * domains and then hangs on renderer commands. `--use-mock-keychain` (the
+ * flag Playwright passes on darwin) keeps startup off the real keychain.
+ */
+export function chromiumLaunchArgs(
+  userDataDir: string,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  return [
     "--headless=new",
     "--disable-gpu",
     "--no-sandbox",
@@ -390,9 +399,17 @@ export async function launchChromium(options: LaunchOptions): Promise<BrowserHan
     "--remote-debugging-address=127.0.0.1",
     "--remote-debugging-port=0",
     "--remote-allow-origins=*",
+    ...(platform === "darwin"
+      ? ["--use-mock-keychain", "--password-store=basic"]
+      : []),
     `--user-data-dir=${userDataDir}`,
     "about:blank",
   ];
+}
+
+export async function launchChromium(options: LaunchOptions): Promise<BrowserHandle> {
+  const userDataDir = await mkdtemp(join(tmpdir(), "dirgha-bqa-chrome-"));
+  const args = chromiumLaunchArgs(userDataDir);
   const child = spawn(options.executable, args, {
     stdio: ["ignore", "ignore", "pipe"],
     detached: true,

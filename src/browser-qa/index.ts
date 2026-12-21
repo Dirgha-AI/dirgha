@@ -44,6 +44,7 @@ export {
 } from "./artifacts.js";
 export {
   chromiumCandidatesForPlatform,
+  chromiumLaunchArgs,
   findChromium,
   pickPageTarget,
   playwrightChromiumCandidates,

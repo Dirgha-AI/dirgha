@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- **Browser QA: keep macOS Chrome off the login keychain.** Headless Chrome on
+  macOS reaches for the login Keychain at startup; in a CI session the prompt
+  has no one to answer it, so the browser served basic CDP domains and then
+  hung on `Page.navigate`/`Runtime.evaluate` (the 8 s CDP timeout). The launch
+  args now include `--use-mock-keychain --password-store=basic` on darwin
+  (`chromiumLaunchArgs`, unit-tested); Linux and Windows args are unchanged.
+
 - **Desktop tests follow the lean 2.2.5 shell.** Vitest registers the real
   zh-CN catalog up front (`src/app/i18n-test-setup.ts`) so
   `__setLocaleForTests("zh-CN")` switches synchronously in tests while the
