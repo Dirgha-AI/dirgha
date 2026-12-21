@@ -389,3 +389,62 @@
   border: none;
   padding: 0;
 }
+
+/* Narrow widths: the dialog is 94vw, so below ~560px the fixed 200px rail
+ * leaves the content column unusably thin (worst at the 320px floor). Stack
+ * the body and turn the rail into a horizontal strip above the content
+ * rather than hiding it: every section stays reachable, and the DOM order
+ * (rail, then content) keeps the focus order unchanged. */
+@media (max-width: 560px) {
+  .body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .rail {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 6px 8px;
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+    scrollbar-width: thin;
+  }
+
+  .railGroup {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .railGroup + .railGroup {
+    margin-top: 0;
+    margin-left: 8px;
+  }
+
+  .railGroupLabel {
+    display: none;
+  }
+
+  .railButton {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 6px 8px;
+  }
+
+  .content {
+    padding: 12px;
+  }
+
+  /* Keep the title and the header actions from clipping the close button. */
+  .header {
+    flex-wrap: wrap;
+  }
+
+  .headerActions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}

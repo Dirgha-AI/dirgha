@@ -5,6 +5,9 @@
  * (with no buttons) for sections that have no backing feature yet.
  */
 
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import {
   cleanup,
   fireEvent,
@@ -133,6 +136,14 @@ async function renderDialog(
 
 function nav(dialog: HTMLElement) {
   return within(dialog).getByRole("navigation", { name: "Settings sections" });
+}
+
+function projectFile(relative: string): string {
+  for (const candidate of [relative, `desktop/${relative}`]) {
+    const full = resolve(process.cwd(), candidate);
+    if (existsSync(full)) return readFileSync(full, "utf8");
+  }
+  throw new Error(`file not found: ${relative}`);
 }
 
 beforeAll(() => {
@@ -627,5 +638,23 @@ describe("Settings search and navigation (D2)", () => {
         .getByRole("button", { name: "General" })
         .getAttribute("data-active"),
     ).toBe("true");
+  });
+});
+
+describe("Settings dialog narrow-width layout", () => {
+  it("stacks the body and turns the rail horizontal instead of squeezing content", () => {
+    const css = projectFile("src/features/settings/SettingsDialog.module.css");
+    const media = css.indexOf("@media (max-width: 560px)");
+    expect(media).toBeGreaterThanOrEqual(0);
+    const narrow = css.slice(media);
+
+    // One column: the content gets the dialog's full width.
+    expect(narrow).toMatch(
+      /\.body\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/,
+    );
+    // The rail stays reachable as a horizontal, scrollable strip.
+    expect(narrow).toMatch(/\.rail\s*\{[^}]*flex-direction:\s*row/);
+    expect(narrow).toMatch(/\.rail\s*\{[^}]*overflow-x:\s*auto/);
+    expect(narrow).not.toMatch(/\.rail\s*\{[^}]*display:\s*none/);
   });
 });
