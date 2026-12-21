@@ -227,6 +227,13 @@ jobs:
         run: npm ci
       - name: Build (web)
         run: npm run build:web
+      # tauri::generate_context! checks that the bundled sidecar resource path
+      # exists at compile time; this lib-only test never executes it.
+      - name: Stub sidecar resource for compile-time context
+        run: |
+          mkdir -p build/sidecar/dist
+          printf '#!/bin/sh\nexit 0\n' > build/sidecar/dist/deepcode-app-server
+          chmod +x build/sidecar/dist/deepcode-app-server
       # Targeted: the fixture-parity test added with the shared exec-env scrub
       # fixture. Paths are relative to desktop/ (job working directory).
       - name: Sidecar launcher-scrub parity test
