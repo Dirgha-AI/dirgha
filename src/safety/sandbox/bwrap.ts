@@ -5,8 +5,10 @@
  *   - an empty tmpfs root populated with only a minimal read-only runtime
  *     (`/usr`, `/bin`, `/lib`, `/lib64`, `/etc/ld.so.cache`,
  *     `/etc/alternatives`, plus resolv.conf/hosts/CA certs only when network
- *     is explicitly allowed). Host paths such as `/etc/passwd`, `/root`,
- *     `/home`, `/sys`, `/var` and host `/tmp` are absent;
+ *     is explicitly allowed, plus the directory of the resolved command
+ *     executable when it lives outside those roots). Host paths such as
+ *     `/etc/passwd`, `/root`, `/home`, `/sys`, `/var` and host `/tmp` are
+ *     absent;
  *   - a private tmpfs on `/tmp`, fresh procfs in an unshared PID namespace,
  *     and a minimal devfs;
  *   - only `writablePaths` (the tool cwd in practice) are bind-mounted
@@ -34,11 +36,12 @@ import {
   constants,
   mkdtempSync,
   openSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type {
   SandboxAdapter,
   SandboxCapabilities,
@@ -276,6 +279,93 @@ export interface BwrapArgHardening {
   gateFd?: number;
 }
 
+/** Runtime roots the base sandbox already mounts read-only. */
+const BASE_RUNTIME_ROOTS = ['/usr', '/bin', '/lib', '/lib64'] as const;
+
+function underBaseRuntime(path: string): boolean {
+  return BASE_RUNTIME_ROOTS.some((root) => path === root || path.startsWith(`${root}/`));
+}
+
+/**
+ * Resolve the executable a command will actually exec: a path is taken as
+ * given (relative to the sandbox cwd), a bare name is looked up through the
+ * same PATH the sandboxed process receives.
+ */
+function resolveCommandExecutable(
+  command: readonly string[],
+  cwd: string,
+  env: Record<string, string> | undefined,
+): string | undefined {
+  const exe = command[0];
+  if (!exe) return undefined;
+  if (exe.includes('/')) {
+    const candidate = exe.startsWith('/') ? exe : resolve(cwd, exe);
+    try {
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      return undefined;
+    }
+  }
+  const searchPath = env?.PATH ?? process.env.PATH ?? '';
+  for (const dir of searchPath.split(':')) {
+    if (!dir) continue;
+    const candidate = join(dir, exe);
+    try {
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      // not here; keep searching
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Read-only runtime paths the sandbox must expose for payloads to exec.
+ *
+ * The base mounts cover /usr, /bin, /lib and /lib64. A runtime installed
+ * anywhere else (nvm, a toolcache under /opt, ~/.local) is invisible inside
+ * the sandbox, so even a command the caller legitimately asked for dies with
+ * bwrap's exec failure. Two runtimes are kept visible: the one executing the
+ * sandbox itself (`process.execPath` - child tooling such as npm scripts
+ * resolves it first) and the one the requested command resolves to. Only the
+ * executable's own directory is exposed, read-only, and the host root is
+ * never bound (a root-level executable is bound as a file).
+ */
+export function runtimeReadOnlyBinds(opts: SandboxExecOptions): string[] {
+  const executables = new Set<string>();
+  if (process.execPath.startsWith('/')) executables.add(process.execPath);
+  const commandExecutable = resolveCommandExecutable(opts.command, opts.cwd, opts.env);
+  if (commandExecutable) executables.add(commandExecutable);
+  if (executables.size === 0) return [];
+  const binds = new Set<string>();
+  const add = (path: string) => {
+    const dir = dirname(path);
+    if (dir === '/') {
+      // Never bind the host root read-only: that would expose all of it.
+      binds.add(path);
+      return;
+    }
+    if (underBaseRuntime(dir)) return;
+    binds.add(dir);
+  };
+  for (const executable of executables) {
+    add(executable);
+    try {
+      add(realpathSync(executable));
+    } catch {
+      // The path itself is enough when it cannot be resolved.
+    }
+  }
+  const alreadyMounted = new Set<string>([
+    opts.cwd,
+    ...(opts.readOnlyPaths ?? []),
+    ...(opts.writablePaths ?? []),
+  ]);
+  return [...binds].filter((path) => !alreadyMounted.has(path));
+}
+
 export function buildBwrapArgs(
   opts: SandboxExecOptions,
   hardening: BwrapArgHardening = {},
@@ -313,6 +403,14 @@ export function buildBwrapArgs(
     '--proc', '/proc',
     '--dev', '/dev',
     '--tmpfs', '/tmp',
+  );
+  // The runtime that will exec the payload may live outside /usr (toolcache,
+  // nvm, ~/.local). Bind it read-only before the cwd/policy mounts so those
+  // keep precedence, and never as writable.
+  for (const runtimePath of runtimeReadOnlyBinds(opts)) {
+    args.push('--ro-bind', runtimePath, runtimePath);
+  }
+  args.push(
     cwdWritable ? '--bind' : '--ro-bind', opts.cwd, opts.cwd,
     '--chdir', opts.cwd,
   );
