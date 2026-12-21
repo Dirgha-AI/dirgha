@@ -1,4 +1,4 @@
-# Dirgha Desktop (v2.2.3)
+# Dirgha Desktop (v2.2.5)
 
 Dirgha Desktop is the native **Tauri v2 workbench** for Dirgha. It provides an interactive visual client for Dirgha agents, sessions, models, skills, git review, terminal execution, and Lokahi capability gate approvals.
 

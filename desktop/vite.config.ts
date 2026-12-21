@@ -80,6 +80,7 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: "jsdom",
       exclude: ["node_modules/**", "e2e/**"],
+      setupFiles: ["./src/app/i18n-test-setup.ts"],
     },
   } as any;
 });

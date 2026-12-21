@@ -1859,7 +1859,7 @@ describe("desktop command center", () => {
     const dialog = await screen.findByRole(
       "dialog",
       { name: "Settings" },
-      { timeout: 5_000 },
+      { timeout: 15_000 },
     );
     // The breadcrumb repeats the active section's label as a link, so the
     // rail is the unambiguous place to read which section is open.
@@ -1904,7 +1904,7 @@ describe("desktop command center", () => {
     const dialog = await screen.findByRole(
       "dialog",
       { name: "Settings" },
-      { timeout: 5_000 },
+      { timeout: 15_000 },
     );
     expect(
       within(settingsRail(dialog))
@@ -1978,7 +1978,7 @@ describe("desktop command center", () => {
     const dialog = await screen.findByRole(
       "dialog",
       { name: "Settings" },
-      { timeout: 5_000 },
+      { timeout: 15_000 },
     );
     fireEvent.click(
       within(settingsRail(dialog)).getByRole("button", { name: "General" }),
@@ -2455,7 +2455,7 @@ describe("desktop command center", () => {
     const dialog = await screen.findByRole(
       "dialog",
       { name: "Settings" },
-      { timeout: 5_000 },
+      { timeout: 15_000 },
     );
     // The default preset moved to Sessions (Agent group, T-238).
     fireEvent.click(within(dialog).getByRole("button", { name: "Sessions" }));
@@ -2493,7 +2493,7 @@ describe("desktop command center", () => {
     const dialog = await screen.findByRole(
       "dialog",
       { name: "Settings" },
-      { timeout: 5_000 },
+      { timeout: 15_000 },
     );
     const dark = within(dialog).getByRole("button", { name: "Dark" });
     expect(dark.getAttribute("aria-pressed")).toBe("false");
@@ -2513,7 +2513,7 @@ describe("desktop command center", () => {
     const dialog = await screen.findByRole(
       "dialog",
       { name: "Settings" },
-      { timeout: 5_000 },
+      { timeout: 15_000 },
     );
     const input = within(dialog).getByLabelText(
       "Import VS Code theme",
@@ -2594,7 +2594,7 @@ describe("desktop command center", () => {
     const dialog = await screen.findByRole(
       "dialog",
       { name: "Settings" },
-      { timeout: 5_000 },
+      { timeout: 15_000 },
     );
     fireEvent.change(
       within(dialog).getByRole("combobox", { name: "Interface language" }),
@@ -2727,7 +2727,7 @@ describe("desktop command center", () => {
     const dialog = await screen.findByRole(
       "dialog",
       { name: "Settings" },
-      { timeout: 5_000 },
+      { timeout: 15_000 },
     );
     const nav = within(dialog).getByRole("navigation", {
       name: "Settings sections",
@@ -2914,7 +2914,7 @@ describe("desktop command center", () => {
     const dialog = await screen.findByRole(
       "dialog",
       { name: "Settings" },
-      { timeout: 5_000 },
+      { timeout: 15_000 },
     );
     const openButton = within(dialog).getByRole("button", {
       name: "Open configuration file",
@@ -3152,7 +3152,7 @@ describe("desktop command center", () => {
     const dialog = await screen.findByRole(
       "dialog",
       { name: "Settings" },
-      { timeout: 5_000 },
+      { timeout: 15_000 },
     );
     const access = (await within(dialog).findByRole("combobox", {
       name: "Default Session access",

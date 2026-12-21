@@ -5,7 +5,7 @@ import { __resetAppearanceStoreForTests } from "../../app/useAppearance";
 import { ConversationSplitter } from "./ConversationSplitter";
 import { SPLITTER_MAX, SPLITTER_MIN } from "./conversationWidthResize";
 
-const STORAGE_KEY = "deepcode.desktop.appearance.v1";
+const STORAGE_KEY = "dirgha.desktop.settings.v1";
 const WORKSPACE_WIDTH = 1000;
 const COLUMN_WIDTH = 700;
 const HANDLE_WIDTH = 12;
@@ -28,7 +28,10 @@ function box(left: number, width: number): DOMRect {
 
 function storedWidth(): number | undefined {
   const raw = localStorage.getItem(STORAGE_KEY);
-  return raw === null ? undefined : JSON.parse(raw).conversationWidth;
+  if (raw === null) return undefined;
+  const envelope = JSON.parse(raw) as { values?: Record<string, unknown> };
+  const value = envelope.values?.["appearance.conversationWidth"];
+  return typeof value === "number" ? value : undefined;
 }
 
 function cssWidth(): string {
@@ -162,8 +165,9 @@ describe("ConversationSplitter", () => {
     expect(cssWidth()).toBe(`${SPLITTER_MAX}%`);
 
     fireEvent.doubleClick(handle);
-    expect(storedWidth()).toBe(100);
-    // 100 is the built-in cap, so the preference drops its override again.
+    // The settings store drops an override that equals the default, so the
+    // reset leaves nothing stored; the CSS variable follows the default cap.
+    expect(storedWidth()).toBeUndefined();
     expect(cssWidth()).toBe("");
   });
 });
