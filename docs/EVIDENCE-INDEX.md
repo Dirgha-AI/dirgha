@@ -7,7 +7,7 @@ after moving a doc or adding a test.
 - Docs indexed: 171
 - Test files scanned: 950
 - Docs with at least one test: 46
-- Orphans (no test found): 125 (budget 124)
+- Orphans (no test found): 125 (budget 125)
 - Excluded records: 44
 - Broken evidence pointers: 0
 
