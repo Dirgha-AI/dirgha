@@ -4,6 +4,23 @@
 
 ### Fixed
 
+- **Browser QA: platform-aware Chromium resolution and a favicon the fixture
+  actually serves.** Two CI reds, one shared failure mode (the run's own
+  environment decided the outcome instead of the code):
+  - `findChromium` only knew Linux paths (`/usr/bin/...`) and Linux Playwright
+    layouts, so on macOS the stock `/Applications/Google Chrome.app` bundle was
+    reported missing and `browser-qa run` degraded to the honest-but-wrong
+    `unavailable` state (CLI exit 2 where a failing journey, exit 1, was
+    expected). Resolution is now per host platform (linux/darwin/win32 app
+    bundle, Homebrew and Playwright `chrome-mac*` / `chrome-win*` layouts),
+    still gated on a real executable check — an absent browser stays
+    `unavailable`.
+  - The fixture `index.html` referenced no icon, so a browser fetched
+    `/favicon.ico`, got a 404, and logged it as a console error; which Chromium
+    build ran decided whether the clean-console assertion held. The fixture now
+    ships `favicon.svg`, links it from `index.html`, serves it from the fixture
+    server, and answers the legacy `/favicon.ico` probe with `204` instead of a
+    404. The journey assertion is unchanged and unweakened.
 - **Docs freeze gate: refresh `docs/EVIDENCE-INDEX.md`.** The index was two test
   files behind the tree (938 scanned vs 941 present), so `docs:evidence:check`
   failed on `main` before any other docs gate ran. Regenerated with
