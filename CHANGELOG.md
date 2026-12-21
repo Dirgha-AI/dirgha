@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- **`modules:check` matches the current release version.** The prepublish
+  `modules:check` gate failed because `modules.manifest.json` still listed
+  `dirgha`, `avatars` and `receipts` at `2.2.3` while `package.json` was
+  `2.2.7`; the manifest now carries the package version and points at the
+  current compatibility manifest, and its in-process test reads the repo
+  version instead of a hardcoded one.
+
 - **Browser QA timeouts sized for a loaded CI host.** Under the parallel
   full-suite run Chrome's cold start exceeded the 15 s launch budget (the run
   degraded to `unavailable`) and a browser journey hit the default 20 s test

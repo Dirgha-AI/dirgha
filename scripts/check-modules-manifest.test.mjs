@@ -15,7 +15,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, "check-modules-manifest.mjs");
 const REPO_ROOT = path.dirname(HERE);
 
-function validManifest() {
+function validManifest(dirghaVersion = "2.2.3") {
   return {
     schema: "dirgha.modules.v1",
     updatedAt: "2026-12-19",
@@ -26,7 +26,7 @@ function validManifest() {
         repoAlias: "dirgha",
         role: "The computer",
         status: "built-in",
-        version: "2.2.3",
+        version: dirghaVersion,
         source: "package.json",
         verifiedAt: "2026-12-19",
         license: "Apache-2.0",
@@ -226,6 +226,14 @@ test("the schema file is required and parsed by the gate", (t) => {
 });
 
 test("validateModulesManifest is importable and reports errors in-process", () => {
-  const { errors } = validateModulesManifest(validManifest(), { root: REPO_ROOT, checkDocs: false });
+  // Compare against the repository's real version so a release bump does not
+  // make this fixture stale.
+  const repoVersion = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"),
+  ).version;
+  const { errors } = validateModulesManifest(validManifest(repoVersion), {
+    root: REPO_ROOT,
+    checkDocs: false,
+  });
   assert.deepEqual(errors, []);
 });
