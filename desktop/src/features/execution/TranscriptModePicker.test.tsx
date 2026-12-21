@@ -62,19 +62,26 @@ describe("TranscriptModePicker", () => {
     expect(titleOf(label)).toBe("Transcript detail · Ctrl+O");
   });
 
+  it("exposes the cycle binding via aria-keyshortcuts", () => {
+    const { select } = mount();
+    expect(select.getAttribute("aria-keyshortcuts")).toBe("Control+O");
+  });
+
   it("follows a chord remapped in Settings", () => {
     // Mod+Shift+T is free: the catalogue's own defaults and every other
     // binding in this file would win a collision and fall back to Ctrl+O.
     writeSetting("keybindings.map", {
       "view.transcript-cycle": "Mod+Shift+T",
     });
-    const { label } = mount();
+    const { label, select } = mount();
     expect(titleOf(label)).toBe("Transcript detail · Ctrl+Shift+T");
+    expect(select.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+T");
   });
 
   it("updates the hint when the chord is remapped while mounted", () => {
-    const { label } = mount();
+    const { label, select } = mount();
     expect(titleOf(label)).toBe("Transcript detail · Ctrl+O");
+    expect(select.getAttribute("aria-keyshortcuts")).toBe("Control+O");
 
     act(() => {
       writeSetting("keybindings.map", {
@@ -83,6 +90,7 @@ describe("TranscriptModePicker", () => {
     });
 
     expect(titleOf(label)).toBe("Transcript detail · Ctrl+Alt+O");
+    expect(select.getAttribute("aria-keyshortcuts")).toBe("Control+Alt+O");
   });
 
   it("renders the macOS glyphs on a Mac", () => {
@@ -90,8 +98,10 @@ describe("TranscriptModePicker", () => {
     writeSetting("keybindings.map", {
       "view.transcript-cycle": "Mod+Shift+T",
     });
-    const { label } = mount();
+    const { label, select } = mount();
     expect(titleOf(label)).toBe("Transcript detail · ⌘⇧T");
+    // Mod becomes Meta in ARIA syntax on macOS.
+    expect(select.getAttribute("aria-keyshortcuts")).toBe("Meta+Shift+T");
   });
 
   it("keeps the translated label but shows the effective chord", async () => {

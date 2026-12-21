@@ -9,6 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { __setLocaleForTests, initI18n } from "../../app/i18n";
+import { setKeybinding } from "../../app/settings/keybindings";
 import { useDesktopUi } from "../../app/useDesktopUi";
 import type { Project, Thread } from "../../generated/app-server";
 import type { SidecarStatus } from "../../rpc/contracts";
@@ -17,10 +18,14 @@ import { StatusBar } from "./StatusBar";
 import { TabStrip } from "./TabStrip";
 
 beforeEach(() => {
+  window.localStorage.clear();
   initI18n();
   __setLocaleForTests("en");
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+});
 
 function makeThread(
   overrides: Partial<Thread> & Pick<Thread, "id" | "title" | "status">,
@@ -169,6 +174,45 @@ describe("TabStrip", () => {
     expect(onCreateThread).toHaveBeenCalledTimes(1);
   });
 
+  it("exposes the real global new-Session binding on the new-tab button", () => {
+    render(
+      <TabStrip
+        threads={[idle]}
+        selectedThreadId={idle.id}
+        busy={false}
+        onSelectThread={vi.fn()}
+        onCreateThread={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen
+        .getByRole("button", { name: "New tab" })
+        .getAttribute("aria-keyshortcuts"),
+    ).toBe("Control+N");
+  });
+
+  it("reflects a remapped new-Session chord on the new-tab button", () => {
+    expect(setKeybinding("action.new-thread", "Mod+Alt+N")).toMatchObject({
+      ok: true,
+    });
+    render(
+      <TabStrip
+        threads={[idle]}
+        selectedThreadId={idle.id}
+        busy={false}
+        onSelectThread={vi.fn()}
+        onCreateThread={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen
+        .getByRole("button", { name: "New tab" })
+        .getAttribute("aria-keyshortcuts"),
+    ).toBe("Control+Alt+N");
+  });
+
   it("marks the strip busy and disables every tab action", () => {
     const onSelectThread = vi.fn();
     const onCreateThread = vi.fn();
@@ -273,6 +317,49 @@ describe("PaneControls", () => {
     expect(
       screen.getByRole("button", { name: "Expand thread pane" }),
     ).toBeTruthy();
+  });
+
+  it("exposes the real global sidebar binding via aria-keyshortcuts", () => {
+    render(
+      <PaneControls
+        sidebarCollapsed={false}
+        threadExpanded={false}
+        onToggleSidebar={vi.fn()}
+        onToggleThreadExpanded={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen
+        .getByRole("button", { name: "Collapse navigation pane" })
+        .getAttribute("aria-keyshortcuts"),
+    ).toBe("Control+B");
+    // The thread-pane toggle is not a keybinding command, so it invents none.
+    expect(
+      screen
+        .getByRole("button", { name: "Expand thread pane" })
+        .getAttribute("aria-keyshortcuts"),
+    ).toBeNull();
+  });
+
+  it("reflects a remapped sidebar chord in aria-keyshortcuts", () => {
+    expect(setKeybinding("view.toggle-sidebar", "Mod+Alt+B")).toMatchObject({
+      ok: true,
+    });
+    render(
+      <PaneControls
+        sidebarCollapsed={false}
+        threadExpanded={false}
+        onToggleSidebar={vi.fn()}
+        onToggleThreadExpanded={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen
+        .getByRole("button", { name: "Collapse navigation pane" })
+        .getAttribute("aria-keyshortcuts"),
+    ).toBe("Control+Alt+B");
   });
 
   it("drives the shell state: toggles flip, leaving threads resets both", async () => {

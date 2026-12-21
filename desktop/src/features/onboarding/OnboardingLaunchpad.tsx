@@ -1,7 +1,29 @@
 import { ArrowRight, FolderOpen, Network, Settings2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { parseChord } from "../../app/settings/chords";
+import { effectiveChord } from "../../app/settings/keybindings";
+import { isMacPlatform } from "../../platform/modKey";
 import styles from "./OnboardingLaunchpad.module.css";
+
+/**
+ * Translate the bound open-project chord into the ARIA `aria-keyshortcuts`
+ * syntax (`Control+Shift+O`; `Meta+Shift+O` on macOS). Returns undefined when
+ * the command has no valid binding, so an attribute is never invented.
+ */
+function ariaShortcutFor(commandId: string): string | undefined {
+  const text = effectiveChord(commandId);
+  const chord = text ? parseChord(text) : null;
+  if (!chord) return undefined;
+  const mac = isMacPlatform();
+  const modifiers = new Set<string>();
+  if (chord.mod) modifiers.add(mac ? "Meta" : "Control");
+  if (chord.ctrl) modifiers.add("Control");
+  if (chord.meta) modifiers.add("Meta");
+  if (chord.alt) modifiers.add("Alt");
+  if (chord.shift) modifiers.add("Shift");
+  return [...modifiers, chord.key].join("+");
+}
 
 interface OnboardingLaunchpadProps {
   hasConfiguredModel?: boolean;
@@ -17,6 +39,7 @@ export function OnboardingLaunchpad({
   onOpenControlPlane,
 }: OnboardingLaunchpadProps) {
   const { t } = useTranslation();
+  const openProjectShortcut = ariaShortcutFor("action.open-project");
 
   const openFolderButton = (
     <button
@@ -24,6 +47,7 @@ export function OnboardingLaunchpad({
       className={hasConfiguredModel ? styles.primary : styles.secondary}
       type="button"
       onClick={onOpenProject}
+      aria-keyshortcuts={openProjectShortcut}
     >
       <FolderOpen size={16} />
       {t("app.start.openFolder", "Open project folder")}

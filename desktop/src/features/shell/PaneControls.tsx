@@ -6,6 +6,9 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { parseChord } from "../../app/settings/chords";
+import { effectiveChord } from "../../app/settings/keybindings";
+import { isMacPlatform } from "../../platform/modKey";
 import styles from "./PaneControls.module.css";
 
 interface PaneControlsProps {
@@ -15,6 +18,25 @@ interface PaneControlsProps {
   onToggleThreadExpanded(): void;
   /** The narrow drawer replaces the sidebar pane, so there is nothing to collapse. */
   canToggleSidebar?: boolean;
+}
+
+/**
+ * Translate the bound pane-toggle chord into the ARIA `aria-keyshortcuts`
+ * syntax (`Control+B`; `Meta+B` on macOS). Returns undefined when the command
+ * has no valid binding, so an attribute is never invented.
+ */
+function ariaShortcutFor(commandId: string): string | undefined {
+  const text = effectiveChord(commandId);
+  const chord = text ? parseChord(text) : null;
+  if (!chord) return undefined;
+  const mac = isMacPlatform();
+  const modifiers = new Set<string>();
+  if (chord.mod) modifiers.add(mac ? "Meta" : "Control");
+  if (chord.ctrl) modifiers.add("Control");
+  if (chord.meta) modifiers.add("Meta");
+  if (chord.alt) modifiers.add("Alt");
+  if (chord.shift) modifiers.add("Shift");
+  return [...modifiers, chord.key].join("+");
 }
 
 /**
@@ -30,6 +52,7 @@ export function PaneControls({
   canToggleSidebar = true,
 }: PaneControlsProps) {
   const { t } = useTranslation();
+  const sidebarShortcut = ariaShortcutFor("view.toggle-sidebar");
   return (
     <div
       className={styles.controls}
@@ -41,6 +64,7 @@ export function PaneControls({
           type="button"
           onClick={onToggleSidebar}
           aria-pressed={sidebarCollapsed}
+          aria-keyshortcuts={sidebarShortcut}
           aria-label={t(
             sidebarCollapsed
               ? "shell.panes.expandSidebar"

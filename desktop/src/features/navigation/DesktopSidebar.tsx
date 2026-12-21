@@ -163,6 +163,7 @@ export function DesktopSidebar({
   const newThreadShortcut = ariaShortcutFor("action.new-thread");
   const paletteShortcut = ariaShortcutFor("nav.command-palette");
   const settingsShortcut = ariaShortcutFor("nav.settings");
+  const openProjectShortcut = ariaShortcutFor("action.open-project");
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const selectedProject =
     projects.find((project) => project.id === selectedProjectId) ?? null;
@@ -507,6 +508,7 @@ export function DesktopSidebar({
           onClick={onOpenProject}
           disabled={busy}
           aria-label={t("sidebar.openProject", "Open project folder")}
+          aria-keyshortcuts={openProjectShortcut}
           title={t("sidebar.openProject", "Open project folder")}
         >
           <Plus size={16} />
@@ -515,7 +517,7 @@ export function DesktopSidebar({
 
       <nav className={styles.projectList} aria-label={t("sidebar.sessionHistory", "Session history")}>
         {projects.length === 0 ? (
-          <button className={styles.emptyProject} type="button" onClick={onOpenProject}>
+          <button className={styles.emptyProject} type="button" onClick={onOpenProject} aria-keyshortcuts={openProjectShortcut}>
             <FolderOpen size={18} />
             <span>
               <strong>{t("sidebar.openFolder", "Open a local folder")}</strong>

@@ -177,6 +177,12 @@ describe("DesktopSidebar keyboard routing", () => {
     expect(palette.getAttribute("aria-keyshortcuts")).toBe("Control+K");
     const settings = screen.getByRole("button", { name: "Settings" });
     expect(settings.getAttribute("aria-keyshortcuts")).toBe("Control+,");
+    const openProject = screen.getByRole("button", {
+      name: "Open project folder",
+    });
+    expect(openProject.getAttribute("aria-keyshortcuts")).toBe(
+      "Control+Shift+O",
+    );
 
     // Ctrl/Cmd+K is owned by the shell dispatcher, not the search input.
     const search = screen.getByRole("textbox", { name: "Search Sessions" });
@@ -185,10 +191,17 @@ describe("DesktopSidebar keyboard routing", () => {
 
   it("reflects remapped keybindings in aria-keyshortcuts", () => {
     expect(setKeybinding("nav.settings", "Mod+Shift+,")).toMatchObject({ ok: true });
+    expect(setKeybinding("action.open-project", "Mod+Alt+O")).toMatchObject({
+      ok: true,
+    });
     renderSidebar();
 
     const settings = screen.getByRole("button", { name: "Settings" });
     expect(settings.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+,");
+    const openProject = screen.getByRole("button", {
+      name: "Open project folder",
+    });
+    expect(openProject.getAttribute("aria-keyshortcuts")).toBe("Control+Alt+O");
   });
 
   it("clears and blurs Sessions search on Escape without dismissing an outer layer", () => {

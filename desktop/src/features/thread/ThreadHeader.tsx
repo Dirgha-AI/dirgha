@@ -12,6 +12,9 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { isRecoveredHistoryProject } from "../../app/projectPresentation";
+import { parseChord } from "../../app/settings/chords";
+import { effectiveChord } from "../../app/settings/keybindings";
+import { isMacPlatform } from "../../platform/modKey";
 import type { Project, Thread } from "../../generated/app-server";
 import type { SidecarStatus } from "../../rpc/contracts";
 import styles from "./ThreadHeader.module.css";
@@ -41,6 +44,25 @@ function workspaceLabel(thread: Thread | null, project: Project | null, t: (key:
   return parts.at(-1) ?? path;
 }
 
+/**
+ * Translate the bound review-panel chord into the ARIA `aria-keyshortcuts`
+ * syntax (`Control+Shift+B`; `Meta+Shift+B` on macOS). Returns undefined when
+ * the command has no valid binding, so an attribute is never invented.
+ */
+function ariaShortcutFor(commandId: string): string | undefined {
+  const text = effectiveChord(commandId);
+  const chord = text ? parseChord(text) : null;
+  if (!chord) return undefined;
+  const mac = isMacPlatform();
+  const modifiers = new Set<string>();
+  if (chord.mod) modifiers.add(mac ? "Meta" : "Control");
+  if (chord.ctrl) modifiers.add("Control");
+  if (chord.meta) modifiers.add("Meta");
+  if (chord.alt) modifiers.add("Alt");
+  if (chord.shift) modifiers.add("Shift");
+  return [...modifiers, chord.key].join("+");
+}
+
 export function ThreadHeader({
   project,
   thread,
@@ -57,6 +79,7 @@ export function ThreadHeader({
 }: ThreadHeaderProps) {
   const { t } = useTranslation();
   const recoveredHistory = isRecoveredHistoryProject(project);
+  const reviewShortcut = ariaShortcutFor("view.toggle-inspector");
   const title = thread?.title ?? t("thread.startThread", "Start a local coding Session");
   const root = recoveredHistory
     ? t("thread.previousSessions", "Previous Sessions")
@@ -163,6 +186,7 @@ export function ThreadHeader({
             data-active={inspectorOpen}
             onClick={onToggleInspector}
             aria-pressed={inspectorOpen}
+            aria-keyshortcuts={reviewShortcut}
             title={inspectorOpen ? t("thread.closeReview", "Close review panel") : t("thread.openReview", "Open review panel")}
           >
             <Files size={16} />
