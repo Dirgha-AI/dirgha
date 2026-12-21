@@ -1,0 +1,484 @@
+{
+  "schema": "dirgha.desktop-gap-matrix/v1",
+  "date": "2026-12-21",
+  "source": "Internal dated status (2026-12-21): mission-control/STACK-STATUS.md and ralph-parity-2026-12-19/SPRINTS/reports/final-gap-matrix.md plus the 2026-12-20/21 desktop re-score overlay (tmp/desk-rescore.py and tmp/desk-rescore-fix.py). Row statuses are carried from that internal matrix and are not re-derived per row here; every evidence path below is a repository-relative file present in this worktree.",
+  "statusLegend": {
+    "verified": "Internal matrix class IMPLEMENTED+VERIFIED (test-level or rendered evidence cited in the internal matrix).",
+    "unverified": "Internal matrix class IMPLEMENTED-UNVERIFIED (code or partial evidence exists; a named check is outstanding).",
+    "not_started": "Internal matrix class NOT STARTED."
+  },
+  "summary": {
+    "total": 34,
+    "verified": 16,
+    "unverified": 18,
+    "notStarted": 0,
+    "percentVerified": 47.1
+  },
+  "programSummary": {
+    "label": "internal dated status (not re-derived in this worktree)",
+    "date": "2026-12-21",
+    "source": "Internal dated status carried in the wave brief and mission-control/STACK-STATUS.md (21 Dec 2026): whole program 229 rows, 124 verified / 102 unverified / 16 not started (54.1%).",
+    "total": 229,
+    "verified": 124,
+    "unverified": 102,
+    "notStarted": 16,
+    "percentVerified": 54.1
+  },
+  "rows": [
+    {
+      "id": "DESK-01",
+      "title": "Settings sections backed (7 honest placeholders: Git & PRs, Identity & access, Policy, Members, Billing, Activity, Audit log)",
+      "status": "unverified",
+      "evidence": [
+        "docs/release/RELEASE-NOTES.md",
+        "desktop/src/features/identity/IdentityPanel.tsx",
+        "desktop/src/features/gitprs/GitPanel.tsx",
+        "docs/experience/INDUSTRY-STANDARDS.md"
+      ],
+      "note": "Internal status: identity backend merged, but Git & PRs panel open at sweep and policy/members/billing/activity/audit backends unevidenced; no rendered screenshot."
+    },
+    {
+      "id": "DESK-02",
+      "title": "Savvy computer-use opt-in config bridge (config/read + config/write savvy.enabled)",
+      "status": "unverified",
+      "evidence": [
+        "desktop/evidence/packaged-roundtrip/README.md",
+        "desktop/evidence/packaged-roundtrip/run_savvy_roundtrip.py",
+        "desktop/src/features/settings/SavvySettings.tsx",
+        "desktop/src/features/settings/SavvySettings.test.tsx"
+      ],
+      "note": "Internal status: bridge tests exist; packaged round-trip is SKIP (no frozen sidecar/Tauri bundle on authoring host)."
+    },
+    {
+      "id": "DESK-03",
+      "title": "Settings search + deep links + org/workspace scope",
+      "status": "verified",
+      "evidence": [
+        "desktop/evidence/responsive-matrix/INDEX.md",
+        "desktop/evidence/responsive-matrix/settings-search-320-light.png",
+        "desktop/src/features/scope/ScopeSelector.tsx",
+        "desktop/src/features/scope/ScopeSelector.test.tsx",
+        "desktop/src/features/scope/scopeSettings.test.ts",
+        "desktop/src/features/settings/settingsSearch.ts",
+        "desktop/src/features/settings/settingsSearch.test.ts",
+        "docs/release/RELEASE-NOTES.md"
+      ],
+      "note": "Internal re-score 2026-12-20: rendered 6 captures (320/768/1440 x light/dark) + scope tests. settings-search evidence conflict is separately tracked in INDUSTRY-STANDARDS."
+    },
+    {
+      "id": "DESK-04",
+      "title": "Inline editor chat (Cmd-K)",
+      "status": "unverified",
+      "evidence": [
+        "desktop/src/features/workbench/inlineChat/InlineChatHost.tsx",
+        "desktop/src/features/workbench/inlineChat/InlineChatHost.test.tsx",
+        "desktop/src/features/workbench/inlineChat/inlineEdit.ts",
+        "desktop/src/features/workbench/inlineChat/keybinding.test.ts"
+      ],
+      "note": "Internal re-score moved NOT STARTED -> unverified: code merged without rendered evidence."
+    },
+    {
+      "id": "DESK-05",
+      "title": "Per-hunk diff review accept/reject",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/inspector/HunkReview.tsx",
+        "desktop/src/features/inspector/HunkWidget.tsx",
+        "desktop/src/features/inspector/ChangesPanel.tsx",
+        "desktop/src/features/inspector/ChangesPanel.test.tsx",
+        "desktop/src/features/inspector/reviewModel.test.ts",
+        "docs/release/desktop-review-palette.md"
+      ],
+      "note": "Internal status verified (was in the original 10 verified rows)."
+    },
+    {
+      "id": "DESK-06",
+      "title": "Unified review changes tab (multibuffer, split/unified)",
+      "status": "unverified",
+      "evidence": [
+        "docs/release/desktop-review-palette.md",
+        "desktop/src/features/inspector/ChangesPanel.tsx",
+        "desktop/src/features/inspector/ChangesPanel.test.tsx",
+        "desktop/src/features/inspector/HunkReview.tsx"
+      ],
+      "note": "Internal status: multibuffer/split-unified implementation documented, but review-tab/packaged evidence outstanding."
+    },
+    {
+      "id": "DESK-07",
+      "title": "Ghost text / tab autocomplete / next-edit",
+      "status": "unverified",
+      "evidence": [
+        "desktop/src/features/nextEdit/AGENTS.md",
+        "desktop/src/features/nextEdit/NextEditGhost.tsx",
+        "desktop/src/features/nextEdit/latency.test.ts",
+        "desktop/src/features/workbench/ghostText.ts",
+        "desktop/src/features/workbench/ghostText.test.ts",
+        "desktop/src/features/settings/NextEditSettingsCard.tsx"
+      ],
+      "note": "Internal status: next-edit and measured <800ms latency check outstanding."
+    },
+    {
+      "id": "DESK-08",
+      "title": "Go-to-definition / references / symbols (LSP client)",
+      "status": "unverified",
+      "evidence": [
+        "docs/DESKTOP-LSP.md",
+        "desktop/src/features/lsp/AGENTS.md",
+        "desktop/src/features/lsp/client.ts",
+        "desktop/src/features/lsp/LspSymbolPicker.tsx",
+        "desktop/src/features/lsp/__tests__/serverManager.test.ts"
+      ],
+      "note": "Internal re-score moved NOT STARTED -> unverified: code merged without rendered evidence; production LSP process adapter fails closed by default."
+    },
+    {
+      "id": "DESK-09",
+      "title": "Editor file tree + multi-tab + dirty/save",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/inspector/FilesPanel.tsx",
+        "desktop/src/features/inspector/FilesPanel.test.tsx",
+        "desktop/src/features/shell/TabStrip.tsx",
+        "desktop/src/features/workbench/LocalMonacoEditor.tsx",
+        "desktop/src/features/workbench/useCodeWorkbench.ts",
+        "desktop/src/features/workbench/useCodeWorkbench.test.tsx"
+      ],
+      "note": "Internal status verified (was in the original 10 verified rows)."
+    },
+    {
+      "id": "DESK-10",
+      "title": "Integrated terminal (streaming + fit)",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/workbench/TerminalPanel.tsx",
+        "desktop/src/features/workbench/TerminalPanel.test.tsx",
+        "desktop/src/features/workbench/terminalOutputReader.ts",
+        "desktop/src/features/workbench/terminalOutputReader.test.ts"
+      ],
+      "note": "Internal status verified (was in the original 10 verified rows)."
+    },
+    {
+      "id": "DESK-11",
+      "title": "Notebook / media / artifact viewer (PDF/audio/video/HTML sandbox)",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/inspector/ArtifactsPanel.tsx",
+        "desktop/src/features/inspector/ArtifactPreview.tsx",
+        "desktop/src/features/inspector/artifactMedia.ts",
+        "desktop/src/features/inspector/ArtifactsPanel.test.tsx",
+        "desktop/src/features/inspector/ArtifactPreview.test.tsx",
+        "desktop/evidence/responsive-matrix/INDEX.md"
+      ],
+      "note": "Internal re-score 2026-12-20: artifacts rendered 6 captures + viewer tests."
+    },
+    {
+      "id": "DESK-12",
+      "title": "Agent panel + thread list",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/thread/TurnBlock.tsx",
+        "desktop/src/features/thread/TurnBlock.test.tsx",
+        "desktop/src/features/thread/ThreadConversation.tsx",
+        "desktop/src/features/thread/conversationModel.ts",
+        "desktop/src/features/thread/ThreadConversation.test.tsx",
+        "desktop/src/features/navigation/DesktopSidebar.tsx",
+        "desktop/src/features/navigation/SessionTree.tsx"
+      ],
+      "note": "Internal status verified (was in the original 10 verified rows)."
+    },
+    {
+      "id": "DESK-13",
+      "title": "Plan mode artifact (comment/approve before edits)",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/plan/PlanReview.tsx",
+        "desktop/src/features/plan/PlanReview.test.tsx",
+        "desktop/src/features/plan/planReview.logic.ts",
+        "desktop/src/features/thread/EditablePlan.tsx",
+        "desktop/src/features/thread/planDraft.ts",
+        "desktop/evidence/responsive-matrix/INDEX.md"
+      ],
+      "note": "Internal re-score 2026-12-20: plan-review rendered 6 captures + plan tests."
+    },
+    {
+      "id": "DESK-14",
+      "title": "Task/agent manager (multi-agent across projects)",
+      "status": "unverified",
+      "evidence": [
+        "desktop/src/features/tasks/TaskManagerPage.tsx",
+        "desktop/src/features/tasks/taskRunner.ts",
+        "desktop/src/features/tasks/taskManagerModel.ts",
+        "desktop/src/features/tasks/TaskManagerPage.test.tsx",
+        "docs/release/desktop-task-manager.md"
+      ],
+      "note": "Internal re-score moved NOT STARTED -> unverified: code merged without rendered evidence."
+    },
+    {
+      "id": "DESK-15",
+      "title": "Background agents + cloud handoff",
+      "status": "unverified",
+      "evidence": [
+        "desktop/src/features/handoff/cloudHandoff.ts",
+        "desktop/src/features/handoff/CloudHandoffPanel.tsx",
+        "desktop/src/features/handoff/HandoffDialog.tsx",
+        "desktop/src/features/handoff/HandoffDialog.test.tsx",
+        "desktop/src/features/handoff/AGENTS.md"
+      ],
+      "note": "Internal status: local handoff and honest cloud-not-configured state; cloud handoff for background agents not evidenced."
+    },
+    {
+      "id": "DESK-16",
+      "title": "Checkpoints / restore",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/inspector/CheckpointsPanel.tsx",
+        "desktop/src/features/inspector/CheckpointsPanel.test.tsx",
+        "desktop/src/features/inspector/Inspector.test.tsx"
+      ],
+      "note": "Internal status verified (was in the original 10 verified rows)."
+    },
+    {
+      "id": "DESK-17",
+      "title": "Browser-use tooling in IDE (embedded browser, agent control)",
+      "status": "unverified",
+      "evidence": [
+        "desktop/src/features/browser/BrowserUsePanel.tsx",
+        "desktop/src/features/browser/browserBridge.ts",
+        "desktop/src/features/browser/BrowserUsePanel.test.tsx",
+        "desktop/src/features/browser/previewOrigin.ts"
+      ],
+      "note": "Internal status: injectable bridge only; native desktop-webview adapter missing."
+    },
+    {
+      "id": "DESK-18",
+      "title": "Notifications center + OS notifications/tray",
+      "status": "unverified",
+      "evidence": [
+        "desktop/src/features/notifications/NotificationCenter.tsx",
+        "desktop/src/features/notifications/tray.ts",
+        "desktop/src/features/notifications/osNotifier.ts",
+        "desktop/src/features/notifications/NotificationCenter.test.tsx",
+        "docs/desktop-notifications.md"
+      ],
+      "note": "Internal status: OS-level notification delivery/tray e2e on a packaged app missing."
+    },
+    {
+      "id": "DESK-19",
+      "title": "Command palette depth (action registry, keybind hints, file/session search)",
+      "status": "unverified",
+      "evidence": [
+        "desktop/src/features/navigation/CommandPalette.tsx",
+        "desktop/src/features/navigation/paletteProviders.ts",
+        "desktop/src/features/navigation/CommandPalette.test.tsx",
+        "desktop/src/features/navigation/paletteProviders.test.ts",
+        "docs/release/desktop-review-palette.md"
+      ],
+      "note": "Internal status: file/session search evidence and packaged-app screenshot outstanding."
+    },
+    {
+      "id": "DESK-20",
+      "title": "Keybinding editor / remapping",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/settings/sections/KeybindingsSection.tsx",
+        "desktop/src/features/settings/sections/KeybindingsSection.test.tsx",
+        "desktop/src/features/settings/settingsKeyboard.ts",
+        "desktop/src/features/settings/settingsKeyboard.test.ts"
+      ],
+      "note": "Internal status verified (was in the original 10 verified rows)."
+    },
+    {
+      "id": "DESK-21",
+      "title": "Themes + imported themes + warm-mono",
+      "status": "verified",
+      "evidence": [
+        "docs/DESIGN.md",
+        "design/tokens.json",
+        "desktop/src/styles/tokens.css",
+        "desktop/src/features/settings/AppearanceSettings.tsx",
+        "desktop/src/app/appearance.ts",
+        "desktop/src/app/appearance.test.ts",
+        "scripts/design-conformance.mjs"
+      ],
+      "note": "Internal status verified (was in the original 10 verified rows)."
+    },
+    {
+      "id": "DESK-22",
+      "title": "Extensions / plugins marketplace",
+      "status": "unverified",
+      "evidence": [
+        "desktop/src/features/extensions/manager/ExtensionsManagerPage.tsx",
+        "desktop/src/features/extensions/manager/extensionRegistry.ts",
+        "desktop/src/features/extensions/manager/ExtensionsManagerPage.test.tsx",
+        "desktop/src/features/extensions/marketplace/MarketplacePanel.tsx",
+        "desktop/src/features/extensions/marketplace/AGENTS.md",
+        "docs/release/RELEASE-NOTES.md"
+      ],
+      "note": "Internal status: extensions manager merged with tests, but no rendered screenshot and marketplace catalog evidence outstanding."
+    },
+    {
+      "id": "DESK-23",
+      "title": "Model/provider config",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/settings/ProviderLogin.tsx",
+        "desktop/src/features/settings/ConnectionSettings.tsx",
+        "desktop/src/features/settings/ConnectionProbe.tsx",
+        "desktop/src/features/settings/ModelListEditor.tsx",
+        "desktop/src/features/settings/ModelListEditor.test.tsx",
+        "desktop/src/features/settings/ConnectionProbe.test.tsx"
+      ],
+      "note": "Internal status verified (was in the original 10 verified rows)."
+    },
+    {
+      "id": "DESK-24",
+      "title": "Onboarding / first-run launchpad",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/onboarding/OnboardingChecklist.tsx",
+        "desktop/src/features/onboarding/OnboardingLaunchpad.tsx",
+        "desktop/src/features/onboarding/OnboardingChecklist.test.tsx",
+        "desktop/src/features/onboarding/OnboardingLaunchpad.test.tsx",
+        "docs/release/desktop-onboarding-updates-qa.md",
+        "desktop/evidence/workflows/REPORT.md"
+      ],
+      "note": "Internal status verified (was in the original 10 verified rows)."
+    },
+    {
+      "id": "DESK-25",
+      "title": "Update experience (channels, release notes, rollback)",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/settings/updates/updateChannel.ts",
+        "desktop/src/features/settings/updates/releaseManifest.ts",
+        "desktop/src/features/settings/updates/releaseNotes.ts",
+        "desktop/src/features/settings/updates/updateRollback.ts",
+        "desktop/src/features/settings/updates/updateChannel.test.ts",
+        "desktop/src/features/settings/updates/releaseNotes.test.tsx",
+        "desktop/src/features/settings/updates/updateRollback.test.ts",
+        "desktop/evidence/responsive-matrix/INDEX.md",
+        "docs/release/desktop-onboarding-updates-qa.md"
+      ],
+      "note": "Internal re-score 2026-12-20: settings-updates rendered 6 captures + release-notes/rollback tests (54 passed)."
+    },
+    {
+      "id": "DESK-26",
+      "title": "Crash recovery / session restore",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/app/window/recovery.ts",
+        "desktop/src/app/window/recovery.test.ts",
+        "desktop/src/app/window/layoutRestore.ts",
+        "desktop/src/app/window/lifecycleRestore.test.ts",
+        "desktop/evidence/workflows/REPORT.md",
+        "docs/release/desktop-multiwindow-recovery.md"
+      ],
+      "note": "Internal status verified (was in the original 10 verified rows)."
+    },
+    {
+      "id": "DESK-27",
+      "title": "Multi-window / multi-root",
+      "status": "unverified",
+      "evidence": [
+        "docs/release/desktop-window-lifecycle.md",
+        "desktop/src/app/window/lifecycle.ts",
+        "desktop/src/app/window/platform.ts",
+        "desktop/src/app/window/tauriPlatform.ts",
+        "desktop/src/app/window/multiRoot.ts",
+        "desktop/src/features/windows/WindowsCard.tsx"
+      ],
+      "note": "Internal status: lifecycle tested against a fake host; native adapter not exercised on a real native window."
+    },
+    {
+      "id": "DESK-28",
+      "title": "Enterprise SSO / identity",
+      "status": "unverified",
+      "evidence": [
+        "docs/release/desktop-sso-oidc.md",
+        "desktop/src/features/auth/desktopSsoPlatform.ts",
+        "desktop/src/features/auth/oidcClient.ts",
+        "desktop/src/features/auth/sso.e2e.test.ts",
+        "desktop/src/features/auth/sso.e2e.enterprise.test.ts",
+        "desktop/src/features/identity/IdentityPanel.tsx",
+        "docs/release/RELEASE-NOTES.md"
+      ],
+      "note": "Internal status: PKCE OIDC e2e against local IdP passes; real external enterprise IdP, wired host adapters and rendered screenshot outstanding."
+    },
+    {
+      "id": "DESK-29",
+      "title": "Enterprise policy / admin",
+      "status": "unverified",
+      "evidence": [
+        "desktop/src/features/enterprise/EnterpriseSurfacesPage.tsx",
+        "desktop/src/features/enterprise/enterpriseClient.ts",
+        "desktop/src/features/controlplane/PoliciesPanel.tsx",
+        "desktop/src/features/controlplane/PoliciesPanel.test.tsx",
+        "desktop/evidence/responsive-matrix/enterprise-control-plane-320-light.png"
+      ],
+      "note": "Internal status: views tested, real policy/admin backend e2e not evidenced."
+    },
+    {
+      "id": "DESK-30",
+      "title": "Enterprise members / billing / activity / audit",
+      "status": "unverified",
+      "evidence": [
+        "desktop/src/features/enterprise/EnterpriseSurfacesPage.tsx",
+        "desktop/src/features/enterprise/enterpriseExport.ts",
+        "desktop/src/features/enterprise/EnterpriseSurfacesPage.test.tsx",
+        "desktop/evidence/responsive-matrix/enterprise-evidence-320-light.png"
+      ],
+      "note": "Internal status: views tested, real backend e2e and pending-invite expiry check outstanding."
+    },
+    {
+      "id": "DESK-31",
+      "title": "Telemetry opt-in / offline",
+      "status": "unverified",
+      "evidence": [
+        "desktop/src/features/telemetry/TelemetryConsentPrompt.tsx",
+        "desktop/src/features/telemetry/telemetryConsent.ts",
+        "desktop/src/features/telemetry/TelemetrySettingsCard.tsx",
+        "desktop/src/features/telemetry/telemetryConsent.test.ts",
+        "desktop/src/features/telemetry/telemetryCatalog.ts"
+      ],
+      "note": "Internal re-score moved NOT STARTED -> unverified: code merged without rendered evidence."
+    },
+    {
+      "id": "DESK-32",
+      "title": "E2E + responsive evidence (320/768/1440, >=20 tests)",
+      "status": "verified",
+      "evidence": [
+        "desktop/evidence/responsive-matrix/INDEX.md",
+        "desktop/evidence/workflows/REPORT.md",
+        "desktop/evidence/width-matrix/README.md",
+        "desktop/evidence/width-matrix/width-matrix.json",
+        "desktop/src/e2e/desktopJourneys.test.tsx",
+        "desktop/src/qa/widthMatrix.test.tsx",
+        "desktop/evidence/responsive-matrix/_verify-matrix.mjs"
+      ],
+      "note": "Internal re-score 2026-12-20: 54/54 responsive matrix + 29/29 DOM journeys."
+    },
+    {
+      "id": "DESK-33",
+      "title": "Version alignment desktop package.json 2.1.3 -> 2.2.3",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/desktopVersion.test.ts",
+        "desktop/scripts/check-version.mjs",
+        "desktop/package.json",
+        "desktop/src-tauri/tauri.conf.json",
+        "desktop/src-tauri/Cargo.toml"
+      ],
+      "note": "Internal re-score 2026-12-20: version alignment verified at commit 01ab31bc (root/desktop/tauri/cargo all 2.2.5 there)."
+    },
+    {
+      "id": "DESK-34",
+      "title": "e2e harness env names (DEEPCODE_*) cleanup",
+      "status": "unverified",
+      "evidence": [
+        "desktop/e2e/harnessEnv.ts",
+        "desktop/scripts/harness_env.py",
+        "desktop/src/harnessEnv.test.ts"
+      ],
+      "note": "Internal re-score moved NOT STARTED -> unverified: harness env cutover; internal matrix records no direct test."
+    }
+  ]
+}
