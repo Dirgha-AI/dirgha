@@ -1,11 +1,15 @@
 # Desktop accessibility axe sweep
 
-**Status: implemented (jsdom component sweep) in S15, 2026-12-21.** `axe-core`
-is now an exact devDependency of the Desktop workspace, a committed test runs
-it against `SettingsDialog` and `CommandPalette`, and the test writes a
-committed deterministic artifact at `desktop/evidence/a11y/axe-report.json`.
-The real-browser axe sweep of the built Desktop web shell and the lab console
-is still open; see §6.
+**Status: implemented for Desktop (jsdom overlays in S15 + real-browser sweep
+in S20), 2026-12-21.** `axe-core` is an exact devDependency of the Desktop
+workspace. The S15 test sweeps `SettingsDialog` and `CommandPalette` in jsdom
+and writes `desktop/evidence/a11y/axe-report.json`. S20 adds a headless
+Chromium sweep (`desktop/scripts/a11y-browser-sweep.mjs`) over the built
+Desktop web shell and the real App shell states at 320/768/1440 with
+`color-contrast` enabled; it writes
+`desktop/evidence/a11y/axe-browser-report.json` and reports **76 violation
+nodes (26 critical, 50 serious)** across three rules. The lab-console browser
+sweep is still open; see §7.
 
 Related documents:
 [`docs/experience/KEYBOARD-AND-A11Y.md`](KEYBOARD-AND-A11Y.md) (P0-2 tracks
@@ -21,7 +25,9 @@ the axe evidence), [`docs/experience/INDUSTRY-STANDARDS.md`](INDUSTRY-STANDARDS.
 | `desktop/src/features/__tests__/a11y-axe.test.tsx` | Committed axe-core sweep for `SettingsDialog` and `CommandPalette`. Fails on any `serious` or `critical` violation. |
 | `desktop/evidence/a11y/axe-report.json` | Committed machine-readable artifact written by the test: axe-core version, per-component violation counts, rule ids, pass/incomplete/inapplicable counts, totals. No timestamp or other volatile field. |
 | `desktop/src/features/__tests__/a11y-semantics.test.tsx` | Existing dependency-free role/name test; still passes alongside the axe sweep. |
-| `scripts/capture-lab-console-screens.mjs` | Still optional (`findAxe()`): resolves `axe-core` from the repo root `node_modules`, `AXE_PATH`, or a Lighthouse path; otherwise logs `axe skipped (axe-core not found)` and does not fail. Installing `axe-core` under `desktop/` does not change that lookup unless `AXE_PATH` points at `desktop/node_modules/axe-core/axe.min.js`. It covers the lab console only. |
+| `desktop/scripts/a11y-browser-sweep.mjs` | S20 real-browser sweep script (Playwright Chromium + Vite preview/dev server). Fails if `axe-core` is missing or the web build is absent; exits 1 on serious/critical violations, page errors or failed states while still writing the artifact. Usage in `desktop/scripts/a11y-browser-sweep.README.md`. |
+| `desktop/evidence/a11y/axe-browser-report.json` | S20 committed browser artifact (`dirgha.desktop.a11y.axe-browser-report/1`): axe-core `4.14.1`, Chrome for Testing `160.0.8195.19`, 33 runs (11 states x 320/768/1440), per-run counts, rule ids, node targets, no timestamps. |
+| `scripts/capture-lab-console-screens.mjs` | Still optional (`findAxe()`): resolves `axe-core` from the repo root `node_modules`, `AXE_PATH`, or a Lighthouse path; otherwise logs `axe skipped (axe-core not found)` and does not fail. Installing `axe-core` under `desktop/` does not change that lookup unless `AXE_PATH` points at `desktop/node_modules/axe-core/axe.min.js`. It covers the lab console only and is unchanged in S20. |
 
 ### Harness reused by the axe test
 
@@ -47,7 +53,17 @@ Run on Linux/CI or the Linux test server, not the laptop (laptop policy). From
 npm ci
 npx vitest run src/features/__tests__/a11y-axe.test.tsx src/features/__tests__/a11y-semantics.test.tsx
 npm run typecheck
+
+# S20 real-browser sweep (needs a Chromium Playwright can launch)
+npm run build:web
+node scripts/a11y-browser-sweep.mjs
 ```
+
+The browser sweep accepts `--widths=320,1440`, `--states=...`, `--out=...`
+and `--chromium=/path/to/chrome`; see
+`desktop/scripts/a11y-browser-sweep.README.md`. It requires
+`dist` to be built first and fails hard when `axe-core` is absent (it does
+not silently skip).
 
 The axe test writes `desktop/evidence/a11y/axe-report.json` on every run,
 including a failing run, so a regression leaves the exact rule ids and node
@@ -81,7 +97,69 @@ back to `<cwd>/desktop/evidence/a11y/axe-report.json`; `npm test` and
   `incomplete`, `inapplicable`, and `details` (`id`, `impact`, `help`, `nodes`)
 - `totals` and `seriousOrCritical`
 
-## 4. What axe in jsdom covers — and what it cannot
+## 4. Real-browser sweep (S20, 2026-12-21)
+
+`desktop/scripts/a11y-browser-sweep.mjs` runs `axe-core` `4.14.1` in headless
+Chrome for Testing `160.0.8195.19` at 320x800, 768x1024 and 1440x900 with the
+WCAG 2 A/AA + 2.1 A/AA tags (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`),
+`color-contrast` enabled and **no disabled rules**. It covers two targets:
+
+- **Built Desktop web shell** (`desktop/dist`, build `2.2.8`, build id
+  `633598f1cdbfbf09376b`, served by `vite preview` without a backend): state
+  `web-shell-no-backend`, which renders the real shell with the runtime
+  connection-lost notice and the onboarding/empty state.
+- **Real Desktop App shell via the screenshot harness**
+  (`desktop/screenshot.html` + `desktop/src/screenshot/harness.tsx` with the
+  committed deterministic fake runtime in
+  `desktop/src/screenshot/fixtures.ts`): states `onboarding`, `chat-thread`,
+  `plan-review`, `artifacts`, `notifications`, `settings-updates`,
+  `settings-search`, `enterprise-control-plane`, `enterprise-evidence` and
+  `command-palette`. Fixture data only; no network or sidecar calls.
+
+Each run waits for the state to settle (stable body text for 1.5 s; the web
+shell additionally waits 3.5 s after its connection-lost notice), disables
+animations/transitions for the final paint, and records violations, passes,
+incomplete and inapplicable counts. The artifact has no timestamps and carries
+a deterministic `artifactSha256` over its run data.
+
+### Results (33 runs = 11 states x 3 viewports)
+
+| Metric | Value |
+|---|---|
+| Violation nodes | **76** (critical **26**, serious **50**, moderate 0, minor 0) |
+| Runs with serious/critical violations | 28 of 33 |
+| Passes | 909 |
+| Incomplete | 203 (197 `color-contrast` + 6 `aria-valid-attr-value`) |
+| Inapplicable | 1166 |
+| Horizontal overflow / page errors / failed states | 0 / 0 / 0 |
+
+| Rule | Impact | Nodes / runs | Where | Finding |
+|---|---|---|---|---|
+| `aria-required-attr` | critical | 7 / 7 (1440 px only) | `ConversationSplitter` (`desktop/src/features/thread/ConversationSplitter.tsx`) | `role="separator"` has no `aria-valuenow` when the width percentage is undefined. |
+| `aria-required-children` | critical | 19 / 19 (all widths) | `TabStrip` (`desktop/src/features/shell/TabStrip.tsx`) | `role="tablist"` ("Open Sessions") contains a non-tab `button[aria-keyshortcuts]`. |
+| `label-content-name-mismatch` | serious | 50 / 27 (all widths) | `DesktopSidebar` command-palette button, `ModelPicker` trigger, `SessionRow` button | Visible text (`Ctrl+K` kbd, model summary "Automatic · Medium · 400K context cap", session path/title) is not included in the `aria-label` accessible name. |
+
+Honest contrast note: `color-contrast` ran with contrast enabled and produced
+**0 violations**, but **197 nodes were returned as `incomplete`** because axe
+could not determine the background colour under a CSS gradient (for example
+composer hints, empty-rail copy and inspector tab labels). Those nodes are
+neither passes nor violations; they still need a manual/computed contrast
+check. The sweep did not fix any CSS or markup; the three rule findings above
+are recorded for triage.
+
+### Artifact shape (`desktop/evidence/a11y/axe-browser-report.json`)
+
+- `schema`: `dirgha.desktop.a11y.axe-browser-report/1`
+- `generator`: `desktop/scripts/a11y-browser-sweep.mjs`
+- `axeCoreVersion`, `browserVersion`, `targets` (web build metadata + harness
+  description), `standard` (tags, contrast enabled, disabledRules empty)
+- `viewports`, `states`, and `runs` (state, target, viewport, violation counts,
+  `seriousOrCritical`, `violationIds`, `incompleteIds`, `passes`, `incomplete`,
+  `inapplicable`, `horizontalOverflow`, `details` with rule id/impact/help/node
+  targets/html/failure summary, `incompleteDetails`, `pageErrors`)
+- `totals`, `seriousOrCritical`, `artifactSha256`
+
+## 5. What axe in jsdom covers — and what it cannot
 
 Recorded on 2026-12-21 from the committed run (Node v24.24.0, npm 11.21.3,
 Vitest 5.1.2, Linux):
@@ -115,7 +193,7 @@ What it does **not** check (and does not claim):
   in this sweep; the Inspector, sidebar, transcript, approval card and web
   build are not yet covered.
 
-## 5. First-run triage rule (unchanged)
+## 6. First-run triage rule (unchanged)
 
 Do not add blanket rule disables. Only `color-contrast` is disabled, for the
 jsdom limitation above. If axe reports a serious or critical violation in a
@@ -123,24 +201,33 @@ component, fix the markup or record the exact rule, node target and owner
 before merging. Moderate/minor violations are recorded in the artifact and
 should be triaged rather than silently ignored.
 
-## 6. Remaining work — close the real-browser half of P0-2
+## 7. Remaining work — close the rest of P0-2
 
-The jsdom sweep is a component regression guard and a committed artifact for
-two overlays; it is not a real-browser audit. To finish P0-2 in
-`docs/experience/KEYBOARD-AND-A11Y.md`:
+S20 closes the Desktop half of the browser sweep for 11 states at 320/768/1440
+px with contrast enabled. Still open:
 
-1. Add a Chromium/Playwright pass that loads the built Desktop web shell
-   (`npm run build:web` in `desktop/`) and the lab console at 320, 768 and 1440
-   px, injects `axe-core`, and runs the WCAG 2 A/AA and 2.1 A/AA tags with
-   contrast enabled.
-2. Make a missing axe-core a hard failure instead of the current
+1. **Triage the 76 real-browser violations** recorded in
+   `desktop/evidence/a11y/axe-browser-report.json`: add `aria-valuenow` (or
+   `aria-valuetext`/`aria-valuemin`/`aria-valuemax`) to the
+   `ConversationSplitter` separator; fix the `TabStrip` `tablist` child
+   structure; align the accessible names of the command-palette button,
+   `ModelPicker` trigger and `SessionRow` button with their visible text. Re-run
+   the sweep after fixes.
+2. **Resolve the 197 incomplete `color-contrast` nodes** (gradient backgrounds)
+   with a computed contrast check or manual review; they are not yet verified.
+3. **Lab console browser sweep**: add a Chromium/Playwright axe pass over the
+   lab console at 320/768/1440 with contrast enabled, commit its JSON, and make
+   a missing axe-core a hard failure instead of the current
    `axe skipped (axe-core not found)` path in
    `scripts/capture-lab-console-screens.mjs`.
-3. Commit the browser JSON result (widths, build id, violation counts) beside
-   the jsdom artifact and record the real-browser result in
-   `docs/experience/KEYBOARD-AND-A11Y.md` P0-2 and the axe row.
+4. **Surfaces not in this sweep**: live-backend and Tauri native windows, dark
+   theme, Inspector/sidebar/transcript/approval card/terminal/editor/LSP
+   overlay states, and the built web shell after a real access link. The
+   harness states are fixture-only.
+5. **P0-1 remains open**: keyboard focus order, focus visibility, focus traps,
+   Escape order and 24x24 CSS px target size still have no real-browser pass.
 
-## 7. Verification performed for this lane
+## 8. Verification performed for these lanes
 
 Executed on `dirgha-server` (Linux) under the turnstile lease with Node
 v24.24.0 and npm 11.21.3, in a copy of the `desktop/` workspace:
@@ -152,6 +239,17 @@ v24.24.0 and npm 11.21.3, in a copy of the `desktop/` workspace:
 | `npx vitest run src/features/__tests__/a11y-axe.test.tsx src/features/__tests__/a11y-semantics.test.tsx` | 2 files passed, 6 tests passed (2 axe + 4 semantics). |
 | Repeat `npx vitest run src/features/__tests__/a11y-axe.test.tsx` | 2 tests passed; `desktop/evidence/a11y/axe-report.json` byte-identical to the first run (same sha256). |
 | `npx tsc --noEmit` | Exit 0, no diagnostics. |
+
+S20 browser sweep, same Linux test server under the turnstile lease. The server
+had no Node 24 binary, so Node v22.23.5 and npm 10.9.9 were used; `npm ci` and
+`build:web` both succeeded:
+
+| Check | Result |
+|---|---|
+| `npm ci` | Added 258 packages from the lockfile, exit 0. |
+| `npm run build:web` | Exit 0; `tsc --noEmit` clean, Vite built the web bundle in 51.50 s (build id `633598f1cdbfbf09376b`). |
+| `node scripts/a11y-browser-sweep.mjs` | 33 runs, 0 failed states, 0 page errors; wrote `desktop/evidence/a11y/axe-browser-report.json` with 76 violation nodes (26 critical, 50 serious), 909 passes, 203 incomplete; exit 1 as designed for serious/critical findings. |
+| Repeat of the built web-shell state (`--states=web-shell-no-backend`) | Stable after the settle wait: 320 px 21 passes / 4 incomplete / 0 violations; 768 px and 1440 px 24 passes / 0 incomplete / 1 serious each. |
 
 Local docs gates on the worktree after the doc edits are recorded in the lane
 report; `docs/EVIDENCE-INDEX.md` is owned by another lane and was not edited.

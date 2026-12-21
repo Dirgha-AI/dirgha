@@ -1,0 +1,3476 @@
+{
+  "schema": "dirgha.desktop.a11y.axe-browser-report/1",
+  "generator": "desktop/scripts/a11y-browser-sweep.mjs",
+  "axeCoreVersion": "4.14.1",
+  "browserVersion": "160.0.8195.19",
+  "targets": {
+    "webBuild": {
+      "path": "desktop/dist",
+      "version": "2.2.8",
+      "buildId": "633598f1cdbfbf09376b",
+      "protocolVersion": "1.0",
+      "note": "Built web shell served by vite preview without a backend; renders the real shell with the runtime connection-lost notice and the onboarding/empty state."
+    },
+    "screenshotHarness": {
+      "entry": "desktop/screenshot.html",
+      "source": "desktop/src/screenshot/harness.tsx",
+      "note": "Real desktop App shell mounted against the committed deterministic fake runtime (desktop/src/screenshot/fixtures.ts); fixture data only, no network or sidecar calls."
+    }
+  },
+  "standard": {
+    "tags": [
+      "wcag2a",
+      "wcag2aa",
+      "wcag21a",
+      "wcag21aa"
+    ],
+    "colorContrast": "enabled",
+    "disabledRules": [],
+    "animationPolicy": "Animations and transitions are disabled after the state settles so contrast is measured on the final paint."
+  },
+  "viewports": [
+    320,
+    768,
+    1440
+  ],
+  "states": [
+    "web-shell-no-backend",
+    "onboarding",
+    "chat-thread",
+    "plan-review",
+    "artifacts",
+    "notifications",
+    "settings-updates",
+    "settings-search",
+    "enterprise-control-plane",
+    "enterprise-evidence",
+    "command-palette"
+  ],
+  "runs": [
+    {
+      "state": "web-shell-no-backend",
+      "target": "web-build",
+      "viewport": 320,
+      "violations": {
+        "critical": 0,
+        "serious": 0,
+        "moderate": 0,
+        "minor": 0,
+        "total": 0
+      },
+      "seriousOrCritical": 0,
+      "violationIds": [],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 21,
+      "incomplete": 4,
+      "inapplicable": 42,
+      "horizontalOverflow": false,
+      "details": [],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._breadcrumb_o1x5r_21 > span"
+              ],
+              "html": "<span>Dirgha</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._copy_nafyo_19 > span"
+              ],
+              "html": "<span>The service is unavailable. Reconnect when it is ready.</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it partially overlaps other elements"
+            },
+            {
+              "target": [
+                "._copy_nafyo_19 > strong"
+              ],
+              "html": "<strong>Connection to Dirgha lost</strong>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it partially overlaps other elements"
+            },
+            {
+              "target": [
+                "#thread-title"
+              ],
+              "html": "<h1 id=\"thread-title\" title=\"Start a local coding Session\">Start a local coding Session</h1>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "onboarding",
+      "target": "screenshot-harness",
+      "viewport": 320,
+      "violations": {
+        "critical": 0,
+        "serious": 0,
+        "moderate": 0,
+        "minor": 0,
+        "total": 0
+      },
+      "seriousOrCritical": 0,
+      "violationIds": [],
+      "incompleteIds": [],
+      "passes": 23,
+      "incomplete": 0,
+      "inapplicable": 40,
+      "horizontalOverflow": false,
+      "details": [],
+      "incompleteDetails": [],
+      "pageErrors": []
+    },
+    {
+      "state": "chat-thread",
+      "target": "screenshot-harness",
+      "viewport": 320,
+      "violations": {
+        "critical": 1,
+        "serious": 1,
+        "moderate": 0,
+        "minor": 0,
+        "total": 2
+      },
+      "seriousOrCritical": 2,
+      "violationIds": [
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 28,
+      "incomplete": 11,
+      "inapplicable": 34,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._activityEntry_1xqsk_250:nth-child(3) > details > summary > ._runStepCopy_1xqsk_366 > strong"
+              ],
+              "html": "<strong title=\"vitest run desktop screenshot matrix\">vitest run desktop screenshot matrix</strong>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._messageBody_1xqsk_740 > ._markdown_1b3ls_1[data-compact=\"false\"] > p"
+              ],
+              "html": "<p>Implemented the screenshot matrix with a deterministic fixture runtime. The shell renders at 320, 768 and 1440, and the script skips cleanly when Chromium is unavailable.</p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._runActions_1xqsk_696 > button"
+              ],
+              "html": "<button type=\"button\">Review changes<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-chevron-right\"><path d=\"m9 18 6-6-6-6\"></path></svg></button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._runStepUnrecorded_1xqsk_428"
+              ],
+              "html": "<span class=\"_runStepUnrecorded_1xqsk_428\" data-unrecorded=\"true\">not recorded</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "details[data-verdict=\"unrecorded\"] > summary > ._runStepCopy_1xqsk_366 > strong"
+              ],
+              "html": "<strong title=\"node scripts/desktop-screenshots.mjs\">node scripts/desktop-screenshots.mjs</strong>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "plan-review",
+      "target": "screenshot-harness",
+      "viewport": 320,
+      "violations": {
+        "critical": 1,
+        "serious": 1,
+        "moderate": 0,
+        "minor": 0,
+        "total": 2
+      },
+      "seriousOrCritical": 2,
+      "violationIds": [
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 28,
+      "incomplete": 17,
+      "inapplicable": 34,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._addButton_162qu_158"
+              ],
+              "html": "<button type=\"button\" class=\"_addButton_162qu_158\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._draftLabel_162qu_47"
+              ],
+              "html": "<span class=\"_draftLabel_162qu_47\" data-plan-draft-label=\"true\" title=\"Edits here are a local draft. The runtime has no plan-edit request, so they are not sent.\">Draft — not sent</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._explanation_162qu_57"
+              ],
+              "html": "<p class=\"_explanation_162qu_57\">Mount the checklist as a non-blocking dock, persist progress, then prove the shell at three widths.</p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._gateLabel_162qu_71"
+              ],
+              "html": "<span class=\"_gateLabel_162qu_71\">Gate</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._gateRow_162qu_64 > ._receipt_14gw9_41[data-state=\"missing\"]"
+              ],
+              "html": "<span class=\"_receipt_14gw9_41\" data-state=\"missing\" title=\"This step left no receipt. Its decision cannot be re-checked from the transcript alone.\">no receipt</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._headerMeta_162qu_36 > small"
+              ],
+              "html": "<small>1/3</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._unrecorded_162qu_79"
+              ],
+              "html": "<span class=\"_unrecorded_162qu_79\" data-unrecorded=\"true\">not recorded</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "#_r_6_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_6_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "header > span:nth-child(1)"
+              ],
+              "html": "<span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "input[data-plan-step-input=\"turn-plan:0\"]"
+              ],
+              "html": "<input class=\"_stepInput_162qu_119\" data-plan-step-input=\"turn-plan:0\" aria-label=\"Step 1 text\" placeholder=\"Step text…\" type=\"text\" value=\"Mount the onboarding checklist in the App shell\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "input[data-plan-step-input=\"turn-plan:1\"]"
+              ],
+              "html": "<input class=\"_stepInput_162qu_119\" data-plan-step-input=\"turn-plan:1\" aria-label=\"Step 2 text\" placeholder=\"Step text…\" type=\"text\" value=\"Persist skip and progress across restarts\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "input[data-plan-step-input=\"turn-plan:2\"]"
+              ],
+              "html": "<input class=\"_stepInput_162qu_119\" data-plan-step-input=\"turn-plan:2\" aria-label=\"Step 3 text\" placeholder=\"Step text…\" type=\"text\" value=\"Capture 320/768/1440 screenshots\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "artifacts",
+      "target": "screenshot-harness",
+      "viewport": 320,
+      "violations": {
+        "critical": 0,
+        "serious": 0,
+        "moderate": 0,
+        "minor": 0,
+        "total": 0
+      },
+      "seriousOrCritical": 0,
+      "violationIds": [],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 23,
+      "incomplete": 4,
+      "inapplicable": 40,
+      "horizontalOverflow": false,
+      "details": [],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "#inspector-tab-browser"
+              ],
+              "html": "<button id=\"inspector-tab-browser\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">browser</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#inspector-tab-changes"
+              ],
+              "html": "<button id=\"inspector-tab-changes\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">changes</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#inspector-tab-files"
+              ],
+              "html": "<button id=\"inspector-tab-files\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">files</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#inspector-tab-verify"
+              ],
+              "html": "<button id=\"inspector-tab-verify\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">verify</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "notifications",
+      "target": "screenshot-harness",
+      "viewport": 320,
+      "violations": {
+        "critical": 1,
+        "serious": 1,
+        "moderate": 0,
+        "minor": 0,
+        "total": 2
+      },
+      "seriousOrCritical": 2,
+      "violationIds": [
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 29,
+      "incomplete": 13,
+      "inapplicable": 33,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._activityEntry_1xqsk_250:nth-child(3) > details > summary > ._runStepCopy_1xqsk_366 > strong"
+              ],
+              "html": "<strong title=\"vitest run desktop screenshot matrix\">vitest run desktop screenshot matrix</strong>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._messageBody_1xqsk_740 > ._markdown_1b3ls_1[data-compact=\"false\"] > p"
+              ],
+              "html": "<p>Implemented the screenshot matrix with a deterministic fixture runtime. The shell renders at 320, 768 and 1440, and the script skips cleanly when Chromium is unavailable.</p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._railGroup_41fg4_130:nth-child(3) > ._railButton_41fg4_150[data-active=\"false\"]:nth-child(4) > ._railLabel_41fg4_178"
+              ],
+              "html": "<span class=\"_railLabel_41fg4_178\">Keyboard shortcuts</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it's partially obscured by another element"
+            },
+            {
+              "target": [
+                "._runActions_1xqsk_696 > button"
+              ],
+              "html": "<button type=\"button\">Review changes<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-chevron-right\"><path d=\"m9 18 6-6-6-6\"></path></svg></button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._runStepUnrecorded_1xqsk_428"
+              ],
+              "html": "<span class=\"_runStepUnrecorded_1xqsk_428\" data-unrecorded=\"true\">not recorded</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "details[data-verdict=\"unrecorded\"] > summary > ._runStepCopy_1xqsk_366 > strong"
+              ],
+              "html": "<strong title=\"node scripts/desktop-screenshots.mjs\">node scripts/desktop-screenshots.mjs</strong>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "fieldset > label:nth-child(2)"
+              ],
+              "html": "<label><input type=\"checkbox\"> Silence desktop alerts between</label>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "settings-updates",
+      "target": "screenshot-harness",
+      "viewport": 320,
+      "violations": {
+        "critical": 1,
+        "serious": 1,
+        "moderate": 0,
+        "minor": 0,
+        "total": 2
+      },
+      "seriousOrCritical": 2,
+      "violationIds": [
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 31,
+      "incomplete": 12,
+      "inapplicable": 31,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._activityEntry_1xqsk_250:nth-child(3) > details > summary > ._runStepCopy_1xqsk_366 > strong"
+              ],
+              "html": "<strong title=\"vitest run desktop screenshot matrix\">vitest run desktop screenshot matrix</strong>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._messageBody_1xqsk_740 > ._markdown_1b3ls_1[data-compact=\"false\"] > p"
+              ],
+              "html": "<p>Implemented the screenshot matrix with a deterministic fixture runtime. The shell renders at 320, 768 and 1440, and the script skips cleanly when Chromium is unavailable.</p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._railGroup_41fg4_130:nth-child(3) > ._railButton_41fg4_150[data-active=\"false\"]:nth-child(3) > ._railLabel_41fg4_178"
+              ],
+              "html": "<span class=\"_railLabel_41fg4_178\">Notifications</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it's partially obscured by another element"
+            },
+            {
+              "target": [
+                "._runActions_1xqsk_696 > button"
+              ],
+              "html": "<button type=\"button\">Review changes<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-chevron-right\"><path d=\"m9 18 6-6-6-6\"></path></svg></button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._runStepUnrecorded_1xqsk_428"
+              ],
+              "html": "<span class=\"_runStepUnrecorded_1xqsk_428\" data-unrecorded=\"true\">not recorded</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "details[data-verdict=\"unrecorded\"] > summary > ._runStepCopy_1xqsk_366 > strong"
+              ],
+              "html": "<strong title=\"node scripts/desktop-screenshots.mjs\">node scripts/desktop-screenshots.mjs</strong>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "settings-search",
+      "target": "screenshot-harness",
+      "viewport": 320,
+      "violations": {
+        "critical": 1,
+        "serious": 1,
+        "moderate": 0,
+        "minor": 0,
+        "total": 2
+      },
+      "seriousOrCritical": 2,
+      "violationIds": [
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 33,
+      "incomplete": 15,
+      "inapplicable": 30,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._activityEntry_1xqsk_250:nth-child(3) > details > summary > ._runStepCopy_1xqsk_366 > strong"
+              ],
+              "html": "<strong title=\"vitest run desktop screenshot matrix\">vitest run desktop screenshot matrix</strong>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._messageBody_1xqsk_740 > ._markdown_1b3ls_1[data-compact=\"false\"] > p"
+              ],
+              "html": "<p>Implemented the screenshot matrix with a deterministic fixture runtime. The shell renders at 320, 768 and 1440, and the script skips cleanly when Chromium is unavailable.</p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._railGroup_41fg4_130:nth-child(1) > ._railButton_41fg4_150[data-active=\"false\"]:nth-child(2) > ._railLabel_41fg4_178"
+              ],
+              "html": "<span class=\"_railLabel_41fg4_178\">Instructions</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._railGroup_41fg4_130:nth-child(1) > ._railButton_41fg4_150[data-active=\"false\"]:nth-child(3) > ._railLabel_41fg4_178"
+              ],
+              "html": "<span class=\"_railLabel_41fg4_178\">Skills</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._railGroup_41fg4_130:nth-child(1) > ._railButton_41fg4_150[data-active=\"false\"]:nth-child(4) > ._railLabel_41fg4_178"
+              ],
+              "html": "<span class=\"_railLabel_41fg4_178\">Plugins</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._runActions_1xqsk_696 > button"
+              ],
+              "html": "<button type=\"button\">Review changes<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-chevron-right\"><path d=\"m9 18 6-6-6-6\"></path></svg></button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._runStepUnrecorded_1xqsk_428"
+              ],
+              "html": "<span class=\"_runStepUnrecorded_1xqsk_428\" data-unrecorded=\"true\">not recorded</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#settings-permissions > ._formGrid_jm8ot_396 > label > select"
+              ],
+              "html": "<select><option value=\"\">Use resolved fallback · Ask</option><option value=\"ask\">Ask</option><option value=\"read_only\">Read only</option><option value=\"full_access\">Full access</option></select>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background image"
+            },
+            {
+              "target": [
+                "details[data-verdict=\"unrecorded\"] > summary > ._runStepCopy_1xqsk_366 > strong"
+              ],
+              "html": "<strong title=\"node scripts/desktop-screenshots.mjs\">node scripts/desktop-screenshots.mjs</strong>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "enterprise-control-plane",
+      "target": "screenshot-harness",
+      "viewport": 320,
+      "violations": {
+        "critical": 0,
+        "serious": 0,
+        "moderate": 0,
+        "minor": 0,
+        "total": 0
+      },
+      "seriousOrCritical": 0,
+      "violationIds": [],
+      "incompleteIds": [
+        "aria-valid-attr-value",
+        "color-contrast"
+      ],
+      "passes": 23,
+      "incomplete": 2,
+      "inapplicable": 40,
+      "horizontalOverflow": false,
+      "details": [],
+      "incompleteDetails": [
+        {
+          "id": "aria-valid-attr-value",
+          "impact": "critical",
+          "nodes": [
+            {
+              "target": [
+                "._workspace_1nflc_26"
+              ],
+              "html": "<section class=\"_workspace_1nflc_26\" aria-labelledby=\"thread-title\" style=\"\">",
+              "failureSummary": "Fix all of the following:\n  ARIA attribute element ID does not exist on the page: aria-labelledby=\"thread-title\""
+            }
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "fieldset > small"
+              ],
+              "html": "<small>Sent as Authorization: Bearer. The token is masked here and never logged.</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it's partially obscured by another element"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "enterprise-evidence",
+      "target": "screenshot-harness",
+      "viewport": 320,
+      "violations": {
+        "critical": 0,
+        "serious": 0,
+        "moderate": 0,
+        "minor": 0,
+        "total": 0
+      },
+      "seriousOrCritical": 0,
+      "violationIds": [],
+      "incompleteIds": [
+        "aria-valid-attr-value"
+      ],
+      "passes": 21,
+      "incomplete": 1,
+      "inapplicable": 42,
+      "horizontalOverflow": false,
+      "details": [],
+      "incompleteDetails": [
+        {
+          "id": "aria-valid-attr-value",
+          "impact": "critical",
+          "nodes": [
+            {
+              "target": [
+                "._workspace_1nflc_26"
+              ],
+              "html": "<section class=\"_workspace_1nflc_26\" aria-labelledby=\"thread-title\" style=\"\">",
+              "failureSummary": "Fix all of the following:\n  ARIA attribute element ID does not exist on the page: aria-labelledby=\"thread-title\""
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "command-palette",
+      "target": "screenshot-harness",
+      "viewport": 320,
+      "violations": {
+        "critical": 1,
+        "serious": 1,
+        "moderate": 0,
+        "minor": 0,
+        "total": 2
+      },
+      "seriousOrCritical": 2,
+      "violationIds": [
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 31,
+      "incomplete": 11,
+      "inapplicable": 32,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._activityEntry_1xqsk_250:nth-child(3) > details > summary > ._runStepCopy_1xqsk_366 > strong"
+              ],
+              "html": "<strong title=\"vitest run desktop screenshot matrix\">vitest run desktop screenshot matrix</strong>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._messageBody_1xqsk_740 > ._markdown_1b3ls_1[data-compact=\"false\"] > p"
+              ],
+              "html": "<p>Implemented the screenshot matrix with a deterministic fixture runtime. The shell renders at 320, 768 and 1440, and the script skips cleanly when Chromium is unavailable.</p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._runActions_1xqsk_696 > button"
+              ],
+              "html": "<button type=\"button\">Review changes<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-chevron-right\"><path d=\"m9 18 6-6-6-6\"></path></svg></button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "._runStepUnrecorded_1xqsk_428"
+              ],
+              "html": "<span class=\"_runStepUnrecorded_1xqsk_428\" data-unrecorded=\"true\">not recorded</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "details[data-verdict=\"unrecorded\"] > summary > ._runStepCopy_1xqsk_366 > strong"
+              ],
+              "html": "<strong title=\"node scripts/desktop-screenshots.mjs\">node scripts/desktop-screenshots.mjs</strong>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "web-shell-no-backend",
+      "target": "web-build",
+      "viewport": 768,
+      "violations": {
+        "critical": 0,
+        "serious": 1,
+        "moderate": 0,
+        "minor": 0,
+        "total": 1
+      },
+      "seriousOrCritical": 1,
+      "violationIds": [
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [],
+      "passes": 24,
+      "incomplete": 0,
+      "inapplicable": 39,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [],
+      "pageErrors": []
+    },
+    {
+      "state": "onboarding",
+      "target": "screenshot-harness",
+      "viewport": 768,
+      "violations": {
+        "critical": 0,
+        "serious": 1,
+        "moderate": 0,
+        "minor": 0,
+        "total": 1
+      },
+      "seriousOrCritical": 1,
+      "violationIds": [
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [],
+      "passes": 25,
+      "incomplete": 0,
+      "inapplicable": 38,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [],
+      "pageErrors": []
+    },
+    {
+      "state": "chat-thread",
+      "target": "screenshot-harness",
+      "viewport": 768,
+      "violations": {
+        "critical": 1,
+        "serious": 3,
+        "moderate": 0,
+        "minor": 0,
+        "total": 4
+      },
+      "seriousOrCritical": 4,
+      "violationIds": [
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 28,
+      "incomplete": 7,
+      "inapplicable": 35,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._sessionButton_trlll_21"
+              ],
+              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > small"
+              ],
+              "html": "<small>Keep a durable outcome across ordinary Turns</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "plan-review",
+      "target": "screenshot-harness",
+      "viewport": 768,
+      "violations": {
+        "critical": 1,
+        "serious": 3,
+        "moderate": 0,
+        "minor": 0,
+        "total": 4
+      },
+      "seriousOrCritical": 4,
+      "violationIds": [
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 29,
+      "incomplete": 7,
+      "inapplicable": 34,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._sessionButton_trlll_21"
+              ],
+              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > small"
+              ],
+              "html": "<small>Keep a durable outcome across ordinary Turns</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_6_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_6_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "artifacts",
+      "target": "screenshot-harness",
+      "viewport": 768,
+      "violations": {
+        "critical": 0,
+        "serious": 0,
+        "moderate": 0,
+        "minor": 0,
+        "total": 0
+      },
+      "seriousOrCritical": 0,
+      "violationIds": [],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 23,
+      "incomplete": 6,
+      "inapplicable": 40,
+      "horizontalOverflow": false,
+      "details": [],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "#inspector-tab-browser"
+              ],
+              "html": "<button id=\"inspector-tab-browser\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">browser</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#inspector-tab-changes"
+              ],
+              "html": "<button id=\"inspector-tab-changes\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">changes</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#inspector-tab-computer"
+              ],
+              "html": "<button id=\"inspector-tab-computer\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">computer</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#inspector-tab-files"
+              ],
+              "html": "<button id=\"inspector-tab-files\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">files</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#inspector-tab-tests"
+              ],
+              "html": "<button id=\"inspector-tab-tests\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">tests</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#inspector-tab-verify"
+              ],
+              "html": "<button id=\"inspector-tab-verify\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">verify</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "notifications",
+      "target": "screenshot-harness",
+      "viewport": 768,
+      "violations": {
+        "critical": 1,
+        "serious": 3,
+        "moderate": 0,
+        "minor": 0,
+        "total": 4
+      },
+      "seriousOrCritical": 4,
+      "violationIds": [
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 30,
+      "incomplete": 7,
+      "inapplicable": 33,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._sessionButton_trlll_21"
+              ],
+              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > small"
+              ],
+              "html": "<small>Keep a durable outcome across ordinary Turns</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "settings-updates",
+      "target": "screenshot-harness",
+      "viewport": 768,
+      "violations": {
+        "critical": 1,
+        "serious": 3,
+        "moderate": 0,
+        "minor": 0,
+        "total": 4
+      },
+      "seriousOrCritical": 4,
+      "violationIds": [
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 32,
+      "incomplete": 7,
+      "inapplicable": 31,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._sessionButton_trlll_21"
+              ],
+              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > small"
+              ],
+              "html": "<small>Keep a durable outcome across ordinary Turns</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "settings-search",
+      "target": "screenshot-harness",
+      "viewport": 768,
+      "violations": {
+        "critical": 1,
+        "serious": 3,
+        "moderate": 0,
+        "minor": 0,
+        "total": 4
+      },
+      "seriousOrCritical": 4,
+      "violationIds": [
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 33,
+      "incomplete": 10,
+      "inapplicable": 30,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._sessionButton_trlll_21"
+              ],
+              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > small"
+              ],
+              "html": "<small>Keep a durable outcome across ordinary Turns</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_6_-option-section\\.general > ._resultDescription_41fg4_352"
+              ],
+              "html": "<span class=\"_resultDescription_41fg4_352\">Machine-local defaults: Session access, language, appearance, Dirgha Computer Use, background service, updates, and diagnostics.</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it partially overlaps other elements"
+            },
+            {
+              "target": [
+                "#settings-language > ._formGrid_jm8ot_396 > label > select"
+              ],
+              "html": "<select><option value=\"en\">English</option><option value=\"zh-CN\">简体中文</option></select>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background image"
+            },
+            {
+              "target": [
+                "#settings-permissions > ._formGrid_jm8ot_396 > label > select"
+              ],
+              "html": "<select><option value=\"\">Use resolved fallback · Ask</option><option value=\"ask\">Ask</option><option value=\"read_only\">Read only</option><option value=\"full_access\">Full access</option></select>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background image"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "enterprise-control-plane",
+      "target": "screenshot-harness",
+      "viewport": 768,
+      "violations": {
+        "critical": 0,
+        "serious": 2,
+        "moderate": 0,
+        "minor": 0,
+        "total": 2
+      },
+      "seriousOrCritical": 2,
+      "violationIds": [
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "aria-valid-attr-value"
+      ],
+      "passes": 25,
+      "incomplete": 1,
+      "inapplicable": 38,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._sessionButton_trlll_21"
+              ],
+              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "aria-valid-attr-value",
+          "impact": "critical",
+          "nodes": [
+            {
+              "target": [
+                "._workspace_1nflc_26"
+              ],
+              "html": "<section class=\"_workspace_1nflc_26\" aria-labelledby=\"thread-title\" style=\"\">",
+              "failureSummary": "Fix all of the following:\n  ARIA attribute element ID does not exist on the page: aria-labelledby=\"thread-title\""
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "enterprise-evidence",
+      "target": "screenshot-harness",
+      "viewport": 768,
+      "violations": {
+        "critical": 0,
+        "serious": 2,
+        "moderate": 0,
+        "minor": 0,
+        "total": 2
+      },
+      "seriousOrCritical": 2,
+      "violationIds": [
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "aria-valid-attr-value"
+      ],
+      "passes": 24,
+      "incomplete": 1,
+      "inapplicable": 39,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._sessionButton_trlll_21"
+              ],
+              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "aria-valid-attr-value",
+          "impact": "critical",
+          "nodes": [
+            {
+              "target": [
+                "._workspace_1nflc_26"
+              ],
+              "html": "<section class=\"_workspace_1nflc_26\" aria-labelledby=\"thread-title\" style=\"\">",
+              "failureSummary": "Fix all of the following:\n  ARIA attribute element ID does not exist on the page: aria-labelledby=\"thread-title\""
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "command-palette",
+      "target": "screenshot-harness",
+      "viewport": 768,
+      "violations": {
+        "critical": 1,
+        "serious": 3,
+        "moderate": 0,
+        "minor": 0,
+        "total": 4
+      },
+      "seriousOrCritical": 4,
+      "violationIds": [
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 30,
+      "incomplete": 7,
+      "inapplicable": 33,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._sessionButton_trlll_21"
+              ],
+              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > small"
+              ],
+              "html": "<small>Keep a durable outcome across ordinary Turns</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "web-shell-no-backend",
+      "target": "web-build",
+      "viewport": 1440,
+      "violations": {
+        "critical": 0,
+        "serious": 1,
+        "moderate": 0,
+        "minor": 0,
+        "total": 1
+      },
+      "seriousOrCritical": 1,
+      "violationIds": [
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [],
+      "passes": 24,
+      "incomplete": 0,
+      "inapplicable": 39,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [],
+      "pageErrors": []
+    },
+    {
+      "state": "onboarding",
+      "target": "screenshot-harness",
+      "viewport": 1440,
+      "violations": {
+        "critical": 0,
+        "serious": 1,
+        "moderate": 0,
+        "minor": 0,
+        "total": 1
+      },
+      "seriousOrCritical": 1,
+      "violationIds": [
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [],
+      "passes": 25,
+      "incomplete": 0,
+      "inapplicable": 38,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [],
+      "pageErrors": []
+    },
+    {
+      "state": "chat-thread",
+      "target": "screenshot-harness",
+      "viewport": 1440,
+      "violations": {
+        "critical": 2,
+        "serious": 2,
+        "moderate": 0,
+        "minor": 0,
+        "total": 4
+      },
+      "seriousOrCritical": 4,
+      "violationIds": [
+        "aria-required-attr",
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 29,
+      "incomplete": 7,
+      "inapplicable": 34,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-attr",
+          "impact": "critical",
+          "help": "Required ARIA attributes must be provided",
+          "nodes": [
+            {
+              "target": [
+                "._splitter_az1kc_10"
+              ],
+              "html": "<div class=\"_splitter_az1kc_10\" data-dragging=\"false\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Adjust conversation width\" title=\"Drag to resize · Double-click to reset\" tabindex=\"0\"></div>",
+              "failureSummary": "Fix any of the following:\n  Required ARIA attribute not present: aria-valuenow"
+            }
+          ]
+        },
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > small"
+              ],
+              "html": "<small>Keep a durable outcome across ordinary Turns</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "plan-review",
+      "target": "screenshot-harness",
+      "viewport": 1440,
+      "violations": {
+        "critical": 2,
+        "serious": 2,
+        "moderate": 0,
+        "minor": 0,
+        "total": 4
+      },
+      "seriousOrCritical": 4,
+      "violationIds": [
+        "aria-required-attr",
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 29,
+      "incomplete": 7,
+      "inapplicable": 34,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-attr",
+          "impact": "critical",
+          "help": "Required ARIA attributes must be provided",
+          "nodes": [
+            {
+              "target": [
+                "._splitter_az1kc_10"
+              ],
+              "html": "<div class=\"_splitter_az1kc_10\" data-dragging=\"false\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Adjust conversation width\" title=\"Drag to resize · Double-click to reset\" tabindex=\"0\"></div>",
+              "failureSummary": "Fix any of the following:\n  Required ARIA attribute not present: aria-valuenow"
+            }
+          ]
+        },
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > small"
+              ],
+              "html": "<small>Keep a durable outcome across ordinary Turns</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_6_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_6_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "artifacts",
+      "target": "screenshot-harness",
+      "viewport": 1440,
+      "violations": {
+        "critical": 2,
+        "serious": 2,
+        "moderate": 0,
+        "minor": 0,
+        "total": 4
+      },
+      "seriousOrCritical": 4,
+      "violationIds": [
+        "aria-required-attr",
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 31,
+      "incomplete": 13,
+      "inapplicable": 32,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-attr",
+          "impact": "critical",
+          "help": "Required ARIA attributes must be provided",
+          "nodes": [
+            {
+              "target": [
+                "._splitter_az1kc_10"
+              ],
+              "html": "<div class=\"_splitter_az1kc_10\" data-dragging=\"false\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Adjust conversation width\" title=\"Drag to resize · Double-click to reset\" tabindex=\"0\"></div>",
+              "failureSummary": "Fix any of the following:\n  Required ARIA attribute not present: aria-valuenow"
+            }
+          ]
+        },
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > small"
+              ],
+              "html": "<small>Keep a durable outcome across ordinary Turns</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_6_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_6_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#inspector-tab-browser"
+              ],
+              "html": "<button id=\"inspector-tab-browser\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">browser</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#inspector-tab-changes"
+              ],
+              "html": "<button id=\"inspector-tab-changes\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">changes</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#inspector-tab-computer"
+              ],
+              "html": "<button id=\"inspector-tab-computer\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">computer</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#inspector-tab-files"
+              ],
+              "html": "<button id=\"inspector-tab-files\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">files</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#inspector-tab-tests"
+              ],
+              "html": "<button id=\"inspector-tab-tests\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">tests</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#inspector-tab-verify"
+              ],
+              "html": "<button id=\"inspector-tab-verify\" type=\"button\" role=\"tab\" aria-selected=\"false\" aria-controls=\"inspector-panel\" tabindex=\"-1\">verify</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "notifications",
+      "target": "screenshot-harness",
+      "viewport": 1440,
+      "violations": {
+        "critical": 2,
+        "serious": 2,
+        "moderate": 0,
+        "minor": 0,
+        "total": 4
+      },
+      "seriousOrCritical": 4,
+      "violationIds": [
+        "aria-required-attr",
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 30,
+      "incomplete": 7,
+      "inapplicable": 33,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-attr",
+          "impact": "critical",
+          "help": "Required ARIA attributes must be provided",
+          "nodes": [
+            {
+              "target": [
+                "._splitter_az1kc_10"
+              ],
+              "html": "<div class=\"_splitter_az1kc_10\" data-dragging=\"false\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Adjust conversation width\" title=\"Drag to resize · Double-click to reset\" tabindex=\"0\"></div>",
+              "failureSummary": "Fix any of the following:\n  Required ARIA attribute not present: aria-valuenow"
+            }
+          ]
+        },
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > small"
+              ],
+              "html": "<small>Keep a durable outcome across ordinary Turns</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "settings-updates",
+      "target": "screenshot-harness",
+      "viewport": 1440,
+      "violations": {
+        "critical": 2,
+        "serious": 2,
+        "moderate": 0,
+        "minor": 0,
+        "total": 4
+      },
+      "seriousOrCritical": 4,
+      "violationIds": [
+        "aria-required-attr",
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 32,
+      "incomplete": 7,
+      "inapplicable": 31,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-attr",
+          "impact": "critical",
+          "help": "Required ARIA attributes must be provided",
+          "nodes": [
+            {
+              "target": [
+                "._splitter_az1kc_10"
+              ],
+              "html": "<div class=\"_splitter_az1kc_10\" data-dragging=\"false\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Adjust conversation width\" title=\"Drag to resize · Double-click to reset\" tabindex=\"0\"></div>",
+              "failureSummary": "Fix any of the following:\n  Required ARIA attribute not present: aria-valuenow"
+            }
+          ]
+        },
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > small"
+              ],
+              "html": "<small>Keep a durable outcome across ordinary Turns</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "settings-search",
+      "target": "screenshot-harness",
+      "viewport": 1440,
+      "violations": {
+        "critical": 2,
+        "serious": 2,
+        "moderate": 0,
+        "minor": 0,
+        "total": 4
+      },
+      "seriousOrCritical": 4,
+      "violationIds": [
+        "aria-required-attr",
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 33,
+      "incomplete": 10,
+      "inapplicable": 30,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-attr",
+          "impact": "critical",
+          "help": "Required ARIA attributes must be provided",
+          "nodes": [
+            {
+              "target": [
+                "._splitter_az1kc_10"
+              ],
+              "html": "<div class=\"_splitter_az1kc_10\" data-dragging=\"false\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Adjust conversation width\" title=\"Drag to resize · Double-click to reset\" tabindex=\"0\"></div>",
+              "failureSummary": "Fix any of the following:\n  Required ARIA attribute not present: aria-valuenow"
+            }
+          ]
+        },
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > small"
+              ],
+              "html": "<small>Keep a durable outcome across ordinary Turns</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_7_-theme"
+              ],
+              "html": "<select id=\"_r_7_-theme\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background image"
+            },
+            {
+              "target": [
+                "#settings-language > ._formGrid_jm8ot_396 > label > select"
+              ],
+              "html": "<select><option value=\"en\">English</option><option value=\"zh-CN\">简体中文</option></select>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background image"
+            },
+            {
+              "target": [
+                "#settings-permissions > ._formGrid_jm8ot_396 > label > select"
+              ],
+              "html": "<select><option value=\"\">Use resolved fallback · Ask</option><option value=\"ask\">Ask</option><option value=\"read_only\">Read only</option><option value=\"full_access\">Full access</option></select>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background image"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "enterprise-control-plane",
+      "target": "screenshot-harness",
+      "viewport": 1440,
+      "violations": {
+        "critical": 0,
+        "serious": 2,
+        "moderate": 0,
+        "minor": 0,
+        "total": 2
+      },
+      "seriousOrCritical": 2,
+      "violationIds": [
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "aria-valid-attr-value"
+      ],
+      "passes": 26,
+      "incomplete": 1,
+      "inapplicable": 37,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._sessionButton_trlll_21"
+              ],
+              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "aria-valid-attr-value",
+          "impact": "critical",
+          "nodes": [
+            {
+              "target": [
+                "._workspace_1nflc_26"
+              ],
+              "html": "<section class=\"_workspace_1nflc_26\" aria-labelledby=\"thread-title\" style=\"\">",
+              "failureSummary": "Fix all of the following:\n  ARIA attribute element ID does not exist on the page: aria-labelledby=\"thread-title\""
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "enterprise-evidence",
+      "target": "screenshot-harness",
+      "viewport": 1440,
+      "violations": {
+        "critical": 0,
+        "serious": 2,
+        "moderate": 0,
+        "minor": 0,
+        "total": 2
+      },
+      "seriousOrCritical": 2,
+      "violationIds": [
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "aria-valid-attr-value"
+      ],
+      "passes": 25,
+      "incomplete": 1,
+      "inapplicable": 38,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._sessionButton_trlll_21"
+              ],
+              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "aria-valid-attr-value",
+          "impact": "critical",
+          "nodes": [
+            {
+              "target": [
+                "._workspace_1nflc_26"
+              ],
+              "html": "<section class=\"_workspace_1nflc_26\" aria-labelledby=\"thread-title\" style=\"\">",
+              "failureSummary": "Fix all of the following:\n  ARIA attribute element ID does not exist on the page: aria-labelledby=\"thread-title\""
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    },
+    {
+      "state": "command-palette",
+      "target": "screenshot-harness",
+      "viewport": 1440,
+      "violations": {
+        "critical": 2,
+        "serious": 2,
+        "moderate": 0,
+        "minor": 0,
+        "total": 4
+      },
+      "seriousOrCritical": 4,
+      "violationIds": [
+        "aria-required-attr",
+        "aria-required-children",
+        "label-content-name-mismatch"
+      ],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "passes": 31,
+      "incomplete": 7,
+      "inapplicable": 32,
+      "horizontalOverflow": false,
+      "details": [
+        {
+          "id": "aria-required-attr",
+          "impact": "critical",
+          "help": "Required ARIA attributes must be provided",
+          "nodes": [
+            {
+              "target": [
+                "._splitter_az1kc_10"
+              ],
+              "html": "<div class=\"_splitter_az1kc_10\" data-dragging=\"false\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Adjust conversation width\" title=\"Drag to resize · Double-click to reset\" tabindex=\"0\"></div>",
+              "failureSummary": "Fix any of the following:\n  Required ARIA attribute not present: aria-valuenow"
+            }
+          ]
+        },
+        {
+          "id": "aria-required-children",
+          "impact": "critical",
+          "help": "Certain ARIA roles must contain particular children",
+          "nodes": [
+            {
+              "target": [
+                "._strip_flkds_1"
+              ],
+              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
+              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": [
+            {
+              "target": [
+                "._trigger_moyqd_5"
+              ],
+              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": [
+                "button[title=\"Ctrl+K\"]"
+              ],
+              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
+              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > small"
+              ],
+              "html": "<small>Keep a durable outcome across ordinary Turns</small>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._emptyRail_ac9um_1 > span"
+              ],
+              "html": "<span>Set a Goal</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657"
+              ],
+              "html": "<p class=\"_hint_1q5m2_657\">Dirgha may ask before sensitive tools run.<span>↵ send · Shift+↵ newline</span></p>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "._hint_1q5m2_657 > span"
+              ],
+              "html": "<span>↵ send · Shift+↵ newline</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "#_r_5_"
+              ],
+              "html": "<p class=\"_label_1yb5t_14\" id=\"_r_5_\">",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"next-step\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">What should I do next?</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            },
+            {
+              "target": [
+                "li[data-kind=\"summarize\"] > ._accept_1yb5t_77[data-accept=\"\"] > ._title_1yb5t_107"
+              ],
+              "html": "<span class=\"_title_1yb5t_107\">Summarize the outcome</span>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background gradient"
+            }
+          ]
+        }
+      ],
+      "pageErrors": []
+    }
+  ],
+  "totals": {
+    "critical": 26,
+    "serious": 50,
+    "moderate": 0,
+    "minor": 0,
+    "total": 76
+  },
+  "seriousOrCritical": 76,
+  "artifactSha256": "9956c35276439b08bb8187418f89fbc3f0c142a7d6eef9b873d3c115bbda7f8b"
+}
