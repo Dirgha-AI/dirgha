@@ -1,8 +1,8 @@
 {
   "schema": "dirgha.desktop-gap-matrix/v1",
   "date": "2026-12-21",
-  "revision": "2026-12-21 S7-S16 evidence refresh",
-  "source": "Dated status (2026-12-21); row statuses are not re-derived per row here. Every evidence path below is a repository-relative file present in this worktree. `rows` keeps the 34 desktop feature gaps carried from the internal dated status; `crossCutting` records the accessibility, performance and CI-gate items no feature row covers, refreshed against S7-S16 commits. No test suite was executed while refreshing this artifact (execution is restricted to the Linux host), so every test claim here is a file-and-commit claim, not a run result.",
+  "revision": "2026-12-21 S17-S18 evidence refresh",
+  "source": "Dated status (2026-12-21); row statuses are not re-derived per row here. Every evidence path below is a repository-relative file present in this worktree. `rows` keeps the 34 desktop feature gaps carried from the internal dated status; `crossCutting` records the accessibility, performance and CI-gate items no feature row covers, refreshed against S7-S18 commits (S17-3 `ff545018`, S18-2 `27fbbcef`, S18-3 `19029d39`, S18-4/S18-5 `bc0fe1b1`). No test suite was executed while refreshing this artifact (execution is restricted to the Linux host), so every test claim here is a file-and-commit claim, not a run result.",
   "statusLegend": {
     "verified": "Class IMPLEMENTED+VERIFIED (test-level or rendered evidence cited in the row).",
     "unverified": "Class IMPLEMENTED-UNVERIFIED (code or partial evidence exists; a named check is outstanding).",
@@ -119,7 +119,7 @@
         "desktop/src/features/navigation/CommandPalette.tsx",
         "desktop/src/features/navigation/CommandPalette.test.tsx"
       ],
-      "note": "S11 `fbde433f` (+`a18c50d1`, `5ed7d297`): rows whose command has a live binding translate it to ARIA syntax; the test asserts bound rows only and remap behaviour. Raised from the P1-3 gap. `docs/experience/KEYBOARD-AND-A11Y.md` still counts 0 palette-row attributes and should be refreshed by its owner; that file is outside this lane's write area."
+      "note": "S11 `fbde433f` (+`a18c50d1`, `5ed7d297`): rows whose command has a live binding translate it to ARIA syntax; the test asserts bound rows only and remap behaviour. Raised from the P1-3 gap. `docs/experience/KEYBOARD-AND-A11Y.md` now records 13 production `aria-keyshortcuts` sites across 8 files after S17-3 `ff545018` (S7-S18 refresh), so the earlier '0 palette-row attributes' note is resolved."
     },
     {
       "id": "A11Y-10",
@@ -206,15 +206,19 @@
   "rows": [
     {
       "id": "DESK-01",
-      "title": "Settings sections backed (7 honest placeholders: Git & PRs, Identity & access, Policy, Members, Billing, Activity, Audit log)",
+      "title": "Settings sections backed (6 honest placeholders: Git & PRs, Policy, Members, Billing, Activity, Audit log; Identity & access backed)",
       "status": "unverified",
       "evidence": [
         "docs/release/RELEASE-NOTES.md",
         "desktop/src/features/identity/IdentityPanel.tsx",
+        "desktop/src/features/identity/IdentitySection.tsx",
         "desktop/src/features/gitprs/GitPanel.tsx",
+        "desktop/src/features/settings/sections/UnavailableSection.tsx",
+        "desktop/src/features/settings/settingsSections.tsx",
+        "desktop/src/features/settings/SettingsDialog.test.tsx",
         "docs/experience/INDUSTRY-STANDARDS.md"
       ],
-      "note": "Internal status: identity backend merged, but Git & PRs panel open at sweep and policy/members/billing/activity/audit backends unevidenced; no rendered screenshot."
+      "note": "Identity & access is backed (`settingsSectionMeta.ts:163-168` availability `available`, rendered by `IdentitySection`; `SettingsDialog.test.tsx:222` asserts its search row no longer calls it missing). The remaining 6 placeholders (Git & PRs, Policy, Members, Billing, Activity, Audit log) render through `UnavailableSection.tsx:46-64` with the same four parts — `Not available yet`, `Missing`, `Where to find it today`, no controls — and distinct copy pointing at real in-app surfaces (Inspector git tab, Enterprise workspace, General diagnostics) (`settingsSections.tsx:114-175`); search rows match the page copy (`settingsSearch.ts:82-250`). Tests: `SettingsDialog.test.tsx:237` (every placeholder search row points at a real surface) and `:436` (same label shape, distinct where-lines, no controls) (S18-5 `bc0fe1b1`). Still open: no rendered screenshot of the placeholder pages, and the six sections themselves remain unbacked in Settings."
     },
     {
       "id": "DESK-02",
@@ -280,9 +284,10 @@
         "docs/release/desktop-review-palette.md",
         "desktop/src/features/inspector/ChangesPanel.tsx",
         "desktop/src/features/inspector/ChangesPanel.test.tsx",
-        "desktop/src/features/inspector/HunkReview.tsx"
+        "desktop/src/features/inspector/HunkReview.tsx",
+        "desktop/src/features/inspector/HunkReview.test.tsx"
       ],
-      "note": "Internal status: multibuffer/split-unified implementation documented, but review-tab/packaged evidence outstanding."
+      "note": "S18-3 `19029d39` fixed focus retention across the split/unified toggle: `HunkReview.tsx:123-136` captures the focused hunk's `data-hunk-key` before the view rebuild and restores focus after re-render (the toggle keeps focus when itself focused); `ChangesPanel.test.tsx:607` (\"keeps the reviewer's hunk focused when the view mode changes\") and `:592` (rendered `diff-split`/`diff-unified` table classes for every file) cover it; `HunkReview.test.tsx:173-232` adds 5 tests for width default/adaptation, stored preference, idle surface and collapsed-header retention. Still open: packaged-app/review-tab rendered evidence outstanding (jsdom only, no rendered screenshot)."
     },
     {
       "id": "DESK-07",
@@ -457,7 +462,7 @@
         "desktop/src/App.tsx",
         "docs/release/desktop-review-palette.md"
       ],
-      "note": "Outstanding: file/session search evidence and a packaged-app screenshot. Landed since the artifact was written: S10 (`8d47e344`) lazy-loads the palette out of the eager startup graph and S11 (`fbde433f`) exposes `aria-keyshortcuts` on bound rows with tests; S15 (`a18c50d1`) opens the palette with the first available option active and keeps an active option while filtering, covered by `CommandPalette.test.tsx`. Keyboard focus behaviour is not search depth, so the row stays open."
+      "note": "File and Session search evidence exists in-repo: `paletteProviders.ts` + `paletteProviders.test.ts` (fuzzy file ranking, Session title/id/path ranking, bounds, lazy cached `file/list`, failure handling) and `CommandPalette.test.tsx` provider tests (debounce, selection, keyboard, provider error status). S18-2 `27fbbcef` fixed synchronous provider throws: providers are invoked inside `Promise.resolve().then(...)` (`CommandPalette.tsx:195-228`) and blank/whitespace queries return before calling either provider; tests `CommandPalette.test.tsx:524-584` (blank query, failing Session provider, sync-throw provider) and `paletteProviders.test.ts:173` (blank query returns empty without loading the file index). Earlier landed: S10 `8d47e344` lazy-loads the palette, S11 `fbde433f` exposes `aria-keyshortcuts` on bound rows, S15 `a18c50d1` opens with the first available option active and keeps an active option while filtering. Still open: packaged-app screenshot; the row stays open for packaged evidence."
     },
     {
       "id": "DESK-20",
@@ -660,10 +665,12 @@
       "status": "unverified",
       "evidence": [
         "desktop/e2e/harnessEnv.ts",
+        "desktop/scripts/harness-env.mjs",
         "desktop/scripts/harness_env.py",
+        "desktop/scripts/measure-sidecar-start.mjs",
         "desktop/src/harnessEnv.test.ts"
       ],
-      "note": "Internal re-score moved NOT STARTED -> unverified: harness env cutover; internal matrix records no direct test."
+      "note": "S17 (`b2d55fbc`) clarified the precedence consistently across the shim and scripts: harness-owned variables read `DIRGHA_*` first and fall back to the deprecated legacy `DEEPCODE_*` spelling; new scripts must set `DIRGHA_*` only (`harnessEnv.ts:2-12`, `harness-env.mjs:1-8`, `harness_env.py:1-8`, `measure-sidecar-start.mjs:4-9,65-72`). `desktop/src/harnessEnv.test.ts` has direct tests for current-over-legacy precedence, required-variable errors, TS/MJS/Python alias-table parity, and a static audit that no harness file still uses a legacy name except the app runtime contract (`DEEPCODE_HOME`, `DEEPCODE_SESSIONS_DIR`, `DEEPCODE_DATABASE_PATH`, `DEEPCODE_APP_SERVER_PATH`, deliberately kept). Status stays `unverified` per the legend because the cleanup/cutover is not complete: deprecated `DEEPCODE_*` fallbacks remain accepted for harness-owned names and the runtime-contract names still use `DEEPCODE_*`; the named outstanding check is full removal of the legacy aliases (and no test was executed in this lane)."
     }
   ]
 }

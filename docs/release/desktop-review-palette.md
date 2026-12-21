@@ -17,7 +17,13 @@ single scrollable multibuffer over `workbench.diffs`:
   body while keeping its header visible; `c` collapses the active file.
 - **Split / unified:** the toolbar toggle writes `dirgha.diffView.v1` to
   `localStorage`; without a stored preference it defaults to split at
-  container widths ≥ 620px and unified below.
+  container widths ≥ 620px and unified below. Both modes render the full diff
+  table — react-diff-view stamps the selected view as `diff-split` /
+  `diff-unified` on every file's `table.diff` (`ChangesPanel.test.tsx:592`).
+  Switching view retains focus on the focused hunk (S18-3, `19029d39`):
+  `HunkReview.chooseView` captures `data-hunk-key` before the rebuild and
+  re-focuses that hunk after re-render, while the toggle keeps focus when
+  itself focused (`HunkReview.tsx:123-136`; `ChangesPanel.test.tsx:607`).
 - **Per-hunk review:** `HunkWidget` renders Accept/Reject controls for each
   non-meta hunk and calls `workbench.applyHunk` (existing `git/apply-hunk`
   revision-guarded store). Actions are disabled when the folder is untrusted,
@@ -64,6 +70,7 @@ them.
 ```bash
 cd desktop
 npx vitest run src/features/inspector/ChangesPanel.test.tsx \
+  src/features/inspector/HunkReview.test.tsx \
   src/features/navigation/CommandPalette.test.tsx \
   src/features/navigation/paletteProviders.test.ts \
   src/features/shell/SidePane.test.tsx
@@ -72,16 +79,22 @@ python3 ../app_server/inventory_methods.py --check
 ```
 
 Tests cover: all files rendered with sticky headers and collapse state;
-split/unified toggle persistence and 320/768/1440 DOM renders; hunk
-accept/reject across files; Next/Previous and `j`/`k`/`n`/`p`/`a`/`r`/`[`/`]`/`c`/
-Escape keyboard behavior; palette debounce, fuzzy file ranking and bounds,
-Session title/id search, selection actions, keyboard selection, and provider
-failure handling; `SidePane` file-request opening.
+split/unified toggle persistence, rendered `diff-split`/`diff-unified` output
+and focus retained on the focused hunk across the toggle (S18-3); 320/768/1440
+DOM renders; `HunkReview.test.tsx` width-default/adaptation from the measured
+container width, stored preference, idle surface and collapsed-header
+retention; hunk accept/reject across files; Next/Previous and
+`j`/`k`/`n`/`p`/`a`/`r`/`[`/`]`/`c`/Escape keyboard behavior; palette
+debounce, fuzzy file ranking and bounds, Session title/id search, selection
+actions, keyboard selection, and provider failure handling (blank query,
+failing Session provider, synchronous throw, S18-2); `SidePane` file-request
+opening.
 
 ## Honest limits
 
 - Rendered PNG screenshots from a packaged app are not part of this change;
-  width coverage is DOM-level in jsdom.
+  width coverage is DOM-level in jsdom, and the S18-3 focus-retention check is
+  a jsdom focus assertion, not a real-browser focus-order audit.
 - File search covers the existing bounded `file/list` index (depth 4, 750
   entries), not an unbounded repository index.
 - Session search covers the threads already loaded by the workspace controller;
