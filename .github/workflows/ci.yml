@@ -61,6 +61,16 @@ jobs:
         run: npm run typecheck
       - name: Build
         run: npm run build
+      - name: Safety and receipts micro-benchmark
+        if: runner.os == 'Linux'
+        run: node scripts/bench-safety.mjs --json --out bench-safety.json
+      - name: Upload safety benchmark report
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bench-safety
+          path: bench-safety.json
+          if-no-files-found: warn
       - name: Offline eval regression gate
         if: runner.os == 'Linux'
         run: node scripts/run-eval-ci.mjs

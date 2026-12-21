@@ -29,6 +29,34 @@ describe("useCommandKeybindings", () => {
     expect(palette).toHaveBeenCalledTimes(1);
   });
 
+  it("owns Ctrl+K: one press calls the palette once and prevents the default", () => {
+    const palette = vi.fn();
+    renderHook(() =>
+      useCommandKeybindings({ "nav.command-palette": palette }),
+    );
+    const event = new KeyboardEvent("keydown", {
+      key: "k",
+      ctrlKey: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(event);
+    expect(palette).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("does not toggle the palette for Ctrl+K typed into the Sessions search field", () => {
+    const palette = vi.fn();
+    renderHook(() =>
+      useCommandKeybindings({ "nav.command-palette": palette }),
+    );
+    const { getByRole } = render(<input aria-label="Search Sessions" />);
+    fireEvent.keyDown(getByRole("textbox", { name: "Search Sessions" }), {
+      key: "k",
+      ctrlKey: true,
+    });
+    expect(palette).not.toHaveBeenCalled();
+  });
+
   it("follows a chord remapped in settings, and forgets the old one", () => {
     const palette = vi.fn();
     writeSetting("keybindings.map", { "nav.command-palette": "Mod+Shift+P" });

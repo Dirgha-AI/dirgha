@@ -249,6 +249,7 @@ export function KeybindingsSection() {
                     <li
                       key={command.id}
                       className={styles.row}
+                      data-command-id={command.id}
                       data-capturing={isCapturing || undefined}
                     >
                       <div className={styles.command}>

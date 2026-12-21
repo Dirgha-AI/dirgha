@@ -1,4 +1,9 @@
-import { useEffect, useMemo } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -14,7 +19,10 @@ import type { ProcessAdapter } from "../lsp/processAdapter";
 import type { LspServerRegistry } from "../lsp/registry";
 import type { ClientRuntime } from "../../rpc/contracts";
 import type { DesktopInspectorTab } from "../../app/useDesktopUi";
+import { parseChord } from "../../app/settings/chords";
+import { effectiveChord } from "../../app/settings/keybindings";
 import { confirmAction } from "../../platform/confirmAction";
+import { isMacPlatform } from "../../platform/modKey";
 import {
   createRuntimeCompletionEndpoint,
   inlineCompletionAvailability,
@@ -83,6 +91,25 @@ const tabs: DesktopInspectorTab[] = [
   "details",
   "git",
 ];
+
+/**
+ * Translate a bound command chord into the ARIA `aria-keyshortcuts` syntax
+ * (`Control+Shift+B`; `Meta+Shift+B` on macOS). Returns undefined when the
+ * command has no valid binding, so an attribute is never invented.
+ */
+function ariaShortcutFor(commandId: string): string | undefined {
+  const text = effectiveChord(commandId);
+  const chord = text ? parseChord(text) : null;
+  if (!chord) return undefined;
+  const mac = isMacPlatform();
+  const modifiers = new Set<string>();
+  if (chord.mod) modifiers.add(mac ? "Meta" : "Control");
+  if (chord.ctrl) modifiers.add("Control");
+  if (chord.meta) modifiers.add("Meta");
+  if (chord.alt) modifiers.add("Alt");
+  if (chord.shift) modifiers.add("Shift");
+  return [...modifiers, chord.key].join("+");
+}
 
 export function Inspector(props: InspectorProps) {
   const workbench = useCodeWorkbench(props.runtime, props.thread);
@@ -168,6 +195,26 @@ export function InspectorView({
     ["queued", "running", "waiting_approval"].includes(turn.status),
   );
   const gitClient = useGitPanelClient(runtime, thread?.id ?? null);
+  const tabRefs = useRef<Partial<Record<DesktopInspectorTab, HTMLButtonElement | null>>>({});
+  const toggleShortcut = ariaShortcutFor("view.toggle-inspector");
+
+  const onTabKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ): void => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    let next: number | null = null;
+    if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = tabs.length - 1;
+    if (next === null) return;
+    event.preventDefault();
+    const nextTab = tabs[next];
+    if (!nextTab) return;
+    onTabChange(nextTab);
+    tabRefs.current[nextTab]?.focus();
+  };
 
   useEffect(() => {
     if (!dirty) return;
@@ -216,15 +263,26 @@ export function InspectorView({
   };
 
   return (
-    <aside className={styles.inspector} aria-label={t("inspector.label", "Inspector")}>
+    <aside
+      className={styles.inspector}
+      aria-label={t("inspector.label", "Inspector")}
+      aria-keyshortcuts={toggleShortcut}
+    >
       <div className={styles.tabs} role="tablist" aria-label={t("inspector.views", "Inspector views")}>
-        {tabs.map((candidate) => (
+        {tabs.map((candidate, index) => (
           <button
             key={candidate}
+            ref={(node) => {
+              tabRefs.current[candidate] = node;
+            }}
+            id={`inspector-tab-${candidate}`}
             type="button"
             role="tab"
             aria-selected={tab === candidate}
+            aria-controls="inspector-panel"
+            tabIndex={tab === candidate ? 0 : -1}
             onClick={() => onTabChange(candidate)}
+            onKeyDown={(event) => onTabKeyDown(event, index)}
           >
             {TAB_LABELS[candidate] ?? candidate}
             {badge(candidate) ? ` ${badge(candidate)}` : ""}
@@ -237,12 +295,18 @@ export function InspectorView({
           type="button"
           onClick={onClose}
           aria-label={t("inspector.closeReview", "Close review panel")}
+          aria-keyshortcuts={toggleShortcut}
         >
           <X size={16} />
         </button>
       ) : null}
 
-      <div className={styles.panel}>
+      <div
+        className={styles.panel}
+        id="inspector-panel"
+        role="tabpanel"
+        aria-labelledby={`inspector-tab-${tab}`}
+      >
         {workbench.error ? <p className={styles.error}>{workbench.error}</p> : null}
         {tab === "changes" ? (
           <ChangesPanel

@@ -18,6 +18,8 @@ import {
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../../../app/i18n";
+import { displayChord } from "../../../app/settings/chords";
+import { KEYBINDING_COMMANDS } from "../../../app/settings/keybindings";
 import { readSetting } from "../../../app/settings/store";
 import { KeybindingsSection } from "./KeybindingsSection";
 
@@ -89,20 +91,73 @@ describe.each(WIDTHS)("layout at %ipx", (width) => {
       .closest("section") as HTMLElement;
     expect(within(card).getByRole("searchbox", { name: "Search commands" })).toBeTruthy();
     expect(within(card).getByRole("button", { name: "Reset all" })).toBeTruthy();
-    // Nothing is width-gated away: all seven commands stay in the DOM.
-    for (const title of [
-      "Open command palette",
-      "Open Settings",
-      "New thread",
-      "Open project folder",
-      "Toggle navigation pane",
-      "Toggle review panel",
-      "Cycle transcript detail",
-    ]) {
-      expect(screen.getByText(title)).toBeTruthy();
+    // Nothing is width-gated away: every registry command stays in the DOM.
+    for (const command of KEYBINDING_COMMANDS) {
+      expect(screen.getByText(command.title)).toBeTruthy();
     }
     // The row grid stacks below the shell's narrow breakpoint.
     expect(card.getAttribute("data-compact") !== null).toBe(width <= 720);
+  });
+});
+
+describe("registry alignment", () => {
+  it("renders exactly the commands in KEYBINDING_COMMANDS with registry titles, descriptions and default chords", () => {
+    const { container } = render(<KeybindingsSection />);
+    const rows = Array.from(
+      container.querySelectorAll<HTMLElement>("li[data-command-id]"),
+    );
+    expect(rows.map((row) => row.getAttribute("data-command-id"))).toEqual(
+      KEYBINDING_COMMANDS.map((command) => command.id),
+    );
+    for (const command of KEYBINDING_COMMANDS) {
+      const row = container.querySelector<HTMLElement>(
+        `li[data-command-id="${command.id}"]`,
+      );
+      expect(row, command.id).toBeTruthy();
+      expect(within(row as HTMLElement).getByText(command.title)).toBeTruthy();
+      expect(
+        within(row as HTMLElement).getByText(command.description),
+      ).toBeTruthy();
+      expect(row?.querySelector("kbd")?.textContent).toBe(
+        displayChord(command.defaultChord),
+      );
+    }
+  });
+
+  it("shows the shipped shortcut table in the registry's order", () => {
+    const { container } = render(<KeybindingsSection />);
+    const rendered = Array.from(
+      container.querySelectorAll<HTMLElement>("li[data-command-id]"),
+    ).map((row) => ({
+      title: row.querySelector("span")?.textContent,
+      chord: row.querySelector("kbd")?.textContent,
+    }));
+    expect(rendered).toEqual([
+      { title: "Open command palette", chord: displayChord("Mod+K") },
+      { title: "Open Settings", chord: displayChord("Mod+,") },
+      { title: "New thread", chord: displayChord("Mod+N") },
+      { title: "Open project folder", chord: displayChord("Mod+Shift+O") },
+      { title: "Toggle navigation pane", chord: displayChord("Mod+B") },
+      { title: "Toggle review panel", chord: displayChord("Mod+Shift+B") },
+      { title: "Cycle transcript detail", chord: displayChord("Ctrl+O") },
+    ]);
+    // The expected table must not drift from the registry either.
+    expect(KEYBINDING_COMMANDS.map((command) => command.title)).toEqual(
+      rendered.map((row) => row.title),
+    );
+  });
+
+  it("keeps registry labels when a shortcut is remapped", () => {
+    const { container } = render(<KeybindingsSection />);
+    startCapture("Open Settings");
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true, shiftKey: true });
+    const row = container.querySelector<HTMLElement>(
+      'li[data-command-id="nav.settings"]',
+    ) as HTMLElement;
+    expect(within(row).getByText("Open Settings")).toBeTruthy();
+    expect(within(row).getByText("Open the Settings dialog.")).toBeTruthy();
+    expect(row.querySelector("kbd")?.textContent).toBe("Ctrl+Shift+S");
+    expect(within(row).getByText("Default Ctrl+,")).toBeTruthy();
   });
 });
 

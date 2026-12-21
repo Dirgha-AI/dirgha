@@ -52,6 +52,7 @@ interface DesktopSidebarProps {
   drawer?: "open" | "closed";
   /** Behind a panel that holds the keyboard (the floating review panel). */
   inert?: boolean;
+  /** Retained for callers; the palette chord is owned by the shell dispatcher. */
   onRevealDrawer?(): void;
   onCloseDrawer?(): void;
   projects: Project[];
@@ -132,7 +133,6 @@ export function DesktopSidebar({
   id,
   drawer,
   inert,
-  onRevealDrawer,
   onCloseDrawer,
 }: DesktopSidebarProps) {
   const { t } = useTranslation();
@@ -211,33 +211,23 @@ export function DesktopSidebar({
     projectGroups.find((group) => group.active)?.key ?? null;
   const disclosure = useProjectDisclosure(activeGroupKey);
 
-  // Cmd+K on a narrow window first opens the drawer the search field is in;
-  // the field takes focus once the drawer is open.
-  const searchWhenOpen = useRef(false);
-  useEffect(() => {
-    if (drawer !== "open" || !searchWhenOpen.current) return;
-    searchWhenOpen.current = false;
-    searchRef.current?.focus();
-    searchRef.current?.select();
-  }, [drawer]);
-
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
       // Behind a panel that holds the keyboard, the sidebar takes no shortcut.
-      if (inert) return;
-      // Both chords come from the keybinding settings, so remapping the
-      // command palette or New thread moves the drawer's copy too.
-      if (matchesKeybinding(event, "nav.command-palette")) {
-        event.preventDefault();
-        if (drawer === "closed") {
-          searchWhenOpen.current = true;
-          onRevealDrawer?.();
-          return;
-        }
-        searchRef.current?.focus();
-        searchRef.current?.select();
+      // Like the shell dispatcher, ignore repeats, IME composition and chords
+      // an inner surface already claimed.
+      if (
+        inert ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat
+      ) {
         return;
       }
+      // New Session is the sidebar's own chord (it is not in the shell
+      // dispatcher). The command palette chord is deliberately absent here:
+      // `useCommandKeybindings` is its single owner, so Ctrl/Cmd+K always
+      // opens the palette instead of racing this listener for the search field.
       if (
         matchesKeybinding(event, "action.new-thread") &&
         canCreateThread &&
@@ -249,7 +239,7 @@ export function DesktopSidebar({
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [busy, canCreateThread, drawer, inert, onCreateThread, onRevealDrawer]);
+  }, [busy, canCreateThread, inert, onCreateThread]);
 
   return (
     <aside
@@ -309,6 +299,10 @@ export function DesktopSidebar({
               onChange={(event) => onQueryChange(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
+                  // Clear and leave the field without also dismissing an
+                  // outer layer (Settings, a drawer, a dialog).
+                  event.preventDefault();
+                  event.stopPropagation();
                   onQueryChange("");
                   event.currentTarget.blur();
                 }
@@ -316,7 +310,6 @@ export function DesktopSidebar({
               placeholder={t("sidebar.searchSessions", "Search Sessions")}
               spellCheck={false}
             />
-            <kbd>{modKey()}K</kbd>
           </label>
         </>
       ) : null}

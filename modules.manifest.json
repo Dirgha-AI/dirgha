@@ -152,8 +152,8 @@
       "source": null,
       "verifiedAt": "2026-12-19",
       "license": "Apache-2.0",
-      "install": "Source install from github.com/Dirgha-AI/science (pip install .; dirgha-science CLI)",
-      "detect": { "kind": "command", "command": "dirgha-science" },
+      "install": "Source install from github.com/Dirgha-AI/science (pip install .; science-kit CLI, python -m science_kit.cli)",
+      "detect": { "kind": "command", "command": "science-kit" },
       "commands": ["dirgha science"]
     },
     {

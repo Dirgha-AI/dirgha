@@ -18,6 +18,9 @@
  *  - Repeats are ignored; a held chord fires once.
  *  - Commands with a dedicated listener (the sidebar's new-thread listener,
  *    the transcript cycle) are not passed here, so nothing runs twice.
+ *  - `nav.command-palette` is owned here and nowhere else: the sidebar does
+ *    not listen for Ctrl/Cmd+K, so the palette always wins regardless of
+ *    which window listener was registered first.
  */
 import { useEffect, useRef } from "react";
 

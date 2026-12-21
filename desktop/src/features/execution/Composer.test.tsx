@@ -1,10 +1,18 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { __setLocaleForTests, initI18n } from "../../app/i18n";
+import type { InteractiveDelivery } from "../../app/interactiveTurnRouter";
 import type { Project, Thread, Turn } from "../../generated/app-server";
 import type { ClientRuntime } from "../../rpc/contracts";
 import { Composer } from "./Composer";
+import type { ComposerCommand } from "./commands";
 
 beforeEach(() => {
   initI18n();
@@ -64,8 +72,20 @@ const executingTurn = {
   completedAt: null,
 } as Turn;
 
-function renderComposer(executing: Turn | null) {
-  return render(
+function renderComposer(
+  executing: Turn | null,
+  overrides: {
+    onCommand?: (command: ComposerCommand) => Promise<boolean>;
+    onSend?: (
+      prompt: string,
+      skillIds?: string[],
+      messageId?: string,
+    ) => Promise<InteractiveDelivery | null>;
+  } = {},
+) {
+  const onCommand = overrides.onCommand ?? vi.fn(async () => true);
+  const onSend = overrides.onSend ?? vi.fn(async () => null);
+  render(
     <Composer
       editable
       canExecute
@@ -92,14 +112,15 @@ function renderComposer(executing: Turn | null) {
       onClearGoal={vi.fn(async () => undefined)}
       onSelectGoalEvidence={vi.fn()}
       onPickContextFiles={vi.fn(async () => [])}
-      onCommand={vi.fn(async () => true)}
-      onSend={vi.fn(async () => null)}
+      onCommand={onCommand}
+      onSend={onSend}
       steerSupported
       onInterrupt={vi.fn()}
       launchIntent={null}
       onLaunchIntentConsumed={vi.fn()}
     />,
   );
+  return { onCommand, onSend };
 }
 
 describe("Composer placeholder", () => {
@@ -125,5 +146,108 @@ describe("Composer placeholder", () => {
     fireEvent.change(prompt, { target: { value: "/" } });
     expect(screen.getByRole("listbox", { name: "Commands" })).toBeTruthy();
     expect(screen.getByText("/new")).toBeTruthy();
+  });
+});
+
+describe("Composer slash command keyboard navigation", () => {
+  it("moves the active option with ArrowDown and ArrowUp", () => {
+    renderComposer(null);
+    const prompt = screen.getByLabelText(
+      "Task instruction",
+    ) as HTMLTextAreaElement;
+    fireEvent.change(prompt, { target: { value: "/" } });
+    const listbox = screen.getByRole("listbox", { name: "Commands" });
+    const options = screen.getAllByRole("option");
+    expect(options.length).toBeGreaterThan(1);
+    expect(prompt.getAttribute("aria-controls")).toBe(listbox.id);
+    expect(options[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(options[1]?.getAttribute("aria-selected")).toBe("false");
+    expect(prompt.getAttribute("aria-activedescendant")).toBe(options[0]?.id);
+
+    fireEvent.keyDown(prompt, { key: "ArrowDown" });
+    expect(options[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(options[0]?.getAttribute("aria-selected")).toBe("false");
+    expect(prompt.getAttribute("aria-activedescendant")).toBe(options[1]?.id);
+
+    fireEvent.keyDown(prompt, { key: "ArrowUp" });
+    expect(options[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(prompt.getAttribute("aria-activedescendant")).toBe(options[0]?.id);
+
+    // ArrowUp at the top stays on the first option.
+    fireEvent.keyDown(prompt, { key: "ArrowUp" });
+    expect(options[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(prompt.getAttribute("aria-activedescendant")).toBe(options[0]?.id);
+  });
+
+  it("selects the active option with Enter, then submits on the next Enter", async () => {
+    const { onCommand, onSend } = renderComposer(null);
+    const prompt = screen.getByLabelText(
+      "Task instruction",
+    ) as HTMLTextAreaElement;
+    fireEvent.change(prompt, { target: { value: "/" } });
+    fireEvent.keyDown(prompt, { key: "ArrowDown" });
+    const options = screen.getAllByRole("option");
+    expect(options[1]?.textContent).toContain("/paper");
+
+    fireEvent.keyDown(prompt, { key: "Enter" });
+    expect(prompt.value).toBe("/paper");
+    expect(screen.queryByRole("listbox", { name: "Commands" })).toBeNull();
+    expect(prompt.getAttribute("aria-activedescendant")).toBeNull();
+    expect(onCommand).not.toHaveBeenCalled();
+    expect(onSend).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(prompt, { key: "Enter" });
+    await waitFor(() =>
+      expect(onCommand).toHaveBeenCalledWith({ type: "paper" }),
+    );
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("closes the menu with Escape without sending or running a command", () => {
+    const { onCommand, onSend } = renderComposer(null);
+    const prompt = screen.getByLabelText(
+      "Task instruction",
+    ) as HTMLTextAreaElement;
+    fireEvent.change(prompt, { target: { value: "/" } });
+    expect(screen.getByRole("listbox", { name: "Commands" })).toBeTruthy();
+
+    fireEvent.keyDown(prompt, { key: "Escape" });
+    expect(screen.queryByRole("listbox", { name: "Commands" })).toBeNull();
+    expect(prompt.value).toBe("/");
+    expect(prompt.getAttribute("aria-activedescendant")).toBeNull();
+    expect(onCommand).not.toHaveBeenCalled();
+    expect(onSend).not.toHaveBeenCalled();
+
+    // Editing the prompt again brings the matching suggestions back.
+    fireEvent.change(prompt, { target: { value: "/n" } });
+    expect(screen.getByRole("listbox", { name: "Commands" })).toBeTruthy();
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.getAllByRole("option")[0]?.textContent).toContain("/new");
+  });
+
+  it("completes the active command with Tab and closes the menu", () => {
+    renderComposer(null);
+    const prompt = screen.getByLabelText(
+      "Task instruction",
+    ) as HTMLTextAreaElement;
+    fireEvent.change(prompt, { target: { value: "/rev" } });
+    const options = screen.getAllByRole("option");
+    expect(options).toHaveLength(1);
+    expect(options[0]?.textContent).toContain("/review");
+
+    fireEvent.keyDown(prompt, { key: "Tab" });
+    expect(prompt.value).toBe("/review");
+    expect(screen.queryByRole("listbox", { name: "Commands" })).toBeNull();
+  });
+
+  it("still selects a command on click", () => {
+    renderComposer(null);
+    const prompt = screen.getByLabelText(
+      "Task instruction",
+    ) as HTMLTextAreaElement;
+    fireEvent.change(prompt, { target: { value: "/" } });
+    fireEvent.click(screen.getByRole("option", { name: /\/new/ }));
+    expect(prompt.value).toBe("/new");
+    expect(screen.queryByRole("listbox", { name: "Commands" })).toBeNull();
   });
 });

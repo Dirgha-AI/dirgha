@@ -7,6 +7,7 @@ work live in the private workspace only — see `docs/PUBLIC-PRIVATE-POLICY.md`.
 | Doc | Answers |
 |---|---|
 | [`01-WHAT-DIRGHA-IS-NOW.md`](01-WHAT-DIRGHA-IS-NOW.md) | What Dirgha is today: planes, surfaces, module statuses, governance profiles, how to start, in-repo measurements, honest limits, 2.3 direction |
+| [`AGENT-GUIDE.md`](AGENT-GUIDE.md) | Agent-facing guide: when to use Dirgha (and when not yet), entry points, task routing table, honest limits pointer |
 | [`../architecture/STACK-TAXONOMY.md`](../architecture/STACK-TAXONOMY.md) | Planes, surfaces, canonical objects, unified-experience rules |
 | [`../architecture/DIAGRAMS.md`](../architecture/DIAGRAMS.md) | Mermaid diagram pack (context, planes, RPC seam, lifecycle, approvals, receipts, deployment) |
 | [`../experience/SCREENS-AND-FLOWS.md`](../experience/SCREENS-AND-FLOWS.md) | Screen inventory per surface + 8 canonical flows × 6 surfaces matrix, with honest gaps |

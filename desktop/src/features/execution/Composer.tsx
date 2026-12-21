@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -53,6 +54,7 @@ import { skillOriginLabel } from "../extensions/skillPresentation";
 import {
   matchingCommands,
   parseComposerCommand,
+  type CommandDefinition,
   type ComposerCommand,
 } from "./commands";
 import styles from "./Composer.module.css";
@@ -186,6 +188,14 @@ export function Composer({
   const caretRef = useRef<number | null>(null);
   const [contextError, setContextError] = useState<string | null>(null);
   const [commandError, setCommandError] = useState<string | null>(null);
+  // The slash menu is dismissed with Escape or by accepting a command; editing
+  // the prompt again brings the matching suggestions back.
+  const [dismissedCommandPrompt, setDismissedCommandPrompt] = useState<
+    string | null
+  >(null);
+  const [activeCommandIndex, setActiveCommandIndex] = useState(0);
+  const commandOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const commandMenuId = useId();
   const [skillPickerOpen, setSkillPickerOpen] = useState(false);
   const [skillQuery, setSkillQuery] = useState("");
   const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>(() =>
@@ -391,6 +401,32 @@ export function Composer({
     setSkillPickerOpen(false);
   };
   const commandSuggestions = matchingCommands(prompt);
+  const commandMenuOpen =
+    commandSuggestions.length > 0 && dismissedCommandPrompt !== prompt;
+  const resolvedCommandIndex = commandMenuOpen
+    ? Math.min(activeCommandIndex, commandSuggestions.length - 1)
+    : 0;
+  const activeCommand = commandMenuOpen
+    ? commandSuggestions[resolvedCommandIndex]
+    : undefined;
+  const activeCommandId = activeCommand
+    ? `${commandMenuId}-option-${activeCommand.name}`
+    : undefined;
+  useEffect(() => {
+    setActiveCommandIndex(0);
+  }, [prompt]);
+  useEffect(() => {
+    if (!commandMenuOpen) return;
+    commandOptionRefs.current[resolvedCommandIndex]?.scrollIntoView?.({
+      block: "nearest",
+    });
+  }, [commandMenuOpen, resolvedCommandIndex]);
+  const selectCommand = (command: CommandDefinition) => {
+    setPrompt(command.usage);
+    setDismissedCommandPrompt(command.usage);
+    setActiveCommandIndex(0);
+    textareaRef.current?.focus();
+  };
   const dictationStatus = dictation.recording
     ? t("composer.dictation.recording", "Recording {{seconds}}s · stop to transcribe", {
         seconds: dictation.elapsedSeconds,
@@ -426,6 +462,53 @@ export function Composer({
       event.preventDefault();
       dictation.cancel();
       return;
+    }
+    if (commandMenuOpen) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setDismissedCommandPrompt(prompt);
+        return;
+      }
+      if (
+        event.key === "ArrowDown" &&
+        !event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey
+      ) {
+        event.preventDefault();
+        setActiveCommandIndex(
+          Math.min(resolvedCommandIndex + 1, commandSuggestions.length - 1),
+        );
+        return;
+      }
+      if (
+        event.key === "ArrowUp" &&
+        !event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey
+      ) {
+        event.preventDefault();
+        setActiveCommandIndex(Math.max(resolvedCommandIndex - 1, 0));
+        return;
+      }
+      if (event.key === "Tab") {
+        if (event.shiftKey) {
+          setDismissedCommandPrompt(prompt);
+          return;
+        }
+        event.preventDefault();
+        if (activeCommand) selectCommand(activeCommand);
+        return;
+      }
+      if (
+        event.key === "Enter" &&
+        !event.shiftKey &&
+        !event.nativeEvent.isComposing
+      ) {
+        event.preventDefault();
+        if (activeCommand) selectCommand(activeCommand);
+        return;
+      }
     }
     if (
       event.key === "Enter" &&
@@ -533,24 +616,29 @@ export function Composer({
           }
           rows={1}
           disabled={!editable}
+          aria-controls={commandMenuOpen ? commandMenuId : undefined}
+          aria-activedescendant={activeCommandId}
         />
-        {commandSuggestions.length ? (
+        {commandMenuOpen ? (
           <div
+            id={commandMenuId}
             className={styles.commandMenu}
             role="listbox"
             aria-label={t("composer.commands", "Commands")}
           >
-            {commandSuggestions.map((command) => (
+            {commandSuggestions.map((command, index) => (
               <button
+                ref={(element) => {
+                  commandOptionRefs.current[index] = element;
+                }}
+                id={`${commandMenuId}-option-${command.name}`}
                 type="button"
                 role="option"
-                aria-selected={false}
+                aria-selected={index === resolvedCommandIndex}
                 key={command.name}
+                onMouseEnter={() => setActiveCommandIndex(index)}
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  setPrompt(command.usage);
-                  textareaRef.current?.focus();
-                }}
+                onClick={() => selectCommand(command)}
               >
                 <code>/{command.name}</code>
                 <span>
