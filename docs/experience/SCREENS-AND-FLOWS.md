@@ -28,7 +28,7 @@ database or filesystem.
 ### 1.1 Desktop (`desktop/src/`)
 
 **Sidebar destinations** — labels are the i18n defaultValues in
-`desktop/src/features/navigation/DesktopSidebar.tsx` (lines 330–458); the id set
+`desktop/src/features/navigation/DesktopSidebar.tsx` (lines 358–478); the id set
 is `DesktopDestination` in `desktop/src/app/useDesktopUi.ts`:
 
 | Label | Destination id | Rendered by (`features/management/ManagementWorkspace.tsx`) |
@@ -56,7 +56,7 @@ by a control-plane scope client), project/session tree (`SessionTree.tsx`),
 session search, and a Settings button.
 
 **Inspector tabs** — `DesktopInspectorTab` in `useDesktopUi.ts`; labels are the
-i18n defaultValues in `features/inspector/Inspector.tsx` (lines 205–215):
+i18n defaultValues in `features/inspector/Inspector.tsx` (lines 270–280):
 
 | Tab | Panel component |
 |---|---|
@@ -85,17 +85,33 @@ availability come from `settingsSectionMeta.ts` (single source of truth):
 | Review | Repositories (available) · Agent config (available) |
 | Organization | General (available) · Notifications (available) · Keyboard shortcuts (available) · Identity & access (available) · Policy (unavailable) · Members (unavailable) · Billing (unavailable) · Usage (available) · Activity (unavailable) · Audit log (unavailable) |
 
+The rail marks every unavailable section with a `Not available yet` pill
+(`SettingsDialog.tsx`, `SettingsDialog.module.css`): the pill is `aria-hidden`,
+so the button's accessible name stays the plain section label, and the
+placeholder page announces the status once opened
+(`SettingsDialog.test.tsx`). Every placeholder reads the same way
+(`UnavailableSection.tsx`): the status, `Missing` (what Settings cannot do yet)
+and `Where to find it today` (the real in-app surface that already holds the
+data — the Inspector's git tab for Git & PRs, the Enterprise workspace for
+Policy, Members, Billing, Activity and Audit log, General for local
+diagnostics), and it renders no button, input, select or link, so nothing looks
+enabled when it is not.
+
 Settings has cross-section search and deep links (`settingsSearch.ts`,
 `SettingsDialog.tsx`): `/` focuses search, `Ctrl/Cmd+,` opens/refocuses
 Settings, every section/card exposes a copyable `#`-hash deep link, and legacy
 ids `models` and `agent-presets` are normalized to `agent-config` and
-`instructions` so old deep links still land.
+`instructions` so old deep links still land. Identity & access is a backed page
+(`features/identity/IdentitySection.tsx`): it reads account, workspace
+membership and SSO state through the control-plane connection, says the
+identity service is not configured when there is none, and its search row
+describes that instead of calling it missing (`settingsSearch.ts`).
 
 **Dialogs and overlays (all mounted from `App.tsx` unless noted):**
 
 | Surface | Component | Notes |
 |---|---|---|
-| Command palette | `features/navigation/CommandPalette.tsx` | file + session search providers; settings rows from section metadata |
+| Command palette | `features/navigation/CommandPalette.tsx` | file + session search providers; settings rows from section metadata; opens with the first available option active and keeps one active while filtering (cmdk registration); a provider that throws synchronously goes through the same rejection path as an async failure (`CommandPalette.test.tsx`, `paletteProviders.test.ts`) |
 | Approval card (in-thread) | `features/execution/ApprovalCard.tsx` | Allow once / Allow for Session (names its exact scope) / Deny; plan-gated calls deny-only until the plan is approved |
 | Plan review | `features/plan/PlanReview.tsx` | approve-before-execute plans; `plan-review` screenshot scene |
 | Trust folder | `features/thread/TrustFolderDialog.tsx` + inline trust notice | gates `agentExecutionEnabled` |
@@ -120,17 +136,49 @@ keyboard-navigable (ArrowUp/ArrowDown selection, Enter accept, Escape
 dismisses: `features/execution/Composer.tsx` key handling, covered in
 `Composer.test.tsx`). Inspector tabs use roving tabindex (active tab
 `tabIndex={0}`, others `-1`: `features/inspector/Inspector.tsx`, covered by
-`features/inspector/InspectorKeyboard.test.tsx`). Minimum interactive target
-size is a token: `--target-size-min: 24px` with `min-width`/`min-height`
-applied to interactive controls in `desktop/src/styles/tokens.css`. The
+`features/inspector/InspectorKeyboard.test.tsx`). Toggling split/unified review
+remounts the diff table, so `HunkReview.tsx` restores focus to the hunk that
+had it (`data-hunk-key`), while a focused toggle keeps its own focus so repeated
+activation still works (`HunkReview.test.tsx`, `ChangesPanel.test.tsx`).
+Minimum interactive target size is a token: `--target-size-min: 24px` with
+`min-width`/`min-height` applied to interactive controls in
+`desktop/src/styles/tokens.css`. The
 transcript-mode picker advertises the *effective* chord from the registry via
 `effectiveKeybinding` (`features/execution/TranscriptModePicker.tsx`,
 `TranscriptModePicker.test.tsx`: default chord, remapped chord, live remap
-while mounted, translated label with the real chord).
+while mounted, translated label with the real chord). The same effective chord
+is exposed as `aria-keyshortcuts` (ARIA syntax, `Meta` for the platform
+modifier on macOS) on the bound triggers — sidebar open-project, new-Session,
+palette and settings buttons, tab strip, pane controls, review toggle,
+transcript picker and onboarding launchpad — and omitted when a command has no
+valid binding (`DesktopSidebar.tsx`, `TabStrip.tsx`, `PaneControls.tsx`,
+`ThreadHeader.tsx`, `TranscriptModePicker.tsx`, `OnboardingLaunchpad.tsx`;
+covered by `ShellChrome.test.tsx`, `ThreadHeader.test.tsx`,
+`OnboardingLaunchpad.test.tsx`, `DesktopSidebar.test.tsx`).
+`app/keybindings.consistency.test.ts` pins the registries together: palette
+`COMMANDS`, `KEYBINDING_COMMANDS` and the hand-wired trigger ids have no
+orphan rows, no chord collision on either platform, and no unknown command id.
 
 Desktop e2e journeys live in `desktop/src/e2e/` (`desktopJourneys.test.tsx`
 with 27 named scenarios, plus `automationsWikiJourney`, `extensionsJourney`,
 `lanesJourney`, `scopeIdentityJourney`, `telemetryJourney`).
+
+**Display naming** — user-visible module names read `Dirgha <Module>`; a legacy
+name survives in parentheses only where the CLI or package still uses it.
+`Savvy` displays as `Dirgha Computer Use (Savvy)`
+(`features/settings/SavvySettings.tsx`, `features/computer/ComputerUsePanel.tsx`)
+and trace surfaces display `Dirgha Guard trace`
+(`features/controlplane/TraceDrawer.tsx`, `features/inspector/VerifyPanel.tsx`).
+
+**Localization** — English is the source of truth inline at each call site;
+zh-CN (`app/i18n.zh-CN.ts`) is partial by design, and a missing key renders its
+English defaultValue, never a key name. `app/i18n.test.ts` enforces the catalog
+contract (no empty values, placeholders preserved, no zh-CN value identical to
+English outside a documented allowlist) and a ratchet: 1100
+known-untranslated keys as of 21 Dec 2026, a number that may only go down.
+Palette chrome was translated in the same pass; the palette footer hints
+(`↑↓ navigate` / `↵ select` / `esc close`) are still hard-coded in
+`CommandPalette.tsx`, not catalog keys.
 
 A web build of the same shell exists (`desktop/src/webMain.tsx`, `webShell.module.css`);
 `SidePane` accepts an `openInNewWindowReason` for hosts that cannot open a
@@ -496,9 +544,13 @@ automated evidence, with file-level next steps:
    test), and note it in the CLI help text.
 6. **Enterprise settings sections are honest placeholders.** Policy, Members,
    Billing, Activity, Audit log (and Git & PRs) in Settings render the
-   unavailable state; the real enterprise tables live in the Enterprise
-   destination (`EnterpriseSurfacesPage.tsx`). This is intentional but should
-   be cross-linked so users are not left searching.
+   unavailable page, now tagged in the rail and cross-linked to where the data
+   lives today (the Enterprise workspace, or the Inspector's git tab for Git &
+   PRs); the real enterprise tables are in the Enterprise destination
+   (`EnterpriseSurfacesPage.tsx`). The placeholder itself remains: none of
+   these can be managed from Desktop Settings.
+   *Next step:* replace a placeholder with a real section only when the
+   control-plane route it needs exists.
 7. **Resolved — narrow-width Settings rail squeeze and inspector tab overflow.**
    - *320px Settings rail squeeze (S7-6) — resolved.* Below ~560px the dialog
      body stacks and the fixed 200px rail becomes a horizontal strip above the
@@ -532,3 +584,11 @@ automated evidence, with file-level next steps:
     and the overlay pickers, and asserted by
     `src/tui/__tests__/help-overlay.test.tsx`. The CLI/TUI journey-test gap
     (item 8) remains open.
+11. **zh-CN localization is partial.** `desktop/src/app/i18n.test.ts` ratchets
+    1100 known-untranslated keys (21 Dec 2026) and the palette footer hints are
+    hard-coded rather than catalog keys. Untranslated keys fall back to their
+    English defaultValue, so nothing renders blank, but a zh-CN reader sees
+    mixed languages.
+    *Next step:* translate a surface batch, run `desktop/src/app/i18n.test.ts`
+    where the desktop suite runs, then lower `KNOWN_UNTRANSLATED_KEYS`; move the
+    footer hints into the catalog.
