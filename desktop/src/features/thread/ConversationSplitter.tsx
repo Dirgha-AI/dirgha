@@ -51,6 +51,8 @@ export function ConversationSplitter() {
   const handle = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [previewPercent, setPreviewPercent] = useState<number | null>(null);
+  const [measuredPercent, setMeasuredPercent] = useState<number | null>(null);
 
   const measure = useCallback((): Measurement | null => {
     const element = handle.current;
@@ -77,6 +79,30 @@ export function ConversationSplitter() {
     [appearance.conversationWidth, measure],
   );
 
+  // A focusable separator is a value-range widget, so aria-valuenow has to be
+  // present at all times. At the default cap (100) the stored value is not the
+  // share on screen — 100% of a narrow workspace is ~57% of a wide one — so
+  // measure the rendered share and refresh it when the workspace changes size.
+  useEffect(() => {
+    if (appearance.conversationWidth !== APPEARANCE_DEFAULTS.conversationWidth) {
+      setMeasuredPercent(null);
+      return;
+    }
+    const update = () => setMeasuredPercent(currentPercent());
+    update();
+    window.addEventListener("resize", update);
+    const workspace = handle.current?.parentElement;
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver === "function" && workspace) {
+      observer = new ResizeObserver(update);
+      observer.observe(workspace);
+    }
+    return () => {
+      window.removeEventListener("resize", update);
+      observer?.disconnect();
+    };
+  }, [appearance.conversationWidth, currentPercent]);
+
   useEffect(() => {
     if (!dragging) return;
 
@@ -88,6 +114,7 @@ export function ConversationSplitter() {
         state.workspaceWidth,
         event.clientX - state.startX,
       );
+      setPreviewPercent(state.preview);
       previewConversationWidth(state.preview);
     };
 
@@ -95,6 +122,7 @@ export function ConversationSplitter() {
       const state = drag.current;
       drag.current = null;
       setDragging(false);
+      setPreviewPercent(null);
       if (!state) return;
       if (state.preview === null || state.preview === state.startPercent) {
         // A press that never moved must not rewrite the preference: the default
@@ -150,22 +178,11 @@ export function ConversationSplitter() {
     set("conversationWidth", APPEARANCE_DEFAULTS.conversationWidth);
   };
 
-  // Announcing a number while the stored value is the cap would be a guess: 100
-  // is 100% of a narrow workspace and ~57% of a wide one. The gaps close as soon
-  // as the two controls write a real share.
-  const percent =
+  const storedShare =
     appearance.conversationWidth === APPEARANCE_DEFAULTS.conversationWidth
-      ? undefined
+      ? null
       : appearance.conversationWidth;
-  const value =
-    percent === undefined
-      ? {}
-      : {
-          "aria-valuemin": SPLITTER_MIN,
-          "aria-valuemax": SPLITTER_MAX,
-          "aria-valuenow": percent,
-          "aria-valuetext": `${percent}${CONVERSATION_WIDTH_RANGE.unit}`,
-        };
+  const percent = previewPercent ?? storedShare ?? measuredPercent ?? SPLITTER_MAX;
 
   return (
     <div
@@ -175,12 +192,15 @@ export function ConversationSplitter() {
       role="separator"
       aria-orientation="vertical"
       aria-label={t("thread.splitterLabel", "Adjust conversation width")}
+      aria-valuemin={SPLITTER_MIN}
+      aria-valuemax={SPLITTER_MAX}
+      aria-valuenow={percent}
+      aria-valuetext={`${percent}${CONVERSATION_WIDTH_RANGE.unit}`}
       title={t("thread.splitterHint", "Drag to resize · Double-click to reset")}
       tabIndex={0}
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
       onDoubleClick={onDoubleClick}
-      {...value}
     />
   );
 }

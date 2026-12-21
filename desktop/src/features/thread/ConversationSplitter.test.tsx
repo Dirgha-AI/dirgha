@@ -52,7 +52,9 @@ function mount() {
   const handle = view.getByRole("separator");
   workspace.getBoundingClientRect = () => box(0, WORKSPACE_WIDTH);
   handle.getBoundingClientRect = () => box(EDGE - HANDLE_WIDTH / 2, HANDLE_WIDTH);
-  return { handle, unmount: view.unmount };
+  // The component measures the default share once geometry exists.
+  fireEvent(window, new Event("resize"));
+  return { handle, workspace, unmount: view.unmount };
 }
 
 beforeEach(() => {
@@ -147,15 +149,49 @@ describe("ConversationSplitter", () => {
     expect(storedWidth()).toBe(SPLITTER_MIN);
   });
 
-  it("reveals the share it manages once one is stored", () => {
+  it("exposes a complete value range, measuring the default share", () => {
     const { handle } = mount();
 
-    // At the default the handle announces no number rather than the cap.
-    expect(handle.getAttribute("aria-valuenow")).toBeNull();
+    // A focusable separator must always carry aria-valuenow. At the default cap
+    // it reports the measured 700px of a 1000px workspace instead of 100 or
+    // nothing at all.
+    expect(handle.getAttribute("aria-orientation")).toBe("vertical");
+    expect(handle.getAttribute("aria-label")).toBeTruthy();
+    expect(handle.getAttribute("aria-valuemin")).toBe(String(SPLITTER_MIN));
+    expect(handle.getAttribute("aria-valuemax")).toBe(String(SPLITTER_MAX));
+    expect(handle.getAttribute("aria-valuenow")).toBe("70");
+    expect(handle.getAttribute("aria-valuetext")).toBe("70%");
 
     fireEvent.keyDown(handle, { key: "End" });
     expect(handle.getAttribute("aria-valuenow")).toBe(String(SPLITTER_MAX));
     expect(handle.getAttribute("aria-valuetext")).toBe(`${SPLITTER_MAX}%`);
+  });
+
+  it("updates aria-valuenow while dragging", () => {
+    const { handle } = mount();
+
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: EDGE });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: EDGE + 40 });
+
+    expect(handle.getAttribute("aria-valuenow")).toBe("78");
+    expect(handle.getAttribute("aria-valuetext")).toBe("78%");
+
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(handle.getAttribute("aria-valuenow")).toBe("78");
+  });
+
+  it("remeasures the default share when the workspace is resized", () => {
+    const { handle, workspace } = mount();
+    expect(handle.getAttribute("aria-valuenow")).toBe("70");
+
+    // A 500px column in the same 1000px workspace.
+    workspace.getBoundingClientRect = () => box(0, WORKSPACE_WIDTH);
+    handle.getBoundingClientRect = () =>
+      box(WORKSPACE_WIDTH / 2 + 250 - HANDLE_WIDTH / 2, HANDLE_WIDTH);
+    fireEvent(window, new Event("resize"));
+
+    expect(handle.getAttribute("aria-valuenow")).toBe("50");
+    expect(handle.getAttribute("aria-valuetext")).toBe("50%");
   });
 
   it("resets to the default width on double click", () => {
@@ -169,5 +205,6 @@ describe("ConversationSplitter", () => {
     // reset leaves nothing stored; the CSS variable follows the default cap.
     expect(storedWidth()).toBeUndefined();
     expect(cssWidth()).toBe("");
+    expect(handle.getAttribute("aria-valuenow")).toBe("70");
   });
 });
