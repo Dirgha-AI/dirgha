@@ -90,6 +90,12 @@ jobs:
       - name: Offline eval regression gate
         if: runner.os == 'Linux'
         run: node scripts/run-eval-ci.mjs
+      # Second committed offline suite: receipt verification, governed config
+      # edits, local check scripts and artifact hygiene. Same fixture executor,
+      # no provider or model call; needs dist/ from Build.
+      - name: Governed-workflows offline eval
+        if: runner.os == 'Linux'
+        run: node scripts/run-eval-ci.mjs --suite governed-workflows
       - name: Offline unit, gateway and launcher tests
         run: npm test
       - name: Coverage gate (safety, auth, providers)
@@ -188,6 +194,43 @@ jobs:
         run: npm run build:web
       - name: Bundle budget gate
         run: node scripts/check-bundle-budget.mjs check
+
+  # desktop/src-tauri is its own Cargo workspace, so the `rust` job's
+  # `cargo test --workspace` never reaches it. Enforce the sidecar tests (incl.
+  # the shared launcher-scrub parity fixture) on Linux, where the Tauri system
+  # deps are apt-installable. The web build is required because
+  # `tauri::generate_context!` reads tauri.conf.json's frontendDist (../dist).
+  desktop-rust-tests:
+    name: Desktop Rust tests (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install Tauri system dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - name: Use npm 11 (the lock file is written by npm 11)
+        run: npm install -g npm@11
+      - name: Install dependencies
+        run: npm ci
+      - name: Build (web)
+        run: npm run build:web
+      # Targeted: the fixture-parity test added with the shared exec-env scrub
+      # fixture. Paths are relative to desktop/ (job working directory).
+      - name: Sidecar launcher-scrub parity test
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib scrub_matches_shared_parity_fixture
 
   app-server-python:
     name: App server stdlib Python tests
