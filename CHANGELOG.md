@@ -2979,3 +2979,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Docs evidence index refreshed:** the freeze gate's scan count drifted
   (942 test files after #285); regenerated with
   `node scripts/evidence-index.mjs --write`, orphans unchanged at 111.
+
+- **macOS CLI: drain rejected uploads and pick the blank CDP page target.**
+  Two macOS-only failures on main: the gateway answered an oversized body with
+  `413` and then destroyed the request on response finish, so a client still
+  writing its 10 MB body got `EPIPE`/`ECONNRESET` (now the request is drained
+  while the connection still closes; covered by a slow-upload test). Browser QA
+  now prefers the `about:blank` page target (or any non-`chrome://` page) over
+  Chrome's internal WebUI tab, which stock macOS Chrome can list first and
+  which hangs on `Page.navigate` over CDP; `pickPageTarget` is unit-tested.

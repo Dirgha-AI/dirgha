@@ -345,6 +345,30 @@ function killTree(child: ChildProcessLike, signal: NodeJS.Signals): void {
 
 type ChildProcessLike = Pick<ChildProcess, "pid" | "kill">;
 
+export interface DevToolsTarget {
+  type?: string;
+  url?: string;
+  webSocketDebuggerUrl?: string;
+}
+
+/**
+ * Choose the page target to drive. Prefer the blank page we launched with:
+ * stock Chrome on macOS can also list an internal WebUI tab (chrome://newtab,
+ * chrome://welcome) first, and navigating that target over CDP hangs.
+ */
+export function pickPageTarget(
+  targets: readonly DevToolsTarget[],
+): DevToolsTarget | undefined {
+  const pages = targets.filter((t) => t.type === "page" && t.webSocketDebuggerUrl);
+  const isWebUi = (t: DevToolsTarget) =>
+    /^(chrome|chrome-untrusted|devtools|edge|brave):/i.test(t.url ?? "");
+  return (
+    pages.find((t) => t.url === "about:blank") ??
+    pages.find((t) => !isWebUi(t)) ??
+    pages[0]
+  );
+}
+
 export interface LaunchOptions {
   executable: string;
   timeoutMs?: number;
@@ -421,11 +445,8 @@ export async function launchChromium(options: LaunchOptions): Promise<BrowserHan
     try {
       const res = await fetch(`http://127.0.0.1:${port}/json/list`);
       if (res.ok) {
-        const targets = (await res.json()) as Array<{
-          type?: string;
-          webSocketDebuggerUrl?: string;
-        }>;
-        const page = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+        const targets = (await res.json()) as DevToolsTarget[];
+        const page = pickPageTarget(targets);
         if (page?.webSocketDebuggerUrl) wsUrl = page.webSocketDebuggerUrl;
       }
     } catch {

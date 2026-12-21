@@ -397,7 +397,11 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
           "Content-Length": Buffer.byteLength(body),
           Connection: "close",
         });
-        res.once("finish", () => req.destroy());
+        // Drain whatever the client is still writing instead of resetting the
+        // socket: an early destroy surfaces as EPIPE/ECONNRESET on clients
+        // that are mid-upload (seen on macOS). The response still closes the
+        // connection (Connection: close).
+        req.resume();
         res.end(body);
         return;
       }
@@ -414,7 +418,7 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
           "Content-Length": Buffer.byteLength(body),
           Connection: "close",
         });
-        res.once("finish", () => req.destroy());
+        req.resume();
         res.end(body);
         return;
       }
