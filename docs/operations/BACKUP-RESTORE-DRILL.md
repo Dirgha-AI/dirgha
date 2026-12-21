@@ -203,3 +203,27 @@ What this drill cannot yet do automatically:
 9. **Backups hold personal data.** Restrict access and delete them under the
    same retention window as the records they contain
    ([pilot-operations.md](../pilot-operations.md)).
+
+## Automated drill script
+
+`scripts/backup-restore-drill.mjs` runs steps 1-4 as one command. It seeds a
+throwaway SQLite database (one row in each control-plane table), or stages a
+copy of a database passed with `--db <path>`, takes a real bundle with
+`backup-control-plane.mjs`, restores it with `restore-control-plane.mjs` into a
+second scratch directory, then re-checks `PRAGMA integrity_check`, the schema
+version, the row counts and the database SHA256 against `manifest.json`. Both
+scratch directories are deleted afterwards.
+
+```bash
+node scripts/backup-restore-drill.mjs --json
+node scripts/backup-restore-drill.mjs --db <path-to-a-database-copy>
+```
+
+`--json` prints one summary object with schema
+`dirgha.backup-restore-drill/v1`; `--help` lists the options. Exit codes: 0 when
+the drill passes or skips, 1 when it fails, 2 for a usage error. Without `--db`
+the script needs `node:sqlite`; when that module is missing it prints an
+explicit SKIP with the reason instead of pretending to pass. The script stops
+after step 4: starting the service, the health check, evidence verification and
+the recorded RTO (steps 5-7) remain manual, and scheduling the drill is still an
+operator duty.
