@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- **Gateway 413: keep the connection open while draining a rejected upload.**
+  `Connection: close` plus an early close still reset a client that was
+  mid-upload (the macOS `ECONNRESET` on the 10 MB test). The 413 and 400
+  rejection paths now respond without forcing a close and drain the request
+  body (`drainRejectedRequest`, bounded to twice the body limit) so the client
+  can finish writing and read the response.
+
 - **Browser QA: keep macOS Chrome off the login keychain.** Headless Chrome on
   macOS reaches for the login Keychain at startup; in a CI session the prompt
   has no one to answer it, so the browser served basic CDP domains and then
