@@ -147,3 +147,68 @@ Suggested CI shape (not yet wired):
    the script exits 0 on success and on a missing `dist/` build.
 4. Keep it out of `npm test`; it needs `dist/` and is a measurement, not a unit
    test.
+
+## Memory soak / leak sampler
+
+`scripts/soak-memory.mjs` is a stdlib-only Node sampler for the Dirgha Desktop
+process tree over time. It reuses the process matching and measurement approach
+from `desktop/scripts/measure-memory.mjs` (`dirgha-desktop`, `WebKitWebProcess`,
+`WebKitNetworkProcess`, `deepcode-app-server`), reading VmRSS and Pss from
+Linux `/proc` (falling back to VmRSS when Pss is unavailable, and labelling the
+fallback).
+
+Each sample records RSS/PSS/effective totals overall and per process name
+(role). The summary compares the last sample with the first to compute drift
+percent (effective = PSS when available, else RSS), reports the peak sample,
+and fails if a process that was present in one sample is missing from the
+next. A negative drift (memory went down) is not a failure.
+
+### Commands
+
+```sh
+# 8-hour soak, sample every 60 s, fail on > 5% drift or a disappeared process
+node scripts/soak-memory.mjs --duration 28800 --interval 60 --max-drift-pct 5
+
+# machine-readable JSON on stdout, also written to a file
+node scripts/soak-memory.mjs --duration 3600 --interval 60 --json \
+  --out docs/validation/benchmarks/soak-latest.json
+
+# sample explicit PIDs instead of scanning /proc
+node scripts/soak-memory.mjs --pids 1234,1235,1236 --duration 600 --interval 30
+
+# quick self-test (spawns a tiny node child, samples it 3 times, exits 0)
+node scripts/soak-memory.mjs --self-test
+
+# syntax check
+node --check scripts/soak-memory.mjs
+```
+
+### Flags
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--json` | off | Print the JSON report to stdout instead of the summary table |
+| `--out <file>` | none | Also write the JSON report to `<file>` (parent dirs created; not written on SKIP) |
+| `--pids <a,b,c>` | none | Sample exactly these PIDs instead of scanning `/proc` |
+| `--interval <seconds>` | 60 | Seconds between samples |
+| `--duration <seconds>` | 3600 | Total soak length in seconds |
+| `--max-drift-pct <N>` | 5 | Fail (exit 1) when last-vs-first effective drift exceeds `N` percent |
+| `--self-test` | off | Spawn a tiny node child, sample 3 times quickly, print, exit 0 |
+| `-h`, `--help` | — | Usage text |
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Sampled successfully, drift within limit, no process disappeared (or self-test measured its child) |
+| 1 | Drift exceeded `--max-drift-pct`, a process disappeared, or the self-test could not measure its child |
+| 2 | No matching processes (SKIP) or usage/platform error |
+
+On non-Linux hosts without `--pids` or `--self-test` the script prints an
+honest `[soak-memory] SKIP: ...` line (or `{"skipped": true, ...}` with
+`--json`) and exits 2. On Windows, `--pids` and `--self-test` use a
+`tasklist` working-set fallback labelled `win32-workingset` (RSS only, no Pss).
+
+JSON schema id: `dirgha.desktop.soak-memory/v1`. Each sample carries
+`totals` and `byName` (per process name), and `summary` carries `drift`,
+`rssDrift`, `peak`, `perName`, `disappeared` and `failures`.

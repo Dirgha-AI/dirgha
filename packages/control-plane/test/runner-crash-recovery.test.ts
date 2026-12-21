@@ -17,7 +17,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { Repository } from "../db/repository.ts";
+import { Repository } from "../src/db/repository.ts";
 import {
   LeaseConflictError as StoreLeaseConflictError,
   automationById,
@@ -29,9 +29,9 @@ import {
   createAutomationRun,
   heartbeatAutomationRun,
   listAutomationRunEvents,
-} from "../automations/store.ts";
-import type { AutomationRunDto, ExecutorResult, RunnerApi, RunnerConfig } from "./types.ts";
-import { DurableRunner, LeaseConflictError } from "./worker.ts";
+} from "../src/automations/store.ts";
+import type { AutomationRunDto, ExecutorResult, RunnerApi, RunnerConfig } from "../src/runner/types.ts";
+import { DurableRunner, LeaseConflictError } from "../src/runner/worker.ts";
 
 /**
  * RunnerApi backed directly by the durable-run store with a shared fake clock.

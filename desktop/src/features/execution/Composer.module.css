@@ -275,7 +275,8 @@
   text-align: left;
 }
 
-.commandMenu button:hover {
+.commandMenu button:hover,
+.commandMenu button[aria-selected="true"] {
   background: var(--surface-raised);
   color: var(--text-primary);
 }
