@@ -172,6 +172,24 @@
   font-weight: var(--weight-semibold, 600);
 }
 
+/* Label + optional availability pill. The pill sits on its own line in the
+ * vertical rail (200px leaves no room beside the label) and shrinks with an
+ * ellipsis rather than wrapping or widening the rail. */
+.railLabel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.railButton .unavailableTag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .content {
   min-height: 0;
   overflow-y: auto;
@@ -432,6 +450,14 @@
     flex: 0 0 auto;
     white-space: nowrap;
     padding: 6px 8px;
+  }
+
+  /* Horizontal strip: the pill goes back beside the label, where the row
+   * has unbounded width and the strip scrolls instead. */
+  .railLabel {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
   }
 
   .content {

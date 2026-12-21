@@ -139,6 +139,13 @@ function nav(dialog: HTMLElement) {
   return within(dialog).getByRole("navigation", { name: "Settings sections" });
 }
 
+/** The content column, for queries that must ignore the rail. */
+function settingsContent(dialog: HTMLElement): HTMLElement {
+  const content = dialog.querySelector<HTMLElement>("[data-settings-content]");
+  if (!content) throw new Error("settings content column not found");
+  return content;
+}
+
 function projectFile(relative: string): string {
   for (const candidate of [relative, `desktop/${relative}`]) {
     const full = resolve(process.cwd(), candidate);
@@ -292,25 +299,30 @@ describe("Settings dialog navigation", () => {
       within(rail)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual([
-      "Instructions",
-      "Skills",
-      "Plugins",
-      "Sessions",
-      "Git & PRs",
-      "Repositories",
-      "Agent config",
-      "General",
-      "Notifications",
-      "Keyboard shortcuts",
-      "Identity & access",
-      "Policy",
-      "Members",
-      "Billing",
-      "Usage",
-      "Activity",
-      "Audit log",
-    ]);
+    ).toEqual(
+      SETTINGS_SECTIONS.map((section) =>
+        section.availability === "unavailable"
+          ? `${section.label}Not available yet`
+          : section.label,
+      ),
+    );
+  });
+
+  it("tags unavailable sections in the rail and leaves backed sections untagged", async () => {
+    const dialog = await renderDialog();
+    const rail = nav(dialog);
+    for (const section of SETTINGS_SECTIONS) {
+      // Exact name match: the pill must not contribute to the accessible name.
+      const button = within(rail).getByRole("button", { name: section.label });
+      const tag = button.querySelector("[data-settings-unavailable-tag]");
+      if (section.availability === "unavailable") {
+        expect(tag).toBeTruthy();
+        expect(tag?.textContent).toBe("Not available yet");
+        expect(tag?.getAttribute("aria-hidden")).toBe("true");
+      } else {
+        expect(tag).toBeNull();
+      }
+    }
   });
 
   it("lands on General by default and navigates to real pages", async () => {
@@ -571,7 +583,9 @@ describe("Settings search and navigation (D2)", () => {
     expect(
       await within(dialog).findByRole("heading", { name: "Policy" }),
     ).toBeTruthy();
-    expect(within(dialog).getByText("Not available yet")).toBeTruthy();
+    expect(
+      within(settingsContent(dialog)).getByText("Not available yet"),
+    ).toBeTruthy();
     expect(within(dialog).queryByRole("listbox")).toBeNull();
     const breadcrumbs = within(dialog).getByRole("navigation", {
       name: "Breadcrumbs",
@@ -667,7 +681,9 @@ describe("Settings search and navigation (D2)", () => {
     expect(
       await within(policyDialog).findByRole("heading", { name: "Policy" }),
     ).toBeTruthy();
-    expect(within(policyDialog).getByText("Not available yet")).toBeTruthy();
+    expect(
+      within(settingsContent(policyDialog)).getByText("Not available yet"),
+    ).toBeTruthy();
 
     cleanup();
     window.history.replaceState(

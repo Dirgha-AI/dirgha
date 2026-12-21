@@ -525,6 +525,7 @@ export function SettingsDialog({
               </p>
               {settingsSectionsForGroup(group.id).map((section) => {
                 const Icon = section.icon;
+                const unavailable = section.availability === "unavailable";
                 return (
                   <button
                     key={section.id}
@@ -533,8 +534,25 @@ export function SettingsDialog({
                     data-active={section.id === active.id}
                     onClick={() => navigateTo(section.id, null, false)}
                   >
-                    <Icon size={16} />
-                    {t(section.labelKey, section.label)}
+                    <Icon size={16} aria-hidden="true" />
+                    <span className={styles.railLabel}>
+                      {t(section.labelKey, section.label)}
+                      {unavailable ? (
+                        // Decorative: the button keeps the plain section
+                        // label as its accessible name, and the placeholder
+                        // page announces the status once opened.
+                        <span
+                          className={styles.unavailableTag}
+                          data-settings-unavailable-tag=""
+                          aria-hidden="true"
+                        >
+                          {t(
+                            "settings.unavailable.title",
+                            "Not available yet",
+                          )}
+                        </span>
+                      ) : null}
+                    </span>
                   </button>
                 );
               })}
