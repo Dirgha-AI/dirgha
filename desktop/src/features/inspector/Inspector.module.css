@@ -10,19 +10,67 @@
 }
 
 .tabs {
+  /* Eleven tabs do not fit at any realistic pane width: the strip scrolls
+     horizontally. The thin scrollbar is the affordance that there is more,
+     the edge fades below darken whichever side still has tabs out of view,
+     and the component scrolls the selected tab into view on every change. */
+  --tabs-surface: color-mix(
+    in srgb,
+    var(--surface-sidebar) 68%,
+    var(--surface-raised)
+  );
   display: flex;
   min-width: 0;
   align-items: center;
   gap: 4px;
   padding: 7px 10px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-behavior: smooth;
+  /* A revealed tab keeps this distance from the edge instead of sitting
+     flush against it. */
+  scroll-padding-inline: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
   border-bottom: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--surface-sidebar) 68%, var(--surface-raised));
-  scrollbar-width: none;
+  background-color: var(--tabs-surface);
+  /* Scroll shadows in the app's own tokens: opaque caps ride the content
+     (local) and cover the fixed gradient shadows until that side overflows. */
+  background-image:
+    linear-gradient(to right, var(--tabs-surface), transparent),
+    linear-gradient(to left, var(--tabs-surface), transparent),
+    radial-gradient(
+      farthest-side at 0 50%,
+      color-mix(in srgb, var(--text-primary) 12%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      farthest-side at 100% 50%,
+      color-mix(in srgb, var(--text-primary) 12%, transparent),
+      transparent
+    );
+  background-attachment: local, local, scroll, scroll;
+  background-position: 0 0, 100% 0, 0 0, 100% 0;
+  background-repeat: no-repeat;
+  background-size: 18px 100%, 18px 100%, 12px 100%, 12px 100%;
 }
 
+/* A slimmer bar than the app default (8px): the strip is only ~54px tall. */
 .tabs::-webkit-scrollbar {
-  display: none;
+  height: 5px;
+}
+
+.tabs::-webkit-scrollbar-thumb {
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+  background-clip: padding-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabs {
+    scroll-behavior: auto;
+  }
 }
 
 /* Room for the close button at the end of the row. Padding on a scrolling

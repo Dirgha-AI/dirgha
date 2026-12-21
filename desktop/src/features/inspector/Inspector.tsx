@@ -196,6 +196,7 @@ export function InspectorView({
   );
   const gitClient = useGitPanelClient(runtime, thread?.id ?? null);
   const tabRefs = useRef<Partial<Record<DesktopInspectorTab, HTMLButtonElement | null>>>({});
+  const revealedTab = useRef<DesktopInspectorTab | null>(null);
   const toggleShortcut = ariaShortcutFor("view.toggle-inspector");
 
   const onTabKeyDown = (
@@ -215,6 +216,23 @@ export function InspectorView({
     onTabChange(nextTab);
     tabRefs.current[nextTab]?.focus();
   };
+
+  // The strip carries eleven tabs, so the selected one can sit past the fold
+  // at any width - most often when the tab is chosen from outside the strip
+  // (a deep link, a notification) rather than clicked. Reveal it on every
+  // change; the strip's scroll-behavior decides how, and the reduced-motion
+  // override in the module CSS removes the animation.
+  useEffect(() => {
+    const node = tabRefs.current[tab];
+    if (!node || typeof node.scrollIntoView !== "function") return;
+    node.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+      // Restoring a persisted tab should not animate the strip on startup.
+      behavior: revealedTab.current === null ? "instant" : "auto",
+    });
+    revealedTab.current = tab;
+  }, [tab]);
 
   useEffect(() => {
     if (!dirty) return;
