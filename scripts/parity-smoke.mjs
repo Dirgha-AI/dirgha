@@ -156,17 +156,22 @@ function checkDesktopFixture(repoRoot) {
   const testText = existsSync(testPath) ? readFileSync(testPath, "utf8") : "";
   const checks = [];
   const add = (id, text, needle) => {
-    checks.push({ id, ok: typeof text === "string" && text.includes(needle) });
+    const ok =
+      typeof text === "string" &&
+      (needle instanceof RegExp ? needle.test(text) : text.includes(needle));
+    checks.push({ id, ok });
   };
 
   add("verdict-tone-allow", testText, 'expect(verdictTone("ALLOW")).toBe("allow")');
   add("verdict-tone-clamped", testText, 'expect(verdictTone("CLAMPED")).toBe("clamped")');
   add("verdict-tone-forbidden", testText, 'expect(verdictTone("FORBIDDEN")).toBe("forbidden")');
   add("verdict-tone-unmeasurable", testText, 'expect(verdictTone("UNMEASURABLE")).toBe("unmeasurable")');
-  add("receipt-state-signed", testText, 'expect(governance?.receipt.state).toBe("signed")');
-  add("receipt-state-verified", testText, 'expect(verified?.receipt.state).toBe("verified")');
-  add("receipt-state-missing", testText, 'expect(governance?.receipt.state).toBe("missing")');
-  add("receipt-state-recorded", testText, 'expect(governance?.receipt.state).toBe("recorded")');
+  // Match any `expect(<expr>.receipt.state).toBe("<state>")` assertion so the
+  // check verifies the state the fixture asserts, not a local variable name.
+  add("receipt-state-signed", testText, /expect\([^\n)]*\.receipt\.state\)\.toBe\("signed"\)/);
+  add("receipt-state-verified", testText, /expect\([^\n)]*\.receipt\.state\)\.toBe\("verified"\)/);
+  add("receipt-state-missing", testText, /expect\([^\n)]*\.receipt\.state\)\.toBe\("missing"\)/);
+  add("receipt-state-recorded", testText, /expect\([^\n)]*\.receipt\.state\)\.toBe\("recorded"\)/);
   add("approval-state-required", verdictText, 'case "required":');
   add("approval-state-pending", verdictText, 'case "pending":');
   add("approval-state-approved", verdictText, 'case "approved":');
