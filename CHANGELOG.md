@@ -2388,6 +2388,21 @@ Mobile observability and Android GA gates (M11).
   - Docs: `docs/lab/PROTOCOLS.md`.
 
 
+## [2.2.7] - 2026-12-21
+
+Supersedes `v2.2.6`, which was tagged but whose publish workflow failed at
+`npm test` on a resize-replay timing race (`tui-render-perf.test.ts`): the
+test emitted `resize` before the hook's effect had subscribed under load.
+The test now waits for the first Static render and re-emits until the replay
+lands; the `v2.2.6` tag is left untouched.
+
+### Fixed (release line)
+- TUI resize-replay tests no longer race the hook's `useEffect` subscription
+  (the publish job failure on v2.2.6); product behaviour unchanged.
+- Browser QA launch/command/navigation timeouts are sized for a loaded CI host
+  (30 s launch, 15 s CDP command/navigation) and the browser-driven journey
+  tests carry explicit 60 s budgets; no assertion changed.
+
 ## [2.2.6] - 2026-12-21
 
 Supersedes `v2.2.5`, which was tagged but whose publish workflow failed at
