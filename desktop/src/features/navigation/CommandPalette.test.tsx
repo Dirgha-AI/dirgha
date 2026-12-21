@@ -10,6 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import { __resetEscapeLayersForTests } from "../../app/escapeLayer";
 import { initI18n } from "../../app/i18n";
+import { setKeybinding } from "../../app/settings/keybindings";
 import { __resetDialogsForTests } from "../../components/dialogStack";
 import type { FileEntry, Project, Thread } from "../../generated/app-server";
 import { modKey } from "../../platform/modKey";
@@ -139,6 +140,12 @@ function renderPalette(overrides: Partial<CommandPaletteProps> = {}) {
   return { ...result, props, context };
 }
 
+function optionFor(label: string): HTMLElement {
+  const option = screen.getByText(label).closest('[role="option"]');
+  if (!option) throw new Error(`No palette option row for ${label}`);
+  return option as HTMLElement;
+}
+
 const waitForProvider = (
   callback: () => void | Promise<void>,
   timeout = 5000,
@@ -175,6 +182,45 @@ describe("CommandPalette", () => {
     expect(screen.getByText("↑↓ navigate")).toBeTruthy();
     expect(screen.getByText("↵ select")).toBeTruthy();
     expect(screen.getByText("esc close")).toBeTruthy();
+  });
+
+  it("exposes real bindings via aria-keyshortcuts on bound palette rows only", () => {
+    renderPalette();
+
+    expect(optionFor("Open Settings").getAttribute("aria-keyshortcuts")).toBe(
+      "Control+,",
+    );
+    expect(optionFor("New thread").getAttribute("aria-keyshortcuts")).toBe(
+      "Control+N",
+    );
+    expect(optionFor("Open project folder").getAttribute("aria-keyshortcuts")).toBe(
+      "Control+Shift+O",
+    );
+    expect(optionFor("Toggle review panel").getAttribute("aria-keyshortcuts")).toBe(
+      "Control+Shift+B",
+    );
+    expect(optionFor("Cycle transcript detail").getAttribute("aria-keyshortcuts")).toBe(
+      "Control+O",
+    );
+    // Destinations and unbound actions never invent a shortcut.
+    expect(optionFor("Agents").getAttribute("aria-keyshortcuts")).toBeNull();
+  });
+
+  it("reflects remapped keybindings in palette aria-keyshortcuts", () => {
+    expect(setKeybinding("action.new-thread", "Mod+Shift+N")).toMatchObject({
+      ok: true,
+    });
+    renderPalette();
+
+    expect(optionFor("New thread").getAttribute("aria-keyshortcuts")).toBe(
+      "Control+Shift+N",
+    );
+  });
+
+  it("omits aria-keyshortcuts on disabled palette rows", () => {
+    renderPalette({ context: makeContext({ project: null }) });
+
+    expect(optionFor("New thread").getAttribute("aria-keyshortcuts")).toBeNull();
   });
 
   it("filters with fuzzy scoring and runs a destination command", async () => {
