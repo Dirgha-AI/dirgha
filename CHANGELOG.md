@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- **arniko-audit process-tree tests sized for a loaded CI runner.** The nested
+  test-binary helper had a 10 s ready/runner deadline; on a busy ubuntu runner
+  the cold start exceeded it (`unexpected bounded-runner result for success`).
+  Ready and runner deadlines are 30 s, the timeout-mode sleep is 120 s (so it
+  always outlives the runner), and the exit wait is 10 s.
+
 - **Main CI: exec-env separator test and the keybinding chunk budget.** The
   `respects_the_supplied_path_separator` test expected PATH removed for a
   mixed bundled/kept list under `:`; the scrub removes a list variable only
