@@ -285,7 +285,7 @@ describe("unread indicator", () => {
       }),
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Open Session Child" }),
+      screen.getByRole("button", { name: /Open Session Child/ }),
     );
     expect(onSelectThread).toHaveBeenCalledWith("child");
     rerender({ selectedThreadId: "child" });

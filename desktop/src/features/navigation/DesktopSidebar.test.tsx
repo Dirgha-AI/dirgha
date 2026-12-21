@@ -12,6 +12,7 @@ import { initI18n } from "../../app/i18n";
 import { setKeybinding } from "../../app/settings/keybindings";
 import { useCommandKeybindings } from "../../app/useCommandKeybindings";
 import type { Project, Thread } from "../../generated/app-server";
+import { modKey } from "../../platform/modKey";
 import type { SidecarStatus } from "../../rpc/contracts";
 import { DesktopSidebar } from "./DesktopSidebar";
 
@@ -173,7 +174,9 @@ describe("DesktopSidebar keyboard routing", () => {
 
     const newSession = screen.getByRole("button", { name: /New Session/ });
     expect(newSession.getAttribute("aria-keyshortcuts")).toBe("Control+N");
-    const palette = screen.getByRole("button", { name: "Command palette" });
+    const palette = screen.getByRole("button", { name: /Command palette/ });
+    // WCAG 2.5.3: the visible shortcut hint is part of the accessible name.
+    expect(palette.textContent).toContain(`${modKey()}K`);
     expect(palette.getAttribute("aria-keyshortcuts")).toBe("Control+K");
     const settings = screen.getByRole("button", { name: "Settings" });
     expect(settings.getAttribute("aria-keyshortcuts")).toBe("Control+,");

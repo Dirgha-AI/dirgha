@@ -478,11 +478,12 @@ export function DesktopSidebar({
           {t("sidebar.lanes", "Worktree lanes")}
         </button>
         {onOpenCommandPalette ? (
+          // No aria-label here: the accessible name is the visible label plus
+          // the shortcut hint, so the two cannot drift apart (WCAG 2.5.3).
           <button
             type="button"
             onClick={onOpenCommandPalette}
             title={`${modKey()}K`}
-            aria-label={t("sidebar.commandPalette", "Command palette")}
             aria-keyshortcuts={paletteShortcut}
           >
             <Search size={16} />

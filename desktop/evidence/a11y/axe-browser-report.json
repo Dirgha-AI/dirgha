@@ -7,7 +7,7 @@
     "webBuild": {
       "path": "desktop/dist",
       "version": "2.2.8",
-      "buildId": "633598f1cdbfbf09376b",
+      "buildId": "d77ce2ddfb47d1d3e072",
       "protocolVersion": "1.0",
       "note": "Built web shell served by vite preview without a backend; renders the real shell with the runtime connection-lost notice and the onboarding/empty state."
     },
@@ -133,54 +133,22 @@
       "target": "screenshot-harness",
       "viewport": 320,
       "violations": {
-        "critical": 1,
-        "serious": 1,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 2
+        "total": 0
       },
-      "seriousOrCritical": 2,
-      "violationIds": [
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
-      "passes": 28,
+      "passes": 29,
       "incomplete": 11,
       "inapplicable": 34,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -273,54 +241,22 @@
       "target": "screenshot-harness",
       "viewport": 320,
       "violations": {
-        "critical": 1,
-        "serious": 1,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 2
+        "total": 0
       },
-      "seriousOrCritical": 2,
-      "violationIds": [
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
-      "passes": 28,
+      "passes": 29,
       "incomplete": 17,
       "inapplicable": 34,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -514,54 +450,22 @@
       "target": "screenshot-harness",
       "viewport": 320,
       "violations": {
-        "critical": 1,
-        "serious": 1,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 2
+        "total": 0
       },
-      "seriousOrCritical": 2,
-      "violationIds": [
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
-      "passes": 29,
+      "passes": 30,
       "incomplete": 13,
       "inapplicable": 33,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -668,54 +572,22 @@
       "target": "screenshot-harness",
       "viewport": 320,
       "violations": {
-        "critical": 1,
-        "serious": 1,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 2
+        "total": 0
       },
-      "seriousOrCritical": 2,
-      "violationIds": [
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
-      "passes": 31,
+      "passes": 32,
       "incomplete": 12,
       "inapplicable": 31,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -815,17 +687,14 @@
       "target": "screenshot-harness",
       "viewport": 320,
       "violations": {
-        "critical": 1,
-        "serious": 1,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 2
+        "total": 0
       },
-      "seriousOrCritical": 2,
-      "violationIds": [
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -833,36 +702,7 @@
       "incomplete": 15,
       "inapplicable": 30,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -1073,17 +913,14 @@
       "target": "screenshot-harness",
       "viewport": 320,
       "violations": {
-        "critical": 1,
-        "serious": 1,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 2
+        "total": 0
       },
-      "seriousOrCritical": 2,
-      "violationIds": [
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -1091,36 +928,7 @@
       "incomplete": 11,
       "inapplicable": 32,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -1214,36 +1022,19 @@
       "viewport": 768,
       "violations": {
         "critical": 0,
-        "serious": 1,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 1
+        "total": 0
       },
-      "seriousOrCritical": 1,
-      "violationIds": [
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [],
       "passes": 24,
       "incomplete": 0,
       "inapplicable": 39,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [],
       "pageErrors": []
     },
@@ -1253,36 +1044,19 @@
       "viewport": 768,
       "violations": {
         "critical": 0,
-        "serious": 1,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 1
+        "total": 0
       },
-      "seriousOrCritical": 1,
-      "violationIds": [
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [],
       "passes": 25,
       "incomplete": 0,
       "inapplicable": 38,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [],
       "pageErrors": []
     },
@@ -1291,17 +1065,14 @@
       "target": "screenshot-harness",
       "viewport": 768,
       "violations": {
-        "critical": 1,
-        "serious": 3,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 4
+        "total": 0
       },
-      "seriousOrCritical": 4,
-      "violationIds": [
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -1309,50 +1080,7 @@
       "incomplete": 7,
       "inapplicable": 35,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._sessionButton_trlll_21"
-              ],
-              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -1417,17 +1145,14 @@
       "target": "screenshot-harness",
       "viewport": 768,
       "violations": {
-        "critical": 1,
-        "serious": 3,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 4
+        "total": 0
       },
-      "seriousOrCritical": 4,
-      "violationIds": [
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -1435,50 +1160,7 @@
       "incomplete": 7,
       "inapplicable": 34,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._sessionButton_trlll_21"
-              ],
-              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -1616,17 +1298,14 @@
       "target": "screenshot-harness",
       "viewport": 768,
       "violations": {
-        "critical": 1,
-        "serious": 3,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 4
+        "total": 0
       },
-      "seriousOrCritical": 4,
-      "violationIds": [
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -1634,50 +1313,7 @@
       "incomplete": 7,
       "inapplicable": 33,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._sessionButton_trlll_21"
-              ],
-              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -1742,17 +1378,14 @@
       "target": "screenshot-harness",
       "viewport": 768,
       "violations": {
-        "critical": 1,
-        "serious": 3,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 4
+        "total": 0
       },
-      "seriousOrCritical": 4,
-      "violationIds": [
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -1760,50 +1393,7 @@
       "incomplete": 7,
       "inapplicable": 31,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._sessionButton_trlll_21"
-              ],
-              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -1868,17 +1458,14 @@
       "target": "screenshot-harness",
       "viewport": 768,
       "violations": {
-        "critical": 1,
-        "serious": 3,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 4
+        "total": 0
       },
-      "seriousOrCritical": 4,
-      "violationIds": [
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -1886,50 +1473,7 @@
       "incomplete": 10,
       "inapplicable": 30,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._sessionButton_trlll_21"
-              ],
-              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -2016,15 +1560,13 @@
       "viewport": 768,
       "violations": {
         "critical": 0,
-        "serious": 2,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 2
+        "total": 0
       },
-      "seriousOrCritical": 2,
-      "violationIds": [
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "aria-valid-attr-value"
       ],
@@ -2032,29 +1574,7 @@
       "incomplete": 1,
       "inapplicable": 38,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._sessionButton_trlll_21"
-              ],
-              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "aria-valid-attr-value",
@@ -2078,15 +1598,13 @@
       "viewport": 768,
       "violations": {
         "critical": 0,
-        "serious": 2,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 2
+        "total": 0
       },
-      "seriousOrCritical": 2,
-      "violationIds": [
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "aria-valid-attr-value"
       ],
@@ -2094,29 +1612,7 @@
       "incomplete": 1,
       "inapplicable": 39,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._sessionButton_trlll_21"
-              ],
-              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "aria-valid-attr-value",
@@ -2139,17 +1635,14 @@
       "target": "screenshot-harness",
       "viewport": 768,
       "violations": {
-        "critical": 1,
-        "serious": 3,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 4
+        "total": 0
       },
-      "seriousOrCritical": 4,
-      "violationIds": [
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -2157,50 +1650,7 @@
       "incomplete": 7,
       "inapplicable": 33,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._sessionButton_trlll_21"
-              ],
-              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -2266,36 +1716,19 @@
       "viewport": 1440,
       "violations": {
         "critical": 0,
-        "serious": 1,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 1
+        "total": 0
       },
-      "seriousOrCritical": 1,
-      "violationIds": [
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [],
       "passes": 24,
       "incomplete": 0,
       "inapplicable": 39,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [],
       "pageErrors": []
     },
@@ -2305,36 +1738,19 @@
       "viewport": 1440,
       "violations": {
         "critical": 0,
-        "serious": 1,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 1
+        "total": 0
       },
-      "seriousOrCritical": 1,
-      "violationIds": [
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [],
       "passes": 25,
       "incomplete": 0,
       "inapplicable": 38,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [],
       "pageErrors": []
     },
@@ -2343,18 +1759,14 @@
       "target": "screenshot-harness",
       "viewport": 1440,
       "violations": {
-        "critical": 2,
-        "serious": 2,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 4
+        "total": 0
       },
-      "seriousOrCritical": 4,
-      "violationIds": [
-        "aria-required-attr",
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -2362,57 +1774,7 @@
       "incomplete": 7,
       "inapplicable": 34,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-attr",
-          "impact": "critical",
-          "help": "Required ARIA attributes must be provided",
-          "nodes": [
-            {
-              "target": [
-                "._splitter_az1kc_10"
-              ],
-              "html": "<div class=\"_splitter_az1kc_10\" data-dragging=\"false\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Adjust conversation width\" title=\"Drag to resize · Double-click to reset\" tabindex=\"0\"></div>",
-              "failureSummary": "Fix any of the following:\n  Required ARIA attribute not present: aria-valuenow"
-            }
-          ]
-        },
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -2477,18 +1839,14 @@
       "target": "screenshot-harness",
       "viewport": 1440,
       "violations": {
-        "critical": 2,
-        "serious": 2,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 4
+        "total": 0
       },
-      "seriousOrCritical": 4,
-      "violationIds": [
-        "aria-required-attr",
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -2496,57 +1854,7 @@
       "incomplete": 7,
       "inapplicable": 34,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-attr",
-          "impact": "critical",
-          "help": "Required ARIA attributes must be provided",
-          "nodes": [
-            {
-              "target": [
-                "._splitter_az1kc_10"
-              ],
-              "html": "<div class=\"_splitter_az1kc_10\" data-dragging=\"false\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Adjust conversation width\" title=\"Drag to resize · Double-click to reset\" tabindex=\"0\"></div>",
-              "failureSummary": "Fix any of the following:\n  Required ARIA attribute not present: aria-valuenow"
-            }
-          ]
-        },
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -2611,18 +1919,14 @@
       "target": "screenshot-harness",
       "viewport": 1440,
       "violations": {
-        "critical": 2,
-        "serious": 2,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 4
+        "total": 0
       },
-      "seriousOrCritical": 4,
-      "violationIds": [
-        "aria-required-attr",
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -2630,57 +1934,7 @@
       "incomplete": 13,
       "inapplicable": 32,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-attr",
-          "impact": "critical",
-          "help": "Required ARIA attributes must be provided",
-          "nodes": [
-            {
-              "target": [
-                "._splitter_az1kc_10"
-              ],
-              "html": "<div class=\"_splitter_az1kc_10\" data-dragging=\"false\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Adjust conversation width\" title=\"Drag to resize · Double-click to reset\" tabindex=\"0\"></div>",
-              "failureSummary": "Fix any of the following:\n  Required ARIA attribute not present: aria-valuenow"
-            }
-          ]
-        },
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -2787,18 +2041,14 @@
       "target": "screenshot-harness",
       "viewport": 1440,
       "violations": {
-        "critical": 2,
-        "serious": 2,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 4
+        "total": 0
       },
-      "seriousOrCritical": 4,
-      "violationIds": [
-        "aria-required-attr",
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -2806,57 +2056,7 @@
       "incomplete": 7,
       "inapplicable": 33,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-attr",
-          "impact": "critical",
-          "help": "Required ARIA attributes must be provided",
-          "nodes": [
-            {
-              "target": [
-                "._splitter_az1kc_10"
-              ],
-              "html": "<div class=\"_splitter_az1kc_10\" data-dragging=\"false\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Adjust conversation width\" title=\"Drag to resize · Double-click to reset\" tabindex=\"0\"></div>",
-              "failureSummary": "Fix any of the following:\n  Required ARIA attribute not present: aria-valuenow"
-            }
-          ]
-        },
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -2921,18 +2121,14 @@
       "target": "screenshot-harness",
       "viewport": 1440,
       "violations": {
-        "critical": 2,
-        "serious": 2,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 4
+        "total": 0
       },
-      "seriousOrCritical": 4,
-      "violationIds": [
-        "aria-required-attr",
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -2940,57 +2136,7 @@
       "incomplete": 7,
       "inapplicable": 31,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-attr",
-          "impact": "critical",
-          "help": "Required ARIA attributes must be provided",
-          "nodes": [
-            {
-              "target": [
-                "._splitter_az1kc_10"
-              ],
-              "html": "<div class=\"_splitter_az1kc_10\" data-dragging=\"false\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Adjust conversation width\" title=\"Drag to resize · Double-click to reset\" tabindex=\"0\"></div>",
-              "failureSummary": "Fix any of the following:\n  Required ARIA attribute not present: aria-valuenow"
-            }
-          ]
-        },
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -3055,18 +2201,14 @@
       "target": "screenshot-harness",
       "viewport": 1440,
       "violations": {
-        "critical": 2,
-        "serious": 2,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 4
+        "total": 0
       },
-      "seriousOrCritical": 4,
-      "violationIds": [
-        "aria-required-attr",
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -3074,57 +2216,7 @@
       "incomplete": 10,
       "inapplicable": 30,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-attr",
-          "impact": "critical",
-          "help": "Required ARIA attributes must be provided",
-          "nodes": [
-            {
-              "target": [
-                "._splitter_az1kc_10"
-              ],
-              "html": "<div class=\"_splitter_az1kc_10\" data-dragging=\"false\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Adjust conversation width\" title=\"Drag to resize · Double-click to reset\" tabindex=\"0\"></div>",
-              "failureSummary": "Fix any of the following:\n  Required ARIA attribute not present: aria-valuenow"
-            }
-          ]
-        },
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -3211,15 +2303,13 @@
       "viewport": 1440,
       "violations": {
         "critical": 0,
-        "serious": 2,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 2
+        "total": 0
       },
-      "seriousOrCritical": 2,
-      "violationIds": [
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "aria-valid-attr-value"
       ],
@@ -3227,29 +2317,7 @@
       "incomplete": 1,
       "inapplicable": 37,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._sessionButton_trlll_21"
-              ],
-              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "aria-valid-attr-value",
@@ -3273,15 +2341,13 @@
       "viewport": 1440,
       "violations": {
         "critical": 0,
-        "serious": 2,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 2
+        "total": 0
       },
-      "seriousOrCritical": 2,
-      "violationIds": [
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "aria-valid-attr-value"
       ],
@@ -3289,29 +2355,7 @@
       "incomplete": 1,
       "inapplicable": 38,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._sessionButton_trlll_21"
-              ],
-              "html": "<button type=\"button\" class=\"_sessionButton_trlll_21\" aria-label=\"Open Session Add desktop screenshot evidence\" title=\"Add desktop screenshot evidence\n/workspace/dirgha\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "aria-valid-attr-value",
@@ -3334,18 +2378,14 @@
       "target": "screenshot-harness",
       "viewport": 1440,
       "violations": {
-        "critical": 2,
-        "serious": 2,
+        "critical": 0,
+        "serious": 0,
         "moderate": 0,
         "minor": 0,
-        "total": 4
+        "total": 0
       },
-      "seriousOrCritical": 4,
-      "violationIds": [
-        "aria-required-attr",
-        "aria-required-children",
-        "label-content-name-mismatch"
-      ],
+      "seriousOrCritical": 0,
+      "violationIds": [],
       "incompleteIds": [
         "color-contrast"
       ],
@@ -3353,57 +2393,7 @@
       "incomplete": 7,
       "inapplicable": 32,
       "horizontalOverflow": false,
-      "details": [
-        {
-          "id": "aria-required-attr",
-          "impact": "critical",
-          "help": "Required ARIA attributes must be provided",
-          "nodes": [
-            {
-              "target": [
-                "._splitter_az1kc_10"
-              ],
-              "html": "<div class=\"_splitter_az1kc_10\" data-dragging=\"false\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Adjust conversation width\" title=\"Drag to resize · Double-click to reset\" tabindex=\"0\"></div>",
-              "failureSummary": "Fix any of the following:\n  Required ARIA attribute not present: aria-valuenow"
-            }
-          ]
-        },
-        {
-          "id": "aria-required-children",
-          "impact": "critical",
-          "help": "Certain ARIA roles must contain particular children",
-          "nodes": [
-            {
-              "target": [
-                "._strip_flkds_1"
-              ],
-              "html": "<div class=\"_strip_flkds_1\" role=\"tablist\" aria-label=\"Open Sessions\" aria-busy=\"false\">",
-              "failureSummary": "Fix any of the following:\n  Element has children which are not allowed: button[aria-keyshortcuts]"
-            }
-          ]
-        },
-        {
-          "id": "label-content-name-mismatch",
-          "impact": "serious",
-          "help": "Elements must have their visible text as part of their accessible name",
-          "nodes": [
-            {
-              "target": [
-                "._trigger_moyqd_5"
-              ],
-              "html": "<button type=\"button\" class=\"_trigger_moyqd_5\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-label=\"Session model\" title=\"Connection and model for this Session\nAutomatic · Medium · 400K context cap\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            },
-            {
-              "target": [
-                "button[title=\"Ctrl+K\"]"
-              ],
-              "html": "<button type=\"button\" title=\"Ctrl+K\" aria-label=\"Command palette\" aria-keyshortcuts=\"Control+K\">",
-              "failureSummary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
-            }
-          ]
-        }
-      ],
+      "details": [],
       "incompleteDetails": [
         {
           "id": "color-contrast",
@@ -3465,12 +2455,12 @@
     }
   ],
   "totals": {
-    "critical": 26,
-    "serious": 50,
+    "critical": 0,
+    "serious": 0,
     "moderate": 0,
     "minor": 0,
-    "total": 76
+    "total": 0
   },
-  "seriousOrCritical": 76,
-  "artifactSha256": "9956c35276439b08bb8187418f89fbc3f0c142a7d6eef9b873d3c115bbda7f8b"
+  "seriousOrCritical": 0,
+  "artifactSha256": "962dce7aa80bb7581708b0718c507d4390ebc13bf082d549a4192af518a9aed5"
 }

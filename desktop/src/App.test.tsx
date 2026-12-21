@@ -2043,7 +2043,11 @@ describe("desktop command center", () => {
       );
 
       firstRowTop = 740;
-      act(() => callbacks.at(-1)!([], {} as ResizeObserver));
+      act(() => {
+        for (const callback of callbacks) {
+          callback([], {} as ResizeObserver);
+        }
+      });
       expect(host.style.getPropertyValue("--composer-clearance")).toBe("260px");
     } finally {
       rect.mockRestore();
@@ -3662,11 +3666,11 @@ describe("desktop command center", () => {
 
     await screen.findByRole("heading", { name: "Recovered task" });
     expect(
-      screen.getByRole("button", { name: "Open Session Recovered task" }),
+      screen.getByRole("button", { name: /Open Session Recovered task/ }),
     ).toBeTruthy();
     expect(
       screen.queryByRole("button", {
-        name: "Open Session Hidden until expanded",
+        name: /Open Session Hidden until expanded/,
       }),
     ).toBeNull();
 
@@ -3680,7 +3684,7 @@ describe("desktop command center", () => {
     expect(projectDisclosure.getAttribute("aria-expanded")).toBe("true");
     expect(
       screen.getByRole("button", {
-        name: "Open Session Hidden until expanded",
+        name: /Open Session Hidden until expanded/,
       }),
     ).toBeTruthy();
 
@@ -3688,7 +3692,7 @@ describe("desktop command center", () => {
     expect(projectDisclosure.getAttribute("aria-expanded")).toBe("false");
     expect(
       screen.queryByRole("button", {
-        name: "Open Session Hidden until expanded",
+        name: /Open Session Hidden until expanded/,
       }),
     ).toBeNull();
   });
@@ -3724,7 +3728,7 @@ describe("desktop command center", () => {
       target: { value: "Cross-project" },
     });
     fireEvent.click(
-      screen.getByRole("button", { name: "Open Session Cross-project task" }),
+      screen.getByRole("button", { name: /Open Session Cross-project task/ }),
     );
 
     await waitFor(() => {
@@ -3777,7 +3781,7 @@ describe("desktop command center", () => {
       ).toBeTruthy();
       expect(
         screen.queryByRole("button", {
-          name: "Open Session Architecture audit",
+          name: /Open Session Architecture audit/,
         }),
       ).toBeNull();
     });
@@ -3815,7 +3819,7 @@ describe("desktop command center", () => {
 
     await waitFor(() => expect(runtime.calls).toContain("thread/delete"));
     expect(
-      screen.queryByRole("button", { name: "Open Session Recovered task" }),
+      screen.queryByRole("button", { name: /Open Session Recovered task/ }),
     ).toBeNull();
     expect(
       runtime.requests.find((request) => request.method === "thread/delete")
@@ -3936,7 +3940,7 @@ describe("desktop command center", () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);
 
-    const model = await screen.findByRole("button", { name: "Session model" });
+    const model = await screen.findByRole("button", { name: /^Session model/ });
     const permissions = screen.getByRole("combobox", {
       name: "New submissions access",
     });
@@ -4308,7 +4312,7 @@ describe("a Session whose file can't be read", () => {
     expect(screen.queryByText("Start with a task.")).toBeNull();
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Session model" }).textContent,
+        screen.getByRole("button", { name: /^Session model/ }).textContent,
       ).toContain("gpt-5"),
     );
     expect(

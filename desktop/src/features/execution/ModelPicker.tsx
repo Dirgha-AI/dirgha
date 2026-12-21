@@ -87,6 +87,12 @@ export function ModelPicker({
     : "auto";
   const effectiveEffort =
     thread?.reasoningEffort ?? defaults.reasoningEffort ?? "auto";
+  // The trigger's visible text: the model on the strong and the effort on the
+  // em. The accessible name is built from the same two strings, so a screen
+  // reader hears exactly what a sighted user reads (WCAG 2.5.3).
+  const triggerModel =
+    effectiveModel || t("composer.model.configured", "Configured model");
+  const triggerEffort = effortLabel(effectiveEffort, t);
   const effectiveContextWindow = thread?.contextWindow ?? null;
   const contextOptions = useMemo(
     () =>
@@ -196,7 +202,7 @@ export function ModelPicker({
         disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={t("composer.model.label", "Session model")}
+        aria-label={`${t("composer.model.label", "Session model")}: ${triggerModel}, ${triggerEffort}`}
         title={[
           t("composer.model.title", "Connection and model for this Session"),
           [
@@ -212,10 +218,12 @@ export function ModelPicker({
         ].join("\n")}
       >
         <Cpu size={13} />
-        <strong>
-          {effectiveModel || t("composer.model.configured", "Configured model")}
-        </strong>
-        <em>{effortText(effectiveEffort)}</em>
+        <strong>{triggerModel}</strong>
+        {/* A real space, not just the flex gap: the two words have separate
+            text nodes, so an accessible name built from them tokenises the
+            same way the visible text does. */}
+        {" "}
+        <em>{triggerEffort}</em>
         <ChevronDown size={12} />
       </button>
 

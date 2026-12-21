@@ -143,9 +143,15 @@ export function SessionRow({
               onSelect(thread.id);
             }}
             disabled={busy}
-            aria-label={t("session.open", "Open Session {{title}}", {
-              title: thread.title,
-            })}
+            aria-label={
+              badge
+                ? `${t("session.open", "Open Session {{title}}", {
+                    title: thread.title,
+                  })}, ${badge.label}`
+                : t("session.open", "Open Session {{title}}", {
+                    title: thread.title,
+                  })
+            }
             title={`${thread.title}\n${thread.workspacePath}`}
           >
             <span
@@ -155,6 +161,10 @@ export function SessionRow({
             />
             <span className={styles.copy}>
               <strong>{thread.title}</strong>
+              {/* A real space, not the flex gap: the badge carries its own text
+                  node, so the visible text only tokenises as "<title> <badge>"
+                  when the two are separated here (WCAG 2.5.3). */}
+              {" "}
               {badge || unread ? (
                 <span className={styles.meta}>
                   {badge ? (

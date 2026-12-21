@@ -148,10 +148,10 @@ describe("desktop feature journeys — worktree lanes", () => {
       { timeout: 30_000 },
     );
     const parentRow = within(tree)
-      .getByRole("button", { name: "Open Session Plan the release" })
+      .getByRole("button", { name: /Open Session Plan the release/ })
       .closest('[role="treeitem"]') as HTMLElement | null;
     const childRow = within(tree)
-      .getByRole("button", { name: "Open Session Verify the release" })
+      .getByRole("button", { name: /Open Session Verify the release/ })
       .closest('[role="treeitem"]') as HTMLElement | null;
     expect(parentRow).not.toBeNull();
     expect(childRow).not.toBeNull();

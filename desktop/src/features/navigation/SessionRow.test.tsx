@@ -55,3 +55,33 @@ it("closes its menu on Escape without closing the drawer or dialog around it", (
   expect(screen.queryByRole("menu")).toBeNull();
   expect(closeDrawer).not.toHaveBeenCalled();
 });
+
+it("keeps the visible status badge inside the row's accessible name", () => {
+  render(
+    <SessionRow
+      thread={thread}
+      active={false}
+      busy={false}
+      badge={{ label: "Running", tone: "running" }}
+      onSelect={vi.fn()}
+      onRename={vi.fn()}
+      onArchive={vi.fn()}
+      onDelete={vi.fn()}
+    />,
+  );
+
+  // WCAG 2.5.3 (label in name): the name carries the visible title and badge
+  // text instead of replacing them, so axe's label-content-name-mismatch does
+  // not fire on the sidebar row.
+  const row = screen.getByRole("button", {
+    name: (name) =>
+      name.includes("Open Session Recovered task") && name.includes("Running"),
+  });
+  expect(row.textContent).toContain("Recovered task");
+  expect(row.textContent).toContain("Running");
+  // The two texts must stay separate words in the DOM, or axe sees
+  // "Recovered taskRunning" and no accessible name can contain it.
+  expect(row.textContent?.replace(/\s+/g, " ")).toContain(
+    "Recovered task Running",
+  );
+});
