@@ -43,6 +43,7 @@ import glob
 import os
 import platform
 import shutil
+import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
@@ -115,12 +116,59 @@ class SandboxPolicy:
         return [os.path.abspath(r) for r in self.writable_roots if r]
 
 
+_BWRAP_PROBE_RESULT: bool | None = None
+
+
+def _bwrap_usable() -> bool:
+    """Probe bubblewrap once; some VMs/containers deny the mount namespace.
+
+    ``bwrap --ro-bind / / --dev /dev --proc /proc`` fails with
+    ``Can't mount proc on /proc: Operation not permitted`` where user
+    namespaces or mount namespaces are restricted (e.g. a Firecracker VM or a
+    locked-down container). Without this probe every Ask-preset command failed
+    at runtime and the model retried in a loop.
+    """
+    global _BWRAP_PROBE_RESULT
+    if _BWRAP_PROBE_RESULT is None:
+        bwrap = shutil.which("bwrap")
+        if not bwrap:
+            _BWRAP_PROBE_RESULT = False
+        else:
+            try:
+                completed = subprocess.run(
+                    [
+                        bwrap,
+                        "--ro-bind", "/", "/",
+                        "--dev", "/dev",
+                        "--proc", "/proc",
+                        # Match the real wrapper: the pid namespace / fresh /tmp
+                        # are what fail in nested VMs even when a bare bwrap works.
+                        "--unshare-pid",
+                        "--tmpfs", "/tmp",
+                        "--", "/bin/true",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                )
+                _BWRAP_PROBE_RESULT = completed.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                _BWRAP_PROBE_RESULT = False
+            if not _BWRAP_PROBE_RESULT:
+                logger.warning(
+                    "bwrap is installed but cannot create a sandbox here; "
+                    "commands run approval-first without the command sandbox"
+                )
+    return _BWRAP_PROBE_RESULT
+
+
 def sandbox_backend() -> str:
     """Return the active backend: ``"seatbelt"`` | ``"bwrap"`` | ``"job"`` | ``"none"``."""
     system = platform.system()
     if system == "Darwin" and os.path.exists(_MACOS_SANDBOX_EXEC):
         return "seatbelt"
-    if system == "Linux" and shutil.which("bwrap"):
+    if system == "Linux" and shutil.which("bwrap") and _bwrap_usable():
         return "bwrap"
     if system == "Windows":
         # The Job Object launcher is pure ctypes/stdlib; always available on

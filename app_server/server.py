@@ -726,6 +726,12 @@ class AppServer:
 
 
 def main() -> int:
+    # The Linux AppImage launcher exports PYTHONHOME/PYTHONPATH/LD_LIBRARY_PATH
+    # pointing into the mounted bundle; scrub them before any tool command can
+    # inherit them (the frozen sidecar does not need them).
+    from .env_scrub import scrub_launcher_env
+
+    scrub_launcher_env()
     root = Path(os.environ.get("DIRGHA_ARTIFACT_DIR", ".dirgha/artifacts"))
     server = AppServer(ArtifactStore(root))
     try:
