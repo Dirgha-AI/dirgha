@@ -237,6 +237,102 @@ describe("LspSymbolPicker", () => {
     );
   });
 
+  it("uses a roving tabindex on the source tabs with arrow, Home and End keys", async () => {
+    const workspaceSymbols = vi.fn(async () => [
+      symbol("remoteHelper", { uri: "file:///ws/src/lib.ts" }),
+    ]);
+    render(
+      <LspSymbolPicker
+        documentSymbols={vi.fn(async () => [symbol("parseConfig")])}
+        workspaceSymbols={workspaceSymbols}
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+
+    const documentTab = screen.getByRole("tab", { name: "Document" });
+    const workspaceTab = screen.getByRole("tab", { name: "Workspace" });
+    expect(documentTab.getAttribute("tabindex")).toBe("0");
+    expect(workspaceTab.getAttribute("tabindex")).toBe("-1");
+    expect(documentTab.getAttribute("aria-selected")).toBe("true");
+    expect(workspaceTab.getAttribute("aria-selected")).toBe("false");
+
+    const panel = screen.getByRole("tabpanel");
+    expect(documentTab.getAttribute("aria-controls")).toBe(panel.id);
+    expect(workspaceTab.getAttribute("aria-controls")).toBe(panel.id);
+    expect(panel.getAttribute("aria-labelledby")).toBe(documentTab.id);
+
+    // ArrowRight activates Workspace and moves focus with the roving tabindex.
+    fireEvent.keyDown(documentTab, { key: "ArrowRight" });
+    await waitFor(() => expect(workspaceSymbols).toHaveBeenCalledWith(""));
+    const workspaceAfter = screen.getByRole("tab", { name: "Workspace" });
+    const documentAfter = screen.getByRole("tab", { name: "Document" });
+    expect(workspaceAfter.getAttribute("aria-selected")).toBe("true");
+    expect(workspaceAfter.getAttribute("tabindex")).toBe("0");
+    expect(documentAfter.getAttribute("tabindex")).toBe("-1");
+    expect(document.activeElement).toBe(workspaceAfter);
+    expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(
+      workspaceAfter.id,
+    );
+
+    // ArrowLeft wraps back to Document.
+    fireEvent.keyDown(workspaceAfter, { key: "ArrowLeft" });
+    expect(
+      screen.getByRole("tab", { name: "Document" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(document.activeElement).toBe(
+      screen.getByRole("tab", { name: "Document" }),
+    );
+
+    // End jumps to the last source, Home jumps back to the first.
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Document" }), {
+      key: "End",
+    });
+    expect(
+      screen.getByRole("tab", { name: "Workspace" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(document.activeElement).toBe(
+      screen.getByRole("tab", { name: "Workspace" }),
+    );
+
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Workspace" }), {
+      key: "Home",
+    });
+    expect(
+      screen.getByRole("tab", { name: "Document" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(document.activeElement).toBe(
+      screen.getByRole("tab", { name: "Document" }),
+    );
+  });
+
+  it("supports Home and End on the symbol listbox", async () => {
+    render(
+      <LspSymbolPicker
+        documentSymbols={vi.fn(async () => [
+          symbol("parseConfig"),
+          symbol("writeConfig"),
+          symbol("Unused"),
+        ])}
+        workspaceSymbols={vi.fn(async () => [])}
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(3));
+    const listbox = screen.getByRole("listbox", { name: "Symbols" });
+    const options = screen.getAllByRole("option");
+
+    fireEvent.keyDown(listbox, { key: "End" });
+    expect(options[2]?.getAttribute("aria-selected")).toBe("true");
+    expect(listbox.getAttribute("aria-activedescendant")).toContain("option-2");
+
+    fireEvent.keyDown(listbox, { key: "Home" });
+    expect(options[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(listbox.getAttribute("aria-activedescendant")).toContain("option-0");
+  });
+
   it("shows honest empty and error states for both sources", async () => {
     const { rerender } = render(
       <div style={{ width: "900px" }}>

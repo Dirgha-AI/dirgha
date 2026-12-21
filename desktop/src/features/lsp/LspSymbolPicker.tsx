@@ -23,10 +23,14 @@ export interface LspSymbolPickerProps {
 
 type SymbolSource = "document" | "workspace";
 
+const SOURCES: SymbolSource[] = ["document", "workspace"];
+
 /**
  * Symbol quick pick: document symbols from the active file and workspace
  * symbols from the server. Keyboard: ArrowUp/ArrowDown/Home/End move, Enter
- * jumps, Escape closes; the source tabs are ordinary buttons.
+ * jumps, Escape closes; the source tabs follow the ARIA tabs pattern with a
+ * roving tabindex (ArrowLeft/ArrowRight/Home/End switch source and move
+ * focus, mirroring the Inspector tab strip).
  */
 export function LspSymbolPicker({
   documentSymbols,
@@ -52,6 +56,9 @@ export function LspSymbolPicker({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const tabRefs = useRef<Partial<Record<SymbolSource, HTMLButtonElement | null>>>(
+    {},
+  );
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -128,7 +135,45 @@ export function LspSymbolPicker({
     setActiveIndex(Math.max(0, Math.min(nextIndex, items.length - 1)));
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+  /** One switch path for clicks and roving keys, so state stays identical. */
+  const selectSource = (next: SymbolSource) => {
+    if (next === "document") {
+      // Invalidate any in-flight workspace request, matching the click path.
+      requestGeneration.current += 1;
+    }
+    setSource(next);
+    setActiveIndex(0);
+    if (next === "document" && !documentLoaded) {
+      loadDocumentSymbols();
+    } else if (next === "document") {
+      setLoading(false);
+      setError(null);
+    }
+  };
+
+  // ARIA tabs pattern: the selected tab owns the roving tabindex, and the
+  // arrow keys wrap through the two sources while moving focus with
+  // activation (same contract as the Inspector tab strip).
+  const onTabKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ): void => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    let next: number | null = null;
+    if (event.key === "ArrowRight") next = (index + 1) % SOURCES.length;
+    else if (event.key === "ArrowLeft")
+      next = (index - 1 + SOURCES.length) % SOURCES.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = SOURCES.length - 1;
+    if (next === null) return;
+    event.preventDefault();
+    const nextTab = SOURCES[next];
+    if (!nextTab) return;
+    selectSource(nextTab);
+    tabRefs.current[nextTab]?.focus();
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();
@@ -195,36 +240,33 @@ export function LspSymbolPicker({
           </button>
         </header>
         <div className={styles.tabs} role="tablist" aria-label="Symbol source">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={source === "document"}
-            onClick={() => {
-              requestGeneration.current += 1;
-              setSource("document");
-              setActiveIndex(0);
-              if (documentLoaded) {
-                setLoading(false);
-                setError(null);
-              } else {
-                loadDocumentSymbols();
-              }
-            }}
-          >
-            {t("inspector.lsp.documentTab", "Document")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={source === "workspace"}
-            onClick={() => {
-              setSource("workspace");
-              setActiveIndex(0);
-            }}
-          >
-            {t("inspector.lsp.workspaceTab", "Workspace")}
-          </button>
+          {SOURCES.map((candidate, index) => (
+            <button
+              key={candidate}
+              ref={(node) => {
+                tabRefs.current[candidate] = node;
+              }}
+              id={`${listId}-tab-${candidate}`}
+              type="button"
+              role="tab"
+              aria-selected={source === candidate}
+              aria-controls={`${listId}-source-panel`}
+              tabIndex={source === candidate ? 0 : -1}
+              onClick={() => selectSource(candidate)}
+              onKeyDown={(event) => onTabKeyDown(event, index)}
+            >
+              {candidate === "document"
+                ? t("inspector.lsp.documentTab", "Document")
+                : t("inspector.lsp.workspaceTab", "Workspace")}
+            </button>
+          ))}
         </div>
+        <div
+          id={`${listId}-source-panel`}
+          role="tabpanel"
+          aria-labelledby={`${listId}-tab-${source}`}
+          className={styles.body}
+        >
         <input
           ref={inputRef}
           className={styles.search}
@@ -258,22 +300,7 @@ export function LspSymbolPicker({
             aria-label={t("inspector.lsp.symbolsList", "Symbols")}
             aria-activedescendant={activeId}
             tabIndex={0}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                move(activeIndex + 1);
-              } else if (event.key === "ArrowUp") {
-                event.preventDefault();
-                move(activeIndex - 1);
-              } else if (event.key === "Enter") {
-                event.preventDefault();
-                const symbol = items[activeIndex];
-                if (symbol) onSelect(symbol);
-              } else if (event.key === "Escape") {
-                event.preventDefault();
-                onClose();
-              }
-            }}
+            onKeyDown={handleKeyDown}
           >
             {items.map((symbol, index) => (
               <button
@@ -305,6 +332,7 @@ export function LspSymbolPicker({
             ))}
           </div>
         )}
+        </div>
       </section>
     </div>
   );

@@ -43,3 +43,29 @@ private workspace (`mission-control/`, outside this repository).
   `docs/KNOWN-LIMITS.md` or `docs/experience/` with a dated evidence command.
 - Removal from the public working tree does not rewrite history; any history scrub needs
   the owner's explicit approval.
+
+## Automated checks
+
+Three checkers enforce the rules above. They use the Node standard library only, so they
+need no install, and each exits non-zero when it finds something. All three run on every
+push in the `docs-freeze` job of `.github/workflows/ci.yml`.
+
+- `node scripts/check-public-docs.mjs` — scans `docs/**/*.md` plus `README.md` and
+  `AGENTS.md` for the four rule families above: internal workspace paths,
+  pricing/fundraising/unit economics, internal status ratios, and competitor product
+  names. Add `--verbose` to also print allowlisted scanner-context hits, or `--json` to
+  list each exempt file with its reason. Current run: 211 files, 0 findings,
+  0 allowlisted, 2 exempt — this policy file and `docs/release/NAME-POLICY.md` are exempt
+  because they exist to enumerate these very patterns.
+- `node scripts/check-doc-paths.mjs` — resolves backticked repository paths in the public
+  doc sets (`docs/architecture/`, `docs/experience/`, `docs/product/`,
+  `docs/operations/`). A missing path fails the run; an imprecise one (the file exists but
+  the doc omits its prefix) is reported as informational. Current run: 26 files scanned,
+  469 paths checked, 0 missing, 37 imprecise, 5 exempt (build output, planned or
+  historical references).
+- `node scripts/docs-truth.mjs` — checks claims against the repository: markdown links
+  resolve, `Dirgha <version>` mentions match `package.json`, `Latest tag vX` mentions name
+  a real git tag, and qualitative claims carry an evidence marker or a dated allowlist
+  entry. Current run: 212 files, 0 unsupported claims, 29 allowlisted.
+
+Run all three before opening a docs change; CI repeats them on the push.

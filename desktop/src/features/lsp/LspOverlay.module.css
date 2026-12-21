@@ -70,6 +70,15 @@
   color: var(--text-primary);
 }
 
+/* Tabpanel for the symbol source tabs: re-creates the panel's flex column
+   so the search field and the scrolling list lay out exactly as before. */
+.body {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
 .search {
   margin: 8px 10px 0;
   min-height: 32px;
