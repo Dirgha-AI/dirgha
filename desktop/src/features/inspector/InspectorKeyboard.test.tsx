@@ -57,6 +57,10 @@ function workbenchRuntime() {
         return { entries: [], truncated: false };
       case "git/status":
         return { status: null };
+      case "git/branch/list":
+        return { branches: [] };
+      case "git/pull-request/list":
+        return { available: false, reason: "no remote", pullRequests: [] };
       case "git/diff":
         return { files: [diff("main.ts")] };
       case "test/discover":
