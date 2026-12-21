@@ -1,7 +1,7 @@
 {
   "schema": "dirgha.desktop-gap-matrix/v1",
   "date": "2026-12-21",
-  "source": "Internal dated status (2026-12-21): mission-control/STACK-STATUS.md and ralph-parity-2026-12-19/SPRINTS/reports/final-gap-matrix.md plus the 2026-12-20/21 desktop re-score overlay (tmp/desk-rescore.py and tmp/desk-rescore-fix.py). Row statuses are carried from that internal matrix and are not re-derived per row here; every evidence path below is a repository-relative file present in this worktree.",
+  "source": "Dated status (2026-12-21) carried from the private gap-matrix ledger; row statuses are not re-derived per row here. Every evidence path below is a repository-relative file present in this worktree.",
   "statusLegend": {
     "verified": "Internal matrix class IMPLEMENTED+VERIFIED (test-level or rendered evidence cited in the internal matrix).",
     "unverified": "Internal matrix class IMPLEMENTED-UNVERIFIED (code or partial evidence exists; a named check is outstanding).",
