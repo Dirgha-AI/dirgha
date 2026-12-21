@@ -12,6 +12,7 @@ Related documents: [`STACK-TAXONOMY.md`](STACK-TAXONOMY.md),
 [`004-trust-levels.md`](004-trust-levels.md),
 [`../security/OVERVIEW.md`](../security/OVERVIEW.md),
 [`../security/SECURITY-QUESTIONNAIRE.md`](../security/SECURITY-QUESTIONNAIRE.md),
+[`../security/BENCHMARK-EVALUATION-PLAN.md`](../security/BENCHMARK-EVALUATION-PLAN.md),
 [`../GUARD.md`](../GUARD.md), [`../receipts.md`](../receipts.md),
 [`../APPROVALS.md`](../APPROVALS.md), [`../safety.md`](../safety.md),
 [`../MODULES.md`](../MODULES.md), [`../KNOWN-LIMITS.md`](../KNOWN-LIMITS.md).
