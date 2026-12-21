@@ -10,8 +10,11 @@ the S9/S10/S11 work: LSP symbol picker roving tabs/listbox (`d5d547b7`),
 sidebar `aria-keyshortcuts` (`cc5e59ba`), lazy-loaded CommandPalette
 (`8d47e344`), mobile approval-sheet 48dp targets (`46ae4cd0`), the HIG
 checklist (`57061d9e`), the axe plan plus dependency-free semantics test
-(`bdea9998`), the TUI journey test (`864066bc`) and the Rust conversion plan
-plus lokahi-gate parity vectors (`7e220f13`); nothing here is aspirational.
+(`bdea9998`), the TUI journey test (`864066bc`), the Rust conversion plan
+plus lokahi-gate parity vectors (`7e220f13`), and the S14/S15 palette work:
+`aria-keyshortcuts` on bound palette rows (`fbde433f`) and the palette
+opening with the first available option active (`a18c50d1`); nothing here is
+aspirational.
 If a key is only exercised by a test or only described in a doc, the row says
 so.
 
@@ -27,7 +30,7 @@ Related documents: [`docs/experience/SCREENS-AND-FLOWS.md`](SCREENS-AND-FLOWS.md
 | Desktop — global, user-remappable shell chords | **7** | `KEYBINDING_COMMANDS` in `desktop/src/app/settings/keybindings.ts:42-99` |
 | Desktop — editor-scoped, user-remappable chord | **1** (default `Mod+K`) | `DEFAULT_INLINE_CHAT_KEYBINDING` in `desktop/src/features/workbench/inlineChat/keybinding.ts:22-27` |
 | Desktop — fixed surface-local key behaviours | **48 rows** (table in §1.3) | listed per component below |
-| Desktop — `aria-keyshortcuts` attributes | **5** production attributes: 3 in `desktop/src/features/navigation/DesktopSidebar.tsx:313, 485, 496` (New thread, Command palette, Settings) and 2 in `desktop/src/features/inspector/Inspector.tsx:287, 316` (review-panel aside and close button); **0** on palette rows and menu triggers | verified with `git grep -n aria-keyshortcuts -- desktop/src` |
+| Desktop — `aria-keyshortcuts` attributes | **6** production attribute sites: 3 in `desktop/src/features/navigation/DesktopSidebar.tsx:313, 485, 496` (New thread, Command palette, Settings), 2 in `desktop/src/features/inspector/Inspector.tsx:287, 316` (review-panel aside and close button), and 1 on `desktop/src/features/navigation/CommandPalette.tsx:273` (rendered per bound, enabled palette row); **0** on menu triggers | verified with `git grep -n aria-keyshortcuts -- desktop/src` |
 | CLI/TUI — Ink `useInput` handler sites | **14** files (App, 12 components, 1 scroll hook) | `src/tui/ink/` |
 | CLI/TUI — plain-mode approval keys | **4** (`y` `a` `n` `d`) | `src/tui/approval.ts`, `src/tui/ink/components/ApprovalPrompt.tsx` |
 | CLI — built-in slash commands | **46** entries (8 with aliases) | `src/cli/slash/manifest.ts` |
@@ -74,8 +77,8 @@ Ctrl+K typed into the Sessions search field") and
 `DesktopSidebar.test.tsx:121-181` (palette opens once, search stays unfocused,
 search no longer advertises the chord, `Ctrl+K` inside the field is left to the
 input, New Session keeps its own chord). `isCommandPaletteShortcut`
-(`CommandPalette.tsx:54-62`) remains a pure predicate used **only by tests**
-(`CommandPalette.test.tsx:148-161`), not by the production dispatcher.
+(`CommandPalette.tsx:57-65`) remains a pure predicate used **only by tests**
+(`CommandPalette.test.tsx:155-168`), not by the production dispatcher.
 
 **Remapping rules** (`keybindings.ts:120-151, 200-266`; `chords` UI in
 `desktop/src/features/settings/sections/KeybindingsSection.tsx`):
@@ -105,9 +108,9 @@ input, New Session keeps its own chord). `isCommandPaletteShortcut`
 |---|---|---|
 | `Tab` / `Shift+Tab` | Wrap focus inside the topmost dialog; focus that escapes is pulled back | `desktop/src/components/Dialog.tsx:111-137` |
 | `Escape` | Close exactly the innermost open layer (dialog, popover, floating review panel), not every handler at once; a `busy` dialog ignores it; focus returns to the opener | `desktop/src/app/escapeLayer.ts:17-25`; `Dialog.tsx:99-101, 139-155`; `App.tsx:656-658` |
-| `↑` / `↓` | Move selection in the command palette list (cmdk) | `CommandPalette.tsx:265-293, 413-417` |
-| `Enter` | Run the highlighted palette command / open file / switch Session | `CommandPalette.tsx:246-252, 328-331, 355-358` |
-| `Escape` | Close the palette (via the Dialog layer) | `CommandPalette.tsx:266-272`; `CommandPalette.test.tsx:262` |
+| `↑` / `↓` | Move selection in the command palette list (cmdk) | `CommandPalette.tsx:292-320, 439-443` |
+| `Enter` | Run the highlighted palette command / open file / switch Session | `CommandPalette.tsx:269-277, 354-357, 381-384` |
+| `Escape` | Close the palette (via the Dialog layer) | `CommandPalette.tsx:292-298`; `CommandPalette.test.tsx:351` |
 | `/` | Focus the Settings search field when Settings is open and focus is not already in an editable control | `desktop/src/features/settings/settingsKeyboard.ts:24-54`; `SettingsDialog.tsx:288-293` |
 | `↓` / `↑` in Settings search | Move through results (wraps) | `SettingsDialog.tsx:298-312` |
 | `Enter` in Settings search | Open the active result | `SettingsDialog.tsx:313-318` |
@@ -118,7 +121,15 @@ The Settings search input is an ARIA combobox with `aria-expanded`,
 `aria-controls`, `aria-activedescendant` and a `role="listbox"` result list
 (`SettingsDialog.tsx:390-403, 446-453`). The command palette uses cmdk's
 listbox semantics inside the shared `Dialog` (`role="dialog"`,
-`aria-modal`, labelled; `CommandPalette.tsx:265-292`).
+`aria-modal`, labelled; `CommandPalette.tsx:292-320`).
+
+**Palette initial active option (S15, `a18c50d1`).** On open, `CommandPalette`
+leaves `selectedValue` empty so cmdk's own registration pass marks the first
+available (non-disabled) option active, and it no longer resets the selection
+on every query change, so filtering keeps an active option
+(`CommandPalette.tsx:154-183`). `CommandPalette.test.tsx:236-279` pins both
+cases ("opens with the first available option active", "keeps an active option
+after filtering").
 
 ### 1.3 Surface-local keys (fixed, not remappable)
 
@@ -184,13 +195,17 @@ not a modal and does not steal focus.
 (`{modKey()}N`; the Sessions search field no longer advertises `{modKey()}K`
 since S5), the palette rows (`command.keybinding`), the composer hint
 (`↵ queue · {{modKey}}↵ steer`), and the inline-chat header. Programmatic
-`aria-keyshortcuts` now exists on exactly **5** production elements:
+`aria-keyshortcuts` now exists on **6** production attribute sites:
 `DesktopSidebar.tsx:313, 485, 496` (New thread, Command palette, Settings;
 resolved from the live binding registry and asserted, including a remap, in
-`DesktopSidebar.test.tsx:171-192`, S9 `cc5e59ba`) and `Inspector.tsx:287, 316`
+`DesktopSidebar.test.tsx:171-192`, S9 `cc5e59ba`), `Inspector.tsx:287, 316`
 (review-panel aside and close button, computed from the effective
-`view.toggle-inspector` chord and asserted in `InspectorKeyboard.test.tsx:193-200`).
-Palette rows and menu triggers still have **0** — see Gaps P1-3.
+`view.toggle-inspector` chord and asserted in `InspectorKeyboard.test.tsx:193-200`),
+and `CommandPalette.tsx:273` (S14 `fbde433f`), which renders on every bound,
+enabled palette row from the same effective-binding conversion
+(`ariaShortcutFor`, `CommandPalette.tsx:97-109`), is omitted for unbound or
+disabled rows, and is asserted in `CommandPalette.test.tsx:187-224`.
+Menu triggers still have **0** — see Gaps P1-3.
 
 **Keys that exist only in tests or docs.** `Ctrl/Cmd+Shift+P` appears as a
 remap fixture in `useCommandKeybindings.test.tsx:34-41` and
@@ -321,7 +336,7 @@ filterable.
 | CLI a11y themes | **Verified** | `src/tui/__tests__/a11y-themes.test.ts`; `docs/CLI-A11Y-THEMES.md` | Contrast/plain-output assertions, not a screen-reader run |
 | Desktop keyboard/keybinding unit tests | **Verified** | 284 test files under `desktop/src`; **30** contain `keyDown`/`KeyboardEvent`; named keyboard suites: `app/settings/keybindings.test.ts`, `app/useCommandKeybindings.test.tsx`, `features/settings/settingsKeyboard.test.ts`, `features/settings/sections/KeybindingsSection.test.tsx`, `features/workbench/inlineChat/keybinding.test.ts`, `features/inspector/InspectorKeyboard.test.tsx`, `features/lsp/__tests__/LspOverlay.test.tsx`, `features/execution/TranscriptModePicker.test.tsx`; slash-menu keys in `features/execution/Composer.test.tsx:153-256`; Ctrl+K ownership in `features/navigation/DesktopSidebar.test.tsx:121-181` and sidebar `aria-keyshortcuts` at `:171-192`; focus trap / Escape / return focus in `components/Dialog.test.tsx`; narrow-width Settings rules in `features/settings/SettingsDialog.test.tsx:644-660` | jsdom only — no real-browser focus or keyboard-trap audit; the Settings narrow-width test asserts CSS text, not rendered layout |
 | Desktop ARIA in component tests | **Verified (component level)** | **42** test files assert `aria-*` attributes; **104** query by role; e.g. `SettingsDialog.test.tsx`, `CommandPalette.test.tsx`, `LspOverlay.test.tsx`, `ScopeSelector.test.tsx`, `EnterpriseSurfacesPage.test.tsx`, `InspectorKeyboard.test.tsx`, `desktop/src/features/__tests__/a11y-semantics.test.tsx` (dependency-free role/name coverage, S11 `bdea9998`) | No automated axe/ARIA rule sweep on Desktop or web build; the semantics test is not axe (plan: `docs/experience/A11Y-AXE-PLAN.md`, status "planned, not yet implemented") |
-| `aria-keyshortcuts` coverage | **Partial (S5 + S9)** | **5** production attributes: `DesktopSidebar.tsx:313, 485, 496` (New thread, Command palette, Settings; from the live registry, remap asserted) and `Inspector.tsx:287, 316` (review-panel aside + close button, from effective `view.toggle-inspector`); tests `DesktopSidebar.test.tsx:171-192` (S9 `cc5e59ba`) and `InspectorKeyboard.test.tsx:193-200`; **0** on palette rows and menu triggers | Palette rows and menu triggers still expose none — see Gaps P1-3 |
+| `aria-keyshortcuts` coverage | **Partial (S5 + S9 + S14)** | **6** production attribute sites: `DesktopSidebar.tsx:313, 485, 496` (New thread, Command palette, Settings; from the live registry, remap asserted), `Inspector.tsx:287, 316` (review-panel aside + close button, from effective `view.toggle-inspector`), and `CommandPalette.tsx:273` (S14 `fbde433f`; per bound, enabled palette row, omitted when unbound or disabled); tests `DesktopSidebar.test.tsx:171-192` (S9 `cc5e59ba`), `InspectorKeyboard.test.tsx:193-200` and `CommandPalette.test.tsx:187-224`; **0** on menu triggers | Menu triggers still expose none — see Gaps P1-3 |
 | Composer slash menu keyboard + ARIA | **Verified (unit)** | `Composer.tsx:411-432, 466-524, 632-655`; `Composer.test.tsx:144-256` (open, `↑`/`↓`, `Enter` accept then submit, `Escape` dismiss, `Tab` complete, click); active highlight CSS `Composer.module.css:278-279` (S6 `cf375388`, on main) | jsdom only; no real screen-reader pass |
 | Inspector tabs roving + ARIA | **Verified (unit); overflow fixed S7** | `Inspector.tsx:96-110, 202-218, 223-235, 284-327`; `InspectorKeyboard.test.tsx` (roving tabindex, `←`/`→`/`Home`/`End`, click selection, `aria-keyshortcuts`); S7 `5d4d6400`: `Inspector.module.css:12-73` (`.tabs` horizontal scroll, thin scrollbar, edge fade, `prefers-reduced-motion` override) and `Inspector.tsx:223-235` (`scrollIntoView` on every tab change, instant on restored tab) | No unit test pins the `scrollIntoView` reveal; no fresh rendered screenshot — `desktop/evidence/responsive-matrix/INDEX.md` predates the fix |
 | Transcript-mode hint remap | **Fixed (S7 `1ed57125`, `27686fa7`)** | `TranscriptModePicker.tsx:14-70` reads the effective chord for `view.transcript-cycle` through `effectiveKeybinding` + `useSyncExternalStore` and appends it to the label in the `title` (label itself carries no chord); `TranscriptModePicker.test.tsx:60-112` covers default chord, remapped chord, live remap while mounted, macOS glyphs, translated label and mode change; unused hardcoded `composer.transcript.title` key removed from `i18n.zh-CN.ts` (`27686fa7`, label now at `:1051`) | Hint is in the `title` tooltip only; no real-browser/screen-reader pass |
@@ -339,14 +354,14 @@ filterable.
 
 ## 4. Gaps and next steps
 
-Status legend: **Open** = not addressed on main; **Partially fixed** = part of the gap closed in an earlier wave, remainder still open; **Fixed** = closed on main with evidence (S5 `3da898ab`, S6 `cf375388`, S7 commits `6e623dfd`, `fadd4be2`, `5d4d6400`, `1ed57125`, `27686fa7`, `291ae7cb`, `1613dbe8`, S9 `d5d547b7`/`cc5e59ba`/`57061d9e`, S10 `8d47e344`/`46ae4cd0`, S11 `bdea9998`, S13 `864066bc`).
+Status legend: **Open** = not addressed on main; **Partially fixed** = part of the gap closed in an earlier wave, remainder still open; **Fixed** = closed on main with evidence (S5 `3da898ab`, S6 `cf375388`, S7 commits `6e623dfd`, `fadd4be2`, `5d4d6400`, `1ed57125`, `27686fa7`, `291ae7cb`, `1613dbe8`, S9 `d5d547b7`/`cc5e59ba`/`57061d9e`, S10 `8d47e344`/`46ae4cd0`, S11 `bdea9998`, S13 `864066bc`, S14 `fbde433f`, S15 `a18c50d1`).
 
 ### P0 — release-blocking accessibility evidence
 
 | # | Status | Gap | Files | Next step |
 |---|---|---|---|---|
 | P0-1 | **Open** | No real-browser keyboard / focus / target-size audit on Desktop; all keyboard evidence is jsdom | `desktop/src/e2e/`, `desktop/src/qa/widthMatrix.test.tsx` | Add a Playwright pass that tabs through every surface at 320/768/1440, checks focus visibility, focus traps, Escape order, 24×24 CSS px targets, and commits the JSON result |
-| P0-2 | **Open** (plan added S11) | No committed axe artifact; Desktop and web build are never axe-swept | `docs/experience/A11Y-AXE-PLAN.md` (status "planned, not yet implemented", S11 `bdea9998`); `desktop/src/features/__tests__/a11y-semantics.test.tsx` (dependency-free role/name test, not axe); `scripts/capture-lab-console-screens.mjs`, `desktop/package.json`, `.github/workflows/ci.yml` | Execute the plan: add axe-core as a required dev dependency, sweep Desktop + web build, commit JSON under `desktop/evidence/a11y/`, and fail the QA script when axe is skipped |
+| P0-2 | **Partially fixed** (S15) | No real-browser axe artifact; Desktop web build and lab console are not axe-swept in a browser | S15: `axe-core` `4.14.1` added to `desktop/package.json` + `desktop/package-lock.json`; `desktop/src/features/__tests__/a11y-axe.test.tsx` sweeps SettingsDialog + CommandPalette in jsdom (0 serious/critical, `color-contrast` disabled) and writes committed `desktop/evidence/a11y/axe-report.json`; `docs/experience/A11Y-AXE-PLAN.md` marked implemented; existing `desktop/src/features/__tests__/a11y-semantics.test.tsx` remains; `scripts/capture-lab-console-screens.mjs` still skips axe when missing | Add a Chromium/Playwright axe pass over the built Desktop web shell and lab console at 320/768/1440 with contrast enabled, commit the browser JSON, and make `scripts/capture-lab-console-screens.mjs` fail when axe is missing |
 | P0-3 | **Partially fixed** (S9 `57061d9e`) | No macOS / Windows platform-convention (HIG) review; Windows native smoke unsupported | `docs/experience/HIG-CHECKLIST.md` (evidence map; states no HIG review was performed); `docs/release/desktop-native-e2e.md`, `desktop/src-tauri/tauri.macos.conf.json`, `tauri.windows.conf.json` | Run the checklist on real macOS and Windows hosts and record findings; add a Windows native runner job |
 | P0-4 | **Fixed** (S7 `1613dbe8`) | `docs/experience/INDUSTRY-STANDARDS.md` contradicted `ci.yml` on the contrast gate (said not in CI; it is at `ci.yml:90`) | `docs/experience/INDUSTRY-STANDARDS.md` (contrast row now says wired into CI; old "not in CI" gap row replaced with "Resolved") | None — reconciled in S7 |
 
@@ -356,7 +371,7 @@ Status legend: **Open** = not addressed on main; **Partially fixed** = part of t
 |---|---|---|---|---|
 | P1-1 | **Fixed** (S5 `3da898ab`) | `Ctrl+K` had two listeners (sidebar + shell dispatcher); precedence depended on registration order; `isCommandPaletteShortcut` is test-only | Evidence: `useCommandKeybindings.ts:21-23, 55-72` (single owner), `DesktopSidebar.tsx:215-244` (palette chord removed, only `action.new-thread` remains), tests `useCommandKeybindings.test.tsx` ("owns Ctrl+K…", "does not toggle the palette for Ctrl+K typed into the Sessions search field") and `DesktopSidebar.test.tsx:121-181` | None — keep the tests as the regression guard; `isCommandPaletteShortcut` still exists only for tests |
 | P1-2 | **Fixed** (S5 `3da898ab`; S6 `cf375388`; S13 `4a60c08a`) | Composer slash-command menu had no keyboard navigation, `aria-selected={false}` on every option and no `aria-activedescendant` | Evidence: `Composer.tsx:411-432, 466-524, 632-655` (`↑`/`↓`/`Enter`/`Tab`/`Escape`/`Shift+Tab`, active index, `aria-controls`, `aria-activedescendant`, per-option `aria-selected`); `Composer.test.tsx:144-256`; active CSS highlight `Composer.module.css:278-279` (`.commandMenu button[aria-selected="true"]`, committed in S6 `cf375388`); S13 `4a60c08a` closes the menu on arguments and runs fully typed commands | None - keep the existing tests as the regression guard |
-| P1-3 | **Partially fixed** (S5 `3da898ab` Inspector; S9 `cc5e59ba` sidebar) | `aria-keyshortcuts` missing on palette rows and menu triggers | Fixed: 5 attributes total — `DesktopSidebar.tsx:313, 485, 496` (New thread, Command palette, Settings; remap reflected), tests `DesktopSidebar.test.tsx:171-192`; `Inspector.tsx:287, 316`, tests `InspectorKeyboard.test.tsx:193-200`. Still 0 in `CommandPalette.tsx` rows and menu triggers | Add `aria-keyshortcuts` to palette rows and menu triggers whose chords are known, with assertions in `CommandPalette.test.tsx` |
+| P1-3 | **Partially fixed** (S5 `3da898ab` Inspector; S9 `cc5e59ba` sidebar; S14 `fbde433f` palette rows) | `aria-keyshortcuts` missing on menu triggers | Fixed: 6 production attribute sites — `DesktopSidebar.tsx:313, 485, 496` (New thread, Command palette, Settings; remap reflected), tests `DesktopSidebar.test.tsx:171-192`; `Inspector.tsx:287, 316`, tests `InspectorKeyboard.test.tsx:193-200`; `CommandPalette.tsx:273` on bound, enabled rows (omitted when unbound or disabled), tests `CommandPalette.test.tsx:187-224`. Still 0 on menu triggers | Add `aria-keyshortcuts` to menu triggers whose chords are known, with assertions |
 | P1-4 | **Fixed** (S5 `3da898ab` roving; S7 `5d4d6400` overflow) | Inspector tab strip had no arrow-key roving tabindex (ARIA tabs pattern), and five tabs overflowed at every width | Evidence: `Inspector.tsx:202-218, 284-327` (roving `tabIndex`, `←`/`→`/`Home`/`End`, `aria-controls`/`tabpanel`/`aria-labelledby`), tests `InspectorKeyboard.test.tsx` ("uses a roving tabindex…", "moves selection and focus with ArrowLeft, ArrowRight, Home and End", "keeps click selection working…"); S7 `5d4d6400` makes `.tabs` a horizontal scroller with thin scrollbar and edge fade (`Inspector.module.css:12-73`) and scrolls the active tab into view on every change (`Inspector.tsx:223-235`) | None required; optional follow-ups: add a jsdom assertion for the `scrollIntoView` reveal and refresh the responsive-matrix screenshots |
 | P1-5 | **Fixed** (S7 `fadd4be2`) | 320 px Settings rail (200 px) squeezed content | `SettingsDialog.module.css:398-450` (`@media (max-width: 560px)`: body stacks to one column, rail becomes a horizontal scrollable strip above content instead of being hidden); `SettingsDialog.test.tsx:644-660` asserts the narrow rules | None required; optional: add a width-matrix case and refresh the 320 px screenshot (CSS assertions only today, no rendered capture after the fix) |
 | P1-6 | **Fixed** (S9 `d5d547b7`) | LSP symbol picker source tabs (`role="tab"`) had no arrow-key roving; LSP overlay list lacked `Home`/`End` on the inline handler | `LspSymbolPicker.tsx:154-190` (tabs: ArrowLeft/Right/Home/End with roving `tabIndex`; listbox: ArrowUp/Down/Home/End + `aria-activedescendant`), `:242-266` (tablist/tabs), `:299-313` (listbox/options); tests `LspOverlay.test.tsx:240, 310` | None required; suite not executed in this lane (laptop policy) |
@@ -368,7 +383,7 @@ Status legend: **Open** = not addressed on main; **Partially fixed** = part of t
 | # | Status | Gap | Files | Next step |
 |---|---|---|---|---|
 | P2-1 | **Fixed** (S7 `291ae7cb`) | TUI Help overlay `KEYBOARD_SHORTCUTS` was stale: omitted `Ctrl+Y`, `Ctrl+T`, `Alt+↑/↓`, `PageUp`/`PageDown`, `End`/`Ctrl+End`, `Alt+M`, `Ctrl+U`, the model-switch prompt keys and picker keys | `src/tui/ink/components/HelpOverlay.tsx:36-58`; `src/tui/__tests__/help-overlay.test.tsx:79-124` | None required; the test checks a hard-coded wired-key list, so adding a new handler still means updating that list |
-| P2-2 | **Open** | Command-palette footer strings (`↑↓ navigate`, `↵ select`, `esc close`) and LSP "Symbol source" label are hard-coded English | `CommandPalette.tsx:413-417`, `LspSymbolPicker.tsx:197` | Move into the i18n catalogs (`desktop/src/app/i18n.*.ts`) |
+| P2-2 | **Open** | Command-palette footer strings (`↑↓ navigate`, `↵ select`, `esc close`) and LSP "Symbol source" label are hard-coded English | `CommandPalette.tsx:439-443`, `LspSymbolPicker.tsx:197` | Move into the i18n catalogs (`desktop/src/app/i18n.*.ts`) |
 | P2-3 | **Open** | No user-facing Desktop shortcut cheat-sheet surface; discoverability relies on sidebar hints and palette rows | `desktop/src/features/navigation/CommandPalette.tsx`, `KeybindingsSection.tsx` | Add a read-only "Keyboard shortcuts" list in Settings → Keybindings rendered from `KEYBINDING_COMMANDS` |
 | P2-4 | **Partially fixed** (S13 `864066bc`) | No CLI journey tests, and no TUI journeys for first-run, approval or receipt verify | `src/tui/__tests__/journey.test.tsx` (help overlay open → filter → close → transcript navigation, real Ink TUI under a fake TTY); `src/cli/__tests__/`, `desktop/src/e2e/desktopJourneys.test.tsx` as model | Add mirrored first-run, approval and receipt-verify journeys for the TUI and CLI |
 
@@ -377,17 +392,20 @@ Status legend: **Open** = not addressed on main; **Partially fixed** = part of t
 ## 5. Verification performed for this page
 
 Run from the repository root in the `dirgha-desktop-show` worktree on 2026-12-21
-at `fac85270` (light, read-only commands only; no test suite was executed):
+(light, read-only commands only; no test suite was executed). Rows were first
+read at `fac85270`; the doc gates, the `aria-keyshortcuts` grep and the S15
+palette check were re-run at `a8a53f88` after the S14/S15 updates.
 
 | Check | Command | Result |
 |---|---|---|
-| Docs truth gate | `node scripts/docs-truth.mjs` | `217 files, 0 unsupported claim(s), 29 allowlisted` (exit 0) |
-| Doc paths | `node scripts/check-doc-paths.mjs` | `30 file(s) scanned, 701 path(s) checked, 0 missing, 53 imprecise, 7 exempt (build-output/planned/historical)` (exit 0) — covers every backticked repo-relative path on this page |
-| Public docs | `node scripts/check-public-docs.mjs` | `216 files, 0 finding(s), 0 allowlisted, 2 exempt` (exit 0) |
-| Evidence index | `node scripts/evidence-index.mjs --check` | **FAILS at HEAD, not caused by this page:** `125 orphans exceed the budget of 124` and `docs/EVIDENCE-INDEX.md is stale`. The 125th orphan is `docs/architecture/SECURITY-ARCHITECTURE.md` (committed `0c3d337f`), which is absent from the committed generated index. The three docs edited here were already orphans and stay orphans. Index/config are owned by another lane, so nothing was regenerated. |
+| Docs truth gate | `node scripts/docs-truth.mjs` | `218 files, 0 unsupported claim(s), 29 allowlisted` (exit 0) |
+| Doc paths | `node scripts/check-doc-paths.mjs` | `30 file(s) scanned, 721 path(s) checked, 0 missing, 53 imprecise, 6 exempt (build-output/planned/historical)` (exit 0) — covers every backticked repo-relative path on this page |
+| Public docs | `node scripts/check-public-docs.mjs` | `217 files, 0 finding(s), 0 allowlisted, 2 exempt` (exit 0) |
+| Evidence index | `node scripts/evidence-index.mjs --check` | **FAILS at HEAD, not caused by this page:** `126 orphans exceed the budget of 125` and `docs/EVIDENCE-INDEX.md is stale`. Index/config are owned by another lane, so nothing was regenerated. |
 | Slash command count | `Select-String -Path src/cli/slash/manifest.ts -Pattern '^\s{4}name: "'` | `46` entries, `8` with aliases |
 | Desktop test files | `git ls-files desktop/src` filtered to `*.test.ts(x)`; `git grep -l` for key/ARIA queries | `284` files; `30` contain `keyDown`/`KeyboardEvent`; `42` reference `aria-*`; `104` query by role |
-| `aria-keyshortcuts` | `git grep -n aria-keyshortcuts -- desktop/src` | `5` production attributes: `DesktopSidebar.tsx:313, 485, 496` and `Inspector.tsx:287, 316`; the rest are test assertions and doc comments |
+| `aria-keyshortcuts` | `git grep -n aria-keyshortcuts -- desktop/src` | `6` production attribute sites: `DesktopSidebar.tsx:313, 485, 496`, `Inspector.tsx:287, 316` and `CommandPalette.tsx:273` (per bound, enabled palette row); the rest are test assertions and doc comments |
+| S15 palette initial active option | read `CommandPalette.tsx:154-183` and `CommandPalette.test.tsx` | `a18c50d1` leaves `selectedValue` empty on open so cmdk selects the first available option, and keeps the active option on filter; tests at `CommandPalette.test.tsx:236-279`; not executed in this lane (laptop policy) |
 | §1.3 table size | counted data rows between "### 1.3" and "**Approval card.**" | `48` rows |
 | LSP roving evidence | read `LspSymbolPicker.tsx` and `LspOverlay.test.tsx` | `role="tablist"`/`role="tab"` with `tabIndex={0|-1}` at `:242-266`; `role="listbox"` + `aria-activedescendant` at `:299-313`; tests at `LspOverlay.test.tsx:240` and `:310` |
 | S9/S10/S11/S13 commits present | `git log --oneline -20` at `fac85270` | `d5d547b7`, `cc5e59ba`, `8d47e344`, `46ae4cd0`, `57061d9e`, `bdea9998`, `864066bc`, `2c6a2109` all in history |

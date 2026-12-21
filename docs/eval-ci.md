@@ -1,9 +1,13 @@
 # Offline eval regression gate
 
 `scripts/run-eval-ci.mjs` is the pull-request gate for the eval harness. It runs
-the committed `datasets/eval/regression-smoke.json` suite through the existing
-`runEvalSuite`, artifact verifier, acceptance-command verifier, report diff and
-gate modules. The workflow runs on every pull request and on manual dispatch.
+a committed offline suite (default `datasets/eval/regression-smoke.json`)
+through the existing `runEvalSuite`, artifact verifier, acceptance-command
+verifier, report diff and gate modules. `--suite` takes a manifest path or a
+bare suite name resolved under `datasets/eval/` (`scripts/run-eval-ci.mjs:294-302`),
+so `--suite governed-workflows` runs the four-task
+`datasets/eval/governed-workflows.json` suite through the same gate offline
+after the build. The workflow runs on every pull request and on manual dispatch.
 
 The executor is a deterministic fixture, not a model. It writes known-local
 files, runs the suite's local acceptance commands, and reports zero tokens and
@@ -21,12 +25,15 @@ The runner executes the suite as follows:
    failure-proof test.
 
 It compares the two reports with the harness's `compareReports` function using
-the smoke preset with `maxRegressionPp` tightened to `0`. The gate fails when:
+the `smoke` preset from `src/eval/policy-presets.ts`, with `maxRegressionPp`
+tightened to `0` and `minTotal` lowered to the suite's task count when the suite
+has fewer than five tasks (`minTotal = Math.min(5, tasks.length)`,
+`scripts/run-eval-ci.mjs:324-332`). The gate fails when:
 
 - the good baseline is not fully green;
 - either run stops early or does not produce every task result;
 - any baseline-passing task fails in the candidate;
-- the paired task count falls below the smoke floor;
+- the paired task count falls below the suite floor;
 - the candidate pass rate falls below the baseline.
 
 The JSON report contains the full baseline and candidate reports, the harness
@@ -48,8 +55,13 @@ Node 24 and a built `dist/` are required:
 npm ci
 npm run build
 node scripts/run-eval-ci.mjs
+node scripts/run-eval-ci.mjs --suite governed-workflows
 node --test scripts/__tests__/run-eval-ci.test.mjs
 ```
+
+`--suite governed-workflows` resolves `datasets/eval/governed-workflows.json`
+(four tasks) and runs it with deterministic fixture outputs, no model and no
+network call; the suite itself is described in `docs/eval-harness.md`.
 
 The default report path is `eval-ci-report/report.json`. To reproduce the red
 case manually:
@@ -62,9 +74,10 @@ node scripts/run-eval-ci.mjs --fixture regressed --out eval-ci-report/regressed.
 Other options:
 
 ```text
---suite <path>    Suite manifest (default: datasets/eval/regression-smoke.json)
---out <path>      JSON report path (default: eval-ci-report/report.json)
---fixture <name>  good | regressed (default: good)
+--suite <path|name>  Suite manifest path or suite name under datasets/eval
+                     (default: datasets/eval/regression-smoke.json)
+--out <path>         JSON report path (default: eval-ci-report/report.json)
+--fixture <name>     good | regressed (default: good)
 ```
 
 Exit codes are `0` for pass, `1` for a failed gate or runtime error, and `2` for
@@ -80,9 +93,13 @@ invalid CLI usage. Runtime errors fail closed.
    skipped.
 3. Keep the output compatible with the task's artifact markers/exclusions and
    make the acceptance command pass for the good fixture.
-4. Run the focused tests and the good gate. The CI runner inherits the smoke
-   floor from `src/eval/policy-presets.ts` and only tightens the regression
-   allowance; review that floor whenever the suite's minimum coverage changes.
+4. Run the focused tests and the good gate. The CI runner starts from the
+   `smoke` preset in `src/eval/policy-presets.ts` and sets
+   `minTotal = Math.min(5, tasks.length)` (`scripts/run-eval-ci.mjs:324-332`),
+   so a smaller suite is gated on pairing and zero regressions rather than
+   rejected for size, while `maxRegressionPp` stays pinned to `0`. Review that
+   floor whenever the suite's minimum coverage changes
+   (`docs/eval-harness.md`).
 
 The test suite includes a network-denying preload for the good run. It blocks
 Node HTTP, HTTPS, TCP, TLS, DNS, datagram and `fetch` calls and propagates the
