@@ -1,139 +1,61 @@
-# DESK-03 — Settings search rendered evidence (lane B6)
+# DESK-03 — Settings search rendered evidence (lane B6 + lane L2)
 
-Date: 2026-12-20
-Worktree: `D:\Programs\Capy\workspace\worktrees\avatars-w3-integration`
-Owned path: `desktop/evidence/settings-search/**` (only files written by this
-lane). No source file, script or `package.json` was edited. Only `git status`
-was used; nothing was checked out, rebased, stashed, cleaned or committed.
+Date: 2026-12-20 (captures); status reconciled 2026-12-21 (wave S3 lane B / F5).
+Owned path: `desktop/evidence/settings-search/**`.
 
-## Verdict
+## Verdict (current)
 
 | Item | Status |
 |---|---|
-| Settings search rendered at 320 / 768 / 1440 | **BLOCKED — no search scene in harness** |
-| Nearest existing Settings-dialog scene captured at 320 / 768 / 1440 (light + dark) | **PASS** (6 PNGs, IHDR-verified) |
-| `settings-updates` scene capture | **BLOCKED — harness selector regression** (see below) |
+| Settings search rendered at 320 / 768 / 1440 (light + dark) | **PASS** — 6 PNGs present, IHDR-verified |
+| Historical fallback: Settings dialog on Notifications at 320 / 768 / 1440 (light + dark) | **PASS** — 6 PNGs, IHDR-verified |
+| `settings-updates` scene capture | **RESOLVED in harness** — `General` click scoped to the `Settings sections` navigation landmark |
 
-The README bullet “Responsive screenshots of Settings search at 320 / 768 / 1440
-widths remain to be captured in the evidence pass”
-(`desktop/README.md:42-43`) therefore **remains outstanding**. The six PNGs in
-this directory are the Settings dialog on the **Notifications** section, not the
-open search-results state; see `INDEX.md` for dimensions and byte sizes.
+The earlier lane B6 blocker ("BLOCKED — no search scene in harness") is
+superseded. The `settings-search` scene now exists in both scene lists and was
+captured by the real harness (lane L2, 2026-12-20). The six
+`settings-search-*.png` files in this directory are the real open
+search-results captures; the six `settings-notifications-*.png` files remain as
+historical fallback evidence and are **not** search captures. See `INDEX.md`
+for the per-file table, command log reference, lane L2 status note and IHDR
+verification.
 
-## What was captured instead
+## Files present in this directory
 
-The screenshot harness supports only these flags
-(`desktop/scripts/desktop-screenshots.mjs:55-105`):
-`--widths=`, `--scenes=`, `--themes=`, `--flat`, `--label=`, `--out=`,
-`--chromium=`. `--scenes=` is filtered against the `SCENES` allowlist
-(lines 39-48), and `prepareScene` (lines 199-278) has no action that types into
-the Settings search field. No combination of supported flags can produce the
-open search-results state.
+- `settings-search-{320,768,1440}-{light,dark}.png` — 6 real Settings search
+  captures. Harness path: opens the Settings dialog, types `theme` into the
+  `Search settings` combobox, waits for the `Settings search results` listbox,
+  then captures. Recorded in `run-settings-search.log` (`wrote 6 screenshots`).
+- `settings-notifications-{320,768,1440}-{light,dark}.png` — 6 earlier
+  Notifications-section captures from lane B6 (`run-notifications.log`).
+- `INDEX.md` — generated capture table plus lane L2 status/history and IHDR
+  verification. `run-settings-updates-failure.log` — raw B6 failure output for
+  the historical `settings-updates` selector collision.
 
-`settings-updates` is the closest Settings scene, but it currently fails before
-any screenshot is taken:
+## IHDR verification (re-read from bytes 0-23)
 
-```
-locator.click: Error: strict mode violation:
-getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'General', exact: true })
-resolved to 2 elements:
-  1) <button ... class="_railButton_...">…</button>  (Settings sections rail)
-  2) <button ... class="_crumbLink_...">General</button>  (Breadcrumbs)
-  at prepareScene (desktop/scripts/desktop-screenshots.mjs:252:72)
-```
+| PNG | Signature | Chunk | IHDR width x height | Bytes |
+|---|---|---|---|---:|
+| `settings-search-320-light.png` | `89504e470d0a1a0a` | IHDR | 320x800 | 74933 |
+| `settings-search-320-dark.png` | `89504e470d0a1a0a` | IHDR | 320x800 | 71586 |
+| `settings-search-768-light.png` | `89504e470d0a1a0a` | IHDR | 768x1024 | 151209 |
+| `settings-search-768-dark.png` | `89504e470d0a1a0a` | IHDR | 768x1024 | 147620 |
+| `settings-search-1440-light.png` | `89504e470d0a1a0a` | IHDR | 1440x900 | 213299 |
+| `settings-search-1440-dark.png` | `89504e470d0a1a0a` | IHDR | 1440x900 | 210396 |
 
-(`run-settings-updates-failure.log` holds the raw output.)
+All six dimensions equal the requested viewport. The harness asserts the same
+dimensions itself before writing each file.
 
-The `notifications` scene does run: it opens the real Settings dialog and
-selects the Notifications section. It was captured at all three widths in light
-and dark with:
+## Harness state and reproduce command
 
-```powershell
-cd desktop
-node scripts/desktop-screenshots.mjs --scenes=notifications `
-  --widths=320,768,1440 --themes=light,dark --flat `
-  --label=settings-notifications --out=evidence/settings-search
-```
-
-Output log: `run-notifications.log`.
-The harness itself writes `INDEX.md` (dimensions, bytes, links); this lane
-appended the blocker note and IHDR re-verification section to it.
-
-## Missing scene: exact registration points
-
-Settings search ships and is tested, so this is purely a harness gap:
-
-- Search UI: `desktop/src/features/settings/SettingsDialog.tsx:374-421`
-  (`<input role="combobox" aria-label="Search settings">` at lines 377-403;
-  results list/empty state at lines 422+). It renders inside the normal
-  Settings dialog and needs no new fixture.
-- Harness scene allowlist (script):
-  `desktop/scripts/desktop-screenshots.mjs:39-48` — `SCENES` array.
-  `--scenes=` filters against this at lines 77-82.
-- Harness scene allowlist (app): `desktop/src/screenshot/sceneData.ts:21-30` —
-  `SCREENSHOT_SCENES` array (type guard `isScreenshotScene` at lines 33-37).
-  `sceneData()` already falls through to the default fixture at lines 440-446,
-  so no fixture data needs to change.
-- Harness scene driver: `desktop/scripts/desktop-screenshots.mjs:199-278` —
-  `prepareScene()`; the Settings branches are `notifications` (lines 242-249)
-  and `settings-updates` (lines 250-261).
-
-## Proposed minimal patch (not applied — this lane owns only evidence/)
-
-1. `desktop/scripts/desktop-screenshots.mjs` — add `"settings-search"` to
-   `SCENES` (after `"settings-updates"`, line 45):
-
-```diff
-   "notifications",
-   "settings-updates",
-+  "settings-search",
-   "enterprise-control-plane",
-```
-
-2. `desktop/scripts/desktop-screenshots.mjs` — add a branch in `prepareScene`
-   after the `settings-updates` block (after line 261):
-
-```js
-  if (scene === "settings-search") {
-    const dialog = await openSettings(page, width);
-    const search = dialog.getByRole("combobox", {
-      name: "Search settings",
-    });
-    await search.click();
-    await search.fill("theme");
-    await dialog
-      .getByRole("listbox", { name: "Settings search results" })
-      .waitFor();
-    return;
-  }
-```
-
-3. `desktop/src/screenshot/sceneData.ts` — register the scene so
-   `/screenshot.html?screen=settings-search` is accepted (line 27):
-
-```diff
-   "notifications",
-   "settings-updates",
-+  "settings-search",
-   "enterprise-control-plane",
-```
-
-   (No change to `sceneData()`: the default branch already supplies project,
-   thread, chat history, and settings needed by the Settings dialog.)
-
-Optionally, fix the strict-mode collision in the existing `settings-updates`
-branch at `desktop/scripts/desktop-screenshots.mjs:252` by scoping the click to
-the section rail:
-
-```diff
--    await dialog.getByRole("button", { name: "General", exact: true }).click();
-+    await dialog
-+      .getByLabel("Settings sections")
-+      .getByRole("button", { name: "General", exact: true })
-+      .click();
-```
-
-Once the patch lands, capture the search evidence into this directory with:
+- `desktop/scripts/desktop-screenshots.mjs` — `SCENES` includes
+  `"settings-search"`; `prepareScene` has the `settings-search` branch
+  (types `theme`, waits for the `Settings search results` listbox).
+- `desktop/src/screenshot/sceneData.ts` — `SCREENSHOT_SCENES` includes
+  `"settings-search"`.
+- `desktop/scripts/desktop-screenshots.mjs` — the `settings-updates` branch now
+  scopes the `General` click to `getByRole("navigation", { name: "Settings sections" })`,
+  resolving the B6 strict-mode collision with the breadcrumb link.
 
 ```powershell
 cd desktop
@@ -142,22 +64,18 @@ node scripts/desktop-screenshots.mjs --scenes=settings-search `
   --label=settings-search --out=evidence/settings-search
 ```
 
-(Expected six files: `settings-search-{320,768,1440}-{light,dark}.png`.)
+## Honesty notes
 
-## IHDR verification
-
-Every PNG's signature (`89504e470d0a1a0a`), chunk type (`IHDR`) and
-width/height were read independently from bytes 0-23 and matched the requested
-viewport:
-
-| PNG | Theme | Requested viewport | IHDR width x height | Bytes |
-|---|---|---:|---:|---:|
-| `settings-notifications-320-light.png` | light | 320x800 | 320x800 | 56972 |
-| `settings-notifications-320-dark.png` | dark | 320x800 | 320x800 | 56954 |
-| `settings-notifications-768-light.png` | light | 768x1024 | 768x1024 | 111035 |
-| `settings-notifications-768-dark.png` | dark | 768x1024 | 768x1024 | 110837 |
-| `settings-notifications-1440-light.png` | light | 1440x900 | 1440x900 | 161023 |
-| `settings-notifications-1440-dark.png` | dark | 1440x900 | 1440x900 | 162006 |
-
-The harness also asserts these dimensions itself before writing each file
-(`desktop/scripts/desktop-screenshots.mjs:424-437`), and all six passed.
+- The captures are from the real desktop shell and styles mounted against
+  deterministic fake backends (`src/screenshot/fixtures.ts`); they are not a
+  live sidecar, network or database session.
+- `run-settings-search.log` records the capture run in worktree
+  `D:\Programs\Capy\workspace\worktrees\avatars-w3-integration` on 2026-12-20;
+  the PNGs are the files present here and byte sizes match `INDEX.md`.
+- The two 1440px PNGs exceed the harness's 200 KiB soft budget
+  (213299 and 210396 bytes). This is a size-only warning: the PNG optimizer
+  step needs Python/Pillow, which was unavailable on the capture host, so the
+  lossless captures were kept.
+- Residual drift outside this lane's write area: `desktop/README.md:42-43`
+  still says responsive screenshots of Settings search "remain to be captured
+  in the evidence pass"; this directory now holds those captures.

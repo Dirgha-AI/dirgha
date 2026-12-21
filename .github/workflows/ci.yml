@@ -61,6 +61,9 @@ jobs:
         run: npm run typecheck
       - name: Build
         run: npm run build
+      - name: Offline eval regression gate
+        if: runner.os == 'Linux'
+        run: node scripts/run-eval-ci.mjs
       - name: Offline unit, gateway and launcher tests
         run: npm test
       - name: Coverage gate (safety, auth, providers)
@@ -83,6 +86,10 @@ jobs:
         with:
           node-version: 24
       # No npm ci: the gate scripts use node builtins only.
+      - name: Design conformance (tokens, contrast, raw colours)
+        run: node scripts/design-conformance.mjs --check
+      - name: Docs truth
+        run: node scripts/docs-truth.mjs
       - name: Docs and freeze gates
         run: npm run docs:gates
 
@@ -132,3 +139,5 @@ jobs:
         run: npm test
       - name: Build (web)
         run: npm run build:web
+      - name: Bundle budget gate
+        run: node scripts/check-bundle-budget.mjs check

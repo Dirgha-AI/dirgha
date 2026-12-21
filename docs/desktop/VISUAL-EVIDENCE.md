@@ -1,10 +1,11 @@
 # Desktop visual evidence (rendered screenshot matrix)
 
 Status: rendered PNGs captured on 2026-12-20 with headless Chromium at
-**320x800**, **768x1024** and **1440x900** for eight desktop screens.
+**320x800**, **768x1024** and **1440x900** for nine desktop screens.
 
-All 24 images live under `docs/validation/screenshots/desktop/` with an
-auto-generated `INDEX.md` (path + byte size per cell).
+All 27 images (9 screens × 3 widths) live under
+`docs/validation/screenshots/desktop/` with an auto-generated `INDEX.md`
+(path + byte size per cell).
 
 ## Matrix
 
