@@ -26,9 +26,6 @@ import {
 import { runtimeAdvertisesSteer } from "./features/execution/queue/queueModel";
 import { DesktopSidebar } from "./features/navigation/DesktopSidebar";
 import { createRuntimeLanesClient } from "./features/lanes/lanesClient";
-import {
-  CommandPalette,
-} from "./features/navigation/CommandPalette";
 import { RenameThreadDialog } from "./features/navigation/RenameThreadDialog";
 import type { CommandContext } from "./features/navigation/commands";
 import {
@@ -116,6 +113,12 @@ const WorkflowComposer = lazy(() =>
 const HandoffDialog = lazy(() =>
   import("./features/handoff/HandoffDialog").then((module) => ({
     default: module.HandoffDialog,
+  })),
+);
+// The palette (and cmdk with it) is only needed once the user opens it.
+const CommandPalette = lazy(() =>
+  import("./features/navigation/CommandPalette").then((module) => ({
+    default: module.CommandPalette,
   })),
 );
 
@@ -1200,16 +1203,20 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         }
       />
 
-      <CommandPalette
-        open={commandPaletteOpen}
-        onClose={() => setCommandPaletteOpen(false)}
-        context={commandContext}
-        recentThreads={recentThreads}
-        onSelectThread={selectThreadFromPalette}
-        fileProvider={selectedThread ? paletteFileProvider : undefined}
-        onSelectFile={selectedThread ? openFileFromPalette : undefined}
-        sessionProvider={paletteSessionProvider}
-      />
+      {commandPaletteOpen ? (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open
+            onClose={() => setCommandPaletteOpen(false)}
+            context={commandContext}
+            recentThreads={recentThreads}
+            onSelectThread={selectThreadFromPalette}
+            fileProvider={selectedThread ? paletteFileProvider : undefined}
+            onSelectFile={selectedThread ? openFileFromPalette : undefined}
+            sessionProvider={paletteSessionProvider}
+          />
+        </Suspense>
+      ) : null}
 
       {openInNewWindow.notice ? (
         <div
