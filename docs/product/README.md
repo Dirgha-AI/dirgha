@@ -15,6 +15,7 @@ target/unmeasured. No competitor names. Naming follows the 2026-12-19 owner deci
 | [`03-BENCHMARKS-EVALS-AND-ENGINEERING.md`](03-BENCHMARKS-EVALS-AND-ENGINEERING.md) | Benchmark and eval architecture: what exists (`src/eval/`, eval CI gate, desktop benchmarks, memory harness, design conformance), taxonomy of metrics, 2.3/2.4 target scorecard, engineering practices vs gaps, quantify-this-next backlog |
 | [`04-MODULES-INTEGRATION-AND-OPTIONALITY.md`](04-MODULES-INTEGRATION-AND-OPTIONALITY.md) | How Guard/Scan/Savvy/Pay/Lab/Avatars integrate, what is optional vs always-on, what is in the hot path, performance impact (measured vs unmeasured), optionality risks |
 | [`05-USE-CASE-PITCH-AND-AGENT-GUIDE.md`](05-USE-CASE-PITCH-AND-AGENT-GUIDE.md) | Use-case pitch and routing guide: one-liners, problem/why-now, when humans and agents should use Dirgha (and when not yet), hero use cases with proof, demo script, deck outline, planning business ladder, FAQ, moat/risks |
+| [`06-FIRST-PRINCIPLES-ARCHITECTURE-AND-TARGETS.md`](06-FIRST-PRINCIPLES-ARCHITECTURE-AND-TARGETS.md) | First-principles invariants, target layered architecture and module contract, P0/P1/P2 findings, 2.3/2.4 measurable targets, enterprise-pilot readiness gate, continuous-shipping rules and next waves |
 
 ## Related canonical docs
 
