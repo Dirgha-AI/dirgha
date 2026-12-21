@@ -5,6 +5,7 @@ import {
   render,
   renderHook,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -172,6 +173,34 @@ describe("TabStrip", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "New tab" }));
     expect(onCreateThread).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the tablist tabs-only and the new-tab button beside it", () => {
+    render(
+      <TabStrip
+        threads={[running, idle]}
+        selectedThreadId={running.id}
+        busy={false}
+        onSelectThread={vi.fn()}
+        onCreateThread={vi.fn()}
+      />,
+    );
+
+    const tablist = screen.getByRole("tablist", { name: "Open Sessions" });
+    // Every element inside the tablist is a tab (aria-required-children).
+    expect(
+      Array.from(tablist.querySelectorAll("[role]")).map((element) =>
+        element.getAttribute("role"),
+      ),
+    ).toEqual(["tab", "tab"]);
+    expect(within(tablist).getAllByRole("tab")).toHaveLength(2);
+    expect(tablist.querySelector("button:not([role='tab'])")).toBeNull();
+
+    // The new-tab button lives beside the tablist, not inside it.
+    const newTab = screen.getByRole("button", { name: "New tab" });
+    expect(tablist.contains(newTab)).toBe(false);
+    expect(newTab.previousElementSibling).toBe(tablist);
+    expect(newTab.getAttribute("aria-keyshortcuts")).toBe("Control+N");
   });
 
   it("exposes the real global new-Session binding on the new-tab button", () => {

@@ -60,13 +60,13 @@ export function TabStrip({
   if (visible.length === 0) return null;
 
   return (
-    <div
-      className={styles.strip}
-      role="tablist"
-      aria-label={t("shell.tabs.label", "Open Sessions")}
-      aria-busy={busy}
-    >
-      <div className={styles.tabs}>
+    <div className={styles.strip} aria-busy={busy}>
+      <div
+        className={styles.tabs}
+        role="tablist"
+        aria-label={t("shell.tabs.label", "Open Sessions")}
+        aria-busy={busy}
+      >
         {visible.map((thread) => {
           const active = thread.id === selectedThreadId;
           return (
