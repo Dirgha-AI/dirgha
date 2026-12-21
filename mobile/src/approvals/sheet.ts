@@ -5,7 +5,7 @@
  * title and summary, a polite live region for state changes, and two buttons
  * kept in the DOM (aria-disabled, never removed) so a screen reader can reach
  * the reason an action is unavailable. Everything is fluid down to 320px:
- * no fixed widths, wrapping actions, 44px touch targets.
+ * no fixed widths, wrapping actions, 48px touch targets.
  *
  * Both approve and deny need a second tap (confirm). The first tap only arms
  * the button for a short window; approve additionally goes through the
@@ -244,7 +244,7 @@ export function renderApprovalSheet(model: ApprovalSheetModel): string {
 /**
  * 320px-first styling for the sheet. Kept next to the markup so the layout
  * contract is testable without a browser: fluid width, wrapping actions,
- * 44px targets, no fixed width above the smallest phone.
+ * 48px targets, no fixed width above the smallest phone.
  */
 export const APPROVAL_SHEET_CSS = `
 .approval-sheet {
@@ -277,7 +277,7 @@ export const APPROVAL_SHEET_CSS = `
 .approval-sheet__button {
   flex: 1 1 9rem;
   min-width: 0;
-  min-height: 2.75rem;
+  min-height: 3rem;
   padding: 0.75rem 1rem;
   border-radius: 0.75rem;
   border: 1px solid currentColor;

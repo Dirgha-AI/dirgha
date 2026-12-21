@@ -395,23 +395,18 @@ test("hostile approval ids cannot break aria wiring", () => {
   assert.ok(labelledBy && ids.has(labelledBy));
 });
 
-test("declared action target meets iOS 44pt but is below Android 48dp", () => {
+test("declared action target meets both iOS 44pt and Android 48dp", () => {
   const buttonBlock = /\.approval-sheet__button\s*\{([^}]*)\}/.exec(APPROVAL_SHEET_CSS)?.[1] ?? "";
   const declared = /min-height:\s*([\d.]+)rem/.exec(buttonBlock);
   assert.ok(declared, "the sheet declares a minimum target height");
   const heightDp = Number(declared[1]) * 16;
-  assert.equal(heightDp, 44, "2.75rem at the 16px root");
+  assert.equal(heightDp, 48, "3rem at the 16px root");
 
   const actions: A11yNode[] = [
     { id: "approve", role: "button", label: "Approve", widthDp: 144, heightDp },
     { id: "deny", role: "button", label: "Deny", widthDp: 144, heightDp },
   ];
   assert.deepEqual(auditA11y(actions, { minTouchTargetDp: 44 }), []);
-  // Android's platform minimum is 48dp, so the current 44px target is flagged.
-  // This documents the gap instead of hiding it; raising the CSS to 3rem
-  // should update this expectation.
-  assert.deepEqual(
-    auditA11y(actions).map((finding) => finding.rule),
-    ["small-touch-target", "small-touch-target"],
-  );
+  // 48px clears Android's 48dp platform minimum as well as iOS 44pt.
+  assert.deepEqual(auditA11y(actions), []);
 });
