@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- **Browser QA: reap the whole Chrome process group on close.** On macOS
+  helper processes could outlive the browser process, leaving an orphan
+  (`countMatchingProcesses("dirgha-bqa-chrome-") === 1`). `closeChromium` now
+  waits for the detached process group to empty (then SIGKILLs it) before
+  removing the temporary profile.
+
 - **Gateway 413: keep the connection open while draining a rejected upload.**
   `Connection: close` plus an early close still reset a client that was
   mid-upload (the macOS `ECONNRESET` on the 10 MB test). The 413 and 400

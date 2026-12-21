@@ -513,6 +513,25 @@ export async function launchChromium(options: LaunchOptions): Promise<BrowserHan
   };
 }
 
+/** True while any process remains in the child's process group. */
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForGroupExit(pid: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!groupAlive(pid)) return true;
+    await sleep(50);
+  }
+  return !groupAlive(pid);
+}
+
 export async function closeChromium(handle: BrowserHandle | undefined): Promise<void> {
   if (!handle) return;
   try {
@@ -520,10 +539,17 @@ export async function closeChromium(handle: BrowserHandle | undefined): Promise<
   } catch {
     /* ignore */
   }
+  const pid = handle.child.pid;
+  const grouped = process.platform !== "win32" && typeof pid === "number" && pid > 0;
   killTree(handle.child, "SIGTERM");
-  if (!(await waitForExit(handle.child, 1500))) {
+  const mainExited = await waitForExit(handle.child, 1500);
+  // Helper processes (renderer/GPU/network) can outlive the browser process
+  // on macOS; wait for the whole detached group, then force-kill it.
+  const groupExited = grouped ? await waitForGroupExit(pid, 1500) : true;
+  if (!mainExited || !groupExited) {
     killTree(handle.child, "SIGKILL");
     await waitForExit(handle.child, 500);
+    if (grouped) await waitForGroupExit(pid, 800);
   }
   await rm(handle.userDataDir, { recursive: true, force: true }).catch(() => {});
 }
