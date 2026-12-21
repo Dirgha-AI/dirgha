@@ -44,11 +44,11 @@ export class SavvyBrowserBridge implements BrowserBridge {
     const health = await this.client.health();
     if (!health.available) {
       throw new Error(
-        `Savvy engine unavailable: ${health.reason ?? "unknown reason"}`,
+        `Dirgha Computer Use engine unavailable: ${health.reason ?? "unknown reason"}`,
       );
     }
     this.url = url;
-    return { url, title: "Savvy computer-use" };
+    return { url, title: "Dirgha Computer Use" };
   }
 
   private async ensureTask(): Promise<string> {
@@ -69,16 +69,16 @@ export class SavvyBrowserBridge implements BrowserBridge {
 
   async screenshot(): Promise<BrowserScreenshot> {
     if (!this.currentTaskId) {
-      throw new Error("No Savvy task is running yet");
+      throw new Error("No Dirgha Computer Use task is running yet");
     }
     const shots = await this.client.screenshots(this.currentTaskId);
     const latest = shots[shots.length - 1];
     if (!latest) {
-      throw new Error("No screenshot is available from the Savvy engine yet");
+      throw new Error("No screenshot is available from the Dirgha Computer Use engine yet");
     }
     if (latest.mediaType !== "image/png") {
       throw new Error(
-        `Savvy returned ${latest.mediaType}; the browser artifact expects image/png`,
+        `The Dirgha Computer Use engine returned ${latest.mediaType}; the browser artifact expects image/png`,
       );
     }
     await this.syncEvents();

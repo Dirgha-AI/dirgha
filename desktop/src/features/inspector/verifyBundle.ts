@@ -78,7 +78,7 @@ export function parseBundle(text: string): BundleParse {
     return {
       ok: false,
       error:
-        "That object has no `entries` array, so it is not a Lokahi trace bundle.",
+        "That object has no `entries` array, so it is not a Dirgha Guard trace bundle.",
     };
   }
   return {

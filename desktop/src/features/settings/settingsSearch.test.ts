@@ -54,12 +54,12 @@ describe("settings search index", () => {
     expect(groups.length).toBeGreaterThan(0);
     expect(groups[0].sectionId).toBe("general");
     const top = groups[0].results[0];
-    expect(top.entry.title).toBe("Savvy");
+    expect(top.entry.title).toBe("Dirgha Computer Use (Savvy)");
     expect(top.entry.anchor).toBe(SETTINGS_ANCHORS.savvy);
     expect(top.entry.keys).toContain("savvy.enabled");
     expect(top.entry.keys).toContain("dirgha.savvy.enabled");
     expect(findSettingsSearchEntryByAnchor(SETTINGS_ANCHORS.savvy)?.title).toBe(
-      "Savvy",
+      "Dirgha Computer Use (Savvy)",
     );
   });
 
@@ -81,7 +81,7 @@ describe("settings search index", () => {
       "Permissions",
     );
     expect(searchSettings("computer use")[0].results[0].entry.title).toBe(
-      "Savvy",
+      "Dirgha Computer Use (Savvy)",
     );
 
     const modelTitles = flatEntries("models").map((entry) => entry.title);

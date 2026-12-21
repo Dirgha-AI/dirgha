@@ -83,7 +83,7 @@ export function VerifyPanelView({
         <p className={styles.lede}>
           {t(
             "verify.description",
-            "Paste a Lokahi trace bundle, or a stored trace record that contains one. Verification recomputes the hash chain and checks the Ed25519 signature against the signer's public key; it never re-signs anything.",
+            "Paste a Dirgha Guard trace bundle, or a stored trace record that contains one. Verification recomputes the hash chain and checks the Ed25519 signature against the signer's public key; it never re-signs anything.",
           )}
         </p>
 

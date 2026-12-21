@@ -112,9 +112,9 @@ export const ZH_CN: Record<string, string> = {
   "settings.search.empty": "没有与“{{query}}”匹配的设置。",
   "settings.search.results": "设置搜索结果",
   "settings.breadcrumbs": "面包屑导航",
-  "settings.savvy.title": "Savvy",
-  "settings.savvy.toggleLabel": "启用 Savvy 计算机操作（实验性）",
-  "settings.savvy.statusDisabled": "Savvy 已禁用。",
+  "settings.savvy.title": "Dirgha Computer Use（Savvy）",
+  "settings.savvy.toggleLabel": "启用 Dirgha Computer Use（实验性）",
+  "settings.savvy.statusDisabled": "Dirgha Computer Use 已禁用。",
   // General rows
   "settings.preset.title": "智能体预设",
   "settings.preset.label": "新会话默认使用",

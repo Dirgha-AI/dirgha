@@ -64,8 +64,8 @@ export function ComputerUsePanel({ client = null }: ComputerUsePanelProps) {
           {run.health === null
             ? t("computer.checking", "Checking engine…")
             : available
-              ? t("computer.engineReady", "Savvy engine available")
-              : t("computer.engineUnavailable", "Savvy engine unavailable")}
+              ? t("computer.engineReady", "Dirgha Computer Use engine available")
+              : t("computer.engineUnavailable", "Dirgha Computer Use engine unavailable")}
         </span>
       </header>
 

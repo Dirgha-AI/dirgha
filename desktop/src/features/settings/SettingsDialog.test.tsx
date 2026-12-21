@@ -31,6 +31,7 @@ import {
   settingsSectionsForGroup,
   type SettingsSectionId,
 } from "./settingsSections";
+import { SETTINGS_SEARCH_ENTRIES } from "./settingsSearch";
 import { contextMeterData } from "./sections/ContextMeterCard";
 
 const settings: SettingsSnapshot = {
@@ -217,6 +218,35 @@ describe("settings section registry (T-238 IA)", () => {
     expect(normalizeSettingsSectionId(undefined)).toBe("general");
     expect(normalizeSettingsSectionId("no-such-section")).toBe("general");
   });
+
+  it("describes the backed Identity & access page honestly in search", () => {
+    // The section reads a real panel (control-plane client, or its own
+    // "not configured" state), so the search row must not call it missing.
+    const section = SETTINGS_SECTIONS.find(
+      (candidate) => candidate.id === "identity-access",
+    );
+    expect(section?.availability).toBe("available");
+    const entry = SETTINGS_SEARCH_ENTRIES.find(
+      (candidate) => candidate.id === "section.identity-access",
+    );
+    expect(entry).toBeTruthy();
+    expect(entry?.description).not.toMatch(/not available|not connected/i);
+    expect(entry?.description).toMatch(/control-plane/);
+  });
+
+  it("points every placeholder's search row at a surface that exists", () => {
+    for (const section of SETTINGS_SECTIONS.filter(
+      (candidate) => candidate.availability === "unavailable",
+    )) {
+      const entry = SETTINGS_SEARCH_ENTRIES.find(
+        (candidate) => candidate.id === `section.${section.id}`,
+      );
+      expect(entry).toBeTruthy();
+      // Same shape as the page: what Settings does not do, then where it is.
+      expect(entry?.description).toMatch(/^Not (configured|managed) in Settings;/);
+      expect(entry?.description).toMatch(/Inspector|Enterprise workspace/);
+    }
+  });
 });
 
 describe("context meter data", () => {
@@ -297,11 +327,11 @@ describe("Settings dialog navigation", () => {
     ).toBeTruthy();
     // General carries the Savvy opt-in card, off by default.
     expect(
-      within(dialog).getByRole("heading", { name: "Savvy" }),
+      within(dialog).getByRole("heading", { name: "Dirgha Computer Use (Savvy)" }),
     ).toBeTruthy();
     expect(
       within(dialog).getByLabelText(
-        "Enable Savvy computer use (experimental)",
+        "Enable Dirgha Computer Use (experimental)",
       ),
     ).toHaveProperty("checked", false);
 
@@ -402,6 +432,60 @@ describe("Settings dialog navigation", () => {
       ).toHaveLength(0);
     }
   });
+
+  it("labels every placeholder the same way and says where the data lives today", async () => {
+    const dialog = await renderDialog();
+    const rail = nav(dialog);
+    const unavailable = SETTINGS_SECTIONS.filter(
+      (section) => section.availability === "unavailable",
+    );
+    // Each placeholder's `Missing` line names its own subject: no shared
+    // boilerplate standing in for the answer.
+    const subjects: Record<string, RegExp> = {
+      "git-prs": /Git|pull request/i,
+      policy: /policy/i,
+      members: /member|role/i,
+      billing: /plan|payment|invoice/i,
+      activity: /activity|runs?/i,
+      "audit-log": /audit/i,
+    };
+    const whereLines: string[] = [];
+    for (const section of unavailable) {
+      fireEvent.click(within(rail).getByRole("button", { name: section.label }));
+      const heading = await within(dialog).findByRole("heading", {
+        name: section.label,
+      });
+      const container = heading.closest("section") as HTMLElement;
+      // Same four parts, same order, for every placeholder.
+      expect(container.getAttribute("data-settings-unavailable")).toBe(
+        section.id,
+      );
+      expect(within(container).getByText("Not available yet")).toBeTruthy();
+      const missing = container.querySelector("[data-settings-missing]");
+      expect(missing).toBeTruthy();
+      expect(missing?.textContent).toContain("Missing");
+      const subject = subjects[section.id];
+      expect(subject).toBeTruthy();
+      expect(missing?.textContent ?? "").toMatch(subject);
+      const where = container.querySelector("[data-settings-where]");
+      expect(where).toBeTruthy();
+      expect(where?.textContent).toContain("Where to find it today");
+      // A pointer to a surface that exists in this build, not a promise.
+      expect(where?.textContent ?? "").toMatch(
+        /Inspector|Enterprise workspace|General/,
+      );
+      expect(where?.textContent ?? "").not.toMatch(
+        /coming soon|stay tuned|in a future release/i,
+      );
+      // Nothing that can be mistaken for a working control.
+      expect(
+        container.querySelectorAll("button, input, select, textarea, a[href]"),
+      ).toHaveLength(0);
+      whereLines.push(`${section.id}: ${where?.textContent ?? ""}`);
+    }
+    // Distinct answers, not one paragraph reused six times.
+    expect(new Set(whereLines).size).toBe(whereLines.length);
+  });
 });
 
 describe("Settings search and navigation (D2)", () => {
@@ -431,7 +515,7 @@ describe("Settings search and navigation (D2)", () => {
     const option = within(group).getAllByRole("option")[0];
     expect(option.getAttribute("aria-selected")).toBe("true");
     expect(search.getAttribute("aria-activedescendant")).toBe(option.id);
-    expect(within(option).getByText("Savvy")).toBeTruthy();
+    expect(within(option).getByText("Dirgha Computer Use (Savvy)")).toBeTruthy();
     expect(within(option).getByText(/computer-use safety layer/i)).toBeTruthy();
   });
 
@@ -454,13 +538,13 @@ describe("Settings search and navigation (D2)", () => {
     expect(savvyCard?.getAttribute("data-settings-highlight")).toBe("true");
     expect(document.activeElement).toBe(savvyCard);
     expect(
-      within(dialog).getByRole("heading", { name: "Savvy" }),
+      within(dialog).getByRole("heading", { name: "Dirgha Computer Use (Savvy)" }),
     ).toBeTruthy();
     const breadcrumbs = within(dialog).getByRole("navigation", {
       name: "Breadcrumbs",
     });
     expect(within(breadcrumbs).getByText("Organization")).toBeTruthy();
-    expect(within(breadcrumbs).getByText("Savvy").getAttribute("aria-current")).toBe(
+    expect(within(breadcrumbs).getByText("Dirgha Computer Use (Savvy)").getAttribute("aria-current")).toBe(
       "page",
     );
   });

@@ -82,7 +82,7 @@ const SECTION_SEARCH_META: Record<SettingsSectionId, SectionSearchMeta> = {
   },
   "git-prs": {
     description:
-      "Git and pull-request settings are not connected to Desktop yet.",
+      "Not configured in Settings; the Inspector's git tab shows branch, changed files and pull requests.",
     keywords: [
       "git",
       "pull request",
@@ -138,7 +138,7 @@ const SECTION_SEARCH_META: Record<SettingsSectionId, SectionSearchMeta> = {
   },
   general: {
     description:
-      "Machine-local defaults: Session access, language, appearance, Savvy, background service, updates, and diagnostics.",
+      "Machine-local defaults: Session access, language, appearance, Dirgha Computer Use, background service, updates, and diagnostics.",
     keywords: [
       "general",
       "settings",
@@ -181,7 +181,7 @@ const SECTION_SEARCH_META: Record<SettingsSectionId, SectionSearchMeta> = {
   },
   "identity-access": {
     description:
-      "Sign-in, single sign-on, and identity-provider settings are not available in Desktop settings yet.",
+      "Account, workspace membership and single sign-on state read through the control-plane connection.",
     keywords: [
       "identity",
       "access",
@@ -197,7 +197,7 @@ const SECTION_SEARCH_META: Record<SettingsSectionId, SectionSearchMeta> = {
   },
   policy: {
     description:
-      "Organization policy is managed outside Desktop settings and is not available here yet.",
+      "Not configured in Settings; the Enterprise workspace reads policy manifests from the control plane.",
     keywords: [
       "policy",
       "policies",
@@ -210,13 +210,14 @@ const SECTION_SEARCH_META: Record<SettingsSectionId, SectionSearchMeta> = {
     keys: ["security.accessPreset", "policy"],
   },
   members: {
-    description: "Member management is not available in Desktop settings yet.",
+    description:
+      "Not managed in Settings; the Enterprise workspace lists members and invitations.",
     keywords: ["members", "member", "users", "team", "invitations", "roles"],
     keys: ["members"],
   },
   billing: {
     description:
-      "Billing and subscription management is not available in Desktop settings yet.",
+      "Not managed in Settings; the Enterprise workspace shows plan, seats and invoices.",
     keywords: [
       "billing",
       "subscription",
@@ -242,13 +243,13 @@ const SECTION_SEARCH_META: Record<SettingsSectionId, SectionSearchMeta> = {
   },
   activity: {
     description:
-      "Organization activity reporting is not available in Desktop settings yet.",
+      "Not configured in Settings; the Enterprise workspace lists recent runs and exports them.",
     keywords: ["activity", "events", "timeline", "history", "reporting"],
     keys: ["activity"],
   },
   "audit-log": {
     description:
-      "Audit log review and export is not available in Desktop settings yet.",
+      "Not configured in Settings; the Enterprise workspace searches and exports audit traces.",
     keywords: [
       "audit",
       "audit log",
@@ -349,7 +350,7 @@ const CARD_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     id: "general.savvy",
     sectionId: "general",
     titleKey: "settings.savvy.title",
-    title: "Savvy",
+    title: "Dirgha Computer Use (Savvy)",
     description:
       "Optional computer-use safety layer opt-in, off by default and managed through the CLI.",
     keywords: [

@@ -46,7 +46,7 @@ describe("SavvyBrowserBridge", () => {
     const fake = new FakeDesktopSavvyClient();
     const bridge = new SavvyBrowserBridge(fake);
     await bridge.load("http://localhost:3000/");
-    await expect(bridge.screenshot()).rejects.toThrow(/No Savvy task/);
+    await expect(bridge.screenshot()).rejects.toThrow(/No Dirgha Computer Use task/);
     await bridge.runStep({ id: "s1", kind: "read", label: "read page", target: "" });
     await expect(bridge.screenshot()).rejects.toThrow(/No screenshot/);
 
@@ -79,7 +79,7 @@ describe("SavvyBrowserBridge", () => {
       health: { available: false, reason: "no engine" },
     });
     await expect(new SavvyBrowserBridge(offline).load("http://localhost:3000/")).rejects.toThrow(
-      /Savvy engine unavailable: no engine/,
+      /Dirgha Computer Use engine unavailable: no engine/,
     );
 
     const fake = new FakeDesktopSavvyClient();

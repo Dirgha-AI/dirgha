@@ -128,7 +128,7 @@ export function useComputerTask(client: SavvyTaskClient | null): ComputerTaskCon
     if (!client) {
       setHealth({
         available: false,
-        reason: "No Savvy bridge is attached to the desktop",
+        reason: "No Dirgha Computer Use bridge is attached to the desktop",
         engine: null,
         version: null,
       });
@@ -218,9 +218,9 @@ export function useComputerTask(client: SavvyTaskClient | null): ComputerTaskCon
     .map((event) => ({ ...event.approval!, seq: event.seq }));
 
   const unavailableReason = !client
-    ? "No Savvy bridge is attached to the desktop"
+    ? "No Dirgha Computer Use bridge is attached to the desktop"
     : health && !health.available
-      ? health.reason ?? "Savvy engine is unavailable"
+      ? health.reason ?? "Dirgha Computer Use engine is unavailable"
       : null;
 
   return {

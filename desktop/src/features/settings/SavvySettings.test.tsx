@@ -63,13 +63,13 @@ describe("SavvySettings", () => {
     render(<SavvySettings runtime={makeRuntime(request)} />);
 
     const toggle = await screen.findByLabelText(
-      "Enable Savvy computer use (experimental)",
+      "Enable Dirgha Computer Use (experimental)",
     );
     expect(toggle).toHaveProperty("type", "checkbox");
     expect(toggle).toHaveProperty("checked", false);
     expect(request).toHaveBeenCalledWith("savvy/status", {});
     const region = screen.getByRole("status");
-    expect(region.textContent).toBe("Savvy is disabled.");
+    expect(region.textContent).toBe("Dirgha Computer Use is disabled.");
     expect(region.getAttribute("data-connection")).toBe("rpc");
     expect(screen.getByText(/CLI config: \/home\/tester\/\.dirgha/)).toBeTruthy();
     expect(window.localStorage.getItem(SAVVY_ENABLED_KEY)).toBeNull();
@@ -88,7 +88,7 @@ describe("SavvySettings", () => {
     render(<SavvySettings runtime={makeRuntime(request)} />);
 
     const toggle = await screen.findByLabelText(
-      "Enable Savvy computer use (experimental)",
+      "Enable Dirgha Computer Use (experimental)",
     );
     fireEvent.click(toggle);
 
@@ -117,7 +117,7 @@ describe("SavvySettings", () => {
     render(<SavvySettings runtime={makeRuntime(request)} />);
 
     const toggle = await screen.findByLabelText(
-      "Enable Savvy computer use (experimental)",
+      "Enable Dirgha Computer Use (experimental)",
     );
     expect(toggle).toHaveProperty("checked", true);
     expect(screen.getByRole("status").textContent).toMatch(/no savvy executable was found/i);
@@ -129,7 +129,7 @@ describe("SavvySettings", () => {
     render(<SavvySettings />);
 
     const toggle = await screen.findByLabelText(
-      "Enable Savvy computer use (experimental)",
+      "Enable Dirgha Computer Use (experimental)",
     );
     expect(toggle).toHaveProperty("checked", true);
     const region = screen.getByRole("status");
@@ -150,7 +150,7 @@ describe("SavvySettings", () => {
     render(<SavvySettings runtime={makeRuntime(request)} />);
 
     const toggle = await screen.findByLabelText(
-      "Enable Savvy computer use (experimental)",
+      "Enable Dirgha Computer Use (experimental)",
     );
     fireEvent.click(toggle);
 
@@ -172,7 +172,7 @@ describe("SavvySettings", () => {
   it("states the opt-in, CLI requirement, and guardrails honestly", async () => {
     const request = vi.fn(async () => status());
     render(<SavvySettings runtime={makeRuntime(request)} />);
-    expect(await screen.findByRole("heading", { name: "Savvy" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Dirgha Computer Use (Savvy)" })).toBeTruthy();
     expect(
       screen.getByText(/optional computer-use safety layer/i),
     ).toBeTruthy();
@@ -181,15 +181,15 @@ describe("SavvySettings", () => {
     expect(screen.getByText(/Desktop never installs, probes, or starts it/i)).toBeTruthy();
     expect(
       screen.getByText(
-        /Savvy runs through the Dirgha CLI MCP integration when installed and enabled there\./,
+        /Dirgha Computer Use runs through the Dirgha CLI MCP integration when installed and enabled there\./,
       ),
     ).toBeTruthy();
     expect(
-      screen.getByText(/Desktop does not probe, install, or start Savvy/i),
+      screen.getByText(/Desktop does not probe, install, or start it/i),
     ).toBeTruthy();
 
     expect(
-      screen.getByRole("heading", { name: "What Savvy does" }),
+      screen.getByRole("heading", { name: "What Dirgha Computer Use does" }),
     ).toBeTruthy();
     for (const capability of ["Observe", "Plan", "Gate", "Act", "Receipt"]) {
       expect(screen.getByText(capability)).toBeTruthy();
@@ -206,7 +206,7 @@ describe("SavvySettings", () => {
     );
     render(<SavvySettings runtime={makeRuntime(request)} />);
     const toggle = await screen.findByLabelText(
-      "Enable Savvy computer use (experimental)",
+      "Enable Dirgha Computer Use (experimental)",
     );
     fireEvent.click(toggle);
     await waitFor(() => expect(request).toHaveBeenCalledTimes(2));

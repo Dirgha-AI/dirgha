@@ -50,7 +50,7 @@ describe("ComputerUsePanel", () => {
     const fake = new FakeDesktopSavvyClient();
     const { container } = render(<ComputerUsePanel client={fake} />);
     await waitFor(() =>
-      expect(screen.getByText("Savvy engine available")).toBeTruthy(),
+      expect(screen.getByText("Dirgha Computer Use engine available")).toBeTruthy(),
     );
     const root = container.querySelector("[data-layout]");
     expect(root?.getAttribute("data-layout")).toBe(layout);
@@ -64,7 +64,7 @@ describe("ComputerUsePanel", () => {
     const fake = new FakeDesktopSavvyClient();
     render(<ComputerUsePanel client={fake} />);
     await waitFor(() =>
-      expect(screen.getByText("Savvy engine available")).toBeTruthy(),
+      expect(screen.getByText("Dirgha Computer Use engine available")).toBeTruthy(),
     );
     fireEvent.change(screen.getByLabelText("Task intent"), {
       target: { value: "File the invoice" },
@@ -88,7 +88,7 @@ describe("ComputerUsePanel", () => {
     const fake = new FakeDesktopSavvyClient();
     render(<ComputerUsePanel client={fake} />);
     await waitFor(() =>
-      expect(screen.getByText("Savvy engine available")).toBeTruthy(),
+      expect(screen.getByText("Dirgha Computer Use engine available")).toBeTruthy(),
     );
     fireEvent.change(screen.getByLabelText("Task intent"), {
       target: { value: "Submit the form" },
@@ -118,7 +118,7 @@ describe("ComputerUsePanel", () => {
     const fake = new FakeDesktopSavvyClient();
     render(<ComputerUsePanel client={fake} />);
     await waitFor(() =>
-      expect(screen.getByText("Savvy engine available")).toBeTruthy(),
+      expect(screen.getByText("Dirgha Computer Use engine available")).toBeTruthy(),
     );
     fireEvent.change(screen.getByLabelText("Task intent"), {
       target: { value: "Clean up" },
@@ -141,7 +141,7 @@ describe("ComputerUsePanel", () => {
     const fake = new FakeDesktopSavvyClient();
     render(<ComputerUsePanel client={fake} />);
     await waitFor(() =>
-      expect(screen.getByText("Savvy engine available")).toBeTruthy(),
+      expect(screen.getByText("Dirgha Computer Use engine available")).toBeTruthy(),
     );
     fireEvent.change(screen.getByLabelText("Task intent"), {
       target: { value: "Open report" },
@@ -170,10 +170,10 @@ describe("ComputerUsePanel", () => {
   it("shows an honest offline state when no bridge is attached", async () => {
     const { container } = render(<ComputerUsePanel client={null} />);
     await waitFor(() =>
-      expect(screen.getByText("Savvy engine unavailable")).toBeTruthy(),
+      expect(screen.getByText("Dirgha Computer Use engine unavailable")).toBeTruthy(),
     );
     expect(screen.getByRole("alert").textContent).toContain(
-      "No Savvy bridge is attached to the desktop",
+      "No Dirgha Computer Use bridge is attached to the desktop",
     );
     expect(
       container.querySelector("[data-engine-available]")?.getAttribute("data-engine-available"),
@@ -189,7 +189,7 @@ describe("ComputerUsePanel", () => {
     });
     render(<ComputerUsePanel client={fake} />);
     await waitFor(() =>
-      expect(screen.getByText("Savvy engine unavailable")).toBeTruthy(),
+      expect(screen.getByText("Dirgha Computer Use engine unavailable")).toBeTruthy(),
     );
     expect(screen.getByRole("alert").textContent).toContain(
       "Savvy executable not found",

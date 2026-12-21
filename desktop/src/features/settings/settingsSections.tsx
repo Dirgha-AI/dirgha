@@ -14,7 +14,7 @@
  *
  * Every section is either backed by a real page (`availability: "available"`)
  * or renders the honest unavailable state from `UnavailableSection` — never a
- * dead button.
+ * dead button, and never a disabled control that looks usable.
  */
 
 import type { ComponentType } from "react";
@@ -106,42 +106,71 @@ export interface SettingsSection extends SettingsSectionMeta {
   component: ComponentType<SettingsSectionProps>;
 }
 
-const gitPrsUnavailable = unavailableSettingsSection(
-  "settings.section.gitPrs",
-  "Git & PRs",
-  "settings.unavailable.gitPrs",
-  "Git and pull-request settings are not connected to Desktop yet. Repository changes are reviewed in the workspace inspector, not from Settings.",
-);
-const policyUnavailable = unavailableSettingsSection(
-  "settings.section.policy",
-  "Policy",
-  "settings.unavailable.policy",
-  "Organization policy is managed outside Desktop settings and is not available here yet. The default Session access preset remains in General.",
-);
-const membersUnavailable = unavailableSettingsSection(
-  "settings.section.members",
-  "Members",
-  "settings.unavailable.members",
-  "Member management is not available in Desktop settings yet.",
-);
-const billingUnavailable = unavailableSettingsSection(
-  "settings.section.billing",
-  "Billing",
-  "settings.unavailable.billing",
-  "Billing and subscription management is not available in Desktop settings yet.",
-);
-const activityUnavailable = unavailableSettingsSection(
-  "settings.section.activity",
-  "Activity",
-  "settings.unavailable.activity",
-  "Organization activity reporting is not available in Desktop settings yet.",
-);
-const auditUnavailable = unavailableSettingsSection(
-  "settings.section.auditLog",
-  "Audit log",
-  "settings.unavailable.auditLog",
-  "Audit log review and export is not available in Desktop settings yet. Local diagnostics remain in General.",
-);
+// Every placeholder says the same two things: what Settings cannot do yet,
+// and which real surface already holds that information (DESK-01). The
+// pointers name only in-app places verified to exist in this build — the
+// Inspector's git tab, the Enterprise workspace, General diagnostics.
+
+const gitPrsUnavailable = unavailableSettingsSection("git-prs", {
+  titleKey: "settings.section.gitPrs",
+  title: "Git & PRs",
+  missingKey: "settings.unavailable.gitPrs",
+  missing:
+    "Git and pull-request settings are not configured from Desktop Settings; nothing here writes a commit, branch or pull request.",
+  whereKey: "settings.unavailable.gitPrsWhere",
+  where:
+    "The Inspector's git tab, opened with a Session, reads the branch, changed files and pull requests from the app server, and states the reason when pull requests cannot be read.",
+});
+const policyUnavailable = unavailableSettingsSection("policy", {
+  titleKey: "settings.section.policy",
+  title: "Policy",
+  missingKey: "settings.unavailable.policy",
+  missing:
+    "Organization policy is not configured from Desktop Settings; policy manifests are published and signed outside this app.",
+  whereKey: "settings.unavailable.policyWhere",
+  where:
+    "The Enterprise workspace (sidebar → Enterprise) reads the Policy tab through the control-plane connection, read-only. The default Session access preset stays in General.",
+});
+const membersUnavailable = unavailableSettingsSection("members", {
+  titleKey: "settings.section.members",
+  title: "Members",
+  missingKey: "settings.unavailable.members",
+  missing:
+    "Changing who belongs to a workspace and what role they hold is not available from Desktop Settings.",
+  whereKey: "settings.unavailable.membersWhere",
+  where:
+    "The Enterprise workspace (sidebar → Enterprise) lists members, roles and pending invitations from the control plane, read-only.",
+});
+const billingUnavailable = unavailableSettingsSection("billing", {
+  titleKey: "settings.section.billing",
+  title: "Billing",
+  missingKey: "settings.unavailable.billing",
+  missing:
+    "Plan, payment and invoice changes are not available from Desktop Settings.",
+  whereKey: "settings.unavailable.billingWhere",
+  where:
+    "The Enterprise workspace (sidebar → Enterprise) shows the plan, seats, usage and invoices from the control plane, read-only.",
+});
+const activityUnavailable = unavailableSettingsSection("activity", {
+  titleKey: "settings.section.activity",
+  title: "Activity",
+  missingKey: "settings.unavailable.activity",
+  missing:
+    "Organization activity reporting is not configured from Desktop Settings.",
+  whereKey: "settings.unavailable.activityWhere",
+  where:
+    "The Enterprise workspace (sidebar → Enterprise) lists recent runs with outcome and actor, and can export them.",
+});
+const auditUnavailable = unavailableSettingsSection("audit-log", {
+  titleKey: "settings.section.auditLog",
+  title: "Audit log",
+  missingKey: "settings.unavailable.auditLog",
+  missing:
+    "Audit log review, search and export are not available from Desktop Settings.",
+  whereKey: "settings.unavailable.auditLogWhere",
+  where:
+    "The Enterprise workspace (sidebar → Enterprise) searches audit traces, marks each one valid or invalid against its chain and exports them. Local diagnostics stay in General.",
+});
 
 /**
  * The renderable half of each section. Keyed by id so the metadata list stays

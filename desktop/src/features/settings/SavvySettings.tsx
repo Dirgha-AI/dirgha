@@ -177,11 +177,11 @@ export function SavvySettings({ runtime }: SavvySettingsProps) {
       <section className={styles.formCard} aria-labelledby={headingId}>
         <header>
           <div>
-            <h2 id={headingId}>{t("settings.savvy.title", "Savvy")}</h2>
+            <h2 id={headingId}>{t("settings.savvy.title", "Dirgha Computer Use (Savvy)")}</h2>
           </div>
         </header>
         <p className={styles.note} role="status">
-          {t("settings.savvy.loading", "Checking Savvy preference…")}
+          {t("settings.savvy.loading", "Checking Dirgha Computer Use preference…")}
         </p>
       </section>
     );
@@ -198,13 +198,13 @@ export function SavvySettings({ runtime }: SavvySettingsProps) {
     >
       <header>
         <div>
-          <h2 id={headingId}>{t("settings.savvy.title", "Savvy")}</h2>
+          <h2 id={headingId}>{t("settings.savvy.title", "Dirgha Computer Use (Savvy)")}</h2>
         </div>
       </header>
       <p className={styles.note}>
         {t(
           "settings.savvy.description",
-          "Savvy is an optional computer-use safety layer (the dirgha-savvy Python package and MCP server). It is disabled by default. Turning this preference on writes savvy.enabled in your Dirgha CLI config (~/.dirgha/config.json), the same setting as dirgha savvy enable — Desktop never installs, probes, or starts it.",
+          "Dirgha Computer Use (Savvy) is an optional computer-use safety layer (the dirgha-savvy Python package and MCP server). It is disabled by default. Turning this preference on writes savvy.enabled in your Dirgha CLI config (~/.dirgha/config.json), the same setting as dirgha savvy enable — Desktop never installs, probes, or starts it.",
         )}
       </p>
       <div className={savvyStyles.toggleRow}>
@@ -219,7 +219,7 @@ export function SavvySettings({ runtime }: SavvySettingsProps) {
         <label htmlFor={toggleId}>
           {t(
             "settings.savvy.toggleLabel",
-            "Enable Savvy computer use (experimental)",
+            "Enable Dirgha Computer Use (experimental)",
           )}
         </label>
       </div>
@@ -234,21 +234,21 @@ export function SavvySettings({ runtime }: SavvySettingsProps) {
           ? enabled
             ? t(
                 "settings.savvy.statusLocalEnabled",
-                "Savvy preference enabled on this device only. The Dirgha CLI config was not reached; run dirgha savvy enable to opt in for the CLI.",
+                "Dirgha Computer Use preference enabled on this device only. The Dirgha CLI config was not reached; run dirgha savvy enable to opt in for the CLI.",
               )
-            : t("settings.savvy.statusDisabled", "Savvy is disabled.")
+            : t("settings.savvy.statusDisabled", "Dirgha Computer Use is disabled.")
           : enabled
             ? status.installed && status.command
               ? t(
                   "settings.savvy.statusEnabledInstalled",
-                  "Savvy preference enabled. Executable detected at {{command}}. Savvy runs only when a Dirgha CLI session loads its MCP server; Desktop does not start it.",
+                  "Dirgha Computer Use preference enabled. Executable detected at {{command}}. It runs only when a Dirgha CLI session loads its MCP server; Desktop does not start it.",
                   { command: status.command },
                 )
               : t(
                   "settings.savvy.statusEnabledMissing",
-                  "Savvy preference enabled, but no savvy executable was found. Install it with pip install dirgha-savvy (or set SAVVY_BIN); Desktop does not install it.",
+                  "Dirgha Computer Use preference enabled, but no savvy executable was found. Install it with pip install dirgha-savvy (or set SAVVY_BIN); Desktop does not install it.",
                 )
-            : t("settings.savvy.statusDisabled", "Savvy is disabled.")}
+            : t("settings.savvy.statusDisabled", "Dirgha Computer Use is disabled.")}
       </p>
       {fallbackError ? (
         <p className={savvyStyles.status} role="alert">
@@ -275,11 +275,11 @@ export function SavvySettings({ runtime }: SavvySettingsProps) {
       <p className={styles.note}>
         {t(
           "settings.savvy.readiness",
-          "Savvy runs through the Dirgha CLI MCP integration when installed and enabled there. This preference is stored on this machine only; Desktop does not probe, install, or start Savvy.",
+          "Dirgha Computer Use runs through the Dirgha CLI MCP integration when installed and enabled there. This preference is stored on this machine only; Desktop does not probe, install, or start it.",
         )}
       </p>
       <h3 className={savvyStyles.capabilitiesTitle}>
-        {t("settings.savvy.whatTitle", "What Savvy does")}
+        {t("settings.savvy.whatTitle", "What Dirgha Computer Use does")}
       </h3>
       <ul className={savvyStyles.capabilities}>
         {SAVVY_CAPABILITIES.map((capability) => (
@@ -302,7 +302,7 @@ export function SavvySettings({ runtime }: SavvySettingsProps) {
       <p className={styles.note}>
         {t(
           "settings.savvy.guardrails",
-          "Dry-run is the default: Savvy plans and reports without acting until real actions are allowed. Executing actions requires explicit approval.",
+          "Dry-run is the default: Dirgha Computer Use plans and reports without acting until real actions are allowed. Executing actions requires explicit approval.",
         )}
       </p>
     </section>
