@@ -33,4 +33,6 @@ export const MESH_SECURITY = {
 
 ## Verification
 
-Tests in `src/mesh/__tests__/security.test.ts`
+Tests planned in `src/mesh/__tests__/security.test.ts`; the mesh module is not
+present in this tree, so this ADR records the accepted decision rather than
+shipped code.
