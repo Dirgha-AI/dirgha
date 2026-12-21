@@ -37,6 +37,10 @@ on:
         description: "Existing desktop-v* tag to build (defaults to the current ref)"
         required: false
         type: string
+      draft_tag:
+        description: "Release tag for an unsigned draft build (non-tag branch refs only; requires allow_unsigned_draft=true and never takes the production-signed path)"
+        required: false
+        type: string
       build_sidecar:
         description: "Build the Python app-server sidecar (always built for production runs; only affects unsigned drafts)"
         required: false
@@ -62,7 +66,7 @@ concurrency:
 
 env:
   NODE_VERSION: 24
-  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  RELEASE_TAG: ${{ inputs.tag || inputs.draft_tag || github.ref_name }}
 
 jobs:
   # Local, offline validation of packaging config, release manifest schema and
@@ -163,10 +167,25 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           ALLOW_UNSIGNED_DRAFT: ${{ inputs.allow_unsigned_draft }}
           TAG_INPUT: ${{ inputs.tag }}
+          DRAFT_TAG_INPUT: ${{ inputs.draft_tag }}
           BUILD_SIDECAR_INPUT: ${{ inputs.build_sidecar }}
           SIDECAR_VAR: ${{ vars.DIRGHA_BUILD_SIDECAR }}
         run: |
           set -euo pipefail
+          if [ -n "$DRAFT_TAG_INPUT" ]; then
+            if [ "$REF_TYPE" = "tag" ] || [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+              echo "::error::draft_tag is only allowed on a manual workflow_dispatch from a branch."
+              exit 1
+            fi
+            if [ -n "$TAG_INPUT" ]; then
+              echo "::error::Set either tag (production-signed) or draft_tag (unsigned draft), not both."
+              exit 1
+            fi
+            if [ "$ALLOW_UNSIGNED_DRAFT" != "true" ]; then
+              echo "::error::draft_tag requires allow_unsigned_draft=true."
+              exit 1
+            fi
+          fi
           mode=production-signed
           require_signing=true
           require_sidecar=true
