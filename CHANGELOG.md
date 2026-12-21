@@ -4,6 +4,16 @@
 
 ### Fixed
 
+- **Main CI: exec-env separator test and the keybinding chunk budget.** The
+  `respects_the_supplied_path_separator` test expected PATH removed for a
+  mixed bundled/kept list under `:`; the scrub removes a list variable only
+  when every entry is bundled and otherwise rewrites it to the kept entries,
+  so the test now asserts the rewrite. The Settings Git & PRs panel is
+  lazy-loaded in both consumers (hook split into `useGitPanelClient.ts`) so
+  the shared `keybinding` chunk stops carrying GitPanel; the bundle baseline
+  was intentionally refreshed for the cheat-sheet command's ~0.4 KB gz growth
+  (thresholds unchanged).
+
 - **`dirgha modules` tests read the package version.** The modules subcommand
   tests hardcoded `2.2.3` and broke when `modules.manifest.json` was aligned
   with the release; they now read `package.json`'s version.

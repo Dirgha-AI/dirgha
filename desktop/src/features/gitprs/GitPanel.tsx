@@ -10,7 +10,6 @@
  */
 
 import { GitBranch as GitBranchIcon, RefreshCw } from "lucide-react";
-import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -18,26 +17,18 @@ import type {
   GitPullRequestChecks,
   GitPullRequestSummary,
 } from "../../generated/app-server";
-import type { ClientRuntime } from "../../rpc/contracts";
-import { AppServerGitClient } from "./client";
 import type { GitWorkspaceClient } from "./client";
 import { useGitWorkspace } from "./useGitWorkspace";
 import styles from "./GitPanel.module.css";
 
+// Kept as a re-export so existing imports keep working; callers that only
+// need the hook should import it from ./useGitPanelClient so this component
+// stays in its own lazy chunk.
+export { useGitPanelClient } from "./useGitPanelClient";
+
 export interface GitPanelProps {
   client: GitWorkspaceClient | null;
   workspaceKey: string | null;
-}
-
-/** Build one app-server Git client for a thread, memoized. */
-export function useGitPanelClient(
-  runtime: ClientRuntime | null,
-  threadId: string | null,
-): GitWorkspaceClient | null {
-  return useMemo(
-    () => (runtime && threadId ? new AppServerGitClient(runtime, threadId) : null),
-    [runtime, threadId],
-  );
 }
 
 type Translate = (key: string, defaultValue: string, options?: Record<string, unknown>) => string;
