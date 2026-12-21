@@ -1,7 +1,8 @@
 /**
  * Node-script twin of `e2e/harnessEnv.ts` for the E2E orchestration scripts.
- * Current `DIRGHA_*` names win; legacy `DEEPCODE_*` names still resolve until
- * the cutover is complete.
+ * Current `DIRGHA_*` names win; deprecated legacy `DEEPCODE_*` names still
+ * resolve as a fallback until the cutover is complete. New scripts must set
+ * the `DIRGHA_*` names only.
  */
 
 export const HARNESS_ENV_ALIASES = Object.freeze({

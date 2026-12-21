@@ -4,7 +4,7 @@
  *
  * Mirrors the launch resolution in `src-tauri/src/sidecar.rs` (debug build):
  *
- *   1. `DEEPCODE_APP_SERVER_PATH` (legacy alias accepted: `DIRGHA_APP_SERVER_PATH`)
+ *   1. `DIRGHA_APP_SERVER_PATH` (deprecated legacy fallback: `DEEPCODE_APP_SERVER_PATH`)
  *   2. source virtualenv  `<repo>/.venv/Scripts/python.exe -m app_server`
  *   3. bundled/source App Server bundle
  *      `desktop/build/sidecar/dist/deepcode-app-server/deepcode-app-server[.exe]`
@@ -65,7 +65,7 @@ Options:
   --help                  Show this help.
 
 Documented environment:
-  DEEPCODE_APP_SERVER_PATH   Explicit App Server executable.
+  DIRGHA_APP_SERVER_PATH     Explicit App Server executable (legacy DEEPCODE_APP_SERVER_PATH).
   DEEPCODE_DATABASE_PATH     Database passed through as --database.
   DIRGHA_SIDECAR_PYTHON      Python for the dev fallback (legacy DEEPCODE_SIDECAR_PYTHON).
   DIRGHA_SIDECAR_BOOTSTRAP_PYTHON  Build/fallback Python (legacy DEEPCODE_SIDECAR_BOOTSTRAP_PYTHON).

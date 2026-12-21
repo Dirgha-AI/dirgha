@@ -2,8 +2,9 @@
  * E2E harness environment names (DESK-34).
  *
  * Harness-owned variables now use the current `DIRGHA_*` prefix. Every lookup
- * prefers the current name and falls back to the legacy `DEEPCODE_*` spelling
- * so existing local scripts and CI secrets keep working during the cutover.
+ * prefers the current name and falls back to the deprecated legacy
+ * `DEEPCODE_*` spelling so existing local scripts and CI secrets keep working
+ * during the cutover; new scripts must set the `DIRGHA_*` names only.
  *
  * The runtime home/database variables handed to the app under test
  * (`DEEPCODE_HOME`, `DEEPCODE_SESSIONS_DIR`, `DEEPCODE_DATABASE_PATH`,

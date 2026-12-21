@@ -1,4 +1,9 @@
-"""Python twin of the E2E harness environment compatibility shim (DESK-34)."""
+"""Python twin of the E2E harness environment compatibility shim (DESK-34).
+
+Harness-owned variables use the current ``DIRGHA_*`` prefix. Every lookup
+prefers the current name and falls back to the deprecated legacy ``DEEPCODE_*``
+spelling until the cutover is complete; new scripts must set ``DIRGHA_*`` only.
+"""
 
 from __future__ import annotations
 
