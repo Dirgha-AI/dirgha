@@ -94,11 +94,13 @@ def _verify_macos_app(
 ) -> None:
     resources = app / "Contents" / "Resources"
     _verify_resource_tree(resources, require_sidecar=require_sidecar)
-    subprocess.run(
-        ["codesign", "--verify", "--deep", "--strict", str(app)],
-        check=True,
-    )
+    # Unsigned draft builds are not codesigned; signature enforcement only
+    # applies to production (--signed) bundles.
     if signed:
+        subprocess.run(
+            ["codesign", "--verify", "--deep", "--strict", str(app)],
+            check=True,
+        )
         details = subprocess.run(
             ["codesign", "-dvv", str(app)],
             check=True,
