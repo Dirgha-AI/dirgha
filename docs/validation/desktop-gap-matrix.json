@@ -1,19 +1,206 @@
 {
   "schema": "dirgha.desktop-gap-matrix/v1",
   "date": "2026-12-21",
-  "source": "Dated status (2026-12-21); row statuses are not re-derived per row here. Every evidence path below is a repository-relative file present in this worktree.",
+  "revision": "2026-12-21 S7-S14 evidence refresh",
+  "source": "Dated status (2026-12-21); row statuses are not re-derived per row here. Every evidence path below is a repository-relative file present in this worktree. `rows` keeps the 34 desktop feature gaps carried from the internal dated status; `crossCutting` records the accessibility, performance and CI-gate items no feature row covers, refreshed against S7-S14 commits. No test suite was executed while refreshing this artifact (execution is restricted to the Linux host), so every test claim here is a file-and-commit claim, not a run result.",
   "statusLegend": {
     "verified": "Class IMPLEMENTED+VERIFIED (test-level or rendered evidence cited in the row).",
     "unverified": "Class IMPLEMENTED-UNVERIFIED (code or partial evidence exists; a named check is outstanding).",
     "not_started": "Class NOT STARTED."
   },
+  "crossCuttingLegend": "Same three statuses, applied to cross-surface items that are not one of the 34 feature rows. `verified` needs a test or rendered artifact cited in the entry; a landed CSS/code change with no test or capture stays `unverified` and names the outstanding check.",
   "summary": {
     "total": 34,
     "verified": 16,
     "unverified": 18,
     "notStarted": 0,
-    "percentVerified": 47.1
+    "percentVerified": 47.1,
+    "crossCutting": {
+      "total": 16,
+      "verified": 10,
+      "unverified": 6,
+      "notStarted": 0
+    }
   },
+  "crossCutting": [
+    {
+      "id": "A11Y-01",
+      "item": "Desktop 24x24 CSS px minimum target size (WCAG 2.2 2.5.8)",
+      "status": "unverified",
+      "evidence": [
+        "desktop/src/styles/tokens.css",
+        "docs/experience/KEYBOARD-AND-A11Y.md",
+        "docs/experience/HIG-CHECKLIST.md"
+      ],
+      "note": "Rule landed in S7 (`6e623dfd`): `--target-size-min: 24px` applied to `:where(button:has(> svg))`. Scoped to icon-only buttons with a direct SVG child; token is not emitted from `design/tokens.json`; no automated target-size assertion and no real-browser measurement. Kept open for the check, not for the rule."
+    },
+    {
+      "id": "A11Y-02",
+      "item": "320-560 px Settings rail squeeze (rail becomes horizontal strip)",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/settings/SettingsDialog.module.css",
+        "desktop/src/features/settings/SettingsDialog.test.tsx",
+        "docs/experience/SCREENS-AND-FLOWS.md",
+        "docs/experience/KEYBOARD-AND-A11Y.md"
+      ],
+      "note": "S7 `fadd4be2`: `@media (max-width: 560px)` stacks the body to one column and turns the fixed rail into a horizontal scrollable strip above content; rail stays in DOM and focus order. Test asserts the emitted CSS rules, not a rendered layout; no new width-matrix case after the fix."
+    },
+    {
+      "id": "A11Y-03",
+      "item": "Inspector tab strip overflow (horizontal scroller, edge affordance, active-tab reveal)",
+      "status": "unverified",
+      "evidence": [
+        "desktop/src/features/inspector/Inspector.module.css",
+        "desktop/src/features/inspector/Inspector.tsx",
+        "desktop/src/features/inspector/InspectorKeyboard.test.tsx",
+        "docs/experience/KEYBOARD-AND-A11Y.md"
+      ],
+      "note": "S7 `5d4d6400`: `.tabs` scrolls horizontally with a thin scrollbar, edge fade and a reduced-motion override, and the active tab is scrolled into view on every change (instant on restored tab). The roving tabindex is unit-tested; no test pins the reveal and no screenshot postdates the fix (`desktop/evidence/responsive-matrix/INDEX.md` predates it), so the row stays open."
+    },
+    {
+      "id": "A11Y-04",
+      "item": "TUI HelpOverlay shortcut list synced with real handlers",
+      "status": "verified",
+      "evidence": [
+        "src/tui/ink/components/HelpOverlay.tsx",
+        "src/tui/__tests__/help-overlay.test.tsx",
+        "docs/experience/SCREENS-AND-FLOWS.md"
+      ],
+      "note": "S7 `291ae7cb`: exported `KEYBOARD_SHORTCUTS` now covers the wired keys (21 entries); test renders every entry, checks the wired-key list and rejects duplicates. The test reads a hard-coded list rather than parsing handlers, so a new key still needs a manual list update; not executed in this lane."
+    },
+    {
+      "id": "A11Y-05",
+      "item": "TranscriptModePicker hint uses the effective remappable chord",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/execution/TranscriptModePicker.tsx",
+        "desktop/src/features/execution/TranscriptModePicker.test.tsx",
+        "docs/experience/KEYBOARD-AND-A11Y.md"
+      ],
+      "note": "S7 `1ed57125` (key cleanup `27686fa7`): chord read through `effectiveKeybinding` + `useSyncExternalStore` and appended to the `title`; test covers default, remapped, live remap while mounted, macOS glyphs, translated label and mode change. Hint is tooltip-only, no screen-reader pass."
+    },
+    {
+      "id": "A11Y-06",
+      "item": "LSP symbol picker roving source tabs and Home/End on the symbol listbox",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/lsp/LspSymbolPicker.tsx",
+        "desktop/src/features/lsp/__tests__/LspOverlay.test.tsx",
+        "docs/experience/INDUSTRY-STANDARDS.md"
+      ],
+      "note": "S9 `d5d547b7`: `role=\"tablist\"` with roving `tabIndex` 0/-1 and ArrowLeft/Right/Home/End on the source tabs, `role=\"listbox\"` + `aria-activedescendant` with ArrowUp/Down/Home/End on the symbol list; named tests in `LspOverlay.test.tsx`. Unit-level only and not executed in this lane."
+    },
+    {
+      "id": "A11Y-07",
+      "item": "Sidebar actions expose `aria-keyshortcuts` from the live binding registry",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/navigation/DesktopSidebar.tsx",
+        "desktop/src/features/navigation/DesktopSidebar.test.tsx"
+      ],
+      "note": "S9 `cc5e59ba`: New thread, Command palette and Settings carry the effective chord and reflect a remap; the Sessions search button deliberately carries none. Asserted in `DesktopSidebar.test.tsx`; jsdom only, no real screen-reader pass."
+    },
+    {
+      "id": "A11Y-08",
+      "item": "Command palette lazy-loaded out of the eager startup graph",
+      "status": "unverified",
+      "evidence": [
+        "desktop/src/App.tsx",
+        "docs/experience/INDUSTRY-STANDARDS.md"
+      ],
+      "note": "S10 `8d47e344`: `CommandPalette` is `lazy(() => import(...))` behind `Suspense`, so `cmdk` leaves the eager graph. No test asserts the chunk split and the effect on boot-to-ready has not been measured; the boot-ready budget row is still claimed-unverified."
+    },
+    {
+      "id": "A11Y-09",
+      "item": "Command palette rows expose `aria-keyshortcuts` for bound commands only",
+      "status": "verified",
+      "evidence": [
+        "desktop/src/features/navigation/CommandPalette.tsx",
+        "desktop/src/features/navigation/CommandPalette.test.tsx"
+      ],
+      "note": "S11 `fbde433f` (+`a18c50d1`, `5ed7d297`): rows whose command has a live binding translate it to ARIA syntax; the test asserts bound rows only and remap behaviour. Raised from the P1-3 gap. `docs/experience/KEYBOARD-AND-A11Y.md` still counts 0 palette-row attributes and should be refreshed by its owner; that file is outside this lane's write area."
+    },
+    {
+      "id": "A11Y-10",
+      "item": "Mobile approval-sheet actions meet the 48 dp touch target",
+      "status": "verified",
+      "evidence": [
+        "mobile/src/approvals/sheet.ts",
+        "mobile/src/approvals/sheet-states.test.ts",
+        "mobile/src/a11y/labels.test.ts"
+      ],
+      "note": "S10 `46ae4cd0` (+`9894d72d` phase matrix): `.approval-sheet__actions button { min-height: 3rem }` (48px), asserted by the sheet-state tests at both the iOS 44pt and Android 48dp floors. It is a declared CSS assertion, not a device measurement; no TalkBack/Switch Access pass."
+    },
+    {
+      "id": "A11Y-11",
+      "item": "axe accessibility sweep of the Desktop and web build",
+      "status": "unverified",
+      "evidence": [
+        "docs/experience/A11Y-AXE-PLAN.md",
+        "desktop/src/features/__tests__/a11y-semantics.test.tsx",
+        "docs/experience/INDUSTRY-STANDARDS.md"
+      ],
+      "note": "S11 `bdea9998` added the plan and a dependency-free role/name semantics test. At the commits reviewed there is no `axe-core`/`vitest-axe`/`jest-axe` in the Desktop graph, no `desktop/evidence/a11y/` artifact, and no sweep of Desktop or the web build. A concurrent lane has an uncommitted working-tree change adding `axe-core` 4.14.1 and `desktop/src/features/__tests__/a11y-axe.test.tsx`; that is in-flight work, not evidence, and no axe JSON has been committed. The ARIA-pattern standard row remains claimed-unverified until a committed artifact exists."
+    },
+    {
+      "id": "A11Y-12",
+      "item": "macOS/Windows HIG review of the Tauri shell",
+      "status": "unverified",
+      "evidence": [
+        "docs/experience/HIG-CHECKLIST.md",
+        "docs/experience/INDUSTRY-STANDARDS.md"
+      ],
+      "note": "S9 `57061d9e` delivers a per-platform convention inventory with explicit not-proven columns; it states no macOS or Windows machine was available and no HIG review was performed. Application menu bar, secondary-window permissions, context menus/drag-and-drop and Windows High Contrast remain `missing (gap)`. A checklist is not a review."
+    },
+    {
+      "id": "PERF-01",
+      "item": "Memory budget (idle <= 250 MB, active model session <= 350 MB)",
+      "status": "unverified",
+      "evidence": [
+        "desktop/evidence/perf/README.md",
+        "desktop/scripts/measure-memory.mjs",
+        "scripts/soak-memory.mjs",
+        "docs/validation/benchmarks/README.md"
+      ],
+      "note": "Measured ~471 MB idle and ~520-576 MB active, above both targets and not reduced in S7-S14. `soak-memory.mjs` exposes `--self-test`, `--max-drift-pct`; CI runs only the self-test, never a soak against a live process tree, and no soak JSON is committed. Open until the build meets the budgets or the budgets are re-set with evidence."
+    },
+    {
+      "id": "GATE-01",
+      "item": "CI jobs for app-server Python tests and control-plane runner recovery",
+      "status": "verified",
+      "evidence": [
+        ".github/workflows/ci.yml",
+        "packages/control-plane/package.json",
+        "packages/control-plane/test/runner-crash-recovery.test.ts"
+      ],
+      "note": "`app-server-python` and `control-plane-runner-tests` jobs are wired in `.github/workflows/ci.yml` (S8 `9b82d79c`, S11 `6d69af8d`), with `test:runner` added for the crash-recovery/SLO gate. Wiring plus committed tests are the evidence; a green run on the hosted runner is not recorded in this artifact."
+    },
+    {
+      "id": "GATE-02",
+      "item": "Documentation truth and path checkers enforced",
+      "status": "verified",
+      "evidence": [
+        "scripts/docs-truth.mjs",
+        "scripts/check-doc-paths.mjs",
+        "scripts/check-public-docs.mjs",
+        ".github/workflows/ci.yml",
+        "docs/experience/INDUSTRY-STANDARDS.md"
+      ],
+      "note": "S9 `cc5e59ba` wired all three into CI; the S9/S10 revision records `216 files, 0 unsupported claim(s), 29 allowlisted` and `29 file(s) scanned, 615 path(s) checked, 0 missing` on 2026-12-21, both exit 0. This lane re-ran the same two checkers after the edit; see the report, not this row."
+    },
+    {
+      "id": "GATE-03",
+      "item": "Safety-benchmark regression gate with a documented noise floor",
+      "status": "verified",
+      "evidence": [
+        "scripts/check-bench-regression.mjs",
+        "docs/validation/benchmarks/README.md",
+        ".github/workflows/ci.yml"
+      ],
+      "note": "S8 `e409cb90` added the checker, S11 `2c6a2109` added the 25 us / 100 us noise floors after sub-10us micro-benchmark noise produced false failures. Gate runs in CI after the safety bench; it catches order-of-magnitude regressions, not small drift."
+    }
+  ],
   "rows": [
     {
       "id": "DESK-01",
@@ -51,9 +238,11 @@
         "desktop/src/features/scope/scopeSettings.test.ts",
         "desktop/src/features/settings/settingsSearch.ts",
         "desktop/src/features/settings/settingsSearch.test.ts",
+        "desktop/src/features/settings/SettingsDialog.module.css",
+        "desktop/src/features/settings/SettingsDialog.test.tsx",
         "docs/release/RELEASE-NOTES.md"
       ],
-      "note": "Internal re-score 2026-12-20: rendered 6 captures (320/768/1440 x light/dark) + scope tests. settings-search evidence conflict is separately tracked in INDUSTRY-STANDARDS."
+      "note": "Internal re-score 2026-12-20: rendered 6 captures (320/768/1440 x light/dark) + scope tests. The 320 px rail squeeze was fixed afterwards in S7 (`fadd4be2`, stack to one column below 560 px) with a CSS-text assertion only, and settings-search evidence conflict is separately tracked in INDUSTRY-STANDARDS."
     },
     {
       "id": "DESK-04",
@@ -116,9 +305,10 @@
         "desktop/src/features/lsp/AGENTS.md",
         "desktop/src/features/lsp/client.ts",
         "desktop/src/features/lsp/LspSymbolPicker.tsx",
+        "desktop/src/features/lsp/__tests__/LspOverlay.test.tsx",
         "desktop/src/features/lsp/__tests__/serverManager.test.ts"
       ],
-      "note": "Internal re-score moved NOT STARTED -> unverified: code merged without rendered evidence; production LSP process adapter fails closed by default."
+      "note": "Internal re-score moved NOT STARTED -> unverified: code merged without rendered evidence; the production LSP process adapter fails closed by default. S9 (`d5d547b7`) added the ARIA tabs/listbox roving pattern with Home/End and named tests in `LspOverlay.test.tsx`, which closes the keyboard gap but not the rendered go-to-definition/references proof this row is waiting on."
     },
     {
       "id": "DESK-09",
@@ -171,9 +361,11 @@
         "desktop/src/features/thread/conversationModel.ts",
         "desktop/src/features/thread/ThreadConversation.test.tsx",
         "desktop/src/features/navigation/DesktopSidebar.tsx",
-        "desktop/src/features/navigation/SessionTree.tsx"
+        "desktop/src/features/navigation/SessionTree.tsx",
+        "desktop/src/features/execution/TranscriptModePicker.tsx",
+        "desktop/src/features/execution/TranscriptModePicker.test.tsx"
       ],
-      "note": "Internal status verified (was in the original 10 verified rows)."
+      "note": "Internal status verified (was in the original 10 verified rows). S7 (`1ed57125`) made the composer's transcript-mode hint read the effective remappable chord, with unit coverage for default, remapped and live-remap cases."
     },
     {
       "id": "DESK-13",
@@ -260,9 +452,10 @@
         "desktop/src/features/navigation/paletteProviders.ts",
         "desktop/src/features/navigation/CommandPalette.test.tsx",
         "desktop/src/features/navigation/paletteProviders.test.ts",
+        "desktop/src/App.tsx",
         "docs/release/desktop-review-palette.md"
       ],
-      "note": "Internal status: file/session search evidence and packaged-app screenshot outstanding."
+      "note": "Outstanding: file/session search evidence and a packaged-app screenshot. Landed since the artifact was written: S10 (`8d47e344`) lazy-loads the palette out of the eager startup graph and S11 (`fbde433f`) exposes `aria-keyshortcuts` on bound rows with tests. Neither proves search depth, so the row stays open."
     },
     {
       "id": "DESK-20",
@@ -457,7 +650,7 @@
         "desktop/src-tauri/tauri.conf.json",
         "desktop/src-tauri/Cargo.toml"
       ],
-      "note": "Internal re-score 2026-12-20: version alignment verified at commit 01ab31bc (root/desktop/tauri/cargo all 2.2.5 there)."
+      "note": "Internal re-score 2026-12-20: version alignment verified at commit 01ab31bc (root/desktop/tauri/cargo all 2.2.5 there). Re-checked at HEAD 2026-12-21 while refreshing this artifact: `package.json`, `desktop/package.json`, `desktop/src-tauri/tauri.conf.json` and `desktop/src-tauri/Cargo.toml` all read 2.2.8."
     },
     {
       "id": "DESK-34",
