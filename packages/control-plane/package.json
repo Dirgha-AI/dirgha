@@ -11,6 +11,7 @@
     "dev": "node --env-file-if-exists=.env src/server.ts",
     "start": "node src/server.ts",
     "test": "node --test --test-reporter=spec \"test/**/*.test.ts\"",
+    "test:runner": "node --test --test-reporter=spec test/runner-crash-recovery.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
