@@ -1,0 +1,201 @@
+{
+  "schema": "dirgha.exec-env/v1",
+  "description": "Shared launcher/AppImage environment-scrub parity vectors. One case = one input env map, one delta. 'expected.remove' lists keys the scrub deletes; 'expected.set' lists keys whose value the scrub rewrites. Any input key in neither list must stay untouched (inherited), which is the Tauri host's 'unchanged values stay inherited' rule. Cases are consumed by app_server/test_env_scrub.py, desktop/src-tauri/src/sidecar.rs tests, and (from phase 1 on) a dirgha-core module, so the three implementations cannot drift. 'appdir' is the launcher directory as the caller knows it (the planned dirgha.exec-env/v1 CLI takes it as a field); app_server.env_scrub reads the same value from env['APPDIR'], so the Python parity test injects it.",
+  "derivedFrom": [
+    "app_server/env_scrub.py",
+    "app_server/test_env_scrub.py",
+    "desktop/src-tauri/src/sidecar.rs scrub_launcher_env_with + its tests",
+    "docs/architecture/RUST-CONVERSION.md section 3"
+  ],
+  "semantics": [
+    "PYTHONHOME, PYTHONPATH, PYTHONSTARTUP are always removed, AppImage or not.",
+    "PATH, LD_LIBRARY_PATH, XDG_DATA_DIRS are split on 'pathSeparator'; empty entries and AppImage-scoped entries are dropped; the variable is removed when nothing remains, rewritten when the result differs, and left inherited when unchanged.",
+    "GTK_DATA_PREFIX, GTK_EXE_PREFIX, GTK_PATH, GTK_IM_MODULE_FILE, GDK_PIXBUF_MODULE_FILE, GSETTINGS_SCHEMA_DIR, GI_TYPELIB_PATH, GIO_MODULE_DIR are removed only when non-empty and AppImage-scoped.",
+    "An entry is AppImage-scoped when it contains 'squashfs-root', contains '/.mount_', equals appdir (trailing '/' trimmed), or starts with appdir followed by '/'."
+  ],
+  "cases": [
+    {
+      "name": "appimage_mount_scrub",
+      "note": "Linux AppRun env: mount-suffixed APPDIR, bundled entries interleaved with host entries, scoped GTK vars removed, host GTK vars kept.",
+      "pathSeparator": ":",
+      "appdir": "/tmp/.mount_Dirgha123",
+      "env": {
+        "PATH": "/tmp/.mount_Dirgha123/usr/bin:/usr/local/bin:/usr/bin:/bin",
+        "LD_LIBRARY_PATH": "/tmp/.mount_Dirgha123/usr/lib:/usr/lib/x86_64-linux-gnu",
+        "XDG_DATA_DIRS": "/tmp/.mount_Dirgha123/usr/share:/usr/share",
+        "PYTHONHOME": "/tmp/.mount_Dirgha123/usr",
+        "PYTHONPATH": "/tmp/.mount_Dirgha123/usr/share/pyshared",
+        "PYTHONSTARTUP": "/tmp/.mount_Dirgha123/start.py",
+        "GTK_DATA_PREFIX": "/tmp/.mount_Dirgha123/usr",
+        "GTK_PATH": "/tmp/.mount_Dirgha123/usr/lib/gtk-3.0",
+        "GTK_IM_MODULE_FILE": "/tmp/.mount_Dirgha123/usr/lib/gtk-3.0/immodules.cache",
+        "GTK_EXE_PREFIX": "/usr",
+        "GSETTINGS_SCHEMA_DIR": "/usr/share/glib-2.0/schemas",
+        "GTK_THEME": "Adwaita:light"
+      },
+      "expected": {
+        "remove": [
+          "GTK_DATA_PREFIX",
+          "GTK_IM_MODULE_FILE",
+          "GTK_PATH",
+          "PYTHONHOME",
+          "PYTHONPATH",
+          "PYTHONSTARTUP"
+        ],
+        "set": {
+          "LD_LIBRARY_PATH": "/usr/lib/x86_64-linux-gnu",
+          "PATH": "/usr/local/bin:/usr/bin:/bin",
+          "XDG_DATA_DIRS": "/usr/share"
+        }
+      }
+    },
+    {
+      "name": "bundled_only_removes",
+      "note": "Every entry of every path-list variable is AppImage-scoped, so the variables are removed rather than set to an empty string.",
+      "pathSeparator": ":",
+      "appdir": "/tmp/app.AppDir",
+      "env": {
+        "PATH": "/tmp/.mount_Dirgha123/usr/bin:/tmp/app.AppDir/bin",
+        "LD_LIBRARY_PATH": "/home/user/squashfs-root/lib",
+        "XDG_DATA_DIRS": "/tmp/app.AppDir/share",
+        "GTK_PATH": "/tmp/app.AppDir/usr/lib/gtk-3.0",
+        "GTK_DATA_PREFIX": "/tmp/app.AppDir"
+      },
+      "expected": {
+        "remove": [
+          "GTK_DATA_PREFIX",
+          "GTK_PATH",
+          "LD_LIBRARY_PATH",
+          "PATH",
+          "XDG_DATA_DIRS"
+        ],
+        "set": {}
+      }
+    },
+    {
+      "name": "host_env_no_appdir",
+      "note": "Normal host environment: no APPDIR. Path-list and GTK variables stay inherited, but interpreter variables are still cleared so spawned tools do not inherit the sidecar's interpreter setup.",
+      "pathSeparator": ":",
+      "appdir": "",
+      "env": {
+        "PATH": "/usr/local/bin:/usr/bin",
+        "LD_LIBRARY_PATH": "/usr/lib/x86_64-linux-gnu",
+        "XDG_DATA_DIRS": "/usr/local/share:/usr/share",
+        "PYTHONHOME": "/opt/python",
+        "PYTHONPATH": "/opt/python/lib",
+        "PYTHONSTARTUP": "/opt/python/startup.py",
+        "GTK_DATA_PREFIX": "/usr",
+        "GTK_PATH": "/usr/lib/gtk-3.0",
+        "GSETTINGS_SCHEMA_DIR": "/usr/share/glib-2.0/schemas"
+      },
+      "expected": {
+        "remove": [
+          "PYTHONHOME",
+          "PYTHONPATH",
+          "PYTHONSTARTUP"
+        ],
+        "set": {}
+      }
+    },
+    {
+      "name": "appdir_boundary_sibling",
+      "note": "Boundary-exact appdir matching: the appdir itself and anything under appdir + '/' are bundled; a sibling that merely shares the prefix ('/tmp/app.AppDir2', '/tmp/app-other') is a host path and is kept.",
+      "pathSeparator": ":",
+      "appdir": "/tmp/app.AppDir/",
+      "env": {
+        "PATH": "/tmp/app.AppDir/bin:/tmp/app.AppDir:/tmp/app-other/bin:/tmp/app.AppDir2/bin:/usr/bin",
+        "GTK_DATA_PREFIX": "/tmp/app.AppDir2",
+        "GTK_PATH": "/tmp/app.AppDir2/lib/gtk-3.0",
+        "GTK_EXE_PREFIX": "/usr"
+      },
+      "expected": {
+        "remove": [],
+        "set": {
+          "PATH": "/tmp/app-other/bin:/tmp/app.AppDir2/bin:/usr/bin"
+        }
+      }
+    },
+    {
+      "name": "squashfs_root_without_appdir",
+      "note": "Scoped entries are recognised by 'squashfs-root' even when APPDIR is absent, so an extracted AppDir still yields a clean child environment.",
+      "pathSeparator": ":",
+      "appdir": "",
+      "env": {
+        "PATH": "/usr/bin:/opt/squashfs-root/usr/bin",
+        "LD_LIBRARY_PATH": "/opt/squashfs-root/usr/lib:/usr/lib",
+        "GTK_DATA_PREFIX": "/opt/squashfs-root/usr",
+        "GTK_PATH": "/usr/lib/x86_64-linux-gnu/gtk-3.0",
+        "PYTHONPATH": "/opt/squashfs-root/usr/share/pyshared"
+      },
+      "expected": {
+        "remove": [
+          "GTK_DATA_PREFIX",
+          "PYTHONPATH"
+        ],
+        "set": {
+          "LD_LIBRARY_PATH": "/usr/lib",
+          "PATH": "/usr/bin"
+        }
+      }
+    },
+    {
+      "name": "empty_entries_and_empty_values",
+      "note": "Empty path entries are dropped from the rebuilt list; an empty path-list value and an empty scoped-variable value are left untouched (never rewritten to '').",
+      "pathSeparator": ":",
+      "appdir": "/tmp/.mount_abc",
+      "env": {
+        "PATH": ":/usr/bin::/tmp/.mount_abc/bin:",
+        "LD_LIBRARY_PATH": "",
+        "XDG_DATA_DIRS": "/usr/share:",
+        "PYTHONHOME": "",
+        "GTK_PATH": ""
+      },
+      "expected": {
+        "remove": [
+          "PYTHONHOME"
+        ],
+        "set": {
+          "PATH": "/usr/bin",
+          "XDG_DATA_DIRS": "/usr/share"
+        }
+      }
+    },
+    {
+      "name": "windows_separator",
+      "note": "The split separator follows the platform (';' on Windows, ':' on POSIX). Both tests skip cases whose pathSeparator is not the separator they run with, so this case is executed only on Windows.",
+      "pathSeparator": ";",
+      "appdir": "C:/app.AppDir",
+      "env": {
+        "PATH": "C:/app.AppDir/bin;C:/Program Files/Dirgha/bin;C:/Windows/System32",
+        "PYTHONHOME": "C:/app.AppDir/python",
+        "PYTHONPATH": "C:/app.AppDir/python/lib",
+        "GTK_PATH": "C:/app.AppDir/lib/gtk-3.0",
+        "GTK_DATA_PREFIX": "C:/Program Files/Dirgha"
+      },
+      "expected": {
+        "remove": [
+          "GTK_PATH",
+          "PYTHONHOME",
+          "PYTHONPATH"
+        ],
+        "set": {
+          "PATH": "C:/Program Files/Dirgha/bin;C:/Windows/System32"
+        }
+      }
+    }
+  ],
+  "knownDivergences": [
+    {
+      "id": "python-prefix-bleed",
+      "status": "resolved: app_server/env_scrub.py _in_appimage now uses an appdir path boundary; case appdir_boundary_sibling runs on both implementations",
+      "python": "os.path.abspath(value) == os.path.abspath(appdir) or startswith(abspath(appdir) + os.sep).",
+      "rust": "value == appdir (trailing '/' trimmed) or value starts with appdir + '/'."
+    },
+    {
+      "id": "python-relative-path-resolution",
+      "status": "documented only; no fixture case (the effects depend on the process working directory)",
+      "python": "os.path.abspath() resolves a relative value against CWD before comparing, so a relative PATH entry can become AppImage-scoped purely because the sidecar was started from inside the mount.",
+      "rust": "compares the raw value as given; a relative value is only scoped if it literally contains 'squashfs-root' or '/.mount_'."
+    }
+  ]
+}

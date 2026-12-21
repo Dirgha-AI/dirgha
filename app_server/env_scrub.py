@@ -37,9 +37,11 @@ def _in_appimage(value: str, appdir: str) -> bool:
         return True
     if appdir:
         try:
-            return os.path.abspath(value).startswith(os.path.abspath(appdir))
+            value_abs = os.path.abspath(value)
+            appdir_abs = os.path.abspath(appdir)
         except (OSError, ValueError):
             return False
+        return value_abs == appdir_abs or value_abs.startswith(appdir_abs + os.sep)
     return False
 
 

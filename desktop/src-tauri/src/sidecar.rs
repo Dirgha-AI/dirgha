@@ -1106,4 +1106,100 @@ mod tests {
         }
         assert_eq!(command_env(&command, "PATH"), Some(Some("/usr/bin".into())));
     }
+
+    // Shared with app_server/test_env_scrub.py and, from phase 1 on, the
+    // dirgha-core exec-env module: one fixture, three implementations.
+    const PARITY_FIXTURE: &str =
+        include_str!("../../../fixtures/exec-env/launcher-scrub-v1.json");
+
+    #[test]
+    fn scrub_matches_shared_parity_fixture() {
+        let fixture: Value =
+            serde_json::from_str(PARITY_FIXTURE).expect("parity fixture must be valid JSON");
+        assert_eq!(
+            fixture["schema"].as_str(),
+            Some("dirgha.exec-env/v1"),
+            "unexpected parity fixture schema"
+        );
+        let cases = fixture["cases"]
+            .as_array()
+            .expect("parity fixture must contain a cases array");
+        assert!(cases.len() >= 5, "parity fixture needs at least 5 cases");
+        assert!(
+            cases
+                .iter()
+                .any(|case| case["name"].as_str() == Some("appdir_boundary_sibling")),
+            "parity fixture must keep pinning the appdir boundary case"
+        );
+
+        let mut executed = 0;
+        for case in cases {
+            let name = case["name"].as_str().unwrap_or("<unnamed>");
+            if case["pathSeparator"].as_str().unwrap_or(":") != PATH_LIST_SEPARATOR {
+                // The fixture carries both the POSIX ':' and the Windows ';'
+                // case; each platform asserts only the one it runs with.
+                continue;
+            }
+            let appdir = case["appdir"].as_str().unwrap_or_default();
+            let env = case["env"].as_object().expect("case env must be an object");
+            let pairs: Vec<(&str, &str)> = env
+                .iter()
+                .map(|(key, value)| {
+                    (
+                        key.as_str(),
+                        value.as_str().expect("env values must be strings"),
+                    )
+                })
+                .collect();
+            let expected = &case["expected"];
+            let remove: Vec<&str> = expected["remove"]
+                .as_array()
+                .expect("expected.remove must be an array")
+                .iter()
+                .map(|key| key.as_str().expect("removed keys must be strings"))
+                .collect();
+            let set = expected["set"]
+                .as_object()
+                .expect("expected.set must be an object");
+
+            let mut command = Command::new("/bin/true");
+            scrub_launcher_env_with(&mut command, appdir, lookup_from(&pairs));
+
+            for key in remove.iter().copied() {
+                assert_eq!(
+                    command_env(&command, key),
+                    Some(None),
+                    "{name}: {key} should be removed"
+                );
+            }
+            for (key, value) in set {
+                let value = value.as_str().expect("set values must be strings");
+                assert_eq!(
+                    command_env(&command, key),
+                    Some(Some(value.to_owned())),
+                    "{name}: {key} should be rewritten to {value}"
+                );
+            }
+            for key in env.keys() {
+                if remove.contains(&key.as_str())
+                    || set.contains_key(key)
+                    || INTERPRETER_VARS.contains(&key.as_str())
+                {
+                    continue;
+                }
+                // Not in the delta: the host value stays inherited, which is
+                // why the scrub is allowed to leave it out of the command.
+                assert_eq!(
+                    command_env(&command, key),
+                    None,
+                    "{name}: {key} should stay inherited"
+                );
+            }
+            executed += 1;
+        }
+        assert!(
+            executed > 0,
+            "no parity case matched this platform's path separator"
+        );
+    }
 }
