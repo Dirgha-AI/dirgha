@@ -462,16 +462,25 @@ describe("resize replay", () => {
       exitOnCtrlC: false,
       patchConsole: false,
     });
-    await sleep(80);
+    // Wait for the first Static render to land before resizing.
+    const ready = Date.now() + 3000;
+    while (
+      Date.now() < ready &&
+      !strip(stdout.frames.join("")).includes("PRIOR_OUTPUT_MARKER")
+    ) {
+      await sleep(20);
+    }
     const before = strip(stdout.frames.join("")).match(/PRIOR_OUTPUT_MARKER/g)?.length ?? 0;
     expect(before).toBeGreaterThanOrEqual(1);
 
     // Shrink the terminal and emit resize — Static remounts and re-emits.
+    // Re-emit until the replay lands: the hook subscribes in useEffect, so a
+    // single resize sent before that effect runs would be dropped under load.
     stdout.columns = 60;
-    stdout.emit("resize");
     const deadline = Date.now() + 2000;
     let after = before;
     while (Date.now() < deadline && after <= before) {
+      stdout.emit("resize");
       await sleep(20);
       after = strip(stdout.frames.join("")).match(/PRIOR_OUTPUT_MARKER/g)?.length ?? 0;
     }
@@ -509,10 +518,20 @@ describe("resize replay", () => {
       exitOnCtrlC: false,
       patchConsole: false,
     });
-    await sleep(80);
+    const ready = Date.now() + 3000;
+    while (
+      Date.now() < ready &&
+      !strip(stdout.frames.join("")).includes("SCROLLBACK_ONCE")
+    ) {
+      await sleep(20);
+    }
     stdout.columns = 60;
-    stdout.emit("resize");
-    await sleep(100);
+    // Emit more than once so the event cannot be lost to the hook's effect
+    // timing; the width only changes once, so the replay is still single.
+    for (let i = 0; i < 4; i += 1) {
+      stdout.emit("resize");
+      await sleep(25);
+    }
     const count = strip(stdout.frames.join("")).match(/SCROLLBACK_ONCE/g)?.length ?? 0;
     expect(count).toBe(1);
     ink.unmount();
