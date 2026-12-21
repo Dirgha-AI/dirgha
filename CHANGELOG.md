@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- **TUI resize-replay tests no longer race the hook's effect.** The shrink
+  and scrollback tests emitted `resize` after a fixed 80 ms sleep; under load
+  the hook's `useEffect` subscription was not attached yet and the event was
+  lost (`expected 1 to be greater than 1` on the publish job). They now wait
+  for the first Static render and re-emit the resize until the replay lands.
+
 - **Browser QA: reap the whole Chrome process group on close.** On macOS
   helper processes could outlive the browser process, leaving an orphan
   (`countMatchingProcesses("dirgha-bqa-chrome-") === 1`). `closeChromium` now
