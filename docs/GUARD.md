@@ -479,7 +479,43 @@ Honest limits the corpus records instead of hiding:
   gate can permit what plain `check` denies, so run both when you need the
   union.
 - The corpus compares the pinned shipped bytes, not a rebuild of
-  `crates/lokahi-gate/src/lib.rs`.
+  `crates/lokahi-gate/src/lib.rs`. The native Rust gate is compared separately
+  below.
+
+### Rust native gate on the same corpus
+
+`crates/lokahi-gate` is the Rust engine the bundled WASM is built from.
+`crates/lokahi-gate/tests/gate_parity.rs` evaluates the same 87 cases through
+the native Rust API (`evaluate_proposal`), using the exact proposal the C ABI
+builds (`payload = target`, the S2 flag selects the safety class, no approval
+material, no kinematics), reads the committed WASM verdicts from
+[gate-parity.json](validation/evidence/gate-parity.json), and renders
+[gate-parity-rust.json](validation/evidence/gate-parity-rust.json):
+
+```bash
+UPDATE_GATE_PARITY_RUST=1 cargo test -p lokahi-gate --test gate_parity
+```
+
+What it records: 87 cases, 84 agreements (43 allow, 41 deny), 3
+disagreements, 0 engine divergences. All three disagreements are
+`wasm_bridge_call_validation`: the raw Rust gate permits the empty target, the
+whitespace-only target and the unknown `fly` action, while the `wasm-gate.ts`
+bridge's call validation rejects them (`guard.invalid_call`) before the WASM
+verdict is accepted. That validation is bridge policy the Rust gate does not
+implement, not a difference in gate content.
+
+The native gate denies 41 of the 87 cases: 38 content denials (`SEC-001` 2,
+`SEC-004` 2, `SEC-005` 1, `SEC-006` 7, `SEC-007` 10, `SEC-008` 14, `SEC-009` 2)
+and 3 S2 denials (`RULE-18-S2-HARDWARE-GATE`) with no approval material in the
+corpus. Those 3 S2 agreements mean both engines fail closed, not that an
+approval happened.
+
+The artifact test fails when the corpus, the WASM evidence or the rendered file
+is stale, and it pins the corpus across languages: `dirgha-core`'s RFC 8785 JCS
+digest of the corpus equals the TS runner's `corpus.sha256`. It runs in the
+`rust` CI job (`cargo test --workspace`), not in the docs-freeze job, because it
+needs cargo.
+
 
 ## 7. Scan findings → Guard rule proposals
 
