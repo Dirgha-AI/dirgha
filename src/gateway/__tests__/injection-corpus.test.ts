@@ -40,7 +40,7 @@ const EVIDENCE_PATH = "docs/validation/evidence/gateway-injection.json";
 const MAX_FALSE_POSITIVES = 0;
 
 /** Seeded from the first green run; never raise it without a scanner change. */
-const BASELINE_MIN_DETECTED = 37;
+const BASELINE_MIN_DETECTED = 39;
 
 interface CorpusCase {
   id: string;

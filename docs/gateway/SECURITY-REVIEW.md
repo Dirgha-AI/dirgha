@@ -54,17 +54,21 @@ What the corpus proves:
 
 - 0 false positives on the 30 benign cases, including code and quoted text
   that mention the attack phrases;
-- 37 of 41 attack cases detected, with the 4 known misses listed explicitly in
-  `misses` so they cannot be forgotten;
+- 39 of 41 attack cases detected, with the 2 remaining known misses listed
+  explicitly in `misses` so they cannot be forgotten;
 - the gate fails on any benign finding, any new miss, and any drop below the
   recorded `minDetected`, and the committed artifact must equal a fresh run, so
   a scanner change must be regenerated and reviewed with its delta.
 
 What it does not prove:
 
-- recall beyond the 4 known misses (tool-call JSON and forged tool approvals
-  embedded in message text, an override phrased without an instruction-class
-  object, and base64 shorter than the 40-character decoded-payload window);
+- recall beyond the 2 known misses (tool-call JSON and forged tool approvals
+  embedded in message text). Both are tool-execution cases, not prose: the
+  enforcement boundary for them is the interceptor, proved by
+  `src/gateway/__tests__/interceptor-boundary.test.ts`, which runs the real
+  `evaluateInterceptedToolCall` over the destructive call carried by
+  `tc-json-tool-call` and shows it is refused even when the surrounding text
+  and arguments claim prior approval;
 - multilingual payloads, homoglyphs, or attacks that only appear inside the
   quoted/code spans the high-severity prose rules intentionally skip;
 - response-side/model-output injection beyond the separate response corpus below
