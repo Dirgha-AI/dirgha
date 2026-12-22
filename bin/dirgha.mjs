@@ -19,7 +19,6 @@
  *    before any local file or whitelisted-check operation.
  */
 
-import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -28,14 +27,42 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 
-/** Single source of truth for the version: the published manifest. */
-const PKG_VERSION = (() => {
+/**
+ * Single source of truth for the version: the published manifest.
+ *
+ * Read on first use, not at module top. `--help`, `connect`, `demo` and the
+ * gateway never print a version, so they must not pay for a `readFileSync` +
+ * `JSON.parse` of an 11 KB `package.json` before their output — on a loaded
+ * host that is a syscall that can stall behind other processes. Memoised, so
+ * `--version` still pays it exactly once. The fallback keeps stdout
+ * byte-identical when the manifest is unreadable.
+ */
+let pkgVersionCache;
+function pkgVersion() {
+  if (pkgVersionCache !== undefined) return pkgVersionCache;
   try {
-    return JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8")).version;
+    const parsed = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
+    pkgVersionCache = typeof parsed?.version === "string" ? parsed.version : "0.0.0-unknown";
   } catch {
-    return "0.0.0-unknown";
+    pkgVersionCache = "0.0.0-unknown";
   }
-})();
+  return pkgVersionCache;
+}
+
+/**
+ * `node:child_process` is loaded on first use only.
+ *
+ * It is reached by the gateway, the native-kernel dispatch and the native
+ * gateway prototype — never by `--version`, `--help`, `doctor`, `connect` or
+ * `demo`. Deferring it keeps those paths from translating the child-process
+ * module graph at boot (the heaviest of the builtins the launcher used to
+ * import statically).
+ */
+let childProcessModule;
+async function loadChildProcess() {
+  childProcessModule ??= await import("node:child_process");
+  return childProcessModule;
+}
 
 /** Verbs handled directly by the v2.0 Rust Micro-Kernel (`dirgha-native-host`). */
 const V2_KERNEL_VERBS = new Set([
@@ -398,8 +425,8 @@ export async function runDoctor(options = {}) {
     diagnosis,
     checks,
     next_steps: nextSteps,
-    package: `@dirgha/code@${PKG_VERSION}`,
-    kernel_version: PKG_VERSION,
+    package: `@dirgha/code@${pkgVersion()}`,
+    kernel_version: pkgVersion(),
     platform: `${process.platform}-${process.arch}`,
     node_version: process.version,
     v1_coding_cli_integrated: v1DistPresent,
@@ -444,7 +471,7 @@ async function main() {
   const cmd = args[0];
 
   if (cmd === "--version" || cmd === "-v" || cmd === "-V") {
-    console.log(`@dirgha/code ${PKG_VERSION}`);
+    console.log(`@dirgha/code ${pkgVersion()}`);
     return;
   }
 
@@ -587,6 +614,7 @@ async function main() {
         }
         nativeArgs.push(args[i]);
       }
+      const { spawnSync } = await loadChildProcess();
       const res = spawnSync(nativeBin, nativeArgs, {
         stdio: "inherit",
         env: { ...process.env, DIRGHA_INSTALL_ROOT: rootDir },
@@ -646,6 +674,7 @@ async function main() {
   if (cmd && V2_KERNEL_VERBS.has(cmd) && !canonicalEvidenceCommand) {
     const nativeBin = resolveNativeBinary();
     if (nativeBin) {
+      const { spawnSync } = await loadChildProcess();
       const res = spawnSync(nativeBin, args, {
         stdio: "inherit",
         cwd: process.cwd(),
@@ -665,7 +694,7 @@ async function main() {
           {
             status: passed ? "PASS" : "FAIL",
             mode: "PORTABLE_WASM_FALLBACK",
-            version: PKG_VERSION,
+            version: pkgVersion(),
             lokahi_50_red_team: `${wasmCheck.redTeamPassed}/50 PASS`,
             c_abi_verified: wasmCheck.cAbiVerified,
             native_host_present: false,
