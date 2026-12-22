@@ -532,3 +532,12 @@ the record (deny wins). Without a ring, the historic server-signed vote path is
 unchanged: the vote is signed with the workspace key and no approver ticket is
 verified. Non-coverage: no in-tree ticket minting UI or client, and
 SAML/WebAuthn/HA/encryption gaps are unchanged.
+
+The two pure `lokahi.s2.v1` verifiers (`verifyS2ApprovalToken` in
+`src/safety/lokahi-conformance.ts` and `verifyVoteTicket` in
+`packages/control-plane/src/approvals/ticket.ts`) also have a Rust mirror in
+`crates/dirgha-core/src/approval.rs`, pinned to the shared corpus
+`src/receipts/vectors/approval-s2-vectors-v1.json`. The approval queue,
+persistence, HTTP paths and durable nonce ledger remain TypeScript/Python; see
+`docs/architecture/RUST-CONVERSION.md` for the mirrored and not-mirrored
+surface.

@@ -7,6 +7,7 @@
 //! 4. **Safety Classes (`S0`/`S1`/`S2`) & L3 Lazy-Load Plugin Manifests**.
 
 
+pub mod approval;
 pub mod chain;
 pub mod exec_env;
 pub mod host;
@@ -19,6 +20,15 @@ pub mod receipt_legacy;
 pub mod segment;
 pub mod trust_store;
 
+pub use approval::{
+    compute_action_hash, decode_base64_node, parse_ed25519_spki_der, parse_ed25519_spki_pem,
+    parse_js_date_ms, resolve_signature_alg, s2_action_hash, spki_fingerprint_sha256,
+    system_time_to_epoch_ms, verify_ed25519_raw, verify_s2_approval_token,
+    verify_s2_approval_token_with_system_time, verify_vote_ticket,
+    verify_vote_ticket_with_system_time, ApprovalError, ApproverKey, S2ApprovalVerifyOptions,
+    S2ApprovalVerifyResult, VerifyVoteTicketInput, VoteTicketReason, VoteTicketVerification,
+    ED25519_SPKI_PREFIX, S2_APPROVAL_CLOCK_SKEW_MS, S2_TICKET_VERSION, TICKET_CLOCK_SKEW_MS,
+};
 pub use exec_env::{
     is_appimage_path, scrub_launcher_env, ScrubDelta, EXEC_ENV_SCHEMA, APPIMAGE_SCOPED_VARS,
     INTERPRETER_VARS, PATH_LIST_VARS,

@@ -124,6 +124,7 @@ export function registerObservabilityRoutes(router: Router, ctx: AppContext): vo
       return {
         body: buildOperatorSloSnapshot({
           metrics: metrics.snapshot(now),
+          workspaceMetrics: metrics.workspaceRequestMetrics(workspaceId),
           quota: quotaView(request, identity.userId, workspaceId),
           orders: request.repo.listBillingOrders(workspaceId, 500),
           now,
