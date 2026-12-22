@@ -57,6 +57,15 @@ import {
   createGuardDecisionLogHead,
   verifyGuardDecisionLogHead,
 } from "../../safety/guard/decision-log.js";
+import {
+  buildMailReceiptPayload,
+  computeMailBodyDigest,
+} from "../../mail/mail-adapter.js";
+import {
+  MAIL_DECISION_RECEIPT_KIND,
+  MAIL_OUTCOME_RECEIPT_KIND,
+  type MailIntent,
+} from "../../mail/types.js";
 
 const SEED = Buffer.alloc(32, 0x33);
 const OTHER_SEED = Buffer.alloc(32, 0x34);
@@ -119,6 +128,23 @@ const spendApproval = {
   status: "approved",
   action: { inputDigest: `sha256:${"e".repeat(64)}` },
 } as unknown as Parameters<typeof buildSpendReceiptPayload>[0]["approval"];
+
+const mailIntent: MailIntent = {
+  workspaceId: "ws-mail-1",
+  requester: { id: "user-1", kind: "human", label: "User One" },
+  recipient: "ops@example.test",
+  subject: "Release notice",
+  bodyDigest: computeMailBodyDigest("The 2.2.8 release is out."),
+  attachments: [computeMailBodyDigest("changelog")],
+  purpose: "Notify the operations list about the release",
+};
+
+const mailApproval = {
+  id: "approval-mail-1",
+  kind: "mail_send",
+  status: "approved",
+  action: { inputDigest: `sha256:${"e".repeat(64)}` },
+} as unknown as Parameters<typeof buildMailReceiptPayload>[0]["approval"];
 
 const healProposal = {
   id: "heal-1",
@@ -234,6 +260,27 @@ const make: Record<string, () => unknown> = {
       privateKey,
       { keyId: KEY_ID, nonce: NONCE, issuedAt },
     ).receipt,
+  [MAIL_DECISION_RECEIPT_KIND]: () =>
+    signCanonical(
+      buildMailReceiptPayload({
+        intent: mailIntent,
+        decision: guardDecision,
+        approval: mailApproval,
+        module: "mail",
+      }),
+      MAIL_DECISION_RECEIPT_KIND,
+    ),
+  [MAIL_OUTCOME_RECEIPT_KIND]: () =>
+    signCanonical(
+      buildMailReceiptPayload({
+        intent: mailIntent,
+        decision: guardDecision,
+        approval: mailApproval,
+        module: "mail",
+        outcome: "sent",
+      }),
+      MAIL_OUTCOME_RECEIPT_KIND,
+    ),
 };
 
 describe("canonical receipt kinds verify offline", () => {
@@ -296,6 +343,46 @@ describe("canonical receipt kinds verify offline", () => {
     const guardPayload = buildGuardDecisionReceiptPayload(guardDecision, "dirgha-cli");
     const mislabelled = signCanonical(guardPayload, SPEND_DECISION_RECEIPT_KIND);
     expect(verifyReceipt(mislabelled, { keyResolver: trust().resolver() })).toMatchObject({
+      ok: false,
+      state: "failed",
+      reason: "kind_payload_mismatch",
+    });
+  });
+
+  it("rejects a mail.send.outcome payload labelled as mail.send.decision and vice versa", () => {
+    const decisionPayload = buildMailReceiptPayload({
+      intent: mailIntent,
+      decision: guardDecision,
+      approval: mailApproval,
+      module: "mail",
+    });
+    const outcomePayload = buildMailReceiptPayload({
+      intent: mailIntent,
+      decision: guardDecision,
+      approval: mailApproval,
+      module: "mail",
+      outcome: "sent",
+    });
+
+    const outcomeAsDecision = signCanonical(
+      outcomePayload,
+      MAIL_DECISION_RECEIPT_KIND,
+    );
+    expect(
+      verifyReceipt(outcomeAsDecision, { keyResolver: trust().resolver() }),
+    ).toMatchObject({
+      ok: false,
+      state: "failed",
+      reason: "kind_payload_mismatch",
+    });
+
+    const decisionAsOutcome = signCanonical(
+      decisionPayload,
+      MAIL_OUTCOME_RECEIPT_KIND,
+    );
+    expect(
+      verifyReceipt(decisionAsOutcome, { keyResolver: trust().resolver() }),
+    ).toMatchObject({
       ok: false,
       state: "failed",
       reason: "kind_payload_mismatch",
