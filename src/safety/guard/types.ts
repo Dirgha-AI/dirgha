@@ -12,6 +12,9 @@ export const GUARD_DECISION_SCHEMA = "dirgha.guard.decision.v1" as const;
 export const GUARD_EXPLAIN_SCHEMA = "dirgha.guard.explain.v1" as const;
 export const GUARD_DECISION_LOG_SCHEMA = "dirgha.guard.decision-log.v1" as const;
 
+/** Synthetic fail-closed rule id shared by every Guard audit path. */
+export const GUARD_AUDIT_UNAVAILABLE_RULE = "guard.audit_unavailable" as const;
+
 export type GuardEffect = PermissionEffect;
 export type GuardAction = Exclude<PermissionAction, "*">;
 
@@ -53,6 +56,9 @@ export const GUARD_FROZEN_RULE_IDS = [
   "lokahi_gate_allow",
   "lokahi_gate_denied",
   "lokahi_gate_unavailable",
+  "runtime_permission_allow",
+  "runtime_permission_ask",
+  "runtime_permission_deny",
 ] as const;
 
 export type GuardFrozenRuleId = (typeof GUARD_FROZEN_RULE_IDS)[number];

@@ -141,6 +141,18 @@ Before this change every memory write path (`/memory add`,
   `MemoryContentRefusedError` naming the rule ids only — the note text and
   any secret it carried are never echoed. There is no env bypass: the gate
   is enforced whenever writes are enabled.
+- Reads of persisted memory are gated again. A note already on disk may
+  predate the write gate or have been edited out of band, so the automatic
+  context-assembly paths (`loadAutoMemoryContext` for auto-memory,
+  `renderLedgerContext` for the ledger digest and replayed tail) redact the
+  content and run the same scanner on the exact line that would be rendered
+  (timestamp and ledger kind included) before it can reach a system prompt. A
+  note that trips it is dropped (a ledger digest is dropped whole), the drop
+  is reported on stderr with rule ids and counts only, and the file on disk
+  is left untouched for the operator to inspect. Notes that pass are
+  surfaced only in their redacted form. The memory store's own
+  `list`/`get`/`search` reads are operator-invoked displays, not automatic
+  prompt injection, and stay ungated.
 
 The store gate applies to `upsert`, `remove`, `save` and `delete`; reads
 (`list`, `get`, `search`, `load`) still work without opting in. The CLI and
@@ -157,6 +169,7 @@ npx vitest run \
   src/context/__tests__/memory-policy.test.ts \
   src/context/__tests__/memory.test.ts \
   src/redteam/__tests__/memory-poisoning.test.ts \
+  src/redteam/__tests__/memory-retrieval-poisoning.test.ts \
   src/cli/subcommands/__tests__/eval-fixtures.test.ts \
   src/cli/subcommands/__tests__/memory-policy.test.ts
 npx tsc --noEmit -p tsconfig.json
@@ -171,14 +184,19 @@ npx tsc --noEmit -p tsconfig.json
   or rebase a drifted fixture. Re-record the fixture intentionally.
 - Memory redaction is pattern-based and best-effort, not a guarantee against
   arbitrary free-form personal data; opting out of redaction is explicit.
+- The read gate covers the automatic assembly paths (auto-memory and the
+  ledger digest/tail). It does not police content a human prints with
+  `dirgha memory show` or that a future memory tool loads straight from the
+  store; those reads stay operator-invoked.
 
 ## Suite gate and evidence
 
-`datasets/eval/` now carries three suites (`regression-smoke`,
-`governed-workflows`, `skill-learn`) with deterministic fixture trees under
-`datasets/eval/fixtures/`. `node scripts/run-eval-ci.mjs` scores each suite
-against pinned thresholds, writes `eval-ci-report/report.json`, and with
-`--evidence` records the same artifact under `docs/validation/evidence/`.
+`datasets/eval/` now carries five suites (`regression-smoke`,
+`governed-workflows`, `skill-learn`, `security-plane`, `redteam-gate`) with
+deterministic fixture trees under `datasets/eval/fixtures/`.
+`node scripts/run-eval-ci.mjs` scores each suite against pinned thresholds,
+writes `eval-ci-report/report.json`, and with `--evidence` records the same
+artifact under `docs/validation/evidence/`.
 The artifact names the git commit, the seed and a verdict-only `runHash`, so
 two runs with the same seed are byte-identical. CI runs the same command with
 `--seed 0` and uploads the artifact; a planted `--fixture regressed` run must

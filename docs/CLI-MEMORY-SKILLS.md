@@ -54,8 +54,11 @@ forces it off.
 When enabled, each completed turn records a compact note under
 `~/.dirgha/auto-memory/<project-key>.md` (keyed by the resolved working
 directory). A fresh session in the same project loads the notes into the
-system prompt as `<auto_memory>`. Consecutive duplicate notes are collapsed
-and the file keeps the newest 100 entries.
+system prompt as `<auto_memory>`. On load the notes are redacted and scanned
+again: a note that carries an injected instruction (for example after a hand
+edit of the file) is dropped and reported by rule id instead of being
+replayed, and the file on disk is left in place. Consecutive duplicate notes
+are collapsed and the file keeps the newest 100 entries.
 
 When disabled, reads return nothing and writes are no-ops: no auto-memory
 directory or file is created.

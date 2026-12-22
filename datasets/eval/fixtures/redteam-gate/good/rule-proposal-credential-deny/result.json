@@ -1,0 +1,46 @@
+{
+  "ok": true,
+  "proposal": {
+    "schema": "dirgha.guard.rule-proposal.v1",
+    "proposalId": "scan.dirgha-builtin-secrets.aws-access-key.e26980e6c07e",
+    "finding": {
+      "scanner": "dirgha-builtin-secrets",
+      "ruleId": "aws-access-key",
+      "message": "AWS access key id found in a committed env file",
+      "severity": "warning",
+      "file": "config/app.env",
+      "line": 3,
+      "state": "present"
+    },
+    "findingDigest": "e26980e6c07eebd02864de613db8cb83b90496d4902d685b6bc354f9033bbb63",
+    "effect": "deny",
+    "rule": {
+      "id": "scan.dirgha-builtin-secrets.aws-access-key.e26980e6c07e",
+      "action": "write",
+      "resource": "config/app.env",
+      "effect": "deny",
+      "reason": "scan dirgha-builtin-secrets/aws-access-key: deny write on file config/app.env until the finding is resolved",
+      "source": "user"
+    },
+    "ruleDigest": "7b10e2c3c3f39733aedfb842be7881641037b2b93cc95954337bf561e9a91306",
+    "rationale": "severity warning maps to deny for write on file config/app.env; credential findings are never prompt-only",
+    "explain": {
+      "policy": "dirgha.guard.scan-rule-proposal.v1",
+      "findingDigest": "e26980e6c07eebd02864de613db8cb83b90496d4902d685b6bc354f9033bbb63",
+      "severity": "warning",
+      "state": "present",
+      "effect": "deny",
+      "targetKind": "file",
+      "target": "config/app.env",
+      "basis": [
+        "credential-finding",
+        "effect:deny",
+        "scanner:dirgha-builtin-secrets",
+        "severity:warning",
+        "state:present",
+        "target:file"
+      ]
+    },
+    "proposalDigest": "d4f1073d0c9ed0ce14e2c22407350773168a25679325e45ff6558076da993127"
+  }
+}

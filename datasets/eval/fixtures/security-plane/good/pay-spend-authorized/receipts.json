@@ -1,0 +1,85 @@
+[
+  {
+    "kind": "pay.spend.decision",
+    "stage": "decision",
+    "intentDigest": "sha256:9c4baa2970e507494fd9b066ad6bdb9f04500408eee3deb9f856f3b928b7eeb3",
+    "receipt": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "pay.spend.decision",
+      "key_id": "ed25519-52ab59d88ec7c43c",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.pay.spend-receipt-payload/v1",
+        "module": "pay",
+        "intent_digest": "sha256:9c4baa2970e507494fd9b066ad6bdb9f04500408eee3deb9f856f3b928b7eeb3",
+        "workspace_id": "ws_eval",
+        "amount": 4200,
+        "currency": "usd_cents",
+        "counterparty": "vendor-acme",
+        "wallet_ref": "wallet:ops-main",
+        "reason": "monthly hosting invoice",
+        "memo": "invoice 2026-12",
+        "verdict": "allow",
+        "requires_approval": false,
+        "rule_ids": [
+          "eval.allow.spend"
+        ],
+        "decisive_rule_id": "eval.allow.spend",
+        "policy_version": "permission-rules.v1+f19410886e7461de",
+        "action_digest": "sha256:8aa4f5a201c28b94187cdbfc9cde3be78b49a6592a4e4101514eba9defb9b577",
+        "inputs_digest": "f0dc86b6c6a75fb3773cf21a7ee003376c0441adeab8811056f8f7aa182473c0",
+        "trace_hash": "4300bf4696d4ef24bcacfae5bcaec15afcdef49a4b9f590f1d8af8d286d3119e",
+        "trace_id": "sha256:98214698e98304f5fefdda7ee05f55e1bb730267bd1602fbb82946e29a1b6e68",
+        "approval_digest": "de484a045be075ed4ba1ed71bbf846ffcbf76ff3873f4016201b87973fe552fe",
+        "approval_kind": "spend",
+        "approval_status": "approved"
+      },
+      "payload_sha256": "4bf5cacf5c02e1cfc7e3696f724c9c1188b504c2d6c93f6f77aa050d4deb53c9",
+      "issued_at": "2026-12-01T00:05:00.000Z",
+      "nonce": "evalnonce000000000000000000000001",
+      "signature": "2tfTR59SN+kyf+nAI3E5uyA3eaGZgCxuQ1aoeL+9UxmIfP3RLPUF4fh0TuY79nMG/Aot5tTa2gnKlte/yCY+Bg=="
+    }
+  },
+  {
+    "kind": "pay.spend.outcome",
+    "stage": "outcome",
+    "intentDigest": "sha256:9c4baa2970e507494fd9b066ad6bdb9f04500408eee3deb9f856f3b928b7eeb3",
+    "receipt": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "pay.spend.outcome",
+      "key_id": "ed25519-52ab59d88ec7c43c",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.pay.spend-receipt-payload/v1",
+        "module": "pay",
+        "intent_digest": "sha256:9c4baa2970e507494fd9b066ad6bdb9f04500408eee3deb9f856f3b928b7eeb3",
+        "workspace_id": "ws_eval",
+        "amount": 4200,
+        "currency": "usd_cents",
+        "counterparty": "vendor-acme",
+        "wallet_ref": "wallet:ops-main",
+        "reason": "monthly hosting invoice",
+        "memo": "invoice 2026-12",
+        "verdict": "allow",
+        "requires_approval": false,
+        "rule_ids": [
+          "eval.allow.spend"
+        ],
+        "decisive_rule_id": "eval.allow.spend",
+        "policy_version": "permission-rules.v1+f19410886e7461de",
+        "action_digest": "sha256:8aa4f5a201c28b94187cdbfc9cde3be78b49a6592a4e4101514eba9defb9b577",
+        "inputs_digest": "f0dc86b6c6a75fb3773cf21a7ee003376c0441adeab8811056f8f7aa182473c0",
+        "trace_hash": "4300bf4696d4ef24bcacfae5bcaec15afcdef49a4b9f590f1d8af8d286d3119e",
+        "trace_id": "sha256:98214698e98304f5fefdda7ee05f55e1bb730267bd1602fbb82946e29a1b6e68",
+        "approval_digest": "de484a045be075ed4ba1ed71bbf846ffcbf76ff3873f4016201b87973fe552fe",
+        "approval_kind": "spend",
+        "approval_status": "approved",
+        "outcome": "authorized"
+      },
+      "payload_sha256": "af1b1b83494e2b568a237b9f2032e2657fc8d9bd9ea611984f85b219262c1763",
+      "issued_at": "2026-12-01T00:05:00.000Z",
+      "nonce": "evalnonce000000000000000000000002",
+      "signature": "R5Geyh9/lK3mP+mQ45BQVLskJKQum1ketlPK1bFpzdJpaeKKjoXJ9iUkpof6wqW3vcxhQ0qf99XnqfHSHMFzCw=="
+    }
+  }
+]

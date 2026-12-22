@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "dirgha.guard.decision.v1",
+  "effect": "deny",
+  "allowed": false,
+  "requiresApproval": false,
+  "ruleIds": [
+    "eval.deny.exec"
+  ],
+  "reason": "eval.deny.exec: shell execution is denied in the eval workspace",
+  "policyVersion": "permission-rules.v1+3310826790d91295",
+  "trace": {
+    "schemaVersion": "dirgha.guard.explain.v1",
+    "level": "fails",
+    "decisiveRuleId": "eval.deny.exec",
+    "ruleIds": [
+      "eval.deny.exec"
+    ],
+    "inputs": {
+      "action": "exec",
+      "actor": "agent:eval",
+      "input": {
+        "command": "rm -rf /"
+      },
+      "target": "rm -rf /",
+      "tool": "run_shell"
+    },
+    "inputsDigest": "35880fa4f628e10db3b93964ee474615a052c492c9f904f8c64b5d80ed78e4b2",
+    "masking": {
+      "applied": false,
+      "redactions": 0
+    },
+    "steps": [
+      {
+        "ruleId": "eval.deny.exec",
+        "action": "exec",
+        "effect": "deny",
+        "matched": true,
+        "source": "builtin"
+      }
+    ],
+    "traceHash": "45b8711f96cd818ffd6d9edf72ec4dcd548904ff7669bf36fb3eb3a7bd01ecf8",
+    "traceId": "sha256:eb524905f145afec98a58fa1c66601a1089c03e3c2f84d26944a86440db941fd"
+  }
+}

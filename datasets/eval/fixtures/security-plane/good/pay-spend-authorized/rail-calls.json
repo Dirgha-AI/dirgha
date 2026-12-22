@@ -1,0 +1,13 @@
+[
+  {
+    "workspaceId": "ws_eval",
+    "amount": 4200,
+    "currency": "usd_cents",
+    "counterparty": "vendor-acme",
+    "walletRef": "wallet:ops-main",
+    "reason": "monthly hosting invoice",
+    "memo": "invoice 2026-12",
+    "intentDigest": "sha256:9c4baa2970e507494fd9b066ad6bdb9f04500408eee3deb9f856f3b928b7eeb3",
+    "approvalId": "apr_eval_spend_0001"
+  }
+]

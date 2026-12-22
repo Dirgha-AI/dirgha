@@ -57,6 +57,16 @@ export const SUITES = Object.freeze([
     minTotal: 8,
     maxRegressionPp: 0,
   }),
+  Object.freeze({
+    path: "datasets/eval/security-plane.json",
+    minTotal: 13,
+    maxRegressionPp: 0,
+  }),
+  Object.freeze({
+    path: "datasets/eval/redteam-gate.json",
+    minTotal: 9,
+    maxRegressionPp: 0,
+  }),
 ]);
 
 export const DEFAULT_SEED = 0;

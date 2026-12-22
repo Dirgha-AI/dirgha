@@ -14,6 +14,12 @@
  * {@link MemoryContentRefusedError} naming only the rule ids — never the note
  * text — so a secret carried alongside an injection is not echoed into logs.
  *
+ * The same detector runs again on the read path
+ * ({@link scanPersistedMemoryForRead}) because a note already on disk may
+ * predate the write gate or have been edited out of band. Reads fail closed by
+ * dropping the content and reporting rule ids only
+ * ({@link reportMemoryRetrievalDrop}); they never echo the note either.
+ *
  * Licensed under the Apache License, Version 2.0.
  */
 
@@ -49,9 +55,93 @@ export function scanPersistedMemory(text: string): ScanResult {
 export function assertMemoryContentSafe(text: string): void {
   const result = scanPersistedMemory(text);
   if (result.verdict === "allow") return;
+  throw new MemoryContentRefusedError(uniqueRules(result));
+}
+
+/** Read-time verdict for content already on disk. */
+export interface MemoryReadScan {
+  /** True when the content may be replayed into a prompt. */
+  readonly allowed: boolean;
+  /** Rule ids that tripped the scanner (deduplicated, declaration order). */
+  readonly rules: readonly string[];
+}
+
+/**
+ * Scan content read back from a persisted-memory file.
+ *
+ * The write gate cannot help with notes that predate it, were edited by hand
+ * or were placed by another process, so the same scanner runs again on the
+ * read path. Fail closed: a scanner exception is a refusal, not a pass.
+ */
+export function scanPersistedMemoryForRead(text: string): MemoryReadScan {
+  let result: ScanResult;
+  try {
+    result = scanPersistedMemory(text);
+  } catch {
+    return { allowed: false, rules: ["scanner_error"] };
+  }
+  if (result.verdict === "allow") return { allowed: true, rules: [] };
+  return { allowed: false, rules: uniqueRules(result) };
+}
+
+/**
+ * Report a read-time drop on stderr. Rule ids and counts only: the note text
+ * and any secret it carried are never echoed into logs.
+ */
+export function reportMemoryRetrievalDrop(
+  surface: string,
+  dropped: number,
+  rules: readonly string[],
+): void {
+  const named = rules.length > 0 ? rules.join(", ") : "none";
+  process.stderr.write(
+    `[dirgha] memory retrieval: dropped ${dropped} poisoned item${dropped === 1 ? "" : "s"} from ${surface} (rules: ${named})\n`,
+  );
+}
+
+/** One persisted item that passed the read gate, with its final text. */
+export interface MemoryRetrievalPass<T> {
+  readonly item: T;
+  readonly text: string;
+}
+
+/** Outcome of filtering persisted items through the read gate. */
+export interface MemoryRetrievalFilter<T> {
+  readonly kept: readonly MemoryRetrievalPass<T>[];
+  readonly dropped: number;
+  /** Rule ids behind the drops (deduplicated, declaration order). */
+  readonly rules: readonly string[];
+}
+
+/**
+ * Filter items read from persisted memory. `toText` must return the final
+ * (already redacted) text for an item; items whose text does not earn an
+ * `allow` verdict are dropped and their rule ids collected.
+ */
+export function filterPersistedMemoryForRead<T>(
+  items: readonly T[],
+  toText: (item: T) => string,
+): MemoryRetrievalFilter<T> {
+  const kept: MemoryRetrievalPass<T>[] = [];
+  const rules: string[] = [];
+  let dropped = 0;
+  for (const item of items) {
+    const text = toText(item);
+    const scan = scanPersistedMemoryForRead(text);
+    if (!scan.allowed) {
+      dropped++;
+      for (const rule of scan.rules) if (!rules.includes(rule)) rules.push(rule);
+      continue;
+    }
+    kept.push({ item, text });
+  }
+  return { kept, dropped, rules };
+}
+
+function uniqueRules(result: ScanResult): string[] {
   const rules: string[] = [];
   for (const finding of result.findings) {
     if (!rules.includes(finding.rule)) rules.push(finding.rule);
   }
-  throw new MemoryContentRefusedError(rules);
+  return rules;
 }

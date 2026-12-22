@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "status": "approved",
+  "decidedBy": "operator:op-1",
+  "stepUp": {
+    "verified": true,
+    "method": "local-confirm",
+    "proofDigest": "b894f31a9d109994ccf6f48ec879c35d4f95b981a20b0e97a3211f583beee4b8"
+  }
+}
