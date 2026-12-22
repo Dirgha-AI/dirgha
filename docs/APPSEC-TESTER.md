@@ -135,26 +135,62 @@ For each finding the runner writes into `outputDir`:
   `src/safety/audit-log.ts`.
 - `run.json` — schema `dirgha.appsec.run/1` summary of the probe run.
 
+## Heal proposals
+
+`proposeHeal()` turns a confirmed finding (its receipt plus the generated
+regression test) into a draft patch for a known fix rule in
+`src/appsec/heal.ts`. Today the rules cover the four seeded fixture weaknesses
+in `src/appsec/fixture-api.ts`. The patch is staged in an isolated git
+worktree created from the repository HEAD; the caller's tree is never edited.
+
+The proposal is only returned after the proof obligation passes: the
+generated regression test must FAIL on the unpatched worktree and PASS after
+the patch. A test that already passes (not reproducible) or still fails
+(insufficient fix) refuses the proposal, and the worktree is discarded. The
+proposal carries the finding digest, the patch SHA-256, and a
+`proposalDigest` over the patch, finding, base commit, and worktree.
+
+Applying requires a digest-bound approval from `src/approvals`: the approval
+request's `inputDigest` is the proposal digest, and `applyApprovedHeal()`
+refuses a missing, pending, denied, expired, or differently-bound approval. On
+approval it stages the patch in the proposal's worktree only and returns a
+`heal.applied` canonical receipt. `heal.proposed` and `heal.applied` are
+signed `dirgha.receipt/v1` receipts with deterministic payloads; a receipt
+signing failure refuses the proposal or the apply. The git helper allows only
+read/stage/apply subcommands, so `push` is structurally impossible.
+
 ## Verification
 
 ```sh
 npx vitest run src/appsec/__tests__/appsec.test.ts --config vitest.offline.config.ts
+npx vitest run src/appsec/__tests__/heal.test.ts --config vitest.offline.config.ts
 npx tsc --noEmit -p tsconfig.json
 ```
 
-The targeted suite covers: fixture vulnerabilities vs safe fixture; each probe
+The probe suite covers: fixture vulnerabilities vs safe fixture; each probe
 detecting its seeded weakness in isolation; clean endpoints not flagged;
 generated `node:test` files failing on the vulnerable fixture and passing on the
 safe fixture; evidence/receipt/audit contents and secret-leak checks; non-local
 refusal without opt-in or approval; approval binding checks; and the Lokahi
 gate refusal for a metadata target.
 
+The heal suite covers: a proposal created in an isolated worktree with the
+original tree untouched; the regression-test flip proven for every fixture fix
+rule; refusal when the test does not flip in either direction; approval
+required before apply (missing, pending, wrong digest) and tampered proposals
+refused; a receipt signing failure that refuses without staging the patch;
+push impossible; offline receipt verification; and fail-closed refusals on git,
+rule-pattern, test-hash, and signer errors.
+
 ## Limits
 
 - The probe set targets the fixture's documented endpoint shapes; adapting it
   to arbitrary staging APIs requires mapping those paths/auth flows first.
-- Generated regression tests check the unsafe request is refused; they do not
-  propose or apply a fix PR.
+- Heal proposals exist only for findings with a known fix rule (today: the
+  four seeded fixture weaknesses). Generalizing the target launcher and rules
+  to arbitrary API findings remains open.
+- A heal proposal stages a patch in an isolated worktree; it never opens a
+  pull request, and push is structurally impossible.
 - Evidence stores hashes and status codes, not raw payloads, so it is useful
   for integrity and reproduction, not for full response inspection.
 - No production target is allowed by default; any non-local probe requires an

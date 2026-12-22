@@ -39,6 +39,7 @@ import {
 } from "./target-policy.js";
 
 export * from "./fixture-api.js";
+export * from "./heal.js";
 export * from "./target-policy.js";
 export * from "./probes.js";
 export * from "./report.js";
