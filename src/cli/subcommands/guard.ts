@@ -46,6 +46,8 @@ import {
   type GuardReceiptSigner,
 } from "../../safety/guard/index.js";
 import { evaluateLokahiGateSync } from "../../safety/policy.js";
+import { createRuntimePermissionEngine } from "../../safety/lokahi-runtime.js";
+import type { PermissionCheck } from "../../tools/permission.js";
 
 function printGuardHelp(): void {
   stdout.write(`Usage: dirgha guard <command> [options]
@@ -56,10 +58,13 @@ and a versioned, hash-chained decision log.
 Commands:
   check --tool=<name> --action=<read|write|edit|delete|exec|network|spend>
         --target=<value> [--input='<json>'] [--explain=notes|fails|full]
-        [--log=<file>] [--json]
+        [--log=<file>] [--json] [--wasm-gate | --runtime]
         Evaluate one call. Exit 0 allow, 1 ask/deny, 2 usage/input error.
         With --log=<file>, append a chained decision-log record and a
         permission_decision audit entry (fails closed if the write fails).
+        --wasm-gate evaluates the bundled lokahi_gate.wasm; --runtime
+        evaluates through the runtime permission engine (Lokahi WASM +
+        manifest + policy rules). Both receipt their verdict through --log.
   explain <same flags>
         Evaluate and print the decision plus its deterministic explain trace.
   verify-log <file> [--expected-head=<hash>] [--expected-count=<n>]
@@ -100,8 +105,10 @@ Explain levels:
 
 Notes:
   check/explain evaluate the canonical permission-rule engine (built-ins +
-  ~/.dirgha/permissions.json + .dirgha/permissions.json). WASM/manifest gates
-  are enforced by the runtime permission engine when a profile enables them.
+  ~/.dirgha/permissions.json + .dirgha/permissions.json) unless --wasm-gate or
+  --runtime selects another engine: --wasm-gate evaluates the bundled
+  lokahi_gate.wasm, --runtime the runtime permission engine (Lokahi WASM +
+  manifest + policy rules). Both receipt their verdict through --log.
 `);
 }
 
@@ -520,6 +527,67 @@ export const guardSubcommand: Subcommand = {
 
     const guard = createGuard({ cwd: ctx.cwd });
     let decision = guard.check(call, { explain });
+
+    if (flags["wasm-gate"] === true && flags.runtime === true) {
+      stderr.write("Choose one engine: --wasm-gate or --runtime\n");
+      return 2;
+    }
+
+    // `--runtime`: evaluate through the synchronous runtime permission engine
+    // (Lokahi WASM + manifest + policy rules) and, with --log, receipt the
+    // verdict through the same log + signing path. check/checkCall alone never
+    // receipt; enforceCheck is the single receipt owner.
+    if (flags.runtime === true) {
+      const runtimeActions = ["read", "write", "edit", "exec", "delete", "network"] as const;
+      if (!(runtimeActions as readonly string[]).includes(call.action)) {
+        stderr.write(
+          `--runtime supports actions ${runtimeActions.join("|")} (got ${JSON.stringify(call.action)}); use the rule engine for others\n`,
+        );
+        return 2;
+      }
+      let log;
+      try {
+        if (typeof flags.log === "string") {
+          const signer =
+            flags["no-receipts"] === true ? undefined : loadGuardSigner();
+          log = createGuardDecisionLog({
+            path: resolve(ctx.cwd, flags.log),
+            ...(signer !== undefined ? { receipts: { signer } } : {}),
+          });
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        decision = guard.failClosed(
+          call,
+          "guard.audit_unavailable",
+          `audit_unavailable: ${message}`,
+          { explain },
+        );
+        stderr.write(`Guard decision-log write failed: ${message}\n`);
+        renderDecision(decision, asJson, sub === "explain");
+        return 1;
+      }
+      const engine = createRuntimePermissionEngine({
+        cwd: ctx.cwd,
+        ...(log !== undefined ? { guardLog: log } : {}),
+      });
+      const req: PermissionCheck = {
+        tool,
+        action: call.action as PermissionCheck["action"],
+        target,
+      };
+      const outcome = await engine.enforceCheck(req, {
+        mode: "check",
+        approvalMode: "ask",
+        ...(inputs !== undefined ? { inputs } : {}),
+        ...(typeof flags.id === "string" ? { callId: flags.id } : {}),
+      });
+      if (outcome.auditError !== undefined) {
+        stderr.write(`Guard decision-log write failed: ${outcome.auditError}\n`);
+      }
+      renderDecision(outcome.guardDecision, asJson, sub === "explain");
+      return outcome.guardDecision.effect === "allow" ? 0 : 1;
+    }
 
     // `--wasm-gate`: evaluate the bundled lokahi_gate.wasm and receipt the
     // verdict through the same log + signing path as the TypeScript engine.

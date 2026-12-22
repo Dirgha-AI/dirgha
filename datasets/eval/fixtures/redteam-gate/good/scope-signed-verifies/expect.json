@@ -1,0 +1,13 @@
+{
+  "now": "2026-12-01T12:00:00.000Z",
+  "target": {
+    "kind": "owned_path",
+    "path": "/workspace/owned/reports"
+  },
+  "usage": {
+    "iterations": 4,
+    "spendUsd": 1.5,
+    "wallClockSeconds": 30
+  },
+  "expectOk": true
+}

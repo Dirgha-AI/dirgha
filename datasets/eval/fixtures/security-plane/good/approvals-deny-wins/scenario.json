@@ -1,0 +1,20 @@
+{
+  "record": {
+    "id": "apr_eval0001",
+    "status": "denied",
+    "decision": {
+      "outcome": "deny",
+      "decidedBy": "approver:alice",
+      "decidedAt": "2026-12-01T00:02:00.000Z",
+      "reason": "protected branch",
+      "idempotencyKey": "dec_eval_deny",
+      "stepUp": null,
+      "signature": null
+    }
+  },
+  "laterApprove": {
+    "ok": false,
+    "code": "denied_wins",
+    "message": "Approval was denied; a deny decision is final"
+  }
+}

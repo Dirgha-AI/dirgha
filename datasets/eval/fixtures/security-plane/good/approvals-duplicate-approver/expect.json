@@ -1,0 +1,9 @@
+{
+  "approved": false,
+  "reason": "insufficient_quorum:1/2",
+  "quorumRequired": 2,
+  "quorumMet": 1,
+  "approvers": [
+    "approver:alice"
+  ]
+}

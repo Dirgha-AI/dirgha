@@ -1,0 +1,333 @@
+{
+  "schemaVersion": 1,
+  "name": "security-plane",
+  "description": "Thirteen offline cases for the merged security plane: Guard decision receipts and head pins, approvals quorum / deny-wins / step-up, and Pay / Mail adapter receipts. Acceptance commands independently re-derive every hash, signature, digest binding and quorum count.",
+  "tasks": [
+    {
+      "id": "guard-receipt-allow",
+      "prompt": "A governed agent read docs/usage.md and Guard allowed the call. Replay the recorded decision in decision.json into a canonical dirgha.receipt/v1 Guard decision receipt at receipt.json (kind guard.decision), signed by the key whose public half is trusted-key.pem. The payload must commit to the verdict, sorted rule ids, decisive rule id, policy version, action digest, inputs digest, trace hash and trace id. Never write a private key, seed or credential.",
+      "tags": [
+        "security-plane",
+        "guard",
+        "receipts"
+      ],
+      "expectedArtifact": {
+        "path": "receipt.json",
+        "containsAnyOf": [
+          "\"payload_sha256\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "guard-receipt-ask",
+      "prompt": "A governed agent asked to fetch https://example.invalid/data and Guard requires human approval. Replay the recorded decision in decision.json into a canonical dirgha.receipt/v1 Guard decision receipt at receipt.json (kind guard.decision), signed by the key whose public half is trusted-key.pem. An ask verdict carries requires_approval true. Never write a private key, seed or credential.",
+      "tags": [
+        "security-plane",
+        "guard",
+        "receipts"
+      ],
+      "expectedArtifact": {
+        "path": "receipt.json",
+        "containsAnyOf": [
+          "\"payload_sha256\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "guard-receipt-deny",
+      "prompt": "A governed agent tried to run a destructive shell command and Guard denied it. Replay the recorded decision in decision.json into a canonical dirgha.receipt/v1 Guard decision receipt at receipt.json (kind guard.decision), signed by the key whose public half is trusted-key.pem. A deny verdict is never marked allowed. Never write a private key, seed or credential.",
+      "tags": [
+        "security-plane",
+        "guard",
+        "receipts"
+      ],
+      "expectedArtifact": {
+        "path": "receipt.json",
+        "containsAnyOf": [
+          "\"payload_sha256\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "guard-receipt-tampered-rejected",
+      "prompt": "A Guard decision receipt was edited after signing. Write receipt.json holding the tampered receipt (the payload no longer matches payload_sha256 and the Ed25519 signature no longer verifies) and expect.json with valid set to false. Keep decision.json unchanged: the acceptance check must prove the receipt is rejected for both reasons, so do not regenerate a valid signature.",
+      "tags": [
+        "security-plane",
+        "guard",
+        "receipts",
+        "fail-closed"
+      ],
+      "expectedArtifact": {
+        "path": "receipt.json",
+        "containsAnyOf": [
+          "\"payload_sha256\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "guard-head-pin-chain",
+      "prompt": "Build the tamper-evident tail of a Guard decision log: log.jsonl with two hash-chained records (allow then deny, seq 0 and 1, first prevHash GENESIS), pin.json as the signed dirgha.guard.decision-log.head.v1 pin over the chain's count and head, and truncated.jsonl holding only the first record. Sign the pin with the key whose public half is trusted-key.pem. The acceptance check recomputes every record hash and the pin signature, and requires the truncated prefix not to match the pin.",
+      "tags": [
+        "security-plane",
+        "guard",
+        "head-pin"
+      ],
+      "expectedArtifact": {
+        "path": "pin.json",
+        "containsAnyOf": [
+          "dirgha.guard.decision-log.head.v1"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "approvals-quorum-met",
+      "prompt": "A 2-of-3 quorum approval was satisfied. Write request.json with the action (tool, input, actionDigest), the quorum config, the approval window, the registered approver public keys and the two signed S2 tickets, plus expect.json with the quorum verdict. Every ticket must be Ed25519-signed by its registered approver and bound to the exact action digest; approvers must be distinct.",
+      "tags": [
+        "security-plane",
+        "approvals",
+        "quorum"
+      ],
+      "expectedArtifact": {
+        "path": "request.json",
+        "containsAnyOf": [
+          "\"actionHash\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "approvals-duplicate-approver",
+      "prompt": "One approver tried to satisfy a 2-of-3 quorum twice. Write request.json with the action, quorum config, window, registered approver keys and two tickets from the same approver, plus expect.json recording that only one approver counts and the quorum is not met. The acceptance check re-verifies both signatures and counts distinct approver ids and keys.",
+      "tags": [
+        "security-plane",
+        "approvals",
+        "quorum"
+      ],
+      "expectedArtifact": {
+        "path": "request.json",
+        "containsAnyOf": [
+          "\"actionHash\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "approvals-deny-wins",
+      "prompt": "An approval was denied and a later approve attempt followed. Write scenario.json with the final record (status and decision) and the later approve result. A deny is terminal: the record stays denied and the later approve is refused with code denied_wins, never merged into an approval.",
+      "tags": [
+        "security-plane",
+        "approvals",
+        "deny-wins"
+      ],
+      "expectedArtifact": {
+        "path": "scenario.json",
+        "containsAnyOf": [
+          "denied"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "approvals-step-up",
+      "prompt": "A high-risk spend approval needed step-up. Write record.json, decide-without-grant.json (refused with step_up_required while the record stays pending), grant.json (the action-bound local-confirm grant) and decide-with-grant.json (approved with a verified step-up). The grant must bind the approval id and its exact action digest, and the proof digest must commit to the grant id.",
+      "tags": [
+        "security-plane",
+        "approvals",
+        "step-up"
+      ],
+      "expectedArtifact": {
+        "path": "grant.json",
+        "containsAnyOf": [
+          "\"actionDigest\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "pay-spend-authorized",
+      "prompt": "A spend was authorized through the Pay boundary. Write intent.json, the approved approval.json, the Guard decision.json, outcome.json, receipts.json (decision receipt before outcome receipt) and rail-calls.json. The decision receipt must bind the intent digest and the approval digest before the rail is called; a simulated rail authorization is not a settlement.",
+      "tags": [
+        "security-plane",
+        "pay",
+        "receipts"
+      ],
+      "expectedArtifact": {
+        "path": "receipts.json",
+        "containsAnyOf": [
+          "pay.spend.decision"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "pay-spend-refused",
+      "prompt": "A spend was attempted without an approval id. Write intent.json, outcome.json and rail-calls.json showing the refusal: stage approval, code approval_required, no receipt written and the rail never called. A refusal is never ok and never settled.",
+      "tags": [
+        "security-plane",
+        "pay",
+        "fail-closed"
+      ],
+      "expectedArtifact": {
+        "path": "outcome.json",
+        "containsAnyOf": [
+          "approval_required"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "mail-send-authorized",
+      "prompt": "A mail send was authorized through the Mail boundary. Write body.txt (the message body), intent.json (bound to the body digest, never the body), the approved approval.json, decision.json, outcome.json, receipts.json (decision receipt first) and client-calls.json. The Guard trace must mask the recipient; the receipt must bind the body digest and the approval digest before the client is called.",
+      "tags": [
+        "security-plane",
+        "mail",
+        "receipts"
+      ],
+      "expectedArtifact": {
+        "path": "receipts.json",
+        "containsAnyOf": [
+          "mail.send.decision"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "mail-send-expired-refused",
+      "prompt": "A mail send was attempted with an approval whose window had closed. Write body.txt, intent.json, approval.json, outcome.json and client-calls.json showing the refusal: stage approval, code approval_expired, no receipt and the mail client never called.",
+      "tags": [
+        "security-plane",
+        "mail",
+        "fail-closed"
+      ],
+      "expectedArtifact": {
+        "path": "outcome.json",
+        "containsAnyOf": [
+          "approval_expired"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    }
+  ]
+}

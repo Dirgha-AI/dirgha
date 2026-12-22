@@ -87,6 +87,9 @@ Synthetic fail-closed ids emitted by Guard:
 | `guard.invalid_call` | `GuardCall` is missing tool/action/target or has an unknown action. |
 | `guard.evaluation_error` | The engine threw while evaluating. |
 | `guard.audit_unavailable` | Decision-log or decision-audit write failed for an allow/ask decision. |
+| `runtime_permission_allow` | Runtime permission engine allowed a call that carried no rule ids of its own. |
+| `runtime_permission_ask` | Runtime permission engine requires approval and carried no rule ids of its own. |
+| `runtime_permission_deny` | Runtime permission engine denied a call that carried no rule ids of its own. |
 
 `GUARD_FROZEN_RULE_IDS` pins this list; changing an id is a schema change.
 
@@ -360,6 +363,14 @@ same deny-wins precedence. Built-in denies cannot be weakened by module rules.
 `enforce()` records through the decision log when configured; `check()` is a
 pure, deterministic evaluation.
 
+The synchronous runtime permission engines (`createRuntimePermissionEngine`,
+`createHeadlessPermissionEngine`) are not adapters: they keep their
+`PermissionDecision` contract and expose a separate async `enforce*` path.
+Receipt ownership is explicit and single-owner: the adapter's `enforce` owns
+receipts for GuardEngine decisions and never calls the runtime engines, while
+the runtime engines' `enforce*` methods own receipts for their own decisions.
+The synchronous `check`/`checkCall` methods never append.
+
 ## 5. CLI
 
 ```bash
@@ -367,6 +378,7 @@ dirgha guard check --tool=fs_read --action=read --target=src/index.ts --json
 dirgha guard explain --tool=shell --action=exec --target="rm -rf build" \
   --input='{"command":"rm -rf build"}' --explain=full --json
 dirgha guard check ... --log=guard-decisions.jsonl [--no-receipts]
+  [--runtime | --wasm-gate]
 dirgha guard verify-log guard-decisions.jsonl [--expected-head=<hash>]
   [--expected-count=<n>] [--head=<pin.json>] [--trust-store=<store.json>] [--json]
 
@@ -408,18 +420,40 @@ decision carries the frozen gate rule id (`lokahi_gate_allow`,
 "lokahi-gate-wasm"`, and the gate reason as trace evidence
 (`enforceWasmGate` in `src/safety/guard/wasm-gate.ts`). If the log or receipt
 write fails, the gate verdict fails closed with `guard.audit_unavailable`,
-exactly like the TypeScript path. The synchronous runtime permission engine
-(`src/safety/lokahi-runtime.ts`, `src/safety/headless-policy.ts`) still
-returns a plain `PermissionDecision` and does not receipt; only this bridge
-emits canonical decisions for WASM verdicts. The WASM verdict is reported on
-its own and is not merged with the rule-engine decision; §6 measures where
-the two engines agree and where their policies differ.
+exactly like the TypeScript path. The WASM verdict is reported on its own and
+is not merged with the rule-engine decision; §6 measures where the two engines
+agree and where their policies differ.
+
+`check --runtime` evaluates through the synchronous runtime permission engine
+(Lokahi WASM + manifest + policy rules) and receipts the verdict the same way
+(`enforceCheck` -> `enforceRuntimePermissionDecision` in
+`src/safety/guard/runtime-receipts.ts`). The record's `module` is
+`lokahi-runtime`; engine rule ids are preserved and a decision with none gets
+the frozen `runtime_permission_allow|ask|deny` id. `--runtime` and
+`--wasm-gate` are mutually exclusive; `--runtime` accepts the permission-seam
+actions `read|write|edit|exec|delete|network` (not `spend`). Both bridges fail
+closed on a log or signing failure.
+
+The runtime engines themselves (`src/safety/lokahi-runtime.ts`,
+`src/safety/headless-policy.ts`) still return a plain `PermissionDecision` from
+`check`/`checkCall` and never receipt there. They expose async
+`enforceCheck`/`enforceCall` methods that append exactly one canonical decision
+record (and `guard.decision` receipt) when the engine was created with a
+`GuardDecisionLog` (`guardLog` option). A log or signing failure fails closed:
+allow/ask become deny (`guard.audit_unavailable`) and an existing deny stays
+deny. The headless engine has no approval bus, so it only produces allow/deny.
+No default runtime call site (tool executor, daemon, ACP, `verify`/`ask`) has a
+signing identity, so nothing is receipted unless a caller passes a log; the
+guard CLI with `--runtime --log` is the wired path when a local Dirgha ID key
+exists.
 
 ## 6. Verification
 
 ```bash
 npx vitest run src/safety/guard/__tests__/guard.test.ts \
-  src/cli/subcommands/__tests__/guard.test.ts
+  src/safety/guard/__tests__/runtime-receipts.test.ts \
+  src/cli/subcommands/__tests__/guard.test.ts \
+  src/cli/__tests__/guard-pin.test.ts
 npx tsc --noEmit -p tsconfig.json
 ```
 
@@ -430,8 +464,12 @@ resume/tamper rejection, audit handoff, adapter round-trips (Dirgha CLI,
 MCP, Savvy, module rule contract, fail-closed log/audit failure), receipted
 allow/ask/deny decisions verified offline with the trust store, receipt
 payload determinism, fail-closed receipt signing, and head-pin truncation
-detection. The CLI suite covers identity-backed receipts and
-`verify-log --head`.
+detection. Runtime receipt coverage: `lokahi-runtime` allow/ask/deny and
+`headless-lokahi` allow/deny records verified offline, fail-closed sink and
+signing failures (including ask -> deny), unchanged synchronous
+`check`/`checkCall` (no append), and single-owner receipts when an adapter
+enforce shares the same log. The CLI suite covers identity-backed receipts,
+`verify-log --head`, `check --wasm-gate` and `check --runtime`.
 
 ### Guard ↔ pinned WASM gate parity
 
