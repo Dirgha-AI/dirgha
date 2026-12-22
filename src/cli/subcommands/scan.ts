@@ -228,7 +228,7 @@ function fileSha256(path: string): string | null {
   return sha256Hex(readFileSync(path, "utf8"));
 }
 
-async function runPropose(argv: string[], ctx: SubcommandCtx): Promise<number> {
+async function runPropose(argv: string[], _ctx: SubcommandCtx): Promise<number> {
   const { flags, positionals } = parseFlags(argv);
   const asJson = flags.json === true;
   if (flags.help === true || flags.h === true) {
@@ -296,7 +296,7 @@ parse error occurred · 2 = usage, unreadable or empty input.
   return 0;
 }
 
-async function runApply(argv: string[], ctx: SubcommandCtx): Promise<number> {
+async function runApply(argv: string[], _ctx: SubcommandCtx): Promise<number> {
   const { flags, positionals } = parseFlags(argv);
   const asJson = flags.json === true;
   if (flags.help === true || flags.h === true) {
