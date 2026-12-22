@@ -10,9 +10,11 @@
 //!
 //! Implemented per RFC 8785:
 //!
-//! * **strings** (§3.2.2.2): `"` and `\` escaped; U+0000..=U+001F escaped as
-//!   lowercase `\u00xx`; every other code point emitted as-is (UTF-8, no
-//!   Unicode normalization);
+//! * **strings** (§3.2.2.2): `"` and `\` escaped; U+0008, U+0009, U+000A,
+//!   U+000C and U+000D use the mandatory JSON short forms `\b`, `\t`, `\n`,
+//!   `\f`, `\r`; the remaining U+0000..=U+001F characters use lowercase
+//!   `\u00xx`; every other code point emitted as-is (UTF-8, no Unicode
+//!   normalization);
 //! * **numbers** (§3.2.2.3): IEEE-754 binary64 serialized with the ECMAScript
 //!   `Number::toString` algorithm, `-0` as `0`, non-finite values rejected.
 //!   Numbers are rounded to binary64 first, so integers beyond 2^53 lose
@@ -26,15 +28,6 @@
 //! hold non-finite numbers, imaginary values, `undefined`, or lone UTF-16
 //! surrogates (Rust strings are valid UTF-8), so those inputs are rejected by
 //! the parser before canonicalization rather than canonicalized.
-//!
-//! # Known divergence from the TS implementation
-//!
-//! The TS canonicalizer serializes strings with `JSON.stringify`, which emits
-//! the two-character escapes `\b`, `\t`, `\n`, `\f`, `\r`; RFC 8785 §3.2.2.2
-//! forbids those and requires `\u0008`, `\u0009`, `\u000a`, `\u000c`, `\u000d`.
-//! This module follows the RFC. The shared parity vectors
-//! (`fixtures/receipts/jcs-parity-v1.json`) therefore avoid C0 control
-//! characters in strings; the Rust-only unit tests below cover the RFC form.
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -186,6 +179,11 @@ fn write_string(out: &mut String, value: &str) {
         match ch {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            '\u{0008}' => out.push_str("\\b"),
+            '\u{0009}' => out.push_str("\\t"),
+            '\u{000a}' => out.push_str("\\n"),
+            '\u{000c}' => out.push_str("\\f"),
+            '\u{000d}' => out.push_str("\\r"),
             '\u{0000}'..='\u{001f}' => {
                 let _ = write!(out, "\\u{:04x}", ch as u32);
             }
@@ -229,15 +227,16 @@ mod tests {
     fn strings_are_escaped_per_rfc_8785() {
         assert_eq!(canon(json!("hello")), "\"hello\"");
         assert_eq!(canon(json!("a\"b\\c")), "\"a\\\"b\\\\c\"");
-        // C0 controls use lowercase \u00xx, never JSON.stringify's shortcuts.
+        // U+0008/9/A/C/D use the mandatory JSON short forms ...
+        assert_eq!(
+            canon(json!("\u{0008}\u{0009}\u{000a}\u{000c}\u{000d}")),
+            "\"\\b\\t\\n\\f\\r\""
+        );
+        // ... and every other C0 control uses lowercase \u00xx.
         assert_eq!(canon(json!("\u{0000}")), "\"\\u0000\"");
         assert_eq!(
-            canon(json!("\u{0008}\u{0009}\u{000a}")),
-            "\"\\u0008\\u0009\\u000a\""
-        );
-        assert_eq!(
-            canon(json!("\u{000c}\u{000d}\u{001f}")),
-            "\"\\u000c\\u000d\\u001f\""
+            canon(json!("\u{0001}\u{0007}\u{000b}\u{000e}\u{001f}")),
+            "\"\\u0001\\u0007\\u000b\\u000e\\u001f\""
         );
         // U+0020 and above pass through, including non-ASCII and DEL.
         assert_eq!(canon(json!("\u{007f}")), "\"\u{007f}\"");
