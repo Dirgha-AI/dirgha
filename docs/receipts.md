@@ -55,6 +55,41 @@ with a named reason: `malformed_receipt`, `payload_hash_mismatch`,
 `unsupported_algorithm`, `trust_store_required`, `expected_mismatch`,
 `replay_detected`, `unsupported_schema`, `unknown_format`.
 
+### Malformed-input guarantees
+
+`src/receipts/vectors/malformed-v1.json` is a deterministic, committed corpus
+of 82 malformed/adversarial cases (13 positive controls) with the exact
+expected `ok`/`reason`/`format`/`state` for each. `malformed-corpus.test.ts`
+replays every case through `verifyReceipt` and a representative subset
+(including stdin) through `dirgha receipt verify`. Build it with
+`src/receipts/__tests__/support/malformed-corpus.ts`; regenerate with
+`DIRGHA_UPDATE_RECEIPT_CORPUS=1 npx vitest run src/receipts/__tests__/malformed-corpus.test.ts`.
+
+Exact reasons for the malformed shapes:
+
+* empty, whitespace-only, truncated or non-JSON text, arrays, numbers, `null`,
+  booleans and `{}` → `unknown_format` (the CLI reports `malformed_input` for
+  text it cannot parse and `no_records` for an empty list);
+* any missing or extra envelope member → `malformed_receipt` (an embedded
+  `public_key` or `scheme` makes the shape ambiguous → `unknown_format`);
+* a foreign `schema` → `unsupported_schema` (through the CLI dispatcher:
+  `unknown_format`), a non-`Ed25519` `algorithm` → `unsupported_algorithm`;
+* `kind` that violates `^[a-z][a-z0-9._-]*$`, a non-object `payload`, a
+  non-hex-64 `payload_sha256` or an empty `issued_at` → `malformed_receipt`;
+* a changed payload or digest → `payload_hash_mismatch`; a signature that is
+  not canonical base64 of 64 bytes, or belongs to another key →
+  `signature_invalid`; `key_id` absent from the store → `unknown_key_id`,
+  revoked → `key_revoked`;
+* a registered kind whose payload lacks its marker → `kind_payload_mismatch`;
+  unregistered kinds stay signature-only (`kind_known: false`).
+
+Observed, deliberate permissiveness recorded by the corpus: JSON object keys
+are last-wins inside the parser (a duplicated `payload_sha256` or `payload`
+is the one verified), `verifyCanonical` does not yet enforce the emitter's
+16-character nonce floor, and summary-only legacy kinds (`decision`, `audit`,
+`run-record`, `guard.decision-log.head`) accept any object payload because
+their historic shapes are free-form.
+
 Options: `keyResolver`, `publicKey` (pinned), `keyId` (expected id),
 `profile` (`default` | `ingest`), `expected` (payload field binding),
 `allowUnsigned`, `hmacKey`, `trustEmbeddedKey`, `replayGuard`,

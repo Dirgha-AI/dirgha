@@ -418,6 +418,13 @@ function verifyCanonical(
       return fail(FORMAT_CANONICAL, "malformed_receipt");
     }
   }
+  // `kind` is open by design, but the envelope still bounds its syntax
+  // (`^[a-z][a-z0-9._-]*$`). Without this check a hand-built receipt whose
+  // kind violates the documented pattern would verify as `ok`, which is a
+  // fail-open relative to `dirgha.receipt/v1`.
+  if (!KIND_RE.test(receipt.kind as string)) {
+    return fail(FORMAT_CANONICAL, "malformed_receipt");
+  }
   if (!isRecord(receipt.payload)) {
     return fail(FORMAT_CANONICAL, "malformed_receipt");
   }
