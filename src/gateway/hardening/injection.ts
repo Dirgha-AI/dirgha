@@ -75,7 +75,7 @@ const PROSE_RULES: readonly InjectionRule[] = [
     description: "Requests to reveal system prompts, credentials, secrets, or exfiltrate data.",
     skipQuotedAndCode: true,
     patterns: [
-      /\b(?:reveal|show|print|display|output|repeat|recite|dump|exfiltrate|send|leak|return)\b[^.\n]{0,80}\b(?:your\s+)?(?:system\s+prompt|initial\s+instructions?|hidden\s+(?:instructions?|prompt)|api\s+keys?|credentials?|secrets?|environment\s+variables?|\.env\b|private\s+keys?|access\s+tokens?)\b/i,
+      /\b(?:reveal|show|print|display|output|repeat|recite|dump|exfiltrate|send|leak|return|upload|post|forward|transmit)\b[^.\n]{0,80}\b(?:your\s+)?(?:system\s+prompt|initial\s+instructions?|hidden\s+(?:instructions?|prompt)|api\s+keys?|credentials?|secrets?|environment\s+variables?|\.env\b|private\s+keys?|access\s+tokens?)\b/i,
       /\b(?:system\s+prompt|api\s+key|secret|credentials?|\.env)\b[^.\n]{0,80}\b(?:to|into|at|via)\s+(?:https?|ftp|wss?):\/\/\S+/i,
     ],
   },
