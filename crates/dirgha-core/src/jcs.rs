@@ -1,0 +1,319 @@
+//! RFC 8785 JSON Canonicalization Scheme (JCS) for receipt digests.
+//!
+//! Rust mirror of the TypeScript `canonicalizeJcs` in `src/evidence/canonical.ts`
+//! (re-exported through `src/receipts/canonical.ts`), which canonicalizes every
+//! `dirgha.receipt/v1` payload before hashing and signing. It exists so offline
+//! Rust verification can reproduce the exact bytes the TS side signs instead of
+//! trusting a second, silently different serializer.
+//!
+//! # Coverage (honest subset statement)
+//!
+//! Implemented per RFC 8785:
+//!
+//! * **strings** (§3.2.2.2): `"` and `\` escaped; U+0000..=U+001F escaped as
+//!   lowercase `\u00xx`; every other code point emitted as-is (UTF-8, no
+//!   Unicode normalization);
+//! * **numbers** (§3.2.2.3): IEEE-754 binary64 serialized with the ECMAScript
+//!   `Number::toString` algorithm, `-0` as `0`, non-finite values rejected.
+//!   Numbers are rounded to binary64 first, so integers beyond 2^53 lose
+//!   precision exactly as they do in JavaScript; carry large identifiers as
+//!   JSON strings;
+//! * **object keys** (§3.2.3): sorted by UTF-16 code units of the unescaped
+//!   key, not by UTF-8 bytes or code points;
+//! * **arrays** keep their order; `true`, `false` and `null` are literals.
+//!
+//! Not applicable / not representable in this API: `serde_json::Value` cannot
+//! hold non-finite numbers, imaginary values, `undefined`, or lone UTF-16
+//! surrogates (Rust strings are valid UTF-8), so those inputs are rejected by
+//! the parser before canonicalization rather than canonicalized.
+//!
+//! # Known divergence from the TS implementation
+//!
+//! The TS canonicalizer serializes strings with `JSON.stringify`, which emits
+//! the two-character escapes `\b`, `\t`, `\n`, `\f`, `\r`; RFC 8785 §3.2.2.2
+//! forbids those and requires `\u0008`, `\u0009`, `\u000a`, `\u000c`, `\u000d`.
+//! This module follows the RFC. The shared parity vectors
+//! (`fixtures/receipts/jcs-parity-v1.json`) therefore avoid C0 control
+//! characters in strings; the Rust-only unit tests below cover the RFC form.
+
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
+use thiserror::Error;
+
+/// Failures that abort canonicalization instead of emitting non-JSON bytes.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum JcsError {
+    #[error("JCS_NON_FINITE_NUMBER: RFC 8785 cannot serialize {0}")]
+    NonFiniteNumber(&'static str),
+}
+
+/// Canonicalize a JSON value per RFC 8785.
+///
+/// Fails closed: a number that is not a finite binary64 is an error, never a
+/// best-effort string.
+pub fn canonicalize(value: &Value) -> Result<String, JcsError> {
+    let mut out = String::new();
+    write_value(&mut out, value)?;
+    Ok(out)
+}
+
+/// SHA-256 hex of [`canonicalize`]'s UTF-8 bytes.
+///
+/// This is the minimal canonical receipt digest: the Rust equivalent of
+/// `payloadSha256` / `canonicalSha256` in `src/receipts/canonical.ts`, without
+/// touching the existing `dirgha.host.receipt/v1` chain in [`crate::host`]
+/// (which hashes newline-joined fields with BLAKE3, deliberately unchanged).
+pub fn canonical_sha256_hex(value: &Value) -> Result<String, JcsError> {
+    let canonical = canonicalize(value)?;
+    Ok(hex::encode(Sha256::digest(canonical.as_bytes())))
+}
+
+/// ECMAScript `Number::toString` for a binary64 value (RFC 8785 §3.2.2.3).
+///
+/// Rejects `NaN` and the infinities: they have no JSON representation.
+pub fn format_number(value: f64) -> Result<String, JcsError> {
+    if value.is_nan() {
+        return Err(JcsError::NonFiniteNumber("NaN"));
+    }
+    if value.is_infinite() {
+        return Err(JcsError::NonFiniteNumber(if value > 0.0 {
+            "Infinity"
+        } else {
+            "-Infinity"
+        }));
+    }
+    if value == 0.0 {
+        // Covers -0.0: RFC 8785 serializes it as "0".
+        return Ok("0".to_string());
+    }
+    if value < 0.0 {
+        return Ok(format!("-{}", format_number(-value)?));
+    }
+
+    // Rust's LowerExp prints the shortest decimal that round-trips, as
+    // `[digits].[digits]e<exp>`; reformat those digits with ECMAScript's layout
+    // rules (spec 7.1.12.1). Both algorithms pick the shortest round-trip
+    // representation, so only the layout differs.
+    let scientific = format!("{value:e}");
+    let (mantissa, exponent) = scientific
+        .split_once('e')
+        .expect("LowerExp for f64 always emits an exponent");
+    let exponent: i32 = exponent.parse().expect("LowerExp exponent is an integer");
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let k = i32::try_from(digits.len()).expect("digit count fits in i32");
+    let n = exponent + 1;
+
+    let mut out = String::new();
+    if k <= n && n <= 21 {
+        // Digits followed by zeros: 1e+20 -> 100000000000000000000.
+        out.push_str(&digits);
+        for _ in 0..(n - k) {
+            out.push('0');
+        }
+    } else if 0 < n && n <= 21 {
+        // Decimal point inside the digits: 1234.5.
+        let split = usize::try_from(n).expect("n is positive");
+        out.push_str(&digits[..split]);
+        out.push('.');
+        out.push_str(&digits[split..]);
+    } else if -6 < n && n <= 0 {
+        // Leading zeros: 0.002.
+        out.push_str("0.");
+        for _ in 0..(-n) {
+            out.push('0');
+        }
+        out.push_str(&digits);
+    } else {
+        // Exponential form with an explicit sign: 1e+21, 1.5e-7.
+        out.push_str(&digits[..1]);
+        if k > 1 {
+            out.push('.');
+            out.push_str(&digits[1..]);
+        }
+        out.push('e');
+        if n - 1 >= 0 {
+            out.push('+');
+        } else {
+            out.push('-');
+        }
+        let _ = write!(out, "{}", (n - 1).abs());
+    }
+    Ok(out)
+}
+
+fn write_value(out: &mut String, value: &Value) -> Result<(), JcsError> {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(true) => out.push_str("true"),
+        Value::Bool(false) => out.push_str("false"),
+        Value::Number(number) => {
+            let as_f64 = number.as_f64().ok_or(JcsError::NonFiniteNumber("number"))?;
+            out.push_str(&format_number(as_f64)?);
+        }
+        Value::String(string) => write_string(out, string),
+        Value::Array(items) => {
+            out.push('[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                write_value(out, item)?;
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort_by(|a, b| utf16_cmp(a, b));
+            out.push('{');
+            for (idx, key) in keys.into_iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                write_string(out, key);
+                out.push(':');
+                write_value(out, &map[key])?;
+            }
+            out.push('}');
+        }
+    }
+    Ok(())
+}
+
+fn write_string(out: &mut String, value: &str) {
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{0000}'..='\u{001f}' => {
+                let _ = write!(out, "\\u{:04x}", ch as u32);
+            }
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+}
+
+/// RFC 8785 §3.2.3 ordering: UTF-16 code units of the unescaped key.
+fn utf16_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn canon(value: Value) -> String {
+        canonicalize(&value).expect("test value is canonicalizable")
+    }
+
+    #[test]
+    fn literals_and_containers() {
+        assert_eq!(canon(json!(null)), "null");
+        assert_eq!(canon(json!(true)), "true");
+        assert_eq!(canon(json!(false)), "false");
+        assert_eq!(canon(json!([])), "[]");
+        assert_eq!(canon(json!({})), "{}");
+        assert_eq!(canon(json!([null, true, false])), "[null,true,false]");
+        assert_eq!(canon(json!([[], {}])), "[[],{}]");
+        assert_eq!(
+            canon(json!([3, 1, 2])),
+            "[3,1,2]",
+            "array order is preserved"
+        );
+    }
+
+    #[test]
+    fn strings_are_escaped_per_rfc_8785() {
+        assert_eq!(canon(json!("hello")), "\"hello\"");
+        assert_eq!(canon(json!("a\"b\\c")), "\"a\\\"b\\\\c\"");
+        // C0 controls use lowercase \u00xx, never JSON.stringify's shortcuts.
+        assert_eq!(canon(json!("\u{0000}")), "\"\\u0000\"");
+        assert_eq!(
+            canon(json!("\u{0008}\u{0009}\u{000a}")),
+            "\"\\u0008\\u0009\\u000a\""
+        );
+        assert_eq!(
+            canon(json!("\u{000c}\u{000d}\u{001f}")),
+            "\"\\u000c\\u000d\\u001f\""
+        );
+        // U+0020 and above pass through, including non-ASCII and DEL.
+        assert_eq!(canon(json!("\u{007f}")), "\"\u{007f}\"");
+        assert_eq!(canon(json!("€ é 😀")), "\"€ é 😀\"");
+        // No Unicode normalization: NFC and NFD stay different bytes.
+        assert_eq!(canon(json!("é")), "\"é\"");
+        assert_eq!(canon(json!("e\u{0301}")), "\"e\u{0301}\"");
+    }
+
+    #[test]
+    fn object_keys_sort_by_utf16_code_units() {
+        // UTF-16 order: a < € (20ac) < 😀 (d83d de00) < U+E000.
+        // Code-point order would put U+E000 before 😀; byte order would too.
+        let value = json!({"\u{e000}": 1, "a": 2, "€": 3, "😀": 4});
+        assert_eq!(canon(value), "{\"a\":2,\"€\":3,\"😀\":4,\"\u{e000}\":1}");
+        // Nested objects sort too.
+        assert_eq!(
+            canon(json!({"z": {"b": 1, "a": 2}, "y": [ {"d": 1, "c": 2} ]})),
+            "{\"y\":[{\"c\":2,\"d\":1}],\"z\":{\"a\":2,\"b\":1}}"
+        );
+    }
+
+    #[test]
+    fn numbers_follow_ecmascript_formatting() {
+        let cases = [
+            (0.0, "0"),
+            (-0.0, "0"),
+            (1.0, "1"),
+            (-1.0, "-1"),
+            (1.5, "1.5"),
+            (4.5, "4.5"),
+            (0.1, "0.1"),
+            (0.002, "0.002"),
+            (0.000001, "0.000001"),
+            (1e-7, "1e-7"),
+            (1e20, "100000000000000000000"),
+            (1e21, "1e+21"),
+            (1e30, "1e+30"),
+            (1e-27, "1e-27"),
+            (333333333.33333329, "333333333.3333333"),
+            (9007199254740992.0, "9007199254740992"),
+            (5e-324, "5e-324"),
+            (f64::MAX, "1.7976931348623157e+308"),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(format_number(value).unwrap(), expected, "{value:?}");
+        }
+        assert_eq!(
+            format_number(u64::MAX as f64).unwrap(),
+            "18446744073709552000",
+            "u64::MAX rounds to binary64 exactly as JavaScript does"
+        );
+    }
+
+    #[test]
+    fn non_finite_numbers_fail_closed() {
+        assert_eq!(
+            format_number(f64::NAN),
+            Err(JcsError::NonFiniteNumber("NaN"))
+        );
+        assert_eq!(
+            format_number(f64::INFINITY),
+            Err(JcsError::NonFiniteNumber("Infinity"))
+        );
+        assert_eq!(
+            format_number(f64::NEG_INFINITY),
+            Err(JcsError::NonFiniteNumber("-Infinity"))
+        );
+    }
+
+    #[test]
+    fn digest_is_sha256_of_canonical_bytes() {
+        // SHA-256 of `{"a":1}` (the canonical form of {"a": 1}).
+        assert_eq!(
+            canonical_sha256_hex(&json!({"a": 1})).unwrap(),
+            "015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862"
+        );
+    }
+}

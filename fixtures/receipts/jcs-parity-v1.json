@@ -1,0 +1,146 @@
+{
+  "schema": "dirgha.jcs-parity/v1",
+  "description": "RFC 8785 JCS parity vectors shared by the TypeScript canonicalizer (src/evidence/canonical.ts, re-exported by src/receipts/canonical.ts) and the Rust module (crates/dirgha-core/src/jcs.rs). Each input is parsed with the host JSON parser, canonicalized, and must produce the frozen canonical string and SHA-256. The Rust side additionally implements RFC 8785 string escaping for C0 controls, which the TS side currently does not (JSON.stringify shortcuts), so those cases live in Rust-only unit tests rather than here.",
+  "rfc": "RFC 8785",
+  "knownDivergences": [
+    "TS escapes C0 control characters with JSON.stringify's two-character forms (\\b, \\t, \\n, \\f, \\r); RFC 8785 §3.2.2.2 requires lowercase \\u00xx. Rust follows the RFC; shared vectors avoid C0 controls."
+  ],
+  "consumers": [
+    "crates/dirgha-core/tests/jcs_parity.rs",
+    "src/receipts/__tests__/jcs-parity.test.ts"
+  ],
+  "vectors": [
+    {
+      "name": "literals",
+      "input": [null,true,false],
+      "canonical": "[null,true,false]",
+      "sha256": "37257214f22b92121c5ff4d7e29ed2d31b3f1129ee698e96e581ec05cb2e3cf7"
+    },
+    {
+      "name": "empty_containers",
+      "input": [[],{}],
+      "canonical": "[[],{}]",
+      "sha256": "5eed25f9aa1c68139fe47d7ea93769c16d4ddd46c01693921e0b40d9aaa39beb"
+    },
+    {
+      "name": "string_simple",
+      "input": "hello world",
+      "canonical": "\"hello world\"",
+      "sha256": "9ddefe4435b21d901439e546d54a14a175a3493b9fd8fbf38d9ea6d3cbf70826"
+    },
+    {
+      "name": "string_quote_and_backslash",
+      "input": "a\"b\\c",
+      "canonical": "\"a\\\"b\\\\c\"",
+      "sha256": "29e409e74462be098277d1428e52e22cd782e73a9f50b4f4f26e6527ab583eca"
+    },
+    {
+      "name": "string_unicode_passthrough",
+      "input": "€ é 😀 中文",
+      "canonical": "\"€ é 😀 中文\"",
+      "sha256": "cfa4511e8f7a157769e635d031beb82861ac5ec49809c6ca97bfeed3742b33c5"
+    },
+    {
+      "name": "string_no_normalization",
+      "input": ["é","e\u0301"],
+      "canonical": "[\"é\",\"é\"]",
+      "sha256": "4f9aefe2a56dde33aa0522021cb5e8692f35b700043dbee664b3611e2b92f724"
+    },
+    {
+      "name": "object_key_order_ascii",
+      "input": {"b":1,"a":2,"aa":3,"A":4,"":5},
+      "canonical": "{\"\":5,\"A\":4,\"a\":2,\"aa\":3,\"b\":1}",
+      "sha256": "a6a61d61874dce726d782ea47b37a0b5d0fe2e5c36c9bc64639c3b1a3778c029"
+    },
+    {
+      "name": "object_key_order_utf16",
+      "input": {"\ue000":1,"😀":2,"€":3,"a":4},
+      "canonical": "{\"a\":4,\"€\":3,\"😀\":2,\"\":1}",
+      "sha256": "f9b722533933292ab2c8ae5cf9f18bc5d1666e531342d8ba3a82fb9a6e034a13"
+    },
+    {
+      "name": "object_key_punctuation",
+      "input": {"a_b":1,"a.b":2,"a-b":3,"a b":4},
+      "canonical": "{\"a b\":4,\"a-b\":3,\"a.b\":2,\"a_b\":1}",
+      "sha256": "25150da4b2c057ebcd98b5f041cf597c2a801b67b824cc89a6c6e2db506d097b"
+    },
+    {
+      "name": "object_key_combining_mark",
+      "input": {"é":1,"e\u0301":2},
+      "canonical": "{\"é\":2,\"é\":1}",
+      "sha256": "a7962fb10dc1255be368ece9c22b2256605921dc6d0a8c9409d3ee406bcb86e5"
+    },
+    {
+      "name": "empty_string_key_and_value",
+      "input": {"":""},
+      "canonical": "{\"\":\"\"}",
+      "sha256": "86cfeee6df382a203f626305afbca44d228cac67acd151ccf2db29530c548fea"
+    },
+    {
+      "name": "nested_objects_and_arrays",
+      "input": {"z":{"b":[1,{"d":true,"c":null}],"a":"x"},"y":[]},
+      "canonical": "{\"y\":[],\"z\":{\"a\":\"x\",\"b\":[1,{\"c\":null,\"d\":true}]}}",
+      "sha256": "43f3b654f52eedd09557b153a578a5e21138a52a44c5dfa2a35690cd1d05c8d8"
+    },
+    {
+      "name": "array_order_preserved",
+      "input": [3,1,2,"1",null],
+      "canonical": "[3,1,2,\"1\",null]",
+      "sha256": "eca92cf31e58c40718c598d566b33042e23c0407cb2268949b752c086c7007a6"
+    },
+    {
+      "name": "numbers_integers",
+      "input": [0,1,-1,42,-42,100,9007199254740992],
+      "canonical": "[0,1,-1,42,-42,100,9007199254740992]",
+      "sha256": "ad1d0b73f2d6c2ace9ef6b4482a1c4c0a943cbc0f8aea43f58e2f8ffce6ee77f"
+    },
+    {
+      "name": "numbers_floats",
+      "input": [1.5,-1.5,0.5,4.50,0.1],
+      "canonical": "[1.5,-1.5,0.5,4.5,0.1]",
+      "sha256": "d4ede44570e10a540fa61cdc0fee68d258b6089c19714e82f44374fde3d5a2a7"
+    },
+    {
+      "name": "numbers_negative_zero",
+      "input": -0,
+      "canonical": "0",
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "name": "numbers_exponent_boundaries",
+      "input": [1e-7,1e-6,1e20,1e21,2e-3],
+      "canonical": "[1e-7,0.000001,100000000000000000000,1e+21,0.002]",
+      "sha256": "645d37215ed202444b43f3489f2ef208daacaccd38f66e7805447cd1bd9a3fca"
+    },
+    {
+      "name": "numbers_extremes",
+      "input": [1e30,1e-27,1.7976931348623157e308,5e-324],
+      "canonical": "[1e+30,1e-27,1.7976931348623157e+308,5e-324]",
+      "sha256": "6fcd7098bc612f5c056bf20143184e94bde3acb212e43673978e4c17cae3ab5b"
+    },
+    {
+      "name": "numbers_binary64_rounding",
+      "input": [333333333.33333329,18446744073709551615,9007199254740993],
+      "canonical": "[333333333.3333333,18446744073709552000,9007199254740992]",
+      "sha256": "39d1189f323b839b99ebc73935683919971881580c8506a3d7d6f27464389a9e"
+    },
+    {
+      "name": "receipt_payload_like",
+      "input": {"schema":"dirgha.receipt/v1","kind":"decision","key_id":"canonical-2026-01","algorithm":"Ed25519","payload":{"action_id":"act-1","decision":"ALLOW","count":3,"nested":{"b":true,"a":null}},"payload_sha256":"abababababababababababababababababababababababababababababababab","issued_at":"2026-12-19T00:00:00Z","nonce":"00112233445566778899aabbccddeeff"},
+      "canonical": "{\"algorithm\":\"Ed25519\",\"issued_at\":\"2026-12-19T00:00:00Z\",\"key_id\":\"canonical-2026-01\",\"kind\":\"decision\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"payload\":{\"action_id\":\"act-1\",\"count\":3,\"decision\":\"ALLOW\",\"nested\":{\"a\":null,\"b\":true}},\"payload_sha256\":\"abababababababababababababababababababababababababababababababab\",\"schema\":\"dirgha.receipt/v1\"}",
+      "sha256": "21cfa52acfcaf0843c240af0ba1d73ec1494874e66713456218b33b8665c0190"
+    },
+    {
+      "name": "host_receipt_like",
+      "input": {"schema":"dirgha.host.receipt/v1","seq":0,"host_id":"host-0123456789abcdef","action_id":"00112233445566778899aabbccddeeff","verb":"run","containment":"none","command_digest":"abababababababababababababababababababababababababababababababab","exit_code":0,"stdout_digest":"abababababababababababababababababababababababababababababababab","stderr_digest":"abababababababababababababababababababababababababababababababab","timed_out":false,"duration_ms":12,"completed_at_unix":1767225600,"prev_hash":"0000000000000000000000000000000000000000000000000000000000000000","entry_hash":"abababababababababababababababababababababababababababababababab","alg":"ed25519","ed25519_pubkey_hex":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","ed25519_sig_hex":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"},
+      "canonical": "{\"action_id\":\"00112233445566778899aabbccddeeff\",\"alg\":\"ed25519\",\"command_digest\":\"abababababababababababababababababababababababababababababababab\",\"completed_at_unix\":1767225600,\"containment\":\"none\",\"duration_ms\":12,\"ed25519_pubkey_hex\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"ed25519_sig_hex\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"entry_hash\":\"abababababababababababababababababababababababababababababababab\",\"exit_code\":0,\"host_id\":\"host-0123456789abcdef\",\"prev_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"schema\":\"dirgha.host.receipt/v1\",\"seq\":0,\"stderr_digest\":\"abababababababababababababababababababababababababababababababab\",\"stdout_digest\":\"abababababababababababababababababababababababababababababababab\",\"timed_out\":false,\"verb\":\"run\"}",
+      "sha256": "809ecb8eacbeaec75f421f62862bcb80ee194e4ad8975f214ea739b2697ed50e"
+    },
+    {
+      "name": "deep_nesting",
+      "input": [[[[[[[[1]]]]]]]],
+      "canonical": "[[[[[[[[1]]]]]]]]",
+      "sha256": "61c273c6684f7d2b840576aeb305c594421e20edef2d5e57e297c0167a867a91"
+    }
+  ]
+}

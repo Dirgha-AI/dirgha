@@ -63,6 +63,25 @@ two implementations and their tests, so a parity harness can prove equivalence b
 behaviour moves. #2 and #3 have more leverage but need contract work first. #4–#6 should
 not be started until the parity/flag/packaging seam from #1 exists.
 
+### Rank 3 first slice: JCS canonicalization parity (22 December 2026)
+
+The first receipt slice is canonicalization plus shared parity vectors, not schema
+unification: `dirgha.receipt/v1` (TS) and `dirgha.host.receipt/v1` (Rust) stay separate
+schemas. The TS side canonicalizes with `canonicalizeJcs` in `src/evidence/canonical.ts`
+(re-exported by `src/receipts/canonical.ts`); the Rust side now has a mirror.
+
+| Piece | Status | Where |
+|---|---|---|
+| Rust RFC 8785 JCS module | **Implemented** — strings (RFC escaping), binary64 numbers via ECMAScript `Number::toString`, UTF-16 key ordering, arrays, literals; non-finite numbers fail closed | `crates/dirgha-core/src/jcs.rs`, re-exported as `canonicalize_jcs` / `JcsError` |
+| Canonical receipt digest helper | **Implemented** — `sha256(JCS(receipt JSON without the signature))`, additive: the existing BLAKE3 chain hash is unchanged | `Receipt::canonical_digest` in `crates/dirgha-core/src/host.rs` |
+| Shared parity vectors | **Implemented** — 22 vectors (input -> canonical string + SHA-256), consumed by both languages | `fixtures/receipts/jcs-parity-v1.json` |
+| Rust vector test | **Implemented** — every vector canonicalizes and digests identically, plus canonical-form idempotence | `crates/dirgha-core/tests/jcs_parity.rs` |
+| TS vector test | **Implemented** — same vectors through the TS canonicalizer, plus the pinned control-character divergence | `src/receipts/__tests__/jcs-parity.test.ts` |
+| Correctly rounded float parsing | **Implemented** for `dirgha-core` — `serde_json` `float_roundtrip`; the default parser is not correctly rounded (one ULP off on e.g. `333333333.33333329`) and would break cross-language canonicalization | `crates/dirgha-core/Cargo.toml` |
+| TS string escaping aligned to RFC 8785 | **Pending** — TS uses `JSON.stringify` escapes (`\n`, `\t`, ...) where the RFC requires lowercase `\u00xx` for C0 controls; the fixture documents it and excludes C0 controls | `src/evidence/canonical.ts` |
+| `dirgha.receipt/v1` verification in Rust | **Pending** — next slice consumes the frozen `src/receipts/vectors/receipts-v1.json` corpus | `crates/dirgha-core` |
+| Schema unification | **Not in scope** — separate schemas are the honest state | `docs/receipts.md`, `crates/dirgha-core/src/host.rs` |
+
 ## 3. Phase-1 concrete slice: exec environment scrub
 
 ### Phase-1 status (21 December 2026)

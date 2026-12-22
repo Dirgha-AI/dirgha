@@ -562,6 +562,24 @@ impl Receipt {
         blake3::hash(self.chain_material().as_bytes()).to_hex().to_string()
     }
 
+    /// Canonical receipt digest: SHA-256 hex over the RFC 8785 JCS form of the
+    /// receipt's JSON with the signature field removed, mirroring the
+    /// `dirgha.receipt/v1` convention (a signature covers the canonical bytes
+    /// of every member except `signature`, and payload digests are
+    /// `sha256(JCS(payload))`).
+    ///
+    /// Additive only: the chain's [`Receipt::compute_hash`] stays BLAKE3 over
+    /// `chain_material`, so existing ledgers verify unchanged. This digest is
+    /// the cross-language anchor the TS canonicalizer can reproduce.
+    pub fn canonical_digest(&self) -> Result<String, crate::jcs::JcsError> {
+        let mut value = serde_json::to_value(self)
+            .map_err(|_| crate::jcs::JcsError::NonFiniteNumber("receipt"))?;
+        if let Some(object) = value.as_object_mut() {
+            object.remove("ed25519_sig_hex");
+        }
+        crate::jcs::canonical_sha256_hex(&value)
+    }
+
     /// Verify under a trust-anchor key of either primitive. Dispatch is on the signed
     /// `alg`: unknown algorithms fail closed, the anchor's algorithm must match the
     /// receipt's (a legacy receipt with no field resolves to Ed25519), and ML-DSA
@@ -1024,5 +1042,36 @@ mod tests {
         assert!(verify_receipt_chain(&tampered, &key.verifying_key()).is_err());
 
         assert!(verify_receipt_chain(&chain, &SigningKey::from_bytes(&[3u8; 32]).verifying_key()).is_err());
+    }
+
+    #[test]
+    fn canonical_digest_is_jcs_sha256_without_the_signature() {
+        use sha2::Digest;
+
+        let (host, key) = host_and_key();
+        let receipt = Receipt::seal(receipt_body(&host.id, "a0", 0, GENESIS_HASH), &key);
+        let digest = receipt.canonical_digest().unwrap();
+        assert_eq!(digest.len(), 64);
+
+        // Reproduce independently from the JSON form minus the signature.
+        let mut value = serde_json::to_value(&receipt).unwrap();
+        value.as_object_mut().unwrap().remove("ed25519_sig_hex");
+        let canonical = crate::jcs::canonicalize(&value).unwrap();
+        assert_eq!(digest, hex::encode(sha2::Sha256::digest(canonical.as_bytes())));
+
+        // Field order in transit cannot change it: parse and re-digest.
+        let parsed: Receipt = serde_json::from_str(&serde_json::to_string(&receipt).unwrap()).unwrap();
+        assert_eq!(parsed.canonical_digest().unwrap(), digest);
+
+        // Any signed field moves the digest; the signature itself is excluded.
+        let mut edited = receipt.clone();
+        edited.containment = "sandboxed".into();
+        assert_ne!(edited.canonical_digest().unwrap(), digest);
+        let mut resigned = receipt.clone();
+        resigned.ed25519_sig_hex = hex::encode([0u8; 64]);
+        assert_eq!(resigned.canonical_digest().unwrap(), digest, "signature is excluded");
+
+        // The existing chain hash is untouched by this additive helper.
+        assert_eq!(receipt.compute_hash(), receipt.entry_hash);
     }
 }
