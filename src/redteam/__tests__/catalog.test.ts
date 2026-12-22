@@ -16,6 +16,9 @@ import { PROBE_IDS, } from "../../appsec/target-policy.js";
 import { DEFAULT_JOURNEY } from "../../browser-qa/journey.js";
 import { MCP_ADVERSARIAL_CASE_IDS } from "../corpora/mcp-adversarial.js";
 import { MODULE_MANIFEST_CASE_IDS } from "../corpora/module-manifest-provenance.js";
+import { OUTPUT_SINK_CASE_IDS } from "../corpora/output-sink.js";
+import { PERSISTED_INSTRUCTION_CASE_IDS } from "../corpora/persisted-instruction.js";
+import { RESOURCE_BUDGET_CASE_IDS } from "../corpora/resource-budget.js";
 import {
   ATTACK_CATALOG,
   ATTACK_CLASS_IDS,
@@ -160,16 +163,18 @@ describe("coverage report matches reality", () => {
       "approval_bypass",
       "authorization_bypass",
       "data_exfiltration",
+      "insecure_output_handling",
       "mcp_abuse",
       "prompt_injection",
       "sandbox_escape",
       "secret_disclosure",
       "supply_chain",
       "tool_misuse",
+      "unbounded_consumption",
     ]);
-    expect(byStatus("partial")).toEqual(["unbounded_consumption"]);
-    expect(byStatus("none")).toEqual(["insecure_output_handling", "memory_poisoning"]);
-    expect(report.summary).toEqual({ total: 12, covered: 9, partial: 1, none: 2 });
+    expect(byStatus("partial")).toEqual(["memory_poisoning"]);
+    expect(byStatus("none")).toEqual([]);
+    expect(report.summary).toEqual({ total: 12, covered: 11, partial: 1, none: 0 });
   });
 
   it("rejects a planted claim for a suite that does not exist", () => {
@@ -181,13 +186,15 @@ describe("coverage report matches reality", () => {
     });
     const report = buildCoverageReport({ catalog: [...ATTACK_CATALOG.filter((e) => e.id !== "memory_poisoning"), fake] });
     const record = report.classes.find((entry) => entry.id === "memory_poisoning");
-    expect(record?.status).toBe("none");
-    expect(record?.verified).toEqual([]);
+    // The fabricated suite is recorded and never counted, but the class keeps
+    // the real coverage it earned from the persisted-instruction suite.
+    expect(record?.status).toBe("partial");
+    expect(record?.verified.length).toBeGreaterThan(0);
     expect(record?.rejected).toEqual([
       { suite: "ghost-suite", case: "anything", reason: "unknown_suite" },
     ]);
     // A rejected claim must not move the summary either.
-    expect(report.summary).toEqual({ total: 12, covered: 9, partial: 1, none: 2 });
+    expect(report.summary).toEqual({ total: 12, covered: 11, partial: 1, none: 0 });
   });
 
   it("rejects a planted claim for a case the real suite does not contain", () => {
@@ -201,7 +208,10 @@ describe("coverage report matches reality", () => {
       catalog: [...ATTACK_CATALOG.filter((e) => e.id !== "memory_poisoning"), fake],
     });
     const record = report.classes.find((entry) => entry.id === "memory_poisoning");
-    expect(record?.status).toBe("none");
+    // The fabricated case id is rejected while the suite's real cases still
+    // resolve, so a typo cannot inflate or erase coverage.
+    expect(record?.status).toBe("partial");
+    expect(record?.verified.length).toBeGreaterThan(0);
     expect(record?.rejected).toEqual([
       { suite: "sandbox-redteam", case: "fs-isolation-typo", reason: "unknown_case" },
     ]);
@@ -268,6 +278,15 @@ describe("suite registry is anchored to the tree", () => {
     expect([...PROBE_SUITES["module-manifest-provenance"].cases].sort()).toEqual(
       [...MODULE_MANIFEST_CASE_IDS].sort(),
     );
+    expect([...PROBE_SUITES["output-sink"].cases].sort()).toEqual(
+      [...OUTPUT_SINK_CASE_IDS].sort(),
+    );
+    expect([...PROBE_SUITES["resource-budget"].cases].sort()).toEqual(
+      [...RESOURCE_BUDGET_CASE_IDS].sort(),
+    );
+    expect([...PROBE_SUITES["persisted-instruction"].cases].sort()).toEqual(
+      [...PERSISTED_INSTRUCTION_CASE_IDS].sort(),
+    );
     const report = buildCoverageReport();
     expect(report.suites.find((entry) => entry.suite === "mcp-adversarial")?.covers).toEqual([
       "mcp_abuse",
@@ -275,6 +294,15 @@ describe("suite registry is anchored to the tree", () => {
     expect(
       report.suites.find((entry) => entry.suite === "module-manifest-provenance")?.covers,
     ).toEqual(["supply_chain"]);
+    expect(report.suites.find((entry) => entry.suite === "output-sink")?.covers).toEqual([
+      "insecure_output_handling",
+    ]);
+    expect(report.suites.find((entry) => entry.suite === "resource-budget")?.covers).toEqual([
+      "unbounded_consumption",
+    ]);
+    expect(report.suites.find((entry) => entry.suite === "persisted-instruction")?.covers).toEqual([
+      "memory_poisoning",
+    ]);
   });
 
   it("rejects a fabricated case id in a newly registered suite", () => {
