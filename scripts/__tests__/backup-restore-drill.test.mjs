@@ -104,6 +104,32 @@ test("drill starts the restored service, serves health and a restored workspace/
   assert.equal(summary.restoredState.evidence.checked, true);
   assert.equal(summary.restoredState.evidence.servedByApi, true);
   assert.equal(summary.restoredState.evidence.documentMatchesRestoredRow, true);
+  assert.equal(summary.restoredState.evidence.cryptographicallyVerified, true);
+  assert.equal(summary.restoredState.evidence.verification.ok, true);
+  assert.equal(summary.restoredState.evidence.verification.verified, 1);
+  assert.equal(summary.restoredState.evidence.verification.receiptCount, 1);
+  assert.deepEqual(summary.restoredState.evidence.verification.errors, []);
+  assert.match(summary.restoredState.evidence.trustedKeyFingerprint, /^key:sha256:[a-f0-9]{64}$/);
+  assert.equal(
+    summary.restoredState.evidence.trustedKeyFingerprint,
+    summary.seeded.workspaceKeyFingerprint,
+    "the verifier must use the restored workspace key",
+  );
+  assert.equal(summary.restoredState.evidence.keyCiphertextDecryptable, true);
+  assert.equal(summary.checks.restoredKeyDecryptable, true);
+  assert.equal(summary.restoredKey.fingerprintMatch, true);
+  // Negative proof from the drill itself: one flipped decision keeps the
+  // receipt structurally valid but breaks the signature, so the live verifier
+  // must reject it.
+  assert.equal(summary.restoredState.evidence.tamperedEvidenceRejected, true);
+  assert.equal(summary.restoredState.evidence.tamper.ok, false);
+  assert.ok(
+    JSON.stringify(summary.restoredState.evidence.tamper.errors).includes("signature verification failed"),
+    "tamper rejection must come from signature verification",
+  );
+  const summaryJson = JSON.stringify(summary);
+  assert.ok(!summaryJson.includes("PRIVATE KEY"), "summary must never contain private key material");
+  assert.ok(!summaryJson.includes("drill-public-key-pem"), "summary must not carry the old sentinel key");
   assert.equal(summary.scratch.cleaned, true);
   assert.deepEqual(readdirSync(scratchRoot), [], "scratch directories must be removed");
   for (const key of ["backupMs", "restoreMs", "startupToHealthyMs", "totalMs"]) {

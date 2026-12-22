@@ -198,9 +198,10 @@ What this drill cannot yet do automatically:
    database.
 5. **WAL window.** Only the `VACUUM INTO` snapshot is in the bundle; writes
    after the snapshot start are in the next bundle.
-6. **Scheduling is still manual.** The drill can be run by hand or in CI, but
-   nothing schedules it quarterly and no result is stored automatically;
-   a recorded measured RTO now exists for the scratch environment only.
+6. **Production scheduling and retention are still operator-owned.** The drill
+   itself now runs weekly in `.github/workflows/backup-drill.yml`, but that
+   proves the in-repo scripts against a scratch database, not the production
+   host; off-host retrieval, retention and deletion remain manual.
 7. **`sqlite3` may be absent**, so the drill uses `node:sqlite` for the
    integrity check.
 8. **No HA.** Single writer, one host, no failover; RTO is manual by design.
@@ -224,9 +225,22 @@ version, the row counts and the database SHA256 against `manifest.json`, then:
   server that exits fails the drill, never a fake pass);
 - writes one known API token into the restored *scratch* copy, then reads a
   restored workspace and evidence bundle back through
-  `GET /api/v1/workspaces` and `GET /api/v1/evidence/bundles/<id>` and compares
-  the evidence document with the restored row (this is a read-back, not the
-  cryptographic verification with a trusted key from step 6);
+  `GET /api/v1/workspaces` and `GET /api/v1/evidence/bundles/<id>`;
+- in seeded mode creates a **real Ed25519 workspace keypair**, encrypts the
+  private key with a fresh per-run test master key (the same AES-256-GCM path
+  the service uses), and seeds a genuinely signed `dirgha.evidence-bundle/1`
+  receipt. After restore it decrypts the restored ciphertext with that master
+  key, requires the derived public key to match the restored fingerprint, and
+  posts the restored document to `POST /api/v1/evidence/bundles/verify`, which
+  loads the public key from the *restored* database. A pass therefore means the
+  signature verifies against the restored trusted key, not that the row was
+  copied intact;
+- posts one tampered copy (a single flipped decision, still structurally valid
+  but signature-breaking) to the same endpoint and requires `ok: false`, so a
+  verifier that accepts anything fails the drill;
+- reports the verification result and the trusted key fingerprint
+  (`key:sha256:...`) in the summary. The private key and master key are never
+  written to the summary or stdout;
 - stops the server (`SIGTERM`, then `SIGKILL` after a bound) and deletes every
   scratch directory, on success and on failure;
 - reports measured `durations` (`backupMs`, `restoreMs`, `verifyMs`,
@@ -247,6 +261,13 @@ explicit SKIP with the reason instead of pretending to pass. Starting the
 restored service needs the control-plane dependencies in `node_modules`, so
 the drill runs `npm ci` first in CI.
 
+`.github/workflows/backup-drill.yml` runs `npm run backup:drill` weekly
+(Monday 03:00 UTC) and on `workflow_dispatch`, on Node 24 with `contents: read`
+and the same pinned action SHAs as `ci.yml`; `ci.yml` also runs the drill on
+pull requests. `scripts/docs-backup-drill-workflow.test.mjs` fails the docs
+gates if that workflow stops invoking the drill or the runbook stops describing
+the cryptographic verification.
+
 ## Measured drill (2026-12-22)
 
 Environment: `dirgha-server` (Linux, 2 vCPU), Node v22.23.5 with `node:sqlite`.
@@ -257,17 +278,19 @@ database.
 
 | Source | Database measured | Result | Durations | `rtoMs` |
 |---|---|---|---|---|
-| Seeded control-plane schema | 94 tables; 1 row each in users, workspaces, workspace_members, workspace_keys, policies, evidence_bundles | pass | backup 5198 ms, restore 1999 ms, verify 726 ms, startup-to-healthy 7805 ms, total 26899 ms | 10812 |
+| Seeded control-plane schema with a real Ed25519 workspace key and signed receipt | 94 tables; 1 row each in users, workspaces, workspace_members, workspace_keys, policies, evidence_bundles | pass | backup 2985 ms, restore 1825 ms, verify 475 ms, startup-to-healthy 7993 ms, total 29701 ms | 10316 |
 
 Every passing run reported `integrityCheck: "ok"`, `schemaVersionMatch: true`,
-`rowCountsMatch: true`, `checksumMatch: true`, `configMetadata: true`, exit
-codes 0 for both the backup and restore children, `GET /api/v1/health` HTTP 200
-with `database: ok`, and the restored workspace `wsp_drill1` plus evidence
-`evb_drill1` read back through the API (the served evidence document equal to
-the restored row). The bundle had schema version 48 and `keyRequired: true`
-(the seeded workspace key carries a sentinel ciphertext): the service starts
-and serves health without the master key, but signing or decryption would need
-the real one.
+`rowCountsMatch: true`, `checksumMatch: true`, `configMetadata: true`,
+`restoredKeyDecryptable: true`, exit codes 0 for both the backup and restore
+children, `GET /api/v1/health` HTTP 200 with `database: ok`, the restored
+workspace `wsp_drill1`, and evidence `evb_drill1` verified through
+`POST /api/v1/evidence/bundles/verify` (`ok: true`, 1/1 receipts) against the
+restored workspace key fingerprint. A tampered copy of the same document was
+rejected with `signature verification failed`, and the run reported
+`tamperedEvidenceRejected: true`. The bundle had `keyRequired: true`; the
+drill's per-run test master key decrypted the restored ciphertext, but the
+real deployment's master key is still operator-supplied and never bundled.
 
 What `rtoMs` is: restore start to health `ok`, including restore, post-restore
 verification and service startup. It excludes taking the bundle and the

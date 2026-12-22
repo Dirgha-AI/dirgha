@@ -8,7 +8,12 @@
  * biometrics) gets an honest unavailable adapter instead of a fake prompt.
  */
 
-export type ApprovalStatus = "pending" | "approved" | "refused" | "expired";
+export type ApprovalStatus =
+  | "pending"
+  | "approved"
+  | "refused"
+  | "expired"
+  | "cancelled";
 
 /** What the person chooses. The API's wire word for deny is "refuse". */
 export type ApprovalDecision = "approve" | "deny";
