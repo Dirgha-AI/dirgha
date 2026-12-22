@@ -88,7 +88,7 @@ function stringFlag(
  * Malformed identity state throws: the caller's fail-closed path then
  * downgrades allow/ask instead of silently writing unsigned records.
  */
-function loadGuardSigner(): GuardReceiptSigner | undefined {
+export function loadGuardSigner(): GuardReceiptSigner | undefined {
   const dir =
     process.env.DIRGHA_IDENTITY_DIR ?? join(homedir(), ".dirgha", "identity");
   const keysPath = join(dir, "private-keys.json");
