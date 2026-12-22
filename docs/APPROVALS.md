@@ -191,10 +191,13 @@ approval endpoints. It supports an injected `fetchImpl`, clock, `baseUrl`,
   `expired`, transport failure → `offline`, anything else → `error` with a
   retryable flag (`408`/`425`/`429`/`5xx` retryable);
 - `idempotencyKey` verbatim and the mobile `baseVersion` before a decision.
-  The control-plane decide route has no atomic compare-and-set yet, so the
-  bridge refuses a changed `baseVersion` on a pre-flight read and also sends
-  the value on the wire; the documented race remains (see Remaining UN4
-  follow-ups).
+  The control-plane decide route now enforces `baseVersion` atomically (see
+  "Control plane baseVersion compare-and-set" below), so the bridge's
+  pre-flight is no longer the only guard. The bridge currently still maps the
+  mobile `version` from `action.inputDigest ?? hostDigest ?? row.version`
+  (hostDigest wins on a control-plane record) and must be switched to prefer
+  the DTO's `version` field by the mobile owner; until then it sends a
+  `baseVersion` the control plane correctly refuses.
 
 The mobile sheet has no `cancelled` presentation, so a record whose canonical
 status is `cancelled` fails closed with `unsupported_approval_record` instead
@@ -324,11 +327,62 @@ match; no SDK-persisted digest is compared across upgrades.
 - Wire the interactive TUI prompt to the quorum collector; it remains
   single-approver (one human at one terminal). The SDK gate is wired (below).
 - Mobile surface adapter wiring is implemented
-  (`mobile/src/approvals/control-plane-api.ts`, above). Remains: the
-  control-plane decide route has no atomic `baseVersion` compare-and-set, so
-  the mobile pre-flight check is advisory and a change between read and decide
-  is still possible; and the mobile sheet does not yet render a `cancelled`
+  (`mobile/src/approvals/control-plane-api.ts`, above). Remains: the mobile
+  bridge must map its `version` from the control-plane DTO's `version` field
+  (it currently prefers `hostDigest`, so the new server-side compare-and-set
+  refuses its decide); and the mobile sheet does not yet render a `cancelled`
   record, so those fail closed instead of showing a state.
+
+## Control plane baseVersion compare-and-set (implemented)
+
+`POST /api/v1/approvals/:id/decide` accepts an optional `baseVersion`
+(`packages/control-plane/src/approvals/service.ts`,
+`packages/control-plane/src/approvals/routes.ts`). Omitted or `null` keeps the
+previous decide behaviour exactly. A non-string or blank value is `400
+invalid_request`. When present it must equal the record's version at decision
+time, otherwise the request is `409 approval_changed` with
+`details.reason = "approval_changed"` and the current approval DTO hoisted to
+the top level of the body (the shape the mobile bridge reads on a 409); the
+refused request changes nothing: no status, vote, audit entry or receipt.
+
+The version is a deterministic SHA-256 hex digest, RFC 8785 canonical JSON:
+
+```
+sha256(JCS({
+  v: 1,
+  record: approvalRecordDigest(row),
+  votes: [{ id, approverId, decision, votedAt, signature, idempotencyKey }],
+}))
+```
+
+`approvalRecordDigest` covers every mutable approval column (status, decision
+fields, cancellation fields, audit/receipt refs, ...), so a decision, deny or
+cancel changes the version; votes are hashed in ledger order, so a quorum vote
+changes it too. `quorum_m`/`quorum_n`, notification delivery status and time
+(`secondsRemaining`) are outside the digest: identical persisted state yields
+an identical version. Every approval DTO carries `version`, and the approvals
+endpoints serialize quorum records with their full vote ledger so the value is
+the same from the list, the record read and every event.
+
+Semantics on both the single-approver and quorum paths:
+
+- the check runs before any write and is repeated as the first statement of
+  the `BEGIN IMMEDIATE` write transaction (no await in between), so two
+  concurrent decides on the same `baseVersion` produce exactly one decision,
+  one audit entry and a 409 for the loser;
+- an idempotent replay (same idempotency key, same decider, same outcome; for
+  quorum, the approver's own recorded vote key) stays idempotent and is not
+  turned into a 409 by the version its own success produced;
+- the same old `baseVersion` with a new idempotency key, after another
+  approver's vote, after a deny or after a cancel is a 409;
+- an expired record still reports `410 gone` (terminal) before the
+  compare-and-set is considered.
+
+Remaining limit: a client that omits `baseVersion` keeps the historic
+behaviour (two concurrent decisions can both append audit entries and run the
+appliers even though only one decision is persisted), and the version covers
+the approval row plus its votes, not the applied side effects
+(Captain/relay/budget appliers) that run after the transaction.
 
 ## Desktop approval center canonical rendering (implemented)
 
