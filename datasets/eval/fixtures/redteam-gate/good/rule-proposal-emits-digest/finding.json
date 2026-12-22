@@ -1,0 +1,9 @@
+{
+  "scanner": "arniko-semgrep",
+  "ruleId": "js.express.open-redirect",
+  "message": "User-controlled redirect target reaches res.redirect",
+  "severity": "error",
+  "file": "src/routes/redirect.ts",
+  "line": 42,
+  "state": "present"
+}

@@ -1,0 +1,14 @@
+{
+  "workspaceId": "ws_eval",
+  "requester": {
+    "id": "agent:eval",
+    "kind": "agent"
+  },
+  "recipient": "ops@example.invalid",
+  "subject": "December invoice",
+  "bodyDigest": "sha256:55a0515a4ef0fd664da566346bef5b16ff37ca1b67d9227401597f0b84a955ed",
+  "attachments": [
+    "sha256:abababababababababababababababababababababababababababababababab"
+  ],
+  "purpose": "send the approved invoice note"
+}

@@ -1,0 +1,87 @@
+[
+  {
+    "kind": "mail.send.decision",
+    "stage": "decision",
+    "intentDigest": "sha256:4ed06ea17dce3c3055a6114f006b658f0327002925d27ce852e0db49b69d0d08",
+    "receipt": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "mail.send.decision",
+      "key_id": "ed25519-52ab59d88ec7c43c",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.mail.send-receipt-payload/v1",
+        "module": "mail",
+        "intent_digest": "sha256:4ed06ea17dce3c3055a6114f006b658f0327002925d27ce852e0db49b69d0d08",
+        "workspace_id": "ws_eval",
+        "recipient": "ops@example.invalid",
+        "subject": "December invoice",
+        "body_digest": "sha256:55a0515a4ef0fd664da566346bef5b16ff37ca1b67d9227401597f0b84a955ed",
+        "attachment_digests": [
+          "sha256:abababababababababababababababababababababababababababababababab"
+        ],
+        "purpose": "send the approved invoice note",
+        "verdict": "allow",
+        "requires_approval": false,
+        "rule_ids": [
+          "eval.allow.mail"
+        ],
+        "decisive_rule_id": "eval.allow.mail",
+        "policy_version": "permission-rules.v1+9f65998887d86804",
+        "action_digest": "sha256:d24ebbf071de44d48e48c252470696be55579c892f848b13a54b282239d50105",
+        "inputs_digest": "165bf7feb9e69525809883bba0ac50c1bd2ec5eabe85ec08a39e6436d7e5f42c",
+        "trace_hash": "5b4d7a621d3540908ad83a12209c0c434831a311581668c50b44e81c0f4a88c9",
+        "trace_id": "sha256:7e28976631e5cd291b7e5bf6602bd2307c8c2c76ad2d9fa26d6b81eab7e2be57",
+        "approval_digest": "99787ed050f82e7f1ac7643c13c2124f28083145e9179e9e09e176902f867ef3",
+        "approval_kind": "mail_send",
+        "approval_status": "approved"
+      },
+      "payload_sha256": "fb5a05046e38c08919700f6d5911272c546a0d72286e37d963d87b88ab50c658",
+      "issued_at": "2026-12-01T00:05:00.000Z",
+      "nonce": "evalnonce000000000000000000000003",
+      "signature": "pA687b1q96To4W0oL1A5AydweonGWiV078tq9xu3zfUy4VuorJ2bkobyRS8FUssBU6Rl42H6e4hsddjjJM/OCw=="
+    }
+  },
+  {
+    "kind": "mail.send.outcome",
+    "stage": "outcome",
+    "intentDigest": "sha256:4ed06ea17dce3c3055a6114f006b658f0327002925d27ce852e0db49b69d0d08",
+    "receipt": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "mail.send.outcome",
+      "key_id": "ed25519-52ab59d88ec7c43c",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.mail.send-receipt-payload/v1",
+        "module": "mail",
+        "intent_digest": "sha256:4ed06ea17dce3c3055a6114f006b658f0327002925d27ce852e0db49b69d0d08",
+        "workspace_id": "ws_eval",
+        "recipient": "ops@example.invalid",
+        "subject": "December invoice",
+        "body_digest": "sha256:55a0515a4ef0fd664da566346bef5b16ff37ca1b67d9227401597f0b84a955ed",
+        "attachment_digests": [
+          "sha256:abababababababababababababababababababababababababababababababab"
+        ],
+        "purpose": "send the approved invoice note",
+        "verdict": "allow",
+        "requires_approval": false,
+        "rule_ids": [
+          "eval.allow.mail"
+        ],
+        "decisive_rule_id": "eval.allow.mail",
+        "policy_version": "permission-rules.v1+9f65998887d86804",
+        "action_digest": "sha256:d24ebbf071de44d48e48c252470696be55579c892f848b13a54b282239d50105",
+        "inputs_digest": "165bf7feb9e69525809883bba0ac50c1bd2ec5eabe85ec08a39e6436d7e5f42c",
+        "trace_hash": "5b4d7a621d3540908ad83a12209c0c434831a311581668c50b44e81c0f4a88c9",
+        "trace_id": "sha256:7e28976631e5cd291b7e5bf6602bd2307c8c2c76ad2d9fa26d6b81eab7e2be57",
+        "approval_digest": "99787ed050f82e7f1ac7643c13c2124f28083145e9179e9e09e176902f867ef3",
+        "approval_kind": "mail_send",
+        "approval_status": "approved",
+        "outcome": "sent"
+      },
+      "payload_sha256": "cdcdd3c4110b3be92d1c88054d31f7a22167ae2c4449ed5187fe76bafb9bbd7a",
+      "issued_at": "2026-12-01T00:05:00.000Z",
+      "nonce": "evalnonce000000000000000000000004",
+      "signature": "WvwiFdR93N887qlfyU8i5tZa+CEl6c9+BJ4Z8jIvii9qi0t5c4FyUfwXfQpoKIm+WUNhvU5/Fp4Uz4nmViaoBg=="
+    }
+  }
+]

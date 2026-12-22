@@ -174,11 +174,12 @@ npx tsc --noEmit -p tsconfig.json
 
 ## Suite gate and evidence
 
-`datasets/eval/` now carries three suites (`regression-smoke`,
-`governed-workflows`, `skill-learn`) with deterministic fixture trees under
-`datasets/eval/fixtures/`. `node scripts/run-eval-ci.mjs` scores each suite
-against pinned thresholds, writes `eval-ci-report/report.json`, and with
-`--evidence` records the same artifact under `docs/validation/evidence/`.
+`datasets/eval/` now carries five suites (`regression-smoke`,
+`governed-workflows`, `skill-learn`, `security-plane`, `redteam-gate`) with
+deterministic fixture trees under `datasets/eval/fixtures/`.
+`node scripts/run-eval-ci.mjs` scores each suite against pinned thresholds,
+writes `eval-ci-report/report.json`, and with `--evidence` records the same
+artifact under `docs/validation/evidence/`.
 The artifact names the git commit, the seed and a verdict-only `runHash`, so
 two runs with the same seed are byte-identical. CI runs the same command with
 `--seed 0` and uploads the artifact; a planted `--fixture regressed` run must

@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "stage": "settle",
+  "code": null,
+  "message": "Authorized by the pay rail (simulated; no funds moved)",
+  "settled": false,
+  "receipted": true,
+  "settlement": {
+    "ok": true,
+    "railRef": "fake:9c4baa2970e50749",
+    "code": "authorized",
+    "message": "Simulated authorization (no funds moved)",
+    "simulated": true
+  }
+}

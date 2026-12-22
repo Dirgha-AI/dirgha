@@ -1,0 +1,8 @@
+{
+  "now": "2026-12-01T12:00:00.000Z",
+  "usage": {
+    "spendUsd": 6
+  },
+  "expectOk": false,
+  "reason": "scope_spend_cap_exceeded"
+}

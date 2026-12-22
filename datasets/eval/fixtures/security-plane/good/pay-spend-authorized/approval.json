@@ -1,0 +1,36 @@
+{
+  "schema": "dirgha.approval/v1",
+  "workspaceId": "ws_eval",
+  "requester": {
+    "id": "agent:eval",
+    "kind": "agent"
+  },
+  "resource": {
+    "summary": "eval approval",
+    "diffRef": null,
+    "contextRef": null
+  },
+  "riskLevel": "medium",
+  "stepUp": {
+    "required": false,
+    "methods": []
+  },
+  "ttlSeconds": 900,
+  "createdAt": "2026-12-01T00:00:00.000Z",
+  "expiresAt": "2026-12-01T00:15:00.000Z",
+  "status": "approved",
+  "decision": null,
+  "quorum": null,
+  "votes": [],
+  "cancelled": null,
+  "auditRef": null,
+  "receiptRef": null,
+  "id": "apr_eval_spend_0001",
+  "kind": "spend",
+  "action": {
+    "tool": "pay",
+    "action": "spend",
+    "target": "vendor-acme",
+    "inputDigest": "de484a045be075ed4ba1ed71bbf846ffcbf76ff3873f4016201b87973fe552fe"
+  }
+}

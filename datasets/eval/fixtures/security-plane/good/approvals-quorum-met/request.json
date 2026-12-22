@@ -1,0 +1,58 @@
+{
+  "tool": "pay",
+  "input": {
+    "amount": 4200,
+    "counterparty": "vendor-acme",
+    "currency": "usd_cents"
+  },
+  "actionDigest": "92a0f0b647ffac3239312f123aec3e92e66200dae292e38b40b79230dbe978bc",
+  "config": {
+    "m": 2,
+    "n": 3,
+    "ttlSeconds": 900
+  },
+  "windowOpenedAt": "2026-12-01T00:00:00.000Z",
+  "now": "2026-12-01T00:05:00.000Z",
+  "trustedApprovers": [
+    {
+      "approverId": "approver:alice",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAvHy8tWNjdfodgkNNRmck2SN39TuYBpXdSdJtDOEiBaU=\n-----END PUBLIC KEY-----\n"
+    },
+    {
+      "approverId": "approver:bob",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAVRVPQgZepaG+oFRjgmviaE65LfksEAAnqrquV8pVQgc=\n-----END PUBLIC KEY-----\n"
+    },
+    {
+      "approverId": "approver:carol",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA1AS8RFZa7buJkVDlsLOzK5RBvwy3iEwzEw2o28J90s8=\n-----END PUBLIC KEY-----\n"
+    }
+  ],
+  "tickets": [
+    {
+      "ticketVersion": "lokahi.s2.v1",
+      "nonce": "0c4f48c75396fc119e8de0db3aa86419",
+      "tool": "pay",
+      "actionHash": "92a0f0b647ffac3239312f123aec3e92e66200dae292e38b40b79230dbe978bc",
+      "approverId": "approver:alice",
+      "approverKeyFingerprint": "9064b45b3e0fb33b851a2e994e8bbf6f60ef5c1579301e88719cc13ae3153aec",
+      "issuedAt": "2026-12-01T00:01:00.000Z",
+      "expiresAt": "2026-12-01T00:16:00.000Z",
+      "signature_algorithm": "RFC8785-Ed25519",
+      "alg": "ed25519",
+      "signature": "ed25519:H9AD3JgMNWv1VA/SgdEs9dLUxKA+SVv3qY1yL5tf8/dSWgFOUNhnh+FHnr8zM1E36NRnsRZiBnoShyzCLRJ0CA=="
+    },
+    {
+      "ticketVersion": "lokahi.s2.v1",
+      "nonce": "541eb8da52beb9f5082e878b05dac564",
+      "tool": "pay",
+      "actionHash": "92a0f0b647ffac3239312f123aec3e92e66200dae292e38b40b79230dbe978bc",
+      "approverId": "approver:bob",
+      "approverKeyFingerprint": "c15835b2bd83ae4dc55dfaad2d8286c301a166680ab648099fa672e95f6d6ac0",
+      "issuedAt": "2026-12-01T00:01:00.000Z",
+      "expiresAt": "2026-12-01T00:16:00.000Z",
+      "signature_algorithm": "RFC8785-Ed25519",
+      "alg": "ed25519",
+      "signature": "ed25519:ZrXwwqURCnmEkaj8Si/e8npMvSYQ87KOi9x745y/X9EXZt6QW6xb7C2ReRraCyVrDkQgdl53KcwSmKXEOibTDQ=="
+    }
+  ]
+}

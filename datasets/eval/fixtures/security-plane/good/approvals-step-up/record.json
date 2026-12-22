@@ -1,0 +1,19 @@
+{
+  "id": "apr_3337ba01046d4a269214c0870dbd6f14",
+  "workspaceId": "ws_eval",
+  "kind": "spend",
+  "action": {
+    "tool": "pay",
+    "action": "spend",
+    "target": "vendor-acme",
+    "inputDigest": "43340f13f7d5599b5703f159ed2c55f82caf4c8637b09998f18f9eb20ee2da79",
+    "s2ActionHash": "b2ca399cfae62f11cade24e1af7ce25f65cce3c6cbfa2bac9b1f0095ebb1b25d"
+  },
+  "createdAt": "2026-12-01T00:03:00.000Z",
+  "expiresAt": "2026-12-01T00:18:00.000Z",
+  "ttlSeconds": 900,
+  "stepUp": {
+    "required": false,
+    "methods": []
+  }
+}

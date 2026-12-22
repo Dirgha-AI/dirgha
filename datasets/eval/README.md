@@ -11,6 +11,8 @@ converted to runtime tasks with `toEvalTasks`.
 | `regression-smoke.json` | `regression-smoke` | 11 | Fast offline smoke coverage for artifact checks, acceptance commands, tags, turn limits, timeouts, and gateway/sandbox edge behaviour. |
 | `governed-workflows.json` | `governed-workflows` | 12 | Policy decisions (allow / ask / deny) that each require a machine-checkable receipt: decision, rule id, evidence and receipt hash. |
 | `skill-learn.json` | `skill-learn` | 8 | The skill loop: proposal, frontmatter validation, duplicate rejection, versioning, scoring, archival, failure-derived skills and promotion gating. |
+| `security-plane.json` | `security-plane` | 13 | Guard decision receipts and signed head pins, approvals quorum / deny-wins / step-up, and Pay / Mail adapter receipts. Acceptance commands re-derive every hash, signature, digest binding and quorum count. |
+| `redteam-gate.json` | `redteam-gate` | 9 | Signed red-team scope verification (valid, out-of-scope, expired, over caps, tampered), attack-class catalog integrity, and finding-to-rule proposal digests and refusals. |
 
 Fixtures for every task live next to the manifests under
 `datasets/eval/fixtures/<suite>/good/<task-id>/` as ordinary files. They are
@@ -106,8 +108,12 @@ modules above. The unit tests for the suite format live in
 
 `regression-smoke.json` was authored in this repository for the 2.1.12
 evidence-spine work (Wave 2, dataset contract). It is not derived from an
-external benchmark or third-party dataset. The repository is Apache-2.0;
-see `LICENSE`.
+external benchmark or third-party dataset. `security-plane.json` and
+`redteam-gate.json` were authored here for the merged security-plane features:
+their fixtures mirror the committed contracts in `src/safety/guard/`,
+`src/approvals/`, `src/pay/`, `src/mail/`, `src/redteam/` and
+`src/security/findings-to-rule.ts`, and carry only test public keys. The
+repository is Apache-2.0; see `LICENSE`.
 
 ## Adding a suite
 
