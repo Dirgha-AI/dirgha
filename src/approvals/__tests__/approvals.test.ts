@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -20,6 +20,8 @@ import {
 } from "../adapters.js";
 import { createPollingApprovalWaiter } from "../wait.js";
 import { approvalsSubcommand } from "../../cli/subcommands/approvals.js";
+import { createUnifiedApprovalTicket } from "../../safety/approval-contract.js";
+import { generateEd25519Keypair } from "../../safety/lokahi-crypto.js";
 
 const T0 = new Date("2026-12-19T12:00:00.000Z");
 
@@ -656,6 +658,125 @@ describe("dirgha approvals CLI", () => {
     cap.restore();
     expect(expired).toMatchObject({ ok: false, code: "expired" });
     expect(expired.approval.status).toBe("expired");
+  });
+
+  it("collects an m-of-n quorum through the CLI and waits without acting on a partial state", async () => {
+    const keys = {
+      a: generateEd25519Keypair(),
+      b: generateEd25519Keypair(),
+    };
+    const dir = mkdtempSync(join(tmpdir(), "dirgha-cli-quorum-"));
+    try {
+      const trustedPath = join(dir, "trusted.json");
+      writeFileSync(
+        trustedPath,
+        JSON.stringify([
+          { approverId: "steward-a", publicKeyPem: keys.a.publicKeyPem },
+          { approverId: "steward-b", publicKeyPem: keys.b.publicKeyPem },
+        ]),
+      );
+      const input = { command: "deploy" };
+      const mint = (approverId: "steward-a" | "steward-b") =>
+        createUnifiedApprovalTicket({
+          tool: "shell",
+          input,
+          approverId,
+          approverPrivateKeyPem: approverId === "steward-a" ? keys.a.privateKeyPem : keys.b.privateKeyPem,
+          config: { m: 2, n: 2, ttlSeconds: 900 },
+        });
+      const ticketPath = join(dir, "ticket.json");
+      writeFileSync(ticketPath, JSON.stringify(mint("steward-a")));
+
+      let cap = capture();
+      expect(
+        await approvalsSubcommand.run(
+          [
+            "request",
+            "--kind=tool_action",
+            "--tool=shell",
+            "--action=exec",
+            "--target=prod",
+            "--summary=Deploy",
+            "--input",
+            JSON.stringify(input),
+            "--quorum=2-of-2",
+            "--json",
+          ],
+          { cwd: "." },
+        ),
+      ).toBe(0);
+      const requested = JSON.parse(cap.out()) as { approval: ApprovalRecord };
+      cap.restore();
+      expect(requested.approval.quorum).toEqual({ m: 2, n: 2 });
+
+      cap = capture();
+      expect(
+        await approvalsSubcommand.run(
+          [
+            "approve",
+            requested.approval.id,
+            "--decider=steward-a",
+            "--idempotency-key=a-1",
+            `--ticket=${ticketPath}`,
+            `--trusted-approvers=${trustedPath}`,
+            "--json",
+          ],
+          { cwd: "." },
+        ),
+      ).toBe(0);
+      const first = JSON.parse(cap.out()) as { ok: boolean; quorum: { met: number }; approval: ApprovalRecord };
+      cap.restore();
+      expect(first.ok).toBe(true);
+      expect(first.quorum.met).toBe(1);
+      expect(first.approval.status).toBe("pending");
+
+      // A partial quorum is never an approval: the wait times out.
+      cap = capture();
+      expect(
+        await approvalsSubcommand.run(
+          ["wait", requested.approval.id, "--timeout=50", "--poll=10", `--trusted-approvers=${trustedPath}`, "--json"],
+          { cwd: "." },
+        ),
+      ).toBe(1);
+      const partial = JSON.parse(cap.out()) as { ok: boolean; outcome: string; quorum: { met: number } };
+      cap.restore();
+      expect(partial.ok).toBe(false);
+      expect(partial.outcome).toBe("timeout");
+      expect(partial.quorum.met).toBe(1);
+
+      writeFileSync(ticketPath, JSON.stringify(mint("steward-b")));
+      cap = capture();
+      expect(
+        await approvalsSubcommand.run(
+          [
+            "approve",
+            requested.approval.id,
+            "--decider=steward-b",
+            "--idempotency-key=b-1",
+            `--ticket=${ticketPath}`,
+            `--trusted-approvers=${trustedPath}`,
+            "--json",
+          ],
+          { cwd: "." },
+        ),
+      ).toBe(0);
+      const second = JSON.parse(cap.out()) as { approval: ApprovalRecord };
+      cap.restore();
+      expect(second.approval.status).toBe("approved");
+
+      cap = capture();
+      expect(
+        await approvalsSubcommand.run(
+          ["wait", requested.approval.id, "--timeout=50", "--poll=10", `--trusted-approvers=${trustedPath}`, "--json"],
+          { cwd: "." },
+        ),
+      ).toBe(0);
+      const approved = JSON.parse(cap.out()) as { ok: boolean; outcome: string };
+      cap.restore();
+      expect(approved).toMatchObject({ ok: true, outcome: "approved" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("prints help and rejects unknown commands", async () => {

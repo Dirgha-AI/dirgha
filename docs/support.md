@@ -9,7 +9,7 @@ dirgha doctor
 dirgha setup --features
 ```
 
-`dirgha doctor` checks your Node version, SQLite status, config file, and network connectivity, and prints a pass/warn/fail for each. `dirgha setup --features` repairs optional native dependencies (SQLite for chat history and session search) if they failed to install.
+`dirgha doctor` prints a JSON report. `status` is `HEALTHY`, `READY` or `DEGRADED`, and a `diagnosis` line says which core check decided it. `checks` is an array of `{ id, status, detail, remediation }` entries — `status` is `PASS`, `FAIL` or `OPTIONAL`, and `remediation` names the exact command that fixes a failure (`null` when there is nothing to fix). `next_steps` repeats the advice as a short list. Paste the whole report when you file a bug. `dirgha setup --features` repairs optional native dependencies (SQLite for chat history and session search) if they failed to install.
 
 ## Windows
 

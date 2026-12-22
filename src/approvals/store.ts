@@ -30,6 +30,7 @@ import {
   type CancelResult,
   type DecideApprovalInput,
   type DecisionResult,
+  type QuorumVerifier,
   type RequestApprovalInput,
   type StepUpVerifier,
 } from "./model.js";
@@ -43,6 +44,12 @@ export interface ApprovalStoreOptions {
   dir?: string;
   now?: () => Date;
   verifyStepUp?: StepUpVerifier;
+  /**
+   * m-of-n quorum verifier. Records with a `quorum` config only approve when
+   * this accepts the collected votes; without it they stay pending (fail
+   * closed). The historic single-approver path does not call it.
+   */
+  quorumVerifier?: QuorumVerifier;
   /** Override for tests; defaults to the CLI append-only audit writer. */
   auditWriter?: ApprovalAuditWriter;
 }
@@ -91,6 +98,7 @@ export class LocalApprovalStore {
   readonly logPath: string;
   private readonly now: () => Date;
   private readonly verifyStepUp?: StepUpVerifier;
+  private readonly quorumVerifier?: QuorumVerifier;
   private readonly auditWriter: ApprovalAuditWriter;
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -99,6 +107,7 @@ export class LocalApprovalStore {
     this.logPath = join(this.dir, "queue.jsonl");
     this.now = opts.now ?? (() => new Date());
     this.verifyStepUp = opts.verifyStepUp;
+    this.quorumVerifier = opts.quorumVerifier;
     this.auditWriter = opts.auditWriter ?? (appendAuditStrict as ApprovalAuditWriter);
   }
 
@@ -252,10 +261,19 @@ export class LocalApprovalStore {
         };
       }
       const now = input.now ?? this.now();
-      const result = await applyDecision(existing, input, { now, verifyStepUp: this.verifyStepUp });
+      const result = await applyDecision(existing, input, {
+        now,
+        verifyStepUp: this.verifyStepUp,
+        verifyQuorum: this.quorumVerifier,
+      });
       if (result.ok && !result.idempotent) {
-        const key = result.record.decision?.idempotencyKey ?? "";
-        const action = result.record.status === "approved" ? "approve" : "deny";
+        // A quorum vote may leave the record pending; the audit action follows
+        // the vote that was cast, not the (still open) record status.
+        const key =
+          result.record.decision?.idempotencyKey ??
+          result.record.votes?.[result.record.votes.length - 1]?.idempotencyKey ??
+          "";
+        const action = input.decision === "approve" ? "approve" : "deny";
         const auditRef = this.auditRefFor(result.record, action, key);
         const finalRecord = { ...result.record, auditRef };
         await this.recordAudit(

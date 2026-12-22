@@ -335,8 +335,22 @@ Coverage is reported against named suite cases, not against intent. A class
 counts as `covered` only when the suite registered in the catalog really
 contains the cited case; a claim naming an unknown suite or case is recorded
 as rejected and never counted. Indirect-only evidence is reported as
-`partial`, and classes with no suite are reported as `none` — for example
-agentic supply chain, memory poisoning and insecure output handling.
+`partial`, and classes with no suite are reported as `none`.
+
+As of this revision the catalog reports 12 classes: 9 covered, 1 partial and
+2 none. `mcp_abuse` is covered directly by the adversarial MCP corpus
+(`src/mcp/__tests__/adversarial-corpus.test.ts`), which drives a hostile
+server through the real `McpServer`/`DefaultMcpClient` loopback pair and the
+real Guard MCP adapter, and proves refusal by both an error result and a
+handler that never ran. `supply_chain` is covered by the module-manifest
+provenance suite (`src/redteam/__tests__/module-manifest-provenance.test.ts`),
+which runs the shipped validator over the real manifest and planted tampers
+(non-permissive licence, invented version, missing source, unknown origin
+alias, unexpected field). `unbounded_consumption` remains `partial`: process
+and memory caps are proven, but model-token and spend budgets are not.
+`memory_poisoning` and `insecure_output_handling` remain `none` honestly:
+this repository has no persisted-memory write-validation path and no
+generated-text sink sanitizer that a deterministic probe could exercise.
 `docs/validation/evidence/redteam-catalog.json` is the committed,
 deterministic record; the test suite fails if the artifact drifts from the
 generator or if a claim stops resolving

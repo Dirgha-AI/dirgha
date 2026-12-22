@@ -26,7 +26,7 @@ jobs:
       - name: Tests
         run: cargo test --workspace
       - name: Release build
-        run: cargo build --release -p native-host
+        run: cargo build --release -p native-host -p dirgha-hostd
 
   wasm:
     name: Lokahi gate WASM

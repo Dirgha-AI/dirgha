@@ -292,7 +292,14 @@ dirgha guard explain --tool=shell --action=exec --target="rm -rf build" \
 dirgha guard check ... --log=guard-decisions.jsonl [--no-receipts]
 dirgha guard verify-log guard-decisions.jsonl [--expected-head=<hash>]
   [--expected-count=<n>] [--head=<pin.json>] [--trust-store=<store.json>] [--json]
+
+dirgha scan propose [input|-] [--out=<file>] [--json]
+dirgha scan apply <proposals-file> --proposal=<id> --approval=<id>
+  [--rules-file=<file>] [--receipts=<file>] [--json]
 ```
+
+`scan propose` maps findings to draft rules and writes no permissions file;
+`scan apply` is the approval-gated writer described in §7.
 
 Exit codes:
 
@@ -300,6 +307,8 @@ Exit codes:
 | --- | --- | --- | --- |
 | `check` / `explain` | `allow` | `ask` or `deny` (including fail-closed log failure) | usage error, invalid `--explain`, invalid `--input` JSON |
 | `verify-log` | valid chain | tampered/invalid chain | missing/unreadable file, bad `--expected-count` |
+| `scan propose` | input parsed, no refusals | a finding was refused or a parse error occurred | usage, unreadable or empty input |
+| `scan apply` | rule applied, or already present (idempotent) | refused fail-closed: missing/pending/denied/expired/mismatched approval, tampered proposal, invalid/conflicting rules file, receipt signing failure | usage, unreadable proposals file, unknown proposal id |
 
 `check`/`explain` evaluate the canonical permission-rule engine only (built-ins
 + `~/.dirgha/permissions.json` + `.dirgha/permissions.json`); WASM/manifest
@@ -351,9 +360,10 @@ A confirmed Scan / AppSec finding can become a proposed Guard rule that
 prevents the weakness from recurring, instead of only re-running the test.
 Implementation: `src/security/findings-to-rule.ts`.
 
-The path is library-only today: `dirgha scan` does not invoke it
-automatically, and nothing changes Guard's decision until a human approves a
-proposal and the rule is written to a rules file.
+`dirgha scan` does not invoke it automatically, and nothing changes Guard's
+decision until a human approves a proposal and the rule is written to a rules
+file. The CLI surface (`dirgha scan propose` / `dirgha scan apply`) drives the
+library without changing that boundary.
 
 ### Normalized finding
 
@@ -411,6 +421,35 @@ unreadable or concurrently changed files, write errors and read-back mismatches
 all fail closed (`rules_file_invalid`, `rules_file_changed`, `apply_failed`,
 `apply_verification_failed`).
 
+### CLI
+
+```bash
+dirgha scan --json | dirgha scan propose - --out=proposals.json
+dirgha scan propose proposals.json --out=proposals.json [--json]
+dirgha scan apply proposals.json --proposal=<id> --approval=<id> \
+  [--rules-file=<file>] [--receipts=<file>] [--json]
+```
+
+`propose` accepts an Arniko scan report (`dirgha scan --json`,
+`results[].findings[]`), a `{ findings: [...] }` envelope, a bare array of
+scanner findings, one or more AppSec receipts, or a normalized finding. It
+reads stdin when the input is `-` or omitted on a pipe. Output is sorted by
+proposal id and carries `proposalId`, `proposalDigest`, `findingDigest` and
+`ruleDigest`, plus the exact `dirgha scan apply … --proposal=<id>
+--approval=<approval-id>` command. It never writes a permissions file.
+
+`apply` selects one proposal from the file and calls `applyApprovedRule`. It
+refuses a missing, pending, denied, cancelled, expired, target-mismatched or
+digest-mismatched approval, a tampered proposal, an invalid or conflicting
+rules file, and a receipt signing failure — before any write. Exit codes are
+in §5; the refusal code (for example `approval_pending`,
+`approval_target_mismatch`, `proposal_tampered`) is printed on stderr and in
+the `--json` error object. With a local Dirgha ID key
+(`DIRGHA_IDENTITY_DIR` or `~/.dirgha/identity`), both
+`guard.rule-approved` and `guard.rule-applied` receipts are signed and can be
+written with `--receipts=<file>` for offline verification; without a key
+nothing is signed and the result says so.
+
 ### Receipts
 
 Approval and application events are canonical `dirgha.receipt/v1` receipts
@@ -431,8 +470,7 @@ is written.
 
 ### Honest limits
 
-- No CLI command or automatic scan-to-policy wiring yet; callers use the
-  library.
+- `propose` understands the scanners named above only: an unrecognized finding shape is refused, not guessed at.
 - A rule scopes one action (`write` for file findings, `network` for origin
   findings); it is not a content filter for the secret itself.
 - Applying is a last-writer-wins file update with a concurrent-change check,

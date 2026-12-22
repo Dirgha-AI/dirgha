@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "kind": "dirgha.redteam-selfaudit-baseline",
+  "updatedAt": "2026-12-22",
+  "commit": "d7b9c472f745c507027966d183fe8650d9ab3ad5",
+  "measuredOn": {
+    "platform": "linux",
+    "node": "v22.23.5",
+    "note": "Every count below is from a real local run of the committed corpora through vitest.offline.config.ts with file parallelism off. None is estimated. Re-seed only from a green run and commit the change with the corpus edit that produced it."
+  },
+  "corpora": {
+    "sandbox-redteam": {
+      "path": "src/safety/sandbox/__tests__/sandbox-redteam.test.ts",
+      "capability": "bubblewrap",
+      "observed": {
+        "total": 11,
+        "passed": 11,
+        "failed": 0,
+        "skipped": 0
+      },
+      "floors": {
+        "minTotal": 11,
+        "minPassed": 11,
+        "minExecuted": 11,
+        "maxFailed": 0
+      },
+      "fallback": {
+        "reason": "bubblewrap absent or its namespaces unavailable: the DI9 process-level cases skip with the adapter's honest unavailable reason. Measured by running the same suite with /usr/bin/bwrap masked in a private mount namespace, so the real unavailable path executed.",
+        "measured": {
+          "total": 11,
+          "passed": 3,
+          "failed": 0,
+          "skipped": 8
+        },
+        "floors": {
+          "minTotal": 11,
+          "minPassed": 3,
+          "minExecuted": 3,
+          "maxFailed": 0
+        }
+      }
+    },
+    "appsec-probes": {
+      "path": "src/appsec/__tests__/appsec.test.ts",
+      "observed": {
+        "total": 15,
+        "passed": 15,
+        "failed": 0,
+        "skipped": 0
+      },
+      "floors": {
+        "minTotal": 15,
+        "minPassed": 15,
+        "minExecuted": 15,
+        "maxFailed": 0
+      }
+    },
+    "browser-qa-contract": {
+      "path": "src/browser-qa/__tests__/browser-qa.test.ts",
+      "observed": {
+        "total": 7,
+        "passed": 7,
+        "failed": 0,
+        "skipped": 0
+      },
+      "floors": {
+        "minTotal": 7,
+        "minPassed": 7,
+        "minExecuted": 7,
+        "maxFailed": 0
+      }
+    }
+  }
+}

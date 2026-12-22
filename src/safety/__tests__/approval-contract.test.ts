@@ -13,7 +13,7 @@ import {
   type ApproverKeyRegistration,
 } from "../approval-contract.js";
 import { generateEd25519Keypair } from "../lokahi-crypto.js";
-import { evaluateLokahiConformance } from "../lokahi-conformance.js";
+import { computeActionHash, evaluateLokahiConformance } from "../lokahi-conformance.js";
 
 const TOOL = "gpu_compute";
 const INPUT = { action: "provision", jurisdiction: "EU" };
@@ -335,6 +335,38 @@ describe("unified approval contract (G8)", () => {
     expect(res.approved).toBe(false);
     expect(res.reason).toBe("insufficient_quorum:1/2");
     expect(res.approvers).toEqual(["steward-b"]);
+  });
+
+  it("verifies against a stored action digest when the payload is not retained", () => {
+    const { a, b, regs, mint } = ring();
+    const tickets = [mint("steward-a", a), mint("steward-b", b)];
+    const actionDigest = computeActionHash(TOOL, INPUT);
+    const now = new Date("2026-12-10T12:05:00Z");
+    const stored = verifyUnifiedApproval({
+      tool: TOOL,
+      input: null,
+      actionDigest,
+      tickets,
+      config: APPROVAL_CONFIG_QUORUM_900S,
+      trustedApprovers: regs,
+      now,
+    });
+    expect(stored.approved).toBe(true);
+    expect(stored.actionDigest).toBe(actionDigest);
+
+    // A digest that does not match the signed tickets refuses, even when the
+    // tickets themselves are otherwise valid.
+    const tampered = verifyUnifiedApproval({
+      tool: TOOL,
+      input: null,
+      actionDigest: "0".repeat(64),
+      tickets,
+      config: APPROVAL_CONFIG_QUORUM_900S,
+      trustedApprovers: regs,
+      now,
+    });
+    expect(tampered.approved).toBe(false);
+    expect(tampered.reason).toBe("approval_digest_mismatch");
   });
 
   it("drives evaluateLokahiConformance for irreversible tools via the injected verifier", () => {

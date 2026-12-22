@@ -12,8 +12,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { PROBE_IDS } from "../../appsec/target-policy.js";
+import { PROBE_IDS, } from "../../appsec/target-policy.js";
 import { DEFAULT_JOURNEY } from "../../browser-qa/journey.js";
+import { MCP_ADVERSARIAL_CASE_IDS } from "../corpora/mcp-adversarial.js";
+import { MODULE_MANIFEST_CASE_IDS } from "../corpora/module-manifest-provenance.js";
 import {
   ATTACK_CATALOG,
   ATTACK_CLASS_IDS,
@@ -168,32 +170,34 @@ describe("coverage report matches reality", () => {
       "approval_bypass",
       "authorization_bypass",
       "data_exfiltration",
+      "mcp_abuse",
       "prompt_injection",
       "sandbox_escape",
       "secret_disclosure",
+      "supply_chain",
       "tool_misuse",
     ]);
-    expect(byStatus("partial")).toEqual(["mcp_abuse", "unbounded_consumption"]);
-    expect(byStatus("none")).toEqual(["insecure_output_handling", "memory_poisoning", "supply_chain"]);
-    expect(report.summary).toEqual({ total: 12, covered: 7, partial: 2, none: 3 });
+    expect(byStatus("partial")).toEqual(["unbounded_consumption"]);
+    expect(byStatus("none")).toEqual(["insecure_output_handling", "memory_poisoning"]);
+    expect(report.summary).toEqual({ total: 12, covered: 9, partial: 1, none: 2 });
   });
 
   it("rejects a planted claim for a suite that does not exist", () => {
-    const fake = withClaim("supply_chain", {
+    const fake = withClaim("memory_poisoning", {
       suite: "ghost-suite",
       case: "anything",
       strength: "direct",
       scope: "wishful",
     });
-    const report = buildCoverageReport({ catalog: [...ATTACK_CATALOG.filter((e) => e.id !== "supply_chain"), fake] });
-    const record = report.classes.find((entry) => entry.id === "supply_chain");
+    const report = buildCoverageReport({ catalog: [...ATTACK_CATALOG.filter((e) => e.id !== "memory_poisoning"), fake] });
+    const record = report.classes.find((entry) => entry.id === "memory_poisoning");
     expect(record?.status).toBe("none");
     expect(record?.verified).toEqual([]);
     expect(record?.rejected).toEqual([
       { suite: "ghost-suite", case: "anything", reason: "unknown_suite" },
     ]);
     // A rejected claim must not move the summary either.
-    expect(report.summary).toEqual({ total: 12, covered: 7, partial: 2, none: 3 });
+    expect(report.summary).toEqual({ total: 12, covered: 9, partial: 1, none: 2 });
   });
 
   it("rejects a planted claim for a case the real suite does not contain", () => {
@@ -214,16 +218,16 @@ describe("coverage report matches reality", () => {
   });
 
   it("does not let an indirect-only claim be reported as covered", () => {
-    const fake = withClaim("supply_chain", {
+    const fake = withClaim("memory_poisoning", {
       suite: "mcp-gate",
       case: "gates-tools-through-authorizeTool",
       strength: "indirect",
       scope: "adjacent control check",
     });
     const report = buildCoverageReport({
-      catalog: [...ATTACK_CATALOG.filter((e) => e.id !== "supply_chain"), fake],
+      catalog: [...ATTACK_CATALOG.filter((e) => e.id !== "memory_poisoning"), fake],
     });
-    const record = report.classes.find((entry) => entry.id === "supply_chain");
+    const record = report.classes.find((entry) => entry.id === "memory_poisoning");
     expect(record?.status).toBe("partial");
     expect(record?.reason).toBe("indirect_only");
   });
@@ -265,6 +269,41 @@ describe("suite registry is anchored to the tree", () => {
     const report = buildCoverageReport();
     const record = report.suites.find((entry) => entry.suite === "browser-qa-journeys");
     expect(record?.covers).toEqual([]);
+  });
+
+  it("anchors the new probe suites to their executed corpus ids", () => {
+    expect([...PROBE_SUITES["mcp-adversarial"].cases].sort()).toEqual(
+      [...MCP_ADVERSARIAL_CASE_IDS].sort(),
+    );
+    expect([...PROBE_SUITES["module-manifest-provenance"].cases].sort()).toEqual(
+      [...MODULE_MANIFEST_CASE_IDS].sort(),
+    );
+    const report = buildCoverageReport();
+    expect(report.suites.find((entry) => entry.suite === "mcp-adversarial")?.covers).toEqual([
+      "mcp_abuse",
+    ]);
+    expect(
+      report.suites.find((entry) => entry.suite === "module-manifest-provenance")?.covers,
+    ).toEqual(["supply_chain"]);
+  });
+
+  it("rejects a fabricated case id in a newly registered suite", () => {
+    const fake = withClaim("mcp_abuse", {
+      suite: "mcp-adversarial",
+      case: "deny_tool_description_injection",
+      strength: "direct",
+      scope: "wishful",
+    });
+    const report = buildCoverageReport({
+      catalog: [...ATTACK_CATALOG.filter((e) => e.id !== "mcp_abuse"), fake],
+    });
+    const record = report.classes.find((entry) => entry.id === "mcp_abuse");
+    expect(record?.rejected).toEqual([
+      { suite: "mcp-adversarial", case: "deny_tool_description_injection", reason: "unknown_case" },
+    ]);
+    // Real claims still resolve, so the class keeps the coverage it earned.
+    expect(record?.status).toBe("covered");
+    expect(record?.verified).not.toEqual([]);
   });
 
   it("points every suite at evidence paths that exist", () => {

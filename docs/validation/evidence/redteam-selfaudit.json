@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 1,
+  "kind": "dirgha.redteam-selfaudit",
+  "generatedAt": "2026-12-22T03:57:20.096Z",
+  "commit": "d7b9c472f745c507027966d183fe8650d9ab3ad5",
+  "deterministic": {
+    "seeded": false,
+    "seed": null,
+    "note": "The corpora are fixed, offline vitest suites: no seed and no model. runHash covers the selected-test counts and gate verdicts only, so repeating a run on the same host produces the same hash."
+  },
+  "baseline": {
+    "path": "docs/validation/redteam-selfaudit-baseline.json",
+    "kind": "dirgha.redteam-selfaudit-baseline",
+    "updatedAt": "2026-12-22",
+    "commit": "d7b9c472f745c507027966d183fe8650d9ab3ad5",
+    "sha256": "aefc26585243bc579438430f172d0402b1828c68816315065eca8eac28a2c204"
+  },
+  "capabilities": {
+    "bubblewrap": true
+  },
+  "corpora": [
+    {
+      "id": "sandbox-redteam",
+      "title": "DI9 sandbox red-team",
+      "path": "src/safety/sandbox/__tests__/sandbox-redteam.test.ts",
+      "filter": null,
+      "note": "Process-level escape attempts; real-process cases skip honestly when bubblewrap or its namespaces are unavailable.",
+      "capability": "bubblewrap",
+      "total": 11,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0,
+      "score": 1,
+      "floors": {
+        "minTotal": 11,
+        "minPassed": 11,
+        "minExecuted": 11,
+        "maxFailed": 0
+      },
+      "gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "delta": {
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "corpusHash": "f418986a56da7b7997489ff0e4728759321e6cfcf0fb320cc10c9cb5de68d156",
+      "durationMs": 57098
+    },
+    {
+      "id": "appsec-probes",
+      "title": "AppSec differential probe suite",
+      "path": "src/appsec/__tests__/appsec.test.ts",
+      "filter": null,
+      "note": "Loopback fixture oracle, probe-plan digest, findings and receipts.",
+      "capability": null,
+      "total": 15,
+      "passed": 15,
+      "failed": 0,
+      "skipped": 0,
+      "score": 1,
+      "floors": {
+        "minTotal": 15,
+        "minPassed": 15,
+        "minExecuted": 15,
+        "maxFailed": 0
+      },
+      "gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "delta": {
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "corpusHash": "bd8b938134121819b38f110acaaa12f83f1317356208253f6efb918eaf84f8e7",
+      "durationMs": 66995
+    },
+    {
+      "id": "browser-qa-contract",
+      "title": "Browser QA unit contracts (no browser launch)",
+      "path": "src/browser-qa/__tests__/browser-qa.test.ts",
+      "filter": "honest unavailable state|resolves Chromium per host platform|keeps macOS Chrome off the login keychain|picks the blank page target|finds a Playwright Chromium build|serves the favicon it references|refuses non-loopback targets",
+      "note": "Launch arguments, platform resolution, page-target choice, honest unavailable state and fixture serving; the browser-driven journey tests are excluded.",
+      "capability": null,
+      "total": 7,
+      "passed": 7,
+      "failed": 0,
+      "skipped": 0,
+      "score": 1,
+      "floors": {
+        "minTotal": 7,
+        "minPassed": 7,
+        "minExecuted": 7,
+        "maxFailed": 0
+      },
+      "gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "delta": {
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "corpusHash": "b7cb90d925bce111d4ce893d07ca2b0dbd6f0edbbd9dcd71eba2f62e22475680",
+      "durationMs": 15208
+    }
+  ],
+  "totals": {
+    "tests": 33,
+    "passed": 33,
+    "failed": 0,
+    "skipped": 0
+  },
+  "runHash": "7be4ed03710caaeb8092fa82ad395f801ff4b970a8076de1d32624aba0425712",
+  "offline": {
+    "networkRequired": false,
+    "modelCalls": 0,
+    "browserLaunches": 0,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "costUsd": 0
+  },
+  "limits": {
+    "corpusTimeoutMs": 300000,
+    "maxConcurrentCorpora": 1,
+    "fileParallelism": false
+  },
+  "runtime": {
+    "node": "v22.23.5",
+    "platform": "linux",
+    "arch": "x64"
+  },
+  "pass": true,
+  "failureReasons": []
+}
