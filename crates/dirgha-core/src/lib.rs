@@ -9,6 +9,7 @@
 
 pub mod exec_env;
 pub mod host;
+pub mod jcs;
 pub mod ml_dsa;
 pub mod segment;
 
@@ -22,6 +23,7 @@ pub use host::{
     Observation as HostObservation, Receipt, ReceiptBody, SignatureAlg, SignaturePublicKey,
     SIGNATURE_ALG_ED25519, SIGNATURE_ALG_ML_DSA_44, SIGNATURE_ALG_ML_DSA_65,
 };
+pub use jcs::{canonical_sha256_hex, canonicalize as canonicalize_jcs, JcsError};
 pub use ml_dsa::{
     verify_ml_dsa_signature, MlDsaSigningKey, ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN,
     ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,
