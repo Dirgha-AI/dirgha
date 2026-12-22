@@ -165,6 +165,40 @@
       "nonce": "00112233445566778899aabbccddeeff",
       "signature": "adJHSSV77DFXkOHIYpRPQ6ASEsl50LMhifMDJilBs9qjNM1DjKWXfd6ak9xxBjCas+YPomAbcaV2eP05TE7FBA=="
     },
+    "mail_send_decision": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "mail.send.decision",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.mail.send-receipt-payload/v1",
+        "module": "mail",
+        "recipient": "ops@example.test",
+        "subject": "Release notice",
+        "verdict": "allow"
+      },
+      "payload_sha256": "3b3f34c4317103d0a6a76b3a56d20eebb6311703b403373c2c0df10bd64f6a1b",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "DgjyEc/NvR7yrHzH4N98TCJsa6A+VnaJOIoJnxM0GeSmY3Z1lj1hNgwBm6sj65GmKAJPQ7tSPsKGg+LZlreKBw=="
+    },
+    "mail_send_outcome": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "mail.send.outcome",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.mail.send-receipt-payload/v1",
+        "module": "mail",
+        "recipient": "ops@example.test",
+        "subject": "Release notice",
+        "outcome": "sent"
+      },
+      "payload_sha256": "080861d044c8f242532f7b228095198a0883ba5703919088f693318b06e5ab0a",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "XM7b1lZraFw6OZB3JxxJ2Vy8ARZiLFC71pP20In3xrC4tpqjojZTnp0pNFdjudF8yyVvdJ7k53W40D2lG1POAg=="
+    },
     "guard_decision_log_head": {
       "schema": "dirgha.receipt/v1",
       "kind": "guard.decision-log.head",
@@ -309,6 +343,18 @@
       "ok": true,
       "reason": "ok",
       "kind": "redteam.scope",
+      "kind_known": true
+    },
+    "mail_send_decision": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "mail.send.decision",
+      "kind_known": true
+    },
+    "mail_send_outcome": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "mail.send.outcome",
       "kind_known": true
     },
     "guard_decision_log_head": {
