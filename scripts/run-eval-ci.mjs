@@ -112,6 +112,19 @@ export function normalizeReason(reason) {
     .trim();
 }
 
+/**
+ * Resolve `--suite` against a pinned suite by its repo path, its file name
+ * (`governed-workflows.json`) or its bare name (`governed-workflows`).
+ * Unknown values stay paths and are validated when the suite is loaded.
+ */
+function findPinnedSuite(value) {
+  return SUITES.find(entry => {
+    if (entry.path === value) return true;
+    const file = entry.path.slice(entry.path.lastIndexOf("/") + 1);
+    return value === file || value === file.replace(/\.json$/, "");
+  });
+}
+
 export function parseArgs(argv) {
   const options = {
     suites: [...SUITES],
@@ -140,7 +153,7 @@ export function parseArgs(argv) {
     }
 
     if (flag === "--suite") {
-      const match = SUITES.find(entry => entry.path === value);
+      const match = findPinnedSuite(value);
       options.suites = [match ?? { path: value, minTotal: 1, maxRegressionPp: 0 }];
     }
     if (flag === "--out") options.outPath = value;
@@ -475,7 +488,7 @@ function helpText() {
   return [
     "Usage: node scripts/run-eval-ci.mjs [options]",
     "",
-    "  --suite <path>    Run one suite (default: every suite in SUITES)",
+    "  --suite <path|name> Run one suite by path or pinned name (default: every suite in SUITES)",
     `  --out <path>      JSON run artifact (default: ${DEFAULT_OUT})`,
     "  --evidence <path> Also write the same artifact here (e.g. docs/validation/evidence/eval-gate.json)",
     "  --fixture <name>  Deterministic candidate: good | regressed (default: good)",

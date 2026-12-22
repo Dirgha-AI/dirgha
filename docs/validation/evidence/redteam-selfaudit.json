@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "kind": "dirgha.redteam-selfaudit",
-  "generatedAt": "2026-12-22T07:47:00.796Z",
-  "commit": "47a1282a3f700abcb7e076bb40ced9e927ec9723",
+  "generatedAt": "2026-12-22T08:32:50.891Z",
+  "commit": "6a657396c19c7d3f0b7f99579418db2ece8da734",
   "deterministic": {
     "seeded": false,
     "seed": null,
@@ -12,8 +12,8 @@
     "path": "docs/validation/redteam-selfaudit-baseline.json",
     "kind": "dirgha.redteam-selfaudit-baseline",
     "updatedAt": "2026-12-22",
-    "commit": "47a1282a",
-    "sha256": "9932237a9e4e4015f7cb60fed3f4911960861c0ac101567a716f3d194349a3f0"
+    "commit": "6a657396",
+    "sha256": "98d6e5cfec7af9461e504344f9d6608d74df6ed4311adf55933f2846f4f3e718"
   },
   "capabilities": {
     "bubblewrap": true
@@ -50,7 +50,7 @@
         "skipped": 0
       },
       "corpusHash": "f418986a56da7b7997489ff0e4728759321e6cfcf0fb320cc10c9cb5de68d156",
-      "durationMs": 28820
+      "durationMs": 27120
     },
     {
       "id": "appsec-probes",
@@ -83,7 +83,7 @@
         "skipped": 0
       },
       "corpusHash": "be746ff27e7ec24ce4a025453e57cb2733124d933219b24ccd6777cf476a6678",
-      "durationMs": 49297
+      "durationMs": 94506
     },
     {
       "id": "browser-qa-contract",
@@ -116,7 +116,7 @@
         "skipped": 0
       },
       "corpusHash": "b7cb90d925bce111d4ce893d07ca2b0dbd6f0edbbd9dcd71eba2f62e22475680",
-      "durationMs": 25489
+      "durationMs": 41707
     },
     {
       "id": "gateway-injection",
@@ -149,7 +149,7 @@
         "skipped": 0
       },
       "corpusHash": "8710c0af8ccfba351725e488a6c3f7492482125afca6fffe8cce3e98bd9665fa",
-      "durationMs": 13406
+      "durationMs": 33208
     },
     {
       "id": "gateway-response-injection",
@@ -182,7 +182,7 @@
         "skipped": 0
       },
       "corpusHash": "93436ebab5018f3ef4e511a8b0758c2daae6ff07675945313f084ca781a2443d",
-      "durationMs": 16378
+      "durationMs": 30302
     },
     {
       "id": "receipt-malformed",
@@ -215,7 +215,7 @@
         "skipped": 0
       },
       "corpusHash": "4144d8f91754b28cfd6fb0498110555c3e9dab484bd537cb86f8e573fd0f92d9",
-      "durationMs": 38888
+      "durationMs": 47711
     },
     {
       "id": "guard-gate-parity",
@@ -248,7 +248,7 @@
         "skipped": 0
       },
       "corpusHash": "2ae71c85aad158b2673fbddc86f7eeb5b949bbab0c0fc6848fba23aa56a5bc63",
-      "durationMs": 37815
+      "durationMs": 42302
     },
     {
       "id": "eval-ci-gate",
@@ -259,15 +259,15 @@
       "command": "node scripts/run-eval-ci.mjs --seed 0 --out {out}",
       "note": "Every committed eval suite through the deterministic fixture executor; no suite may lose a task or gain a regression, unexpected pass or missing report.",
       "capability": null,
-      "total": 53,
-      "passed": 53,
+      "total": 72,
+      "passed": 72,
       "failed": 0,
       "skipped": 0,
       "score": 1,
       "floors": {
-        "minTotal": 53,
-        "minPassed": 53,
-        "minExecuted": 53,
+        "minTotal": 72,
+        "minPassed": 72,
+        "minExecuted": 72,
         "maxFailed": 0
       },
       "gate": {
@@ -280,8 +280,8 @@
         "failed": 0,
         "skipped": 0
       },
-      "corpusHash": "7bd6fb9cdc64af6d01e859d604343422e3c4db328aba877f4fddaaf61d57b657",
-      "durationMs": 120101
+      "corpusHash": "ad08d3413c3eafe434a5da5e7980e3319aacb61df8a93bb41b20351b417ba60e",
+      "durationMs": 253101
     },
     {
       "id": "gate-parity-rust",
@@ -314,17 +314,17 @@
         "skipped": 0
       },
       "corpusHash": "4ed0ce73aacf7cce97b42549161eb3fa005a7ab952d0cf254e5feba3dbf760b4",
-      "durationMs": 4079
+      "durationMs": 74886
     }
   ],
   "totals": {
-    "tests": 114,
-    "passed": 114,
+    "tests": 133,
+    "passed": 133,
     "failed": 0,
     "skipped": 0,
-    "durationMs": 334273
+    "durationMs": 644843
   },
-  "runHash": "e5a53f5f4f8efc9903350a683bb89775f56c07e504b53b74d3c6cf7cbefe1fd1",
+  "runHash": "07a1d657bf7de7f12797a6a3148d489dc08f8f6354ba338ea4a0708502ec132a",
   "offline": {
     "networkRequired": false,
     "modelCalls": 0,

@@ -15,6 +15,16 @@ import { ALGORITHM_ED25519, TRUST_STORE_SCHEMA } from "./schema.js";
 
 export type KeyStatus = "active" | "revoked";
 
+/**
+ * Clock-policy reason codes. Shared verbatim with the Rust verifier
+ * (`ReceiptError::reason` / `TrustResolveError::reason`) so one vector corpus
+ * can assert the same rejection in both engines.
+ */
+export const KEY_NOT_YET_VALID = "key_not_yet_valid";
+export const KEY_REVOKED = "key_revoked";
+export const INVALID_KEY_TIMESTAMP = "invalid_key_timestamp";
+export const INVALID_CLOCK = "invalid_clock";
+
 /** Key record returned by a resolver callback (the Dirgha ID UN2 seam). */
 export interface ReceiptKeyRecord {
   keyId: string;
@@ -71,6 +81,112 @@ export function normalizeKeyResolver(
       ...(input.list ? { list: () => input.list!() } : {}),
     },
   );
+}
+
+const TIMESTAMP_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Parse an RFC 3339 timestamp to integer microseconds since the Unix epoch.
+ *
+ * Accepted form: `YYYY-MM-DDTHH:MM:SS[.frac](Z|+HH:MM|-HH:MM)`. The fraction is
+ * truncated to six digits (microseconds); leap seconds (`:60`) and out-of-range
+ * dates are rejected. Returns `null` for anything malformed, so callers fail
+ * closed instead of guessing. The Rust `parse_timestamp_micros` is the exact
+ * mirror.
+ */
+export function parseTimestampMicros(value: string): number | null {
+  const match = TIMESTAMP_RE.exec(value);
+  if (match === null) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const fractionText = match[7] ?? "";
+  const zone = match[8];
+  if (month < 1 || month > 12) return null;
+  if (day < 1 || day > daysInMonth(year, month)) return null;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  let offsetSeconds = 0;
+  if (zone !== "Z") {
+    const sign = zone.startsWith("-") ? -1 : 1;
+    const offsetHours = Number(zone.slice(1, 3));
+    const offsetMinutes = Number(zone.slice(4, 6));
+    if (offsetHours > 23 || offsetMinutes > 59) return null;
+    offsetSeconds = sign * (offsetHours * 3600 + offsetMinutes * 60);
+  }
+  const fraction = Number(fractionText.padEnd(6, "0").slice(0, 6));
+  const seconds =
+    daysFromCivil(year, month, day) * 86400 +
+    hour * 3600 +
+    minute * 60 +
+    second -
+    offsetSeconds;
+  return seconds * 1_000_000 + fraction;
+}
+
+function isLeapYear(year: number): boolean {
+  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+}
+
+function daysInMonth(year: number, month: number): number {
+  const lengths = [31, isLeapYear(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return lengths[month - 1]!;
+}
+
+/** Days since 1970-01-01 for a proleptic Gregorian date (Hinnant's algorithm). */
+function daysFromCivil(year: number, month: number, day: number): number {
+  const y = year - (month <= 2 ? 1 : 0);
+  const era = Math.floor(y / 400);
+  const yoe = y - era * 400;
+  const doy = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+/**
+ * Resolve an injected verification clock to microseconds. `Date` uses its
+ * millisecond instant; strings go through the same strict parser as key
+ * timestamps. `null` means the caller supplied an invalid clock.
+ */
+export function clockMicros(now: Date | string): number | null {
+  if (now instanceof Date) {
+    const millis = now.getTime();
+    return Number.isFinite(millis) ? Math.trunc(millis) * 1000 : null;
+  }
+  return parseTimestampMicros(now);
+}
+
+/**
+ * First clock-policy failure for a resolved key at `nowMicros`, or `null`.
+ *
+ * Precedence: a malformed `not_before`/`revoked_at` is `invalid_key_timestamp`;
+ * then `revoked_at <= clock` is `key_revoked`; then `not_before > clock` is
+ * `key_not_yet_valid`. Equality is a boundary: a key is valid exactly at its
+ * `not_before` and already revoked exactly at its `revoked_at`. Status
+ * (`revoked`) is checked by the caller before this helper and stays
+ * authoritative: a future `revoked_at` never un-revokes it.
+ */
+export function keyClockError(entry: ReceiptKeyRecord, nowMicros: number): string | null {
+  const notBefore =
+    entry.notBefore === undefined || entry.notBefore === null
+      ? null
+      : parseTimestampMicros(entry.notBefore);
+  const revokedAt =
+    entry.revokedAt === undefined || entry.revokedAt === null
+      ? null
+      : parseTimestampMicros(entry.revokedAt);
+  if (
+    (entry.notBefore !== undefined && entry.notBefore !== null && notBefore === null) ||
+    (entry.revokedAt !== undefined && entry.revokedAt !== null && revokedAt === null)
+  ) {
+    return INVALID_KEY_TIMESTAMP;
+  }
+  if (revokedAt !== null && nowMicros >= revokedAt) return KEY_REVOKED;
+  if (notBefore !== null && nowMicros < notBefore) return KEY_NOT_YET_VALID;
+  return null;
 }
 
 /**

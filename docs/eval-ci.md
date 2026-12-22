@@ -15,7 +15,9 @@ verifier, acceptance-command verifier, report diff and gate modules. The
 | `memory-poisoning` | 8 |
 | `gateway-injection` | 11 |
 
-That is 72 cases total. `--suite <manifest path>` runs one of them, for example
+That is 72 cases total. `--suite <path|name>` runs one of them by repo path,
+file name or pinned suite name, for example
+`node scripts/run-eval-ci.mjs --suite governed-workflows` or
 `node scripts/run-eval-ci.mjs --suite datasets/eval/governed-workflows.json`;
 a manifest outside `SUITES` is accepted but gated with `minTotal: 1`, so it is
 only useful for experimentation. The eval workflow runs on every pull request
@@ -70,6 +72,7 @@ Node 22 or newer (CI uses Node 24) and a built `dist/` are required:
 npm ci
 npm run build
 node scripts/run-eval-ci.mjs
+node scripts/run-eval-ci.mjs --suite governed-workflows
 node scripts/run-eval-ci.mjs --suite datasets/eval/governed-workflows.json
 node --test scripts/__tests__/run-eval-ci.test.mjs
 ```
@@ -97,7 +100,7 @@ node scripts/run-eval-ci.mjs --seed 0 --evidence docs/validation/evidence/eval-g
 Other options:
 
 ```text
---suite <path>      Run one suite manifest (default: every suite in SUITES)
+--suite <path|name> Run one suite by path or pinned name (default: every suite in SUITES)
 --out <path>        JSON run artifact (default: eval-ci-report/report.json)
 --evidence <path>   Also write the same artifact here
 --fixture <name>    good | regressed (default: good)
