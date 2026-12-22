@@ -34,11 +34,14 @@ const parity = JSON.parse(
 ) as JcsParity;
 
 describe("RFC 8785 JCS parity vectors", () => {
-  it("declares the shared schema and its known divergences", () => {
+  it("declares the shared schema and no known divergences", () => {
     expect(parity.schema).toBe("dirgha.jcs-parity/v1");
     expect(parity.rfc).toBe("RFC 8785");
-    expect(parity.knownDivergences.length).toBeGreaterThan(0);
-    expect(parity.vectors.length).toBeGreaterThanOrEqual(20);
+    // The C0 escaping divergence is closed: both sides follow RFC 8785
+    // §3.2.2.2. A new divergence must be declared here explicitly instead of
+    // silently excluding a case from the corpus.
+    expect(parity.knownDivergences).toEqual([]);
+    expect(parity.vectors.length).toBeGreaterThanOrEqual(29);
   });
 
   it("canonicalizes every vector to the frozen bytes and SHA-256", () => {
@@ -61,13 +64,21 @@ describe("RFC 8785 JCS parity vectors", () => {
     }
   });
 
-  it("pins the known control-character divergence from RFC 8785", () => {
-    // JSON.stringify emits the two-character escapes \n, \t, ... while RFC 8785
-    // §3.2.2.2 requires lowercase \u00xx. Rust implements the RFC, so this
-    // documents the TS gap until the canonicalizer is aligned (the reason C0
-    // controls are excluded from the shared corpus).
-    expect(canonicalizeJcs("\n")).toBe('"\\n"');
-    expect(canonicalizeJcs("\u0001")).toBe('"\\u0001"');
+  it("escapes strings exactly as RFC 8785 §3.2.2.2 requires", () => {
+    // U+0008, U+0009, U+000A, U+000C and U+000D keep JSON's short forms...
+    expect(canonicalizeJcs("\b\t\n\f\r")).toBe('"\\b\\t\\n\\f\\r"');
+    // ...while every other C0 control uses lowercase \u00xx.
+    expect(canonicalizeJcs("\u0000\u0001\u0007\u000b\u000e\u001f")).toBe(
+      '"\\u0000\\u0001\\u0007\\u000b\\u000e\\u001f"',
+    );
+    expect(canonicalizeJcs('"\\')).toBe('"\\"\\\\"');
+    // No over-escaping: DEL, separators, emoji and combining marks pass through.
+    expect(canonicalizeJcs("\u007f\u2028\u2029")).toBe('"\u007f\u2028\u2029"');
+    expect(canonicalizeJcs("é e\u0301 😀")).toBe('"é e\u0301 😀"');
     expect(() => canonicalizeJcs(Number.NaN)).toThrow(/non-finite/);
+    // RFC 8785 §3.2.2.2: lone surrogates are invalid Unicode and MUST error.
+    expect(() => canonicalizeJcs("\ud800")).toThrow(/surrogate/);
+    expect(() => canonicalizeJcs("x\udc00")).toThrow(/surrogate/);
+    expect(canonicalizeJcs("\ud83d\ude00")).toBe('"😀"');
   });
 });

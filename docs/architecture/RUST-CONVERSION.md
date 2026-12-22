@@ -51,7 +51,7 @@ not the same as the desktop runtime using it.
 
 | Rank | Primitive | Existing Rust target(s) | Current owner(s) | Readiness | Leverage |
 |---|---|---|---|---|---|
-| 1 | **Sandbox / exec env** | `dirgha-core` (`crates/dirgha-core/src/exec_env.rs`, shared env policy), `dirgha-hostd` (`scrub-env` JSON CLI), `native-host` (stdio surface), `desktop/src-tauri/src/sidecar.rs` (existing Rust twin). Sandbox backends would later target `dirgha-hostd` / `lokahi-gate`. | Launcher env scrub now has a shared Rust module and CLI, but is still duplicated in Rust (`desktop/src-tauri/src/sidecar.rs` `scrub_launcher_env_with`, with fixture test) and Python (`app_server/env_scrub.py`, fixture test in `app_server/test_env_scrub.py`); neither consumer calls the Rust module yet. Sandboxing lives in TS `src/safety/sandbox/` and Python `app_server/_upstream/core/harness/sandbox.py`; `dirgha-hostd` honestly declares `CONTAINMENT_NONE`. | **Env scrub: mature** (shared fixture across Rust module, Tauri and Python; consumer wiring still pending). **Full sandbox: not mature in Rust** (no Rust bwrap/Seatbelt/Landlock/Windows backend crate). | Medium: runs at every sidecar launch and every child spawn; small code, but creates the Rust↔Python seam. |
+| 1 | **Sandbox / exec env** | `dirgha-core` (`crates/dirgha-core/src/exec_env.rs`, the single Rust env-policy implementation), `dirgha-hostd` (`scrub-env` JSON CLI), `native-host` (stdio surface), `desktop/src-tauri/src/sidecar.rs` (applies the shared delta). Sandbox backends would later target `dirgha-hostd` / `lokahi-gate`. | Launcher env scrub has one Rust implementation (`dirgha_core::exec_env`, delta contract pinned by `fixtures/exec-env/launcher-scrub-v1.json`). The Tauri host depends on `dirgha-core` by path and applies that delta; the Python sidecar checks itself against `dirgha-hostd scrub-env` behind `DIRGHA_RUST_EXEC_ENV` (default off) and keeps `app_server/env_scrub.py` as the fallback (fixture test in `app_server/test_env_scrub.py`). Sandboxing lives in TS `src/safety/sandbox/` and Python `app_server/_upstream/core/harness/sandbox.py`; `dirgha-hostd` honestly declares `CONTAINMENT_NONE`. | **Env scrub: mature** (one Rust implementation, shared fixture across Rust module, Tauri and Python; the Python consumer switch is opt-in). **Full sandbox: not mature in Rust** (no Rust bwrap/Seatbelt/Landlock/Windows backend crate). | Medium: runs at every sidecar launch and every child spawn; small code, but creates the Rust↔Python seam. |
 | 2 | **Policy decision** | `lokahi-gate` (gate + signed audit ledger + WASM C-ABI), `native-host` (`dirgha_gate_check` tool already exists). | Rust gate is consumed by TS via `extensions/firefox-mv3/lokahi_gate.wasm` (`src/safety/policy.ts` `evaluateLokahiGateSync`) and has 39 unit tests in `crates/lokahi-gate/src/lib.rs`. Desktop policy is still Python: `execution_security_policy.py`, `harness/policy.py`, `harness/permissions.py`, `harness/exec_policy.py`, `harness/command_guard.py`; TS rules live in `src/safety/permission-rules.ts`. | **Gate mature; policy decision not unified.** Rust gate and Python permission engine are different rule systems with different inputs. | High: evaluated before every tool call; needed for the "one approval model" goal. |
 | 3 | **Receipt chain / ledger** | `dirgha-core` (receipt chain `dirgha.host.receipt/v1`, segment anchors, RFC 8785 JCS, canonical `dirgha.receipt/v1` verification with kind binding and trust-store ingestion), `dirgha-hostd` (append-only fsynced ledger), `native-host`. | TS `src/receipts/` is mature for `dirgha.receipt/v1` with chain, Merkle checkpoints, trust store and frozen vectors (`src/receipts/vectors/receipts-v1.json`, `src/receipts/__tests__/vectors.test.ts`). Rust verifies its own `dirgha.host.receipt/v1` schema (`crates/dirgha-core/src/host.rs`) and the canonical `dirgha.receipt/v1` envelope — field shapes, JCS digest, Ed25519, kind/payload markers, trust-store parsing and the shared key clock policy — against shared frozen corpora. | **Mature separately, not unified.** Different schemas. Cross-language JCS and kind-binding parity vectors exist; legacy dialects, chain/Merkle/checkpoint and replay guard remain TS-only. | Medium-high: offline verification without Node/Python and one chain across surfaces. |
 | 4 | **Approvals state** | `lokahi-gate` (S2 approval tickets/grants, `GrantStore`), `dirgha-core` types. No Rust runtime approval store. | TS `src/approvals/model.ts` + `src/approvals/store.ts` (JSONL hash-chained queue, statuses `pending/approved/denied/expired/cancelled`). Python upstream `domain/approval.py` + `application/approval_service.py` (SQLite, statuses `pending/approved_once/approved_session/denied/cancelled/expired`; desktop `approval/respond` delegates upstream). | **Not mature.** Two divergent state machines and persistence formats; Rust covers S2 gate tickets, not the runtime queue. | High for the unified-approvals goal, but requires model unification first. |
@@ -98,11 +98,11 @@ schemas. The TS side canonicalizes with `canonicalizeJcs` in `src/evidence/canon
 |---|---|---|
 | Rust RFC 8785 JCS module | **Implemented** — strings (RFC escaping), binary64 numbers via ECMAScript `Number::toString`, UTF-16 key ordering, arrays, literals; non-finite numbers fail closed | `crates/dirgha-core/src/jcs.rs`, re-exported as `canonicalize_jcs` / `JcsError` |
 | Canonical receipt digest helper | **Implemented** — `sha256(JCS(receipt JSON without the signature))`, additive: the existing BLAKE3 chain hash is unchanged | `Receipt::canonical_digest` in `crates/dirgha-core/src/host.rs` |
-| Shared parity vectors | **Implemented** — 22 vectors (input -> canonical string + SHA-256), consumed by both languages | `fixtures/receipts/jcs-parity-v1.json` |
+| Shared parity vectors | **Implemented** — 29 vectors (input -> canonical string + SHA-256), consumed by both languages; includes all 32 C0 controls, mixed quote/backslash/control strings, C0 object keys and passthrough cases | `fixtures/receipts/jcs-parity-v1.json` |
 | Rust vector test | **Implemented** — every vector canonicalizes and digests identically, plus canonical-form idempotence | `crates/dirgha-core/tests/jcs_parity.rs` |
-| TS vector test | **Implemented** — same vectors through the TS canonicalizer, plus the pinned control-character divergence | `src/receipts/__tests__/jcs-parity.test.ts` |
+| TS vector test | **Implemented** — same vectors through the TS canonicalizer, plus explicit RFC 8785 §3.2.2.2 escaping assertions (C0 controls, quote/backslash, lone surrogates) | `src/receipts/__tests__/jcs-parity.test.ts` |
 | Correctly rounded float parsing | **Implemented** for `dirgha-core` — `serde_json` `float_roundtrip`; the default parser is not correctly rounded (one ULP off on e.g. `333333333.33333329`) and would break cross-language canonicalization | `crates/dirgha-core/Cargo.toml` |
-| TS string escaping aligned to RFC 8785 | **Pending** — TS uses `JSON.stringify` escapes (`\n`, `\t`, ...) where the RFC requires lowercase `\u00xx` for C0 controls; the fixture documents it and excludes C0 controls | `src/evidence/canonical.ts` |
+| String escaping aligned to RFC 8785 | **Implemented** (22 December 2026) — the audit found the documented premise inverted: RFC 8785 §3.2.2.2 *mandates* the short forms `\b \t \n \f \r` and lowercase `\u00xx` only for the remaining C0 controls. TS `JSON.stringify` already matched the RFC; the Rust side escaped all C0 controls as `\u00xx`. TS escaping is now explicit (same bytes, lone surrogates rejected) and Rust follows the RFC, so both agree byte-for-byte on the shared corpus | `src/evidence/canonical.ts`, `crates/dirgha-core/src/jcs.rs` |
 | `dirgha.receipt/v1` verification in Rust | **Implemented** in the second slice below | `crates/dirgha-core/src/receipt.rs` |
 | Schema unification | **Not in scope** — separate schemas are the honest state | `docs/receipts.md`, `crates/dirgha-core/src/host.rs` |
 
@@ -122,7 +122,8 @@ legacy dialects, the trust-store document format or the chain.
 | Legacy dialects (`labs`, `contextdesk`, `core`) | **Remains TS-only** — different envelope shapes and trust rules | `src/receipts/receipt.ts` |
 | Trust-store document ingestion | **Remains TS-only** — Rust takes the resolved key slice, not `dirgha.trust-store/v1` JSON | `src/receipts/trust-store.ts` |
 | Kind registry (`kind_payload_mismatch`, summaries) | **Remains TS-only** — registered kinds are bound to payload markers in TS; Rust verifies the envelope and signature only | `src/receipts/kinds.ts` |
-| Chain, Merkle checkpoints, replay guard, `expected` binding | **Remains TS-only** | `src/receipts/chain.ts`, `src/receipts/merkle.ts`, `src/receipts/receipt.ts` |
+| Chain, Merkle checkpoints | **Implemented in the seventh slice below** | `crates/dirgha-core/src/chain.rs`, `crates/dirgha-core/src/merkle.rs` |
+| Replay guard, `expected` binding | **Remains TS-only** | `src/receipts/receipt.ts` |
 
 ### Rank 3 third slice: kind binding and trust-store ingestion (22 December 2026)
 
@@ -143,7 +144,8 @@ a claim.
 | Trust-store document ingestion | **Implemented (minimal)** — `dirgha.trust-store/v1` parsing with the TS failure rules: document/key field sets, schema, `Ed25519`, `active`/`revoked`, strict base64 → 32 bytes, optional string/null metadata, duplicate `key_id` and duplicate public-key rejection | `crates/dirgha-core/src/trust_store.rs`, re-exported as `parse_trust_store_document` / `parse_trust_store_json` / `TrustStoreError` |
 | Trust-store resolver surface and policy | **Implemented in the fourth slice below** — in-memory `TrustStore`, lookup by id and public key, active/revoked listing, add/revoke round-trip, fingerprints and the `unknown_key_id` / `key_revoked` resolver policy | `crates/dirgha-core/src/trust_store.rs` |
 | Legacy dialects (`labs`, `contextdesk`, `core`) | **Remains TS-only** — different envelope shapes and trust rules | `src/receipts/receipt.ts` |
-| Chain, Merkle checkpoints, replay guard, `expected` binding | **Remains TS-only** | `src/receipts/chain.ts`, `src/receipts/merkle.ts`, `src/receipts/receipt.ts` |
+| Chain, Merkle checkpoints | **Implemented in the seventh slice below** | `crates/dirgha-core/src/chain.rs`, `crates/dirgha-core/src/merkle.rs` |
+| Replay guard, `expected` binding | **Remains TS-only** | `src/receipts/receipt.ts` |
 
 
 ### Rank 3 fourth slice: trust-store resolver, rotation and clock policy (22 December 2026)
@@ -167,7 +169,7 @@ inventing a stricter rule that would make the two engines disagree.
 | Rust corpus test | **Implemented** — parses the store, matches every verdict, exercises the resolver policy, all error codes and the rotation round trip | `crates/dirgha-core/tests/receipt_trust_vectors.rs` |
 | TS corpus test | **Implemented** — same file and verdicts through `verifyReceipt` and `verifyForIngest`, plus codes, rotation and a deterministic regeneration check (`GEN_RECEIPT_TRUST_VECTORS=1`) | `src/receipts/__tests__/trust-vectors.test.ts` |
 | Key-id padding parity fix | **Implemented** — Rust validated a trimmed `key_id` but stored the trimmed value; TS stores it verbatim. Rust now validates on the trimmed form and stores the raw string, so a padded id can never shadow the canonical one | `crates/dirgha-core/src/trust_store.rs` |
-| Legacy dialects, chain, Merkle, replay guard, `expected` binding | **Remains TS-only** | `src/receipts/receipt.ts`, `chain.ts`, `merkle.ts` |
+| Legacy dialects, replay guard, `expected` binding | **Remains TS-only** — the canonical chain and Merkle checkpoints land in the seventh slice below | `src/receipts/receipt.ts` |
 
 ### Rank 3 fifth slice: shared key clock policy (22 December 2026)
 
@@ -211,6 +213,33 @@ protection.
 | CLI exposure | **Implemented** — `dirgha receipt verify --now <rfc3339> --max-age <seconds> [--future-skew <seconds>]`; `--future-skew` without `--max-age` is a usage error | `src/cli/subcommands/receipt.ts` |
 | Ledger/checkpoint freshness, per-receipt clock disambiguation | **Remains out of scope** — the CLI policy applies to a single canonical receipt; passing a max age with a ledger or legacy bundle fails closed as `freshness_not_supported` rather than pretending each record was checked | `src/receipts/chain.ts`, `src/receipts/receipt.ts` |
 
+
+### Rank 3 seventh slice: canonical receipt chain and Merkle checkpoints (22 December 2026)
+
+The seventh slice closes the chain half of the gap the earlier slices named. Rust
+now verifies the canonical hash chain, computes and verifies RFC 6962 Merkle
+roots/checkpoints, links checkpoint epochs and detects truncation, reordering
+and replay-by-duplication, all against a corpus the TS suite also consumes.
+The TS implementation stays canonical; Rust matches its tree shape exactly,
+including the fact that it does **not** duplicate an odd trailing leaf.
+
+| Piece | Status | Where |
+|---|---|---|
+| Chain entry hashing | **Implemented** — `entry_hash = sha256(JCS({schema, seq, prev_hash, receipt}))`, `prev_hash: null` at seq 0, canonical entry bytes are the Merkle leaf preimage | `crates/dirgha-core/src/chain.rs`, re-exported as `chain_entry_hash` / `create_chain_entry` / `create_receipt_chain` / `entry_leaf_bytes` |
+| Chain verification | **Implemented** — sequence continuity, `prev_hash`, `entry_hash`, canonical-receipt detection and every embedded receipt signature; byte-identical error strings (`entry[1]: prev_hash mismatch`, ...) | `verify_chain` / `verify_chain_at` / `verify_chain_with_clock` in `crates/dirgha-core/src/chain.rs` |
+| RFC 6962 Merkle tree | **Implemented** — `SHA256(0x00 \|\| leaf)` leaves, `SHA256(0x01 \|\| left \|\| right)` nodes, `SHA256("")` empty root, split at the largest power of two below `n`; no odd-leaf duplication | `crates/dirgha-core/src/merkle.rs`, re-exported as `MerkleTree` / `merkle_root` / `leaf_hash` / `node_hash` / `empty_root` |
+| Inclusion and consistency proofs | **Implemented** — build/verify the same bundles; malformed input returns `false`, never panics | `crates/dirgha-core/src/chain.rs` (`build_inclusion_proof`, `verify_inclusion_proof_bundle`, `build_consistency_proof`, `verify_consistency_proof_bundle`) and `crates/dirgha-core/src/merkle.rs` |
+| Checkpoint creation and signing | **Implemented** — `dirgha.receipt-checkpoint/v1`, Ed25519 over `JCS(checkpoint without signature)`, `previous_checkpoint_sha256` link, optional signed anchor; strict field set and shape checks | `create_checkpoint` / `sign_checkpoint` / `checkpoint_digest` in `crates/dirgha-core/src/chain.rs` |
+| Checkpoint verification and epoch chain | **Implemented** — TS reason names (`malformed_checkpoint`, `unsupported_schema`, `unsupported_algorithm`, `signature_invalid`, `key_id_mismatch`, `unknown_key_id`, `key_revoked`, ...), increasing epochs and non-shrinking tree sizes | `verify_checkpoint` / `verify_checkpoint_at` / `verify_checkpoint_chain` in `crates/dirgha-core/src/chain.rs` |
+| Ledger verification | **Implemented** — chain + checkpoint root binding, `truncated: checkpoint covers N entries but only M are present`, crash-window tail beyond the checkpoint, optional anchor verifier callback | `verify_ledger` / `verify_ledger_with_anchor` in `crates/dirgha-core/src/chain.rs` |
+| Shared chain/Merkle corpus | **Implemented** — 12 chain cases, 10 checkpoint cases, 5 checkpoint-chain cases, 6 ledger cases, roots for 1/2/3/5 leaves plus every inclusion/consistency proof, and the Bitcoin-style odd-leaf counterexample; built with test-only seeds | `src/receipts/vectors/receipt-chain-v1.json` |
+| TS corpus test | **Implemented** — same file and verdicts, deterministic regeneration (`GEN_RECEIPT_CHAIN_VECTORS=1`), odd-leaf counterexample and checkpoint root binding | `src/receipts/__tests__/chain-vectors.test.ts` |
+| Rust corpus test | **Implemented** — same file, exact verdicts and error strings, roots/proofs, checkpoint links, ledger truncation and entry-leaf byte parity | `crates/dirgha-core/tests/receipt_chain_vectors.rs` |
+| Anchor *publishing* hook | **Remains TS-only** — `publishCheckpointAnchor` is an async callback; Rust verifies an optional anchor but does not publish one | `src/receipts/chain.ts` |
+| Replay guard and `expected` payload binding | **Remains TS-only** — opt-in receipt-verification options, not ledger semantics | `src/receipts/receipt.ts` |
+| Legacy audit/decision chain verification | **Remains TS-only** — different record shapes | `src/receipts/adapters.ts` |
+
+
 ## 3. Phase-1 concrete slice: exec environment scrub
 
 ### Phase-1 status (21 December 2026)
@@ -221,12 +250,12 @@ protection.
 | Fixture-driven core parity tests | **Implemented** — all seven fixture cases, independent of the host OS | `crates/dirgha-core/tests/exec_env_fixture.rs`, plus module unit tests in `crates/dirgha-core/src/exec_env.rs` |
 | One-shot JSON CLI | **Implemented** as `dirgha-hostd scrub-env` (not `native-host`, see note below) | `crates/dirgha-hostd/src/main.rs` |
 | CLI integration test | **Implemented** — drives the real binary over stdin/stdout, including error exits | `crates/dirgha-hostd/tests/scrub_env.rs` |
-| Tauri fixture test | **Implemented** — existing local Rust twin checked against the same fixture | `desktop/src-tauri/src/sidecar.rs` |
+| Tauri fixture test | **Implemented** — the Tauri `Command` environment is checked against the same fixture through `dirgha_core::exec_env` | `desktop/src-tauri/src/sidecar.rs` |
 | Python fixture test | **Implemented** — local Python twin checked against the same fixture | `app_server/test_env_scrub.py` |
 | Python sidecar calls the Rust CLI | **Implemented behind an opt-in flag** — `app_server/env_scrub.py` calls `dirgha-hostd scrub-env` when `DIRGHA_RUST_EXEC_ENV` is set (binary path, or `1`/`auto` to resolve it); the default remains the local Python implementation | `app_server/env_scrub.py` |
 | `DIRGHA_RUST_EXEC_ENV` flag and fallback | **Implemented** — missing binary, non-zero exit, unparseable/invalid output and native-vs-Python delta disagreement all fall back to Python with one logged reason (never silent, never a wrong delta) | `app_server/env_scrub.py`, `app_server/test_env_scrub.py` |
 | Packaging the CLI binary into the sidecar bundle | **Implemented behind an opt-in build flag** — `desktop/scripts/build-sidecar.py` builds the release `dirgha-hostd` (or copies `DIRGHA_HOSTD_BIN`) and writes it beside the frozen sidecar executable, `<onedir-root>/dirgha-hostd[.exe]`, which is the path `app_server/env_scrub.py` resolves first. `DIRGHA_BUNDLE_HOSTD` selects the behaviour: `off` (default, prints that the bundle has no binary), `auto` (build when cargo exists, otherwise print why and continue), `1`/`required` (build or fail), plus a prebuilt path via `DIRGHA_HOSTD_BIN` (missing/tiny artifact fails the build). `verify_hostd` reports a spawn failure (for example a prebuilt artifact without an execute bit) as a bundling error with a reason instead of leaking a bare `OSError`. Verified at unit level, by `cargo test --workspace -p dirgha-hostd`, and **offline end-to-end** by `HostdBundleEndToEndTest`: it bundles a prebuilt stand-in artifact through the real `bundle_hostd` (no cargo, no network), asserts the copy at `<onedir-root>/dirgha-hostd[.exe]` and that the `scrub-env` smoke check really executed it, covers the 64 KiB floor and every fail-closed branch (`required`/`auto` without cargo, missing, tiny or non-executable artifact, non-zero exit, invalid JSON, non-empty delta for an empty env), and then proves `app_server/env_scrub.py` resolves the bundled copy ahead of `PATH` in a simulated frozen bundle and returns its scrubbed result. **Not yet proven: a packaged-installer end-to-end run** (PyInstaller onedir build + Tauri resource copy + installed launch with `DIRGHA_RUST_EXEC_ENV=1`) | `desktop/scripts/build-sidecar.py`, `desktop/scripts/test_build_sidecar.py`, `app_server/env_scrub.py` |
-| Tauri crate depends on `dirgha-core` | **Deferred** — Tauri keeps its local implementation for phase 1 | `desktop/src-tauri/Cargo.toml` |
+| Tauri crate depends on `dirgha-core` | **Implemented** — `desktop/src-tauri` takes a path dependency on `crates/dirgha-core` and applies `scrub_launcher_env`'s delta; the local copy of the constants and matching rules is gone | `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/src/sidecar.rs` |
 
 **Placement note:** the plan below originally named the `native-host` binary for the
 one-shot subcommand. The implemented slice puts `scrub-env` in `dirgha-hostd` instead
@@ -238,17 +267,19 @@ and the Python/Tauri consumers are still pending wiring to the CLI or module.
 Move the **launcher environment scrub** rules into a single Rust implementation in the
 existing `dirgha-core` crate (`crates/dirgha-core/src/exec_env.rs`, re-exported), and let
 the Python sidecar call that implementation through the one-shot `scrub-env` CLI instead
-of its local `app_server/env_scrub.py` logic. The module and CLI are implemented; the
-Python/Tauri consumer switch is still pending (see the status table above). This is the
-smallest hot-path primitive with a ready-made test corpus and a real latent drift bug.
+of its local `app_server/env_scrub.py` logic. The module and CLI are implemented, the
+Tauri host now depends on the module directly, and the Python sidecar can use the CLI
+behind `DIRGHA_RUST_EXEC_ENV` (see the status table above). This is the smallest
+hot-path primitive with a ready-made test corpus and a real latent drift bug.
 
 Why this slice and not a larger one:
 
-- `desktop/src-tauri/src/sidecar.rs` already states the Rust function "Mirrors
-  `app_server/env_scrub.py` so the host and the service agree on what a clean environment
-  is" — the duplicate is acknowledged in code.
-- Both sides already have tests (`sidecar.rs` tests and `app_server/test_env_scrub.py`),
-  so parity fixtures can be derived from existing cases rather than invented.
+- `desktop/src-tauri/src/sidecar.rs` used to carry its own copy of the rules, with a
+  comment saying it "mirrors `app_server/env_scrub.py`" — the duplicate was acknowledged
+  in code. It now applies the delta from `dirgha_core::exec_env` instead.
+- All consumers already have fixture tests (`sidecar.rs`, `crates/dirgha-core`,
+  `app_server/test_env_scrub.py`), so parity vectors were derived from existing cases
+  rather than invented.
 - The scrub runs on the startup path (`app_server/server.py` `main()` and `sidecar.rs`
   before spawn) and removes interpreter/AppImage variables before child tools inherit them.
 - It is pure and idempotent: no database, no RPC method, no state migration.
@@ -318,8 +349,16 @@ difference remains documented in the fixture's `knownDivergences` block.
 
 ### Consumer wiring
 
-Status: **Python side done behind `DIRGHA_RUST_EXEC_ENV`** (default off); Tauri still uses
-its local Rust implementation.
+Status: **Tauri side implemented** (direct path dependency on `dirgha-core`);
+**Python side done behind `DIRGHA_RUST_EXEC_ENV`** (default off).
+
+- `desktop/src-tauri`: depends on `dirgha-core` by path (the crate keeps its own
+  `[workspace]`; the dependency resolves as a member of the repository root workspace)
+  and applies `dirgha_core::exec_env::scrub_launcher_env`'s `remove`/`set` delta to the
+  sidecar `Command`. The parity test still runs the shared fixture against the applied
+  `Command` environment, skipping only the separator case the host cannot execute
+  (Windows `;` on POSIX and vice versa). The test seam keeps a lookup closure so tests
+  never mutate the process environment.
 
 - `app_server/env_scrub.py`: reads `DIRGHA_RUST_EXEC_ENV`. The value is a path to the
   `dirgha-hostd` binary, or `1`/`auto` to resolve it from the frozen sidecar bundle

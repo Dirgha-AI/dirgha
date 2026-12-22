@@ -245,6 +245,12 @@ Proof helpers: `buildInclusionProof`, `verifyInclusionProofBundle`,
 `buildConsistencyProof`, `verifyConsistencyProofBundle`, plus the RFC 6962
 primitives in `src/receipts/merkle.ts`.
 
+Rust mirrors this ledger contract in `crates/dirgha-core/src/chain.rs` and
+`crates/dirgha-core/src/merkle.rs`, proven against the same frozen corpus
+(`src/receipts/vectors/receipt-chain-v1.json`). It uses the same error strings,
+the same RFC 6962 shape (no odd-leaf duplication) and the same truncation rule.
+Replay guard and `expected` payload binding remain TS-only options.
+
 ## Adapters for existing Dirgha records
 
 `src/receipts/adapters.ts` maps existing records without rewriting history:
