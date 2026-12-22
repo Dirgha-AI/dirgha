@@ -190,6 +190,8 @@ jobs:
         run: npm run typecheck
       - name: Test
         run: npm test
+      - name: Memory budget gate logic
+        run: npm run test:memory-gate
       - name: Build (web)
         run: npm run build:web
       - name: Bundle budget gate

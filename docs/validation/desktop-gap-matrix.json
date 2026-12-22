@@ -164,11 +164,14 @@
       "status": "unverified",
       "evidence": [
         "desktop/evidence/perf/README.md",
+        "desktop/evidence/perf/memory-budget.json",
         "desktop/scripts/measure-memory.mjs",
+        "desktop/scripts/check-memory-budget.mjs",
+        ".github/workflows/desktop-memory.yml",
         "scripts/soak-memory.mjs",
         "docs/validation/benchmarks/README.md"
       ],
-      "note": "Measured ~471 MB idle and ~520-576 MB active, above both targets and not reduced in S7-S14. `soak-memory.mjs` exposes `--self-test`, `--max-drift-pct`; CI runs only the self-test, never a soak against a live process tree, and no soak JSON is committed. Open until the build meets the budgets or the budgets are re-set with evidence."
+      "note": "Measured ~471 MB idle and ~520-576 MB active, above both targets and not reduced in S7-S14. `soak-memory.mjs` exposes `--self-test`, `--max-drift-pct`; CI runs only the self-test, never a soak against a live process tree, and no soak JSON is committed. A memory ratchet (`check-memory-budget.mjs`, ceiling 471/576 MB, warn >5%, fail >10%, logic tested in the `desktop` CI job) is wired in `.github/workflows/desktop-memory.yml` on a self-hosted runner (opt-in via `DESKTOP_MEMORY_GATE=1`); it gates regressions past the current baseline, not the 250/350 MB targets. Open until the build meets the budgets or the budgets are re-set with evidence."
     },
     {
       "id": "GATE-01",

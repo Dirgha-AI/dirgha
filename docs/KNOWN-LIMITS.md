@@ -240,8 +240,12 @@ Memory is a known miss, not a met budget: `desktop/evidence/perf/README.md`
 records roughly 471 MB idle and 520–576 MB active against targets of 250 MB
 idle / 350 MB active. `scripts/soak-memory.mjs` can sample the desktop process
 tree for drift, but CI runs only its `--self-test`
-(`.github/workflows/ci.yml` `smoke-scripts`), no soak report is committed and
-`measure-memory.mjs` is not wired into CI, so both budgets stay ungated.
+(`.github/workflows/ci.yml` `smoke-scripts`) and no soak report is committed.
+The memory ratchet (`desktop/scripts/check-memory-budget.mjs`) runs only on a
+self-hosted Linux host with the desktop already running
+(`.github/workflows/desktop-memory.yml`, opt-in via `DESKTOP_MEMORY_GATE=1`), and
+it fails regressions past the measured baseline (471/576 MB +10%), not the
+250/350 MB targets. The targets themselves stay ungated.
 
 ## Evaluation and benchmarks
 
