@@ -1,34 +1,34 @@
 /**
  * Node-script twin of `e2e/harnessEnv.ts` for the E2E orchestration scripts.
- * Current `DIRGHA_*` names win; deprecated legacy `DEEPCODE_*` names still
- * resolve as a fallback until the cutover is complete. New scripts must set
- * the `DIRGHA_*` names only.
+ * Harness-owned variables use the current `DIRGHA_*` prefix only; the
+ * deprecated legacy harness spellings were removed in DESK-34.
  */
 
-export const HARNESS_ENV_ALIASES = Object.freeze({
-  DIRGHA_TEST_PYTHON: "DEEPCODE_TEST_PYTHON",
-  DIRGHA_WEB_LIVE: "DEEPCODE_WEB_LIVE",
-  DIRGHA_WEB_PACKAGE_DIR: "DEEPCODE_WEB_PACKAGE_DIR",
-  DIRGHA_WEB_BINARY: "DEEPCODE_WEB_BINARY",
-  DIRGHA_CHROME_PATH: "DEEPCODE_CHROME_PATH",
-  DIRGHA_NATIVE_RESULTS_JSON: "DEEPCODE_NATIVE_RESULTS_JSON",
-  DIRGHA_NATIVE_DRIVER_URL: "DEEPCODE_NATIVE_DRIVER_URL",
-  DIRGHA_NATIVE_APP_BINARY: "DEEPCODE_NATIVE_APP_BINARY",
-  DIRGHA_NATIVE_STUB_STATE: "DEEPCODE_NATIVE_STUB_STATE",
-  DIRGHA_NATIVE_WORKSPACE: "DEEPCODE_NATIVE_WORKSPACE",
-  DIRGHA_NATIVE_STUB_WORKSPACE: "DEEPCODE_NATIVE_STUB_WORKSPACE",
-  DIRGHA_NATIVE_STUB_ARTIFACT_DIR: "DEEPCODE_NATIVE_STUB_ARTIFACT_DIR",
-  DIRGHA_NATIVE_STUB_REQUEST_LOG: "DEEPCODE_NATIVE_STUB_REQUEST_LOG",
-  DIRGHA_PYTHON: "DEEPCODE_PYTHON",
-  DIRGHA_SIDECAR_BOOTSTRAP_PYTHON: "DEEPCODE_SIDECAR_BOOTSTRAP_PYTHON",
-  DIRGHA_SIDECAR_PYTHON: "DEEPCODE_SIDECAR_PYTHON",
-  DIRGHA_TARGET_TRIPLE: "DEEPCODE_TARGET_TRIPLE",
-});
+export const HARNESS_ENV_NAMES = Object.freeze([
+  "DIRGHA_TEST_PYTHON",
+  "DIRGHA_WEB_LIVE",
+  "DIRGHA_WEB_PACKAGE_DIR",
+  "DIRGHA_WEB_BINARY",
+  "DIRGHA_CHROME_PATH",
+  "DIRGHA_NATIVE_RESULTS_JSON",
+  "DIRGHA_NATIVE_DRIVER_URL",
+  "DIRGHA_NATIVE_APP_BINARY",
+  "DIRGHA_NATIVE_STUB_STATE",
+  "DIRGHA_NATIVE_WORKSPACE",
+  "DIRGHA_NATIVE_STUB_WORKSPACE",
+  "DIRGHA_NATIVE_STUB_ARTIFACT_DIR",
+  "DIRGHA_NATIVE_STUB_REQUEST_LOG",
+  "DIRGHA_PYTHON",
+  "DIRGHA_SIDECAR_BOOTSTRAP_PYTHON",
+  "DIRGHA_SIDECAR_PYTHON",
+  "DIRGHA_TARGET_TRIPLE",
+]);
+
+const KNOWN_NAMES = new Set(HARNESS_ENV_NAMES);
 
 export function readHarnessEnv(name, env = process.env) {
-  const legacy = HARNESS_ENV_ALIASES[name];
-  if (!legacy) throw new Error(`unknown harness env name: ${name}`);
-  const current = env[name]?.trim();
-  if (current) return current;
-  return env[legacy]?.trim() || undefined;
+  if (!KNOWN_NAMES.has(name)) {
+    throw new Error(`unknown harness env name: ${name}`);
+  }
+  return env[name]?.trim() || undefined;
 }
