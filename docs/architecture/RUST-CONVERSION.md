@@ -73,8 +73,8 @@ not be started until the parity/flag/packaging seam from #1 exists.
 | CLI integration test | **Implemented** — drives the real binary over stdin/stdout, including error exits | `crates/dirgha-hostd/tests/scrub_env.rs` |
 | Tauri fixture test | **Implemented** — existing local Rust twin checked against the same fixture | `desktop/src-tauri/src/sidecar.rs` |
 | Python fixture test | **Implemented** — local Python twin checked against the same fixture | `app_server/test_env_scrub.py` |
-| Python sidecar calls the Rust CLI | **Pending** — `app_server/env_scrub.py` still runs only its local Python implementation | `app_server/env_scrub.py` |
-| `DIRGHA_RUST_EXEC_ENV` flag and fallback | **Pending** — not read anywhere yet | `app_server/env_scrub.py` (planned) |
+| Python sidecar calls the Rust CLI | **Implemented behind an opt-in flag** — `app_server/env_scrub.py` calls `dirgha-hostd scrub-env` when `DIRGHA_RUST_EXEC_ENV` is set (binary path, or `1`/`auto` to resolve it); the default remains the local Python implementation | `app_server/env_scrub.py` |
+| `DIRGHA_RUST_EXEC_ENV` flag and fallback | **Implemented** — missing binary, non-zero exit, unparseable/invalid output and native-vs-Python delta disagreement all fall back to Python with one logged reason (never silent, never a wrong delta) | `app_server/env_scrub.py`, `app_server/test_env_scrub.py` |
 | Packaging the CLI binary into the sidecar bundle | **Pending** — frozen sidecar has no host binary bundled today | `desktop/scripts/build-sidecar.py`, `desktop/scripts/prepare-sidecar.mjs` |
 | Tauri crate depends on `dirgha-core` | **Deferred** — Tauri keeps its local implementation for phase 1 | `desktop/src-tauri/Cargo.toml` |
 
@@ -168,16 +168,20 @@ difference remains documented in the fixture's `knownDivergences` block.
 
 ### Consumer wiring
 
-Status: **pending** — the module and CLI exist, but no consumer calls them yet.
+Status: **Python side done behind `DIRGHA_RUST_EXEC_ENV`** (default off); Tauri still uses
+its local Rust implementation.
 
-- `app_server/env_scrub.py`: add a native path controlled by the flag below. Resolve
-  the host binary the same way `app_server/kernel.py` resolves `dirgha-native-host`
-  (PATH or repo release build), run `scrub-env` once with the current environment, apply
-  `remove`/`set` to `os.environ`; on flag off, missing binary, non-zero exit or invalid
-  output, run the existing local function and emit a single diagnostic line. The frozen
-  sidecar has no `dirgha-native-host` (or `dirgha-hostd`) bundled today (neither
-  `desktop/scripts/build-sidecar.py` nor `desktop/scripts/prepare-sidecar.mjs` references
-  it), so packaging is still pending, not an assumption.
+- `app_server/env_scrub.py`: reads `DIRGHA_RUST_EXEC_ENV`. The value is a path to the
+  `dirgha-hostd` binary, or `1`/`auto` to resolve `dirgha-hostd` on `PATH`, next to a
+  frozen bundle, or in the repo release build (the `app_server/kernel.py` convention).
+  It runs `scrub-env` once per launch with the current environment and applies the
+  returned `remove`/`set` delta only when it equals the local Python delta. On flag off,
+  missing binary, non-zero exit, invalid output or a parity disagreement it runs the
+  existing local function and emits a single diagnostic line plus a returned
+  `ScrubOutcome` carrying the reason. The frozen sidecar has no `dirgha-hostd` bundled
+  today (neither `desktop/scripts/build-sidecar.py` nor
+  `desktop/scripts/prepare-sidecar.mjs` references it), so packaging is still pending,
+  not an assumption.
 - `desktop/src-tauri/src/sidecar.rs`: keeps its existing Rust implementation for phase 1
   (it is already Rust and runs before spawn) and already has the fixture-driven test so
   the Tauri path is proven equal to the new crate. The Tauri crate is its own workspace
@@ -196,6 +200,13 @@ crates/dirgha-hostd/tests/scrub_env.rs          # real scrub-env binary parity +
 desktop/src-tauri/src/sidecar.rs tests          # reads fixture (platform-separator cases)
 app_server/test_env_scrub.py                    # reads same fixture
 ```
+
+`app_server/test_env_scrub.py` runs the full seven-case corpus against the Python delta
+with an explicit separator (so the Windows case also runs on POSIX), and when a
+`dirgha-hostd` binary is available it drives the same corpus through both implementations
+and asserts identical deltas. The `DIRGHA_RUST_EXEC_ENV` tests cover the default-off path,
+missing binary, non-zero exit, unparseable/malformed output and native-vs-Python
+disagreement, each asserting an honest fallback reason.
 
 Cases derived from the existing tests in `sidecar.rs` and `app_server/test_env_scrub.py`:
 
