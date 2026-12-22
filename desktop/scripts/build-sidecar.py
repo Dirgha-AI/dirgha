@@ -122,6 +122,27 @@ EXCLUDED_MODULES = (
     "setuptools",
 )
 
+# --- Optional Rust `dirgha-hostd` sidecar binary -------------------------------
+# `app_server/env_scrub.py` can run `dirgha-hostd scrub-env` behind the
+# `DIRGHA_RUST_EXEC_ENV` flag. In a packaged build it resolves that binary from
+# the frozen bundle, so the release artifact has to be copied into the onedir
+# root (beside the sidecar executable) by this script.
+#
+# The Python sidecar stays buildable without a Rust toolchain, but bundling is
+# never silent: `DIRGHA_BUNDLE_HOSTD` selects the behaviour and every outcome is
+# printed. A requested bundle that cannot be produced fails the build instead of
+# shipping a frozen bundle whose flag can only fall back.
+HOSTD_PACKAGE = "dirgha-hostd"
+HOSTD_BINARY = "dirgha-hostd"
+#: `off` (default): do not bundle. `auto`: build when cargo exists, otherwise
+#: print why and continue. `1`/`required`: build or fail. A path is copied as a
+#: prebuilt artifact and fails when it is missing.
+BUNDLE_HOSTD_ENV = "DIRGHA_BUNDLE_HOSTD"
+#: Explicit prebuilt binary path; implies bundling regardless of the mode above.
+HOSTD_PREBUILT_ENV = "DIRGHA_HOSTD_BIN"
+#: Floor that catches a truncated download/copy without guessing at real sizes.
+HOSTD_MIN_BYTES = 64 * 1024
+
 
 def target_triple() -> str:
     configured = read_harness_env("DIRGHA_TARGET_TRIPLE") or os.environ.get(
@@ -215,6 +236,150 @@ def sidecar_binary_name(target: str, name: str = "deepcode-app-server") -> str:
     return f"{name}.exe" if "windows" in target else name
 
 
+def hostd_binary_name(target: str) -> str:
+    return sidecar_binary_name(target, HOSTD_BINARY)
+
+
+def hostd_bundle_path(target: str) -> Path:
+    """Where the Rust CLI lands inside the frozen onedir bundle.
+
+    The onedir root beside the sidecar executable is intentional:
+    ``app_server/env_scrub.py`` resolves the packaged copy as
+    ``Path(sys.executable).parent / "dirgha-hostd"``, and Tauri ships that whole
+    directory as the ``app-server/`` resource.
+    """
+    return APP_SERVER_ROOT / hostd_binary_name(target)
+
+
+def bundle_hostd_mode() -> str:
+    """Read ``DIRGHA_BUNDLE_HOSTD`` and return ``off``, ``auto`` or ``required``."""
+    raw = (os.environ.get(BUNDLE_HOSTD_ENV) or "").strip().lower()
+    if raw in ("", "0", "false", "no", "off"):
+        return "off"
+    if raw in ("1", "true", "yes", "on", "required", "require"):
+        return "required"
+    if raw == "auto":
+        return "auto"
+    raise RuntimeError(
+        f"invalid {BUNDLE_HOSTD_ENV}={raw!r}: use off, auto, required, "
+        f"or put a prebuilt binary path in {HOSTD_PREBUILT_ENV}"
+    )
+
+
+def _rustc_host_triple() -> str:
+    completed = subprocess.run(
+        ["rustc", "-vV"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    for line in completed.stdout.splitlines():
+        if line.startswith("host: "):
+            return line.removeprefix("host: ").strip()
+    raise RuntimeError("rustc did not report a host target triple")
+
+
+def build_hostd(target: str) -> Path:
+    """Build ``dirgha-hostd`` in release mode for ``target`` and return its path."""
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        raise RuntimeError(
+            f"{BUNDLE_HOSTD_ENV} requested the Rust host binary but cargo is not "
+            f"on PATH. Install Rust, set {HOSTD_PREBUILT_ENV} to a prebuilt "
+            f"binary, or set {BUNDLE_HOSTD_ENV}=off."
+        )
+    command = [cargo, "build", "--release", "--package", HOSTD_PACKAGE, "--bin", HOSTD_BINARY]
+    if target != _rustc_host_triple():
+        # Cross build: cargo namespaces the output under target/<triple>/.
+        command.extend(("--target", target))
+        output = REPOSITORY_ROOT / "target" / target / "release" / hostd_binary_name(target)
+    else:
+        output = REPOSITORY_ROOT / "target" / "release" / hostd_binary_name(target)
+    subprocess.run(command, cwd=REPOSITORY_ROOT, check=True)
+    if not output.is_file():
+        raise RuntimeError(f"cargo did not produce {output}")
+    return output
+
+
+def verify_hostd(binary: Path) -> None:
+    """Prove the artifact is the real ``dirgha-hostd`` CLI before copying it."""
+    request = json.dumps({"schema": "dirgha.exec-env/v1", "env": {}})
+    completed = subprocess.run(
+        [str(binary), "scrub-env"],
+        input=request,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"{binary} scrub-env exited {completed.returncode}: "
+            f"{completed.stderr.strip()[-500:]}"
+        )
+    try:
+        payload = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise RuntimeError(f"{binary} scrub-env wrote invalid JSON: {error}") from error
+    if (
+        not isinstance(payload, dict)
+        or payload.get("remove") != []
+        or payload.get("set") != {}
+    ):
+        raise RuntimeError(
+            f"{binary} scrub-env did not return an empty delta for an empty "
+            f"environment: {payload!r}"
+        )
+
+
+def bundle_hostd(target: str) -> Path | None:
+    """Copy or build ``dirgha-hostd`` into the frozen bundle.
+
+    Returns the bundled path, or ``None`` when bundling is not requested. A
+    requested bundle that cannot be produced raises instead of leaving the
+    packaged sidecar without the binary the flag needs.
+    """
+    prebuilt = (os.environ.get(HOSTD_PREBUILT_ENV) or "").strip()
+    mode = bundle_hostd_mode()
+    if mode == "off" and not prebuilt:
+        print(
+            f"[hostd] not bundled ({BUNDLE_HOSTD_ENV} is off); a packaged build "
+            f"will fall back to the Python env scrub even with "
+            f"DIRGHA_RUST_EXEC_ENV set. Set {BUNDLE_HOSTD_ENV}=1 to bundle it."
+        )
+        return None
+
+    if prebuilt:
+        source = Path(prebuilt).expanduser()
+        if not source.is_file():
+            raise RuntimeError(f"{HOSTD_PREBUILT_ENV} does not exist: {source}")
+        origin = f"{HOSTD_PREBUILT_ENV}={source}"
+    else:
+        try:
+            source = build_hostd(target)
+        except RuntimeError as error:
+            if mode == "auto":
+                print(f"[hostd] not bundled: {error}")
+                return None
+            raise
+        origin = "cargo build --release"
+
+    size = source.stat().st_size
+    if size < HOSTD_MIN_BYTES:
+        raise RuntimeError(
+            f"{source} is {size} bytes, below the {HOSTD_MIN_BYTES}-byte floor; "
+            "refusing to bundle a truncated binary"
+        )
+    verify_hostd(source)
+    destination = hostd_bundle_path(target)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
+    if os.name != "nt":
+        destination.chmod(0o755)
+    print(f"[hostd] bundled {origin} -> {destination}")
+    return destination
+
+
 def neutralise_vendored_source() -> Path:
     """Generate the neutralised `app_server/_upstream` copy for this build.
 
@@ -296,6 +461,9 @@ def main() -> int:
     if not binary.is_file():
         raise RuntimeError(f"PyInstaller did not produce {binary}")
     _verify_bundle(binary)
+    # Optional Rust CLI, copied into the onedir root beside the sidecar so
+    # `app_server/env_scrub.py` finds it in a packaged build.
+    bundle_hostd(target)
     print(binary)
     return 0
 
