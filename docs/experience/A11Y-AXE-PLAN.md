@@ -1,15 +1,17 @@
 # Desktop accessibility axe sweep
 
 **Status: implemented for Desktop (jsdom overlays in S15 + real-browser sweep
-in S20), 2026-12-21.** `axe-core` is an exact devDependency of the Desktop
-workspace. The S15 test sweeps `SettingsDialog` and `CommandPalette` in jsdom
-and writes `desktop/evidence/a11y/axe-report.json`. S20 adds a headless
-Chromium sweep (`desktop/scripts/a11y-browser-sweep.mjs`) over the built
-Desktop web shell and the real App shell states at 320/768/1440 with
-`color-contrast` enabled; it writes
-`desktop/evidence/a11y/axe-browser-report.json` and reports **76 violation
-nodes (26 critical, 50 serious)** across three rules. The lab-console browser
-sweep is still open; see §7.
+in S20, re-swept clean in S21), 2026-12-22.** `axe-core` is an exact
+devDependency of the Desktop workspace. The S15 test sweeps `SettingsDialog`
+and `CommandPalette` in jsdom and writes
+`desktop/evidence/a11y/axe-report.json`. S20 adds a headless Chromium sweep
+(`desktop/scripts/a11y-browser-sweep.mjs`) over the built Desktop web shell and
+the real App shell states at 320/768/1440 with `color-contrast` enabled; it
+writes `desktop/evidence/a11y/axe-browser-report.json`. The S20 run reported
+**76 violation nodes (26 critical, 50 serious)** across three rules; S21 fixed
+all three rule groups (`d44811c5`, `ecf55c6a`, `f2e9682e`) and the regenerated
+artifact records **0 violations and 913 passes** across 33 runs. The
+lab-console browser sweep and the 203 incomplete nodes are still open; see §7.
 
 Related documents:
 [`docs/experience/KEYBOARD-AND-A11Y.md`](KEYBOARD-AND-A11Y.md) (P0-2 tracks
@@ -26,7 +28,7 @@ the axe evidence), [`docs/experience/INDUSTRY-STANDARDS.md`](INDUSTRY-STANDARDS.
 | `desktop/evidence/a11y/axe-report.json` | Committed machine-readable artifact written by the test: axe-core version, per-component violation counts, rule ids, pass/incomplete/inapplicable counts, totals. No timestamp or other volatile field. |
 | `desktop/src/features/__tests__/a11y-semantics.test.tsx` | Existing dependency-free role/name test; still passes alongside the axe sweep. |
 | `desktop/scripts/a11y-browser-sweep.mjs` | S20 real-browser sweep script (Playwright Chromium + Vite preview/dev server). Fails if `axe-core` is missing or the web build is absent; exits 1 on serious/critical violations, page errors or failed states while still writing the artifact. Usage in `desktop/scripts/a11y-browser-sweep.README.md`. |
-| `desktop/evidence/a11y/axe-browser-report.json` | S20 committed browser artifact (`dirgha.desktop.a11y.axe-browser-report/1`): axe-core `4.14.1`, Chrome for Testing `160.0.8195.19`, 33 runs (11 states x 320/768/1440), per-run counts, rule ids, node targets, no timestamps. |
+| `desktop/evidence/a11y/axe-browser-report.json` | Committed browser artifact (`dirgha.desktop.a11y.axe-browser-report/1`), regenerated in S21-3: axe-core `4.14.1`, Chrome for Testing `160.0.8195.19`, 33 runs (11 states x 320/768/1440), **0 violation nodes** (0 critical/serious/moderate/minor), 913 passes, 203 incomplete, 1166 inapplicable, 0 page errors, 0 horizontal overflow; per-run counts, rule ids, node targets, no timestamps, deterministic `artifactSha256`. |
 | `scripts/capture-lab-console-screens.mjs` | Still optional (`findAxe()`): resolves `axe-core` from the repo root `node_modules`, `AXE_PATH`, or a Lighthouse path; otherwise logs `axe skipped (axe-core not found)` and does not fail. Installing `axe-core` under `desktop/` does not change that lookup unless `AXE_PATH` points at `desktop/node_modules/axe-core/axe.min.js`. It covers the lab console only and is unchanged in S20. |
 
 ### Harness reused by the axe test
@@ -97,7 +99,7 @@ back to `<cwd>/desktop/evidence/a11y/axe-report.json`; `npm test` and
   `incomplete`, `inapplicable`, and `details` (`id`, `impact`, `help`, `nodes`)
 - `totals` and `seriousOrCritical`
 
-## 4. Real-browser sweep (S20, 2026-12-21)
+## 4. Real-browser sweep (S20, 2026-12-21; re-swept in S21, 2026-12-22)
 
 `desktop/scripts/a11y-browser-sweep.mjs` runs `axe-core` `4.14.1` in headless
 Chrome for Testing `160.0.8195.19` at 320x800, 768x1024 and 1440x900 with the
@@ -105,7 +107,7 @@ WCAG 2 A/AA + 2.1 A/AA tags (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`),
 `color-contrast` enabled and **no disabled rules**. It covers two targets:
 
 - **Built Desktop web shell** (`desktop/dist`, build `2.2.8`, build id
-  `633598f1cdbfbf09376b`, served by `vite preview` without a backend): state
+  `d77ce2ddfb47d1d3e072`, served by `vite preview` without a backend): state
   `web-shell-no-backend`, which renders the real shell with the runtime
   connection-lost notice and the onboarding/empty state.
 - **Real Desktop App shell via the screenshot harness**
@@ -124,28 +126,32 @@ a deterministic `artifactSha256` over its run data.
 
 ### Results (33 runs = 11 states x 3 viewports)
 
-| Metric | Value |
-|---|---|
-| Violation nodes | **76** (critical **26**, serious **50**, moderate 0, minor 0) |
-| Runs with serious/critical violations | 28 of 33 |
-| Passes | 909 |
-| Incomplete | 203 (197 `color-contrast` + 6 `aria-valid-attr-value`) |
-| Inapplicable | 1166 |
-| Horizontal overflow / page errors / failed states | 0 / 0 / 0 |
+The committed artifact is the S21-3 re-sweep. The S20 column is kept so the
+change is visible.
 
-| Rule | Impact | Nodes / runs | Where | Finding |
+| Metric | S20 (2026-12-21) | S21 re-sweep (2026-12-22, committed) |
+|---|---|---|
+| Violation nodes | **76** (critical 26, serious 50, moderate 0, minor 0) | **0** (0 critical, 0 serious, 0 moderate, 0 minor) |
+| Runs with serious/critical violations | 28 of 33 | 0 of 33 |
+| Passes | 909 | **913** |
+| Incomplete | 203 (197 `color-contrast` + 6 `aria-valid-attr-value`) | 203 (197 `color-contrast` + 6 `aria-valid-attr-value`) |
+| Inapplicable | 1166 | 1166 |
+| Horizontal overflow / page errors / failed states | 0 / 0 / 0 | 0 / 0 / 0 |
+
+| Rule | Impact | S20 nodes / runs | Where | S21 fix |
 |---|---|---|---|---|
-| `aria-required-attr` | critical | 7 / 7 (1440 px only) | `ConversationSplitter` (`desktop/src/features/thread/ConversationSplitter.tsx`) | `role="separator"` has no `aria-valuenow` when the width percentage is undefined. |
-| `aria-required-children` | critical | 19 / 19 (all widths) | `TabStrip` (`desktop/src/features/shell/TabStrip.tsx`) | `role="tablist"` ("Open Sessions") contains a non-tab `button[aria-keyshortcuts]`. |
-| `label-content-name-mismatch` | serious | 50 / 27 (all widths) | `DesktopSidebar` command-palette button, `ModelPicker` trigger, `SessionRow` button | Visible text (`Ctrl+K` kbd, model summary "Automatic · Medium · 400K context cap", session path/title) is not included in the `aria-label` accessible name. |
+| `aria-required-attr` | critical | 7 / 7 (1440 px only) | `ConversationSplitter` (`desktop/src/features/thread/ConversationSplitter.tsx`) | `d44811c5`: `role="separator"` exposes `aria-valuemin`/`aria-valuemax`/`aria-valuenow`/`aria-valuetext`, tracked through drag and resize (`ConversationSplitter.test.tsx:152, 170, 183`). |
+| `aria-required-children` | critical | 19 / 19 (all widths) | `TabStrip` (`desktop/src/features/shell/TabStrip.tsx`) | `ecf55c6a`: `role="tablist"` sits on the tabs-only container and the new-tab `+` button is a sibling outside it (`ShellChrome.test.tsx:178`). |
+| `label-content-name-mismatch` | serious | 50 / 27 (all widths) | `DesktopSidebar` command-palette button, `ModelPicker` trigger, `SessionRow` button | `f2e9682e`: the accessible names now include the visible text (palette button relies on its visible label plus shortcut hint, `ModelPicker` names the model and effort it shows, `SessionRow` appends the badge text); tests updated in `App.test.tsx`, `ModelPicker.test.tsx`, `DesktopSidebar.test.tsx`, `SessionRow.test.tsx`, `SessionTree.test.tsx` and `lanesJourney.test.tsx`. |
 
-Honest contrast note: `color-contrast` ran with contrast enabled and produced
-**0 violations**, but **197 nodes were returned as `incomplete`** because axe
-could not determine the background colour under a CSS gradient (for example
-composer hints, empty-rail copy and inspector tab labels). Those nodes are
-neither passes nor violations; they still need a manual/computed contrast
-check. The sweep did not fix any CSS or markup; the three rule findings above
-are recorded for triage.
+The committed S21 artifact records none of the three rules as a violation.
+
+Honest contrast note: in the S21 re-sweep `color-contrast` ran with contrast
+enabled and produced **0 violations**, but **197 nodes were returned as
+`incomplete`** because axe could not determine the background colour under a
+CSS gradient (for example composer hints, empty-rail copy and inspector tab
+labels); 6 more `aria-valid-attr-value` nodes are incomplete. Those nodes are
+neither passes nor violations and still need a manual/computed check.
 
 ### Artifact shape (`desktop/evidence/a11y/axe-browser-report.json`)
 
@@ -203,28 +209,25 @@ should be triaged rather than silently ignored.
 
 ## 7. Remaining work — close the rest of P0-2
 
-S20 closes the Desktop half of the browser sweep for 11 states at 320/768/1440
-px with contrast enabled. Still open:
+S20 added the Desktop browser sweep for 11 states at 320/768/1440 px with
+contrast enabled; S21 fixed its three rule findings and the committed re-sweep
+reports 0 violations. Still open:
 
-1. **Triage the 76 real-browser violations** recorded in
-   `desktop/evidence/a11y/axe-browser-report.json`: add `aria-valuenow` (or
-   `aria-valuetext`/`aria-valuemin`/`aria-valuemax`) to the
-   `ConversationSplitter` separator; fix the `TabStrip` `tablist` child
-   structure; align the accessible names of the command-palette button,
-   `ModelPicker` trigger and `SessionRow` button with their visible text. Re-run
-   the sweep after fixes.
-2. **Resolve the 197 incomplete `color-contrast` nodes** (gradient backgrounds)
-   with a computed contrast check or manual review; they are not yet verified.
-3. **Lab console browser sweep**: add a Chromium/Playwright axe pass over the
+1. **Resolve the 203 incomplete nodes** in
+   `desktop/evidence/a11y/axe-browser-report.json`: 197 `color-contrast`
+   nodes under gradient backgrounds need a computed contrast check or manual
+   review, and 6 `aria-valid-attr-value` nodes need review; none is a verified
+   pass.
+2. **Lab console browser sweep**: add a Chromium/Playwright axe pass over the
    lab console at 320/768/1440 with contrast enabled, commit its JSON, and make
    a missing axe-core a hard failure instead of the current
    `axe skipped (axe-core not found)` path in
    `scripts/capture-lab-console-screens.mjs`.
-4. **Surfaces not in this sweep**: live-backend and Tauri native windows, dark
+3. **Surfaces not in this sweep**: live-backend and Tauri native windows, dark
    theme, Inspector/sidebar/transcript/approval card/terminal/editor/LSP
    overlay states, and the built web shell after a real access link. The
    harness states are fixture-only.
-5. **P0-1 remains open**: keyboard focus order, focus visibility, focus traps,
+4. **P0-1 remains open**: keyboard focus order, focus visibility, focus traps,
    Escape order and 24x24 CSS px target size still have no real-browser pass.
 
 ## 8. Verification performed for these lanes
@@ -250,6 +253,13 @@ had no Node 24 binary, so Node v22.23.5 and npm 10.9.9 were used; `npm ci` and
 | `npm run build:web` | Exit 0; `tsc --noEmit` clean, Vite built the web bundle in 51.50 s (build id `633598f1cdbfbf09376b`). |
 | `node scripts/a11y-browser-sweep.mjs` | 33 runs, 0 failed states, 0 page errors; wrote `desktop/evidence/a11y/axe-browser-report.json` with 76 violation nodes (26 critical, 50 serious), 909 passes, 203 incomplete; exit 1 as designed for serious/critical findings. |
 | Repeat of the built web-shell state (`--states=web-shell-no-backend`) | Stable after the settle wait: 320 px 21 passes / 4 incomplete / 0 violations; 768 px and 1440 px 24 passes / 0 incomplete / 1 serious each. |
+
+S21 re-sweep (commit `f2e9682e`), read from the committed artifact in this docs
+lane and not re-executed here:
+
+| Check | Result |
+|---|---|
+| `desktop/evidence/a11y/axe-browser-report.json` | 33 runs (11 states x 3 viewports), **0 violation nodes** (0 critical, 0 serious, 0 moderate, 0 minor), 913 passes, 203 incomplete (197 `color-contrast` + 6 `aria-valid-attr-value`), 1166 inapplicable, 0 page errors, 0 horizontal overflow; `artifactSha256` `962dce7aa80bb7581708b0718c507d4390ebc13bf082d549a4192af518a9aed5`; built web shell build id `d77ce2ddfb47d1d3e072`. |
 
 Local docs gates on the worktree after the doc edits are recorded in the lane
 report; `docs/EVIDENCE-INDEX.md` is owned by another lane and was not edited.
