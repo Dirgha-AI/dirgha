@@ -95,9 +95,9 @@ votes instead of closing on the first approve:
 `dirgha approvals approve <id> --ticket=<s2-ticket.json>
 --trusted-approvers=<registrations.json>` casts a signed vote; the
 registrations file is a JSON array of `{ approverId, publicKeyPem }`. The
-interactive TUI prompt remains single-approver (one human at one terminal);
-quorum decisions belong to the approval center, where distinct approvers act
-from their own sessions. The SDK gate's `approvals` option uses the same
+interactive TUI prompt is quorum-backed when configured (below): it creates
+the same canonical record and the terminal can only deny; distinct approvers
+vote from their own sessions. The SDK gate's `approvals` option uses the same
 canonical records and takes the quorum path described below.
 
 ## Local step-up re-authentication
@@ -307,6 +307,44 @@ top-level-sorted `JSON.stringify`, which diverged for nested keys and
 control/unicode content). Digests persisted by older SDK versions will not
 match; no SDK-persisted digest is compared across upgrades.
 
+## Interactive TUI prompt quorum (implemented)
+
+`createInkApprovalBus` (the Ink TUI prompt, `src/tui/ink/ink-approval-bus.ts`
+with `<ApprovalPrompt>`) and the readline fallback `createTuiApprovalBus`
+(`src/tui/approval.ts`) accept an optional `approvals` configuration built by
+`tuiApprovalsFromConfig` (`src/tui/approval-quorum-config.ts`):
+
+- opt in with `approvalQuorum` (e.g. `2-of-3`), `approvalApprovers` (a
+  registrations JSON file of `{ approverId, publicKeyPem }`) and optionally
+  `approvalTtlSeconds` (1-3600, default 900); the environment equivalents are
+  `DIRGHA_APPROVAL_QUORUM`, `DIRGHA_APPROVAL_APPROVERS` and
+  `DIRGHA_APPROVAL_TTL_SECONDS`, and the store is the local approvals
+  directory (`DIRGHA_APPROVALS_DIR`). A misconfiguration fails closed with a
+  reason; it never falls back to the weaker keypress path;
+- each prompt creates (or resumes an existing `approvalId`) a canonical
+  `tool_action` record whose `action.input` is the exact `{ tool, args }` the
+  kernel is about to run, so `action.inputDigest` is SHA-256 over RFC 8785 JCS
+  of that payload and `action.s2ActionHash` is the exact ticket binding
+  (`computeActionHash(tool, { tool, args })`);
+- **the keypress can only deny.** `n`/`d`, Enter and Escape settle deny
+  immediately (the local deny is cast to the store best effort, and a deny is
+  always safe even if the record was approved concurrently); `y`/`a` are
+  ignored and the prompt keeps waiting. There is no local approve, and
+  `approve_session` never allowlists a tool on this path;
+- the action proceeds only when the durable waiter (`ApprovalWaiter`) sees the
+  persisted record terminal `approved` **and** the prompt re-reads it and
+  verifies the tool/digest/S2/quorum binding itself, `m` distinct signed
+  approvers, and the configured quorum verifier - a waiter return value is
+  never proof;
+- fail closed with an honest non-grant on invalid quorum configuration, a
+  missing verifier, a missing tool input, request failure, binding mismatch,
+  timeout, abort, deny, expiry, cancellation or an unverified quorum. The wait
+  is bounded by the record's remaining TTL (or an explicit timeout);
+- votes live in the store, so a restart (a new bus over the same directory,
+  reattached with `approvalId`) sees earlier votes and can complete the
+  quorum. Without `approvals` the single-approver keypress prompt is
+  unchanged, including its 45 s timeout to deny.
+
 ## Remaining UN4 follow-ups
 
 - Wire the **web** approval center UI to render canonical fields. The desktop
@@ -321,8 +359,6 @@ match; no SDK-persisted digest is compared across upgrades.
   for quorum approve votes when an approver ring is configured (below);
   without a ring the vote is server-signed by the workspace key and no
   approver ticket is verified.
-- Wire the interactive TUI prompt to the quorum collector; it remains
-  single-approver (one human at one terminal). The SDK gate is wired (below).
 - Mobile surface adapter wiring is implemented
   (`mobile/src/approvals/control-plane-api.ts`, above). Remains: the
   control-plane decide route has no atomic `baseVersion` compare-and-set, so
