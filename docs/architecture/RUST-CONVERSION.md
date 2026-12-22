@@ -98,11 +98,11 @@ schemas. The TS side canonicalizes with `canonicalizeJcs` in `src/evidence/canon
 |---|---|---|
 | Rust RFC 8785 JCS module | **Implemented** — strings (RFC escaping), binary64 numbers via ECMAScript `Number::toString`, UTF-16 key ordering, arrays, literals; non-finite numbers fail closed | `crates/dirgha-core/src/jcs.rs`, re-exported as `canonicalize_jcs` / `JcsError` |
 | Canonical receipt digest helper | **Implemented** — `sha256(JCS(receipt JSON without the signature))`, additive: the existing BLAKE3 chain hash is unchanged | `Receipt::canonical_digest` in `crates/dirgha-core/src/host.rs` |
-| Shared parity vectors | **Implemented** — 22 vectors (input -> canonical string + SHA-256), consumed by both languages | `fixtures/receipts/jcs-parity-v1.json` |
+| Shared parity vectors | **Implemented** — 29 vectors (input -> canonical string + SHA-256), consumed by both languages; includes all 32 C0 controls, mixed quote/backslash/control strings, C0 object keys and passthrough cases | `fixtures/receipts/jcs-parity-v1.json` |
 | Rust vector test | **Implemented** — every vector canonicalizes and digests identically, plus canonical-form idempotence | `crates/dirgha-core/tests/jcs_parity.rs` |
-| TS vector test | **Implemented** — same vectors through the TS canonicalizer, plus the pinned control-character divergence | `src/receipts/__tests__/jcs-parity.test.ts` |
+| TS vector test | **Implemented** — same vectors through the TS canonicalizer, plus explicit RFC 8785 §3.2.2.2 escaping assertions (C0 controls, quote/backslash, lone surrogates) | `src/receipts/__tests__/jcs-parity.test.ts` |
 | Correctly rounded float parsing | **Implemented** for `dirgha-core` — `serde_json` `float_roundtrip`; the default parser is not correctly rounded (one ULP off on e.g. `333333333.33333329`) and would break cross-language canonicalization | `crates/dirgha-core/Cargo.toml` |
-| TS string escaping aligned to RFC 8785 | **Pending** — TS uses `JSON.stringify` escapes (`\n`, `\t`, ...) where the RFC requires lowercase `\u00xx` for C0 controls; the fixture documents it and excludes C0 controls | `src/evidence/canonical.ts` |
+| String escaping aligned to RFC 8785 | **Implemented** (22 December 2026) — the audit found the documented premise inverted: RFC 8785 §3.2.2.2 *mandates* the short forms `\b \t \n \f \r` and lowercase `\u00xx` only for the remaining C0 controls. TS `JSON.stringify` already matched the RFC; the Rust side escaped all C0 controls as `\u00xx`. TS escaping is now explicit (same bytes, lone surrogates rejected) and Rust follows the RFC, so both agree byte-for-byte on the shared corpus | `src/evidence/canonical.ts`, `crates/dirgha-core/src/jcs.rs` |
 | `dirgha.receipt/v1` verification in Rust | **Implemented** in the second slice below | `crates/dirgha-core/src/receipt.rs` |
 | Schema unification | **Not in scope** — separate schemas are the honest state | `docs/receipts.md`, `crates/dirgha-core/src/host.rs` |
 
