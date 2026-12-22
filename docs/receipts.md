@@ -262,8 +262,14 @@ in `src/receipts/kinds.ts`; the Rust mirror in
 against the shared corpus `src/receipts/vectors/receipt-kind-binding-v1.json`
 by both suites. Trust-store documents (`dirgha.trust-store/v1`) are likewise
 parseable in Rust (`crates/dirgha-core/src/trust_store.rs`) with the same
-fail-closed field, encoding and duplicate-key rules; resolver behaviour and
-trust policy remain TS-only.
+fail-closed field, encoding and duplicate-key rules, and the same in-memory
+resolver surface: lookup by `key_id` or public key, active/revoked listing,
+add/revoke round-trip, fingerprints, and the `unknown_key_id` / `key_revoked`
+policy. Both engines carry `not_before` / `revoked_at` without comparing them to
+a clock — a registry's `status` alone decides — so a wall-clock or rotation
+schedule is a caller decision. The shared corpus
+`src/receipts/vectors/receipt-trust-v1.json` pins that agreement for both
+suites.
 
 ## Conformance vectors
 
