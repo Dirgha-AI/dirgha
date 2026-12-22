@@ -20,6 +20,18 @@ Modules:
   code blocks, and blockquotes to stay tolerant of benign content. Configured
   by `injectionAction` / `DIRGHA_GATEWAY_INJECTION_ACTION`; unknown values fail
   closed at startup.
+- `response-injection.ts` — response-side (model-output) scanning. Assistant
+  text is wrapped as one assistant message and passed to the inbound scanner,
+  so the same rules apply with no second detector. Non-streaming: both wires'
+  `content` text/`thinking` blocks (Anthropic) and message
+  `content`/`refusal`/legacy `text` (OpenAI). Streaming: text/thinking deltas
+  with a 160-character carry window for cross-delta splits, capped at
+  1,000,000 scanned characters (reports `truncated` honestly). Actions: `log`
+  (default — forward unchanged, rule ids logged, `x-dirgha-response-injection`
+  header when headers are still writable) and `block` (non-streaming returns a
+  502 gateway refusal with no model text; SSE is destroyed fail-closed).
+  Configured by `responseInjectionAction` /
+  `DIRGHA_GATEWAY_RESPONSE_INJECTION_ACTION`; unknown values fail closed.
 - `credentials.ts` — per-provider named credential maps. Each provider entry
   holds named credentials (`env` or literal `value`, optional `tenants`).
   Selection: explicit `x-dirgha-credential` name (must exist; unknown names
