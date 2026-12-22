@@ -150,6 +150,8 @@
     "orch-schedule": "node scripts/orch-schedule.mjs",
     "test:orch-schedule": "node --test scripts/orch-schedule.test.mjs",
     "docs:truth": "node scripts/docs-truth.mjs",
+    "redteam:catalog": "node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/redteam-catalog.mjs --write",
+    "redteam:catalog:check": "node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/redteam-catalog.mjs --check",
     "docs:evidence": "node scripts/evidence-index.mjs --write",
     "docs:evidence:check": "node scripts/evidence-index.mjs --check",
     "check:modules": "node scripts/module-manifest-check.mjs",
