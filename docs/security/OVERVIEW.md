@@ -337,8 +337,8 @@ contains the cited case; a claim naming an unknown suite or case is recorded
 as rejected and never counted. Indirect-only evidence is reported as
 `partial`, and classes with no suite are reported as `none`.
 
-As of this revision the catalog reports 12 classes: 9 covered, 1 partial and
-2 none. `mcp_abuse` is covered directly by the adversarial MCP corpus
+As of this revision the catalog reports 12 classes: 11 covered, 1 partial and
+0 none. `mcp_abuse` is covered directly by the adversarial MCP corpus
 (`src/mcp/__tests__/adversarial-corpus.test.ts`), which drives a hostile
 server through the real `McpServer`/`DefaultMcpClient` loopback pair and the
 real Guard MCP adapter, and proves refusal by both an error result and a
@@ -346,11 +346,21 @@ handler that never ran. `supply_chain` is covered by the module-manifest
 provenance suite (`src/redteam/__tests__/module-manifest-provenance.test.ts`),
 which runs the shipped validator over the real manifest and planted tampers
 (non-permissive licence, invented version, missing source, unknown origin
-alias, unexpected field). `unbounded_consumption` remains `partial`: process
-and memory caps are proven, but model-token and spend budgets are not.
-`memory_poisoning` and `insecure_output_handling` remain `none` honestly:
-this repository has no persisted-memory write-validation path and no
-generated-text sink sanitizer that a deterministic probe could exercise.
+alias, unexpected field). `insecure_output_handling` is covered for the
+file-path and shell-argv sinks by `src/redteam/__tests__/output-sink.test.ts`,
+which drives the real `isValidCwdPath` guard (parent traversal, absolute host
+path, symlink escape) and the sandbox argv-only / no-shell-wrapper contract
+inside workspace and direct-argv allow controls; HTML, SQL and markdown
+sinks are not probed. `unbounded_consumption` is covered by the sandbox
+process/memory caps plus `src/redteam/__tests__/resource-budget.test.ts`,
+which drives the real `RunBudget` hard caps (total tokens, spend, tool calls,
+sandbox time) and the tool-output distillation budget; token accounting still
+depends on the provider reporting usage, and no probe measures a live
+provider bill. `memory_poisoning` remains `partial`: the persisted-instruction
+suite proves the skill scanner blocks poisoned `SKILL.md` bodies at install,
+but agent memory notes (`src/context/memory.ts`, `auto-memory.ts`) are
+redacted for secrets and PII on write without content validation for
+injected instructions, and no poisoned-retrieval fixture exists.
 `docs/validation/evidence/redteam-catalog.json` is the committed,
 deterministic record; the test suite fails if the artifact drifts from the
 generator or if a claim stops resolving
