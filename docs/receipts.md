@@ -317,7 +317,9 @@ keep the TS-only token shapes.
   every record when a local Dirgha ID key exists (`DIRGHA_IDENTITY_DIR` or
   `~/.dirgha/identity`) and writing unsigned hash-chained records when no key
   is configured; malformed identity state or an invalid existing log fails
-  closed.
+  closed. Concurrent `append()` calls are serialized per log instance and per
+  resolved path within one process (see `docs/GUARD.md` §3); separate
+  processes writing the same file are not coordinated.
   `dirgha guard pin-head` writes the head pin file atomically and
   `dirgha guard verify-head` verifies it offline (PASS/FAIL) and binds it to a
   log's count + head. `pin-head --anchor` (or `anchor-head`) appends the pin
