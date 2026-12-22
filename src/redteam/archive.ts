@@ -1334,7 +1334,6 @@ async function loadExistingForAppend(
   options: ArchiveTrustOptions,
   signer: ArchiveSigner,
 ): Promise<{ ok: true; existing: ExistingArchive } | { ok: false; reason: string }> {
-  const path = archiveFilePath(directory);
   const parsed = await readArchiveFile(directory);
   if (!parsed.exists) {
     if (parsed.errors.length > 0) {

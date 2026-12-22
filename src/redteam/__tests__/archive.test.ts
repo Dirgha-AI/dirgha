@@ -23,12 +23,9 @@ import {
   signReceipt,
   toPrivateKeyObject,
   toPublicKeyObject,
-  type ChainEntry,
 } from "../../receipts/index.js";
 import {
   ARCHIVE_ENTRY_SCHEMA,
-  ARCHIVE_FILE,
-  ARCHIVE_HEAD_FILE,
   ARCHIVE_HEAD_SCHEMA,
   ARCHIVE_RECEIPT_KIND,
   archiveFilePath,
