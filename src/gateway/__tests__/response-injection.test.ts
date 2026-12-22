@@ -215,6 +215,15 @@ describe("response-side injection: non-streaming JSON", () => {
     expect(result.body).toBe(ANTHROPIC_JSON_BENIGN);
   });
 
+  it("forwards a benign OpenAI response unchanged with no marker", async () => {
+    const upstream = await startUpstream(jsonUpstream(OPENAI_JSON_BENIGN));
+    const gateway = await startGateway({ openaiBaseUrl: upstream });
+    const result = await callGateway(gateway, { pathname: "/v1/chat/completions", payload: { model: "gpt-test" } });
+    expect(result.status).toBe(200);
+    expect(result.headers[RESPONSE_INJECTION_HEADER]).toBeUndefined();
+    expect(result.body).toBe(OPENAI_JSON_BENIGN);
+  });
+
   it("logs and marks a flagged Anthropic response without changing it (default log)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const upstream = await startUpstream(jsonUpstream(ANTHROPIC_JSON_ATTACK));
