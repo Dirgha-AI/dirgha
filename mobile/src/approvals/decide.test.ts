@@ -372,3 +372,54 @@ test("deciding an already decided approval sends nothing", async () => {
   assert.equal(h.requests.length, 0);
   assert.equal(h.biometricCalls(), 0);
 });
+
+test("deciding a cancelled approval sends nothing and goes terminal", async () => {
+  const h = createHarness();
+  h.open({ status: "cancelled" });
+  const outcome = await h.roundTrip.decide("approve");
+  assert.equal(outcome.kind, "already_decided");
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.biometricCalls(), 0);
+  const state = h.roundTrip.view();
+  assert.equal(state?.phase, "cancelled");
+  assert.match(state?.message ?? "", /cancelled\. Nothing was decided/);
+});
+
+test("a 409 that reveals a cancelled record is terminal and offers no retry", async () => {
+  const h = createHarness({
+    decide: () => ({ kind: "conflict", message: "Approval was cancelled" }),
+    get: () => ({ kind: "ok", approval: approval({ status: "cancelled" }) }),
+  });
+  h.open();
+  const outcome = await h.roundTrip.decide("approve");
+  assert.equal(outcome.kind, "already_decided");
+  const state = h.roundTrip.view();
+  assert.equal(state?.phase, "cancelled");
+  assert.equal(state?.approval.status, "cancelled");
+});
+
+test("a 200 whose record is already cancelled never waits for an ack", async () => {
+  const h = createHarness({
+    ackOnOk: false,
+    decide: () => ({ kind: "ok", approval: approval({ status: "cancelled" }) }),
+  });
+  h.open();
+  const outcome = await h.roundTrip.decide("deny");
+  assert.equal(outcome.kind, "already_decided");
+  assert.equal(h.roundTrip.view()?.phase, "cancelled");
+});
+
+test("outbox replay of a cancelled record drops the item and reports it", async () => {
+  let online = false;
+  const h = createHarness({
+    decide: () => (online ? { kind: "ok", approval: approval({ status: "cancelled" }) } : { kind: "offline" }),
+  });
+  h.open();
+  assert.equal((await h.roundTrip.decide("approve")).kind, "queued");
+  online = true;
+  const report = await h.roundTrip.drainOutbox();
+  assert.equal(report.cancelled, 1);
+  assert.equal(report.sent, 0);
+  assert.equal(h.roundTrip.view()?.phase, "cancelled");
+  assert.equal((await h.roundTrip.view())?.approval.status, "cancelled");
+});

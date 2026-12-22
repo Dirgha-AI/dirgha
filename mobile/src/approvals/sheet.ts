@@ -37,6 +37,8 @@ export interface ApprovalSheetModel {
   summary: string;
   expiryLabel: string;
   expired: boolean;
+  /** Terminal withdrawal: no decision can be offered, only the state. */
+  cancelled: boolean;
   liveMessage: string;
   tone: "info" | "success" | "warning" | "error";
   approve: SheetActionModel;
@@ -53,7 +55,8 @@ export interface ApprovalSheetInput {
 }
 
 const BUSY_PHASES: readonly ApprovalPhase[] = ["submitting", "awaiting_ack"];
-const TERMINAL_PHASES: readonly ApprovalPhase[] = ["acked", "expired"];
+const TERMINAL_PHASES: readonly ApprovalPhase[] = ["acked", "expired", "cancelled"];
+const CANCELLED_HINT = "This approval was cancelled, so there is nothing to decide.";
 
 export function formatRemaining(expiresAt: string, now: number): string {
   const at = Date.parse(expiresAt);
@@ -68,6 +71,7 @@ export function formatRemaining(expiresAt: string, now: number): string {
 function titleFor(state: ApprovalState): string {
   const { approval, phase } = state;
   if (phase === "expired") return `${approval.action} expired`;
+  if (phase === "cancelled" || approval.status === "cancelled") return `${approval.action} cancelled`;
   if (approval.status === "approved") return `${approval.action} approved`;
   if (approval.status === "refused") return `${approval.action} denied`;
   return `${approval.action} needs approval`;
@@ -87,6 +91,8 @@ function toneFor(phase: ApprovalPhase): ApprovalSheetModel["tone"] {
     case "unauthorized":
     case "failed":
       return "error";
+    case "cancelled":
+      return "warning";
     case "conflict":
     case "queued":
       return "warning";
@@ -113,6 +119,8 @@ function defaultMessage(phase: ApprovalPhase): string {
       return "This approval changed elsewhere. Review the latest state.";
     case "expired":
       return "This approval expired. Nothing was decided.";
+    case "cancelled":
+      return "This approval was cancelled. Nothing was decided.";
     case "unauthorized":
       return "Sign in again to decide this approval.";
     case "failed":
@@ -142,7 +150,8 @@ export function buildApprovalSheetModel(input: ApprovalSheetInput): ApprovalShee
     input.armed !== undefined && input.armed.expiresAt >= now ? input.armed : undefined;
   const busy = BUSY_PHASES.includes(phase);
   const terminal = TERMINAL_PHASES.includes(phase);
-  const pending = approval.status === "pending" && phase !== "expired";
+  const cancelled = phase === "cancelled" || approval.status === "cancelled";
+  const pending = approval.status === "pending" && phase !== "expired" && !cancelled;
   const expired = phase === "expired" || formatRemaining(approval.expiresAt, now) === "expired";
 
   const baseDisabled = !pending || busy || terminal || expired;
@@ -168,6 +177,7 @@ export function buildApprovalSheetModel(input: ApprovalSheetInput): ApprovalShee
     summary: summaryFor(approval),
     expiryLabel: formatRemaining(approval.expiresAt, now),
     expired,
+    cancelled,
     liveMessage,
     tone: toneFor(phase),
     approve: {
@@ -184,7 +194,7 @@ export function buildApprovalSheetModel(input: ApprovalSheetInput): ApprovalShee
       busy: busy && state.decision === "deny",
       confirm: armedActive?.decision === "deny",
     },
-    biometricHint: biometricHintFor(biometrics),
+    biometricHint: cancelled ? CANCELLED_HINT : biometricHintFor(biometrics),
     canDismiss: !busy,
   };
 }
@@ -230,7 +240,9 @@ export function renderApprovalSheet(model: ApprovalSheetModel): string {
     `    <h1 class="approval-sheet__title" id="${titleId}">${escapeHtml(model.title)}</h1>`,
     `    <p class="approval-sheet__summary" id="${summaryId}">${escapeHtml(model.summary)}</p>`,
     `  </header>`,
-    `  <p class="approval-sheet__expiry" data-expired="${model.expired ? "true" : "false"}">Expires in <span data-testid="expiry">${escapeHtml(model.expiryLabel)}</span></p>`,
+    model.cancelled
+      ? `  <p class="approval-sheet__expiry" data-expired="false" data-cancelled="true">Cancelled before a decision.</p>`
+      : `  <p class="approval-sheet__expiry" data-expired="${model.expired ? "true" : "false"}">Expires in <span data-testid="expiry">${escapeHtml(model.expiryLabel)}</span></p>`,
     `  <p class="approval-sheet__status approval-sheet__status--${model.tone}" role="status" aria-live="polite" aria-atomic="true">${escapeHtml(model.liveMessage)}</p>`,
     `  <div class="approval-sheet__actions" role="group" aria-label="Approval actions">`,
     `    ${renderButton(model.deny, hintId)}`,

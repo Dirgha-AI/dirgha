@@ -166,3 +166,25 @@ test("drain clears leftover terminal rows", async () => {
   const report = await outbox.drain(async () => ok(), 100);
   assert.equal(report.remaining, 0);
 });
+
+test("a 2xx whose record is already cancelled is terminal, not a send", async () => {
+  const outbox = new ApprovalOutbox({ store: new MemoryOutboxStore(), baseBackoffMs: 10, maxAttempts: 3 });
+  await outbox.enqueue(enqueueInput());
+  let calls = 0;
+  const report = await outbox.drain(async () => {
+    calls += 1;
+    return { kind: "ok", approval: { ...APPROVAL, status: "cancelled" } };
+  }, 100);
+  assert.equal(report.cancelled, 1);
+  assert.equal(report.sent, 0);
+  assert.equal(report.retried, 0);
+  assert.equal(calls, 1);
+  assert.equal((await outbox.list()).length, 0);
+
+  const after = await outbox.drain(async () => {
+    calls += 1;
+    return ok();
+  }, 200);
+  assert.equal(calls, 1);
+  assert.equal(after.remaining, 0);
+});

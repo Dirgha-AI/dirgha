@@ -95,9 +95,9 @@ votes instead of closing on the first approve:
 `dirgha approvals approve <id> --ticket=<s2-ticket.json>
 --trusted-approvers=<registrations.json>` casts a signed vote; the
 registrations file is a JSON array of `{ approverId, publicKeyPem }`. The
-interactive TUI prompt remains single-approver (one human at one terminal);
-quorum decisions belong to the approval center, where distinct approvers act
-from their own sessions. The SDK gate's `approvals` option uses the same
+interactive TUI prompt is quorum-backed when configured (below): it creates
+the same canonical record and the terminal can only deny; distinct approvers
+vote from their own sessions. The SDK gate's `approvals` option uses the same
 canonical records and takes the quorum path described below.
 
 ## Local step-up re-authentication
@@ -191,15 +191,20 @@ approval endpoints. It supports an injected `fetchImpl`, clock, `baseUrl`,
   `expired`, transport failure → `offline`, anything else → `error` with a
   retryable flag (`408`/`425`/`429`/`5xx` retryable);
 - `idempotencyKey` verbatim and the mobile `baseVersion` before a decision.
-  The control-plane decide route has no atomic compare-and-set yet, so the
-  bridge refuses a changed `baseVersion` on a pre-flight read and also sends
-  the value on the wire; the documented race remains (see Remaining UN4
-  follow-ups).
+  `baseVersion` is the server's `version` field whenever the DTO carries one,
+  and only falls back to `action.inputDigest`/`hostDigest` for a server that
+  does not send it. The control-plane decide route has no atomic
+  compare-and-set yet, so the bridge refuses a changed `baseVersion` on a
+  pre-flight read and also sends the value on the wire; the documented race
+  remains (see Remaining UN4 follow-ups). Making `version` authoritative is a
+  server-side CAS change in the control plane, not part of this surface.
 
-The mobile sheet has no `cancelled` presentation, so a record whose canonical
-status is `cancelled` fails closed with `unsupported_approval_record` instead
-of being relabelled denied or expired. The bearer token is only placed in the
-request header and is never logged or included in an error message.
+The mobile sheet renders `cancelled` as its own terminal state: the title,
+live message and described hint say the record was withdrawn, both actions stay
+in the DOM with `aria-disabled="true"`, no two-step confirm is armed and no
+decision is sent. A cancelled record is never relabelled denied or expired. The
+bearer token is only placed in the request header and is never logged or
+included in an error message.
 
 ### Adapter approval-request wiring
 
@@ -307,6 +312,44 @@ top-level-sorted `JSON.stringify`, which diverged for nested keys and
 control/unicode content). Digests persisted by older SDK versions will not
 match; no SDK-persisted digest is compared across upgrades.
 
+## Interactive TUI prompt quorum (implemented)
+
+`createInkApprovalBus` (the Ink TUI prompt, `src/tui/ink/ink-approval-bus.ts`
+with `<ApprovalPrompt>`) and the readline fallback `createTuiApprovalBus`
+(`src/tui/approval.ts`) accept an optional `approvals` configuration built by
+`tuiApprovalsFromConfig` (`src/tui/approval-quorum-config.ts`):
+
+- opt in with `approvalQuorum` (e.g. `2-of-3`), `approvalApprovers` (a
+  registrations JSON file of `{ approverId, publicKeyPem }`) and optionally
+  `approvalTtlSeconds` (1-3600, default 900); the environment equivalents are
+  `DIRGHA_APPROVAL_QUORUM`, `DIRGHA_APPROVAL_APPROVERS` and
+  `DIRGHA_APPROVAL_TTL_SECONDS`, and the store is the local approvals
+  directory (`DIRGHA_APPROVALS_DIR`). A misconfiguration fails closed with a
+  reason; it never falls back to the weaker keypress path;
+- each prompt creates (or resumes an existing `approvalId`) a canonical
+  `tool_action` record whose `action.input` is the exact `{ tool, args }` the
+  kernel is about to run, so `action.inputDigest` is SHA-256 over RFC 8785 JCS
+  of that payload and `action.s2ActionHash` is the exact ticket binding
+  (`computeActionHash(tool, { tool, args })`);
+- **the keypress can only deny.** `n`/`d`, Enter and Escape settle deny
+  immediately (the local deny is cast to the store best effort, and a deny is
+  always safe even if the record was approved concurrently); `y`/`a` are
+  ignored and the prompt keeps waiting. There is no local approve, and
+  `approve_session` never allowlists a tool on this path;
+- the action proceeds only when the durable waiter (`ApprovalWaiter`) sees the
+  persisted record terminal `approved` **and** the prompt re-reads it and
+  verifies the tool/digest/S2/quorum binding itself, `m` distinct signed
+  approvers, and the configured quorum verifier - a waiter return value is
+  never proof;
+- fail closed with an honest non-grant on invalid quorum configuration, a
+  missing verifier, a missing tool input, request failure, binding mismatch,
+  timeout, abort, deny, expiry, cancellation or an unverified quorum. The wait
+  is bounded by the record's remaining TTL (or an explicit timeout);
+- votes live in the store, so a restart (a new bus over the same directory,
+  reattached with `approvalId`) sees earlier votes and can complete the
+  quorum. Without `approvals` the single-approver keypress prompt is
+  unchanged, including its 45 s timeout to deny.
+
 ## Remaining UN4 follow-ups
 
 - Wire the **web** approval center UI to render canonical fields. The desktop
@@ -321,14 +364,14 @@ match; no SDK-persisted digest is compared across upgrades.
   for quorum approve votes when an approver ring is configured (below);
   without a ring the vote is server-signed by the workspace key and no
   approver ticket is verified.
-- Wire the interactive TUI prompt to the quorum collector; it remains
-  single-approver (one human at one terminal). The SDK gate is wired (below).
 - Mobile surface adapter wiring is implemented
-  (`mobile/src/approvals/control-plane-api.ts`, above). Remains: the
-  control-plane decide route has no atomic `baseVersion` compare-and-set, so
-  the mobile pre-flight check is advisory and a change between read and decide
-  is still possible; and the mobile sheet does not yet render a `cancelled`
-  record, so those fail closed instead of showing a state.
+  (`mobile/src/approvals/control-plane-api.ts`, above), and the sheet renders a
+  terminal `cancelled` record (approve/deny disabled, nothing sent). Remains:
+  the control-plane decide route has no atomic `baseVersion` compare-and-set,
+  so the mobile pre-flight check is advisory and a change between read and
+  decide is still possible; the surface now prefers the DTO's `version` field,
+  but the server-side CAS that makes it authoritative is a separate
+  control-plane change.
 
 ## Desktop approval center canonical rendering (implemented)
 
