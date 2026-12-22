@@ -100,10 +100,11 @@ function ApprovalPromptInner(props: ApprovalPromptProps): React.JSX.Element {
             <Text color={palette.text.secondary}>
               Quorum approval: {request.quorum.required} signed approver
               {request.quorum.required === 1 ? '' : 's'} required
-              {request.quorum.met > 0
-                ? ` (${request.quorum.met} collected when the prompt opened)`
+              {` (${request.quorum.met} collected${request.quorum.met >= request.quorum.required ? ', quorum met' : ''})`}
+              {request.quorum.approvers.length > 0
+                ? ` — ${request.quorum.approvers.join(', ')}`
                 : ''}
-              . Votes are cast from approver sessions:
+              . Progress refreshes as approvers vote. Votes are cast from approver sessions:
               {' '}dirgha approvals approve {request.approvalId ?? '<id>'} --ticket=…
             </Text>
           ) : (

@@ -62,6 +62,12 @@ export interface TuiQuorumApprovalsOptions {
    */
   timeoutMs?: number;
   pollIntervalMs?: number;
+  /**
+   * How often a subscribed prompt re-reads the record to show quorum
+   * progress. Defaults to `pollIntervalMs` when set, otherwise 1000 ms.
+   * Progress observation is display-only: it never decides the approval.
+   */
+  progressIntervalMs?: number;
   /** Clock for the approval window and quorum verification; defaults to wall clock. */
   now?: () => Date;
   /** Reattach to an existing record (e.g. after a restart) instead of creating one. */
@@ -103,12 +109,37 @@ export interface TuiApprovalOutcome {
   quorum?: ApprovalQuorumState | null;
 }
 
+/**
+ * Display-only quorum progress: the last successfully observed record status
+ * and derived vote counts. Never proof of approval.
+ */
+export interface TuiQuorumProgress {
+  approvalId: string;
+  status: ApprovalRecord["status"];
+  quorum: ApprovalQuorumState | null;
+}
+
+export type TuiQuorumProgressListener = (progress: TuiQuorumProgress) => void;
+
 export interface TuiQuorumApprovalSession {
   approvalId: string;
   /** The record as read when the session opened. */
   record: ApprovalRecord;
-  /** Quorum progress from the opening read. */
+  /** Quorum progress from the opening read (never refreshed). */
   quorum(): ApprovalQuorumState | null;
+  /**
+   * Last observed progress. Starts from the opening read and advances while a
+   * subscriber is attached; display only, never proof.
+   */
+  progress(): TuiQuorumProgress;
+  /**
+   * Observe live quorum progress. Re-reads the record on a bounded interval
+   * while at least one listener is attached and stops on wait settlement,
+   * `deny()`, `abort()`, a terminal record or a record that no longer binds
+   * this action. Listener errors and transient store failures are swallowed;
+   * this never throws and never decides the approval.
+   */
+  subscribe(listener: TuiQuorumProgressListener): () => void;
   /** Durable wait plus independent re-read/verification. Never throws. */
   wait(): Promise<TuiApprovalOutcome>;
   /** Cast a local deny (when the store supports it), then abort the wait. */
@@ -406,6 +437,130 @@ export async function openQuorumApproval(
   let cached: TuiApprovalOutcome | null = null;
   let waiting: Promise<TuiApprovalOutcome> | null = null;
 
+  // ── Display-only quorum progress observation ──────────────────────────────
+  // There is no approval shortcut here. A refresh only re-reads the record and
+  // republishes derived counts; `verifyLatest` remains the sole authority on
+  // whether the action is allowed.
+  const progressRequested = opts.progressIntervalMs ?? opts.pollIntervalMs ?? 1000;
+  const progressIntervalMs =
+    Number.isFinite(progressRequested) && progressRequested > 0
+      ? Math.max(10, Math.floor(progressRequested))
+      : 1000;
+  let observedStatus: ApprovalRecord["status"] = record.status;
+  let observedQuorum: ApprovalQuorumState | null = record.quorum
+    ? approvalQuorumState(record.quorum, record.votes ?? [])
+    : null;
+  let progressTimer: ReturnType<typeof setTimeout> | null = null;
+  let progressStopped = false;
+  let refreshingProgress = false;
+  const progressListeners = new Set<TuiQuorumProgressListener>();
+
+  const currentProgress = (): TuiQuorumProgress => ({
+    approvalId: record.id,
+    status: observedStatus,
+    quorum: observedQuorum
+      ? {
+          required: observedQuorum.required,
+          met: observedQuorum.met,
+          approvers: [...observedQuorum.approvers],
+        }
+      : null,
+  });
+
+  const sameProgress = (a: TuiQuorumProgress, b: TuiQuorumProgress): boolean =>
+    a.status === b.status &&
+    a.quorum?.required === b.quorum?.required &&
+    a.quorum?.met === b.quorum?.met &&
+    (a.quorum?.approvers.length ?? 0) === (b.quorum?.approvers.length ?? 0) &&
+    (a.quorum?.approvers ?? []).every((name, index) => name === b.quorum?.approvers[index]);
+
+  const notifyProgress = (): void => {
+    if (progressStopped) return;
+    const snapshot = currentProgress();
+    for (const listener of [...progressListeners]) {
+      try {
+        listener(snapshot);
+      } catch {
+        // A rendering callback must never break the approval session.
+      }
+    }
+  };
+
+  const clearProgressTimer = (): void => {
+    if (progressTimer !== null) {
+      clearTimeout(progressTimer);
+      progressTimer = null;
+    }
+  };
+
+  const stopProgressObservation = (): void => {
+    progressStopped = true;
+    clearProgressTimer();
+    progressListeners.clear();
+  };
+
+  const scheduleProgress = (): void => {
+    if (progressStopped || progressListeners.size === 0 || progressTimer !== null) return;
+    progressTimer = setTimeout(() => {
+      progressTimer = null;
+      void refreshProgress().finally(scheduleProgress);
+    }, progressIntervalMs);
+    // Never hold the process open just to draw a prompt count.
+    (progressTimer as { unref?: () => void }).unref?.();
+  };
+
+  /**
+   * Re-read the record and republish progress when it changed. Every failure
+   * path is contained: a transient store error keeps the last good snapshot
+   * and a record that no longer binds this action ends observation.
+   */
+  const refreshProgress = async (): Promise<void> => {
+    if (progressStopped || refreshingProgress) return;
+    refreshingProgress = true;
+    try {
+      let next: ApprovalRecord | null;
+      try {
+        next = await opts.store.get(record.id);
+      } catch {
+        // Transient store failure: keep the last observed snapshot.
+        return;
+      }
+      if (progressStopped) return;
+      if (!next || next.id !== record.id) {
+        stopProgressObservation();
+        return;
+      }
+      if (next.action.tool !== tool || next.action.inputDigest !== inputDigest) {
+        // No longer the same approval; stop showing progress for it.
+        stopProgressObservation();
+        return;
+      }
+      const nextProgress: TuiQuorumProgress = {
+        approvalId: next.id,
+        status: next.status,
+        quorum: next.quorum
+          ? approvalQuorumState(next.quorum, next.votes ?? [])
+          : null,
+      };
+      const previous = currentProgress();
+      observedStatus = nextProgress.status;
+      observedQuorum = nextProgress.quorum;
+      if (!sameProgress(previous, nextProgress)) notifyProgress();
+      if (
+        next.status === "approved" ||
+        next.status === "denied" ||
+        next.status === "expired" ||
+        next.status === "cancelled"
+      ) {
+        stopProgressObservation();
+      }
+    } catch {
+      // Never reject out of a timer or a caller's refresh.
+    } finally {
+      refreshingProgress = false;
+    }
+  };
+
   const runWait = async (): Promise<TuiApprovalOutcome> => {
     try {
       const expiryMs = Date.parse(record.expiresAt);
@@ -446,8 +601,9 @@ export async function openQuorumApproval(
         outcome.outcome,
       );
     } finally {
-      // The wait is over; stop observing the caller's signal.
+      // The wait is over; stop observing both the signal and quorum progress.
       opts.signal?.removeEventListener("abort", onAbort);
+      stopProgressObservation();
     }
   };
 
@@ -456,6 +612,29 @@ export async function openQuorumApproval(
     record,
     quorum: () =>
       record.quorum ? approvalQuorumState(record.quorum, record.votes ?? []) : null,
+    progress: currentProgress,
+    subscribe(listener: TuiQuorumProgressListener): () => void {
+      if (progressStopped) {
+        // No further observation is possible; the final snapshot is still safe.
+        try {
+          listener(currentProgress());
+        } catch {
+          // Ignore listener errors.
+        }
+        return () => {};
+      }
+      progressListeners.add(listener);
+      try {
+        listener(currentProgress());
+      } catch {
+        // Ignore listener errors.
+      }
+      scheduleProgress();
+      return () => {
+        progressListeners.delete(listener);
+        if (progressListeners.size === 0) clearProgressTimer();
+      };
+    },
     wait: () => {
       if (cached) return Promise.resolve(cached);
       if (waiting) return waiting;
@@ -466,6 +645,8 @@ export async function openQuorumApproval(
       return waiting;
     },
     async deny(reason: string): Promise<void> {
+      // The prompt's deny already settles locally; stop drawing progress.
+      stopProgressObservation();
       if (opts.store.decide) {
         try {
           await opts.store.decide(record.id, {
@@ -482,6 +663,7 @@ export async function openQuorumApproval(
       controller.abort();
     },
     abort(): void {
+      stopProgressObservation();
       controller.abort();
     },
   };

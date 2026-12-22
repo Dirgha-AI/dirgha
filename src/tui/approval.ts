@@ -83,11 +83,16 @@ export function createTuiApprovalBus(
     }
 
     const initial = session.quorum();
+    // Deliberately no live progress refresh on this path. The readline
+    // fallback owns stdout/stdin in raw or line mode, so rewriting the pending
+    // "> " line from a timer would interleave with (and corrupt) the keypress
+    // read. The Ink prompt subscribes to `session.subscribe` instead; here the
+    // count is a snapshot at open and the durable wait still settles exactly.
     process.stdout.write(
       style(
         defaultTheme.warning,
         `\n⚠ Approve ${req.tool}? quorum approval ${session.approvalId}` +
-          `${initial ? ` (${initial.met}/${initial.required} signed approvers)` : ""}\n`,
+          `${initial ? ` (${initial.met}/${initial.required} signed approvers when the prompt opened)` : ""}\n`,
       ),
     );
     process.stdout.write(style(defaultTheme.muted, `  ${req.summary}\n`));

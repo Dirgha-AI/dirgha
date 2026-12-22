@@ -364,6 +364,25 @@ with `<ApprovalPrompt>`) and the readline fallback `createTuiApprovalBus`
   always safe even if the record was approved concurrently); `y`/`a` are
   ignored and the prompt keeps waiting. There is no local approve, and
   `approve_session` never allowlists a tool on this path;
+- **quorum progress is live in the Ink prompt, and display-only.** While the
+  prompt is open it subscribes to `session.subscribe(listener)` in
+  `src/tui/approval-quorum.ts`; the session re-reads the record every
+  `progressIntervalMs` (defaults to `pollIntervalMs` when set, otherwise
+  1000 ms; floored at 10 ms) and republishes `{ required, met, approvers }`
+  only when it changed. Observation starts on the first subscriber, stops
+  when the durable wait settles, on `deny()`, on `abort()`, when the record
+  reaches a terminal state, or when the record no longer binds the same
+  tool/input digest. The session also stops polling when the last subscriber
+  unsubscribes. A transient `store.get` failure keeps the last good snapshot
+  and a listener exception is swallowed, so a timer never rejects or breaks
+  the prompt. None of this can approve: `verifyLatest` still re-reads the
+  persisted record and independently verifies binding and quorum, and the
+  waiter remains authoritative;
+- the readline fallback (`src/tui/approval.ts`) deliberately does **not**
+  refresh progress. It owns stdout/stdin in raw or line mode, so rewriting
+  the pending `> ` line from a timer would interleave with the keypress read
+  and corrupt terminal output; it prints the opening count and still settles
+  from the persisted record. The Ink prompt is the live view;
 - the action proceeds only when the durable waiter (`ApprovalWaiter`) sees the
   persisted record terminal `approved` **and** the prompt re-reads it and
   verifies the tool/digest/S2/quorum binding itself, `m` distinct signed
