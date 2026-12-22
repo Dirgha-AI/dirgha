@@ -150,7 +150,6 @@ test("fails closed on a record the mobile sheet cannot present honestly", () => 
     [dto({ expiresAt: undefined }), "missing_window"],
     [dto({ expiresAt: "not-a-date" }), "invalid_window"],
     [dto({ tool: "" }), "missing_action"],
-    [dto({ canonicalStatus: "cancelled", status: "cancelled" }), "unsupported_status"],
     [dto({ canonicalStatus: "mystery", status: "mystery" }), "unsupported_status"],
   ] as const) {
     const mapped = controlPlaneApprovalSummary(record, NOW);
@@ -309,6 +308,101 @@ test("a changed baseVersion is a conflict and never sends the decision", async (
     if (result.kind === "conflict") {
       assert.equal(result.message, "approval_changed");
       assert.equal(result.approval?.version, "b".repeat(64));
+    }
+    assert.equal(server.calls.some((call) => call.method === "POST"), false);
+  } finally {
+    await server.close();
+  }
+});
+
+test("maps canonical cancelled to its own state, never to denied or expired", () => {
+  const mapped = controlPlaneApprovalSummary(
+    dto({ canonicalStatus: "cancelled", status: "cancelled" }),
+    NOW,
+  );
+  assert.equal(mapped.ok, true);
+  if (!mapped.ok) return;
+  assert.equal(mapped.approval.status, "cancelled");
+
+  // A withdrawn record past its window stays cancelled: the window is not the
+  // reason it closed.
+  const late = controlPlaneApprovalSummary(
+    dto({ canonicalStatus: "cancelled", status: "cancelled", expiresAt: "2026-12-19T00:20:00.000Z" }),
+    NOW,
+  );
+  assert.equal(late.ok, true);
+  if (late.ok) assert.equal(late.approval.status, "cancelled");
+
+  // The legacy wire spelling alone is honoured too.
+  const legacy = controlPlaneApprovalSummary(
+    dto({ canonicalStatus: undefined, status: "cancelled" }),
+    NOW,
+  );
+  assert.equal(legacy.ok, true);
+  if (legacy.ok) assert.equal(legacy.approval.status, "cancelled");
+});
+
+test("the server's version wins over the digests and is sent as baseVersion", async () => {
+  const serverVersion = "v7";
+  const server = await start(() => ({
+    status: 200,
+    body: {
+      approval: dto({
+        version: serverVersion,
+        hostDigest: "a".repeat(64),
+        action: { tool: "shell", action: "exec", target: "host", inputDigest: "d".repeat(64) },
+      }),
+    },
+  }));
+  try {
+    const api = createControlPlaneApprovalApi({
+      baseUrl: server.baseUrl,
+      token: "tok_secret",
+      clock: { now: () => NOW },
+    });
+    const got = await api.get("apr_1");
+    assert.equal(got.kind, "ok");
+    if (got.kind === "ok") assert.equal(got.approval.version, serverVersion);
+
+    const result = await api.decide({
+      approvalId: "apr_1",
+      decision: "approve",
+      idempotencyKey: "idem-version",
+      baseVersion: serverVersion,
+    });
+    assert.equal(result.kind, "ok");
+    const post = server.calls.find((call) => call.method === "POST");
+    assert.equal(post?.body === undefined ? undefined : (post.body as Record<string, unknown>).baseVersion, serverVersion);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a cancelled approval is a real state and never posts a decision", async () => {
+  const server = await start(() => ({
+    status: 200,
+    body: { approval: dto({ canonicalStatus: "cancelled", status: "cancelled" }) },
+  }));
+  try {
+    const api = createControlPlaneApprovalApi({
+      baseUrl: server.baseUrl,
+      token: "tok_secret",
+      clock: { now: () => NOW },
+    });
+    const got = await api.get("apr_1");
+    assert.equal(got.kind, "ok");
+    if (got.kind === "ok") assert.equal(got.approval.status, "cancelled");
+
+    const decided = await api.decide({
+      approvalId: "apr_1",
+      decision: "approve",
+      idempotencyKey: "idem-cancelled",
+      baseVersion: "a".repeat(64),
+    });
+    assert.equal(decided.kind, "conflict");
+    if (decided.kind === "conflict") {
+      assert.equal(decided.message, "already_cancelled");
+      assert.equal(decided.approval?.status, "cancelled");
     }
     assert.equal(server.calls.some((call) => call.method === "POST"), false);
   } finally {

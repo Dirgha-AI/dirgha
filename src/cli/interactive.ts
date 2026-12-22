@@ -25,6 +25,7 @@ import { createUsageMeter } from "../tui/usage-meter.js";
 import { createNotificationSound } from "../tui/notification-sound.js";
 import { getTheme, noColour, style, type Theme, type ThemeName } from "../tui/theme.js";
 import { createTuiApprovalBus } from "../tui/approval.js";
+import { tuiApprovalsFromConfig } from "../tui/approval-quorum-config.js";
 import type { SessionStore, Session } from "../context/session.js";
 import { recordTurnCheckpoint } from "../context/workspace-checkpoints.js";
 import { maybeCompact, manualCompact } from "../context/compaction.js";
@@ -123,12 +124,14 @@ let activeSessionId: string = sessionId;
       createDesktopNotificationSink(),
     ],
   });
+  const approvals = tuiApprovalsFromConfig(opts.config, opts.cwd);
   const approvalBus = createModeAwareApprovalBus({
     getMode: () => currentMode,
     override: opts.config.permissionMode,
     inner: notifyApprovalBus(
       createTuiApprovalBus(new Set(opts.config.autoApproveTools), {
         sound: createNotificationSound({ enabled: opts.config.soundAlerts === true }),
+        ...(approvals ? { approvals } : {}),
       }),
       notificationService,
     ),

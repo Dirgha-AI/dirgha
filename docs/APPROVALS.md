@@ -40,16 +40,46 @@ The control-plane keeps its historical `status` wire values (`refused`,
   `idempotent: true` and writes no second audit entry. A different key on a
   closed approval is a conflict.
 - **Step-up**: when `stepUp.required` is true, an approve decision must carry
-  `{ method, proof }` accepted by the `StepUpVerifier` hook. The default hook
-  remains the documented presence/shape check: a method listed on the request
-  and a proof string of at least 8 characters. Deployments inject a real
-  verifier (`createApp({ stepUpVerifier })`) for WebAuthn/TOTP/signed tickets;
-  once configured it must return literal `true` for every approval that
-  requires step-up, and a missing proof, rejection, throw or non-boolean
-  refuses with `403 step_up_required` (`reason` names which). Only a SHA-256
-  `proofDigest` is stored, never the proof. Injection composes with, and never
-  replaces, the session requirement below: the session step-up is checked
-  first. The local store additionally requires a persisted grant for the
+  `{ method, proof }` accepted by the `StepUpVerifier` hook. Two verification
+  paths exist:
+  - **`totp` is built in.** With no verifier injected, a proof whose method is
+    `totp` is checked by `packages/control-plane/src/approvals/totp-stepup.ts`
+    against the deciding user's enrolled TOTP secret (sealed under
+    `DIRGHA_MASTER_KEY`), at the request clock, with the same +/-1 step window
+    as login (RFC 6238, 6 digits, 30 s). The proof must be exactly the 6-digit
+    code; the record's own `stepUp.methods` allowlist is enforced first. It
+    works on the record's own `stepUp.required` path, on the configured
+    high-risk step-up path and on quorum votes; the verified proof is persisted
+    on the vote and/or the decision. A missing secret, an unactivated
+    authenticator, a missing master key, an unreadable secret, a malformed,
+    wrong, expired or replayed code is `403 step_up_required` with a named
+    `reason` (`totp_code_invalid`, `totp_not_enrolled`, `totp_not_active`,
+    `totp_code_shape_invalid`, `totp_master_key_missing`,
+    `totp_secret_unreadable`, `totp_code_replayed`,
+    `totp_method_not_allowed`) and writes no decision, vote or audit row. The
+    raw code is never logged or persisted; only its SHA-256 `proofDigest` is
+    stored.
+  - **Replay is enforced with the existing per-user high-water mark.**
+    `user_mfa.last_used_step` is shared with login MFA and the session step-up:
+    a code is accepted only when its matched step is strictly greater than the
+    stored mark, and the mark advances on acceptance. A code spent at login,
+    at session step-up or on an earlier decision cannot be replayed for a
+    decision in the same 30 s step (and vice versa). The mark is monotonic for
+    the lifetime of the secret; re-enrolling resets it with the new secret. A
+    code that verifies but whose decision later fails in the same request is
+    spent: that is the fail-closed direction, and one code never verifies two
+    decisions.
+  - **Every other method keeps the historical presence/shape check**: a method
+    listed on the request and a proof string of at least 8 characters. That is
+    not a second factor. Deployments inject a real verifier
+    (`createApp({ stepUpVerifier })`) for WebAuthn/passkeys or signed tickets
+    (no WebAuthn verifier ships in-tree); an injected verifier owns proof
+    verification for every method, including `totp`, and must return literal
+    `true` for every approval that requires step-up. A missing proof,
+    rejection, throw or non-boolean refuses with `403 step_up_required`
+    (`reason` names which). Only a SHA-256 `proofDigest` is stored, never the
+    proof. Injection composes with, and never replaces, the session requirement
+    below: the session step-up is checked first. The local store additionally requires a persisted grant for the
   high-risk kinds below; see "Local step-up re-authentication". Independently,
   the control-plane refuses an approve decision on a `high`/`critical` record
   unless the deciding browser session re-authenticated within
@@ -95,9 +125,9 @@ votes instead of closing on the first approve:
 `dirgha approvals approve <id> --ticket=<s2-ticket.json>
 --trusted-approvers=<registrations.json>` casts a signed vote; the
 registrations file is a JSON array of `{ approverId, publicKeyPem }`. The
-interactive TUI prompt remains single-approver (one human at one terminal);
-quorum decisions belong to the approval center, where distinct approvers act
-from their own sessions. The SDK gate's `approvals` option uses the same
+interactive TUI prompt is quorum-backed when configured (below): it creates
+the same canonical record and the terminal can only deny; distinct approvers
+vote from their own sessions. The SDK gate's `approvals` option uses the same
 canonical records and takes the quorum path described below.
 
 ## Local step-up re-authentication
@@ -130,9 +160,9 @@ an explicit confirmation instead:
   applies. Non-high-risk kinds are unchanged;
 - this binds integrity to the local store and OS operator, not to a second
   person: anyone who can read the key file already has the account that can run
-  `dirgha approvals`. Deployment WebAuthn verifiers stay behind
-  `StepUpVerifier` for the control plane; TOTP is already a session step-up
-  method there.
+  `dirgha approvals`. On the control plane, TOTP is a built-in approval proof
+  verifier and a session step-up method; a deployment WebAuthn verifier still
+  has to be injected through `StepUpVerifier`.
 
 `DIRGHA_APPROVALS_DIR` overrides the local approvals directory (used by tests).
 
@@ -191,18 +221,18 @@ approval endpoints. It supports an injected `fetchImpl`, clock, `baseUrl`,
   `expired`, transport failure → `offline`, anything else → `error` with a
   retryable flag (`408`/`425`/`429`/`5xx` retryable);
 - `idempotencyKey` verbatim and the mobile `baseVersion` before a decision.
-  The control-plane decide route now enforces `baseVersion` atomically (see
-  "Control plane baseVersion compare-and-set" below), so the bridge's
-  pre-flight is no longer the only guard. The bridge currently still maps the
-  mobile `version` from `action.inputDigest ?? hostDigest ?? row.version`
-  (hostDigest wins on a control-plane record) and must be switched to prefer
-  the DTO's `version` field by the mobile owner; until then it sends a
-  `baseVersion` the control plane correctly refuses.
+  `baseVersion` is the server's `version` field whenever the DTO carries one,
+  and only falls back to `action.inputDigest`/`hostDigest` for a server that
+  does not send it. The control-plane decide route also enforces `baseVersion`
+  atomically (see "Control plane baseVersion compare-and-set" below), so the
+  bridge's pre-flight check is not the only guard.
 
-The mobile sheet has no `cancelled` presentation, so a record whose canonical
-status is `cancelled` fails closed with `unsupported_approval_record` instead
-of being relabelled denied or expired. The bearer token is only placed in the
-request header and is never logged or included in an error message.
+The mobile sheet renders `cancelled` as its own terminal state: the title,
+live message and described hint say the record was withdrawn, both actions stay
+in the DOM with `aria-disabled="true"`, no two-step confirm is armed and no
+decision is sent. A cancelled record is never relabelled denied or expired. The
+bearer token is only placed in the request header and is never logged or
+included in an error message.
 
 ### Adapter approval-request wiring
 
@@ -310,28 +340,65 @@ top-level-sorted `JSON.stringify`, which diverged for nested keys and
 control/unicode content). Digests persisted by older SDK versions will not
 match; no SDK-persisted digest is compared across upgrades.
 
+## Interactive TUI prompt quorum (implemented)
+
+`createInkApprovalBus` (the Ink TUI prompt, `src/tui/ink/ink-approval-bus.ts`
+with `<ApprovalPrompt>`) and the readline fallback `createTuiApprovalBus`
+(`src/tui/approval.ts`) accept an optional `approvals` configuration built by
+`tuiApprovalsFromConfig` (`src/tui/approval-quorum-config.ts`):
+
+- opt in with `approvalQuorum` (e.g. `2-of-3`), `approvalApprovers` (a
+  registrations JSON file of `{ approverId, publicKeyPem }`) and optionally
+  `approvalTtlSeconds` (1-3600, default 900); the environment equivalents are
+  `DIRGHA_APPROVAL_QUORUM`, `DIRGHA_APPROVAL_APPROVERS` and
+  `DIRGHA_APPROVAL_TTL_SECONDS`, and the store is the local approvals
+  directory (`DIRGHA_APPROVALS_DIR`). A misconfiguration fails closed with a
+  reason; it never falls back to the weaker keypress path;
+- each prompt creates (or resumes an existing `approvalId`) a canonical
+  `tool_action` record whose `action.input` is the exact `{ tool, args }` the
+  kernel is about to run, so `action.inputDigest` is SHA-256 over RFC 8785 JCS
+  of that payload and `action.s2ActionHash` is the exact ticket binding
+  (`computeActionHash(tool, { tool, args })`);
+- **the keypress can only deny.** `n`/`d`, Enter and Escape settle deny
+  immediately (the local deny is cast to the store best effort, and a deny is
+  always safe even if the record was approved concurrently); `y`/`a` are
+  ignored and the prompt keeps waiting. There is no local approve, and
+  `approve_session` never allowlists a tool on this path;
+- the action proceeds only when the durable waiter (`ApprovalWaiter`) sees the
+  persisted record terminal `approved` **and** the prompt re-reads it and
+  verifies the tool/digest/S2/quorum binding itself, `m` distinct signed
+  approvers, and the configured quorum verifier - a waiter return value is
+  never proof;
+- fail closed with an honest non-grant on invalid quorum configuration, a
+  missing verifier, a missing tool input, request failure, binding mismatch,
+  timeout, abort, deny, expiry, cancellation or an unverified quorum. The wait
+  is bounded by the record's remaining TTL (or an explicit timeout);
+- votes live in the store, so a restart (a new bus over the same directory,
+  reattached with `approvalId`) sees earlier votes and can complete the
+  quorum. Without `approvals` the single-approver keypress prompt is
+  unchanged, including its 45 s timeout to deny.
+
 ## Remaining UN4 follow-ups
 
 - Wire the **web** approval center UI to render canonical fields. The desktop
   approval center is done (below); the web console still renders the historic
   wire summary.
 - The local step-up grant is explicit local confirmation signed by a per-store
-  key, not user authentication; a deployment WebAuthn/TOTP assertion check
-  still needs to replace the default `StepUpVerifier` proof hook.
+  key, not user authentication. On the control plane, TOTP proof verification
+  is now built in for approval decisions (above); a deployment **WebAuthn**
+  assertion verifier still has to be injected through `StepUpVerifier`, and no
+  WebAuthn/passkey verifier ships in-tree.
 - Enforce step-up grants on the control-plane queue: this change covers the
   TypeScript local store only.
 - Enforce S2 ticket verification on the control-plane HTTP queue: implemented
   for quorum approve votes when an approver ring is configured (below);
   without a ring the vote is server-signed by the workspace key and no
   approver ticket is verified.
-- Wire the interactive TUI prompt to the quorum collector; it remains
-  single-approver (one human at one terminal). The SDK gate is wired (below).
 - Mobile surface adapter wiring is implemented
-  (`mobile/src/approvals/control-plane-api.ts`, above). Remains: the mobile
-  bridge must map its `version` from the control-plane DTO's `version` field
-  (it currently prefers `hostDigest`, so the new server-side compare-and-set
-  refuses its decide); and the mobile sheet does not yet render a `cancelled`
-  record, so those fail closed instead of showing a state.
+  (`mobile/src/approvals/control-plane-api.ts`, above), and the sheet renders a
+  terminal `cancelled` record (approve/deny disabled, nothing sent). The
+  control-plane decide route enforces an atomic `baseVersion`
+  compare-and-set (below), and the bridge prefers the DTO's `version` field.
 
 ## Control plane baseVersion compare-and-set (implemented)
 

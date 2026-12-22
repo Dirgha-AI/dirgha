@@ -48,9 +48,9 @@ function nonEmptyString(value: unknown): string | undefined {
 }
 
 /**
- * Canonical/legacy status to the mobile sheet's four states. `cancelled` has
- * no honest mobile presentation yet, so it is reported as unsupported rather
- * than being shown as denied or expired.
+ * Canonical/legacy status to the mobile sheet's states. `cancelled` is a state
+ * of its own: a withdrawn record is neither denied nor expired, so it is never
+ * relabelled. A status the sheet cannot present stays unsupported.
  */
 function mobileStatus(canonical: string | undefined, legacy: string | undefined): ApprovalStatus | null {
   const value = canonical ?? legacy;
@@ -65,6 +65,8 @@ function mobileStatus(canonical: string | undefined, legacy: string | undefined)
     case "expired":
     case "expired_unowned":
       return "expired";
+    case "cancelled":
+      return "cancelled";
     default:
       return null;
   }
@@ -128,10 +130,12 @@ export function controlPlaneApprovalSummary(dto: unknown, now: number = Date.now
   const decidedBy = nonEmptyString(decision.decidedBy) ?? nonEmptyString(row.decidedBy);
   const resource = asRecord(row.resource);
   const summary = nonEmptyString(resource.summary) ?? nonEmptyString(row.resourceSummary);
+  // The server's own `version` is the compare-and-set token when it sends one;
+  // the digests are only the pre-CAS fallback.
   const version =
+    nonEmptyString(row.version) ??
     nonEmptyString(action.inputDigest) ??
-    nonEmptyString(row.hostDigest) ??
-    nonEmptyString(row.version);
+    nonEmptyString(row.hostDigest);
   const workspaceId = nonEmptyString(row.workspaceId);
   const runId = nonEmptyString(row.runId);
   const quorumRaw = asRecord(row.quorum);
