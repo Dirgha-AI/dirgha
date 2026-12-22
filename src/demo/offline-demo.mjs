@@ -811,6 +811,24 @@ function parseDemoArgs(argv) {
   return { options };
 }
 
+/**
+ * The lines a first-time reader needs after the proof: what the run showed,
+ * and the next command that does something useful. Kept as a constant so a
+ * contract test can assert it without running the proof.
+ */
+export const DEMO_NEXT_STEPS = [
+  "What this proves",
+  "  The pinned gate refused the destructive shell call and allowed the read. The",
+  "  receipt records both outcomes and verifies offline against a key pinned in the",
+  "  source; an edited copy fails the chain and a re-signed copy fails the signature.",
+  "",
+  "Next steps",
+  "  dirgha demo --keep                  keep the receipt and tampered copies to inspect",
+  "  dirgha receipt verify --in <file>   verify any receipt offline",
+  "  dirgha doctor                       check this install: CLI build, WASM gate, providers",
+  "  docs/demo.md                        what each step checks, line by line",
+];
+
 function render(result, paint) {
   const lines = [];
   const verdict = (value) =>
@@ -851,6 +869,8 @@ function render(result, paint) {
   if (result.keep) {
     lines.push(`artifacts kept: ${RECEIPT_FILE}, ${TAMPERED_FILE}, ${REHASHED_FILE}, ${PUBLIC_KEY_FILE}, ${TOOL_OUTPUT_FILE}`);
   }
+  lines.push("");
+  lines.push(...DEMO_NEXT_STEPS);
   return lines.join("\n") + "\n";
 }
 

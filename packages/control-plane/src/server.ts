@@ -8,6 +8,7 @@ import { EventBus } from "./events/bus.ts";
 import { deployEnvIssues, formatDeployEnvIssues, EXIT_CONFIG } from "./deploy/env.ts";
 import { startBillingReconciliationScheduler } from "./billing/scheduler.ts";
 import { startAutomationScheduler } from "./automations/store.ts";
+import { startRetentionScheduler } from "./retention/service.ts";
 
 export interface RunningServer {
   url: string;
@@ -34,6 +35,9 @@ export async function startServer(config: AppConfig = loadConfig()): Promise<Run
   // Due-run sweep for workspace automations; env-gated (DIRGHA_AUTOMATIONS_ENABLED=1),
   // unref'd, and stopped on close.
   const automations = startAutomationScheduler(app.ctx);
+  // Automatic retention sweep for expired approvals, rotated audit exports and
+  // closed rate-limit windows. Off when DIRGHA_RETENTION_INTERVAL_MS=0.
+  const retention = startRetentionScheduler(app.ctx);
   process.stdout.write(
     `dirgha control plane listening on ${url} (db: ${config.dbPath}, master key: ${
       config.masterKey ? "configured" : "NOT configured - policy signing will refuse"
@@ -46,6 +50,7 @@ export async function startServer(config: AppConfig = loadConfig()): Promise<Run
     url,
     async close() {
       automations?.stop();
+      retention?.stop();
       reconciliation?.stop();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       repo.close();
