@@ -135,7 +135,8 @@ export function computeSpendIntentDigest(intent: SpendIntent): string {
   )}`;
 }
 
-function validateIntent(intent: SpendIntent): string | null {
+/** Structural validation shared by the adapter and `requestPayApproval`. */
+export function validateSpendIntent(intent: SpendIntent): string | null {
   if (!intent || typeof intent !== "object") return "intent must be an object";
   if (!str(intent.workspaceId)) return "workspaceId is required";
   if (!intent.requester || !str(intent.requester.id)) return "requester.id is required";
@@ -301,7 +302,7 @@ export function createSpendAdapter(options: SpendAdapterOptions): SpendAdapter {
     toApprovalInput: (intent) => spendApprovalInput(intent, approvalPolicy(intent)),
     approvalPolicy,
     async run(intent, runOpts = {}) {
-      const invalid = validateIntent(intent);
+      const invalid = validateSpendIntent(intent);
       if (invalid !== null) {
         return refuse("validate", "invalid_intent", `invalid spend intent: ${invalid}`);
       }

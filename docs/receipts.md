@@ -195,13 +195,16 @@ primitives in `src/receipts/merkle.ts`.
   before the rail runs (a receipt failure refuses the spend) and
   `pay.spend.outcome` after it. Both are canonical receipts over a
   deterministic intent digest; the module holds no keys and the external
-  rail stays behind `PayRailClient`.
+  rail stays behind `PayRailClient`. The `spend` approval record that both
+  receipts bind (`approval_digest`) is created in-repo by `requestPayApproval`
+  in `src/pay/approval-request.ts`.
 * **Mail send decisions** (`src/mail/`): `mail.send.decision` is written
   before the mail client runs (a receipt failure refuses the send) and
   `mail.send.outcome` after it. Both are canonical receipts over a
   deterministic intent digest (recipient, subject, body and attachment
   digests, purpose); the module holds no credential and the external Machine
-  Mail module stays behind `MailClient`.
+  Mail module stays behind `MailClient`. The `mail_send` approval record is
+  created in-repo by `requestMailApproval` in `src/mail/approval-request.ts`.
 
 ### Honest `legacy-unchecked` state
 
