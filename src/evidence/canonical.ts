@@ -77,7 +77,7 @@ export function canonicalizeJcs(value: unknown): string {
     }
     return Object.is(value, -0) ? "0" : JSON.stringify(value);
   }
-  if (type === "string") return serializeJcsString(value);
+  if (typeof value === "string") return serializeJcsString(value);
   if (Array.isArray(value)) {
     return `[${value.map((item) => (item === undefined ? "null" : canonicalizeJcs(item))).join(",")}]`;
   }
