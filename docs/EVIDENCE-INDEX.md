@@ -14,7 +14,7 @@ after moving a doc or adding a test.
 | Doc | Tests |
 |---|---|
 | `docs/AGENT-INTEGRATION.md` | **orphan** |
-| `docs/APPROVALS.md` | `desktop/src/features/execution/approvalState.test.ts`<br>`packages/control-plane/test/approvals-un4.test.ts`<br>`packages/control-plane/test/approvals.test.ts`<br>`src/approvals/__tests__/approvals.test.ts`<br>`src/release/__tests__/approvals.test.ts` |
+| `docs/APPROVALS.md` | `desktop/src/features/execution/approvalState.test.ts`<br>`packages/control-plane/test/approval-stepup-lockout.test.ts`<br>`packages/control-plane/test/approvals-un4.test.ts`<br>`packages/control-plane/test/approvals.test.ts`<br>`src/approvals/__tests__/approvals.test.ts`<br>`src/release/__tests__/approvals.test.ts` |
 | `docs/APPSEC-TESTER.md` | **orphan** |
 | `docs/ARCHITECTURE.md` | **orphan** |
 | `docs/BROWSER-QA.md` | `src/browser-qa/__tests__/browser-qa.test.ts`<br>`src/cli/subcommands/__tests__/browser-qa.test.ts` |

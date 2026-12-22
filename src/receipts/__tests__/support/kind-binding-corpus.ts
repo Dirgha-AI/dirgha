@@ -131,6 +131,15 @@ export function buildKindBindingCorpus(): KindBindingCorpus {
     scope_id: "scope-1",
     targets: ["example.test"],
   });
+  add("redteam_archive", "redteam.archive", {
+    schema: "dirgha.redteam.archive-entry/1",
+    entryId: "redteam-archive:example",
+    sequence: 0,
+    event: "accepted_upgrade",
+    kind: "guard_rule",
+    status: "accepted",
+    patchSha256: "a".repeat(64),
+  });
   add("mail_send_decision", "mail.send.decision", {
     source_schema: "dirgha.mail.send-receipt-payload/v1",
     module: "mail",

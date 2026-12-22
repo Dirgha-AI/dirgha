@@ -102,6 +102,13 @@ async function requestAndApprove(
     ...(opts.ttlSeconds !== undefined ? { ttlSeconds: opts.ttlSeconds } : {}),
   });
   const record = await store.request({ ...request, now });
+  await store.stepUp({
+    operatorId: "u-approver",
+    scope: "action",
+    approvalId: record.id,
+    confirmation: { source: "flag" },
+    now,
+  });
   const decided = await store.decide(record.id, {
     decision: "approve",
     decidedBy: "u-approver",

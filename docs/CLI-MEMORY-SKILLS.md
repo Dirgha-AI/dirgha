@@ -117,8 +117,12 @@ frontmatter (`name`, `description`, `version`, `platforms`,
 `triggers.keywords`) and a body with when-to-use, steps, notes and
 verification sections.
 
-The shipped offline fixture `datasets/eval/skill-learn.json` verifies that a
-`/learn`-distilled skill directory passes the eval harness:
+The shipped offline fixture `datasets/eval/skill-learn.json` covers the skill
+loop: proposal, frontmatter validation, duplicate rejection, versioning,
+scoring, archival, failure-derived skills and promotion gating. Its committed
+outputs under `datasets/eval/fixtures/skill-learn/good/` are run through the
+eval harness by `src/skills/__tests__/learn.test.ts` and by the offline eval
+gate (`scripts/run-eval-ci.mjs`):
 
 ```bash
 npx vitest run --config vitest.offline.config.ts src/skills/__tests__/learn.test.ts

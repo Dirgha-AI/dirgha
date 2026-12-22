@@ -3807,7 +3807,14 @@ mod tests {
         let current_dir = TestDir::new(&format!("{label}-cwd"));
         let external = TestDir::new_external(&format!("{label}-external"));
         let candidate = external.path().join(scanner_candidate_name());
-        fs::copy(std::env::current_exe().unwrap(), &candidate).unwrap();
+        let source = std::env::current_exe().unwrap();
+        // Hard-link the test binary instead of copying it: a write handle on an
+        // executable that is about to be spawned races with concurrent tests
+        // forking and can surface as ETXTBSY on the spawn. Fall back to a copy
+        // only when the external directory is on another filesystem.
+        if fs::hard_link(&source, &candidate).is_err() {
+            fs::copy(&source, &candidate).unwrap();
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
