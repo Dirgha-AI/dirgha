@@ -443,24 +443,44 @@ check above is never skipped. The default in-tree hook remains the historical
 presence/shape check for an approval's own `stepUp.required`; no WebAuthn
 verifier ships in this package.
 
+Approval decision step-up proofs also have a durable per-user lockout in the
+same `login_lockouts` table under the distinct `approval-stepup:<userId>` bucket
+(`src/approvals/stepup-lockout.ts`). The limit is
+`DIRGHA_AUTH_LOCKOUT_EMAIL_LIMIT` (default 5), with the same window, lockout
+duration and enabled switch as login; there is no approval IP bucket. Failed
+proofs (`403 step_up_required` with `totp_code_invalid`, `totp_code_replayed`,
+`totp_code_shape_invalid`, `proof_rejected`, `verifier_rejected` or
+`verifier_error`) are counted on approve; configuration/state refusals
+(`totp_method_not_allowed`, `totp_not_enrolled`, `totp_not_active`,
+`totp_master_key_missing`, `totp_secret_unreadable`, `proof_required`,
+`proof_method_not_allowed`) and session step-up reasons are not. The check runs
+before proof verification (including an injected verifier): a locked approve is
+`429` + `Retry-After` with `error.code: "account_locked"` even with a correct
+code, and a store read failure is `429 lockout_unavailable` (fail closed). A
+successful proof clears the bucket; deny decisions are never blocked. See
+`docs/APPROVALS.md` ("Approval step-up proof lockout") for the exact contract.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `DIRGHA_AUTH_LOCKOUT_ENABLED` | `1` | `0` disables the lockout entirely |
-| `DIRGHA_AUTH_LOCKOUT_EMAIL_LIMIT` | `5` | Failures per email in the window |
-| `DIRGHA_AUTH_LOCKOUT_IP_LIMIT` | `20` | Failures per IP in the window |
-| `DIRGHA_AUTH_LOCKOUT_WINDOW_SECONDS` | `900` | Counting window |
-| `DIRGHA_AUTH_LOCKOUT_LOCKOUT_SECONDS` | `900` | Lockout duration |
+| `DIRGHA_AUTH_LOCKOUT_ENABLED` | `1` | `0` disables login and approval step-up lockouts entirely |
+| `DIRGHA_AUTH_LOCKOUT_EMAIL_LIMIT` | `5` | Failures per email in the window; also the per-user limit for `approval-stepup:<userId>` |
+| `DIRGHA_AUTH_LOCKOUT_IP_LIMIT` | `20` | Failures per IP in the window (login only; not used by approval step-up) |
+| `DIRGHA_AUTH_LOCKOUT_WINDOW_SECONDS` | `900` | Counting window (login and approval step-up) |
+| `DIRGHA_AUTH_LOCKOUT_LOCKOUT_SECONDS` | `900` | Lockout duration (login and approval step-up) |
 | `DIRGHA_APPROVAL_STEP_UP_ENABLED` | `1` | Enforce step-up on high-risk approvals |
 | `DIRGHA_APPROVAL_STEP_UP_TTL_SECONDS` | `300` | Freshness window |
 | `DIRGHA_APPROVAL_STEP_UP_RISK_LEVELS` | `high,critical` | Risk levels that force step-up |
 | `DIRGHA_APPROVAL_STEP_UP_KINDS` | empty | Extra approval kinds that force step-up |
 | `DIRGHA_APPROVAL_APPROVER_RING` | empty | JSON array of `{ approverId, publicKeyPem }`; when set, quorum approve votes must carry an S2 ticket signed by the voting approver's ring key |
 
-Coverage: password login, the password and TOTP step-up methods, and the
-control-plane approve route (including an injected `StepUpVerifier`). Non-
-coverage: OAuth/OIDC/SCIM logins are not counted here, there is no account-
-unlock UI, no WebAuthn/passkey verifier ships in-tree, and the lockout table is
-pruned only by the retention sweep when enabled.
+Coverage: password login, the password and TOTP step-up methods, and
+control-plane approval decision step-up proofs on approve (including an
+injected `StepUpVerifier`), under separate `email:`/`ip:` and
+`approval-stepup:<userId>` buckets. Non-coverage: OAuth/OIDC/SCIM logins are
+not counted here, approval proofs have no IP bucket, the local CLI approval
+store is not rate-limited, there is no account-unlock UI, no WebAuthn/passkey
+verifier ships in-tree, and the lockout table is pruned only by the retention
+sweep when enabled.
 
 ## Pilot OS
 

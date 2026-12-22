@@ -60,6 +60,14 @@ export interface RequestContext extends AppContext {
   requestId: string;
   /** Resolved lazily by `requireIdentity`; never trusted before that. */
   identity?: Identity;
+  /**
+   * Internal workspace id proven by authentication/authorization for this
+   * request, set only by the guards (`requireIdentity` for workspace-bound
+   * API tokens, `requireWorkspaceRole` after membership/role checks pass).
+   * `app.ts` reads it for per-workspace metrics; it is never trusted for
+   * authorization and never taken from client input directly.
+   */
+  metricsWorkspaceId?: string;
 }
 
 import { badRequest } from "./errors.ts";

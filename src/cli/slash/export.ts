@@ -73,8 +73,25 @@ export const exportCommand: SlashCommand = {
       : join(exportsDir(), defaultName);
 
     const session = ctx.getSession();
-    const msgs = session ? await session.messages() : [];
-    const entries = session ? await session.replayAll() : [];
+    // Entries feed the reimportable/HTML archives; messages feed the prose
+    // formats. Reads are gated by default; `--no-redact` is the explicit
+    // private-archive opt-out and takes the raw entry stream.
+    const needsEntries = format === "jsonl" || format === "html";
+    const entries =
+      session && needsEntries
+        ? redact
+          ? await session.replayAll()
+          : await session.replayAllTrusted()
+        : [];
+    const msgs =
+      session && !needsEntries
+        ? await session.messages()
+        : entries
+            .filter(
+              (entry): entry is Extract<typeof entry, { type: "message" }> =>
+                entry.type === "message",
+            )
+            .map((entry) => entry.message);
 
     let output: string;
     if (format === "jsonl") {

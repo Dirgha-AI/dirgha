@@ -18,6 +18,12 @@
  *     (oldest dropped past the cap) so a long-lived process cannot grow
  *     memory without bound. Quantiles are nearest-rank over the retained
  *     window — exact for the window, honestly not the process lifetime.
+ *   - Per-workspace HTTP series (separate from the process snapshot) are
+ *     keyed only by an internal workspace id supplied by authenticated/
+ *     authorised code, capped at `MAX_WORKSPACE_SERIES` entries with LRU
+ *     eviction, and each carries a bounded `Histogram`. They are never
+ *     rendered by the unauthenticated Prometheus exposition, so tenant ids
+ *     do not leak through `/metrics`.
  */
 
 export type MetricLabels = Readonly<Record<string, string>>;
@@ -28,6 +34,13 @@ export interface RequestObservation {
   route: string;
   status: number;
   durationMs: number;
+  /**
+   * Internal workspace id proven by authentication/authorization for this
+   * request. Never raw client input (a path, query or body value). Absent for
+   * unauthenticated or non-workspace requests, which are counted only in the
+   * process totals.
+   */
+  workspaceId?: string;
 }
 
 export interface AuditContinuityInput {
@@ -123,12 +136,73 @@ export interface MetricsSnapshot {
   billing: BillingSnapshot;
 }
 
+/**
+ * HTTP metrics for one workspace, counted only from requests whose
+ * authenticated/authorised workspace was that workspace. This is a separate,
+ * bounded structure so the process-wide `MetricsSnapshot` keeps its exact
+ * schema.
+ */
+export interface WorkspaceRequestMetricsSnapshot {
+  workspaceId: string;
+  requests: {
+    total: number;
+    errors5xx: number;
+    /** 5xx share of this workspace's requests; `null` with no requests. */
+    errorRate: number | null;
+    /** Non-5xx share of this workspace's requests; `null` with no requests. */
+    availability: number | null;
+  };
+  latency: {
+    count: number;
+    sumSeconds: number;
+    p50Seconds: number | null;
+    p95Seconds: number | null;
+    p99Seconds: number | null;
+  };
+}
+
+interface WorkspaceSeries {
+  total: number;
+  errors5xx: number;
+  latency: Histogram;
+}
+
+/**
+ * Normalise an internal workspace id before it becomes a map key. Only
+ * credential-derived/authorised ids reach here; rejecting anything outside
+ * the id alphabet also keeps a buggy caller from turning a path or header
+ * into a series label.
+ */
+function workspaceSeriesKey(workspaceId: unknown): string | null {
+  if (typeof workspaceId !== "string") return null;
+  const trimmed = workspaceId.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_WORKSPACE_ID_LENGTH) return null;
+  return /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(trimmed) ? trimmed : null;
+}
+
 export const DEFAULT_LATENCY_BUCKETS_SECONDS: readonly number[] = [
   0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
 ];
 
 /** Retention cap per histogram series; oldest observations drop first. */
 export const MAX_HISTOGRAM_OBSERVATIONS = 10_000;
+
+/**
+ * Maximum distinct workspaces retained in the per-workspace request map.
+ * Entries are evicted least-recently-used first when a new workspace would
+ * exceed the cap, so memory stays bounded even across many workspace ids.
+ */
+export const MAX_WORKSPACE_SERIES = 1_000;
+
+/**
+ * Retention cap for each workspace's latency histogram; oldest observations
+ * drop first. Smaller than the process histogram because there can be up to
+ * `MAX_WORKSPACE_SERIES` of them.
+ */
+export const MAX_WORKSPACE_HISTOGRAM_OBSERVATIONS = 1_000;
+
+/** Maximum length of a workspace id accepted into the per-workspace map. */
+const MAX_WORKSPACE_ID_LENGTH = 128;
 
 interface Series {
   labels: MetricLabels;
@@ -139,19 +213,27 @@ interface Series {
 export class Histogram {
   private readonly observations: number[] = [];
   private sum = 0;
+  private readonly maxObservations: number;
 
   readonly buckets: readonly number[];
 
-  constructor(buckets: readonly number[] = DEFAULT_LATENCY_BUCKETS_SECONDS) {
+  constructor(
+    buckets: readonly number[] = DEFAULT_LATENCY_BUCKETS_SECONDS,
+    maxObservations: number = MAX_HISTOGRAM_OBSERVATIONS,
+  ) {
     this.buckets = buckets;
+    this.maxObservations =
+      Number.isFinite(maxObservations) && maxObservations >= 1
+        ? Math.trunc(maxObservations)
+        : MAX_HISTOGRAM_OBSERVATIONS;
   }
 
   observe(valueSeconds: number): void {
     if (!Number.isFinite(valueSeconds) || valueSeconds < 0) return;
     this.observations.push(valueSeconds);
     this.sum += valueSeconds;
-    if (this.observations.length > MAX_HISTOGRAM_OBSERVATIONS) {
-      const drop = Math.floor(MAX_HISTOGRAM_OBSERVATIONS / 4);
+    if (this.observations.length > this.maxObservations) {
+      const drop = Math.max(1, Math.floor(this.maxObservations / 4));
       this.sum -= this.observations.splice(0, drop).reduce((acc, v) => acc + v, 0);
     }
   }
@@ -213,12 +295,25 @@ function toTimeMs(value: Date | string): number | null {
 export interface MetricsRegistryOptions {
   /** When counting starts; defaults to construction time. Tests pin it. */
   startedAt?: Date | string;
+  /** Cap on distinct per-workspace series (LRU eviction). Defaults to `MAX_WORKSPACE_SERIES`. */
+  maxWorkspaceSeries?: number;
+  /** Latency observations retained per workspace. Defaults to `MAX_WORKSPACE_HISTOGRAM_OBSERVATIONS`. */
+  maxWorkspaceHistogramObservations?: number;
 }
 
 export class MetricsRegistry {
   private readonly counters = new Map<string, Map<string, Series>>();
   private readonly gauges = new Map<string, Map<string, Series>>();
   private readonly histograms = new Map<string, Map<string, { labels: MetricLabels; histogram: Histogram }>>();
+  /**
+   * Bounded per-workspace HTTP request series (insertion order = LRU order).
+   * Separate from the public `MetricsSnapshot`/Prometheus families so the
+   * process-wide exposition and schema stay unchanged, and so tenant ids are
+   * never rendered on the unauthenticated `/metrics` endpoint.
+   */
+  private readonly workspaceRequests = new Map<string, WorkspaceSeries>();
+  private readonly maxWorkspaceSeries: number;
+  private readonly maxWorkspaceHistogramObservations: number;
   /**
    * Epoch ms when this registry began counting. One registry lives per
    * process, so in the server this is process start; `reset` re-bases it so a
@@ -246,6 +341,18 @@ export class MetricsRegistry {
 
   constructor(options: MetricsRegistryOptions = {}) {
     this.startMs = options.startedAt === undefined ? Date.now() : toTimeMs(options.startedAt) ?? Date.now();
+    this.maxWorkspaceSeries =
+      options.maxWorkspaceSeries !== undefined &&
+      Number.isFinite(options.maxWorkspaceSeries) &&
+      options.maxWorkspaceSeries >= 1
+        ? Math.trunc(options.maxWorkspaceSeries)
+        : MAX_WORKSPACE_SERIES;
+    this.maxWorkspaceHistogramObservations =
+      options.maxWorkspaceHistogramObservations !== undefined &&
+      Number.isFinite(options.maxWorkspaceHistogramObservations) &&
+      options.maxWorkspaceHistogramObservations >= 1
+        ? Math.trunc(options.maxWorkspaceHistogramObservations)
+        : MAX_WORKSPACE_HISTOGRAM_OBSERVATIONS;
   }
 
   /** ISO timestamp of the start of the window this registry's counters cover. */
@@ -262,6 +369,7 @@ export class MetricsRegistry {
     this.counters.clear();
     this.gauges.clear();
     this.histograms.clear();
+    this.workspaceRequests.clear();
     this.startMs = now.getTime();
     this.audit = { lastEntryAt: null, lastEntryHash: null, entries: null };
     this.billing = {
@@ -338,6 +446,65 @@ export class MetricsRegistry {
     const seconds = Math.max(0, observation.durationMs / 1000);
     this.observeHistogram("dirgha_http_request_duration_seconds", { method, route }, seconds);
     this.observeHistogram("dirgha_http_request_duration_seconds", {}, seconds);
+    this.recordWorkspaceRequest(observation.workspaceId, observation.status, seconds);
+  }
+
+  /**
+   * Record one request against a workspace's bounded series. The process
+   * totals above are already recorded regardless; an absent, invalid or
+   * evicted workspace id simply means no per-workspace attribution.
+   */
+  private recordWorkspaceRequest(workspaceId: unknown, status: number, seconds: number): void {
+    const key = workspaceSeriesKey(workspaceId);
+    if (key === null) return;
+    let series = this.workspaceRequests.get(key);
+    if (series) {
+      // Refresh insertion order: the map is LRU, oldest key evicted first.
+      this.workspaceRequests.delete(key);
+    } else {
+      if (this.workspaceRequests.size >= this.maxWorkspaceSeries) {
+        const oldest = this.workspaceRequests.keys().next().value;
+        if (oldest !== undefined) this.workspaceRequests.delete(oldest);
+      }
+      series = {
+        total: 0,
+        errors5xx: 0,
+        latency: new Histogram(undefined, this.maxWorkspaceHistogramObservations),
+      };
+    }
+    series.total += 1;
+    if (status >= 500) series.errors5xx += 1;
+    series.latency.observe(seconds);
+    this.workspaceRequests.set(key, series);
+  }
+
+  /**
+   * Per-workspace HTTP request counts and latency for `workspaceId`, or
+   * `null` when no series is retained (no attributable traffic, or the series
+   * was evicted by the `maxWorkspaceSeries` LRU cap). Latency quantiles cover
+   * the bounded per-workspace observation window only.
+   */
+  workspaceRequestMetrics(workspaceId: string): WorkspaceRequestMetricsSnapshot | null {
+    const key = workspaceSeriesKey(workspaceId);
+    if (key === null) return null;
+    const series = this.workspaceRequests.get(key);
+    if (!series) return null;
+    return {
+      workspaceId: key,
+      requests: {
+        total: series.total,
+        errors5xx: series.errors5xx,
+        errorRate: series.total === 0 ? null : series.errors5xx / series.total,
+        availability: series.total === 0 ? null : 1 - series.errors5xx / series.total,
+      },
+      latency: {
+        count: series.latency.count(),
+        sumSeconds: series.latency.sumSeconds(),
+        p50Seconds: series.latency.quantile(0.5),
+        p95Seconds: series.latency.quantile(0.95),
+        p99Seconds: series.latency.quantile(0.99),
+      },
+    };
   }
 
   // ── Offline receipt verification ─────────────────────────────────────────

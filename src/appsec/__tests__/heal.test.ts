@@ -153,6 +153,23 @@ function makeApprovalStore(): LocalApprovalStore {
   });
 }
 
+/** Record a real action-bound local step-up, then approve at T0. */
+async function approveWithStepUp(store: LocalApprovalStore, approvalId: string): Promise<void> {
+  await store.stepUp({
+    operatorId: "reviewer@example.test",
+    scope: "action",
+    approvalId,
+    confirmation: { source: "flag" },
+    now: T0,
+  });
+  const decided = await store.decide(approvalId, {
+    decision: "approve",
+    decidedBy: "reviewer@example.test",
+    now: T0,
+  });
+  expect(decided.ok).toBe(true);
+}
+
 function fakeProposal(): HealProposal {
   const patch = "diff --git a/x b/x\n--- a/x\n+++ b/x\n";
   const proposal: HealProposal = {
@@ -285,28 +302,25 @@ describe("AppSec heal proposals", () => {
       ...approvalInput,
       action: { ...approvalInput.action, inputDigest: "0".repeat(64) },
     });
-    await store.decide(wrongDigestRequest.id, {
-      decision: "approve",
-      decidedBy: "reviewer@example.test",
-      now: T0,
-    });
+    await approveWithStepUp(store, wrongDigestRequest.id);
     expect(
       await applyApprovedHeal(proposal, {
         store,
         approvalId: wrongDigestRequest.id,
         signer,
         issuance,
+        now: T0,
       }),
     ).toMatchObject({ ok: false, code: "approval_digest_mismatch" });
 
     const tampered = { ...proposal, patchSha256: "0".repeat(64) };
     expect(
-      await applyApprovedHeal(tampered, { store, approvalId: request.id, signer, issuance }),
+      await applyApprovedHeal(tampered, { store, approvalId: request.id, signer, issuance, now: T0 }),
     ).toMatchObject({ ok: false, code: "proposal_tampered" });
     expect(
       await applyApprovedHeal(
         { ...proposal, patch: `${proposal.patch}\n` },
-        { store, approvalId: request.id, signer, issuance },
+        { store, approvalId: request.id, signer, issuance, now: T0 },
       ),
     ).toMatchObject({ ok: false, code: "patch_integrity_failed" });
 
@@ -319,32 +333,26 @@ describe("AppSec heal proposals", () => {
         requester: { id: "redteam-heal", kind: "agent" },
       }),
     );
-    await store.decide(selfRequest.id, {
-      decision: "approve",
-      decidedBy: "reviewer@example.test",
-      now: T0,
-    });
+    await approveWithStepUp(store, selfRequest.id);
     expect(
       await applyApprovedHeal(selfTarget, {
         store,
         approvalId: selfRequest.id,
         signer,
         issuance,
+        now: T0,
       }),
     ).toMatchObject({ ok: false, code: "worktree_mismatch" });
 
     // A receipt signing failure refuses without staging the patch.
-    await store.decide(request.id, {
-      decision: "approve",
-      decidedBy: "reviewer@example.test",
-      now: T0,
-    });
+    await approveWithStepUp(store, request.id);
     expect(
       await applyApprovedHeal(proposal, {
         store,
         approvalId: request.id,
         signer: { keyId: "bad", privateKey: "not-a-key" },
         issuance,
+        now: T0,
       }),
     ).toMatchObject({ ok: false, code: "receipt_failed" });
     expect(readFileSync(join(proposal.worktreePath, RULE_FILE), "utf8")).toContain(
@@ -377,7 +385,13 @@ describe("AppSec heal proposals", () => {
 
     // Re-applying the same patch is refused.
     expect(
-      await applyApprovedHeal(proposal, { store, approvalId: request.id, signer, issuance }),
+      await applyApprovedHeal(proposal, {
+        store,
+        approvalId: request.id,
+        signer,
+        issuance,
+        now: T0,
+      }),
     ).toMatchObject({ ok: false, code: "git_apply_check_failed" });
 
     // Push is impossible by construction.

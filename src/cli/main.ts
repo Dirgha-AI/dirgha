@@ -1187,22 +1187,18 @@ if (flags.otel === true) {
   // Load existing messages when resuming a session
   if (resumeId) {
     try {
-      const sessionFile = join(homedir(), ".dirgha", "sessions", `${sessionId}.jsonl`);
-      if (existsSync(sessionFile)) {
-        const lines = readFileSync(sessionFile, "utf8").trim().split("\n");
-        const loadedMsgs: Message[] = [];
-        for (const line of lines) {
-          if (!line) continue;
-          try {
-            const entry = JSON.parse(line);
-            if (entry.message) loadedMsgs.push(entry.message);
-          } catch { /* skip corrupt lines */ }
-        }
-        // Skip the original system+user to avoid duplication (replayed below)
-        const skip = 2;
-        messages.push(...loadedMsgs.slice(skip));
-        process.stderr.write(`[resume] Loaded ${messages.length} prior messages from session ${sessionId}\n`);
+      // Gated read: a resumed transcript is persisted memory and must pass the
+      // same content gate as every other prompt-assembly path. Reading the
+      // JSONL file directly here would bypass it.
+      const entries = await session.replayAll();
+      const loadedMsgs: Message[] = [];
+      for (const entry of entries) {
+        if (entry.type === "message") loadedMsgs.push(entry.message);
       }
+      // Skip the original system+user to avoid duplication (replayed below)
+      const skip = 2;
+      messages.push(...loadedMsgs.slice(skip));
+      process.stderr.write(`[resume] Loaded ${messages.length} prior messages from session ${sessionId}\n`);
     } catch (err) {
       process.stderr.write(`[resume] Could not load session: ${String(err)}\n`);
     }

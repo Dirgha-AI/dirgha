@@ -58,7 +58,8 @@ The control-plane keeps its historical `status` wire values (`refused`,
     `totp_secret_unreadable`, `totp_code_replayed`,
     `totp_method_not_allowed`) and writes no decision, vote or audit row. The
     raw code is never logged or persisted; only its SHA-256 `proofDigest` is
-    stored.
+    stored. Failed proofs also feed the durable per-user step-up lockout
+    described in "Approval step-up proof lockout" below.
   - **Replay is enforced with the existing per-user high-water mark.**
     `user_mfa.last_used_step` is shared with login MFA and the session step-up:
     a code is accepted only when its matched step is strictly greater than the
@@ -470,6 +471,91 @@ appliers even though only one decision is persisted), and the version covers
 the approval row plus its votes, not the applied side effects
 (Captain/relay/budget appliers) that run after the transaction.
 
+## Approval step-up proof lockout (implemented)
+
+Brute-forcing a 6-digit approval step-up proof is rate-limited durably on
+`POST /api/v1/approvals/:id/decide` (route
+`packages/control-plane/src/approvals/routes.ts`) and in `decideApproval`
+(`packages/control-plane/src/approvals/service.ts`), through
+`packages/control-plane/src/approvals/stepup-lockout.ts`. It reuses
+`LoginLockout` + `repositoryLoginLockoutStore` and the existing SQLite
+`login_lockouts` table.
+
+**Bucket key and isolation.** One bucket per deciding user:
+`approval-stepup:<userId>` (for example `approval-stepup:usr_...`). It is a
+distinct namespace from login's `email:<normalized>` and `ip:<address>`
+buckets, so failed approval proofs never lock out password/TOTP login or
+`POST /api/v1/auth/step-up`, and failed logins do not silently consume the
+approval proof budget. There is deliberately no approval IP bucket: deciding an
+approval already requires an authenticated identity, the user id is available
+before verification, and a shared/NAT address must not let one account's
+failures lock another account out.
+
+**Configuration.** Approval step-up lockout reads the same `config.loginLockout`
+values as login lockout (environment variables in
+`packages/control-plane/src/config.ts`):
+
+| Variable | Default | Use for approval step-up proofs |
+|---|---|---|
+| `DIRGHA_AUTH_LOCKOUT_ENABLED` | `1` | `0` disables both login and approval step-up lockout. |
+| `DIRGHA_AUTH_LOCKOUT_EMAIL_LIMIT` | `5` | Per-user failure limit N for the `approval-stepup:<userId>` bucket (`emailLimit`). |
+| `DIRGHA_AUTH_LOCKOUT_WINDOW_SECONDS` | `900` | Counting window. |
+| `DIRGHA_AUTH_LOCKOUT_LOCKOUT_SECONDS` | `900` | Lockout duration after the Nth failure. |
+| `DIRGHA_AUTH_LOCKOUT_IP_LIMIT` | `20` | Not used by approval step-up (no IP bucket). |
+
+**Order and response.** On an approve decision the route first performs the
+existing identity/CSRF, approval lookup, workspace role and `assertMayDecide`
+checks, then checks the caller's `approval-stepup:<userId>` bucket before any
+step-up proof is verified (including before an injected `StepUpVerifier` is
+called). The service also checks it before verifying a proof for direct callers.
+A locked caller is refused with:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: <seconds>
+
+{"error":{"code":"account_locked","message":"Too many failed approval step-up attempts; try again later","details":{"retryAfterSeconds":<seconds>}}}
+```
+
+This is the same `lockoutError` shape as the login lockout. A locked caller is
+refused even when supplying a correct TOTP code, the injected verifier is not
+called, and no decision, vote, audit row or receipt is written. The Nth failed
+proof itself returns the 429 immediately. Once locked, every approve decision by
+that user (even one that would otherwise need no proof) is refused until the
+lockout expires. Deny decisions are never checked, never blocked, never
+incremented and never clear the bucket.
+
+**What counts as a failure.** Only genuine proof verification failures — `403
+step_up_required` with `details.reason` in:
+
+- `totp_code_invalid`
+- `totp_code_replayed`
+- `totp_code_shape_invalid` (malformed proof)
+- `proof_rejected`
+- `verifier_rejected`
+- `verifier_error`
+
+Configuration and state refusals are **not** counted: `totp_method_not_allowed`,
+`totp_not_enrolled`, `totp_not_active`, `totp_master_key_missing`,
+`totp_secret_unreadable`, `proof_required`, `proof_method_not_allowed`, and the
+session step-up reasons (`session_required`, `session_invalid`, `missing`,
+`expired`). Other refusals (400/403/404/409/410) also do not count.
+
+**Success and durability.** A successfully verified proof clears (deletes) the
+user's approval bucket, including for built-in TOTP, the default proof hook and
+an injected verifier. The state is persisted in `login_lockouts`, so it survives
+a restart and is pruned by the existing retention sweep once the lockout has
+elapsed. If the lockout store cannot be read, the attempt fails closed: `429`
+with `Retry-After: 60` and `error.code = "lockout_unavailable"` (same as login).
+A store write failure still enforces the in-memory lockout.
+
+**What this does not cover.** It does not change the session step-up endpoint
+(`POST /api/v1/auth/step-up`), whose password/TOTP failures stay in the login
+`email:`/`ip:` buckets; it does not rate-limit the local CLI approval store; it
+has no IP, workspace or per-approval bucket; it has no unlock UI; and
+non-TOTP methods without an injected verifier remain the historical
+presence/shape check, not a second factor.
+
 ## Desktop approval center canonical rendering (implemented)
 
 `desktop/src/features/controlplane/controlPlaneContract.ts` parses the
@@ -532,3 +618,12 @@ the record (deny wins). Without a ring, the historic server-signed vote path is
 unchanged: the vote is signed with the workspace key and no approver ticket is
 verified. Non-coverage: no in-tree ticket minting UI or client, and
 SAML/WebAuthn/HA/encryption gaps are unchanged.
+
+The two pure `lokahi.s2.v1` verifiers (`verifyS2ApprovalToken` in
+`src/safety/lokahi-conformance.ts` and `verifyVoteTicket` in
+`packages/control-plane/src/approvals/ticket.ts`) also have a Rust mirror in
+`crates/dirgha-core/src/approval.rs`, pinned to the shared corpus
+`src/receipts/vectors/approval-s2-vectors-v1.json`. The approval queue,
+persistence, HTTP paths and durable nonce ledger remain TypeScript/Python; see
+`docs/architecture/RUST-CONVERSION.md` for the mirrored and not-mirrored
+surface.
