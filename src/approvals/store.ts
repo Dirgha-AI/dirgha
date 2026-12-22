@@ -45,6 +45,12 @@ import {
   type StepUpGrant,
   type StepUpVerifyResult,
 } from "./stepup.js";
+import {
+  ApprovalNonceLedgerError,
+  collectNonceLedger,
+  nonceUseIfSpent,
+  type NonceLedgerSnapshot,
+} from "./nonce-ledger.js";
 
 export interface ApprovalAuditWriter {
   (entry: { kind: string; actor?: string; summary?: string; [key: string]: unknown }): Promise<void>;
@@ -86,6 +92,15 @@ export interface ApprovalVerifyResult {
   valid: boolean;
   entries: number;
   brokenAt?: string;
+  reason?: string;
+  /** Distinct S2 ticket nonces recorded in the durable nonce ledger. */
+  nonces?: number;
+}
+
+export interface ApprovalNonceVerifyResult {
+  valid: boolean;
+  entries: number;
+  duplicates?: string[];
   reason?: string;
 }
 
@@ -173,6 +188,54 @@ export class LocalApprovalStore {
       }
     }
     return records;
+  }
+
+  /**
+   * Walk the hash chain over already-parsed events. Used by `verify()` and,
+   * before an S2 ticket nonce is spent, by `decide()`: the nonce ledger is a
+   * projection of this log, so a chain that does not hold cannot vouch for a
+   * nonce.
+   */
+  private verifyChain(
+    events: StoreEvent[],
+  ): { valid: true } | { valid: false; reason: string; brokenAt?: string } {
+    let prev = "GENESIS";
+    for (let index = 0; index < events.length; index += 1) {
+      const event = events[index]!;
+      if (!event || typeof event !== "object") {
+        return { valid: false, brokenAt: `line:${index + 1}`, reason: "malformed_event" };
+      }
+      if (event.seq !== index + 1) {
+        return {
+          valid: false,
+          brokenAt: event.payload?.id ?? `line:${index + 1}`,
+          reason: `sequence_mismatch:${String(event.seq)}`,
+        };
+      }
+      if (event.prevHash !== prev) {
+        return {
+          valid: false,
+          brokenAt: event.payload?.id ?? `line:${index + 1}`,
+          reason: "prev_hash_mismatch",
+        };
+      }
+      const expected = eventHash(prev, {
+        seq: event.seq,
+        ts: event.ts,
+        type: event.type,
+        payload: event.payload,
+        prevHash: event.prevHash,
+      });
+      if (event.hash !== expected) {
+        return {
+          valid: false,
+          brokenAt: event.payload?.id ?? `line:${index + 1}`,
+          reason: "hash_mismatch",
+        };
+      }
+      prev = event.hash;
+    }
+    return { valid: true };
   }
 
   private async appendEvent(
@@ -371,6 +434,43 @@ export class LocalApprovalStore {
         stepUpPolicy: this.stepUpPolicy,
       });
       if (result.ok && !result.idempotent) {
+        // Cross-approval nonce ledger: an S2 ticket counts once, ever. The
+        // check runs before the audit entry and before the decision event is
+        // appended, so the nonce and the vote that spent it are persisted by
+        // the same append (never one without the other). An idempotent replay
+        // is skipped: it records no new vote, and its nonce is already in the
+        // log this ledger is rebuilt from.
+        if (
+          input.decision === "approve" &&
+          (existing.quorum ?? null) !== null &&
+          input.ticket &&
+          typeof input.ticket.nonce === "string" &&
+          input.ticket.nonce.trim().length > 0
+        ) {
+          const chain = this.verifyChain(events);
+          if (!chain.valid) {
+            throw new ApprovalNonceLedgerError(
+              "nonce_ledger_corrupt",
+              `approval log is not intact (${chain.reason ?? "tamper detected"}); refusing to spend an S2 ticket nonce`,
+            );
+          }
+          const ledger = collectNonceLedger(records.values());
+          if (ledger.duplicates.length > 0) {
+            throw new ApprovalNonceLedgerError(
+              "nonce_ledger_duplicate",
+              `approval nonce ledger contains duplicate nonce(s): ${ledger.duplicates.join(", ")}; refusing to spend another`,
+            );
+          }
+          const prior = nonceUseIfSpent(ledger, input.ticket.nonce);
+          if (prior) {
+            return {
+              ok: false,
+              code: "ticket_replayed",
+              message: `S2 approval ticket nonce was already used by approval ${prior.approvalId} (ticket_replayed)`,
+              record: withExpiry(existing, now),
+            };
+          }
+        }
         // A quorum vote may leave the record pending; the audit action follows
         // the vote that was cast, not the (still open) record status.
         const key =
@@ -455,58 +555,73 @@ export class LocalApprovalStore {
     });
   }
 
-  /** Verify the append-only hash chain offline; detects edits and deletions. */
+  /**
+   * Verify the append-only hash chain offline; detects edits and deletions.
+   * Also checks the S2 ticket-nonce ledger projected from the log, so a
+   * double-spent nonce is reported by the same command.
+   */
   async verify(): Promise<ApprovalVerifyResult> {
     const text = await readFile(this.logPath, "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return "";
       throw error;
     });
     const lines = text.split("\n").filter((line) => line.trim().length > 0);
-    let prev = "GENESIS";
+    const events: StoreEvent[] = [];
     for (let index = 0; index < lines.length; index += 1) {
-      let event: StoreEvent;
       try {
-        event = JSON.parse(lines[index]!) as StoreEvent;
+        events.push(JSON.parse(lines[index]!) as StoreEvent);
       } catch {
         return { valid: false, entries: lines.length, brokenAt: `line:${index + 1}`, reason: "malformed_json" };
       }
-      if (!event || typeof event !== "object") {
-        return { valid: false, entries: lines.length, brokenAt: `line:${index + 1}`, reason: "malformed_event" };
-      }
-      if (event.seq !== index + 1) {
-        return {
-          valid: false,
-          entries: lines.length,
-          brokenAt: event.payload?.id ?? `line:${index + 1}`,
-          reason: `sequence_mismatch:${String(event.seq)}`,
-        };
-      }
-      if (event.prevHash !== prev) {
-        return {
-          valid: false,
-          entries: lines.length,
-          brokenAt: event.payload?.id ?? `line:${index + 1}`,
-          reason: "prev_hash_mismatch",
-        };
-      }
-      const expected = eventHash(prev, {
-        seq: event.seq,
-        ts: event.ts,
-        type: event.type,
-        payload: event.payload,
-        prevHash: event.prevHash,
-      });
-      if (event.hash !== expected) {
-        return {
-          valid: false,
-          entries: lines.length,
-          brokenAt: event.payload?.id ?? `line:${index + 1}`,
-          reason: "hash_mismatch",
-        };
-      }
-      prev = event.hash;
     }
-    return { valid: true, entries: lines.length };
+    const chain = this.verifyChain(events);
+    if (!chain.valid) {
+      return { valid: false, entries: lines.length, brokenAt: chain.brokenAt, reason: chain.reason };
+    }
+    let ledger: NonceLedgerSnapshot;
+    try {
+      ledger = collectNonceLedger(this.replay(events).values());
+    } catch (error) {
+      if (error instanceof ApprovalNonceLedgerError) {
+        return { valid: false, entries: lines.length, reason: error.reason };
+      }
+      throw error;
+    }
+    if (ledger.duplicates.length > 0) {
+      return {
+        valid: false,
+        entries: lines.length,
+        brokenAt: ledger.duplicates[0],
+        reason: `duplicate_ticket_nonce:${ledger.duplicates[0]}`,
+      };
+    }
+    return { valid: true, entries: lines.length, nonces: ledger.entries.size };
+  }
+
+  /**
+   * Verify the durable S2 ticket-nonce ledger on its own: every ticket stored
+   * on a quorum record is well formed and no nonce was spent twice. A
+   * malformed log or ticket fails closed (throws / reports invalid).
+   */
+  async verifyNonceLedger(): Promise<ApprovalNonceVerifyResult> {
+    const records = this.replay(await this.readEvents());
+    try {
+      const ledger = collectNonceLedger(records.values());
+      if (ledger.duplicates.length > 0) {
+        return {
+          valid: false,
+          entries: ledger.entries.size,
+          duplicates: ledger.duplicates,
+          reason: `duplicate_ticket_nonce:${ledger.duplicates[0]}`,
+        };
+      }
+      return { valid: true, entries: ledger.entries.size };
+    } catch (error) {
+      if (error instanceof ApprovalNonceLedgerError) {
+        return { valid: false, entries: 0, reason: error.reason };
+      }
+      throw error;
+    }
   }
 }
 

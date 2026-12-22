@@ -32,8 +32,26 @@ import { receiptStdin, receiptSubcommand } from "../../cli/subcommands/receipt.j
 
 const corpusPath = resolve(process.cwd(), MALFORMED_CORPUS_PATH);
 
+/**
+ * The committed corpus is ~91 KiB and one JSON.parse costs ~8 ms at load 8 and
+ * ~16 ms at load 16 on a 2-core host. Every caller used to parse it again, 104
+ * times per run, which was over half of this file's test-body time and the
+ * largest single contributor to the 20 s timeout flake under host load. Parse
+ * once per test file instead; the corpus is a committed, immutable fixture.
+ */
+let cachedCorpus: MalformedCorpus | undefined;
+
 function loadCorpus(): MalformedCorpus {
-  return JSON.parse(readFileSync(corpusPath, "utf8")) as MalformedCorpus;
+  cachedCorpus ??= JSON.parse(readFileSync(corpusPath, "utf8")) as MalformedCorpus;
+  return cachedCorpus;
+}
+
+/** One trust store for every case; verification never mutates it. */
+let cachedTrustStore: TrustStore | undefined;
+
+function trustStore(): TrustStore {
+  cachedTrustStore ??= TrustStore.fromDict(loadCorpus().trust_store);
+  return cachedTrustStore;
 }
 
 /** Text inputs are parsed when valid JSON, otherwise handed to the verifier raw. */
@@ -48,8 +66,7 @@ function resolveInput(entry: MalformedCase): unknown {
 }
 
 function verifyCase(entry: MalformedCase): ReceiptVerification {
-  const store = TrustStore.fromDict(loadCorpus().trust_store);
-  return verifyReceipt(resolveInput(entry), { keyResolver: store.resolver() });
+  return verifyReceipt(resolveInput(entry), { keyResolver: trustStore().resolver() });
 }
 
 describe("malformed receipt corpus", () => {
@@ -58,6 +75,9 @@ describe("malformed receipt corpus", () => {
     const serialized = serializeMalformedCorpus(built);
     if (process.env.DIRGHA_UPDATE_RECEIPT_CORPUS === "1") {
       writeFileSync(corpusPath, serialized, "utf8");
+      // The file now holds exactly this corpus; keep the parse caches coherent.
+      cachedCorpus = built;
+      cachedTrustStore = undefined;
     }
     const committed = readFileSync(corpusPath, "utf8");
     expect(committed).toBe(serialized);
@@ -137,6 +157,13 @@ describe("malformed receipt corpus", () => {
     expect(failures).toEqual([]);
   });
 
+  it("parses the committed corpus and trust store once per test file", () => {
+    // Regression pin for the 20 s timeout flake: every case used to re-read and
+    // re-parse the 91 KiB corpus. Identity proves the memo stays in place.
+    expect(loadCorpus()).toBe(loadCorpus());
+    expect(trustStore()).toBe(trustStore());
+  });
+
   it("leaves Object.prototype clean after a __proto__ payload", () => {
     const entry = loadCorpus().cases.find((item) => item.id === "payload_proto_key_valid");
     expect(entry).toBeDefined();
@@ -144,6 +171,20 @@ describe("malformed receipt corpus", () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 });
+
+/**
+ * Wall-clock ceiling for one test that drives the real `receiptSubcommand`
+ * across the whole CLI subset. A hang guard, not a performance assertion: it
+ * does not change what the test proves.
+ *
+ * Measured on a shared 2-core Linux host, Dec 2026, with this file's corpus
+ * parsed once: the 17-case subset takes ~0.6 s at load 8 and 6.1 s / 8.2 s /
+ * 11.0 s at load 16-19 (three runs) -- a 10-18x stretch from CPU and file I/O
+ * contention. PR #369 already saw the default 20 s ceiling expire on a loaded
+ * host. 120 s keeps ~11x over the worst measured run so a slow host cannot
+ * read as a hung subcommand, matching the 120 s guard taken in #365.
+ */
+const CLI_SUBSET_TIMEOUT_MS = 120_000;
 
 describe("malformed corpus through the CLI", () => {
   const CLI_CASES: Array<{ id: string; reason: string; ok: boolean; kindKnown?: boolean }> = [
@@ -179,12 +220,11 @@ describe("malformed corpus through the CLI", () => {
 
   let directory: string;
   let stdout: ReturnType<typeof vi.spyOn>;
-  let stderr: ReturnType<typeof vi.spyOn>;
 
   beforeEach(async () => {
     directory = await mkdtemp(join(tmpdir(), "dirgha-receipt-malformed-"));
     stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-    stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
   });
 
   afterEach(async () => {
@@ -208,7 +248,7 @@ describe("malformed corpus through the CLI", () => {
     return path;
   }
 
-  it("reports exact reasons and exit codes for the representative subset", async () => {
+  it("reports exact reasons and exit codes for the representative subset", { timeout: CLI_SUBSET_TIMEOUT_MS }, async () => {
     const trust = await writeTrustStore();
     for (const expected of CLI_CASES) {
       const entry = caseById(expected.id);
@@ -238,7 +278,7 @@ describe("malformed corpus through the CLI", () => {
     }
   });
 
-  it("fails closed over stdin for both a valid unknown kind and malformed JSON", async () => {
+  it("fails closed over stdin for both a valid unknown kind and malformed JSON", { timeout: CLI_SUBSET_TIMEOUT_MS }, async () => {
     const trust = await writeTrustStore();
     const unknown = caseById("kind_unregistered_signed");
 

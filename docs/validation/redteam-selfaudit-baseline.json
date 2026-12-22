@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "kind": "dirgha.redteam-selfaudit-baseline",
   "updatedAt": "2026-12-22",
-  "commit": "47a1282a",
+  "commit": "6a657396",
   "measuredOn": {
     "platform": "linux",
     "node": "v22.23.5",
@@ -133,15 +133,15 @@
     "eval-ci-gate": {
       "path": "scripts/run-eval-ci.mjs",
       "observed": {
-        "total": 53,
-        "passed": 53,
+        "total": 72,
+        "passed": 72,
         "failed": 0,
         "skipped": 0
       },
       "floors": {
-        "minTotal": 53,
-        "minPassed": 53,
-        "minExecuted": 53,
+        "minTotal": 72,
+        "minPassed": 72,
+        "minExecuted": 72,
         "maxFailed": 0
       }
     },
