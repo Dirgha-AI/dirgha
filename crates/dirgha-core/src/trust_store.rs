@@ -17,21 +17,27 @@
 //! [`TrustStore`] mirrors the TS class surface the verifier actually uses:
 //! `lookup`, `findByPublicKey`, `list`, `activeKeys`, `revokedKeys`, `addKey`,
 //! `revoke`, `toDict`, `fingerprint` and the resolver policy
-//! (`unknown_key_id` / `key_revoked`, always Ed25519 by construction).
+//! (`unknown_key_id` / `key_revoked` / `key_not_yet_valid`, always Ed25519 by
+//! construction).
 //!
-//! # No clock policy in either engine
+//! # Clock policy
 //!
-//! TS parses `not_before` / `revoked_at` and carries them on the record, but
-//! `verifyEd25519WithTrust` never compares them to a clock: a future
-//! `not_before` does not block a key, and `revoked_at` is never consulted —
-//! `status: "revoked"` alone decides. Rust matches that exactly, so the two
-//! engines agree on every vector. The metadata is exposed here
-//! ([`TrustedKey::not_before`], [`TrustedKey::revoked_at`]) so a caller that
-//! wants a wall-clock or rotation policy can enforce it without the verifier
-//! silently inventing one. Rotation *scheduling*, key discovery and network
-//! lookups are not implemented in either engine.
+//! Both engines enforce the same explicit, deterministic key clock policy:
+//! `not_before` / `revoked_at` are parsed as RFC 3339 instants (microsecond
+//! precision) and compared against an injectable verification clock.
+//! `status: "revoked"` stays authoritative; otherwise `revoked_at <= clock`
+//! rejects as `key_revoked`, `not_before > clock` rejects as
+//! `key_not_yet_valid`, and a malformed stamp rejects as
+//! `invalid_key_timestamp`. Equality is a boundary: valid exactly at
+//! `not_before`, revoked exactly at `revoked_at`. The default clock is the
+//! system time; tests and the shared corpus always inject a fixed one. The
+//! receipt's own `issued_at` is not checked. Rotation *scheduling*, key
+//! discovery and network lookups are not implemented in either engine.
 
-use crate::receipt::{ReceiptKeyRecord, ReceiptKeyStatus, decode_base64_strict};
+use crate::receipt::{
+    KeyClockError, ReceiptKeyRecord, ReceiptKeyStatus, decode_base64_strict,
+    key_clock_error, parse_timestamp_micros, system_timestamp_micros,
+};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -119,15 +125,12 @@ impl TrustStoreError {
     }
 }
 
-/// One parsed trust-store entry: the verifier's [`ReceiptKeyRecord`] plus the
-/// optional `not_before` / `revoked_at` / `revocation_reason` metadata TS keeps
-/// on its `StoredKey`. None of it is enforced by either verifier — see the
-/// module docs on clock policy.
+/// One parsed trust-store entry: the verifier's [`ReceiptKeyRecord`] (which
+/// carries `not_before` / `revoked_at`) plus `revocation_reason`. The clock
+/// policy reads the record fields; see the module docs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustedKey {
     record: ReceiptKeyRecord,
-    not_before: Option<String>,
-    revoked_at: Option<String>,
     revocation_reason: Option<String>,
 }
 
@@ -145,11 +148,11 @@ impl TrustedKey {
     }
 
     pub fn not_before(&self) -> Option<&str> {
-        self.not_before.as_deref()
+        self.record.not_before.as_deref()
     }
 
     pub fn revoked_at(&self) -> Option<&str> {
-        self.revoked_at.as_deref()
+        self.record.revoked_at.as_deref()
     }
 
     pub fn revocation_reason(&self) -> Option<&str> {
@@ -161,16 +164,23 @@ impl TrustedKey {
     }
 }
 
-/// The resolver policy in one call: a known, active key or a named failure.
-/// Mirrors the resolver branch of TS `verifyEd25519WithTrust` — lookup first,
-/// then status; the algorithm is Ed25519 by construction because the parser
-/// admits nothing else.
+/// The resolver policy in one call: a known key that is valid at the clock, or
+/// a named failure. Mirrors the resolver branch of TS
+/// `verifyEd25519WithTrust` — lookup first, then status, then the clock
+/// policy; the algorithm is Ed25519 by construction because the parser admits
+/// nothing else.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum TrustResolveError {
     #[error("unknown_key_id: '{0}' is not in the trust store")]
     UnknownKeyId(String),
     #[error("key_revoked: '{0}' is revoked")]
     KeyRevoked(String),
+    #[error("key_not_yet_valid: '{0}' is before its not_before")]
+    KeyNotYetValid(String),
+    #[error("invalid_key_timestamp: '{0}' has an unparseable not_before/revoked_at")]
+    InvalidKeyTimestamp(String),
+    #[error("invalid_clock: '{0}' is not an RFC 3339 timestamp")]
+    InvalidClock(String),
 }
 
 impl TrustResolveError {
@@ -179,6 +189,9 @@ impl TrustResolveError {
         match self {
             Self::UnknownKeyId(_) => "unknown_key_id",
             Self::KeyRevoked(_) => "key_revoked",
+            Self::KeyNotYetValid(_) => "key_not_yet_valid",
+            Self::InvalidKeyTimestamp(_) => "invalid_key_timestamp",
+            Self::InvalidClock(_) => "invalid_clock",
         }
     }
 }
@@ -238,21 +251,49 @@ impl TrustStore {
         self.keys.iter().filter(|key| key.status() == ReceiptKeyStatus::Revoked)
     }
 
-    /// Resolve an id for verification: unknown ids and revoked keys are named
-    /// failures, never a fallback to other trusted material.
+    /// Resolve an id for verification at the current wall clock: unknown ids,
+    /// revoked keys and time-invalid keys are named failures, never a fallback
+    /// to other trusted material. Use [`TrustStore::resolve_at`] for a
+    /// deterministic clock.
     pub fn resolve(&self, key_id: &str) -> Result<&ReceiptKeyRecord, TrustResolveError> {
+        self.resolve_at_micros(key_id, system_timestamp_micros())
+    }
+
+    /// Resolve at an injected RFC 3339 clock (see the module clock policy).
+    pub fn resolve_at(&self, key_id: &str, clock: &str) -> Result<&ReceiptKeyRecord, TrustResolveError> {
+        let clock_micros = parse_timestamp_micros(clock)
+            .ok_or_else(|| TrustResolveError::InvalidClock(clock.to_owned()))?;
+        self.resolve_at_micros(key_id, clock_micros)
+    }
+
+    fn resolve_at_micros(
+        &self,
+        key_id: &str,
+        clock_micros: i64,
+    ) -> Result<&ReceiptKeyRecord, TrustResolveError> {
         let key = self
             .lookup(key_id)
             .ok_or_else(|| TrustResolveError::UnknownKeyId(key_id.to_owned()))?;
-        match key.status() {
-            ReceiptKeyStatus::Active => Ok(key.record()),
-            ReceiptKeyStatus::Revoked => Err(TrustResolveError::KeyRevoked(key.key_id().to_owned())),
+        if key.status() == ReceiptKeyStatus::Revoked {
+            return Err(TrustResolveError::KeyRevoked(key.key_id().to_owned()));
+        }
+        match key_clock_error(key.record(), clock_micros) {
+            Some(KeyClockError::InvalidTimestamp) => {
+                Err(TrustResolveError::InvalidKeyTimestamp(key.key_id().to_owned()))
+            }
+            Some(KeyClockError::Revoked) => {
+                Err(TrustResolveError::KeyRevoked(key.key_id().to_owned()))
+            }
+            Some(KeyClockError::NotYetValid) => {
+                Err(TrustResolveError::KeyNotYetValid(key.key_id().to_owned()))
+            }
+            None => Ok(key.record()),
         }
     }
 
     /// TS `addKey`: insert a new active key, optionally with a `not_before`
-    /// stamp (carried, not enforced). Duplicate ids and duplicate material are
-    /// rejected, exactly like the constructor.
+    /// stamp (enforced by the clock policy). Duplicate ids and duplicate
+    /// material are rejected, exactly like the constructor.
     pub fn add_key(
         &mut self,
         key_id: &str,
@@ -262,12 +303,9 @@ impl TrustStore {
         if key_id.trim().is_empty() {
             return Err(TrustStoreError::InvalidKeyId);
         }
-        let key = TrustedKey {
-            record: ReceiptKeyRecord::active(key_id, public_key),
-            not_before: not_before.map(str::to_owned),
-            revoked_at: None,
-            revocation_reason: None,
-        };
+        let mut record = ReceiptKeyRecord::active(key_id, public_key);
+        record.not_before = not_before.map(str::to_owned);
+        let key = TrustedKey { record, revocation_reason: None };
         self.insert(key)?;
         Ok(self.keys.last().expect("insert pushed the key"))
     }
@@ -289,7 +327,7 @@ impl TrustStore {
         let key = &mut self.keys[index];
         key.record.status = ReceiptKeyStatus::Revoked;
         if let Some(at) = at {
-            key.revoked_at = Some(at.to_owned());
+            key.record.revoked_at = Some(at.to_owned());
         }
         key.revocation_reason = reason.map(str::to_owned);
         Ok(&self.keys[index])
@@ -461,9 +499,13 @@ fn parse_trusted_key(entry: &Value) -> Result<TrustedKey, TrustStoreError> {
         .try_into()
         .map_err(|_| TrustStoreError::PublicKeyWrongLength)?;
     Ok(TrustedKey {
-        record: ReceiptKeyRecord { key_id, public_key, status },
-        not_before: optional_string(object, "not_before"),
-        revoked_at: optional_string(object, "revoked_at"),
+        record: ReceiptKeyRecord {
+            key_id,
+            public_key,
+            status,
+            not_before: optional_string(object, "not_before"),
+            revoked_at: optional_string(object, "revoked_at"),
+        },
         revocation_reason: optional_string(object, "revocation_reason"),
     })
 }
@@ -499,6 +541,14 @@ pub fn trust_store_document(keys: &[ReceiptKeyRecord]) -> Value {
                     ReceiptKeyStatus::Revoked => "revoked",
                 }),
             );
+            for (field, value) in [
+                ("not_before", key.not_before.as_deref()),
+                ("revoked_at", key.revoked_at.as_deref()),
+            ] {
+                if let Some(value) = value {
+                    entry.insert(field.into(), Value::from(value.to_owned()));
+                }
+            }
             Value::Object(entry)
         })
         .collect();

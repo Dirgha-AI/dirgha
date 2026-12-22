@@ -24,6 +24,7 @@ import { dirname, join } from "node:path";
 import {
   assertMemoryContentSafe,
   filterPersistedMemoryForRead,
+  gatePersistedTextForRead,
   reportMemoryRetrievalDrop,
 } from "./memory-content-guard.js";
 import { redactMemoryText } from "./memory-policy.js";
@@ -339,4 +340,74 @@ function sanitiseRetrievedBlock(text: string, surface: string): string {
   const filtered = filterPersistedMemoryForRead([text], (block) => redactMemoryText(block));
   if (filtered.dropped > 0) reportMemoryRetrievalDrop(surface, filtered.dropped, filtered.rules);
   return filtered.kept[0]?.text ?? "";
+}
+
+/** One ledger entry that passed the operator read gate, with redacted fields. */
+export interface LedgerReadEntry {
+  entry: LedgerEntry;
+  ts: string;
+  kind: string;
+  text: string;
+}
+
+/**
+ * Read-time gate for operator displays of the ledger (CLI tail/search/show).
+ * Scans the exact fields a display prints, drops poisoned entries, and reports
+ * one aggregate drop by rule id only. The file on disk is never modified.
+ */
+export function filterLedgerEntriesForRead(
+  entries: readonly LedgerEntry[],
+  surface: string,
+): LedgerReadEntry[] {
+  const filtered = filterPersistedMemoryForRead(entries, (entry) =>
+    redactMemoryText(`[${entry.ts}] (${entry.kind}) ${entry.text}`),
+  );
+  if (filtered.dropped > 0) {
+    reportMemoryRetrievalDrop(surface, filtered.dropped, filtered.rules);
+  }
+  return filtered.kept.map(({ item }) => ({
+    entry: item,
+    ts: redactMemoryText(item.ts),
+    kind: redactMemoryText(item.kind),
+    text: redactMemoryText(item.text),
+  }));
+}
+
+/** Ranked ledger hit that passed the operator read gate, with redacted fields. */
+export interface LedgerRankedRead {
+  score: number;
+  ts: string;
+  kind: string;
+  text: string;
+}
+
+/** Same gate for ranked search results, preserving each hit's score. */
+export function filterLedgerRankedForRead(
+  ranked: ReadonlyArray<{ entry: LedgerEntry; score: number }>,
+  surface: string,
+): LedgerRankedRead[] {
+  const filtered = filterPersistedMemoryForRead(ranked, (hit) =>
+    redactMemoryText(`[${hit.entry.ts}] (${hit.entry.kind}) ${hit.entry.text}`),
+  );
+  if (filtered.dropped > 0) {
+    reportMemoryRetrievalDrop(surface, filtered.dropped, filtered.rules);
+  }
+  return filtered.kept.map(({ item }) => ({
+    score: item.score,
+    ts: redactMemoryText(item.entry.ts),
+    kind: redactMemoryText(item.entry.kind),
+    text: redactMemoryText(item.entry.text),
+  }));
+}
+
+/**
+ * Gate the digest for an operator display. Returns the redacted digest, or
+ * `null` when it is withheld (the drop is already reported by rule id).
+ */
+export function gateLedgerDigestForRead(
+  digest: string,
+  surface: string,
+): string | null {
+  if (!digest.trim()) return digest;
+  return gatePersistedTextForRead(redactMemoryText(digest), surface);
 }

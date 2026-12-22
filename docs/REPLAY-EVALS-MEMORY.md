@@ -150,13 +150,22 @@ Before this change every memory write path (`/memory add`,
   note that trips it is dropped (a ledger digest is dropped whole), the drop
   is reported on stderr with rule ids and counts only, and the file on disk
   is left untouched for the operator to inspect. Notes that pass are
-  surfaced only in their redacted form. The memory store's own
-  `list`/`get`/`search` reads are operator-invoked displays, not automatic
-  prompt injection, and stay ungated.
+  surfaced only in their redacted form.
+- Operator reads run the same gate. `dirgha memory show|list|search`,
+  `/memory show|list|search`, the keyed `load`/`search` API, `/curator`
+  (store and auto-memory), and `dirgha ledger tail|search|show` all redact
+  the content they are about to display and scan it first. A poisoned entry
+  is withheld, the report names rule ids and counts only, and the file is
+  never rewritten: `memory show` exits non-zero, list/search omit the entry,
+  keyed `load` returns `null`, and the curator leaves withheld entries out of
+  its plan (an auto-memory apply is skipped entirely while withheld entries
+  remain on disk).
 
 The store gate applies to `upsert`, `remove`, `save` and `delete`; reads
-(`list`, `get`, `search`, `load`) still work without opting in. The CLI and
-slash command load config and resolve the policy before creating the store.
+(`list`, `get`, `search`, `load`) still work without opting in, but their
+operator-facing displays pass through the content gate described above. The
+CLI and slash command load config and resolve the policy before creating the
+store.
 
 ## Tests and verification
 
@@ -170,6 +179,7 @@ npx vitest run \
   src/context/__tests__/memory.test.ts \
   src/redteam/__tests__/memory-poisoning.test.ts \
   src/redteam/__tests__/memory-retrieval-poisoning.test.ts \
+  src/redteam/__tests__/memory-operator-read.test.ts \
   src/cli/subcommands/__tests__/eval-fixtures.test.ts \
   src/cli/subcommands/__tests__/memory-policy.test.ts
 npx tsc --noEmit -p tsconfig.json
@@ -185,15 +195,19 @@ npx tsc --noEmit -p tsconfig.json
 - Memory redaction is pattern-based and best-effort, not a guarantee against
   arbitrary free-form personal data; opting out of redaction is explicit.
 - The read gate covers the automatic assembly paths (auto-memory and the
-  ledger digest/tail). It does not police content a human prints with
-  `dirgha memory show` or that a future memory tool loads straight from the
-  store; those reads stay operator-invoked.
+  ledger digest/tail) and the operator read surfaces listed above. Content
+  that never passes through those surfaces (for example a tool that reads the
+  markdown file directly from disk) is outside its reach; the gate is applied
+  at the API and CLI boundaries, not at the filesystem.
 
 ## Suite gate and evidence
 
-`datasets/eval/` now carries five suites (`regression-smoke`,
-`governed-workflows`, `skill-learn`, `security-plane`, `redteam-gate`) with
-deterministic fixture trees under `datasets/eval/fixtures/`.
+`datasets/eval/` now carries seven suites (`regression-smoke`,
+`governed-workflows`, `skill-learn`, `security-plane`, `redteam-gate`,
+`memory-poisoning`, `gateway-injection`) with deterministic fixture trees under
+`datasets/eval/fixtures/`. The two newest suites re-derive the memory read gate
+and the gateway scanners from the shipped `dist/` modules, so they fail when the
+code under test drifts.
 `node scripts/run-eval-ci.mjs` scores each suite against pinned thresholds,
 writes `eval-ci-report/report.json`, and with `--evidence` records the same
 artifact under `docs/validation/evidence/`.

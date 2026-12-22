@@ -372,9 +372,12 @@ drop is reported with rule ids only, and nothing poisoned reaches the system
 prompt; benign notes still surface and a secret in one is redacted. The same
 scanner guards memory and `SKILL.md` bodies rather than duplicating detection;
 the persisted-instruction suite stays registered for the `SKILL.md` vector as
-indirect evidence. The memory store's operator-facing reads
-(`dirgha memory show`, `/curator`) are not automatic prompt injection and are
-not covered by the retrieval fixture.
+indirect evidence. Operator-facing reads are covered too:
+`src/redteam/__tests__/memory-operator-read.test.ts` drives `dirgha memory
+show/list/search`, the keyed `load`/`search` API, the curator (store and
+auto-memory) and `dirgha ledger tail/search/show` against notes planted
+directly on disk. Poisoned entries are withheld from output, the report names
+rule ids only, and the files stay byte-identical.
 `docs/validation/evidence/redteam-catalog.json` is the committed,
 deterministic record; the test suite fails if the artifact drifts from the
 generator or if a claim stops resolving

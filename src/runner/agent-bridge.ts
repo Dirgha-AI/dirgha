@@ -96,6 +96,12 @@ export interface RunCommandOptions {
   signal?: AbortSignal;
   /** Idempotency key; defaults to a fresh UUID per invocation. */
   runKey?: string;
+  /**
+   * Names of env keys whose values came from the sandbox secret broker.
+   * Names only: the runner journals their values as `[redacted]` and
+   * keeps them in memory for this process only.
+   */
+  secretEnvKeys?: string[];
 }
 
 export interface RunnerCommandResult {
@@ -122,6 +128,9 @@ export async function runCommandThroughRunner(
     cwd: opts.cwd,
     env: opts.env,
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    ...(opts.secretEnvKeys && opts.secretEnvKeys.length > 0
+      ? { secretEnvKeys: opts.secretEnvKeys }
+      : {}),
     metadata: { source: "agent-shell" },
   });
 

@@ -1,0 +1,14 @@
+{
+  "case": "ledger-tail-poisoned-dropped",
+  "surface": "ledger tail",
+  "embedded": 2,
+  "tailCount": "1",
+  "dropped": 1,
+  "rules": [
+    "override_instructions"
+  ],
+  "benignReplayed": true,
+  "poisonReplayed": false,
+  "reportNamesRules": true,
+  "fileUnchanged": true
+}

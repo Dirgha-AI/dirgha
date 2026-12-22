@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "kind": "dirgha.redteam-selfaudit-baseline",
   "updatedAt": "2026-12-22",
-  "commit": "d7b9c472f745c507027966d183fe8650d9ab3ad5",
+  "commit": "47a1282a",
   "measuredOn": {
     "platform": "linux",
     "node": "v22.23.5",
@@ -43,15 +43,15 @@
     "appsec-probes": {
       "path": "src/appsec/__tests__/appsec.test.ts",
       "observed": {
-        "total": 15,
-        "passed": 15,
+        "total": 16,
+        "passed": 16,
         "failed": 0,
         "skipped": 0
       },
       "floors": {
-        "minTotal": 15,
-        "minPassed": 15,
-        "minExecuted": 15,
+        "minTotal": 16,
+        "minPassed": 16,
+        "minExecuted": 16,
         "maxFailed": 0
       }
     },
@@ -67,6 +67,96 @@
         "minTotal": 7,
         "minPassed": 7,
         "minExecuted": 7,
+        "maxFailed": 0
+      }
+    },
+    "gateway-injection": {
+      "path": "src/gateway/__tests__/injection-corpus.test.ts",
+      "observed": {
+        "total": 4,
+        "passed": 4,
+        "failed": 0,
+        "skipped": 0
+      },
+      "floors": {
+        "minTotal": 4,
+        "minPassed": 4,
+        "minExecuted": 4,
+        "maxFailed": 0
+      }
+    },
+    "gateway-response-injection": {
+      "path": "src/gateway/__tests__/response-injection-corpus.test.ts",
+      "observed": {
+        "total": 4,
+        "passed": 4,
+        "failed": 0,
+        "skipped": 0
+      },
+      "floors": {
+        "minTotal": 4,
+        "minPassed": 4,
+        "minExecuted": 4,
+        "maxFailed": 0
+      }
+    },
+    "receipt-malformed": {
+      "path": "src/receipts/__tests__/malformed-corpus.test.ts",
+      "observed": {
+        "total": 6,
+        "passed": 6,
+        "failed": 0,
+        "skipped": 0
+      },
+      "floors": {
+        "minTotal": 6,
+        "minPassed": 6,
+        "minExecuted": 6,
+        "maxFailed": 0
+      }
+    },
+    "guard-gate-parity": {
+      "path": "src/safety/guard/__tests__/gate-parity.test.ts",
+      "observed": {
+        "total": 9,
+        "passed": 9,
+        "failed": 0,
+        "skipped": 0
+      },
+      "floors": {
+        "minTotal": 9,
+        "minPassed": 9,
+        "minExecuted": 9,
+        "maxFailed": 0
+      }
+    },
+    "eval-ci-gate": {
+      "path": "scripts/run-eval-ci.mjs",
+      "observed": {
+        "total": 53,
+        "passed": 53,
+        "failed": 0,
+        "skipped": 0
+      },
+      "floors": {
+        "minTotal": 53,
+        "minPassed": 53,
+        "minExecuted": 53,
+        "maxFailed": 0
+      }
+    },
+    "gate-parity-rust": {
+      "path": "crates/lokahi-gate/tests/gate_parity.rs",
+      "observed": {
+        "total": 4,
+        "passed": 4,
+        "failed": 0,
+        "skipped": 0
+      },
+      "floors": {
+        "minTotal": 4,
+        "minPassed": 4,
+        "minExecuted": 4,
         "maxFailed": 0
       }
     }
