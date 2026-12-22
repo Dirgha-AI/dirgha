@@ -4,13 +4,13 @@
  *
  * Mirrors the launch resolution in `src-tauri/src/sidecar.rs` (debug build):
  *
- *   1. `DIRGHA_APP_SERVER_PATH` (deprecated legacy fallback: `DEEPCODE_APP_SERVER_PATH`)
+ *   1. `DIRGHA_APP_SERVER_PATH`
  *   2. source virtualenv  `<repo>/.venv/Scripts/python.exe -m app_server`
  *   3. bundled/source App Server bundle
  *      `desktop/build/sidecar/dist/deepcode-app-server/deepcode-app-server[.exe]`
  *   4. development fallback: `python -m app_server` from the repo root, using
- *      `DIRGHA_SIDECAR_PYTHON` / `DIRGHA_SIDECAR_BOOTSTRAP_PYTHON` (or their
- *      `DEEPCODE_*` legacy names) when set, otherwise an interpreter on PATH.
+ *      `DIRGHA_SIDECAR_PYTHON` / `DIRGHA_SIDECAR_BOOTSTRAP_PYTHON` when set,
+ *      otherwise an interpreter on PATH.
  *      This is reported as a fallback, never as the real sidecar build.
  *
  * Each run spawns the process, sends the same JSON-RPC `initialize` request the
@@ -60,15 +60,15 @@ Options:
   --timeout-ms <ms>       Per-run initialize timeout (default ${DEFAULT_TIMEOUT_MS}).
   --shutdown-grace-ms <ms> Wait for graceful exit after shutdown (default ${DEFAULT_SHUTDOWN_GRACE_MS}).
   --python <path>         Interpreter for the development fallback.
-  --database <path>       Sets DEEPCODE_DATABASE_PATH for the child (else inherited).
+  --database <path>       Sets DIRGHA_DATABASE_PATH for the child (else inherited).
   --out-dir <dir>         Evidence directory (default desktop/evidence/sidecar-start).
   --help                  Show this help.
 
 Documented environment:
-  DIRGHA_APP_SERVER_PATH     Explicit App Server executable (legacy DEEPCODE_APP_SERVER_PATH).
-  DEEPCODE_DATABASE_PATH     Database passed through as --database.
-  DIRGHA_SIDECAR_PYTHON      Python for the dev fallback (legacy DEEPCODE_SIDECAR_PYTHON).
-  DIRGHA_SIDECAR_BOOTSTRAP_PYTHON  Build/fallback Python (legacy DEEPCODE_SIDECAR_BOOTSTRAP_PYTHON).
+  DIRGHA_APP_SERVER_PATH     Explicit App Server executable.
+  DIRGHA_DATABASE_PATH       Database passed through as --database.
+  DIRGHA_SIDECAR_PYTHON      Python for the dev fallback.
+  DIRGHA_SIDECAR_BOOTSTRAP_PYTHON  Build/fallback Python.
 `;
 
 function parseArgs(argv) {
@@ -155,14 +155,11 @@ function probePython(command, prefixArgs = []) {
 function findDevelopmentPython(explicit) {
   const candidates = [];
   if (explicit) candidates.push({ command: explicit, prefixArgs: [], label: "--python" });
-  const sidecarPython = firstEnv("DIRGHA_SIDECAR_PYTHON", "DEEPCODE_SIDECAR_PYTHON");
+  const sidecarPython = firstEnv("DIRGHA_SIDECAR_PYTHON");
   if (sidecarPython) {
     candidates.push({ command: sidecarPython.value, prefixArgs: [], label: sidecarPython.name });
   }
-  const bootstrap = firstEnv(
-    "DIRGHA_SIDECAR_BOOTSTRAP_PYTHON",
-    "DEEPCODE_SIDECAR_BOOTSTRAP_PYTHON",
-  );
+  const bootstrap = firstEnv("DIRGHA_SIDECAR_BOOTSTRAP_PYTHON");
   if (bootstrap) {
     candidates.push({ command: bootstrap.value, prefixArgs: [], label: bootstrap.name });
   }
@@ -205,7 +202,7 @@ function sourceVenvPython() {
 }
 
 function databaseArgs() {
-  const database = process.env.DEEPCODE_DATABASE_PATH?.trim();
+  const database = process.env.DIRGHA_DATABASE_PATH?.trim();
   return database ? ["--database", database] : [];
 }
 
@@ -228,7 +225,7 @@ function resolveLaunch(options) {
     note: undefined,
   };
 
-  const explicit = firstEnv("DIRGHA_APP_SERVER_PATH", "DEEPCODE_APP_SERVER_PATH");
+  const explicit = firstEnv("DIRGHA_APP_SERVER_PATH");
   if (explicit) {
     const path = resolve(explicit.value);
     if (!existsSync(path) || !statSync(path).isFile()) {
@@ -618,7 +615,7 @@ function renderMarkdown(report) {
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  if (options.database) process.env.DEEPCODE_DATABASE_PATH = options.database;
+  if (options.database) process.env.DIRGHA_DATABASE_PATH = options.database;
 
   let resolved;
   try {
@@ -638,7 +635,7 @@ async function main() {
       console.error(
         "[sidecar-start] The optional sidecar is not built here. Build it with " +
           "DIRGHA_BUILD_SIDECAR=true npm run sidecar:prepare (needs Python 3.12 and the " +
-          "locked requirements), or set DEEPCODE_APP_SERVER_PATH.",
+          "locked requirements), or set DIRGHA_APP_SERVER_PATH.",
       );
       if (!options.dryRun) {
         mkdirSync(options.outDir, { recursive: true });

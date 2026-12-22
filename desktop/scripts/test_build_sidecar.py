@@ -277,9 +277,24 @@ class BuildVerifierTest(unittest.TestCase):
             else:
                 candidate.write_text("", encoding="utf-8")
             with mock.patch.dict(
-                build.os.environ, {"DEEPCODE_SIDECAR_PYTHON": str(candidate)}
+                build.os.environ, {"DIRGHA_SIDECAR_PYTHON": str(candidate)}
             ), mock.patch.object(build, "_invalid_builder_reason", return_value=None):
                 self.assertEqual(build.builder_python(), candidate.absolute())
+
+    def test_harness_env_reads_current_names_only(self) -> None:
+        self.assertEqual(
+            build.read_harness_env(
+                "DIRGHA_SIDECAR_PYTHON", {"DIRGHA_SIDECAR_PYTHON": " /venv/py "}
+            ),
+            "/venv/py",
+        )
+        self.assertIsNone(
+            build.read_harness_env(
+                "DIRGHA_SIDECAR_PYTHON", {"DEEPCODE_SIDECAR_PYTHON": "/venv/py"}
+            )
+        )
+        with self.assertRaises(KeyError):
+            build.read_harness_env("DEEPCODE_SIDECAR_PYTHON", {})
 
     def test_build_rejects_a_probe_without_vendored_checks(self) -> None:
         result = {

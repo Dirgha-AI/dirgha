@@ -229,6 +229,10 @@ dirgha guard pin-head ~/.dirgha/audit/guard-decisions.jsonl \
 dirgha guard verify-head guard-decision-log.head.json \
   --log=~/.dirgha/audit/guard-decisions.jsonl \
   --trust-store=trust-store.json
+
+# The same pin file also verifies through the shared receipts verifier:
+dirgha receipt verify --in guard-decision-log.head.json \
+  --trust-store trust-store.json
 ```
 
 `pin-head` exits 0 when written, 1 when no local Dirgha ID key exists or the

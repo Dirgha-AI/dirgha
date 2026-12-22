@@ -215,10 +215,38 @@ dirgha receipt verify --in receipt.json --trust-store trust-store.json
 dirgha receipt verify --in ledger.jsonl --checkpoint checkpoint.json --trust-store trust-store.json
 dirgha receipt verify --in audit.ndjson --format jsonl
 dirgha receipt verify --in bundle.json --key public.pem
+cat receipt.json | dirgha receipt verify --in - --trust-store trust-store.json
 ```
 
-Output is always JSON. Exit codes: `0` verified, `1` failed or
-`legacy-unchecked`, `2` usage error.
+`--in -` reads the record from stdin; everything else is unchanged.
+
+Output is always JSON. A canonical receipt carries `kind`, `kind_known` and a
+kind-specific `kind_summary` (no secret material). Exit codes: `0` verified,
+`1` failed or `legacy-unchecked`, `2` usage error.
+
+### Known canonical kinds
+
+The verifier understands every kind the security plane emits in this tree:
+
+| kind | emitted by | payload marker |
+| --- | --- | --- |
+| `guard.decision` | `src/safety/guard/decision-receipt.ts` | `source_schema: dirgha.guard.decision-log.v1` |
+| `guard.decision-log.head` | `src/safety/guard/decision-log.ts` (head pin) | signed `dirgha.guard.decision-log.head.v1` record |
+| `guard.rule-approved` | `src/security/findings-to-rule.ts` | `source_schema: dirgha.guard.rule-proposal.v1`, `event: approved` |
+| `guard.rule-applied` | `src/security/findings-to-rule.ts` | same marker, `event: applied` |
+| `pay.spend.decision` | `src/pay/spend-adapter.ts` | `source_schema: dirgha.pay.spend-receipt-payload/v1`, no `outcome` |
+| `pay.spend.outcome` | `src/pay/spend-adapter.ts` | same marker with `outcome` |
+| `heal.proposed` | `src/appsec/heal.ts` | `source_schema: dirgha.appsec.heal-proposal.v1`, `event: proposed` |
+| `heal.applied` | `src/appsec/heal.ts` | same marker, `event: applied` |
+| `redteam.campaign` | `src/redteam/campaign.ts` | `payload.schema: dirgha.redteam.campaign-receipt/1` |
+| `redteam.scope` | `src/redteam/scope.ts` | `payload.schema: dirgha.redteam.scope/1` |
+| `decision`, `audit`, `run-record` | adapters / frozen vectors | free-form (signature-only) |
+
+A registered kind whose payload does not carry that kind's marker fails closed
+with `kind_payload_mismatch`, so a valid signature over the wrong payload shape
+is never reported as a verified receipt of that kind. Unregistered kinds keep
+signature-only verification and report `kind_known: false`. The registry lives
+in `src/receipts/kinds.ts`.
 
 ## Conformance vectors
 
