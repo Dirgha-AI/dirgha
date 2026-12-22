@@ -155,7 +155,8 @@ The `--json` result carries the same checklist plus structured evidence
 - **Approval is auto-granted by a harness subscriber.** `createApprovalBus`
   receives a real request and the subscriber returns `approve_once`; no human
   types at the CLI prompt, and the Ink/desktop/web approval UI is not
-  exercised. The interactive TUI prompt (`src/tui/approval.ts`) and the
+  exercised. The interactive TUI prompts (`src/tui/approval.ts` and the Ink
+  `src/tui/ink/ink-approval-bus.ts`, which can be quorum-backed) and the
   control-plane approval center are separate surfaces.
 - **Policy gate profile.** The agent loop uses the default `developer` profile
   (`createRuntimePermissionEngine` with Lokahi off), whose

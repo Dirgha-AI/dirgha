@@ -25,7 +25,7 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, randomBytes, sign as cryptoSign } from "node:crypto";
 import {
   copyFileSync,
   createReadStream,
@@ -36,7 +36,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { get as httpGet } from "node:http";
+import { get as httpGet, request as httpRequest } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -54,6 +54,10 @@ const BACKUP_SCRIPT = join(HERE, "backup-control-plane.mjs");
 const RESTORE_SCRIPT = join(HERE, "restore-control-plane.mjs");
 const SERVER_ENTRY = join(REPO_ROOT, "packages", "control-plane", "src", "server.ts");
 const SCHEMA_MODULE = join(REPO_ROOT, "packages", "control-plane", "src", "db", "schema.ts");
+const CRYPTO_MODULE = join(REPO_ROOT, "packages", "control-plane", "src", "lib", "crypto.ts");
+const RECEIPT_SCHEMA = "dirgha.decision-receipt/1";
+const EVIDENCE_BUNDLE_SCHEMA = "dirgha.evidence-bundle/1";
+const KEY_ALGORITHM = "Ed25519/AES-256-GCM";
 const CHILD_TIMEOUT_MS = 120_000;
 const DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
 const DEFAULT_POLL_INTERVAL_MS = 100;
@@ -96,6 +100,60 @@ async function loadSqlite() {
     }
   }
   return sqliteModule;
+}
+
+/**
+ * The control-plane crypto helpers (canonical JSON, Ed25519, AES-256-GCM),
+ * imported from the real source so the drill uses the same key and signature
+ * code as the service it restores.
+ */
+async function loadControlPlaneCrypto() {
+  try {
+    return await import(pathToFileURL(CRYPTO_MODULE).href);
+  } catch (error) {
+    throw new Error(
+      `Cannot load the control-plane crypto helpers from ${CRYPTO_MODULE}: ${message(error)}; ` +
+        "this Node.js must be able to run TypeScript sources (type stripping)",
+    );
+  }
+}
+
+/**
+ * A real signed `dirgha.evidence-bundle/1` with one receipt, signed by
+ * `privateKeyPem` in the canonical JCS form the verifier re-derives. The
+ * issuer is the public-key fingerprint, which is what `verifyEvidenceBundle`
+ * requires, so a bundle signed with any other key is rejected.
+ */
+function buildSignedEvidenceBundle(crypto, privateKeyPem, publicKeyPem, now) {
+  const issuer = `key:sha256:${crypto.fingerprintOfPublicKey(publicKeyPem)}`;
+  const unsigned = {
+    schema: RECEIPT_SCHEMA,
+    actionId: "action-drill-1",
+    actionDigest: `sha256:${sha256Hex("drill-action-bytes")}`,
+    decision: "ALLOW",
+    reasonCode: "drill_allow",
+    policy: { pack: "drill/1", mode: "enforce" },
+    approvals: [],
+    obligations: [],
+    evidenceRefs: [],
+    outcomeRef: null,
+    issuedAt: now,
+    issuer,
+  };
+  const signature = cryptoSign(
+    null,
+    Buffer.from(crypto.canonicalizeJcs(unsigned), "utf8"),
+    createPrivateKey(privateKeyPem),
+  ).toString("base64url");
+  const bundle = {
+    schema: EVIDENCE_BUNDLE_SCHEMA,
+    bundleId: "bundle-drill-1",
+    createdAt: now,
+    scope: null,
+    limitations: [],
+    receipts: [{ ...unsigned, signature: { alg: "Ed25519", kid: "drill-signing-key", value: signature } }],
+  };
+  return { bundle, bundleJson: crypto.canonicalizeJcs(bundle), issuer };
 }
 
 /**
@@ -198,29 +256,31 @@ function runChild(script, args, env) {
   };
 }
 
-function childEnv(databasePath) {
+function childEnv(databasePath, masterKey) {
   // NODE_NO_WARNINGS keeps the experimental node:sqlite warning out of the
   // captured output. DIRGHA_DB_PATH is managed explicitly so an operator's
   // shell cannot point the backup at a database outside the scratch data dir.
   const env = { ...process.env, NODE_NO_WARNINGS: "1" };
   delete env.DIRGHA_DB_PATH;
   if (databasePath) env.DIRGHA_DB_PATH = databasePath;
+  if (masterKey) env.DIRGHA_MASTER_KEY = masterKey;
   return env;
 }
 
 /**
  * Environment for the scratch control-plane process. It is a local drill, not
  * a deployment, so the deploy-time environment contract does not apply; the
- * database path and port are always the drill's own values. Secret values are
- * inherited untouched (the master key may be needed to use a restore) and are
- * never printed.
+ * database path and port are always the drill's own values. The master key is
+ * the drill's per-run test key in seeded mode (or the caller's key in --db
+ * mode) and is never printed.
  */
-function serviceEnv(databasePath, port) {
+function serviceEnv(databasePath, port, masterKey) {
   const env = { ...process.env, NODE_NO_WARNINGS: "1" };
   delete env.DIRGHA_REQUIRE_DEPLOY_ENV;
   env.DIRGHA_DB_PATH = databasePath;
   env.HOST = "127.0.0.1";
   env.PORT = String(port);
+  if (masterKey) env.DIRGHA_MASTER_KEY = masterKey;
   return env;
 }
 
@@ -235,9 +295,27 @@ function childFailure(label, result) {
   return `${label} failed (${detail})${stderr ? `: ${stderr}` : ""}`;
 }
 
-/** Seed rows in the real schema so the restored database is one the service can serve. */
-function seedDatabase(databasePath, DatabaseSync, migrate) {
+/**
+ * Seed rows in the real schema so the restored database is one the service can
+ * serve. In seeded mode the workspace key is a real Ed25519 keypair whose
+ * private half is AES-256-GCM encrypted under a per-run test master key, and
+ * the evidence bundle is genuinely signed by that key — so the post-restore
+ * verification can be cryptographic rather than row equality. The private key
+ * and master key never leave this process and never enter the summary.
+ */
+function seedDatabase(databasePath, DatabaseSync, migrate, options = {}) {
   const now = "2026-12-10T12:00:00.000Z";
+  const crypto = options.crypto;
+  if (!crypto) throw new Error("Seeded mode requires the control-plane crypto helpers");
+  const masterKey = options.masterKey;
+  if (typeof masterKey !== "string" || !masterKey) throw new Error("Seeded mode requires a test master key");
+  const keys = crypto.generateEd25519Keypair();
+  const { bundle, bundleJson, issuer } = buildSignedEvidenceBundle(
+    crypto,
+    keys.privateKeyPem,
+    keys.publicKeyPem,
+    now,
+  );
   const db = new DatabaseSync(databasePath);
   try {
     migrate(db);
@@ -262,12 +340,10 @@ function seedDatabase(databasePath, DatabaseSync, migrate) {
       "INSERT INTO workspace_keys (workspace_id, public_key_pem, private_key_ciphertext, key_fingerprint, algorithm, created_at) VALUES (?, ?, ?, ?, ?, ?)",
     ).run(
       "wsp_drill1",
-      "drill-public-key-pem",
-      // Sentinel, not a real ciphertext: it makes the bundle key-required so the
-      // summary is honest about a restore that cannot be *used* without the key.
-      "v1.drill.sentinel.ciphertext",
-      "sha256:drill",
-      "ed25519",
+      keys.publicKeyPem,
+      crypto.encryptSecret(keys.privateKeyPem, masterKey),
+      keys.keyFingerprintSha256,
+      KEY_ALGORITHM,
       now,
     );
     db.prepare(
@@ -279,20 +355,11 @@ function seedDatabase(databasePath, DatabaseSync, migrate) {
       JSON.stringify({ name: "drill-policy", statements: [{ effect: "allow", action: "write" }] }),
       JSON.stringify({ name: "drill-policy", signature: "drill" }),
       "signed",
-      "sha256:drill",
+      keys.keyFingerprintSha256,
       "usr_drill1",
       now,
       now,
     );
-    const bundle = {
-      schema: "dirgha.evidence-bundle/1",
-      bundleId: "bundle-drill-1",
-      createdAt: now,
-      scope: null,
-      limitations: [],
-      receipts: [],
-    };
-    const bundleJson = JSON.stringify(bundle);
     db.prepare(
       "INSERT INTO evidence_bundles (id, workspace_id, bundle_id, bundle_digest, receipt_count, signer_fingerprint, bundle_json, public_key_pem, verified, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
     ).run(
@@ -300,13 +367,20 @@ function seedDatabase(databasePath, DatabaseSync, migrate) {
       "wsp_drill1",
       bundle.bundleId,
       sha256Hex(bundleJson),
-      0,
-      "sha256:drill",
+      bundle.receipts.length,
+      keys.keyFingerprintSha256,
       bundleJson,
-      "drill-public-key-pem",
+      keys.publicKeyPem,
       "usr_drill1",
       now,
     );
+    return {
+      keyFingerprint: `key:sha256:${keys.keyFingerprintSha256}`,
+      receiptCount: bundle.receipts.length,
+      bundleId: bundle.bundleId,
+      evidenceId: "evb_drill1",
+      issuer,
+    };
   } finally {
     db.close();
   }
@@ -329,6 +403,15 @@ function stageDatabase(sourcePath, dataDir) {
   return { databasePath: target, sidecars };
 }
 
+/** A row lookup that tolerates a staged --db with an older/partial schema. */
+function tryRow(db, sql) {
+  try {
+    return db.prepare(sql).get();
+  } catch {
+    return undefined;
+  }
+}
+
 function tableRowCounts(db) {
   const tables = db
     .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
@@ -343,7 +426,7 @@ function tableRowCounts(db) {
   return counts;
 }
 
-async function verifyRestored({ bundleDir, restoredDir, DatabaseSync }) {
+async function verifyRestored({ bundleDir, restoredDir, DatabaseSync, crypto, masterKey, expectSeededKey }) {
   const manifest = JSON.parse(readFileSync(join(bundleDir, "manifest.json"), "utf8"));
   if (manifest?.schema !== BACKUP_SCHEMA) {
     throw new Error(`Unexpected backup manifest schema: ${String(manifest?.schema)}`);
@@ -362,12 +445,20 @@ async function verifyRestored({ bundleDir, restoredDir, DatabaseSync }) {
   let integrityCheck;
   let schemaVersion;
   let rowCounts;
+  let keyRow;
+  let evidenceRow;
   try {
     db.exec("PRAGMA busy_timeout = 5000");
     const integrity = db.prepare("PRAGMA integrity_check").all();
     integrityCheck = integrity.length === 1 ? String(integrity[0]?.integrity_check ?? "") : "unexpected-rows";
     schemaVersion = Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
     rowCounts = tableRowCounts(db);
+    keyRow = tryRow(db,
+      "SELECT public_key_pem AS pem, private_key_ciphertext AS ciphertext, key_fingerprint AS fingerprint FROM workspace_keys ORDER BY workspace_id ASC LIMIT 1",
+    );
+    evidenceRow = tryRow(db,
+      "SELECT bundle_json AS bundleJson, public_key_pem AS publicKeyPem, signer_fingerprint AS signerFingerprint FROM evidence_bundles ORDER BY id ASC LIMIT 1",
+    );
   } finally {
     db.close();
   }
@@ -380,8 +471,46 @@ async function verifyRestored({ bundleDir, restoredDir, DatabaseSync }) {
     checksumMatch: checksum === manifest.database?.sha256,
     configMetadata: config?.schema === CONFIG_SCHEMA && config?.databaseFile === databaseName,
   };
+
+  // Prove the restored key material is usable, not just present: decrypt the
+  // ciphertext with the trusted master key and require the derived public key
+  // to match the restored fingerprint. Only the fingerprint is reported.
+  const key = { checked: false };
+  if (!keyRow) {
+    key.reason = "no workspace_keys rows in the restored database";
+    if (expectSeededKey) checks.restoredKeyDecryptable = false;
+  } else if (typeof masterKey !== "string" || !masterKey) {
+    key.reason = "no master key configured; ciphertext not exercised";
+  } else {
+    try {
+      const privateKeyPem = crypto.decryptSecret(String(keyRow.ciphertext), masterKey);
+      const derived = crypto.fingerprintOfPublicKey(
+        createPublicKey(privateKeyPem).export({ type: "spki", format: "pem" }),
+      );
+      key.checked = true;
+      key.fingerprint = `key:sha256:${String(keyRow.fingerprint)}`;
+      key.fingerprintMatch = derived === String(keyRow.fingerprint);
+      if (expectSeededKey) checks.restoredKeyDecryptable = key.fingerprintMatch;
+    } catch {
+      key.checked = true;
+      key.fingerprint = `key:sha256:${String(keyRow.fingerprint)}`;
+      key.fingerprintMatch = false;
+      key.reason = "restored workspace ciphertext did not decrypt with the configured master key";
+      if (expectSeededKey) checks.restoredKeyDecryptable = false;
+    }
+  }
+
   return {
     checks,
+    key,
+    evidence: evidenceRow
+      ? {
+          present: true,
+          bundleJson: String(evidenceRow.bundleJson),
+          publicKeyPem: String(evidenceRow.publicKeyPem),
+          signerFingerprint: String(evidenceRow.signerFingerprint),
+        }
+      : { present: false },
     bundle: {
       schema: manifest.schema,
       database: databaseName,
@@ -401,7 +530,7 @@ async function verifyRestored({ bundleDir, restoredDir, DatabaseSync }) {
  * makes them reachable over HTTP. The token value is never returned in the
  * summary and never printed.
  */
-function prepareRestoredCredential({ databasePath, DatabaseSync }) {
+function prepareRestoredCredential({ databasePath, DatabaseSync, keyCheck }) {
   const db = new DatabaseSync(databasePath);
   try {
     db.exec("PRAGMA busy_timeout = 5000");
@@ -417,6 +546,9 @@ function prepareRestoredCredential({ databasePath, DatabaseSync }) {
     if (!workspace) {
       return { checked: false, reason: "no workspace rows in the restored database" };
     }
+    const keyRow = db
+      .prepare("SELECT key_fingerprint AS fingerprint FROM workspace_keys WHERE workspace_id = ?")
+      .get(workspace.id);
     const now = new Date().toISOString();
     db.prepare(
       "INSERT OR IGNORE INTO users (id, email, name, password_hash, created_at, last_login_at) VALUES (?, ?, ?, ?, ?, NULL)",
@@ -436,6 +568,8 @@ function prepareRestoredCredential({ databasePath, DatabaseSync }) {
       token,
       workspace: { id: String(workspace.id), name: String(workspace.name) },
       evidenceId: evidence ? String(evidence.id) : null,
+      keyFingerprintHex: keyRow ? String(keyRow.fingerprint) : null,
+      keyDecryptable: keyCheck?.checked === true ? keyCheck.fingerprintMatch === true : null,
     };
   } finally {
     db.close();
@@ -469,6 +603,39 @@ function httpGetText(port, path, { headers = {}, timeoutMs } = {}) {
     );
     request.on("timeout", () => request.destroy(new Error("request timed out")));
     request.on("error", reject);
+  });
+}
+
+function httpPostJson(port, path, body, { headers = {}, timeoutMs = 5_000 } = {}) {
+  const payload = JSON.stringify(body);
+  return new Promise((resolvePromise, reject) => {
+    const request = httpRequest(
+      {
+        host: "127.0.0.1",
+        port,
+        path,
+        method: "POST",
+        agent: false,
+        timeout: Math.max(1, timeoutMs),
+        headers: {
+          ...headers,
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(payload),
+        },
+      },
+      (response) => {
+        let text = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk) => {
+          text += chunk;
+          if (text.length > 1_000_000) request.destroy(new Error("response too large"));
+        });
+        response.on("end", () => resolvePromise({ status: response.statusCode ?? 0, text }));
+      },
+    );
+    request.on("timeout", () => request.destroy(new Error("request timed out")));
+    request.on("error", reject);
+    request.end(payload);
   });
 }
 
@@ -585,7 +752,7 @@ async function pollHealth({ port, state, timeoutMs, pollIntervalMs }) {
   );
 }
 
-async function verifyRestoredApi({ port, credential, databasePath, DatabaseSync }) {
+async function verifyRestoredApi({ port, credential, databasePath, DatabaseSync, crypto }) {
   const headers = { authorization: `Bearer ${credential.token}`, accept: "application/json" };
   const workspaces = await httpGetText(port, "/api/v1/workspaces", { headers, timeoutMs: 5_000 });
   if (workspaces.status !== 200) throw new Error(`GET /api/v1/workspaces returned HTTP ${workspaces.status}`);
@@ -626,11 +793,78 @@ async function verifyRestoredApi({ port, credential, databasePath, DatabaseSync 
     if (!isDeepStrictEqual(parseJson(storedJson), bundle.document)) {
       throw new Error("evidence document served by the API differs from the restored row");
     }
+
+    // The cryptographic claim: send the restored document to the real control
+    // plane verifier. It loads the workspace public key from the *restored*
+    // database, so a row that merely copies bytes cannot pass; only a signature
+    // made by the trusted key can.
+    const verifyPath = "/api/v1/evidence/bundles/verify";
+    const verification = await httpPostJson(
+      port,
+      verifyPath,
+      { workspaceId: credential.workspace.id, bundle: bundle.document },
+      { headers, timeoutMs: 5_000 },
+    );
+    if (verification.status !== 200) {
+      throw new Error(`POST ${verifyPath} returned HTTP ${verification.status}`);
+    }
+    const verdict = parseJson(verification.text);
+    if (!verdict || verdict.ok !== true || !Array.isArray(verdict.errors) || verdict.errors.length !== 0) {
+      throw new Error(
+        `restored evidence bundle did not verify: ${JSON.stringify(verdict?.errors ?? verdict)}`,
+      );
+    }
+    if (verdict.verified !== bundle.receiptCount) {
+      throw new Error(
+        `restored evidence verified ${String(verdict.verified)} of ${String(bundle.receiptCount)} receipts`,
+      );
+    }
+    const trustedKeyFingerprint = `key:sha256:${String(bundle.signerFingerprint)}`;
+    if (bundle.signerFingerprint !== credential.keyFingerprintHex) {
+      throw new Error(
+        `restored evidence signer fingerprint ${JSON.stringify(bundle.signerFingerprint)} does not match the restored workspace key`,
+      );
+    }
+
+    // Negative proof over the live restored service: a single flipped decision
+    // keeps the receipt structurally valid but breaks the signature, so the
+    // same endpoint must reject it. This is a scratch in-memory copy, never
+    // written back to the restored database.
+    const tampered = JSON.parse(JSON.stringify(bundle.document));
+    if (!Array.isArray(tampered.receipts) || tampered.receipts.length === 0) {
+      throw new Error("restored evidence bundle has no receipts to tamper with");
+    }
+    tampered.receipts[0].decision = tampered.receipts[0].decision === "DENY" ? "ALLOW" : "DENY";
+    const tamperResponse = await httpPostJson(
+      port,
+      verifyPath,
+      { workspaceId: credential.workspace.id, bundle: tampered },
+      { headers, timeoutMs: 5_000 },
+    );
+    if (tamperResponse.status !== 200) {
+      throw new Error(`tampered POST ${verifyPath} returned HTTP ${tamperResponse.status}`);
+    }
+    const tamperVerdict = parseJson(tamperResponse.text);
+    if (!tamperVerdict || tamperVerdict.ok !== false) {
+      throw new Error("tampered evidence was accepted by the verifier");
+    }
+
     result.evidence = {
       checked: true,
       id: String(bundle.id),
       servedByApi: true,
       documentMatchesRestoredRow: true,
+      cryptographicallyVerified: true,
+      verification: {
+        ok: true,
+        verified: verdict.verified,
+        receiptCount: bundle.receiptCount,
+        errors: [],
+      },
+      trustedKeyFingerprint,
+      keyCiphertextDecryptable: credential.keyDecryptable,
+      tamperedEvidenceRejected: true,
+      tamper: { ok: tamperVerdict.ok, errors: tamperVerdict.errors },
     };
   }
   return result;
@@ -698,12 +932,23 @@ export async function drill(options = {}) {
     restoreStartedAt: null,
   };
   const sqlite = await loadSqlite();
+  const crypto = await loadControlPlaneCrypto();
+  // Seeded mode uses a fresh per-run master key so the seeded workspace key is
+  // genuinely encrypted and usable only after restore. --db mode reuses the
+  // caller's key when present; without it the ciphertext is not exercised.
+  const masterKey = options.db
+    ? process.env.DIRGHA_MASTER_KEY?.trim() || null
+    : randomBytes(32).toString("base64");
   const summary = {
     schema: DRILL_SCHEMA,
     status: "fail",
     source: options.db ? "provided" : "seeded",
     node: process.version,
     nodeSqlite: Boolean(sqlite),
+    keyCustody: {
+      mode: options.db ? "caller-supplied-or-absent" : "per-run-test-master-key",
+      masterKeyPresent: Boolean(masterKey),
+    },
   };
   let scratch = null;
   let child = null;
@@ -725,6 +970,7 @@ export async function drill(options = {}) {
     mkdirSync(dataDir, { recursive: true });
 
     let databasePath = null;
+    let seeded = null;
     if (options.db) {
       const staged = stageDatabase(options.db, dataDir);
       databasePath = staged.databasePath;
@@ -732,9 +978,15 @@ export async function drill(options = {}) {
     } else {
       const schema = await loadControlPlaneSchema();
       databasePath = join(dataDir, "dirgha.db");
-      seedDatabase(databasePath, sqlite.DatabaseSync, schema.migrate);
+      seeded = seedDatabase(databasePath, sqlite.DatabaseSync, schema.migrate, { crypto, masterKey });
+      summary.seeded = {
+        workspaceKeyFingerprint: seeded.keyFingerprint,
+        evidenceBundleId: seeded.bundleId,
+        receiptCount: seeded.receiptCount,
+        signedEvidence: true,
+      };
     }
-    const env = childEnv(options.db ? databasePath : null);
+    const env = childEnv(options.db ? databasePath : null, masterKey);
 
     const backupStartedAt = Date.now();
     const backup = runChild(BACKUP_SCRIPT, ["--data-dir", dataDir, "--out", bundleDir], env);
@@ -759,7 +1011,14 @@ export async function drill(options = {}) {
     }
 
     const verifyStartedAt = Date.now();
-    const verified = await verifyRestored({ bundleDir, restoredDir, DatabaseSync: sqlite.DatabaseSync });
+    const verified = await verifyRestored({
+      bundleDir,
+      restoredDir,
+      DatabaseSync: sqlite.DatabaseSync,
+      crypto,
+      masterKey,
+      expectSeededKey: !options.db,
+    });
     marks.verifyMs = Date.now() - verifyStartedAt;
     summary.checks = {
       backupExitCode: backup.status,
@@ -768,6 +1027,14 @@ export async function drill(options = {}) {
     };
     summary.bundle = verified.bundle;
     summary.restored = verified.restored;
+    summary.restoredKey = verified.key;
+    summary.restoredEvidence = {
+      present: verified.evidence.present,
+      signed: verified.evidence.present ? true : false,
+      signerFingerprint: verified.evidence.present
+        ? `key:sha256:${verified.evidence.signerFingerprint}`
+        : null,
+    };
 
     const failed = Object.entries(verified.checks).filter(([, value]) => value !== true && value !== "ok");
     if (failed.length > 0) {
@@ -783,7 +1050,7 @@ export async function drill(options = {}) {
     const spawnStartedAt = Date.now();
     child = spawn(process.execPath, [settings.serverEntry], {
       cwd: REPO_ROOT,
-      env: serviceEnv(join(restoredDir, verified.bundle.database), port),
+      env: serviceEnv(join(restoredDir, verified.bundle.database), port, masterKey),
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -824,6 +1091,7 @@ export async function drill(options = {}) {
       const credential = prepareRestoredCredential({
         databasePath: join(restoredDir, verified.bundle.database),
         DatabaseSync: sqlite.DatabaseSync,
+        keyCheck: verified.key,
       });
       summary.restoredState = credential.checked
         ? await verifyRestoredApi({
@@ -831,6 +1099,7 @@ export async function drill(options = {}) {
             credential,
             databasePath: join(restoredDir, verified.bundle.database),
             DatabaseSync: sqlite.DatabaseSync,
+            crypto,
           })
         : { checked: false, reason: credential.reason };
     } catch (error) {
@@ -935,7 +1204,10 @@ function printHuman(summary) {
       );
       console.log(
         summary.restoredState.evidence.checked
-          ? `restored-state: evidence ${summary.restoredState.evidence.id} served by the API and equal to the restored row`
+          ? `restored-state: evidence ${summary.restoredState.evidence.id} verified cryptographically ` +
+              `(${summary.restoredState.evidence.verification.verified}/${summary.restoredState.evidence.verification.receiptCount} receipts, ` +
+              `${summary.restoredState.evidence.trustedKeyFingerprint}); tampered copy rejected=` +
+              `${summary.restoredState.evidence.tamperedEvidenceRejected}`
           : `restored-state: evidence not exercised (${summary.restoredState.evidence.reason})`,
       );
     } else if (summary.restoredState) {

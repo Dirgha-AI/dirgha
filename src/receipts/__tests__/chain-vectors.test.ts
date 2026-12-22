@@ -410,7 +410,6 @@ describe("receipt chain vectors", () => {
     for (const tree of vectors.merkle.trees) {
       const leaves = tree.leaves_hex.map((leaf) => Buffer.from(leaf, "hex"));
       expect(new MerkleTree(leaves).rootHex(), `size ${tree.size}`).toBe(tree.root_hex);
-      const merkle = new MerkleTree(leaves);
       for (const inclusion of tree.inclusion) {
         const bundle = {
           kind: "inclusion" as const,

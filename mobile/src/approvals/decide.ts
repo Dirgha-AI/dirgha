@@ -39,6 +39,7 @@ export type ApprovalPhase =
   | "queued"
   | "conflict"
   | "expired"
+  | "cancelled"
   | "unauthorized"
   | "failed";
 
@@ -78,6 +79,9 @@ export interface ApprovalRoundTripOptions {
   ackTimeoutMs?: number;
 }
 
+/** A withdrawn record is terminal: nothing can be decided on it any more. */
+const CANCELLED_MESSAGE = "This approval was cancelled. Nothing was decided.";
+
 export function phaseForStatus(status: ApprovalStatus): ApprovalPhase {
   switch (status) {
     case "pending":
@@ -87,6 +91,24 @@ export function phaseForStatus(status: ApprovalStatus): ApprovalPhase {
       return "acked";
     case "expired":
       return "expired";
+    case "cancelled":
+      return "cancelled";
+  }
+}
+
+/** The one honest sentence for a state the record already reached. */
+function terminalMessage(status: ApprovalStatus): string {
+  switch (status) {
+    case "pending":
+      return "This approval is still pending. Retry.";
+    case "approved":
+      return "Approved. The agent is continuing.";
+    case "refused":
+      return "Denied. The agent was told.";
+    case "expired":
+      return "This approval expired.";
+    case "cancelled":
+      return CANCELLED_MESSAGE;
   }
 }
 
@@ -153,7 +175,10 @@ export class ApprovalRoundTrip {
       return { kind: "in_flight" };
     }
     if (approval.status !== "pending") {
-      this.setState({ phase: phaseForStatus(approval.status) });
+      this.setState({
+        phase: phaseForStatus(approval.status),
+        ...(approval.status === "cancelled" ? { message: CANCELLED_MESSAGE } : {}),
+      });
       return { kind: "already_decided", approval };
     }
     if (this.isExpired(approval)) {
@@ -178,7 +203,21 @@ export class ApprovalRoundTrip {
     const replayed = new Map<string, ApprovalSummary>();
     const report = await this.outbox.drain(async (item) => {
       const result = await this.send({ approvalId: item.approvalId }, item.decision, item.idempotencyKey);
-      if (result.kind === "ok") replayed.set(item.approvalId, result.approval);
+      if (result.kind === "ok") {
+        if (result.approval.status === "cancelled") {
+          // Withdrawn while the item sat in the outbox: show the terminal state
+          // instead of pretending the queued decision applied.
+          if (this.state?.approval.id === item.approvalId) {
+            this.setState({
+              approval: result.approval,
+              phase: "cancelled",
+              message: CANCELLED_MESSAGE,
+            });
+          }
+        } else {
+          replayed.set(item.approvalId, result.approval);
+        }
+      }
       return result;
     }, this.clock.now());
 
@@ -204,7 +243,7 @@ export class ApprovalRoundTrip {
       this.setState({
         approval: { ...approval, status },
         phase: phaseForStatus(status),
-        message: status === "approved" ? "Approved. The agent is continuing." : "Denied. The agent was told.",
+        message: terminalMessage(status),
       });
     } else if (ack.kind === "expired") {
       this.setState({
@@ -319,6 +358,13 @@ export class ApprovalRoundTrip {
   }
 
   private async awaitAck(approval: ApprovalSummary, decision: ApprovalDecision): Promise<DecideOutcome> {
+    // A withdrawn record is terminal: waiting for an ack that will never come
+    // would leave the sheet retrying forever.
+    if (approval.status === "cancelled") {
+      this.keys.delete(mapKey(approval.id, decision));
+      this.setState({ approval, phase: "cancelled", message: CANCELLED_MESSAGE });
+      return { kind: "already_decided", approval };
+    }
     this.setState({
       approval,
       phase: "awaiting_ack",
@@ -367,10 +413,11 @@ export class ApprovalRoundTrip {
 
     // Somebody else decided first (or the event disagrees with us): refresh.
     const fresh = (await this.refresh(approval.id)) ?? { ...approval, status: ack.status };
+    const terminal = fresh.status === "expired" || fresh.status === "cancelled";
     this.setState({
       approval: fresh,
-      phase: fresh.status === "expired" ? "expired" : "conflict",
-      message: `This approval was already ${fresh.status}.`,
+      phase: terminal ? phaseForStatus(fresh.status) : "conflict",
+      message: terminal ? terminalMessage(fresh.status) : `This approval was already ${fresh.status}.`,
     });
     return { kind: "already_decided", approval: fresh };
   }
@@ -380,10 +427,14 @@ export class ApprovalRoundTrip {
       this.setState({ approval, phase: "expired", message: "This approval expired." });
       return { kind: "expired", approval };
     }
+    if (approval.status === "cancelled") {
+      this.setState({ approval, phase: "cancelled", message: CANCELLED_MESSAGE });
+      return { kind: "already_decided", approval };
+    }
     this.setState({
       approval,
       phase: "acked",
-      message: approval.status === "approved" ? "Approved. The agent is continuing." : "Denied. The agent was told.",
+      message: terminalMessage(approval.status),
     });
     return { kind: "acked", approval };
   }
@@ -408,7 +459,11 @@ export class ApprovalRoundTrip {
     this.setState({
       approval: fresh,
       phase: phaseForStatus(fresh.status),
-      message: message ?? `This approval was already ${fresh.status}.`,
+      message:
+        message ??
+        (fresh.status === "cancelled"
+          ? CANCELLED_MESSAGE
+          : `This approval was already ${fresh.status}.`),
     });
     return { kind: "already_decided", approval: fresh };
   }
