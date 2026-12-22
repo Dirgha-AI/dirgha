@@ -170,6 +170,16 @@ primitives in `src/receipts/merkle.ts`.
   bind the payload to the originating decision. The log head is pinned with a
   signed `dirgha.guard.decision-log.head.v1` record (`count` + `head`), which
   is what makes prefix truncation detectable; see `docs/GUARD.md` §3.
+* **Guard rule proposals** (`src/security/findings-to-rule.ts`): a scan
+  finding maps to a `deny`/`ask` rule proposal bound to a `policy_override`
+  approval by digest. Approval emits `guard.rule-approved` and application
+  emits `guard.rule-applied` canonical receipts; both verify offline with
+  `verifyGuardRuleReceipt`. The proposal itself is a draft, not a rule.
+* **Pay spend decisions** (`src/pay/`): `pay.spend.decision` is written
+  before the rail runs (a receipt failure refuses the spend) and
+  `pay.spend.outcome` after it. Both are canonical receipts over a
+  deterministic intent digest; the module holds no keys and the external
+  rail stays behind `PayRailClient`.
 
 ### Honest `legacy-unchecked` state
 

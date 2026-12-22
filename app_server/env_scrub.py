@@ -16,12 +16,13 @@ The rules live in two places while the Rust conversion is in flight:
   ``fixtures/exec-env/launcher-scrub-v1.json``.
 
 Setting ``DIRGHA_RUST_EXEC_ENV`` opts into the Rust CLI: the value is either a
-path to the ``dirgha-hostd`` binary or ``1``/``auto`` to resolve it from
-``PATH`` (then next to the frozen bundle, then the repo release build). The
-Python implementation stays the default, and it is also the fallback: a
-missing binary, non-zero exit, unparseable output, or a delta that disagrees
-with the local implementation all fall back to Python with one logged reason
-instead of applying a wrong delta.
+path to the ``dirgha-hostd`` binary or ``1``/``auto`` to resolve it from the
+frozen sidecar bundle (the directory holding the frozen sidecar executable,
+which is where ``desktop/scripts/build-sidecar.py`` copies it), then ``PATH``,
+then the repo release build. The Python implementation stays the default, and
+it is also the fallback: a missing binary, non-zero exit, unparseable output,
+or a delta that disagrees with the local implementation all fall back to
+Python with one logged reason instead of applying a wrong delta.
 """
 
 from __future__ import annotations
@@ -145,29 +146,67 @@ def _apply_delta(
     target.update(updated)
 
 
+def _hostd_executable_name() -> str:
+    """The bundled binary's filename on this platform."""
+    return f"{_HOSTD_BINARY}.exe" if os.name == "nt" else _HOSTD_BINARY
+
+
+def _bundled_hostd_path() -> Path | None:
+    """The bundle-relative location written by ``desktop/scripts/build-sidecar.py``.
+
+    The release binary is copied beside the frozen sidecar executable (the
+    onedir root), which is the directory Tauri ships as the ``app-server/``
+    resource. ``None`` outside a frozen bundle: unpackaged runs must not resolve
+    a bundle path that does not exist.
+    """
+    if not getattr(sys, "frozen", False):
+        return None
+    return Path(sys.executable).resolve().parent / _hostd_executable_name()
+
+
+def _repo_release_hostd_path() -> Path:
+    # Repo build output, relative to this package: app_server/ → repo root.
+    return (
+        Path(__file__).resolve().parent.parent
+        / "target"
+        / "release"
+        / _hostd_executable_name()
+    )
+
+
+def _searched_hostd_locations() -> str:
+    locations = []
+    if getattr(sys, "frozen", False):
+        locations.append("the frozen sidecar bundle")
+    locations.append("PATH")
+    locations.append("the repo target/release build")
+    return ", ".join(locations)
+
+
 def _resolve_hostd(flag: str) -> str | None:
-    """Resolve the flag value to a hostd binary, or None when it is missing."""
+    """Resolve the flag value to a hostd binary, or None when it is missing.
+
+    An explicit path is honoured as given. ``1``/``auto`` resolves the bundled
+    copy inside a frozen sidecar first (packaged builds must prefer the binary
+    that shipped with them), then ``PATH``, then the repo release build.
+    """
     if flag not in _AUTO_FLAG_VALUES:
         candidate = Path(flag)
         if candidate.is_file():
             return str(candidate)
         return shutil.which(flag)
 
+    bundled = _bundled_hostd_path()
+    if bundled is not None and bundled.is_file():
+        return str(bundled)
+
     found = shutil.which(_HOSTD_BINARY)
     if found:
         return found
 
-    candidates: list[Path] = []
-    if getattr(sys, "frozen", False):
-        # Frozen onedir bundle: the sidecar executable and its siblings.
-        candidates.append(Path(sys.executable).resolve().parent / _HOSTD_BINARY)
-    # Repo build output, relative to this package: app_server/ → repo root.
-    candidates.append(
-        Path(__file__).resolve().parent.parent / "target" / "release" / _HOSTD_BINARY
-    )
-    for candidate in candidates:
-        if candidate.is_file():
-            return str(candidate)
+    repo_build = _repo_release_hostd_path()
+    if repo_build.is_file():
+        return str(repo_build)
     return None
 
 
@@ -267,7 +306,8 @@ def scrub_launcher_env(
             target,
             remove,
             updated,
-            f"{RUST_EXEC_ENV_FLAG}={flag!r}: {_HOSTD_BINARY} binary not found",
+            f"{RUST_EXEC_ENV_FLAG}={flag!r}: {_HOSTD_BINARY} binary not found "
+            f"(searched {_searched_hostd_locations()}); using the Python scrub",
         )
 
     try:

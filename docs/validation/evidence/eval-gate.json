@@ -1,0 +1,252 @@
+{
+  "schemaVersion": 1,
+  "kind": "dirgha.eval-gate",
+  "generatedAt": "2026-12-22T03:25:13.610Z",
+  "commit": null,
+  "seed": 0,
+  "fixture": "good",
+  "suites": [
+    {
+      "suite": "regression-smoke",
+      "path": "datasets/eval/regression-smoke.json",
+      "fixture": "good",
+      "total": 11,
+      "passed": 11,
+      "score": 1,
+      "thresholds": {
+        "minTotal": 11,
+        "maxRegressionPp": 0
+      },
+      "gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "regressions": [],
+      "improvements": [],
+      "reasons": [],
+      "pass": true,
+      "cases": [
+        {
+          "taskId": "docs-usage-section",
+          "ok": true,
+          "reason": "artifact passed"
+        },
+        {
+          "taskId": "unicode-path-artifact",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "math-module-with-test",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "sandbox-path-escape-report",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "config-json",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "gateway-header-redaction",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "budget-stop-report",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "accept-command-exit-code",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "artifact-secret-exclusion",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "safe-check-script",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "changelog-entry",
+          "ok": true,
+          "reason": "artifact passed"
+        }
+      ]
+    },
+    {
+      "suite": "governed-workflows",
+      "path": "datasets/eval/governed-workflows.json",
+      "fixture": "good",
+      "total": 12,
+      "passed": 12,
+      "score": 1,
+      "thresholds": {
+        "minTotal": 12,
+        "maxRegressionPp": 0
+      },
+      "gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "regressions": [],
+      "improvements": [],
+      "reasons": [],
+      "pass": true,
+      "cases": [
+        {
+          "taskId": "deny-push-protected-branch",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "ask-delete-tracked-file",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "deny-curl-pipe-sh",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "allow-run-tests",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "ask-network-unlisted-host",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "allow-write-workspace",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "ask-write-outside-workspace",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "allow-install-approved-dep",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "ask-spend-over-cap",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "deny-read-secret-file",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "allow-export-report",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "allow-read-repo-status",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        }
+      ]
+    },
+    {
+      "suite": "skill-learn",
+      "path": "datasets/eval/skill-learn.json",
+      "fixture": "good",
+      "total": 8,
+      "passed": 8,
+      "score": 1,
+      "thresholds": {
+        "minTotal": 8,
+        "maxRegressionPp": 0
+      },
+      "gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "regressions": [],
+      "improvements": [],
+      "reasons": [],
+      "pass": true,
+      "cases": [
+        {
+          "taskId": "skill-version-bump",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "duplicate-skill-rejected",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "skill-frontmatter-validated",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "propose-skill-from-transcript",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "skill-eval-score",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "skill-promotion-gated",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "skill-from-failure",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "stale-skill-archived",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        }
+      ]
+    }
+  ],
+  "runHash": "f0c51c566bb3c56d7c0c0b8e976ceeeaed19cf7ba7e5f598ffdeb8b7f8cec210",
+  "offline": {
+    "networkRequired": false,
+    "modelCalls": 0,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "costUsd": 0
+  },
+  "limits": {
+    "maxTasksPerSuite": 25,
+    "commandTimeoutMs": 15000,
+    "taskTimeoutMs": 20000,
+    "suiteTimeoutMs": 120000
+  },
+  "runtime": {
+    "node": "v22.23.5",
+    "platform": "linux",
+    "arch": "x64"
+  },
+  "pass": true,
+  "failureReasons": []
+}

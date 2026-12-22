@@ -301,5 +301,156 @@ class BuildVerifierTest(unittest.TestCase):
                 build._verify_bundle(Path("deepcode-app-server"))
 
 
+class HostdBundlingTest(unittest.TestCase):
+    """The optional Rust `dirgha-hostd` copied into the frozen sidecar bundle."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.destination = self.root / "app-server" / "dirgha-hostd"
+        # Keep the real environment out of these tests and pin the destination
+        # so no run can touch desktop/build/sidecar.
+        self._saved = {
+            name: os.environ.pop(name, None)
+            for name in (build.BUNDLE_HOSTD_ENV, build.HOSTD_PREBUILT_ENV)
+        }
+        self.addCleanup(self._restore_env)
+        # Keep the real resolver for the placement assertion.
+        self._real_hostd_bundle_path = build.hostd_bundle_path
+        patcher = mock.patch.object(
+            build, "hostd_bundle_path", return_value=self.destination
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _restore_env(self) -> None:
+        for name, value in self._saved.items():
+            if value is not None:
+                os.environ[name] = value
+
+    def _prebuilt(self, size: int = build.HOSTD_MIN_BYTES + 1) -> Path:
+        binary = self.root / "prebuilt" / "dirgha-hostd"
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_bytes(b"\x7fELF" + b"\0" * (size - 4))
+        binary.chmod(0o755)
+        return binary
+
+    def test_binary_name_covers_windows_targets(self) -> None:
+        self.assertEqual(build.hostd_binary_name("x86_64-pc-windows-msvc"), "dirgha-hostd.exe")
+        self.assertEqual(build.hostd_binary_name("x86_64-unknown-linux-gnu"), "dirgha-hostd")
+
+    def test_bundle_path_is_beside_the_sidecar_executable(self) -> None:
+        # The location env_scrub resolves in a frozen bundle: APP_SERVER_ROOT is
+        # the onedir root that holds the sidecar executable.
+        self.assertEqual(
+            build.APP_SERVER_ROOT / "dirgha-hostd",
+            self._real_hostd_bundle_path("x86_64-unknown-linux-gnu"),
+        )
+        self.assertEqual(
+            build.APP_SERVER_ROOT / "dirgha-hostd.exe",
+            self._real_hostd_bundle_path("x86_64-pc-windows-msvc"),
+        )
+
+    def test_mode_defaults_off_and_rejects_nonsense(self) -> None:
+        self.assertEqual(build.bundle_hostd_mode(), "off")
+        for value, expected in (
+            ("0", "off"),
+            ("false", "off"),
+            ("auto", "auto"),
+            ("1", "required"),
+            ("true", "required"),
+        ):
+            with self.subTest(value=value), mock.patch.dict(
+                os.environ, {build.BUNDLE_HOSTD_ENV: value}
+            ):
+                self.assertEqual(build.bundle_hostd_mode(), expected)
+        with mock.patch.dict(os.environ, {build.BUNDLE_HOSTD_ENV: "maybe"}):
+            with self.assertRaises(RuntimeError):
+                build.bundle_hostd_mode()
+
+    def test_off_bundles_nothing_and_does_not_build(self) -> None:
+        with mock.patch.object(build, "build_hostd", side_effect=AssertionError):
+            with mock.patch.object(build, "verify_hostd", side_effect=AssertionError):
+                self.assertIsNone(build.bundle_hostd("x86_64-unknown-linux-gnu"))
+        self.assertFalse(self.destination.exists())
+
+    def test_required_without_cargo_fails_the_build(self) -> None:
+        with mock.patch.dict(os.environ, {build.BUNDLE_HOSTD_ENV: "1"}), mock.patch.object(
+            build.shutil, "which", return_value=None
+        ):
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_hostd("x86_64-unknown-linux-gnu")
+        self.assertIn("cargo is not on PATH", str(caught.exception))
+
+    def test_auto_without_cargo_skips_with_an_explicit_reason(self) -> None:
+        with mock.patch.dict(os.environ, {build.BUNDLE_HOSTD_ENV: "auto"}), mock.patch.object(
+            build.shutil, "which", return_value=None
+        ), redirect_stdout(io.StringIO()) as out:
+            self.assertIsNone(build.bundle_hostd("x86_64-unknown-linux-gnu"))
+        self.assertIn("cargo is not on PATH", out.getvalue())
+        self.assertFalse(self.destination.exists())
+
+    def test_missing_prebuilt_path_fails_closed(self) -> None:
+        with mock.patch.dict(
+            os.environ, {build.HOSTD_PREBUILT_ENV: str(self.root / "absent")}
+        ):
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_hostd("x86_64-unknown-linux-gnu")
+        self.assertIn("does not exist", str(caught.exception))
+
+    def test_prebuilt_binary_is_verified_then_copied(self) -> None:
+        binary = self._prebuilt()
+        with mock.patch.dict(
+            os.environ, {build.HOSTD_PREBUILT_ENV: str(binary)}
+        ), mock.patch.object(build, "verify_hostd") as verify:
+            bundled = build.bundle_hostd("x86_64-unknown-linux-gnu")
+        self.assertEqual(bundled, self.destination)
+        self.assertTrue(self.destination.is_file())
+        verify.assert_called_once_with(binary)
+        if os.name != "nt":
+            self.assertTrue(os.access(self.destination, os.X_OK))
+
+    def test_truncated_prebuilt_binary_is_rejected(self) -> None:
+        binary = self._prebuilt(size=1024)
+        with mock.patch.dict(
+            os.environ, {build.HOSTD_PREBUILT_ENV: str(binary)}
+        ), mock.patch.object(build, "verify_hostd"):
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_hostd("x86_64-unknown-linux-gnu")
+        self.assertIn("below the", str(caught.exception))
+        self.assertFalse(self.destination.exists())
+
+    def test_verify_hostd_rejects_a_nonzero_exit(self) -> None:
+        completed = subprocess.CompletedProcess(
+            args=["dirgha-hostd", "scrub-env"], returncode=3, stdout="", stderr="boom"
+        )
+        with mock.patch.object(build.subprocess, "run", return_value=completed):
+            with self.assertRaises(RuntimeError) as caught:
+                build.verify_hostd(Path("dirgha-hostd"))
+        self.assertIn("exited 3", str(caught.exception))
+
+    def test_verify_hostd_rejects_a_wrong_delta(self) -> None:
+        completed = subprocess.CompletedProcess(
+            args=["dirgha-hostd", "scrub-env"],
+            returncode=0,
+            stdout=json.dumps({"remove": ["PATH"], "set": {}}),
+            stderr="",
+        )
+        with mock.patch.object(build.subprocess, "run", return_value=completed):
+            with self.assertRaises(RuntimeError):
+                build.verify_hostd(Path("dirgha-hostd"))
+
+    def test_verify_hostd_accepts_an_empty_delta(self) -> None:
+        completed = subprocess.CompletedProcess(
+            args=["dirgha-hostd", "scrub-env"],
+            returncode=0,
+            stdout=json.dumps({"remove": [], "set": {}}),
+            stderr="",
+        )
+        with mock.patch.object(build.subprocess, "run", return_value=completed):
+            build.verify_hostd(Path("dirgha-hostd"))
+
+
 if __name__ == "__main__":
     unittest.main()

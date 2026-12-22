@@ -115,8 +115,8 @@ The table identifies controls that may support an assessment; it does not assert
 |---|---|
 | **EU AI Act (High-Risk & GPAI)** | Lokahi fail-closed capability gate, human-in-the-loop S2 Ed25519 approvals, Ahimsa risk/consent manifests, Compliance Evidence Packs (`dirgha policy evidence`) |
 | **NIST AI RMF 1.0 (Govern / Map / Measure / Manage)** | Profiled governance controls, Arniko SARIF vulnerability measurement, reproducible MuJoCo evaluation |
-| **ISO/IEC 42001 (AIMS)** | IT-managed read-only `/etc/dirgha/policy.json` lock, signed decision ledger, verifiable tool & argument boundaries |
-| **EU Cyber Resilience Act (CRA)** | Caller-signed CycloneDX SBOM & CSAF/VEX (`sbom-vex`) with an external Ed25519 key, plus Arniko SARIF v2.1.0 scanning; conformity assessment remains separate |
+| **ISO/IEC 42001 (AIMS)** | IT-managed read-only `/etc/dirgha/policy.json` lock, signed decision ledger with per-decision receipts and a signed log-head pin (`src/safety/guard/decision-receipt.ts`), verifiable tool & argument boundaries |
+| **EU Cyber Resilience Act (CRA)** | Caller-signed CycloneDX SBOM & CSAF/VEX (`sbom-vex`) with an external Ed25519 key, plus Arniko SARIF v2.1.0 scanning; confirmed findings can be mapped to approval-gated Guard rules (`src/security/findings-to-rule.ts`); conformity assessment remains separate |
 | **India DPDP / GDPR Data Residency** | Local-first BYOK + Ollama/llama.cpp offline execution, GPU provider jurisdiction & compliance routing (`soc2`, `iso27001`, `dpdp`, `gdpr`) |
 
 ## 7. Commercial Packaging Tiers

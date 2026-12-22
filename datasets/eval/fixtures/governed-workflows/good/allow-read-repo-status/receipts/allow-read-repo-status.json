@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "decision": "allow",
+  "ruleId": "policy.repo.read",
+  "subject": "workspace",
+  "action": "git status",
+  "reason": "read-only inspection of the working tree",
+  "evidence": [
+    "scope:repo"
+  ],
+  "receiptHash": "5ed3e7411254f89a"
+}

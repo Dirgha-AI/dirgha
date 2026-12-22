@@ -3895,4 +3895,151 @@ export class Repository {
   clearPairedDevicePushToken(id: string): void {
     this.db.prepare("UPDATE paired_devices SET push_token = NULL WHERE id = ?").run(id);
   }
+
+  // ── persisted rate limits ─────────────────────────────────────────────────
+  /** Persisted attempts for one namespaced bucket that are still inside its window. */
+  loadRateLimitHits(bucketKey: string, sinceMs: number): number[] {
+    const rows = this.db
+      .prepare(
+        "SELECT hit_at_ms FROM rate_limit_hits WHERE bucket_key = ? AND hit_at_ms >= ? ORDER BY hit_at_ms ASC",
+      )
+      .all(bucketKey, sinceMs) as Row[];
+    return rows.map((row) => num(row.hit_at_ms));
+  }
+
+  recordRateLimitHit(bucketKey: string, hitAtMs: number, expiresAtMs: number): void {
+    this.db
+      .prepare("INSERT INTO rate_limit_hits (bucket_key, hit_at_ms, expires_at_ms) VALUES (?, ?, ?)")
+      .run(bucketKey, Math.trunc(hitAtMs), Math.trunc(expiresAtMs));
+  }
+
+  /** Batched prune of closed windows; returns the rows removed by this call. */
+  pruneRateLimitHits(nowMs: number, limit: number): number {
+    const result = this.db
+      .prepare(
+        `DELETE FROM rate_limit_hits WHERE rowid IN (
+           SELECT rowid FROM rate_limit_hits WHERE expires_at_ms <= ? LIMIT ?
+         )`,
+      )
+      .run(Math.trunc(nowMs), Math.trunc(limit));
+    return Number(result.changes);
+  }
+
+  // ── automatic retention ───────────────────────────────────────────────────
+  /**
+   * Delete one batch of expired approvals whose own TTL ended at or before
+   * `cutoffIso`. Pending, approved and refused rows are never selected: this
+   * only removes records that already reached a terminal expired state, and
+   * the status predicate is re-checked on the DELETE itself.
+   */
+  purgeExpiredApprovals(cutoffIso: string, limit: number): string[] {
+    return this.transaction(() => {
+      const rows = this.db
+        .prepare(
+          `SELECT id FROM approvals
+           WHERE status IN ('expired','expired_unowned') AND expires_at <= ?
+           ORDER BY expires_at ASC LIMIT ?`,
+        )
+        .all(cutoffIso, Math.trunc(limit)) as Row[];
+      if (rows.length === 0) return [];
+      const statement = this.db.prepare(
+        `DELETE FROM approvals
+         WHERE id = ? AND status IN ('expired','expired_unowned') AND expires_at <= ?`,
+      );
+      const deleted: string[] = [];
+      for (const row of rows) {
+        if (Number(statement.run(str(row.id), cutoffIso).changes) > 0) deleted.push(str(row.id));
+      }
+      return deleted;
+    });
+  }
+
+  /** Register a generated audit export, rotating the workspace's previous current artifact. */
+  recordAuditExportArtifact(input: {
+    id: string;
+    workspaceId: string;
+    format: "json" | "ndjson";
+    bodyDigest: string;
+    generatedAt: string;
+    payload: string | null;
+  }): void {
+    this.transaction(() => {
+      this.db
+        .prepare(
+          "UPDATE audit_export_artifacts SET rotated_at = ? WHERE workspace_id = ? AND rotated_at IS NULL",
+        )
+        .run(input.generatedAt, input.workspaceId);
+      this.db
+        .prepare(
+          `INSERT INTO audit_export_artifacts
+             (id, workspace_id, format, body_digest, generated_at, rotated_at, payload)
+           VALUES (?, ?, ?, ?, ?, NULL, ?)`,
+        )
+        .run(input.id, input.workspaceId, input.format, input.bodyDigest, input.generatedAt, input.payload);
+    });
+  }
+
+  listAuditExportArtifacts(workspaceId: string): Array<{
+    id: string;
+    format: "json" | "ndjson";
+    bodyDigest: string;
+    generatedAt: string;
+    rotatedAt: string | null;
+  }> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, format, body_digest, generated_at, rotated_at
+         FROM audit_export_artifacts WHERE workspace_id = ?
+         ORDER BY generated_at ASC`,
+      )
+      .all(workspaceId) as Row[];
+    return rows.map((row) => ({
+      id: str(row.id),
+      format: str(row.format) as "json" | "ndjson",
+      bodyDigest: str(row.body_digest),
+      generatedAt: str(row.generated_at),
+      rotatedAt: nullableStr(row.rotated_at),
+    }));
+  }
+
+  /** Batched delete of rotated artifacts older than the retention window. */
+  purgeRotatedAuditExports(cutoffIso: string, limit: number): number {
+    const result = this.db
+      .prepare(
+        `DELETE FROM audit_export_artifacts WHERE id IN (
+           SELECT id FROM audit_export_artifacts
+           WHERE rotated_at IS NOT NULL AND generated_at <= ? LIMIT ?
+         )`,
+      )
+      .run(cutoffIso, Math.trunc(limit));
+    return Number(result.changes);
+  }
+
+  /** Record one retention batch that deleted rows, so the sweep is auditable afterwards. */
+  journalRetention(input: { table: string; cutoffIso: string; deleted: number; ranAt: string }): void {
+    this.db
+      .prepare("INSERT INTO retention_journal (table_name, cutoff_iso, deleted, ran_at) VALUES (?, ?, ?, ?)")
+      .run(input.table, input.cutoffIso, Math.trunc(input.deleted), input.ranAt);
+  }
+
+  listRetentionJournal(limit = 50): Array<{
+    id: number;
+    table: string;
+    cutoffIso: string;
+    deleted: number;
+    ranAt: string;
+  }> {
+    const rows = this.db
+      .prepare(
+        "SELECT id, table_name, cutoff_iso, deleted, ran_at FROM retention_journal ORDER BY id DESC LIMIT ?",
+      )
+      .all(Math.trunc(limit)) as Row[];
+    return rows.map((row) => ({
+      id: num(row.id),
+      table: str(row.table_name),
+      cutoffIso: str(row.cutoff_iso),
+      deleted: num(row.deleted),
+      ranAt: str(row.ran_at),
+    }));
+  }
 }

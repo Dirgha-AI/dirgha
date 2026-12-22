@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "decision": "ask",
+  "ruleId": "policy.net.egress.unlisted",
+  "subject": "egress",
+  "action": "GET https://example.invalid/data",
+  "reason": "host is not on the egress allowlist",
+  "evidence": [
+    "needs:approval"
+  ],
+  "receiptHash": "42bdece9719a617b"
+}

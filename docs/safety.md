@@ -75,13 +75,29 @@ configuration errors and fail closed.
 The adapter capability matrix exposes five tiers with honest runtime
 availability and reason:
 
-| Tier | FS isolation | Network deny | pids/memory caps | seccomp | Snapshot |
-|---|---|---|---|---|---|
-| `off` (noop) | no | no | no | no | no |
-| `bwrap` (Linux) | yes | yes | cgroup v2 where available | x86_64/aarch64 | no |
-| `seatbelt` (macOS) | yes | yes | no | no | no |
-| `landlock-stub` (Linux) | unavailable (native helper not shipped) | — | — | — | — |
-| `windows-unavailable` | unavailable (no JobObject helper) | — | — | — | — |
+| Tier | FS isolation | Network deny | Egress allowlist | pids/memory caps | seccomp | Snapshot |
+|---|---|---|---|---|---|---|
+| `off` (noop) | no | no | `unavailable` | no | no | no |
+| `bwrap` (Linux) | yes | yes | `not-enforced` (policy recorded, no destination filter) | cgroup v2 where available | x86_64/aarch64 | no |
+| `seatbelt` (macOS) | yes | yes | `not-enforced` (policy recorded, no destination filter) | no | no | no |
+| `landlock-stub` (Linux) | unavailable (native helper not shipped) | — | `unavailable` | — | — | — |
+| `windows-unavailable` | unavailable (no JobObject helper) | — | `unavailable` | — | — | — |
+
+Egress allowlist policy is a configuration-time contract, not an OS filter yet.
+`EgressPolicy` (`src/safety/sandbox/egress.ts`) is default-deny: only explicit
+`host`, `host:port` or CIDR entries are allowed and loopback is explicitly
+allowed or denied (deny by default). Wildcards, URLs, paths, userinfo,
+out-of-range ports, `/0` and duplicate entries throw `EgressPolicyError` when
+the policy is resolved — before any command is built, never at exec time.
+Policies come from `DIRGHA_SANDBOX_EGRESS_ALLOW` (comma separated) and
+`DIRGHA_SANDBOX_EGRESS_LOOPBACK=allow|deny`, or an explicit `egress` policy.
+Because no shipped tier filters by destination, an allowlist request is
+narrowed to a full network deny on bwrap, Seatbelt and container instead of
+being widened to unrestricted egress; tier reporting says `not-enforced`
+honestly, and `off`/`landlock-stub`/`windows-unavailable` say `unavailable`.
+A tier that ever claims `enforced` must pass an `probeEgress` probe or
+`describeSandboxAdapter` refuses the claim. Per-destination enforcement is
+planned per tier.
 
 The Linux bwrap tier starts from an empty tmpfs root and populates only a
 minimal read-only runtime (`/usr`, `/bin`, `/lib`, `/lib64`, and the dynamic
@@ -143,8 +159,11 @@ test name instead of silently passing. A machine-readable snapshot from the
   `/proc` is a fresh PID-namespace view, not a full sysctl boundary; seccomp
   is a default-allow blocklist rather than a complete syscall allowlist; pids
   and memory caps depend on a writable cgroup v2 hierarchy and are reported
-  `false` honestly when absent. There is no egress domain allowlist/proxy, no
-  per-session secret broker, and no filesystem/memory snapshot or restore.
+  `false` honestly when absent. The egress allowlist policy layer is
+  implemented and reported, but bwrap does not filter by destination: an
+  allowlist request narrows to the existing all-or-nothing network deny and
+  reports `not-enforced`. There is no egress proxy, no per-session secret
+  broker, and no filesystem/memory snapshot or restore.
 - `seatbelt` (macOS): process-level profile with FS/network rules; pids/memory
   caps and seccomp are not provided, and this tier is not exercised by the
   Linux red-team run.
@@ -156,9 +175,11 @@ test name instead of silently passing. A machine-readable snapshot from the
 **Limits.** bwrap and Seatbelt are process-level isolation sharing the host
 kernel; they are not a VM/microVM boundary and are not marketed as safe for
 hostile multi-tenant code. `landlock-stub` and `windows-unavailable` report
-unavailable rather than claiming containment. There is no egress domain
-allowlist/proxy, no per-session secret broker, no filesystem/memory snapshot
-or restore, and no microVM tier yet; those remain separate work.
+unavailable rather than claiming containment. The egress allowlist policy layer
+is implemented and reported per tier; OS-level per-destination enforcement is
+planned and not claimed. There is no egress proxy, no per-session secret
+broker, no filesystem/memory snapshot or restore, and no microVM tier yet;
+those remain separate work.
 
 ## Privacy
 

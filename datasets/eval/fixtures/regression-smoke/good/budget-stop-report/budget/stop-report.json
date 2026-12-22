@@ -1,0 +1,5 @@
+{
+  "stopped": true,
+  "reason": "wall-clock budget exceeded",
+  "maxWallMs": 120000
+}

@@ -150,6 +150,8 @@
     "orch-schedule": "node scripts/orch-schedule.mjs",
     "test:orch-schedule": "node --test scripts/orch-schedule.test.mjs",
     "docs:truth": "node scripts/docs-truth.mjs",
+    "redteam:catalog": "node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/redteam-catalog.mjs --write",
+    "redteam:catalog:check": "node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/redteam-catalog.mjs --check",
     "docs:evidence": "node scripts/evidence-index.mjs --write",
     "docs:evidence:check": "node scripts/evidence-index.mjs --check",
     "check:modules": "node scripts/module-manifest-check.mjs",
@@ -167,7 +169,9 @@
     "sdk:typecheck": "npm --prefix packages/sdk run typecheck",
     "sdk:test": "npm --prefix packages/sdk run test",
     "protocol:generate": "node desktop/scripts/generate-protocol.mjs",
-    "protocol:check": "node desktop/scripts/generate-protocol.mjs --check"
+    "protocol:check": "node desktop/scripts/generate-protocol.mjs --check",
+    "eval:ci": "node scripts/run-eval-ci.mjs",
+    "eval:ci:evidence": "node scripts/run-eval-ci.mjs --evidence docs/validation/evidence/eval-gate.json"
   },
   "optionalDependencies": {
     "@xenova/transformers": "^2.17.2",

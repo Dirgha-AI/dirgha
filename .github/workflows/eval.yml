@@ -15,9 +15,9 @@ jobs:
   eval:
     name: Offline eval regression
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
@@ -29,10 +29,15 @@ jobs:
       - name: Build
         run: npm run build
       - name: Eval gate self-tests
+        # Includes planted-regression, missing-case, unexpected-pass and
+        # two-run determinism checks for the scoring gate.
         run: node --test scripts/__tests__/run-eval-ci.test.mjs
-      - name: Run offline eval gate
-        run: node scripts/run-eval-ci.mjs
-      - name: Upload eval report
+      - name: Run offline eval gate (all suites, seeded)
+        # No network and no model calls: every case runs through the
+        # deterministic fixture executor. Fails the job on any per-suite
+        # regression, missing case or unexpected pass.
+        run: node scripts/run-eval-ci.mjs --seed 0 --evidence eval-ci-report/eval-gate.json
+      - name: Upload eval artifact
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
