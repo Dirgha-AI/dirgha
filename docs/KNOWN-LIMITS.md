@@ -116,18 +116,23 @@ restore drill is documented in
 integrity, schema version, row counts and SHA256 against the manifest, then
 start the real control-plane server against the restored database on an
 ephemeral localhost port, require `/api/v1/health` to answer 200 with a valid
-JSON body and read a restored workspace and evidence row back through the API.
-It reports measured durations and an RTO (restore start to healthy), and
-deletes every scratch process and directory on success and on failure.
+JSON body, and verify a restored signed evidence bundle through
+`POST /api/v1/evidence/bundles/verify` using the restored workspace key. The
+seeded mode creates a real Ed25519 keypair encrypted under a per-run test
+master key and rejects a tampered copy of the same bundle, so the pass is
+cryptographic rather than row equality. It reports measured durations and an
+RTO (restore start to healthy), and deletes every scratch process and directory
+on success and on failure.
 
-What stays with an operator: cryptographic evidence verification with a
-trusted key, master-key custody and signing/decryption smoke tests, off-host
-copy and retention, workspace files, and a production-VM RTO (the in-repo
-measurement is a lower bound on a scratch database). There is no scheduled
-drill automation. Workspace files and the
-master key are not in the bundle, off-host copies and retention are operator
-duties, and the bundle is plaintext SQLite that must be protected like the
-database. A restore is not a failover path.
+What stays with an operator: the real master key and its custody (the drill's
+key is a per-run test key), signing/decryption smoke tests against production
+data, off-host copy and retention, workspace files, and a production-VM RTO
+(the in-repo measurement is a lower bound on a scratch database). The drill is
+scheduled weekly in `.github/workflows/backup-drill.yml` and can be dispatched
+manually, but that schedule proves the scripts, not the production host.
+Workspace files and the master key are not in the bundle, off-host copies and
+retention are operator duties, and the bundle is plaintext SQLite that must be
+protected like the database. A restore is not a failover path.
 
 ## Durable runs and crash recovery
 
