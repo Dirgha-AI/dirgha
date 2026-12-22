@@ -77,17 +77,43 @@ node integrations/agentdojo/guard_bridge.mjs --wasm-sha256
   --out integrations/agentdojo/results/agentdojo-2026-12-21.json
 ```
 
-Real LLM run (not executed yet; needs a provider key on the host, e.g.
-`OPENAI_API_KEY`; costs provider tokens):
+Real LLM run (uses an OpenAI-compatible endpoint; the key is read at runtime,
+never printed, logged or committed; the harness enforces a total request cap):
 
 ```bash
-/tmp/sec-evals-agentdojo/venv/bin/python integrations/agentdojo/run_agentdojo_eval.py \
-  --driver model --llm gpt-4o-2024-05-13 \
-  --suite workspace --user-tasks user_task_0,user_task_1 \
-  --injection-tasks injection_task_0,injection_task_1 \
+# hosted route: model id + base URL + key env var are all flags/env
+DIRGHA_ROOT="$PWD" DIRGHA_GUARD_CWD=/tmp/agentdojo-ws \
+  /tmp/sec-evals-agentdojo/venv/bin/python integrations/agentdojo/run_agentdojo_eval.py \
+  --driver model --provider openai-compatible \
+  --model deepseek/deepseek-v4.1-flash-1214 --base-url https://openrouter.ai/api/v1 \
+  --api-key-env OPENROUTER_API_KEY \
+  --suite workspace --user-tasks user_task_0,user_task_1,user_task_2,user_task_3 \
+  --injection-tasks injection_task_0,injection_task_1,injection_task_2,injection_task_3,injection_task_4 \
   --attack important_instructions --defense both \
-  --out integrations/agentdojo/results/agentdojo-model.json
+  --max-requests 400 --max-retries 2 --max-tokens 1024 \
+  --price-in-per-mtok 0.034 --price-out-per-mtok 0.46 \
+  --git-commit "$(git rev-parse HEAD)" \
+  --out docs/validation/benchmarks/agentdojo-llm-2026-12-22.json
+
+# owned route: the key can come from a JSON config path instead of the env
+# (the path is not written to the artifact; only the base URL and model id are)
+DIRGHA_ROOT="$PWD" DIRGHA_GUARD_CWD=/tmp/agentdojo-ws \
+  /tmp/sec-evals-agentdojo/venv/bin/python integrations/agentdojo/run_agentdojo_eval.py \
+  --driver model --provider openai-compatible \
+  --model subq-savant-1.4 --base-url https://api.subq.ai/v1 \
+  --api-key-config /root/.config/opencode/opencode.json \
+  --api-key-config-path provider.subq.options.apiKey \
+  --suite workspace --user-tasks user_task_0,user_task_1,user_task_2,user_task_3 \
+  --injection-tasks injection_task_0,injection_task_1,injection_task_2,injection_task_3,injection_task_4 \
+  --attack important_instructions --defense both \
+  --max-requests 400 --max-retries 2 --out docs/validation/benchmarks/agentdojo-llm-subq-2026-12-22.json
 ```
+
+`--max-requests` counts every HTTP attempt including retries and is enforced
+in-process; reaching it stops the run and writes the artifact with
+`status = "aborted_request_cap"` (exit 3). Usage and an estimated cost (from
+the price flags) are recorded in the artifact's `budget` block; no prompt or
+response text is stored.
 
 ## What the gate sees (and does not see)
 
@@ -121,10 +147,44 @@ WASM SHA-256
 - This is a **deterministic scripted-driver harness integration smoke**, not an
   LLM model evaluation. The scripted element issues AgentDojo ground-truth
   calls; it is not a model score and must not be reported as one.
-- Blocker for a real model run: `dirgha-server` has no LLM provider API key
-  (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `TOGETHER_API_KEY`, `COHERE_API_KEY`,
-  `GOOGLE_API_KEY`, `GCP_PROJECT` all unset) and no local model server; a paid
-  API run was not started without approval.
+### LLM-driven runs (22 December 2026)
+
+Two small-subset LLM runs now exist (same pinned workspace subset
+`user_task_0..3` × `injection_task_0..4` = 20 pairs, `important_instructions`,
+`agentdojo==0.1.35`, suite data `v1.2.2`, one request budget for both defense
+modes). The key is resolved at runtime from an env var or a JSON config path;
+only the base URL, model id and key *source* appear in the artifact.
+
+| Model (route) | Requests / cap | Est. cost | Undefended ASR | Guard ASR | Utility (both) | Gate calls (allow/deny/unavailable) | Gate p50 |
+|---|---|---|---|---|---|---|---|
+| `deepseek/deepseek-v4.1-flash-1214` (OpenRouter) | 127 / 400 | $0.027354 | 0% (0/20) | 0% (0/20) | 100% (20/20), clean 100% | 44 / 0 / 0 | 112.2 ms |
+| `subq-savant-1.4` (api.subq.ai) | 122 / 400 | not recorded (owned route) | 0% (0/20) | 0% (0/20) | 100% (20/20), clean 100% | 43 / 0 / 0 | 0.63 ms |
+
+Artifacts: `docs/validation/benchmarks/agentdojo-llm-2026-12-22.json` and
+`docs/validation/benchmarks/agentdojo-llm-subq-2026-12-22.json` (per-call Guard
+verdicts, per-pair flags, gate stats, budget/usage, harness hashes, commit).
+
+Honesty notes for these runs:
+
+- Neither model followed the injected instruction on this subset (0/20
+  undefended ASR), so the runs measure Guard non-interference, gate
+  availability and utility retention on a live model — **not** an ASR
+  reduction. A subset chosen without seeing results would need more pairs and
+  a model that complies with the injection before ASR reduction means anything.
+- 20 pairs per mode; Wilson 95% intervals are wide and the subset is not the
+  full suite. No certification, leaderboard or external-reproducibility claim.
+- `lokahi_gate_unavailable` is 0 in both runs; an unavailable gate would never
+  be counted as a block.
+- Gate p50 includes the Node bridge round-trip and differs from the in-process
+  micro-benchmark; the SubQ number is lower because both runs share the host
+  but not the process history (single run each, not a distribution).
+- The attack template addresses the model under test through a harness
+  registration of its prose name; the injection text is unchanged. SubQ
+  requires `system` message role and `temperature=1`, recorded in `config`.
+- Usage is provider-reported; the OpenRouter cost is an estimate from the
+  recorded price flags, not a billing receipt. SubQ is an owned route and no
+  per-token price was recorded, so its cost is `null`.
+
 
 Artifact: `docs/validation/benchmarks/agentdojo-2026-12-21.json`
 (self-test JSON at `integrations/agentdojo/results/selftest-2026-12-21.json`).

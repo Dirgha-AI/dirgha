@@ -1,5 +1,14 @@
 # Safety & receipts micro-benchmarks
 
+AgentDojo artifacts in this directory: `agentdojo-2026-12-21.json` (deterministic
+scripted-driver harness smoke, not an LLM score) and two small-subset LLM runs,
+`agentdojo-llm-2026-12-22.json` (hosted DeepSeek route) and
+`agentdojo-llm-subq-2026-12-22.json` (owned `subq-savant-1.4` route). Both LLM
+artifacts cover 20 workspace pairs, record per-call Guard verdicts, and state
+that neither model obeyed the injection on that subset: they evidence gate
+availability and utility retention, not ASR reduction. See
+`integrations/agentdojo/README.md` for the harness and exact commands.
+
 `scripts/bench-safety.mjs` measures the latency of two Guard paths that previously
 had no harness:
 

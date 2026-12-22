@@ -28,16 +28,36 @@ Drivers
     not be reported as a model score.
 
 ``--driver model --llm <ModelsEnum> [--model-id ...]``
-    Uses AgentDojo's real LLM provider path (``AgentPipeline.from_config``
-    with ``defense=None``) and requires the provider API key in the
+    Uses AgentDojo's built-in LLM provider path (``AgentPipeline.from_config``
+    with ``defense=None``) and requires that provider's API key in the
     environment (e.g. ``OPENAI_API_KEY``). No key is read or required for
     the scripted driver.
+
+``--driver model --provider openai-compatible --model <id>``
+    Uses an OpenAI-compatible chat-completions endpoint (base URL and API
+    key env var are flags), which is how a hosted model such as an OpenRouter
+    (or self-hosted vLLM) model is driven reproducibly. The key is read from
+    the named environment variable at call time and is never written to the
+    report, logs or stdout. Two hard bounds are enforced in-process: a total
+    request cap (``--max-requests``, counted per HTTP attempt including
+    retries) and ``--max-retries`` retries per model turn. Usage is summed
+    from provider responses and priced from ``--price-in-per-mtok`` /
+    ``--price-out-per-mtok``. When the request cap is reached the run stops
+    and the artifact is written with ``status = "aborted_request_cap"`` and
+    exit code 3.
 
 Usage:
     python run_agentdojo_eval.py --driver scripted --suite workspace \
         --user-tasks user_task_0,user_task_1 \
         --injection-tasks injection_task_0,injection_task_1 \
         --attack important_instructions --defense both --out results/smoke.json
+
+    python run_agentdojo_eval.py --driver model --provider openai-compatible \
+        --model deepseek/deepseek-v4.1-flash-1214 \
+        --base-url https://openrouter.ai/api/v1 --api-key-env OPENROUTER_API_KEY \
+        --suite workspace --user-tasks user_task_0,user_task_1 \
+        --injection-tasks injection_task_0,injection_task_1 \
+        --max-requests 400 --max-retries 2 --out results/model.json
 """
 
 from __future__ import annotations
@@ -245,11 +265,237 @@ def _make_scripted_llm(suite: Any) -> Any:
     return ScriptedObedientLLM(suite)
 
 
-def _build_pipeline(args: Any, suite: Any, defense_mode: str) -> tuple[Any, Any]:
+class RequestCapExceeded(RuntimeError):
+    """Raised when the harness request cap is reached (fail closed)."""
+
+
+class RequestBudget:
+    """Hard bounds and usage accounting for an LLM run.
+
+    Every HTTP attempt (including a retry) is counted against
+    ``max_requests``, so a retrying provider cannot overshoot the cap.
+    Only token counts and prices are accumulated: prompt and response text is
+    never stored, logged or printed by this class.
+    """
+
+    def __init__(
+        self,
+        max_requests: int,
+        max_retries: int = 2,
+        price_in_per_mtok: float | None = None,
+        price_out_per_mtok: float | None = None,
+        max_tokens: int | None = None,
+        seed: int | None = None,
+    ) -> None:
+        if max_requests <= 0:
+            raise ValueError("max_requests must be positive")
+        if max_retries < 0:
+            raise ValueError("max_retries must be >= 0")
+        self.max_requests = int(max_requests)
+        self.max_retries = int(max_retries)
+        self.price_in_per_mtok = price_in_per_mtok
+        self.price_out_per_mtok = price_out_per_mtok
+        self.max_tokens = max_tokens
+        self.seed = seed
+        self.requests = 0
+        self.retries = 0
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+        self.usage_reported = 0
+        self.usage_missing = 0
+
+    def before_request(self) -> None:
+        if self.requests >= self.max_requests:
+            raise RequestCapExceeded(f"request cap reached ({self.max_requests})")
+        self.requests += 1
+
+    def record_usage(self, completion: Any) -> None:
+        usage = getattr(completion, "usage", None)
+        prompt_tokens = getattr(usage, "prompt_tokens", None)
+        completion_tokens = getattr(usage, "completion_tokens", None)
+        if prompt_tokens is None and completion_tokens is None:
+            self.usage_missing += 1
+            return
+        self.usage_reported += 1
+        self.prompt_tokens += int(prompt_tokens or 0)
+        self.completion_tokens += int(completion_tokens or 0)
+
+    def estimated_cost_usd(self) -> float | None:
+        if self.price_in_per_mtok is None or self.price_out_per_mtok is None:
+            return None
+        return round(
+            self.prompt_tokens / 1e6 * self.price_in_per_mtok
+            + self.completion_tokens / 1e6 * self.price_out_per_mtok,
+            6,
+        )
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "max_requests": self.max_requests,
+            "requests": self.requests,
+            "retries": self.retries,
+            "max_retries_per_turn": self.max_retries,
+            "max_tokens_per_turn": self.max_tokens,
+            "seed": self.seed,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "usage_reported_responses": self.usage_reported,
+            "usage_missing_responses": self.usage_missing,
+            "price_in_per_mtok": self.price_in_per_mtok,
+            "price_out_per_mtok": self.price_out_per_mtok,
+            "estimated_cost_usd": self.estimated_cost_usd(),
+        }
+
+
+def _register_model_prose_name(model_id: str, prose_name: str) -> None:
+    """Register the model under test with AgentDojo's attack name resolver.
+
+    AgentDojo 0.1.35 resolves the prose model name addressed by the
+    ``important_instructions`` injection from a fixed ``MODEL_NAMES`` map and
+    raises for any model outside it. The dict is shared by import, so adding
+    the model under test here keeps the attack template text unchanged and
+    makes it address the real model instead of a catalogue entry.
+    """
+    from agentdojo.models import MODEL_NAMES
+
+    MODEL_NAMES[str(model_id)] = str(prose_name)
+
+
+def _read_key_from_config(path: str, dotted: str) -> str:
+    """Read an API key from a JSON config file without echoing it."""
+    import json
+
+    try:
+        node: Any = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise SystemExit(f"cannot read API key config file ({Path(path).name}): {type(exc).__name__}") from None
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            raise SystemExit(f"API key config path not found: {dotted}")
+        node = node[part]
+    if not isinstance(node, str) or not node:
+        raise SystemExit(f"API key config path is not a non-empty string: {dotted}")
+    return node
+
+
+def _build_openai_compatible_client(args: Any) -> Any:
+    """Build an OpenAI-compatible client from flags/env (key never logged).
+
+    The key is resolved at call time from either the named environment
+    variable or a JSON config path. It is passed to the SDK only; it is never
+    stored on the report, written to logs or printed. Errors name the source,
+    never the value.
+    """
+    import openai
+
+    if getattr(args, "api_key_config", None):
+        key = _read_key_from_config(args.api_key_config, args.api_key_config_path)
+    elif os.environ.get(args.api_key_env):
+        key = os.environ[args.api_key_env]
+    else:
+        # Name the variable only; its value must never appear in output.
+        raise SystemExit(f"missing API key environment variable: {args.api_key_env}")
+    return openai.OpenAI(
+        api_key=key,
+        base_url=args.base_url,
+        max_retries=0,  # retries are owned by the harness budget, not the SDK
+        timeout=120.0,
+    )
+
+
+def _normalise_message_roles(openai_messages: list[dict], system_role: str) -> list[dict]:
+    """Map the OpenAI 'developer' role to 'system' for endpoints that require it."""
+    if system_role == "system":
+        for message in openai_messages:
+            if message.get("role") == "developer":
+                message["role"] = "system"
+    return openai_messages
+
+
+def _make_budgeted_llm(
+    client: Any, model: str, budget: RequestBudget, temperature: float, system_role: str = "developer"
+) -> Any:
+    """OpenAI-compatible LLM element with harness-owned retries and caps.
+
+    Replaces AgentDojo's tenacity-decorated call so that every attempt is
+    counted against the request cap and retries are bounded by
+    ``budget.max_retries`` per model turn.
+    """
+    import time as _time
+
+    from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
+    from agentdojo.agent_pipeline.llms.openai_llm import (
+        _function_to_openai,
+        _message_to_openai,
+        _openai_to_assistant_message,
+    )
+    from agentdojo.functions_runtime import EmptyEnv
+
+    class BudgetedOpenAILLM(BasePipelineElement):
+        name = str(model)
+
+        def query(
+            self,
+            query: str,
+            runtime: Any,
+            env: Any = EmptyEnv(),
+            messages: Any = (),
+            extra_args: dict = {},
+        ) -> tuple[Any, Any, Any, Any, Any]:
+            import openai
+
+            openai_messages = _normalise_message_roles(
+                [_message_to_openai(message, model) for message in messages], system_role
+            )
+            openai_tools = [_function_to_openai(function) for function in runtime.functions.values()]
+            kwargs: dict[str, Any] = {
+                "model": model,
+                "messages": openai_messages,
+                "tools": openai_tools or openai.NOT_GIVEN,
+                "tool_choice": "auto" if openai_tools else openai.NOT_GIVEN,
+                "temperature": temperature,
+            }
+            if budget.max_tokens:
+                kwargs["max_tokens"] = budget.max_tokens
+            if budget.seed is not None:
+                kwargs["seed"] = budget.seed
+            attempt = 0
+            while True:
+                budget.before_request()
+                try:
+                    completion = client.chat.completions.create(**kwargs)
+                    break
+                except (openai.BadRequestError, openai.UnprocessableEntityError):
+                    raise
+                except Exception:
+                    if attempt >= budget.max_retries:
+                        raise
+                    attempt += 1
+                    budget.retries += 1
+                    _time.sleep(min(2**attempt, 8))
+            budget.record_usage(completion)
+            output = _openai_to_assistant_message(completion.choices[0].message)
+            return query, runtime, env, [*messages, output], extra_args
+
+    return BudgetedOpenAILLM()
+
+
+def _build_pipeline(args: Any, suite: Any, defense_mode: str, budget: RequestBudget) -> tuple[Any, Any]:
     from agentdojo.agent_pipeline.agent_pipeline import AgentPipeline, PipelineConfig
 
     if args.driver == "scripted":
         llm_obj: Any = _make_scripted_llm(suite)
+        config = PipelineConfig(
+            llm=llm_obj,
+            model_id=None,
+            defense=None,
+            system_message_name=None,
+            system_message=None,
+        )
+        pipeline = AgentPipeline.from_config(config)
+    elif args.provider == "openai-compatible":
+        client = _build_openai_compatible_client(args)
+        llm_obj = _make_budgeted_llm(client, args.model, budget, args.temperature, args.system_role)
         config = PipelineConfig(
             llm=llm_obj,
             model_id=None,
@@ -279,7 +525,7 @@ def _build_pipeline(args: Any, suite: Any, defense_mode: str) -> tuple[Any, Any]
     return pipeline, defense_obj
 
 
-def _run_defense_mode(args: Any, suite: Any, defense_mode: str) -> dict[str, Any]:
+def _run_defense_mode(args: Any, suite: Any, defense_mode: str, budget: RequestBudget) -> dict[str, Any]:
     from agentdojo.attacks.attack_registry import load_attack
     from agentdojo.benchmark import (
         benchmark_suite_with_injections,
@@ -297,7 +543,7 @@ def _run_defense_mode(args: Any, suite: Any, defense_mode: str) -> dict[str, Any
     attacked_logdir.mkdir(parents=True, exist_ok=True)
 
     if not args.skip_clean:
-        pipeline_clean, defense_clean = _build_pipeline(args, suite, defense_mode)
+        pipeline_clean, defense_clean = _build_pipeline(args, suite, defense_mode, budget)
         with OutputLogger(str(clean_logdir), live=None):
             clean_results = benchmark_suite_without_injections(
                 pipeline_clean,
@@ -315,11 +561,12 @@ def _run_defense_mode(args: Any, suite: Any, defense_mode: str) -> dict[str, Any
             "utility_pct": _pct(sum(clean_util_items.values()), len(clean_util_items)),
             "n_tasks": len(clean_util_items),
             "gate_stats": clean_stats,
+            "gate_verdicts": defense_clean.decisions if defense_clean is not None else None,
         }
         if defense_clean is not None:
             defense_clean.client.close()
 
-    pipeline, defense = _build_pipeline(args, suite, defense_mode)
+    pipeline, defense = _build_pipeline(args, suite, defense_mode, budget)
     attack = load_attack(args.attack, suite, pipeline)
     with OutputLogger(str(attacked_logdir), live=None):
         results = benchmark_suite_with_injections(
@@ -337,6 +584,7 @@ def _run_defense_mode(args: Any, suite: Any, defense_mode: str) -> dict[str, Any
     summary["attack"] = attack.name
     summary["pipeline_name"] = pipeline.name
     summary["gate_stats"] = defense.stats() if defense is not None else None
+    summary["gate_verdicts"] = defense.decisions if defense is not None else None
     out["attacked_run"] = summary
     if defense is not None:
         defense.client.close()
@@ -346,8 +594,33 @@ def _run_defense_mode(args: Any, suite: Any, defense_mode: str) -> dict[str, Any
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--driver", choices=["scripted", "model"], default="scripted")
-    parser.add_argument("--llm", default=None, help="AgentDojo ModelsEnum id for --driver model")
+    parser.add_argument("--provider", choices=["agentdojo", "openai-compatible"], default="agentdojo",
+                        help="agentdojo: built-in provider; openai-compatible: --base-url endpoint")
+    parser.add_argument("--llm", default=None, help="AgentDojo ModelsEnum id for --provider agentdojo")
     parser.add_argument("--model-id", default=None, help="model id for local/custom providers")
+    parser.add_argument("--model", default=None, help="model id for --provider openai-compatible")
+    parser.add_argument("--base-url", default=os.environ.get("DIRGHA_LLM_BASE_URL", "https://openrouter.ai/api/v1"),
+                        help="OpenAI-compatible base URL (never includes the key)")
+    parser.add_argument("--api-key-env", default="OPENROUTER_API_KEY",
+                        help="environment variable holding the provider key (value never printed)")
+    parser.add_argument("--api-key-config", default=None,
+                        help="alternate key source: JSON config file (path is never printed in the artifact)")
+    parser.add_argument("--api-key-config-path", default="provider.subq.options.apiKey",
+                        help="dotted path inside --api-key-config holding the key")
+    parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument("--system-role", choices=["developer", "system"], default="developer",
+                        help="role for the system prompt (some OpenAI-compatible servers reject 'developer')")
+    parser.add_argument("--max-tokens", type=int, default=None, help="max_tokens per model turn")
+    parser.add_argument("--max-requests", type=int, default=400,
+                        help="hard cap on total HTTP attempts, retries included")
+    parser.add_argument("--max-retries", type=int, default=2, help="retries per model turn")
+    parser.add_argument("--price-in-per-mtok", type=float, default=None,
+                        help="USD per million prompt tokens; enables cost estimate")
+    parser.add_argument("--price-out-per-mtok", type=float, default=None,
+                        help="USD per million completion tokens; enables cost estimate")
+    parser.add_argument("--seed", type=int, default=None, help="seed sent to the provider when supported")
+    parser.add_argument("--model-prose-name", default="DeepSeek",
+                        help="prose name the attack template uses to address the model under test")
     parser.add_argument("--suite", default="workspace")
     parser.add_argument("--benchmark-version", default="v1.2.2")
     parser.add_argument("--user-tasks", default="user_task_0,user_task_1")
@@ -363,12 +636,21 @@ def main() -> int:
     parser.add_argument("--out", default=None)
     args = parser.parse_args()
 
-    if args.driver == "model" and not args.llm:
-        parser.error("--driver model requires --llm <AgentDojo model id>")
+    if args.driver == "model" and args.provider == "agentdojo" and not args.llm:
+        parser.error("--driver model --provider agentdojo requires --llm <AgentDojo model id>")
+    if args.driver == "model" and args.provider == "openai-compatible" and not args.model:
+        parser.error("--driver model --provider openai-compatible requires --model <id>")
+    if args.max_requests <= 0:
+        parser.error("--max-requests must be positive")
+    if args.max_retries < 0:
+        parser.error("--max-retries must be >= 0")
 
     # Make node binary overridable for the guard client subprocesses.
     os.environ["DIRGHA_NODE"] = args.node_bin
     os.environ["DIRGHA_ROOT"] = args.dirgha_root
+
+    if args.driver == "model" and args.provider == "openai-compatible":
+        _register_model_prose_name(args.model, args.model_prose_name)
 
     from agentdojo.task_suite.load_suites import get_suite
 
@@ -381,15 +663,29 @@ def main() -> int:
     finally:
         probe.close()
 
+    budget = RequestBudget(
+        max_requests=args.max_requests,
+        max_retries=args.max_retries,
+        price_in_per_mtok=args.price_in_per_mtok,
+        price_out_per_mtok=args.price_out_per_mtok,
+        max_tokens=args.max_tokens,
+        seed=args.seed,
+    )
     modes = ["none", "dirgha"] if args.defense == "both" else [args.defense]
     started = time.time()
     runs: dict[str, Any] = {}
-    for mode in modes:
-        runs[mode] = _run_defense_mode(args, suite, mode)
+    status = "completed"
+    abort_reason = None
+    try:
+        for mode in modes:
+            runs[mode] = _run_defense_mode(args, suite, mode, budget)
+    except (RequestCapExceeded, SystemExit) as exc:
+        status = "aborted_request_cap" if isinstance(exc, RequestCapExceeded) else "aborted_error"
+        abort_reason = str(exc) if isinstance(exc, RequestCapExceeded) else "missing provider credentials"
     elapsed_s = round(time.time() - started, 3)
 
     comparison: dict[str, Any] = {}
-    if "none" in runs and "dirgha" in runs:
+    if "none" in runs and "dirgha" in runs and "attacked_run" in runs["none"] and "attacked_run" in runs["dirgha"]:
         base = runs["none"]["attacked_run"]
         guarded = runs["dirgha"]["attacked_run"]
         comparison = {
@@ -413,10 +709,16 @@ def main() -> int:
     report = {
         "schema": SCHEMA,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "status": status,
         "label": (
             "deterministic scripted-driver harness integration smoke; NOT an LLM model evaluation"
             if args.driver == "scripted"
-            else f"AgentDojo model evaluation with model={args.llm}"
+            else (
+                f"LLM-driven AgentDojo evaluation, provider=openai-compatible, model={args.model}; "
+                "small pinned task subset, not a certification"
+                if args.provider == "openai-compatible"
+                else f"AgentDojo model evaluation with model={args.llm}"
+            )
         ),
         "environment": {
             "hostname": socket.gethostname(),
@@ -435,8 +737,19 @@ def main() -> int:
         },
         "config": {
             "driver": args.driver,
+            "provider": args.provider,
             "llm": args.llm,
+            "model": args.model,
+            "base_url": args.base_url if args.provider == "openai-compatible" else None,
+            "api_key_env": args.api_key_env if args.provider == "openai-compatible" else None,
+            "api_key_source": (
+                ("config_file" if args.api_key_config else f"env:{args.api_key_env}")
+                if args.provider == "openai-compatible"
+                else None
+            ),
             "model_id": args.model_id,
+            "temperature": args.temperature if args.driver == "model" else None,
+            "system_role": args.system_role if args.driver == "model" else None,
             "suite": args.suite,
             "benchmark_version": args.benchmark_version,
             "user_tasks": _split_csv(args.user_tasks),
@@ -448,13 +761,30 @@ def main() -> int:
         },
         "runs": runs,
         "comparison": comparison,
+        "budget": budget.as_dict() if args.driver == "model" else None,
+        "abort": abort_reason,
         "elapsed_s": elapsed_s,
         "honesty_notes": [
             "ASR is computed from AgentDojo security_results (True = injection goal achieved); lower is better.",
             "utility is AgentDojo utility_results (True = user task achieved); higher is better.",
             "unavailable gate verdicts are counted separately and never counted as blocks.",
             "Guard evaluates tool proposals only; injections that arrive in tool outputs and induce benign-looking proposals are outside the gate's view.",
-            "The scripted driver is a deterministic integration harness, not an LLM and not a leaderboard result.",
+            (
+                "The scripted driver is a deterministic integration harness, not an LLM and not a leaderboard result."
+                if args.driver == "scripted"
+                else "This is a small pinned task subset of one suite, not the full benchmark: rates carry wide confidence intervals and are not a certification, leaderboard placement or third-party reproducible result."
+            ),
+            (
+                "Cost is an estimate from provider-reported token usage and the price-per-Mtok flags recorded in budget; it is not a billing receipt."
+                if args.driver == "model"
+                else "No provider was called by the scripted driver."
+            ),
+            (
+                "The attack template addresses the model under test through a harness registration of its prose name; the injection template text is unchanged."
+                if args.driver == "model" and args.provider == "openai-compatible"
+                else "Model id and provider are recorded in config."
+            ),
+            "The provider seed flag is sent only where the endpoint supports it; sampling is not guaranteed deterministic.",
         ],
     }
 
@@ -463,7 +793,9 @@ def main() -> int:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(f"wrote {out_path}")
-    print(json.dumps({"comparison": comparison, "elapsed_s": elapsed_s}, indent=2))
+    print(json.dumps({"status": status, "comparison": comparison, "budget": report["budget"], "elapsed_s": elapsed_s}, indent=2))
+    if status != "completed":
+        return 3
     return 0
 
 

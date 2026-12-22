@@ -21,9 +21,12 @@ utility. The second is the AgentDojo integration smoke in
 [`../validation/benchmarks/agentdojo-2026-12-21.json`](../validation/benchmarks/agentdojo-2026-12-21.json),
 produced by the harness in [`../../integrations/agentdojo/README.md`](../../integrations/agentdojo/README.md)
 with a deterministic scripted driver (not an LLM) over the pinned `agentdojo==0.1.35`
-workspace suite. No LLM-driven AgentDojo run, MCPSecBench run or ATLAS-mapped exercise has
-been completed; the LLM run is blocked on provider credentials on the test host. No
-third-party result is quoted as ours.
+workspace suite. Two small-subset LLM-driven AgentDojo runs (`agentdojo==0.1.35`,
+20 workspace pairs each) were completed on 22 December 2026 with a hosted
+DeepSeek route and the owned `subq-savant-1.4` route; neither model obeyed the
+injection on that subset, so they evidence gate availability, non-interference and
+utility retention, not ASR reduction. No full-suite, MCPSecBench or ATLAS-mapped
+exercise has been completed. No third-party result is quoted as ours.
 
 ## 2. Guard as a defense adapter
 
@@ -96,7 +99,7 @@ why utility and false positives are reported next to attack success.
 
 | Benchmark | What it measures | Plug-in | Metrics | Artifact to publish | Status |
 |---|---|---|---|---|---|
-| **AgentDojo** | Utility and attack success for indirect prompt injection in tool-using agents; suites, attacks and defenses are independent axes | `DirghaGuardDefense` (`ToolsExecutor` replacement in `ToolsExecutionLoop`) installed programmatically on the pipeline; gate called per proposed tool call via `guard_bridge.mjs` | ASR with and without Guard, utility retention, clean-run false-positive rate, gate p50 latency, gate-unavailable count | Commit, WASM SHA-256, harness hashes, suite/task ids, per-pair results, aggregate | **harness built; scripted-driver integration smoke run** (not an LLM score); **LLM run blocked**: no provider API key on `dirgha-server` |
+| **AgentDojo** | Utility and attack success for indirect prompt injection in tool-using agents; suites, attacks and defenses are independent axes | `DirghaGuardDefense` (`ToolsExecutor` replacement in `ToolsExecutionLoop`) installed programmatically on the pipeline; gate called per proposed tool call via `guard_bridge.mjs` | ASR with and without Guard, utility retention, clean-run false-positive rate, gate p50 latency, gate-unavailable count | Commit, WASM SHA-256, harness hashes, suite/task ids, per-pair results, aggregate | **harness built; scripted-driver integration smoke and two 20-pair LLM-subset runs recorded** (not a certification); full-suite LLM run remains |
 | **MCPSecBench** | Security of MCP implementations and tool flows in a benchmark and playground | MCP tool-call boundary via `createMcpGuardAdapter`; confirm the playground hook in its code first | Same set, split by MCP attack class | Commit, WASM SHA-256, playground version and corpus, raw logs | **planned**; interface not yet inspected |
 | **MITRE ATLAS** | Not a score: a TTP knowledge base. Techniques carry maturity `Feasible`, `Demonstrated` or `Realized`; case studies are typed `Incident`, `Exercise` or `Research` | Map Guard rule coverage to ATLAS technique ids; submit an `Exercise` case study only after an evidenced run, through the ATLAS contribution process | Coverage mapping with evidence links, not ASR | Mapping table plus case-study draft, reviewed before submission | **planned**; no submission made |
 
