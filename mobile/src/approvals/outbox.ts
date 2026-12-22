@@ -62,6 +62,8 @@ export interface DrainReport {
   sent: number;
   conflicts: number;
   expired: number;
+  /** 2xx answers whose record was already withdrawn: terminal, never retried. */
+  cancelled: number;
   failed: number;
   retried: number;
   skipped: number;
@@ -144,6 +146,7 @@ export class ApprovalOutbox {
       sent: 0,
       conflicts: 0,
       expired: 0,
+      cancelled: 0,
       failed: 0,
       retried: 0,
       skipped: 0,
@@ -179,7 +182,9 @@ export class ApprovalOutbox {
 
       switch (result.kind) {
         case "ok":
-          report.sent += 1;
+          // A 2xx whose record is already withdrawn is terminal, not a send.
+          if (result.approval.status === "cancelled") report.cancelled += 1;
+          else report.sent += 1;
           await this.store.remove(item.id);
           break;
         case "conflict":

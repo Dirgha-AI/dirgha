@@ -191,15 +191,20 @@ approval endpoints. It supports an injected `fetchImpl`, clock, `baseUrl`,
   `expired`, transport failure → `offline`, anything else → `error` with a
   retryable flag (`408`/`425`/`429`/`5xx` retryable);
 - `idempotencyKey` verbatim and the mobile `baseVersion` before a decision.
-  The control-plane decide route has no atomic compare-and-set yet, so the
-  bridge refuses a changed `baseVersion` on a pre-flight read and also sends
-  the value on the wire; the documented race remains (see Remaining UN4
-  follow-ups).
+  `baseVersion` is the server's `version` field whenever the DTO carries one,
+  and only falls back to `action.inputDigest`/`hostDigest` for a server that
+  does not send it. The control-plane decide route has no atomic
+  compare-and-set yet, so the bridge refuses a changed `baseVersion` on a
+  pre-flight read and also sends the value on the wire; the documented race
+  remains (see Remaining UN4 follow-ups). Making `version` authoritative is a
+  server-side CAS change in the control plane, not part of this surface.
 
-The mobile sheet has no `cancelled` presentation, so a record whose canonical
-status is `cancelled` fails closed with `unsupported_approval_record` instead
-of being relabelled denied or expired. The bearer token is only placed in the
-request header and is never logged or included in an error message.
+The mobile sheet renders `cancelled` as its own terminal state: the title,
+live message and described hint say the record was withdrawn, both actions stay
+in the DOM with `aria-disabled="true"`, no two-step confirm is armed and no
+decision is sent. A cancelled record is never relabelled denied or expired. The
+bearer token is only placed in the request header and is never logged or
+included in an error message.
 
 ### Adapter approval-request wiring
 
@@ -324,11 +329,13 @@ match; no SDK-persisted digest is compared across upgrades.
 - Wire the interactive TUI prompt to the quorum collector; it remains
   single-approver (one human at one terminal). The SDK gate is wired (below).
 - Mobile surface adapter wiring is implemented
-  (`mobile/src/approvals/control-plane-api.ts`, above). Remains: the
-  control-plane decide route has no atomic `baseVersion` compare-and-set, so
-  the mobile pre-flight check is advisory and a change between read and decide
-  is still possible; and the mobile sheet does not yet render a `cancelled`
-  record, so those fail closed instead of showing a state.
+  (`mobile/src/approvals/control-plane-api.ts`, above), and the sheet renders a
+  terminal `cancelled` record (approve/deny disabled, nothing sent). Remains:
+  the control-plane decide route has no atomic `baseVersion` compare-and-set,
+  so the mobile pre-flight check is advisory and a change between read and
+  decide is still possible; the surface now prefers the DTO's `version` field,
+  but the server-side CAS that makes it authoritative is a separate
+  control-plane change.
 
 ## Desktop approval center canonical rendering (implemented)
 
