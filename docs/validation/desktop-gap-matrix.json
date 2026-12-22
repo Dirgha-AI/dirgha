@@ -1,8 +1,8 @@
 {
   "schema": "dirgha.desktop-gap-matrix/v1",
   "date": "2026-12-22",
-  "revision": "2026-12-22 S17-S21 evidence refresh (S21 a11y re-sweep)",
-  "source": "Dated status (2026-12-22); row statuses are not re-derived per row here. Every evidence path below is a repository-relative file present in this worktree. `rows` keeps the 34 desktop feature gaps carried from the internal dated status; `crossCutting` records the accessibility, performance and CI-gate items no feature row covers, refreshed against S7-S21 commits (S17-3 `ff545018`, S18-2 `27fbbcef`, S18-3 `19029d39`, S18-4/S18-5 `bc0fe1b1`, S21-1 `d44811c5`, S21-2 `ecf55c6a`, S21-3 `f2e9682e`). No test suite was executed while refreshing this artifact (execution is restricted to the Linux host), so every test claim here is a file-and-commit claim, not a run result.",
+  "revision": "2026-12-22 S17-S22 evidence refresh (S21 a11y re-sweep + memory/bundle/exec-env gates)",
+  "source": "Dated status (2026-12-22, repository HEAD `d7b9c472`); each `unverified` row was re-audited against files present in this worktree. Every evidence path below is a repository-relative file present in this worktree. `rows` keeps the 34 desktop feature gaps carried from the internal dated status; `crossCutting` records the accessibility, performance and CI-gate items no feature row covers, refreshed against S7-S22 commits (S17-3 `ff545018`, S18-2 `27fbbcef`, S18-3 `19029d39`, S18-4/S18-5 `bc0fe1b1`, S20-3 `8fc2687e`, S20-4 `8fc2687e`, S21-1 `d44811c5`, S21-2 `ecf55c6a`, S21-3 `f2e9682e`, axe docs `fac4b7ea`, memory gate `e47ac4e4` (#301), exec-env parity `6082d745` (#302), CI repair `7dca2099` (#299), Rust exec-env scrub `28f68dd4`). No test suite was executed while refreshing this artifact (execution is restricted to the Linux host), so every test claim here is a file-and-commit claim, not a run result recorded in this artifact.",
   "statusLegend": {
     "verified": "Class IMPLEMENTED+VERIFIED (test-level or rendered evidence cited in the row).",
     "unverified": "Class IMPLEMENTED-UNVERIFIED (code or partial evidence exists; a named check is outstanding).",
@@ -11,10 +11,10 @@
   "crossCuttingLegend": "Same three statuses, applied to cross-surface items that are not one of the 34 feature rows. `verified` needs a test or rendered artifact cited in the entry; a landed CSS/code change with no test or capture stays `unverified` and names the outstanding check.",
   "summary": {
     "total": 34,
-    "verified": 16,
-    "unverified": 18,
+    "verified": 17,
+    "unverified": 17,
     "notStarted": 0,
-    "percentVerified": 47.1,
+    "percentVerified": 50,
     "crossCutting": {
       "total": 16,
       "verified": 10,
@@ -32,7 +32,7 @@
         "docs/experience/KEYBOARD-AND-A11Y.md",
         "docs/experience/HIG-CHECKLIST.md"
       ],
-      "note": "Rule landed in S7 (`6e623dfd`): `--target-size-min: 24px` applied to `:where(button:has(> svg))`. Scoped to icon-only buttons with a direct SVG child; token is not emitted from `design/tokens.json`; no automated target-size assertion and no real-browser measurement. Kept open for the check, not for the rule."
+      "note": "Rule landed in S7 (`6e623dfd`): `--target-size-min: 24px` applied to `:where(button:has(> svg))`. Scoped to icon-only buttons with a direct SVG child; the token is still not emitted from `design/tokens.json` (it appears only in `desktop/src/styles/tokens.css` and `KeyboardShortcutsDialog.module.css`), and there is still no automated target-size assertion and no real-browser measurement — the S21 axe sweep does not check WCAG 2.2 2.5.8. Kept open for the check, not for the rule."
     },
     {
       "id": "A11Y-02",
@@ -56,7 +56,7 @@
         "desktop/src/features/inspector/InspectorKeyboard.test.tsx",
         "docs/experience/KEYBOARD-AND-A11Y.md"
       ],
-      "note": "S7 `5d4d6400`: `.tabs` scrolls horizontally with a thin scrollbar, edge fade and a reduced-motion override, and the active tab is scrolled into view on every change (instant on restored tab). The roving tabindex is unit-tested; no test pins the reveal and no screenshot postdates the fix (`desktop/evidence/responsive-matrix/INDEX.md` predates it), so the row stays open."
+      "note": "S7 `5d4d6400`: `.tabs` scrolls horizontally with a thin scrollbar, edge fade and a reduced-motion override, and the active tab is scrolled into view on every change (instant on restored tab). The roving tabindex is unit-tested in `InspectorKeyboard.test.tsx`; nothing there pins the active-tab reveal, and no committed capture postdates the fix (`desktop/evidence/responsive-matrix/INDEX.md` and `desktop/evidence/screenshots/` both predate it and carry no Inspector tab-strip scene), so the row stays open."
     },
     {
       "id": "A11Y-04",
@@ -109,7 +109,7 @@
         "desktop/src/App.tsx",
         "docs/experience/INDUSTRY-STANDARDS.md"
       ],
-      "note": "S10 `8d47e344`: `CommandPalette` is `lazy(() => import(...))` behind `Suspense`, so `cmdk` leaves the eager graph. No test asserts the chunk split and the effect on boot-to-ready has not been measured; the boot-ready budget row is still claimed-unverified."
+      "note": "S10 `8d47e344`: `CommandPalette` is `lazy(() => import(...))` behind `Suspense`, so `cmdk` leaves the eager graph. The committed bundle evidence (`desktop/evidence/bundle-budget/check.json`, `measure.json`) records chunk sizes and gates a per-chunk budget, but no entry names `cmdk`/palette and no test asserts the split, so the split is still a code-reading claim. Boot-to-ready effect remains unmeasured and the boot-ready budget row is still claimed-unverified."
     },
     {
       "id": "A11Y-09",
@@ -146,7 +146,7 @@
         "desktop/src/features/__tests__/a11y-semantics.test.tsx",
         "docs/experience/INDUSTRY-STANDARDS.md"
       ],
-      "note": "S11 `bdea9998` added the plan and a dependency-free role/name semantics test. S15 `dc2ac7af` implemented the plan's jsdom stage: `axe-core` `4.14.1` is an exact `devDependencies` entry in `desktop/package.json`, `desktop/src/features/__tests__/a11y-axe.test.tsx` calls `axe.run` directly on `SettingsDialog` (28 passes) and `CommandPalette` (21 passes) with 0 violations and `color-contrast` disabled, and the committed `desktop/evidence/a11y/axe-report.json` (`dirgha.desktop.a11y.axe-report/1`) confirms it. S20 adds the real-browser half for Desktop: `desktop/scripts/a11y-browser-sweep.mjs` runs `axe-core` `4.14.1` in Chrome for Testing `160.0.8195.19` at 320/768/1440 with WCAG 2 A/AA + 2.1 A/AA tags, `color-contrast` enabled and no disabled rules, writing the committed `desktop/evidence/a11y/axe-browser-report.json` (`dirgha.desktop.a11y.axe-browser-report/1`, 33 runs = 11 states x 3 viewports: built web shell `web-shell-no-backend` served without a backend plus 10 real App screenshot-harness states with fixture runtime). The S20 run reported 76 violation nodes (26 critical, 50 serious) across `aria-required-attr` (7, ConversationSplitter separator missing `aria-valuenow`), `aria-required-children` (19, TabStrip `tablist` containing a non-tab button) and `label-content-name-mismatch` (50, command-palette button, ModelPicker trigger and SessionRow button accessible names omitted visible text), 909 passes, 203 incomplete (197 `color-contrast` under gradients + 6 `aria-valid-attr-value`), 0 page errors and 0 failed states. S21 fixes all three rule groups: `d44811c5` (separator now exposes `aria-valuemin/max/now/text`, tracked through drag and resize), `ecf55c6a` (tablist holds tabs only, new-tab button moved beside it) and `f2e9682e` (accessible names include the visible text for the palette trigger, ModelPicker and SessionRow). The regenerated committed artifact records 33 runs, 0 violation nodes (0 critical/serious/moderate/minor), 913 passes, 203 incomplete (197 `color-contrast` under gradients + 6 `aria-valid-attr-value`), 0 page errors and 0 horizontal overflow. The row stays `unverified`: the 203 incomplete nodes are not verified passes, the lab console has no committed browser artifact and `scripts/capture-lab-console-screens.mjs` still logs `axe skipped` when axe is absent, and the Tauri native window, live backend and dark theme are not swept."
+      "note": "S11 `bdea9998` added the plan and a dependency-free role/name semantics test. S15 `dc2ac7af` implemented the plan's jsdom stage: `axe-core` `4.14.1` is an exact `devDependencies` entry in `desktop/package.json`, `desktop/src/features/__tests__/a11y-axe.test.tsx` calls `axe.run` directly on `SettingsDialog` (28 passes) and `CommandPalette` (21 passes) with 0 violations and `color-contrast` disabled, and the committed `desktop/evidence/a11y/axe-report.json` (`dirgha.desktop.a11y.axe-report/1`) confirms it. S20 adds the real-browser half for Desktop: `desktop/scripts/a11y-browser-sweep.mjs` runs `axe-core` `4.14.1` in Chrome for Testing `160.0.8195.19` at 320/768/1440 with WCAG 2 A/AA + 2.1 A/AA tags, `color-contrast` enabled and no disabled rules, writing the committed `desktop/evidence/a11y/axe-browser-report.json` (`dirgha.desktop.a11y.axe-browser-report/1`, 33 runs = 11 states x 3 viewports: built web shell `web-shell-no-backend` served without a backend plus 10 real App screenshot-harness states with fixture runtime). The S20 run reported 76 violation nodes (26 critical, 50 serious) across `aria-required-attr` (7, ConversationSplitter separator missing `aria-valuenow`), `aria-required-children` (19, TabStrip `tablist` containing a non-tab button) and `label-content-name-mismatch` (50, command-palette button, ModelPicker trigger and SessionRow button accessible names omitted visible text), 909 passes, 203 incomplete (197 `color-contrast` under gradients + 6 `aria-valid-attr-value`), 0 page errors and 0 failed states. S21 fixes all three rule groups: `d44811c5` (separator now exposes `aria-valuemin/max/now/text`, tracked through drag and resize), `ecf55c6a` (tablist holds tabs only, new-tab button moved beside it) and `f2e9682e` (accessible names include the visible text for the palette trigger, ModelPicker and SessionRow). The regenerated committed artifact records 33 runs, 0 violation nodes (0 critical/serious/moderate/minor), 913 passes, 203 incomplete (197 `color-contrast` under gradients + 6 `aria-valid-attr-value`), 0 page errors and 0 horizontal overflow. The row stays `unverified` for the same residual it carried before: the 203 incomplete nodes (197 `color-contrast` axe could not resolve under gradients, 6 `aria-valid-attr-value`) are not verified passes, the lab console has no committed browser artifact and `scripts/capture-lab-console-screens.mjs` still logs `axe skipped` when axe is absent, and the Tauri native window, a live backend and a forced dark theme are not swept. What changed in this refresh is only provenance: `docs/experience/A11Y-AXE-PLAN.md` now records the S20-to-S21 delta and the residual incompletes in one place, and the committed S21 artifact (`0` violations across 33 runs) is regenerable with `desktop/scripts/a11y-browser-sweep.mjs`. Scope note: the sweep covers the built web shell plus 10 App states, not the packaged desktop window."
     },
     {
       "id": "A11Y-12",
@@ -171,7 +171,7 @@
         "scripts/soak-memory.mjs",
         "docs/validation/benchmarks/README.md"
       ],
-      "note": "Measured ~471 MB idle and ~520-576 MB active, above both targets and not reduced in S7-S14. `soak-memory.mjs` exposes `--self-test`, `--max-drift-pct`; CI runs only the self-test, never a soak against a live process tree, and no soak JSON is committed. A memory ratchet (`check-memory-budget.mjs`, ceiling 471/576 MB, warn >5%, fail >10%, logic tested in the `desktop` CI job) is wired in `.github/workflows/desktop-memory.yml` on a self-hosted runner (opt-in via `DESKTOP_MEMORY_GATE=1`); it gates regressions past the current baseline, not the 250/350 MB targets. Open until the build meets the budgets or the budgets are re-set with evidence."
+      "note": "Measured ~471 MB idle and ~520-576 MB active, above both targets and not reduced in S7-S21. `soak-memory.mjs` exposes `--self-test`, `--max-drift-pct`; CI runs only the self-test, never a soak against a live process tree, and no soak JSON is committed. A memory ratchet now exists as a gate: `check-memory-budget.mjs` (ceiling 471/576 MB, warn >5%, fail >10%) landed in `e47ac4e4` (PR #301) with its logic tested in the `desktop` CI job and is wired via `.github/workflows/desktop-memory.yml` on a self-hosted runner (opt-in through `DESKTOP_MEMORY_GATE=1`). That gate stops regressions past the current baseline; it does not move the build toward the 250/350 MB targets. Targets remain unmet and unchanged in this refresh, so the row stays open until the build meets the budgets or the budgets are re-set with evidence."
     },
     {
       "id": "GATE-01",
@@ -224,7 +224,7 @@
         "desktop/src/features/settings/SettingsDialog.test.tsx",
         "docs/experience/INDUSTRY-STANDARDS.md"
       ],
-      "note": "Identity & access is backed (`settingsSectionMeta.ts:163-168` availability `available`, rendered by `IdentitySection`; `SettingsDialog.test.tsx:244` asserts its search row no longer calls it missing). Git & PRs is now backed too (S20-4 `8fc2687e`): `GitPrsSection` renders the Inspector's `GitPanel` for the active Session and an honest no-Session note otherwise (`settingsSections.tsx:118-149`), with an availability override so the dialog and search treat it as available while `settingsSectionMeta.ts:115-121` stays conservative for the palette (`settingsSections.tsx:239-251`); tests `SettingsDialog.test.tsx:424` (real Git panel with an active Session) and `:453` (no-Session note). The remaining 5 placeholders (Policy, Members, Billing, Activity, Audit log) render through `UnavailableSection.tsx:46-64` with the same four parts — `Not available yet`, `Missing`, `Where to find it today`, no controls — and distinct copy pointing at real in-app surfaces (Enterprise workspace, General diagnostics) (`settingsSections.tsx:156-205`); search rows match the page copy (`settingsSearch.ts:35-269`). Tests: `SettingsDialog.test.tsx:259` (every placeholder search row points at a real surface), `:486` (honest placeholders, no buttons) and `:507` (same label shape, distinct where-lines, no controls) (S18-5 `bc0fe1b1`). Still open: no rendered screenshot of the placeholder pages or the Git panel, and the five sections themselves remain unbacked in Settings."
+      "note": "Identity & access is backed (`settingsSectionMeta.ts:163-168` availability `available`, rendered by `IdentitySection`; `SettingsDialog.test.tsx:244` asserts its search row no longer calls it missing). Git & PRs is now backed too (S20-4 `8fc2687e`): `GitPrsSection` renders the Inspector's `GitPanel` for the active Session and an honest no-Session note otherwise (`settingsSections.tsx:118-149`), with an availability override so the dialog and search treat it as available while `settingsSectionMeta.ts:115-121` stays conservative for the palette (`settingsSections.tsx:239-251`); tests `SettingsDialog.test.tsx:424` (real Git panel with an active Session) and `:453` (no-Session note). The remaining 5 placeholders (Policy, Members, Billing, Activity, Audit log) render through `UnavailableSection.tsx:46-64` with the same four parts — `Not available yet`, `Missing`, `Where to find it today`, no controls — and distinct copy pointing at real in-app surfaces (Enterprise workspace, General diagnostics) (`settingsSections.tsx:156-205`); search rows match the page copy (`settingsSearch.ts:35-269`). Tests: `SettingsDialog.test.tsx:259` (every placeholder search row points at a real surface), `:486` (honest placeholders, no buttons) and `:507` (same label shape, distinct where-lines, no controls) (S18-5 `bc0fe1b1`). Still open: no rendered screenshot of the placeholder pages or the Git panel — the screenshot scene lists in `desktop/scripts/desktop-screenshots.mjs` / `desktop/src/screenshot/sceneData.ts` and `docs/desktop/VISUAL-EVIDENCE.md` carry no Git & PRs or placeholder scene — and the five sections themselves remain unbacked in Settings. The S20 screenshot matrix refresh (settings-search) and the S21 axe clean sweep do not capture these pages."
     },
     {
       "id": "DESK-02",
@@ -236,7 +236,7 @@
         "desktop/src/features/settings/SavvySettings.tsx",
         "desktop/src/features/settings/SavvySettings.test.tsx"
       ],
-      "note": "Internal status: bridge tests exist; packaged round-trip is SKIP (no frozen sidecar/Tauri bundle on authoring host)."
+      "note": "Bridge code and unit tests exist (`SavvySettings.tsx`, `SavvySettings.test.tsx`); the packaged round-trip is SKIP. Blocker: needs a frozen sidecar plus a Tauri bundle (`desktop/evidence/packaged-roundtrip/run_savvy_roundtrip.py`, `README.md` documents the SKIP and the missing artifact), neither of which can be produced on the Linux authoring host."
     },
     {
       "id": "DESK-03",
@@ -298,16 +298,17 @@
     {
       "id": "DESK-07",
       "title": "Ghost text / tab autocomplete / next-edit",
-      "status": "unverified",
+      "status": "verified",
       "evidence": [
         "desktop/src/features/nextEdit/AGENTS.md",
         "desktop/src/features/nextEdit/NextEditGhost.tsx",
         "desktop/src/features/nextEdit/latency.test.ts",
-        "desktop/src/features/workbench/ghostText.ts",
         "desktop/src/features/workbench/ghostText.test.ts",
+        "desktop/src/features/inspector/FilesPanel.ghostText.test.tsx",
+        "desktop/src/features/inspector/FilesPanel.nextEdit.test.tsx",
         "desktop/src/features/settings/NextEditSettingsCard.tsx"
       ],
-      "note": "Internal status: next-edit and measured <800ms latency check outstanding."
+      "note": "Flipped this refresh: the outstanding `<800 ms` latency check now exists as a test, not just a claim. `latency.test.ts:75-113` asserts p95 and max under the 800 ms budget with an injectable clock; `:116-149` asserts the provider is aborted at the budget and late results are dropped; the remaining cases cover budget wiring from settings. Ghost text and next-edit each have unit tests (`ghostText.test.ts`, `nextEdit` cases) plus rendered panel tests (`FilesPanel.ghostText.test.tsx`, `FilesPanel.nextEdit.test.tsx`). Scope of the claim: the latency budget is proven against a fake provider on a controlled clock, not a real model round-trip; no capture of the ghost-text surface. File-and-commit evidence only — the suite was not executed while refreshing this artifact."
     },
     {
       "id": "DESK-08",
@@ -405,7 +406,7 @@
         "desktop/src/features/tasks/TaskManagerPage.test.tsx",
         "docs/release/desktop-task-manager.md"
       ],
-      "note": "Internal re-score moved NOT STARTED -> unverified: code merged without rendered evidence."
+      "note": "Code plus tests merged (`TaskManagerPage.tsx`, `taskManagerModel.ts`, `TaskManagerPage.test.tsx`, `docs/release/desktop-task-manager.md`); no rendered capture. Named outstanding check: a committed screenshot scene for the task manager (the screenshot matrix in `desktop/evidence/screenshots/` and `docs/desktop/VISUAL-EVIDENCE.md` still has no task-manager scene)."
     },
     {
       "id": "DESK-15",
@@ -418,7 +419,7 @@
         "desktop/src/features/handoff/HandoffDialog.test.tsx",
         "desktop/src/features/handoff/AGENTS.md"
       ],
-      "note": "Internal status: local handoff and honest cloud-not-configured state; cloud handoff for background agents not evidenced."
+      "note": "Local handoff and the honest cloud-not-configured state are implemented and unit-tested (`HandoffDialog.test.tsx`); cloud handoff for background agents is not evidenced. Blocker: a live cloud handoff service endpoint — nothing in this repo can prove the remote side."
     },
     {
       "id": "DESK-16",
@@ -441,7 +442,7 @@
         "desktop/src/features/browser/BrowserUsePanel.test.tsx",
         "desktop/src/features/browser/previewOrigin.ts"
       ],
-      "note": "Internal status: injectable bridge only; native desktop-webview adapter missing."
+      "note": "Injectable browser bridge only (`browserBridge.ts`, `BrowserUsePanel.tsx`, `BrowserUsePanel.test.tsx`); the native desktop-webview adapter is missing. Blocker: a Tauri webview adapter exercised on a real native window."
     },
     {
       "id": "DESK-18",
@@ -454,7 +455,7 @@
         "desktop/src/features/notifications/NotificationCenter.test.tsx",
         "docs/desktop-notifications.md"
       ],
-      "note": "Internal status: OS-level notification delivery/tray e2e on a packaged app missing."
+      "note": "In-app notification centre plus tray/OS-notifier modules and tests exist (`NotificationCenter.test.tsx`, `tray.ts`, `osNotifier.ts`); delivery is unproven. Blocker: a packaged app on a real OS session to observe the tray entry and OS notification delivery."
     },
     {
       "id": "DESK-19",
@@ -468,7 +469,7 @@
         "desktop/src/App.tsx",
         "docs/release/desktop-review-palette.md"
       ],
-      "note": "File and Session search evidence exists in-repo: `paletteProviders.ts` + `paletteProviders.test.ts` (fuzzy file ranking, Session title/id/path ranking, bounds, lazy cached `file/list`, failure handling) and `CommandPalette.test.tsx` provider tests (debounce, selection, keyboard, provider error status). S18-2 `27fbbcef` fixed synchronous provider throws: providers are invoked inside `Promise.resolve().then(...)` (`CommandPalette.tsx:195-228`) and blank/whitespace queries return before calling either provider; tests `CommandPalette.test.tsx:524-584` (blank query, failing Session provider, sync-throw provider) and `paletteProviders.test.ts:173` (blank query returns empty without loading the file index). Earlier landed: S10 `8d47e344` lazy-loads the palette, S11 `fbde433f` exposes `aria-keyshortcuts` on bound rows, S15 `a18c50d1` opens with the first available option active and keeps an active option while filtering. Still open: packaged-app screenshot; the row stays open for packaged evidence."
+      "note": "File and Session search evidence exists in-repo: `paletteProviders.ts` + `paletteProviders.test.ts` (fuzzy file ranking, Session title/id/path ranking, bounds, lazy cached `file/list`, failure handling) and `CommandPalette.test.tsx` provider tests (debounce, selection, keyboard, provider error status). S18-2 `27fbbcef` fixed synchronous provider throws: providers are invoked inside `Promise.resolve().then(...)` (`CommandPalette.tsx:195-228`) and blank/whitespace queries return before calling either provider; tests `CommandPalette.test.tsx:524-584` (blank query, failing Session provider, sync-throw provider) and `paletteProviders.test.ts:173` (blank query returns empty without loading the file index). Earlier landed: S10 `8d47e344` lazy-loads the palette, S11 `fbde433f` exposes `aria-keyshortcuts` on bound rows, S15 `a18c50d1` opens with the first available option active and keeps an active option while filtering; the S20 axe sweep covers the `command-palette` state at three widths with 0 violations. Still open: a packaged-app capture of the palette (jsdom plus a headless web-shell sweep only), so the row stays open for packaged evidence."
     },
     {
       "id": "DESK-20",
@@ -509,7 +510,7 @@
         "desktop/src/features/extensions/marketplace/AGENTS.md",
         "docs/release/RELEASE-NOTES.md"
       ],
-      "note": "Internal status: extensions manager merged with tests, but no rendered screenshot and marketplace catalog evidence outstanding."
+      "note": "Extensions manager merged with tests (`ExtensionsManagerPage.test.tsx`, `extensionRegistry.ts`); marketplace panel is a surface with an `AGENTS.md` note, not a catalog. Named outstanding checks: a committed screenshot of the manager and catalog evidence (the screenshot matrix has no extensions scene)."
     },
     {
       "id": "DESK-23",
@@ -582,7 +583,7 @@
         "desktop/src/app/window/multiRoot.ts",
         "desktop/src/features/windows/WindowsCard.tsx"
       ],
-      "note": "Internal status: lifecycle tested against a fake host; native adapter not exercised on a real native window."
+      "note": "Lifecycle is tested against a fake host (`lifecycle.ts`, `platform.ts`, `multiRoot.ts`); the native adapter (`tauriPlatform.ts`) is not exercised. Blocker: a real native window — opening, restoring and multi-root behaviour cannot be observed in jsdom or headless Chromium."
     },
     {
       "id": "DESK-28",
@@ -597,7 +598,7 @@
         "desktop/src/features/identity/IdentityPanel.tsx",
         "docs/release/RELEASE-NOTES.md"
       ],
-      "note": "Internal status: PKCE OIDC e2e against local IdP passes; real external enterprise IdP, wired host adapters and rendered screenshot outstanding."
+      "note": "PKCE OIDC e2e against a local IdP passes (`sso.e2e.test.ts`, `sso.e2e.enterprise.test.ts`); a real external enterprise IdP, the wired host adapters and a rendered capture are outstanding. Blocker: tenant credentials for a real IdP — the local-IdP harness is the ceiling reachable from CI."
     },
     {
       "id": "DESK-29",
@@ -610,7 +611,7 @@
         "desktop/src/features/controlplane/PoliciesPanel.test.tsx",
         "desktop/evidence/responsive-matrix/enterprise-control-plane-320-light.png"
       ],
-      "note": "Internal status: views tested, real policy/admin backend e2e not evidenced."
+      "note": "Enterprise surfaces and the control-plane Policies panel are tested (`EnterpriseSurfacesPage.tsx`, `PoliciesPanel.test.tsx`) with a committed 320 px capture (`desktop/evidence/responsive-matrix/enterprise-control-plane-320-light.png`); no real policy/admin backend e2e. Blocker: a live control-plane deployment with policy admin enabled."
     },
     {
       "id": "DESK-30",
@@ -622,7 +623,7 @@
         "desktop/src/features/enterprise/EnterpriseSurfacesPage.test.tsx",
         "desktop/evidence/responsive-matrix/enterprise-evidence-320-light.png"
       ],
-      "note": "Internal status: views tested, real backend e2e and pending-invite expiry check outstanding."
+      "note": "Views and export paths are tested (`EnterpriseSurfacesPage.test.tsx`, `enterpriseExport.ts`) with a committed 320 px capture (`desktop/evidence/responsive-matrix/enterprise-evidence-320-light.png`); real backend e2e and the pending-invite expiry check are outstanding. Blocker: a live enterprise backend with member/billing/audit data, including an expiring invite."
     },
     {
       "id": "DESK-31",
@@ -635,7 +636,7 @@
         "desktop/src/features/telemetry/telemetryConsent.test.ts",
         "desktop/src/features/telemetry/telemetryCatalog.ts"
       ],
-      "note": "Internal re-score moved NOT STARTED -> unverified: code merged without rendered evidence."
+      "note": "Consent, catalog and settings card merged with tests (`telemetryConsent.test.ts`, `telemetryCatalog.ts`, `TelemetrySettingsCard.tsx`); no rendered evidence. Named outstanding check: a committed screenshot of the consent prompt and the settings card, plus a captured no-network run proving offline behaviour."
     },
     {
       "id": "DESK-32",
@@ -676,7 +677,7 @@
         "desktop/scripts/measure-sidecar-start.mjs",
         "desktop/src/harnessEnv.test.ts"
       ],
-      "note": "S17 (`b2d55fbc`) clarified the precedence consistently across the shim and scripts: harness-owned variables read `DIRGHA_*` first and fall back to the deprecated legacy `DEEPCODE_*` spelling; new scripts must set `DIRGHA_*` only (`harnessEnv.ts:2-12`, `harness-env.mjs:1-8`, `harness_env.py:1-8`, `measure-sidecar-start.mjs:4-9,65-72`). `desktop/src/harnessEnv.test.ts` has direct tests for current-over-legacy precedence, required-variable errors, TS/MJS/Python alias-table parity, and a static audit that no harness file still uses a legacy name except the app runtime contract (`DEEPCODE_HOME`, `DEEPCODE_SESSIONS_DIR`, `DEEPCODE_DATABASE_PATH`, `DEEPCODE_APP_SERVER_PATH`, deliberately kept). Status stays `unverified` per the legend because the cleanup/cutover is not complete: deprecated `DEEPCODE_*` fallbacks remain accepted for harness-owned names and the runtime-contract names still use `DEEPCODE_*`; the named outstanding check is full removal of the legacy aliases (and no test was executed in this lane)."
+      "note": "S17 (`b2d55fbc`) clarified the precedence consistently across the shim and scripts: harness-owned variables read `DIRGHA_*` first and fall back to the deprecated legacy `DEEPCODE_*` spelling; new scripts must set `DIRGHA_*` only (`harnessEnv.ts:2-12`, `harness-env.mjs:1-8`, `harness_env.py:1-8`, `measure-sidecar-start.mjs:4-9,65-72`). `desktop/src/harnessEnv.test.ts` has direct tests for current-over-legacy precedence, required-variable errors, TS/MJS/Python alias-table parity, and a static audit that no harness file still uses a legacy name except the app runtime contract (`DEEPCODE_HOME`, `DEEPCODE_SESSIONS_DIR`, `DEEPCODE_DATABASE_PATH`, `DEEPCODE_APP_SERVER_PATH`, deliberately kept). Status stays `unverified` per the legend because the cutover is not complete: a repo-wide grep after the S17-S22 commits still finds deprecated `DEEPCODE_*` in `desktop/scripts/build-sidecar.py:334-335`, `desktop/scripts/run-native-e2e.mjs:425-428` and the fallback paths/help text of `desktop/scripts/measure-sidecar-start.mjs:7-13,63-71,158-231,621,641`, and the runtime-contract names still use `DEEPCODE_*`. Named outstanding check: full removal of the legacy aliases. The cross-language exec-env scrub parity that landed in `6082d745` (#302) / `28f68dd4` is a different surface (Rust hostd scrub-env) and does not close this row."
     }
   ]
 }
