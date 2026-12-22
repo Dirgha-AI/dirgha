@@ -23,6 +23,7 @@ import {
 } from "./hardening/stream-usage.js";
 import {
   applyInboundInjectionPolicy,
+  applyResponseInjectionPolicy,
   createUpstreamFailureGuard,
   handleRouterFailure,
   providerCredentialFromHeader,
@@ -34,6 +35,11 @@ import {
   type ProxyContext,
   type UpstreamFailureGuard,
 } from "./hardening/wire-policy.js";
+import {
+  createResponseInjectionWatcher,
+  ResponseInjectionBlockedError,
+  scanResponsePayload,
+} from "./hardening/response-injection.js";
 
 export type {
   GatewayProviderRuntime,
@@ -195,6 +201,7 @@ function recordWireCompletion(
   startedAt: number,
   promptTokens: TokenCount,
   completionTokens: TokenCount,
+  errorClass?: string,
 ): void {
   if (!context.instrumentation) return;
   recordCompletedRequest(context.instrumentation, {
@@ -206,6 +213,34 @@ function recordWireCompletion(
     completionTokens,
     latencyMs: Date.now() - startedAt,
     status,
+    ...(errorClass ? { errorClass } : {}),
+  });
+}
+
+/**
+ * Response-side scan for assembled JSON responses. Runs after tool-call
+ * interception and before headers are written, so the marker header is always
+ * available on the `log` path. Under `block` the model text is never forwarded.
+ */
+function applyResponseScan(
+  context: ProxyContext,
+  wire: "anthropic" | "openai",
+  respData: Record<string, any>,
+  res: http.ServerResponse,
+): { blocked: boolean; ruleIds: string[] } {
+  const findings = scanResponsePayload(wire, respData);
+  if (findings.length === 0) return { blocked: false, ruleIds: [] };
+  const decision = applyResponseInjectionPolicy(context, wire, findings, res);
+  return { blocked: decision.blocked, ruleIds: decision.ruleIds };
+}
+
+/** Body returned instead of model output when response-side injection is blocked. */
+function responseInjectionRefusal(ruleIds: string[]): string {
+  return JSON.stringify({
+    error: "Response Injection Detected",
+    message:
+      "The gateway refused a model response that matched prompt-injection rules; no model text was forwarded.",
+    rules: ruleIds,
   });
 }
 
@@ -397,8 +432,18 @@ export async function handleAnthropicProxy(
         usage.completionTokens,
       );
     });
+    const responseWatcher = createResponseInjectionWatcher("anthropic");
     handleAnthropicSSEStream(upstreamRes, res, context.cwd, {
-      onParsedEvent: (parsed) => collector.observe(parsed),
+      onParsedEvent: (parsed) => {
+        collector.observe(parsed);
+        const findings = responseWatcher.observeEvent(parsed);
+        if (findings.length === 0) return;
+        const decision = applyResponseInjectionPolicy(context, "anthropic", findings);
+        if (decision.blocked) {
+          // Fail closed: the streaming handler destroys the connection.
+          throw new ResponseInjectionBlockedError(decision.ruleIds);
+        }
+      },
     });
     return;
   }
@@ -431,6 +476,21 @@ export async function handleAnthropicProxy(
       if (withheld && !respData.content.some((block: any) => block.type === "tool_use")) {
         respData.stop_reason = "end_turn";
       }
+    }
+
+    const responseScan = applyResponseScan(context, "anthropic", respData, res);
+    if (responseScan.blocked) {
+      recordWireCompletion(
+        context,
+        route.providerId,
+        resolvedModel,
+        502,
+        startedAt,
+        usage.promptTokens,
+        usage.completionTokens,
+        "response_injection",
+      );
+      return { status: 502, body: responseInjectionRefusal(responseScan.ruleIds) };
     }
 
     recordWireCompletion(
@@ -604,8 +664,18 @@ export async function handleOpenAIProxy(
         usage.completionTokens,
       );
     });
+    const responseWatcher = createResponseInjectionWatcher("openai");
     handleOpenAISSEStream(upstreamRes, res, context.cwd, {
-      onParsedEvent: (parsed) => collector.observe(parsed),
+      onParsedEvent: (parsed) => {
+        collector.observe(parsed);
+        const findings = responseWatcher.observeEvent(parsed);
+        if (findings.length === 0) return;
+        const decision = applyResponseInjectionPolicy(context, "openai", findings);
+        if (decision.blocked) {
+          // Fail closed: the streaming handler destroys the connection.
+          throw new ResponseInjectionBlockedError(decision.ruleIds);
+        }
+      },
     });
     return;
   }
@@ -678,6 +748,21 @@ export async function handleOpenAIProxy(
           if (choice.finish_reason === "tool_calls") choice.finish_reason = "stop";
         }
       }
+    }
+
+    const responseScan = applyResponseScan(context, "openai", respData, res);
+    if (responseScan.blocked) {
+      recordWireCompletion(
+        context,
+        route.providerId,
+        resolvedModel,
+        502,
+        startedAt,
+        usage.promptTokens,
+        usage.completionTokens,
+        "response_injection",
+      );
+      return { status: 502, body: responseInjectionRefusal(responseScan.ruleIds) };
     }
 
     recordWireCompletion(
