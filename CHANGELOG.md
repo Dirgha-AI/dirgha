@@ -24,6 +24,17 @@
 
 ### Fixed
 
+- **Guard default wiring for product entry points.** The CLI (`dirgha`,
+  readline REPL, Ink TUI, `run`, `ask`, `verify`, `resume`), ACP server and
+  daemon now construct and share a default Guard decision log
+  (`createDefaultGuardDecisionLog`) at `DIRGHA_GUARD_LOG` or
+  `~/.dirgha/audit/guard-decisions.jsonl`, signing canonical `guard.decision`
+  receipts when a local Dirgha ID key exists and writing unsigned
+  hash-chained records when none exists. Malformed identity state, an invalid
+  existing log, or a log/signing failure fails closed. `createToolExecutor`
+  also honours an explicit permission engine's own `guardLog` for plan-mode
+  blocks and synchronous engines when the executor was not given one, so the
+  engine remains the single receipt owner.
 - **Public security docs now match the shipped lockout, step-up and scan
   behaviour.** `docs/security/OVERVIEW.md`, `QUESTIONNAIRE.md`, `SOC2-GAP.md`
   and `SECURITY-QUESTIONNAIRE.md` no longer say session-level step-up

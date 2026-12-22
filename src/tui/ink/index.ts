@@ -15,6 +15,8 @@ import type { ToolRegistry } from "../../tools/registry.js";
 import type { SessionStore, Session } from "../../context/session.js";
 import type { DirghaConfig } from "../../cli/config.js";
 import { App, VERSION } from "./App.js";
+import { createDefaultGuardDecisionLog } from "../../safety/guard/default-log.js";
+import type { GuardDecisionLog } from "../../safety/guard/decision-log.js";
 import { renderLogoString } from "./components/Logo.js";
 import { minFlushMs } from "./is-small-terminal.js";
 import { isPlainMode } from "../plain.js";
@@ -81,6 +83,8 @@ export interface RunInkTUIOptions {
   lspContext?: string | Promise<string | undefined>;
   /** Mutable ref — App writes the active session here so runInkTUI can flush on exit. */
   sessionHandle?: { session: Session | null };
+  /** Shared Guard decision log; defaults to the product entry-point log. */
+  guardLog?: GuardDecisionLog;
 }
 
 export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
@@ -183,6 +187,7 @@ export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
     cwd: opts.cwd,
     slashRegistry,
     sessionHandle,
+    guardLog: opts.guardLog ?? createDefaultGuardDecisionLog(),
     ...(opts.systemPrompt !== undefined
       ? { systemPrompt: opts.systemPrompt }
       : {}),

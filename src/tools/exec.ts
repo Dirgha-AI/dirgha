@@ -77,7 +77,10 @@ export interface ToolExecutorOptions {
    * async `enforceCall`/`enforceCheck` methods, each executed call's verdict
    * is appended exactly once (and receipted when the log has a signer),
    * including builtin and MCP-bridged tools. Also forwarded to the auto-wired
-   * runtime engine when no explicit `permission` is supplied.
+   * runtime engine when no explicit `permission` is supplied. When omitted,
+   * an explicit permission engine constructed with its own `guardLog` is
+   * still respected for executor-level plan-mode blocks and synchronous
+   * engines, so the engine never loses its receipt owner.
    */
   guardLog?: GuardDecisionLog;
   /** Execution mode; plan/verify/ask hard-deny mutating calls in the
@@ -212,6 +215,14 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
     }
   }
 
+  // The executor is the single receipt owner for executor-level plan-mode
+  // blocks and for synchronous engines that cannot receipt themselves. An
+  // explicit `permission` constructed with its own `guardLog` must not lose
+  // its receipts just because the executor was not handed the same log.
+  const guardLog =
+    opts.guardLog ??
+    (permission as { guardLog?: GuardDecisionLog } | undefined)?.guardLog;
+
   const executionMode = opts.executionMode;
   const decisionAudit = opts.decisionAudit ?? createDecisionAudit();
   const writableRoots = opts.writableRoots ?? [opts.cwd];
@@ -248,7 +259,7 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
    * was created with a `guardLog`. Engines that only implement the sync
    * `PermissionEngine` interface keep the existing `checkCall`/`check`
    * behaviour. Plan-mode blocks are receipted directly when the executor owns
-   * a `guardLog`.
+   * a `guardLog` or the explicit engine was constructed with one.
    */
   const evaluateForExecute = async (
     call: ToolCall,
@@ -256,12 +267,12 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
   ): Promise<PermissionDecision> => {
     if (isPlanBlocked(call)) {
       const decision = planBlocked(call);
-      if (opts.guardLog === undefined) return decision;
+      if (guardLog === undefined) return decision;
       const outcome = await enforceRuntimePermissionDecision({
         decision,
         call: translateToolCall(call, opts.cwd),
         module: RUNTIME_PERMISSION_MODULE,
-        log: opts.guardLog,
+        log: guardLog,
         sessionId: opts.sessionId,
         ...(call.id !== undefined ? { callId: call.id } : {}),
         latencyMs: Date.now() - startedAt,
@@ -296,12 +307,12 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
       return outcome.decision;
     }
     const decision = checkPermission(call);
-    if (opts.guardLog === undefined) return decision;
+    if (guardLog === undefined) return decision;
     const outcome = await enforceRuntimePermissionDecision({
       decision,
       call: translateToolCall(call, opts.cwd),
       module: RUNTIME_PERMISSION_MODULE,
-      log: opts.guardLog,
+      log: guardLog,
       sessionId: opts.sessionId,
       ...(call.id !== undefined ? { callId: call.id } : {}),
       latencyMs: Date.now() - startedAt,

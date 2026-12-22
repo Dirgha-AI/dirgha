@@ -50,6 +50,8 @@ import type { ProviderRegistry } from "../../providers/index.js";
 import type { ToolRegistry } from "../../tools/registry.js";
 import { createToolExecutor } from "../../tools/exec.js";
 import { createRuntimePermissionEngine } from "../../safety/lokahi-runtime.js";
+import { createDefaultGuardDecisionLog } from "../../safety/guard/default-log.js";
+import type { GuardDecisionLog } from "../../safety/guard/decision-log.js";
 import { resolveSandboxPolicy } from "../../safety/sandbox/policy.js";
 import {
   createInkApprovalBus,
@@ -202,6 +204,8 @@ export interface AppProps {
   lspContext?: string;
   /** Mutable ref — write the active session here so runInkTUI can flush on exit. */
   sessionHandle?: { session: Session | null };
+  /** Shared Guard decision log; defaults to the product entry-point log. */
+  guardLog?: GuardDecisionLog;
 }
 
 export function App(props: AppProps): React.JSX.Element {
@@ -1253,16 +1257,19 @@ export function App(props: AppProps): React.JSX.Element {
     }
 
     try {
+      const guardLog = props.guardLog ?? createDefaultGuardDecisionLog();
       const permission = createRuntimePermissionEngine({
         cwd: props.cwd,
         modules: props.config.modules,
         executionMode: mode,
+        guardLog,
       });
       const executor = createToolExecutor({
         registry: props.registry,
         cwd: props.cwd,
         sessionId: sessionIdRef.current,
         permission,
+        guardLog,
         executionMode: mode,
         approvalMode: isAutoApprove(mode) ? "yolo" : "ask",
         sandboxPolicy: resolveSandboxPolicy({
