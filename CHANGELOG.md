@@ -4,6 +4,18 @@
 
 ### Fixed
 
+- **Guard default wiring for product entry points.** The CLI (`dirgha`,
+  readline REPL, Ink TUI, `run`, `ask`, `verify`, `resume`), ACP server and
+  daemon now construct and share a default Guard decision log
+  (`createDefaultGuardDecisionLog`) at `DIRGHA_GUARD_LOG` or
+  `~/.dirgha/audit/guard-decisions.jsonl`, signing canonical `guard.decision`
+  receipts when a local Dirgha ID key exists and writing unsigned
+  hash-chained records when none exists. Malformed identity state, an invalid
+  existing log, or a log/signing failure fails closed. `createToolExecutor`
+  also honours an explicit permission engine's own `guardLog` for plan-mode
+  blocks and synchronous engines when the executor was not given one, so the
+  engine remains the single receipt owner.
+
 - **arniko-audit process-tree tests sized for a loaded CI runner.** The nested
   test-binary helper had a 10 s ready/runner deadline; on a busy ubuntu runner
   the cold start exceeded it (`unexpected bounded-runner result for success`).

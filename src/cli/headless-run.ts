@@ -31,6 +31,8 @@ import {
   createHeadlessPermissionEngine,
   HEADLESS_ALLOWED_TOOLS,
 } from "../safety/headless-policy.js";
+import { createDefaultGuardDecisionLog } from "../safety/guard/default-log.js";
+import type { GuardDecisionLog } from "../safety/guard/decision-log.js";
 import { composeHooks, enforceMode } from "../context/mode-enforcement.js";
 import { isAutoApprove, type Mode } from "../context/mode.js";
 import { ProviderRegistry } from "../providers/index.js";
@@ -325,14 +327,34 @@ export async function runHeadless(
     } as InstanceType<typeof SubagentDelegator>),
   );
 
+  let guardLog: GuardDecisionLog;
+  try {
+    guardLog = createDefaultGuardDecisionLog();
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    emitter.emit("error", { message, reason: "guard" });
+    emitter.emit("run_end", {
+      sessionId,
+      model,
+      status: "error",
+      stopReason: "error",
+      turns: 0,
+      usage: ZERO_USAGE,
+      exitCode: RUN_EXIT_FAILURE,
+    });
+    await runner.flush();
+    return RUN_EXIT_FAILURE;
+  }
   const permission = createHeadlessPermissionEngine(cwd, {
     onAdvisory: (msg) => err(`${msg}\n`),
+    guardLog,
   });
   const executor = createToolExecutor({
     registry,
     cwd,
     sessionId,
     permission,
+    guardLog,
   });
   const sanitized = registry.sanitize({
     descriptionLimit: 200,
