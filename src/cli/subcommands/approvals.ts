@@ -8,6 +8,7 @@
  *   approve <id> [--reason=…] [--idempotency-key=…] [--step-up=<method>:<proof>] [--json]
  *   deny <id> …        (alias: refuse)
  *   cancel <id> [--reason=…] [--idempotency-key=…] [--json]
+ *   wait <id> [--timeout=…] [--poll=…] [--json]
  *   verify [--json]
  *
  * By default the queue is the local hash-chained store at
@@ -20,6 +21,8 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { stdout, stderr } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
 import { parseFlags } from "../flags.js";
@@ -28,11 +31,13 @@ import {
   APPROVAL_RISK_LEVELS,
   APPROVAL_STATUSES,
   type ApprovalKind,
+  type ApprovalQuorumConfig,
   type ApprovalRequester,
   type ApprovalRequesterKind,
   type ApprovalRiskLevel,
   type ApprovalStatus,
   type ApprovalStepUpProof,
+  type QuorumVerifier,
 } from "../../approvals/model.js";
 import {
   createHttpApprovalAdapter,
@@ -40,6 +45,10 @@ import {
   type ApprovalQueueAdapter,
 } from "../../approvals/adapters.js";
 import { createLocalApprovalStore } from "../../approvals/store.js";
+import { createS2QuorumVerifier, parseQuorumSpec } from "../../approvals/quorum.js";
+import { createDurableApprovalWaiter } from "../../approvals/wait.js";
+import type { ApproverKeyRegistration } from "../../safety/approval-contract.js";
+import type { S2ApprovalTicket } from "../../safety/lokahi-conformance.js";
 
 function usage(): string {
   return `usage: dirgha approvals <command> [options]
@@ -52,11 +61,14 @@ Commands:
   request --kind=<kind> --tool=<name> --action=<verb> --target=<target> --summary=<text>
           [--requester=<id>] [--requester-kind=agent|avatar|user|module] [--risk=low|medium|high|critical]
           [--ttl=<seconds>] [--step-up=<method,method>] [--diff-ref=<ref>] [--context-ref=<ref>]
-          [--input=<json>] [--workspace=<id>] [--json]
+          [--input=<json>] [--quorum=<m>-of-<n>] [--workspace=<id>] [--json]
   approve <id> [--reason=<text>] [--decider=<id>] [--idempotency-key=<key>]
-          [--step-up=<method>:<proof>] [--json]
+          [--step-up=<method>:<proof>] [--ticket=<s2-ticket.json>]
+          [--trusted-approvers=<registrations.json>] [--json]
+          (--ticket is verified only for approvals requested with --quorum)
   deny <id> [--reason=<text>] [--decider=<id>] [--idempotency-key=<key>] [--json]
   cancel <id> [--reason=<text>] [--decider=<id>] [--idempotency-key=<key>] [--json]
+  wait <id> [--timeout=<ms>] [--poll=<ms>] [--trusted-approvers=<registrations.json>] [--json]
   verify [--json]
 
 Kinds: ${APPROVAL_KINDS.join(", ")}
@@ -83,10 +95,57 @@ function fail(message: string, json: boolean, extra: Record<string, unknown> = {
   return 1;
 }
 
+function readJsonFlag(
+  flags: Record<string, string | boolean>,
+  name: string,
+  cwd: string,
+): { ok: true; value: unknown } | { ok: false; error: string } {
+  const raw = flagString(flags, name);
+  if (!raw) return { ok: true, value: undefined };
+  const path = resolve(cwd, raw);
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    return {
+      ok: false,
+      error: `cannot read --${name} file ${path}: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  try {
+    return { ok: true, value: JSON.parse(text) as unknown };
+  } catch {
+    return { ok: false, error: `--${name} file ${path} is not valid JSON` };
+  }
+}
+
+function parseTrustedApprovers(value: unknown): ApproverKeyRegistration[] | { error: string } {
+  const raw = Array.isArray(value)
+    ? value
+    : value && typeof value === "object" && Array.isArray((value as { approvers?: unknown }).approvers)
+      ? (value as { approvers: unknown[] }).approvers
+      : null;
+  if (!raw) return { error: "--trusted-approvers must be a JSON array of { approverId, publicKeyPem }" };
+  const out: ApproverKeyRegistration[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") {
+      return { error: "--trusted-approvers entries must be objects" };
+    }
+    const row = entry as Record<string, unknown>;
+    if (typeof row.approverId !== "string" || typeof row.publicKeyPem !== "string") {
+      return { error: "--trusted-approvers entries need string approverId and publicKeyPem" };
+    }
+    out.push({ approverId: row.approverId, publicKeyPem: row.publicKeyPem });
+  }
+  if (out.length === 0) return { error: "--trusted-approvers is empty" };
+  return out;
+}
+
 function resolveAdapter(
   flags: Record<string, string | boolean>,
+  cwd: string,
   env: NodeJS.ProcessEnv = process.env,
-): ApprovalQueueAdapter | { error: string } {
+): { adapter: ApprovalQueueAdapter; quorumVerifier?: QuorumVerifier } | { error: string } {
   const baseUrl = flagString(flags, "url") ?? env.DIRGHA_CONTROL_PLANE_URL?.trim();
   const token = flagString(flags, "token") ?? env.DIRGHA_CONTROL_PLANE_TOKEN?.trim() ?? env.DIRGHA_TOKEN?.trim();
   const workspaceId = flagString(flags, "workspace") ?? env.DIRGHA_WORKSPACE_ID?.trim();
@@ -97,9 +156,33 @@ function resolveAdapter(
           "remote mode requires --url, --token and --workspace (or DIRGHA_CONTROL_PLANE_URL, DIRGHA_CONTROL_PLANE_TOKEN, DIRGHA_WORKSPACE_ID)",
       };
     }
-    return createHttpApprovalAdapter({ baseUrl, token, workspaceId, surface: "cli" });
+    return {
+      adapter: createHttpApprovalAdapter({ baseUrl, token, workspaceId, surface: "cli" }),
+    };
   }
-  return createLocalApprovalAdapter(createLocalApprovalStore(), "cli");
+
+  // Local mode: a quorum verifier is only built when the caller supplied the
+  // approver ring. Without it a quorum record stays pending (fail closed).
+  const trusted = readJsonFlag(flags, "trusted-approvers", cwd);
+  if (!trusted.ok) return { error: trusted.error };
+  let quorumVerifier: QuorumVerifier | undefined;
+  if (trusted.value !== undefined) {
+    const approvers = parseTrustedApprovers(trusted.value);
+    if ("error" in approvers) return { error: approvers.error };
+    quorumVerifier = createS2QuorumVerifier({
+      trustedApprovers: approvers,
+      ...(flagString(flags, "requester-approver")
+        ? { requesterApproverId: flagString(flags, "requester-approver")! }
+        : {}),
+    });
+  }
+  return {
+    adapter: createLocalApprovalAdapter(
+      createLocalApprovalStore(quorumVerifier ? { quorumVerifier } : {}),
+      "cli",
+    ),
+    ...(quorumVerifier ? { quorumVerifier } : {}),
+  };
 }
 
 function parseStepUp(raw: string | undefined): ApprovalStepUpProof | null | { error: string } {
@@ -121,6 +204,8 @@ function printApprovalText(record: {
   resource: { summary: string };
   expiresAt: string;
   decision?: { outcome: string; decidedBy: string; decidedAt: string; reason: string | null } | null;
+  quorum?: { m: number; n: number } | null;
+  votes?: Array<{ outcome: string; decidedBy: string }>;
   cancelled?: { cancelledBy: string; cancelledAt: string; reason: string | null } | null;
 }): void {
   stdout.write(`${record.id}  ${record.status.padEnd(9)}  ${record.kind}  ${record.riskLevel}\n`);
@@ -128,6 +213,12 @@ function printApprovalText(record: {
   stdout.write(`  action:    ${record.action.tool}/${record.action.action} ${record.action.target}\n`);
   stdout.write(`  summary:   ${record.resource.summary}\n`);
   stdout.write(`  expires:   ${record.expiresAt}\n`);
+  if (record.quorum) {
+    const approvers = new Set(
+      (record.votes ?? []).filter((vote) => vote.outcome === "approve").map((vote) => vote.decidedBy),
+    );
+    stdout.write(`  quorum:    ${approvers.size}/${record.quorum.m} (n=${record.quorum.n})\n`);
+  }
   if (record.decision) {
     stdout.write(
       `  decision:  ${record.decision.outcome} by ${record.decision.decidedBy} at ${record.decision.decidedAt}` +
@@ -144,8 +235,8 @@ function printApprovalText(record: {
 
 export const approvalsSubcommand: Subcommand = {
   name: "approvals",
-  description: "One approval center: list, show, request, approve, deny, cancel, verify",
-  async run(argv: string[], _ctx: SubcommandCtx): Promise<number> {
+  description: "One approval center: list, show, request, approve, deny, cancel, wait, verify",
+  async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const { flags, positionals } = parseFlags(argv);
     const asJson = flags.json === true;
     const sub = positionals[0];
@@ -154,9 +245,9 @@ export const approvalsSubcommand: Subcommand = {
       return 0;
     }
 
-    const adapterOrError = resolveAdapter(flags);
-    if ("error" in adapterOrError) return fail(adapterOrError.error, asJson);
-    const adapter = adapterOrError;
+    const resolved = resolveAdapter(flags, ctx.cwd);
+    if ("error" in resolved) return fail(resolved.error, asJson);
+    const { adapter, quorumVerifier } = resolved;
 
     if (sub === "list") {
       const status = flagString(flags, "status");
@@ -238,6 +329,19 @@ export const approvalsSubcommand: Subcommand = {
       if (ttlSeconds !== undefined && (!Number.isInteger(ttlSeconds) || ttlSeconds < 1)) {
         return fail("--ttl must be a positive integer number of seconds", asJson);
       }
+      const quorumRaw = flagString(flags, "quorum");
+      let quorum: ApprovalQuorumConfig | null = null;
+      if (quorumRaw) {
+        if (flagString(flags, "url") ?? process.env.DIRGHA_CONTROL_PLANE_URL?.trim()) {
+          return fail(
+            "--quorum is enforced by the local approval store; the control-plane queue does not enforce quorum yet",
+            asJson,
+          );
+        }
+        const parsed = parseQuorumSpec(quorumRaw);
+        if (!parsed.ok) return fail(parsed.error, asJson);
+        quorum = parsed.quorum;
+      }
       try {
         const record = await adapter.request({
           workspaceId: flagString(flags, "workspace") ?? "local",
@@ -254,6 +358,7 @@ export const approvalsSubcommand: Subcommand = {
             ? { required: true, methods: stepUpRaw.split(",").map((m) => m.trim()).filter(Boolean) }
             : false,
           ttlSeconds,
+          ...(quorum ? { quorum } : {}),
         });
         if (asJson) writeJson({ ok: true, approval: record });
         else {
@@ -271,6 +376,10 @@ export const approvalsSubcommand: Subcommand = {
       const decision = sub === "approve" ? "approve" : "deny";
       const stepUp = parseStepUp(flagString(flags, "step-up"));
       if (stepUp && "error" in stepUp) return fail(stepUp.error, asJson);
+      const ticketRead = readJsonFlag(flags, "ticket", ctx.cwd);
+      if (!ticketRead.ok) return fail(ticketRead.error, asJson);
+      const ticket =
+        ticketRead.value === undefined ? undefined : (ticketRead.value as S2ApprovalTicket);
       const decider = flagString(flags, "decider") ?? flagString(flags, "actor") ?? flagString(flags, "approver") ?? process.env.USER ?? "local-user";
       const idempotencyKey = flagString(flags, "idempotency-key") ?? `cli-${randomUUID()}`;
       const result = await adapter.decide(id, {
@@ -279,13 +388,22 @@ export const approvalsSubcommand: Subcommand = {
         reason: flagString(flags, "reason") ?? null,
         idempotencyKey,
         stepUp: stepUp && !("error" in stepUp) ? stepUp : null,
+        ...(ticket !== undefined ? { ticket } : {}),
       });
       if (result.ok) {
         if (asJson) {
-          writeJson({ ok: true, idempotent: result.idempotent, approval: result.record });
+          writeJson({
+            ok: true,
+            idempotent: result.idempotent,
+            ...(result.quorum ? { quorum: result.quorum } : {}),
+            approval: result.record,
+          });
         } else {
+          const quorumNote = result.quorum
+            ? ` (quorum ${result.quorum.met}/${result.quorum.required})`
+            : "";
           stdout.write(
-            `${result.idempotent ? "already " : ""}${result.record.status} ${result.record.id}` +
+            `${result.idempotent ? "already " : ""}${result.record.status} ${result.record.id}${quorumNote}` +
               `${result.record.decision?.reason ? ` — ${result.record.decision.reason}` : ""}\n`,
           );
         }
@@ -319,6 +437,50 @@ export const approvalsSubcommand: Subcommand = {
       else if (result.code === "not_found") stderr.write(`error: ${result.message}\n`);
       else stderr.write(`error: ${result.message} (approval ${id} is ${result.record.status})\n`);
       return 1;
+    }
+
+    if (sub === "wait") {
+      const id = positionals[1];
+      if (!id) return fail("usage: dirgha approvals wait <id> [--timeout=<ms>] [--poll=<ms>] [--json]", asJson);
+      const timeoutRaw = flagString(flags, "timeout");
+      const pollRaw = flagString(flags, "poll");
+      const timeoutMs = timeoutRaw === undefined ? undefined : Number.parseInt(timeoutRaw, 10);
+      const pollIntervalMs = pollRaw === undefined ? undefined : Number.parseInt(pollRaw, 10);
+      if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 0)) {
+        return fail("--timeout must be a non-negative integer number of milliseconds", asJson);
+      }
+      if (pollIntervalMs !== undefined && (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 1)) {
+        return fail("--poll must be a positive integer number of milliseconds", asJson);
+      }
+      const waiter = createDurableApprovalWaiter(adapter, {
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        ...(pollIntervalMs !== undefined ? { pollIntervalMs } : {}),
+        ...(quorumVerifier ? { verifyQuorum: quorumVerifier } : {}),
+      });
+      const result = await waiter.wait(id, {
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        ...(pollIntervalMs !== undefined ? { pollIntervalMs } : {}),
+      });
+      if (asJson) {
+        writeJson({
+          ok: result.outcome === "approved",
+          outcome: result.outcome,
+          approvalId: result.approvalId,
+          waitedMs: result.waitedMs,
+          ...(result.reason ? { reason: result.reason } : {}),
+          ...(result.quorum ? { quorum: result.quorum } : {}),
+          approval: result.record,
+        });
+      } else {
+        stdout.write(
+          `${result.approvalId}  ${result.outcome}  after ${result.waitedMs}ms` +
+            `${result.quorum ? `  (quorum ${result.quorum.met}/${result.quorum.required})` : ""}` +
+            `${result.reason ? `  — ${result.reason}` : ""}\n`,
+        );
+      }
+      // Only a trusted terminal approval exits 0; timeout/unverified/pending
+      // outcomes are refusals the caller must not act on.
+      return result.outcome === "approved" ? 0 : 1;
     }
 
     if (sub === "verify") {

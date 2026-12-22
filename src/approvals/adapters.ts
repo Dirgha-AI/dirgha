@@ -137,6 +137,7 @@ export function controlPlaneDtoToApproval(dto: unknown): ApprovalRecord {
   const action = str(actionRaw.action, str(row.action));
   const target = str(actionRaw.target, str(row.target));
   const inputDigest = str(actionRaw.inputDigest, str(row.hostDigest) || actionInputDigest(row.input ?? null));
+  const s2ActionHash = nullableStr(actionRaw.s2ActionHash) ?? nullableStr(row.s2ActionHash);
 
   const requesterRaw = asRecord(row.requester);
   const requester: ApprovalRequester = {
@@ -211,13 +212,21 @@ export function controlPlaneDtoToApproval(dto: unknown): ApprovalRecord {
 
   const kind = (str(row.kind, "tool_action") || "tool_action") as ApprovalKind;
   const riskLevel = (str(row.riskLevel, "medium") || "medium") as ApprovalRiskLevel;
+  const quorumRaw = asRecord(row.quorum);
+  const quorum =
+    typeof quorumRaw.m === "number" && typeof quorumRaw.n === "number"
+      ? { m: quorumRaw.m, n: quorumRaw.n }
+      : null;
+  const votes = Array.isArray(row.votes)
+    ? (row.votes.filter((vote) => vote && typeof vote === "object") as ApprovalDecision[])
+    : [];
   return {
     schema: "dirgha.approval/v1",
     id: str(row.id),
     workspaceId: str(row.workspaceId),
     kind,
     requester,
-    action: { tool, action, target, inputDigest },
+    action: { tool, action, target, inputDigest, s2ActionHash },
     resource,
     riskLevel,
     stepUp,
@@ -226,6 +235,8 @@ export function controlPlaneDtoToApproval(dto: unknown): ApprovalRecord {
     expiresAt: str(row.expiresAt),
     status,
     decision,
+    quorum,
+    votes,
     cancelled,
     auditRef: nullableStr(row.auditRef),
     receiptRef: nullableStr(row.receiptRef),
