@@ -36,6 +36,7 @@ import {
   sandboxRefusal,
 } from "../safety/sandbox/policy.js";
 import { runCommandThroughRunner } from "../runner/agent-bridge.js";
+import { buildSandboxEnv } from "../safety/sandbox/secrets.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -238,11 +239,17 @@ export const shellTool: Tool = {
         const result = await sandbox.exec({
           command: fullCmd,
           cwd,
-          // Exactly the executor's intended env (safeEnvironment() by
-          // default, or the caller's injection) — the sandbox wrapper
-          // adds nothing from process.env and strips nothing either:
-          // adapters receive this verbatim as the child's env.
-          env: ctx.env,
+          // Base env is the executor's scrubbed env (safeEnvironment() by
+          // default, or the caller's injection). Brokered secrets are
+          // merged in only when granted to THIS invocation; with no grant
+          // the child sees exactly the scrubbed base env. The direct-spawn
+          // path below intentionally never consults the broker.
+          env: buildSandboxEnv({
+            baseEnv: ctx.env,
+            broker: ctx.secretBroker,
+            sessionId: ctx.sessionId,
+            invocationId: ctx.invocationId,
+          }),
           writablePaths: [cwd],
           networkAllowed: policy.networkAllowed,
           timeoutMs,
@@ -279,7 +286,9 @@ export const shellTool: Tool = {
           },
         };
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const raw = err instanceof Error ? err.message : String(err);
+        // Never echo a brokered secret back if a child or adapter quoted it.
+        const msg = ctx.secretBroker ? ctx.secretBroker.redact(raw) : raw;
         return {
           content: `Sandbox exec failed (${policy.mode}): ${msg}`,
           isError: true,

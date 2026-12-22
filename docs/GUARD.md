@@ -678,3 +678,41 @@ is written.
   not a cross-process lock.
 - An approved rule is a standing deny/ask for that target until a human
   removes it; resolving the finding does not retract the rule.
+
+## 8. Sandbox secret brokering (P3-12)
+
+Sandboxed commands (`src/tools/shell.ts` → `SandboxAdapter.exec()`) receive
+the caller's already-scrubbed env (`safeEnvironment()` in `src/utils/env.ts`,
+which strips `*_API_KEY`, `*_TOKEN`, `*_SECRET`, cloud/LLM key prefixes, …).
+Adapters pass that env through verbatim; until P3-12 there was no broker, so a
+command that needed a credential had no sanctioned path to one.
+
+`src/safety/sandbox/secrets.ts` adds the mechanism:
+
+- `new SecretBroker()` — in-memory only, no disk, no external vault, no OS
+  keyring.
+- `register(sessionId, name, value, { ttlMs? })` — name must be a POSIX env
+  identifier; values capped at 64 KiB.
+- `grant(sessionId, invocationId, name, { ttlMs?, grantId? })` — one grant per
+  tool/call id; an unregistered name throws `unknown_secret`.
+- `resolveForInvocation(sessionId, invocationId)` — returns **only** actively
+  granted variables. Unknown session, unknown invocation, expired grant,
+  revoked grant or deleted secret contribute nothing (fail closed);
+  `resolveReport()`.omitted records the reason without the value.
+- `revokeGrant` / `revokeGrantsFor` / `revokeSecret` / `clearSession` / `clear`.
+- `buildSandboxEnv({ baseEnv, broker, sessionId, invocationId })` — the exact
+  function `shell.ts` calls for the sandbox branch. With no broker (or no
+  invocation id) it returns a copy of the base env, so behaviour is unchanged
+  when no broker is configured. A granted name that would shadow a base env
+  key throws `collision` instead of overwriting `PATH` &c.
+
+`ToolExecutorOptions.secretBroker` is stamped onto `ToolContext` together with
+`invocationId` (`call.id`). Values are never logged: broker errors carry the
+variable name and a stable code, `redact()` strips known values from text, and
+the shell sandbox error path runs through `redact()` when a broker is present.
+
+Honest limits: no external vault/KMS, no OS keyring, no encryption at rest
+beyond process memory, no rotation, no cross-process grants; the direct-spawn
+path (sandbox policy `off`) never consults the broker; the durable-runner path
+(`ctx.runner`) and the Python sidecar have their own env handling and are not
+wired to this broker.
