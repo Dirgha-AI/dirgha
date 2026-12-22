@@ -68,3 +68,6 @@ results/gateway-latency-benchmark.json
 
 # SSO demo scratch state
 packages/control-plane/.sso-demo/
+
+# Local offline eval gate artifact (CI uploads its own copy)
+eval-ci-report/
