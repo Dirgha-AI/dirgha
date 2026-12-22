@@ -246,13 +246,21 @@ The verifier understands every kind the security plane emits in this tree:
 | `heal.applied` | `src/appsec/heal.ts` | same marker, `event: applied` |
 | `redteam.campaign` | `src/redteam/campaign.ts` | `payload.schema: dirgha.redteam.campaign-receipt/1` |
 | `redteam.scope` | `src/redteam/scope.ts` | `payload.schema: dirgha.redteam.scope/1` |
+| `mail.send.decision` | `src/mail/mail-adapter.ts` | `source_schema: dirgha.mail.send-receipt-payload/v1`, no `outcome` |
+| `mail.send.outcome` | `src/mail/mail-adapter.ts` | same marker with `outcome` |
 | `decision`, `audit`, `run-record` | adapters / frozen vectors | free-form (signature-only) |
 
 A registered kind whose payload does not carry that kind's marker fails closed
 with `kind_payload_mismatch`, so a valid signature over the wrong payload shape
 is never reported as a verified receipt of that kind. Unregistered kinds keep
 signature-only verification and report `kind_known: false`. The registry lives
-in `src/receipts/kinds.ts`.
+in `src/receipts/kinds.ts`; the Rust mirror in
+`crates/dirgha-core/src/receipt_kind.rs` enforces the same markers and is proven
+against the shared corpus `src/receipts/vectors/receipt-kind-binding-v1.json`
+by both suites. Trust-store documents (`dirgha.trust-store/v1`) are likewise
+parseable in Rust (`crates/dirgha-core/src/trust_store.rs`) with the same
+fail-closed field, encoding and duplicate-key rules; resolver behaviour and
+trust policy remain TS-only.
 
 ## Conformance vectors
 

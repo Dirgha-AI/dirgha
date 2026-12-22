@@ -29,6 +29,12 @@ import {
 import { createGuardDecisionLogHead } from "../../../safety/guard/decision-log.js";
 import { buildSpendReceiptPayload } from "../../../pay/spend-adapter.js";
 import { SPEND_DECISION_RECEIPT_KIND } from "../../../pay/types.js";
+import { buildMailReceiptPayload, computeMailBodyDigest } from "../../../mail/mail-adapter.js";
+import {
+  MAIL_DECISION_RECEIPT_KIND,
+  MAIL_OUTCOME_RECEIPT_KIND,
+  type MailIntent,
+} from "../../../mail/types.js";
 import {
   createDecisionReceipt,
   createEvidenceBundle,
@@ -387,6 +393,122 @@ describe("dirgha receipt verify: all canonical kinds", () => {
       state: "failed",
       reason: "kind_payload_mismatch",
       kind: SPEND_DECISION_RECEIPT_KIND,
+    });
+  });
+
+  it("verifies fresh mail.send.decision and mail.send.outcome receipts offline", async () => {
+    const trust = await writeTrustStore();
+    const mailIntent: MailIntent = {
+      workspaceId: "ws-mail-1",
+      requester: { id: "u1", kind: "human", label: "User One" },
+      recipient: "ops@example.test",
+      subject: "Release notice",
+      bodyDigest: computeMailBodyDigest("The 2.2.8 release is out."),
+      attachments: [computeMailBodyDigest("changelog")],
+      purpose: "Notify the operations list about the release",
+    };
+    const approval = {
+      id: "approval-mail-1",
+      kind: "mail_send",
+      status: "approved",
+      action: { inputDigest: `sha256:${"e".repeat(64)}` },
+    } as unknown as Parameters<typeof buildMailReceiptPayload>[0]["approval"];
+
+    const decision = signReceipt(
+      buildMailReceiptPayload({
+        intent: mailIntent,
+        decision: guardDecisionFixture,
+        approval,
+        module: "mail",
+      }),
+      privateKey,
+      {
+        keyId: "canonical-2026-01",
+        kind: MAIL_DECISION_RECEIPT_KIND,
+        nonce: "nonce-mail-dec-0001",
+        issuedAt,
+      },
+    );
+    const decisionPath = join(directory, "mail-decision.json");
+    await writeFile(decisionPath, JSON.stringify(decision), "utf8");
+    expect(
+      await receiptSubcommand.run(["verify", "--in", decisionPath, "--trust-store", trust], {
+        cwd: directory,
+      }),
+    ).toBe(0);
+    expect(JSON.parse(stdoutText())).toMatchObject({
+      ok: true,
+      state: "verified",
+      kind: MAIL_DECISION_RECEIPT_KIND,
+      kind_known: true,
+      kind_summary: {
+        kind: MAIL_DECISION_RECEIPT_KIND,
+        title: "Mail send decision (pre-delivery)",
+        summary: { verdict: "allow", recipient: "ops@example.test", attachment_count: 1 },
+      },
+    });
+
+    const outcome = signReceipt(
+      buildMailReceiptPayload({
+        intent: mailIntent,
+        decision: guardDecisionFixture,
+        approval,
+        module: "mail",
+        outcome: "sent",
+      }),
+      privateKey,
+      {
+        keyId: "canonical-2026-01",
+        kind: MAIL_OUTCOME_RECEIPT_KIND,
+        nonce: "nonce-mail-out-0001",
+        issuedAt,
+      },
+    );
+    const outcomePath = join(directory, "mail-outcome.json");
+    await writeFile(outcomePath, JSON.stringify(outcome), "utf8");
+    stdout.mockClear();
+    expect(
+      await receiptSubcommand.run(["verify", "--in", outcomePath, "--trust-store", trust], {
+        cwd: directory,
+      }),
+    ).toBe(0);
+    expect(JSON.parse(stdoutText())).toMatchObject({
+      ok: true,
+      kind: MAIL_OUTCOME_RECEIPT_KIND,
+      kind_summary: {
+        title: "Mail send outcome (post-delivery)",
+        summary: { outcome: "sent" },
+      },
+    });
+
+    // A decision payload signed under the outcome kind (and vice versa) fails closed.
+    const mislabelled = signReceipt(
+      buildMailReceiptPayload({
+        intent: mailIntent,
+        decision: guardDecisionFixture,
+        approval,
+        module: "mail",
+      }),
+      privateKey,
+      {
+        keyId: "canonical-2026-01",
+        kind: MAIL_OUTCOME_RECEIPT_KIND,
+        nonce: "nonce-mail-wrong-01",
+        issuedAt,
+      },
+    );
+    await writeFile(outcomePath, JSON.stringify(mislabelled), "utf8");
+    stdout.mockClear();
+    expect(
+      await receiptSubcommand.run(["verify", "--in", outcomePath, "--trust-store", trust], {
+        cwd: directory,
+      }),
+    ).toBe(1);
+    expect(JSON.parse(stdoutText())).toMatchObject({
+      ok: false,
+      state: "failed",
+      reason: "kind_payload_mismatch",
+      kind: MAIL_OUTCOME_RECEIPT_KIND,
     });
   });
 
