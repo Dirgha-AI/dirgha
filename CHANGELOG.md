@@ -4,6 +4,22 @@
 
 ### Fixed
 
+- **Public security docs now match the shipped lockout, step-up and scan
+  behaviour.** `docs/security/OVERVIEW.md`, `QUESTIONNAIRE.md`, `SOC2-GAP.md`
+  and `SECURITY-QUESTIONNAIRE.md` no longer say session-level step-up
+  re-authentication or account lockout are unshipped: `POST
+  /api/v1/auth/step-up` (password or TOTP, enforced on high-risk approvals)
+  and persistent `login_lockouts` (login email/IP plus
+  `approval-stepup:<userId>`, including the approval step-up lockout) are
+  implemented, with `packages/control-plane/src/auth/lockout.ts`,
+  `packages/control-plane/src/approvals/step-up.ts` and
+  `stepup-lockout.ts` as evidence; SAML, WebAuthn/passkeys and SOC 2 / ISO
+  27001 remain not implemented. OVERVIEW now states explicitly that `dirgha
+  scan` does not auto-propose, while the manual `dirgha scan propose` command
+  maps findings to draft `deny`/`ask` Guard rules without writing a
+  permissions file. Also fixed the `TS2352` cast in
+  `packages/control-plane/test/auth-lockout.test.ts` (assertion unchanged).
+
 - **arniko-audit process-tree tests sized for a loaded CI runner.** The nested
   test-binary helper had a 10 s ready/runner deadline; on a busy ubuntu runner
   the cold start exceeded it (`unexpected bounded-runner result for success`).
