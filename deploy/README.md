@@ -3,6 +3,14 @@
 One image, three templates. The image is identical everywhere; only the way the
 platform supplies a secret and a volume differs.
 
+## The public site (dirgha.ai)
+
+The marketing site is a static tree served from `/var/www/dirgha-web` on the
+public host. [`site/deploy.sh`](site/deploy.sh) swaps a site tarball in with a
+timestamped backup and verifies the routes that are actually served; it rolls
+back by itself when a route fails. Runbook, dry run and rollback drill are in
+[`site/README.md`](site/README.md).
+
 ## Single VM (Docker Compose)
 
 For a first deployment on one host — a pilot, a trial, or a single-tenant
