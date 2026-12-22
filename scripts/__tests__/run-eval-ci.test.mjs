@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { computeRunHash, scoreSuite, seededOrder, SUITES } from "../run-eval-ci.mjs";
+import { computeRunHash, parseArgs, scoreSuite, seededOrder, SUITES } from "../run-eval-ci.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const RUNNER = join(REPO_ROOT, "scripts", "run-eval-ci.mjs");
@@ -299,6 +299,23 @@ syncBuiltinESMExports();
   assert.equal(result.status, 0, result.stderr);
   assert.equal(payload.pass, true);
   assert.equal(payload.offline.networkRequired, false);
+});
+
+test("--suite accepts a pinned suite's path, file name or bare name", () => {
+  for (const value of [
+    "datasets/eval/governed-workflows.json",
+    "governed-workflows.json",
+    "governed-workflows",
+  ]) {
+    const options = parseArgs(["--suite", value]);
+    assert.equal(options.suites.length, 1, value);
+    assert.equal(options.suites[0].path, "datasets/eval/governed-workflows.json", value);
+    assert.equal(options.suites[0].minTotal, 12, value);
+    assert.equal(options.suites[0].maxRegressionPp, 0, value);
+  }
+
+  const custom = parseArgs(["--suite", "custom/suite.json"]);
+  assert.deepEqual(custom.suites, [{ path: "custom/suite.json", minTotal: 1, maxRegressionPp: 0 }]);
 });
 
 test("invalid CLI usage exits 2", t => {
