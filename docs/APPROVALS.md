@@ -81,6 +81,15 @@ votes instead of closing on the first approve:
   cancelled no vote can complete it;
 - a vote that does not count (unregistered approver, wrong digest, duplicate
   key, replay, window closed) is refused and not persisted;
+- **one ticket, one vote, ever**: a verified S2 ticket nonce is single-use
+  across every approval, not just within one. Each counted vote persists the
+  exact ticket inside the hash-chained decision event, so the local store's log
+  is the nonce ledger: before appending a vote it rebuilds the spent-nonce set
+  and refuses a replay with `ticket_replayed` (the control plane's reason is the
+  same). The refusal survives a restart, no secret key material is stored, and
+  a ticket on a deny or on the single-approver path is never verified and never
+  spends a nonce. A malformed ticket in the log or a duplicated nonce fails
+  closed;
 - without a configured verifier a quorum record stays pending (fail closed).
 
 `dirgha approvals approve <id> --ticket=<s2-ticket.json>
@@ -88,7 +97,8 @@ votes instead of closing on the first approve:
 registrations file is a JSON array of `{ approverId, publicKeyPem }`. The
 interactive TUI prompt remains single-approver (one human at one terminal);
 quorum decisions belong to the approval center, where distinct approvers act
-from their own sessions.
+from their own sessions. The SDK gate's `approvals` option uses the same
+canonical records and takes the quorum path described below.
 
 ## Local step-up re-authentication
 
@@ -130,7 +140,9 @@ an explicit confirmation instead:
 
 - **Local store** (`src/approvals/store.ts`): append-only hash-chained JSONL at
   `~/.dirgha/approvals/queue.jsonl`. Each line records `seq`, `prevHash`,
-  `hash`; `verify()` detects edits, deletions and malformed lines offline.
+  `hash`; `verify()` detects edits, deletions and malformed lines offline, and
+  also reports a double-spent S2 ticket nonce (`verifyNonceLedger()` checks the
+  nonce ledger alone).
 - **Control-plane** (`packages/control-plane/src/approvals/`): SQLite approvals
   table extended with canonical fields, idempotency/step-up/cancellation
   columns, per-record `record_digest`, and an append-only `approval_audit`
@@ -239,6 +251,35 @@ implementations over any `ApprovalReader`:
 Neither waiter depends on the durable runner wait/signal primitive (DI1); a
 durable-runner adapter can implement the same interface.
 
+## SDK gate quorum (implemented)
+
+`DirghaGateOptions.approvals` gives the SDK gate the canonical approval path:
+
+- an irreversible action in strict mode creates a `tool_action` record whose
+  `action.input` is the same `{ tool, args }` payload the gate digests, so
+  `record.action.inputDigest` equals `computeActionDigest(tool, args)` and
+  `record.action.s2ActionHash` is the exact ticket binding. Approvers mint S2
+  tickets with `computeActionHash(tool, { tool, args })`;
+- `store` may be a `LocalApprovalStore` or a durable queue adapter; `quorum`
+  stores `{ m, n }` on the request; `verifyQuorum` re-verifies the persisted
+  votes; `waiter` defaults to the durable polling waiter;
+- after the wait the gate re-reads the record from the store, checks the tool,
+  digest and quorum binding, requires `m` distinct signed approvers and runs
+  the verifier itself. A waiter return value is never proof;
+- `timeout`, `aborted`, `denied`, `expired`, `cancelled`, `unverified` and
+  request failures fail closed with that exact `approvalStatus`; only a
+  terminal `approved` record with verified votes is allowed;
+- `approvalId` resumes an existing record after a restart; votes live in the
+  store, not in the process;
+- when `approvals` is configured, `onApprovalRequest` is not consulted: a
+  boolean callback cannot stand in for quorum. Without `approvals` the
+  historic single-approver behaviour is unchanged.
+
+`computeActionDigest` now hashes RFC 8785 JCS of `{ tool, args }` (previously
+top-level-sorted `JSON.stringify`, which diverged for nested keys and
+control/unicode content). Digests persisted by older SDK versions will not
+match; no SDK-persisted digest is compared across upgrades.
+
 ## Remaining UN4 follow-ups
 
 - Wire the desktop/web approval center UI to render canonical fields
@@ -253,13 +294,8 @@ durable-runner adapter can implement the same interface.
   for quorum approve votes when an approver ring is configured (below);
   without a ring the vote is server-signed by the workspace key and no
   approver ticket is verified.
-- Wire the interactive TUI prompt and the SDK gate (`src/sdk/gate.ts`, a
-  boolean approval callback with its own non-S2 digest) to the quorum
-  collector; both remain single-approver.
-- Add cross-approval durable nonce storage to the local store so an S2 ticket
-  replayed into a second approval record is refused there too (the
-  control-plane queue now has this ledger; within one approval, duplicates and
-  replays are already refused in both).
+- Wire the interactive TUI prompt to the quorum collector; it remains
+  single-approver (one human at one terminal). The SDK gate is wired (below).
 - Add mobile surface adapter wiring.
 
 ## Control plane quorum (implemented)
@@ -271,7 +307,9 @@ row in the append-only `approval_votes` table keyed by `(approval_id,
 approver_id)`, and the record stays `pending` until `m` distinct approvers have
 voted approve (HTTP 202 with `quorum.met`). Deny wins and closes the record
 immediately. A duplicate approver vote is refused (409) unless the same
-idempotency key is replayed; a replayed vote never advances the count. Quorum
+idempotency key is replayed; a replayed vote never advances the count, and it
+stays idempotent even after another approver has completed the quorum (HTTP 200
+with `idempotent: true` and the record's current state, no second vote). Quorum
 insert and count run in one SQLite transaction, and progress is read from disk,
 so a restart keeps votes and completion. Malformed quorum (`m < 1`, `n < m`,
 non-integers) is rejected at intake (400); a malformed stored quorum is refused

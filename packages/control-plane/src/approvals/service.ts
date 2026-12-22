@@ -588,6 +588,7 @@ export async function decideApproval(
 
   const outcome: "approve" | "deny" = input.decision === "approve" ? "approve" : "deny";
   const idempotencyKey = (input.idempotencyKey ?? "").trim() || newId("dec");
+  const quorum = quorumOf(row);
   if (row.status !== "pending") {
     const priorKey = row.decisionIdempotencyKey ?? null;
     if (
@@ -595,6 +596,18 @@ export async function decideApproval(
       row.decidedBy === input.decidedBy &&
       ((outcome === "approve" && row.status === "approved") ||
         (outcome === "deny" && row.status === "refused" && !row.cancelledAt))
+    ) {
+      return { kind: "decided", approval: row, idempotent: true };
+    }
+    // A quorum voter replaying the key their vote was recorded with stays
+    // idempotent even after another approver completed the quorum. Their vote
+    // is already in the ledger: it must never 409, and it must never count
+    // twice (the count is derived from that same ledger).
+    if (
+      quorum &&
+      repo
+        .approvalVotes(row.id)
+        .some((vote) => vote.approverId === input.decidedBy && vote.idempotencyKey === idempotencyKey)
     ) {
       return { kind: "decided", approval: row, idempotent: true };
     }
@@ -612,7 +625,6 @@ export async function decideApproval(
   // until `m` distinct approvers have voted. A deny always finalizes (deny
   // wins). Everything is read from SQLite, so a restart cannot lose progress
   // and a replayed/duplicate vote can never count twice.
-  const quorum = quorumOf(row);
   let quorumFinalize = true;
   let priorVotes: ApprovalVoteRow[] = [];
   let verifiedVoteTicket: VerifiedVoteTicket | null = null;

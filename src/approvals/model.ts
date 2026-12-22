@@ -295,7 +295,9 @@ export type DecisionErrorCode =
   | "step_up_required"
   | "idempotency_conflict"
   | "duplicate_approver"
-  | "quorum_not_met";
+  | "quorum_not_met"
+  /** The S2 ticket nonce was already spent by an earlier vote. */
+  | "ticket_replayed";
 
 export type DecisionResult =
   | { ok: true; idempotent: boolean; record: ApprovalRecord; quorum?: ApprovalQuorumState }

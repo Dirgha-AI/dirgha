@@ -98,11 +98,11 @@ schemas. The TS side canonicalizes with `canonicalizeJcs` in `src/evidence/canon
 |---|---|---|
 | Rust RFC 8785 JCS module | **Implemented** — strings (RFC escaping), binary64 numbers via ECMAScript `Number::toString`, UTF-16 key ordering, arrays, literals; non-finite numbers fail closed | `crates/dirgha-core/src/jcs.rs`, re-exported as `canonicalize_jcs` / `JcsError` |
 | Canonical receipt digest helper | **Implemented** — `sha256(JCS(receipt JSON without the signature))`, additive: the existing BLAKE3 chain hash is unchanged | `Receipt::canonical_digest` in `crates/dirgha-core/src/host.rs` |
-| Shared parity vectors | **Implemented** — 22 vectors (input -> canonical string + SHA-256), consumed by both languages | `fixtures/receipts/jcs-parity-v1.json` |
+| Shared parity vectors | **Implemented** — 29 vectors (input -> canonical string + SHA-256), consumed by both languages; includes all 32 C0 controls, mixed quote/backslash/control strings, C0 object keys and passthrough cases | `fixtures/receipts/jcs-parity-v1.json` |
 | Rust vector test | **Implemented** — every vector canonicalizes and digests identically, plus canonical-form idempotence | `crates/dirgha-core/tests/jcs_parity.rs` |
-| TS vector test | **Implemented** — same vectors through the TS canonicalizer, plus the pinned control-character divergence | `src/receipts/__tests__/jcs-parity.test.ts` |
+| TS vector test | **Implemented** — same vectors through the TS canonicalizer, plus explicit RFC 8785 §3.2.2.2 escaping assertions (C0 controls, quote/backslash, lone surrogates) | `src/receipts/__tests__/jcs-parity.test.ts` |
 | Correctly rounded float parsing | **Implemented** for `dirgha-core` — `serde_json` `float_roundtrip`; the default parser is not correctly rounded (one ULP off on e.g. `333333333.33333329`) and would break cross-language canonicalization | `crates/dirgha-core/Cargo.toml` |
-| TS string escaping aligned to RFC 8785 | **Pending** — TS uses `JSON.stringify` escapes (`\n`, `\t`, ...) where the RFC requires lowercase `\u00xx` for C0 controls; the fixture documents it and excludes C0 controls | `src/evidence/canonical.ts` |
+| String escaping aligned to RFC 8785 | **Implemented** (22 December 2026) — the audit found the documented premise inverted: RFC 8785 §3.2.2.2 *mandates* the short forms `\b \t \n \f \r` and lowercase `\u00xx` only for the remaining C0 controls. TS `JSON.stringify` already matched the RFC; the Rust side escaped all C0 controls as `\u00xx`. TS escaping is now explicit (same bytes, lone surrogates rejected) and Rust follows the RFC, so both agree byte-for-byte on the shared corpus | `src/evidence/canonical.ts`, `crates/dirgha-core/src/jcs.rs` |
 | `dirgha.receipt/v1` verification in Rust | **Implemented** in the second slice below | `crates/dirgha-core/src/receipt.rs` |
 | Schema unification | **Not in scope** — separate schemas are the honest state | `docs/receipts.md`, `crates/dirgha-core/src/host.rs` |
 
@@ -122,7 +122,8 @@ legacy dialects, the trust-store document format or the chain.
 | Legacy dialects (`labs`, `contextdesk`, `core`) | **Remains TS-only** — different envelope shapes and trust rules | `src/receipts/receipt.ts` |
 | Trust-store document ingestion | **Remains TS-only** — Rust takes the resolved key slice, not `dirgha.trust-store/v1` JSON | `src/receipts/trust-store.ts` |
 | Kind registry (`kind_payload_mismatch`, summaries) | **Remains TS-only** — registered kinds are bound to payload markers in TS; Rust verifies the envelope and signature only | `src/receipts/kinds.ts` |
-| Chain, Merkle checkpoints, replay guard, `expected` binding | **Remains TS-only** | `src/receipts/chain.ts`, `src/receipts/merkle.ts`, `src/receipts/receipt.ts` |
+| Chain, Merkle checkpoints | **Implemented in the seventh slice below** | `crates/dirgha-core/src/chain.rs`, `crates/dirgha-core/src/merkle.rs` |
+| Replay guard, `expected` binding | **Remains TS-only** | `src/receipts/receipt.ts` |
 
 ### Rank 3 third slice: kind binding and trust-store ingestion (22 December 2026)
 
@@ -143,7 +144,8 @@ a claim.
 | Trust-store document ingestion | **Implemented (minimal)** — `dirgha.trust-store/v1` parsing with the TS failure rules: document/key field sets, schema, `Ed25519`, `active`/`revoked`, strict base64 → 32 bytes, optional string/null metadata, duplicate `key_id` and duplicate public-key rejection | `crates/dirgha-core/src/trust_store.rs`, re-exported as `parse_trust_store_document` / `parse_trust_store_json` / `TrustStoreError` |
 | Trust-store resolver surface and policy | **Implemented in the fourth slice below** — in-memory `TrustStore`, lookup by id and public key, active/revoked listing, add/revoke round-trip, fingerprints and the `unknown_key_id` / `key_revoked` resolver policy | `crates/dirgha-core/src/trust_store.rs` |
 | Legacy dialects (`labs`, `contextdesk`, `core`) | **Remains TS-only** — different envelope shapes and trust rules | `src/receipts/receipt.ts` |
-| Chain, Merkle checkpoints, replay guard, `expected` binding | **Remains TS-only** | `src/receipts/chain.ts`, `src/receipts/merkle.ts`, `src/receipts/receipt.ts` |
+| Chain, Merkle checkpoints | **Implemented in the seventh slice below** | `crates/dirgha-core/src/chain.rs`, `crates/dirgha-core/src/merkle.rs` |
+| Replay guard, `expected` binding | **Remains TS-only** | `src/receipts/receipt.ts` |
 
 
 ### Rank 3 fourth slice: trust-store resolver, rotation and clock policy (22 December 2026)
@@ -167,7 +169,7 @@ inventing a stricter rule that would make the two engines disagree.
 | Rust corpus test | **Implemented** — parses the store, matches every verdict, exercises the resolver policy, all error codes and the rotation round trip | `crates/dirgha-core/tests/receipt_trust_vectors.rs` |
 | TS corpus test | **Implemented** — same file and verdicts through `verifyReceipt` and `verifyForIngest`, plus codes, rotation and a deterministic regeneration check (`GEN_RECEIPT_TRUST_VECTORS=1`) | `src/receipts/__tests__/trust-vectors.test.ts` |
 | Key-id padding parity fix | **Implemented** — Rust validated a trimmed `key_id` but stored the trimmed value; TS stores it verbatim. Rust now validates on the trimmed form and stores the raw string, so a padded id can never shadow the canonical one | `crates/dirgha-core/src/trust_store.rs` |
-| Legacy dialects, chain, Merkle, replay guard, `expected` binding | **Remains TS-only** | `src/receipts/receipt.ts`, `chain.ts`, `merkle.ts` |
+| Legacy dialects, replay guard, `expected` binding | **Remains TS-only** — the canonical chain and Merkle checkpoints land in the seventh slice below | `src/receipts/receipt.ts` |
 
 ### Rank 3 fifth slice: shared key clock policy (22 December 2026)
 
@@ -210,6 +212,33 @@ protection.
 | Rust corpus test | **Implemented** — the same file and verdicts, policy construction/overflow, and the unchanged no-policy path | `crates/dirgha-core/tests/receipt_freshness_vectors.rs` |
 | CLI exposure | **Implemented** — `dirgha receipt verify --now <rfc3339> --max-age <seconds> [--future-skew <seconds>]`; `--future-skew` without `--max-age` is a usage error | `src/cli/subcommands/receipt.ts` |
 | Ledger/checkpoint freshness, per-receipt clock disambiguation | **Remains out of scope** — the CLI policy applies to a single canonical receipt; passing a max age with a ledger or legacy bundle fails closed as `freshness_not_supported` rather than pretending each record was checked | `src/receipts/chain.ts`, `src/receipts/receipt.ts` |
+
+
+### Rank 3 seventh slice: canonical receipt chain and Merkle checkpoints (22 December 2026)
+
+The seventh slice closes the chain half of the gap the earlier slices named. Rust
+now verifies the canonical hash chain, computes and verifies RFC 6962 Merkle
+roots/checkpoints, links checkpoint epochs and detects truncation, reordering
+and replay-by-duplication, all against a corpus the TS suite also consumes.
+The TS implementation stays canonical; Rust matches its tree shape exactly,
+including the fact that it does **not** duplicate an odd trailing leaf.
+
+| Piece | Status | Where |
+|---|---|---|
+| Chain entry hashing | **Implemented** — `entry_hash = sha256(JCS({schema, seq, prev_hash, receipt}))`, `prev_hash: null` at seq 0, canonical entry bytes are the Merkle leaf preimage | `crates/dirgha-core/src/chain.rs`, re-exported as `chain_entry_hash` / `create_chain_entry` / `create_receipt_chain` / `entry_leaf_bytes` |
+| Chain verification | **Implemented** — sequence continuity, `prev_hash`, `entry_hash`, canonical-receipt detection and every embedded receipt signature; byte-identical error strings (`entry[1]: prev_hash mismatch`, ...) | `verify_chain` / `verify_chain_at` / `verify_chain_with_clock` in `crates/dirgha-core/src/chain.rs` |
+| RFC 6962 Merkle tree | **Implemented** — `SHA256(0x00 \|\| leaf)` leaves, `SHA256(0x01 \|\| left \|\| right)` nodes, `SHA256("")` empty root, split at the largest power of two below `n`; no odd-leaf duplication | `crates/dirgha-core/src/merkle.rs`, re-exported as `MerkleTree` / `merkle_root` / `leaf_hash` / `node_hash` / `empty_root` |
+| Inclusion and consistency proofs | **Implemented** — build/verify the same bundles; malformed input returns `false`, never panics | `crates/dirgha-core/src/chain.rs` (`build_inclusion_proof`, `verify_inclusion_proof_bundle`, `build_consistency_proof`, `verify_consistency_proof_bundle`) and `crates/dirgha-core/src/merkle.rs` |
+| Checkpoint creation and signing | **Implemented** — `dirgha.receipt-checkpoint/v1`, Ed25519 over `JCS(checkpoint without signature)`, `previous_checkpoint_sha256` link, optional signed anchor; strict field set and shape checks | `create_checkpoint` / `sign_checkpoint` / `checkpoint_digest` in `crates/dirgha-core/src/chain.rs` |
+| Checkpoint verification and epoch chain | **Implemented** — TS reason names (`malformed_checkpoint`, `unsupported_schema`, `unsupported_algorithm`, `signature_invalid`, `key_id_mismatch`, `unknown_key_id`, `key_revoked`, ...), increasing epochs and non-shrinking tree sizes | `verify_checkpoint` / `verify_checkpoint_at` / `verify_checkpoint_chain` in `crates/dirgha-core/src/chain.rs` |
+| Ledger verification | **Implemented** — chain + checkpoint root binding, `truncated: checkpoint covers N entries but only M are present`, crash-window tail beyond the checkpoint, optional anchor verifier callback | `verify_ledger` / `verify_ledger_with_anchor` in `crates/dirgha-core/src/chain.rs` |
+| Shared chain/Merkle corpus | **Implemented** — 12 chain cases, 10 checkpoint cases, 5 checkpoint-chain cases, 6 ledger cases, roots for 1/2/3/5 leaves plus every inclusion/consistency proof, and the Bitcoin-style odd-leaf counterexample; built with test-only seeds | `src/receipts/vectors/receipt-chain-v1.json` |
+| TS corpus test | **Implemented** — same file and verdicts, deterministic regeneration (`GEN_RECEIPT_CHAIN_VECTORS=1`), odd-leaf counterexample and checkpoint root binding | `src/receipts/__tests__/chain-vectors.test.ts` |
+| Rust corpus test | **Implemented** — same file, exact verdicts and error strings, roots/proofs, checkpoint links, ledger truncation and entry-leaf byte parity | `crates/dirgha-core/tests/receipt_chain_vectors.rs` |
+| Anchor *publishing* hook | **Remains TS-only** — `publishCheckpointAnchor` is an async callback; Rust verifies an optional anchor but does not publish one | `src/receipts/chain.ts` |
+| Replay guard and `expected` payload binding | **Remains TS-only** — opt-in receipt-verification options, not ledger semantics | `src/receipts/receipt.ts` |
+| Legacy audit/decision chain verification | **Remains TS-only** — different record shapes | `src/receipts/adapters.ts` |
+
 
 ## 3. Phase-1 concrete slice: exec environment scrub
 
