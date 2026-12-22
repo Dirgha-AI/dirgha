@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from app_server import env_scrub
 from app_server.env_scrub import (
     RUST_EXEC_ENV_FLAG,
     ScrubOutcome,
@@ -18,6 +19,18 @@ from app_server.env_scrub import (
     _native_delta,
     scrub_launcher_env,
 )
+
+#: A stand-in hostd that returns the empty delta for an empty environment, so
+#: the parity check against the local implementation passes.
+_VALID_DELTA_SCRIPT = """#!/bin/sh
+cat >/dev/null
+echo '{"remove": [], "set": {}}'
+"""
+
+
+def _write_executable(path: Path, body: str) -> None:
+    path.write_text(f"{body}\n" if not body.endswith("\n") else body, encoding="utf-8")
+    path.chmod(0o755)
 
 PARITY_FIXTURE = (
     Path(__file__).resolve().parents[1]
@@ -310,6 +323,108 @@ class RustExecEnvFlagTest(unittest.TestCase):
         self.assertEqual(outcome.source, "python")
         self.assertIn("disagreed", outcome.fallback_reason or "")
         self.assertNotIn("PYTHONHOME", env)
+
+
+class BundledHostdResolutionTest(unittest.TestCase):
+    """Resolution order and the bundled-vs-PATH-vs-repo fallback chain.
+
+    ``desktop/scripts/build-sidecar.py`` copies the release ``dirgha-hostd``
+    beside the frozen sidecar executable, so a packaged build must resolve that
+    copy first. A missing binary must still fall back to Python with exactly one
+    reason.
+    """
+
+    def setUp(self) -> None:
+        if os.name != "posix":
+            self.skipTest("fake hostd scripts need a POSIX shell")
+        self._saved_flag = {name: os.environ.pop(name, None) for name in (RUST_EXEC_ENV_FLAG,)}
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.bundle_dir = self.root / "app-server"
+        self.bundle_dir.mkdir()
+        # The frozen sidecar executable lives in the bundle root; hostd sits
+        # beside it, exactly where env_scrub looks.
+        self.sidecar = self.bundle_dir / "deepcode-app-server"
+        _write_executable(self.sidecar, "#!/bin/sh\nexit 0")
+        self.bundle_hostd = self.bundle_dir / "dirgha-hostd"
+
+    def tearDown(self) -> None:
+        for name, value in self._saved_flag.items():
+            if value is not None:
+                os.environ[name] = value
+
+    def _frozen(self):
+        return mock.patch.multiple(
+            sys, frozen=True, executable=str(self.sidecar), create=True
+        )
+
+    def test_bundled_binary_is_found_before_path(self) -> None:
+        _write_executable(self.bundle_hostd, _VALID_DELTA_SCRIPT)
+        path_dir = self.root / "path-bin"
+        path_dir.mkdir()
+        # A PATH copy that would fail parity: if PATH won, the outcome could
+        # not be ``rust`` with an applied delta.
+        _write_executable(path_dir / "dirgha-hostd", "#!/bin/sh\necho 'not json'")
+        with self._frozen(), mock.patch.dict(
+            os.environ,
+            {RUST_EXEC_ENV_FLAG: "1", "PATH": str(path_dir) + os.pathsep + os.environ.get("PATH", "")},
+        ):
+            outcome = scrub_launcher_env({})
+        self.assertEqual(outcome.source, "rust")
+        self.assertIsNone(outcome.fallback_reason)
+
+    def test_bundled_path_is_what_the_build_script_writes(self) -> None:
+        with self._frozen():
+            self.assertEqual(
+                env_scrub._bundled_hostd_path(), self.bundle_hostd.resolve()
+            )
+
+    def test_not_frozen_has_no_bundled_candidate(self) -> None:
+        self.assertIsNone(env_scrub._bundled_hostd_path())
+
+    def test_path_fallback_when_bundle_has_no_binary(self) -> None:
+        path_dir = self.root / "path-bin"
+        path_dir.mkdir()
+        _write_executable(path_dir / "dirgha-hostd", _VALID_DELTA_SCRIPT)
+        with self._frozen(), mock.patch.dict(
+            os.environ,
+            {RUST_EXEC_ENV_FLAG: "auto", "PATH": str(path_dir) + os.pathsep + os.environ.get("PATH", "")},
+        ):
+            outcome = scrub_launcher_env({})
+        self.assertEqual(outcome.source, "rust")
+        self.assertIsNone(outcome.fallback_reason)
+
+    def test_missing_bundled_binary_falls_back_with_one_precise_reason(self) -> None:
+        env = {"PYTHONHOME": "/opt/python"}
+        with self._frozen(), mock.patch.dict(
+            os.environ, {RUST_EXEC_ENV_FLAG: "1", "PATH": "/usr/bin:/bin"}
+        ):
+            with mock.patch.object(env_scrub.shutil, "which", return_value=None):
+                with self.assertLogs("app_server.env_scrub", level="WARNING") as logs:
+                    outcome = scrub_launcher_env(env)
+        self.assertEqual(outcome.source, "python")
+        self.assertEqual(len(logs.output), 1, "a fallback logs exactly one reason")
+        reason = outcome.fallback_reason or ""
+        self.assertIn("not found", reason)
+        # The reason names what was searched, including the bundle location.
+        self.assertIn("frozen sidecar bundle", reason)
+        self.assertIn("PATH", reason)
+        self.assertNotIn("PYTHONHOME", env)
+
+    def test_flag_unset_keeps_python_even_with_a_bundled_binary(self) -> None:
+        _write_executable(self.bundle_hostd, _VALID_DELTA_SCRIPT)
+        with self._frozen(), mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(RUST_EXEC_ENV_FLAG, None)
+            with mock.patch.object(env_scrub, "_native_delta") as native:
+                outcome = scrub_launcher_env({"PYTHONHOME": "/opt/python"})
+        self.assertEqual(outcome, ScrubOutcome(source="python"))
+        self.assertIsNone(outcome.fallback_reason)
+        native.assert_not_called()
+
+    def test_windows_bundled_candidate_uses_exe_suffix(self) -> None:
+        with mock.patch.object(env_scrub.os, "name", "nt"):
+            self.assertEqual(env_scrub._hostd_executable_name(), "dirgha-hostd.exe")
 
 
 if __name__ == "__main__":

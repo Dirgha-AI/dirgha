@@ -77,7 +77,7 @@ not be started until the parity/flag/packaging seam from #1 exists.
 | Python fixture test | **Implemented** — local Python twin checked against the same fixture | `app_server/test_env_scrub.py` |
 | Python sidecar calls the Rust CLI | **Implemented behind an opt-in flag** — `app_server/env_scrub.py` calls `dirgha-hostd scrub-env` when `DIRGHA_RUST_EXEC_ENV` is set (binary path, or `1`/`auto` to resolve it); the default remains the local Python implementation | `app_server/env_scrub.py` |
 | `DIRGHA_RUST_EXEC_ENV` flag and fallback | **Implemented** — missing binary, non-zero exit, unparseable/invalid output and native-vs-Python delta disagreement all fall back to Python with one logged reason (never silent, never a wrong delta) | `app_server/env_scrub.py`, `app_server/test_env_scrub.py` |
-| Packaging the CLI binary into the sidecar bundle | **Pending** — frozen sidecar has no host binary bundled today | `desktop/scripts/build-sidecar.py`, `desktop/scripts/prepare-sidecar.mjs` |
+| Packaging the CLI binary into the sidecar bundle | **Implemented behind an opt-in build flag** — `desktop/scripts/build-sidecar.py` builds the release `dirgha-hostd` (or copies `DIRGHA_HOSTD_BIN`) and writes it beside the frozen sidecar executable, `<onedir-root>/dirgha-hostd[.exe]`, which is the path `app_server/env_scrub.py` resolves first. `DIRGHA_BUNDLE_HOSTD` selects the behaviour: `off` (default, prints that the bundle has no binary), `auto` (build when cargo exists, otherwise print why and continue), `1`/`required` (build or fail), plus a prebuilt path via `DIRGHA_HOSTD_BIN` (missing/tiny artifact fails the build). Verified at unit level and by `cargo test --workspace -p dirgha-hostd`; **not yet proven by a packaged-installer end-to-end run** | `desktop/scripts/build-sidecar.py`, `desktop/scripts/test_build_sidecar.py`, `app_server/env_scrub.py` |
 | Tauri crate depends on `dirgha-core` | **Deferred** — Tauri keeps its local implementation for phase 1 | `desktop/src-tauri/Cargo.toml` |
 
 **Placement note:** the plan below originally named the `native-host` binary for the
@@ -174,16 +174,19 @@ Status: **Python side done behind `DIRGHA_RUST_EXEC_ENV`** (default off); Tauri 
 its local Rust implementation.
 
 - `app_server/env_scrub.py`: reads `DIRGHA_RUST_EXEC_ENV`. The value is a path to the
-  `dirgha-hostd` binary, or `1`/`auto` to resolve `dirgha-hostd` on `PATH`, next to a
-  frozen bundle, or in the repo release build (the `app_server/kernel.py` convention).
+  `dirgha-hostd` binary, or `1`/`auto` to resolve it from the frozen sidecar bundle
+  first (the onedir root beside the sidecar executable, where the sidecar build copies
+  it), then `PATH`, then the repo release build.
   It runs `scrub-env` once per launch with the current environment and applies the
   returned `remove`/`set` delta only when it equals the local Python delta. On flag off,
   missing binary, non-zero exit, invalid output or a parity disagreement it runs the
   existing local function and emits a single diagnostic line plus a returned
-  `ScrubOutcome` carrying the reason. The frozen sidecar has no `dirgha-hostd` bundled
-  today (neither `desktop/scripts/build-sidecar.py` nor
-  `desktop/scripts/prepare-sidecar.mjs` references it), so packaging is still pending,
-  not an assumption.
+  `ScrubOutcome` carrying the reason. The frozen sidecar can now carry the binary:
+  `desktop/scripts/build-sidecar.py` copies the release artifact to the onedir root
+  (`<bundle>/dirgha-hostd[.exe]`) when `DIRGHA_BUNDLE_HOSTD` asks for it, and
+  resolution prefers that bundled copy over `PATH`. Bundling is opt-in, so a
+  `DIRGHA_BUNDLE_HOSTD=off` build ships no binary and the flag can only fall back;
+  that case is printed by the build and logged once at runtime.
 - `desktop/src-tauri/src/sidecar.rs`: keeps its existing Rust implementation for phase 1
   (it is already Rust and runs before spawn) and already has the fixture-driven test so
   the Tauri path is proven equal to the new crate. The Tauri crate is its own workspace
@@ -234,8 +237,17 @@ legibility is needed.
 
 - The Python fixture parity already runs in the existing `app-server-python` job, which
   runs `python -m unittest app_server.test_env_scrub app_server.test_sandbox_probe -v`.
-- **Pending:** a packaging check that the built host binary is present in the packaged
-  sidecar bundle when the flag is enabled, or that the fallback path is taken when absent.
+- **Implemented at unit level:** `desktop/scripts/test_build_sidecar.py` proves the
+  bundled path is `<onedir-root>/dirgha-hostd[.exe]` (the path `env_scrub` resolves),
+  that `off` bundles nothing, that `auto` skips with a printed reason when cargo is
+  absent, that `required`/`DIRGHA_HOSTD_BIN` fail closed on a missing or truncated
+  artifact, and that a copied binary is checked with `scrub-env` first.
+  `app_server/test_env_scrub.py` proves bundle-before-PATH resolution, PATH fallback,
+  one logged reason when nothing is found, and the unchanged Python default when the
+  flag is unset. **Remains:** an end-to-end run of a packaged installer with
+  `DIRGHA_RUST_EXEC_ENV=1`; no such artifact was built in this slice.
+- `cargo build --release -p dirgha-hostd` is added to the existing `rust` CI job so the
+  release profile of the bundled binary is compiled on all three platforms.
 
 No new workflow is required for the Rust gate.
 
@@ -245,7 +257,7 @@ No new workflow is required for the Rust gate.
 |---|---|---|
 | **Two implementations / contract drift** | Three copies exist during phase 1 (new `dirgha-core` module, existing `sidecar.rs`, Python fallback); consumers are not switched yet. The prefix-boundary divergence is fixed in Rust and Python and pinned by the fixture. | One shared fixture, schema tag `dirgha.exec-env/v1`, fail-closed on malformed input, fixture keeps the known divergence cases. Delete the Python rule logic only after one release with no fallback. |
 | **RPC parity** | No `dirgha.rpc` method is added or changed; the CLI subcommand is outside the 128-method contract. | Keep `protocol/app-server.schema.json` untouched; run the existing `protocol:check` and contract-inventory tests unchanged. If a later phase exposes this over `dirgha.rpc`, update schema, generated types and `desktop/src/rpc/contract-inventory.test.ts` together. |
-| **Packaging** | Frozen sidecar bundle is Python-only and currently has no `dirgha-native-host` or `dirgha-hostd`; the sidecar runs without a system Rust toolchain. | Pending: bundle the release host binary beside the sidecar or in Tauri resources; resolve bundle-relative path before PATH; keep Python fallback so an absent binary degrades to today's behaviour. Add bundle check to the sidecar build test path. |
+| **Packaging** | The frozen sidecar is Python plus an optional Rust `dirgha-hostd` copied into the onedir root; a default (`off`) build ships no binary, so the flag can only fall back. The sidecar runs without a system Rust toolchain. | Bundling is opt-in and loud (`DIRGHA_BUNDLE_HOSTD=off/auto/required`, `DIRGHA_HOSTD_BIN` for a prebuilt artifact; missing/truncated artifacts fail closed). Resolution prefers the bundled copy, then `PATH`, then the repo build, and the Python fallback keeps today's behaviour when it is absent. Unit tests pin placement, resolution order and the honest reasons; a packaged-installer end-to-end run remains unproven. |
 | **Memory expectation** | Scrub is a startup-only, small allocation path; it will not visibly move the 86–112 MB sidecar figure. | State the win honestly: this phase removes a duplicate rule set and proves parity/flag/packaging. Memory movement is judged only when policy/provider/session paths move, against the perf README's measured baseline. |
 | **Cross-workspace build coupling** | `desktop/src-tauri` is a separate Cargo workspace; adding `dirgha-core` as a path dependency changes its build graph. | Phase 1 does not add that dependency; Tauri keeps its tested local implementation and is checked against the same fixture. |
 
