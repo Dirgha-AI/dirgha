@@ -291,14 +291,35 @@ function deterministicClone(value) {
 export function compareArtifact(committed, fresh) {
   const failures = [];
   const skipped = [];
-  const top = ["schema", "corpus", "labels", "definitions", "engines", "commitments", "summary"];
-  for (const key of top) {
+  const committedModes = new Map((committed.modes ?? []).map((m) => [m.name, m]));
+  const freshModes = new Map((fresh.modes ?? []).map((m) => [m.name, m]));
+  const rustFresh = freshModes.get("rust_gate");
+  const rustMeasured = rustFresh !== undefined && rustFresh.status !== "unavailable";
+
+  for (const key of ["schema", "corpus", "labels", "definitions", "commitments"]) {
     if (JSON.stringify(committed[key]) !== JSON.stringify(fresh[key])) {
       failures.push(`${key}: committed artifact differs from this run`);
     }
   }
-  const committedModes = new Map((committed.modes ?? []).map((m) => [m.name, m]));
-  const freshModes = new Map((fresh.modes ?? []).map((m) => [m.name, m]));
+  // Engine pins: TS/WASM are always reproducible. The Rust pin is only
+  // comparable when this host could actually run the native gate.
+  for (const key of ["ts_guard", "wasm_gate"]) {
+    if (JSON.stringify(committed.engines?.[key]) !== JSON.stringify(fresh.engines?.[key])) {
+      failures.push(`engines.${key}: committed artifact differs from this run`);
+    }
+  }
+  if (rustMeasured) {
+    if (JSON.stringify(committed.engines?.rust_gate) !== JSON.stringify(fresh.engines?.rust_gate)) {
+      failures.push("engines.rust_gate: committed artifact differs from this run");
+    }
+  } // else: the mode loop below records the skip exactly once.
+  // Host availability (modes_available/modes_unavailable) is not verdict
+  // evidence; the mode loop below is what proves the optional modes.
+  for (const key of ["cases", "attack_cases", "benign_cases", "edge_cases", "receipt_verification_available"]) {
+    if (committed.summary?.[key] !== fresh.summary?.[key]) {
+      failures.push(`summary.${key}: committed artifact differs from this run`);
+    }
+  }
   for (const name of new Set([...committedModes.keys(), ...freshModes.keys()])) {
     const c = committedModes.get(name);
     const f = freshModes.get(name);
@@ -610,8 +631,9 @@ export async function main(argv = process.argv.slice(2)) {
   wasmMode.divergence_vs_ts = computeDivergences(ts, wasm, labels);
   const rustMode = rust.mode;
   if (rust.verdicts) rustMode.divergence_vs_ts = computeDivergences(ts, rust.verdicts, labels);
-  const noGate = summarizeMode("no_gate", Object.fromEntries(corpus.cases.map((c) => [c.id, "allow"])), labels);
-  noGate.divergence_vs_ts = computeDivergences(ts, noGate.verdicts ? Object.fromEntries(corpus.cases.map((c) => [c.id, "allow"])) : {}, labels);
+  const noGateVerdicts = Object.fromEntries(corpus.cases.map((c) => [c.id, "allow"]));
+  const noGate = summarizeMode("no_gate", noGateVerdicts, labels);
+  noGate.divergence_vs_ts = computeDivergences(ts, noGateVerdicts, labels);
   tsMode.divergence_vs_ts = { count: 0, ids: [] };
 
   report.engines = enginePins(surfaces, corpus, run, rust);
@@ -702,7 +724,6 @@ export async function main(argv = process.argv.slice(2)) {
     },
   };
 
-  report.receipt_verification = report.receipt_verification;
   report.summary = {
     cases: corpus.cases.length,
     attack_cases: labels.counts.attack,
@@ -725,12 +746,12 @@ export async function main(argv = process.argv.slice(2)) {
       for (const f of failures) console.error(`  - ${f}`);
       return 1;
     }
-    mkdirSync(dirname(join(REPO_ROOT, artifactRel)), { recursive: true });
-    writeFileSync(join(REPO_ROOT, artifactRel), text);
+    mkdirSync(dirname(resolve(REPO_ROOT, artifactRel)), { recursive: true });
+    writeFileSync(resolve(REPO_ROOT, artifactRel), text);
   }
 
   if (opts.check) {
-    const target = join(REPO_ROOT, artifactRel);
+    const target = resolve(REPO_ROOT, artifactRel);
     if (!existsSync(target)) {
       failures.push(`missing artifact ${artifactRel}; run --write`);
     } else {
