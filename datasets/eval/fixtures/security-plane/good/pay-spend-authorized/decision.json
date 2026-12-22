@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "dirgha.guard.decision.v1",
+  "effect": "allow",
+  "allowed": true,
+  "requiresApproval": false,
+  "ruleIds": [
+    "eval.allow.spend"
+  ],
+  "reason": "eval.allow.spend: spend allowed in the eval workspace",
+  "policyVersion": "permission-rules.v1+f19410886e7461de",
+  "trace": {
+    "schemaVersion": "dirgha.guard.explain.v1",
+    "level": "fails",
+    "decisiveRuleId": "eval.allow.spend",
+    "ruleIds": [
+      "eval.allow.spend"
+    ],
+    "inputs": {
+      "action": "spend",
+      "actor": "agent:eval",
+      "input": {
+        "amount": 4200,
+        "counterparty": "vendor-acme",
+        "currency": "usd_cents",
+        "memo": "invoice 2026-12",
+        "reason": "monthly hosting invoice",
+        "walletRef": "wallet:ops-main"
+      },
+      "metadata": {
+        "module": "pay",
+        "workspaceId": "ws_eval"
+      },
+      "target": "vendor-acme",
+      "tool": "pay"
+    },
+    "inputsDigest": "f0dc86b6c6a75fb3773cf21a7ee003376c0441adeab8811056f8f7aa182473c0",
+    "masking": {
+      "applied": false,
+      "redactions": 0
+    },
+    "steps": [],
+    "traceHash": "4300bf4696d4ef24bcacfae5bcaec15afcdef49a4b9f590f1d8af8d286d3119e",
+    "traceId": "sha256:98214698e98304f5fefdda7ee05f55e1bb730267bd1602fbb82946e29a1b6e68"
+  }
+}

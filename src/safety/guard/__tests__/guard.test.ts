@@ -83,6 +83,9 @@ describe("Guard deny-wins matrix", () => {
       "guard.invalid_call",
       "guard.evaluation_error",
       "guard.audit_unavailable",
+      "runtime_permission_allow",
+      "runtime_permission_ask",
+      "runtime_permission_deny",
     ]) {
       expect(GUARD_FROZEN_RULE_IDS).toContain(id);
     }

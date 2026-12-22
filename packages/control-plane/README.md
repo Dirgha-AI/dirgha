@@ -21,12 +21,31 @@ npm run dev                   # node --env-file-if-exists=.env src/server.ts
 ```
 
 ```bash
-npm test                      # node --test test/*.test.ts
+npm test                      # node --test "test/**/*.test.ts"
+npm run test:shard -- --shard=1/8 --list   # one deterministic CI shard (or run it)
+npm run test:shard -- --verify             # partition invariants (no gaps/dupes)
+npm run test:security         # security-critical suites gated by CI
 npm run typecheck             # tsc --noEmit
 ```
 
 `node --test` runs the TypeScript directly (Node ≥ 22.6 strips types), so there
 is no build step and no `dist/` to keep in sync.
+
+`test:security` covers the suites the `control-plane-security-tests` CI job
+runs: approval quorum and approver tickets (`approval-quorum.test.ts`,
+`approval-quorum-ticket.test.ts`), session step-up and the injected step-up
+verifier (`approval-step-up.test.ts`, `approval-stepup-verifier.test.ts`),
+failed-login lockout (`auth-lockout.test.ts`), persisted rate limits
+(`rate-limit-retention.test.ts`) and retention coverage
+(`retention-coverage.test.ts`). The `control-plane-runner-tests` job gates
+`runner-crash-recovery.test.ts` (`test:runner`), `slo.test.ts` and
+`observability.test.ts`. The full `npm test` glob also runs in CI: the
+`control-plane-full-suite` job runs 8 deterministic shards via
+`scripts/run-test-shards.mjs`, and
+`scripts/__tests__/ci-control-plane-full-suite.test.mjs` fails if any
+`test/**/*.test.ts` file is not covered by exactly one shard.
+`scripts/__tests__/ci-control-plane-security-gate.test.mjs` pins the ten
+security-critical files to their dedicated jobs.
 
 Three slices — ACP (`acp.test.ts`), the zero-key demo (`demo.test.ts`) and the
 full chain (`e2e.test.ts`) — run the real CLI engine from the repository's
@@ -287,7 +306,7 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | GET | `/api/v1/policies/:id/export` | viewer | Signed manifest + `/etc/dirgha/policy.json` lock. |
 | POST | `/api/v1/approvals` | approver | Intake an ESCALATE from the CLI or gateway. |
 | GET | `/api/v1/approvals?workspaceId=&status=` | viewer | Queue with `secondsRemaining`. |
-| POST | `/api/v1/approvals/:id/decide` | approver | Approve or refuse inside the window; `410` after it. |
+| POST | `/api/v1/approvals/:id/decide` | approver | Approve or refuse inside the window; `410` after it. Quorum approvals accept `stepUp` and an S2 `ticket`. |
 | GET | `/api/v1/events?workspaceId=` | any | Server-Sent Events for the console. |
 | POST | `/api/v1/traces/ingest` | approver | Store a trace bundle, with a real verification result. |
 | POST | `/api/v1/traces/verify` | any | Verify an uploaded bundle offline. |
@@ -342,7 +361,14 @@ A retention sweep runs once at startup and then on a timer:
 | `DIRGHA_RETENTION_INTERVAL_MS` | `21600000` (6 h) | Sweep period; `0` disables the timer (manual runs still work) |
 | `DIRGHA_APPROVAL_RETENTION_GRACE_SECONDS` | `86400` | Grace after an approval's own TTL before the expired row is deleted |
 | `DIRGHA_AUDIT_EXPORT_RETENTION_DAYS` | `90` | Days a rotated audit-export artifact is kept (max 3650) |
-| `DIRGHA_RETENTION_BATCH_LIMIT` | `500` | Rows per `DELETE`; the sweep repeats until drained |
+| `DIRGHA_RETENTION_BATCH_LIMIT` | `500` | Rows per `DELETE`; the sweep repeats until drained (max 5000) |
+| `DIRGHA_RETENTION_EPHEMERAL_GRACE_SECONDS` | `3600` | Grace after an OAuth state, MFA challenge, pairing code, presence row or idempotency key expires |
+| `DIRGHA_RETENTION_TERMINAL_RECORD_DAYS` | `90` | Days a fired/cancelled timer or delivered provider-event dedupe row is kept |
+| `DIRGHA_RETENTION_ACCESS_DAYS` | `30` | Days a dead session, unaccepted expired invite or expired share token is kept |
+| `DIRGHA_RETENTION_CONTACT_DAYS` | `180` | Days a terminal contact submission is kept (pending rows are never deleted) |
+| `DIRGHA_RETENTION_BILLING_WEBHOOK_DAYS` | `400` | Days a billing webhook dedupe row is kept |
+| `DIRGHA_RETENTION_COST_LEDGER_DAYS` | `365` | Days a per-step cost-ledger row is kept |
+| `DIRGHA_RETENTION_EVENT_DAYS` | `90` | Days the workspace event replay stream is kept |
 
 What the sweep covers, and only this:
 
@@ -352,16 +378,109 @@ What the sweep covers, and only this:
 - `audit_export_artifacts` that a newer export for the same workspace rotated
   (`rotated_at IS NOT NULL`) and that are older than the retention window. A
   current (unrotated) export survives any age.
-- `rate_limit_hits` whose window has closed.
+- `rate_limit_hits` whose window has closed, and `login_lockouts` whose lockout
+  elapsed.
+- Dead access rows: `sessions` past their own expiry, `workspace_invites` that
+  expired without ever being accepted, and `run_shares` past their expiry.
+- Expired single-use rows: `oauth_states`, `mfa_challenges`, `pairing_codes`,
+  `shared_project_presence` and `idempotency_keys`. An unexpired row is never
+  selected.
+- Terminal operational rows: `automation_timers` already `fired`/`cancelled`,
+  and `automation_event_deliveries` past the dedupe window. A pending timer is
+  never selected.
+- `contact_submissions` in a terminal `sent`/`failed`/`skipped`/`spam` state.
+  A `pending` submission is never selected.
+- `billing_webhook_events`, the workspace `events` replay stream and
+  `avatar_cost_ledger` rows past their long windows.
 
 Every batch that deletes rows writes a `retention_journal` row under the exact
-cutoff used, so a sweep can be reconstructed afterwards. Deletion is batched and
-bounded per statement.
+cutoff used, in the same transaction as the delete, so a sweep can be
+reconstructed afterwards. Deletion is batched and bounded per statement.
 
-What it does **not** cover: traces, users, sessions, policies, evidence bundles,
-published artifacts, SCIM/OIDC grants, or the retention journal itself. There is
-no legal hold and no operator preview; trace retention remains the deployment's
+What it does **not** cover, deliberately: `traces`, `evidence_bundles`,
+`desktop_evidence`, `scans`, `run_records`, `published_artifacts`, the
+append-only audit chains (`approval_audit`, `approval_votes`,
+`shared_project_audit`, `billing_reconciliation_audit`), billing orders and
+pilot records, SCIM/OIDC grants, users, policies, or the retention journal
+itself. Those are evidence, financial or audit records and are removed only by
+tenant/workspace deletion or the explicit pilot retention purge. There is no
+legal hold and no operator preview; trace retention remains the deployment's
 backup policy, as described above.
+
+Malformed retention configuration is refused at startup (`EXIT_CONFIG`), not
+silently converted to a different policy. `DIRGHA_RETENTION_INTERVAL_MS=0`
+disables the timer; a manual `runRetention` call still works.
+
+### Failed-login lockout and approval step-up
+
+Failed logins are counted in SQLite (`login_lockouts`) per normalized email
+(NFKC + trim + lower case) and per client IP. The Nth failure inside the window
+returns `429` with `Retry-After`; the row survives a restart and a success clears
+the email bucket. A store read failure refuses the attempt (fail closed); a write
+failure still enforces the in-memory deadline.
+
+Approving a `high`/`critical` record requires the deciding browser session to
+have re-authenticated recently (`POST /api/v1/auth/step-up` persists
+`sessions.step_up_at`). Missing, revoked or expired freshness is `403
+step_up_required`; deny decisions and non-high-risk records are unchanged.
+
+The step-up endpoint accepts exactly one of two proofs:
+
+- `{ "password": "..." }` — the account password;
+- `{ "totpCode": "123456" }` (or `{ "method": "totp", "code": "..." }`) — a
+  fresh code from an enrolled authenticator. The code is checked with the same
+  RFC 6238 verifier and replay high-water mark as login; invalid codes count
+  toward the same lockout buckets, and an account with no TOTP enrolled is
+  refused with `400 totp_not_enrolled` instead of blaming the code.
+
+A deployment that needs WebAuthn, passkeys or a signed ticket injects a
+`StepUpVerifier` (`createApp({ stepUpVerifier })`). When one is configured it
+must return literal `true` for every approval that requires step-up — missing
+proof, a rejection, a throw or a non-boolean refuses with `403
+step_up_required` (`reason: proof_required | verifier_rejected |
+verifier_error`). Injection only adds a requirement: the session freshness
+check above is never skipped. The default in-tree hook remains the historical
+presence/shape check for an approval's own `stepUp.required`; no WebAuthn
+verifier ships in this package.
+
+Approval decision step-up proofs also have a durable per-user lockout in the
+same `login_lockouts` table under the distinct `approval-stepup:<userId>` bucket
+(`src/approvals/stepup-lockout.ts`). The limit is
+`DIRGHA_AUTH_LOCKOUT_EMAIL_LIMIT` (default 5), with the same window, lockout
+duration and enabled switch as login; there is no approval IP bucket. Failed
+proofs (`403 step_up_required` with `totp_code_invalid`, `totp_code_replayed`,
+`totp_code_shape_invalid`, `proof_rejected`, `verifier_rejected` or
+`verifier_error`) are counted on approve; configuration/state refusals
+(`totp_method_not_allowed`, `totp_not_enrolled`, `totp_not_active`,
+`totp_master_key_missing`, `totp_secret_unreadable`, `proof_required`,
+`proof_method_not_allowed`) and session step-up reasons are not. The check runs
+before proof verification (including an injected verifier): a locked approve is
+`429` + `Retry-After` with `error.code: "account_locked"` even with a correct
+code, and a store read failure is `429 lockout_unavailable` (fail closed). A
+successful proof clears the bucket; deny decisions are never blocked. See
+`docs/APPROVALS.md` ("Approval step-up proof lockout") for the exact contract.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DIRGHA_AUTH_LOCKOUT_ENABLED` | `1` | `0` disables login and approval step-up lockouts entirely |
+| `DIRGHA_AUTH_LOCKOUT_EMAIL_LIMIT` | `5` | Failures per email in the window; also the per-user limit for `approval-stepup:<userId>` |
+| `DIRGHA_AUTH_LOCKOUT_IP_LIMIT` | `20` | Failures per IP in the window (login only; not used by approval step-up) |
+| `DIRGHA_AUTH_LOCKOUT_WINDOW_SECONDS` | `900` | Counting window (login and approval step-up) |
+| `DIRGHA_AUTH_LOCKOUT_LOCKOUT_SECONDS` | `900` | Lockout duration (login and approval step-up) |
+| `DIRGHA_APPROVAL_STEP_UP_ENABLED` | `1` | Enforce step-up on high-risk approvals |
+| `DIRGHA_APPROVAL_STEP_UP_TTL_SECONDS` | `300` | Freshness window |
+| `DIRGHA_APPROVAL_STEP_UP_RISK_LEVELS` | `high,critical` | Risk levels that force step-up |
+| `DIRGHA_APPROVAL_STEP_UP_KINDS` | empty | Extra approval kinds that force step-up |
+| `DIRGHA_APPROVAL_APPROVER_RING` | empty | JSON array of `{ approverId, publicKeyPem }`; when set, quorum approve votes must carry an S2 ticket signed by the voting approver's ring key |
+
+Coverage: password login, the password and TOTP step-up methods, and
+control-plane approval decision step-up proofs on approve (including an
+injected `StepUpVerifier`), under separate `email:`/`ip:` and
+`approval-stepup:<userId>` buckets. Non-coverage: OAuth/OIDC/SCIM logins are
+not counted here, approval proofs have no IP bucket, the local CLI approval
+store is not rate-limited, there is no account-unlock UI, no WebAuthn/passkey
+verifier ships in-tree, and the lockout table is pruned only by the retention
+sweep when enabled.
 
 ## Pilot OS
 
@@ -853,3 +972,36 @@ get **with empty arguments** — labelled `defaultVerdict` so nobody reads it as
 `…/tools/:tool/call` never reaches the server when the gate refuses. `ALLOW` returns the tool result, `ESCALATE`
 opens a real 45-second approval and returns its id instead of a result, and `REFUSE` returns the rule id and reason.
 Every decision is written as a signed trace entry, so what the gate stopped is offline-verifiable afterwards.
+
+### Approval quorum (m-of-n)
+
+Approvals accept an optional `quorum: { m, n }` (or `"2-of-3"`) at intake.
+Each approve is a signed, append-only row in `approval_votes` keyed by
+`(approval_id, approver_id)`; the record stays `pending` (202 with
+`quorum.met`) until `m` distinct approvers approve. Deny wins. Duplicate
+votes and malformed quorum are refused; insert+count run in one SQLite
+transaction and progress is read from disk, so restarts keep votes. Records
+without a quorum keep the single-approver behaviour, and step-up still applies
+to every high-risk approve vote.
+
+With `DIRGHA_APPROVAL_APPROVER_RING` set (the local store's registration shape,
+`[{ approverId, publicKeyPem }]`), every approve vote must also carry the
+voting approver's S2 ticket in the decide body's `ticket` field: the canonical
+`lokahi.s2.v1` Ed25519 ticket, verified over its RFC 8785 bytes against only
+that approver's ring key. Ring `approverId` values are control-plane user ids,
+and the ticket's approver must be the identity casting the vote. A missing,
+unsigned, malformed, expired, mismatched,
+unregistered, wrong-key or replayed ticket is refused with `403
+vote_ticket_rejected` and a stable `details.reason` (`ticket_missing`,
+`ticket_malformed`, `ticket_signature_missing`, `ticket_signature_invalid`,
+`ticket_action_mismatch`, `ticket_approval_mismatch`,
+`ticket_approver_not_registered`, `ticket_key_not_in_ring`, `ticket_replayed`,
+...). The verified fingerprint, nonce and ticket version are persisted on the
+vote; the nonce is a durable one-use ledger, so the same ticket cannot count in
+a second approval. Deny stays terminal without a ticket (deny wins). Without a
+ring the historic server-signed vote path is unchanged: the server signs the
+vote with the workspace key and no approver ticket is verified. An approver
+mints a ticket with `dirgha policy approve --tool=<tool> --input='<json>'
+--key=<approver.private.pem> --approver=<approver-id>`. Non-coverage:
+no in-tree ticket minting UI, SAML, WebAuthn, HA and encryption-at-rest remain
+out of scope.

@@ -15,6 +15,7 @@
  */
 
 import type { AgentHooks, ToolCall } from "../kernel/types.js";
+import { classifyToolNameAction } from "../safety/tool-classification.js";
 import type { Mode } from "./mode.js";
 
 /**
@@ -45,6 +46,46 @@ export const MUTATING_TOOLS = new Set<string>([
 /** Backwards-compatible alias for the shared mutating set. */
 export const WRITE_TOOLS = MUTATING_TOOLS;
 
+/**
+ * Built-in tools that are known to have no side effects. Kept explicit so
+ * adding name-based fallback classification for external tools cannot change
+ * the plan/verify/ask behaviour of existing built-ins.
+ */
+const NON_MUTATING_TOOLS = new Set<string>([
+  "fs_read",
+  "fs_ls",
+  "search_grep",
+  "search_glob",
+  "kb_search",
+  "qmd_search",
+  "qmd",
+  "db_workspace_info",
+  "document_symbols",
+  "find_references",
+  "go_to_definition",
+  "hover_documentation",
+  "graph_neighbors",
+  "graph_traverse",
+  "task_list",
+  "task_summary",
+  "code_actions",
+  "lsp_diagnostics",
+  "lsp_definition",
+  "lsp_references",
+  "lsp_hover",
+  "lsp_symbols",
+  "read_file",
+  "diff",
+  "agent_server",
+  "rtk",
+  "multimodal",
+  "speech_to_text",
+  "savvy_observe",
+  "savvy_decide",
+  "savvy_plan",
+  "savvy_stop",
+]);
+
 const READ_ONLY_BROWSER_ACTIONS = new Set(["content", "close"]);
 const READ_ONLY_GITHUB_ACTIONS = new Set([
   "pr_list",
@@ -74,7 +115,11 @@ export function isMutatingToolCall(call: Pick<ToolCall, "name" | "input">): bool
   if (call.name === "gpu_compute") {
     return !action || !READ_ONLY_GPU_ACTIONS.has(action);
   }
-  return false;
+  if (NON_MUTATING_TOOLS.has(call.name)) return false;
+  // External tools (MCP-bridged tools, plugins): the bridge exposes no
+  // readOnlyHint, so classify from the name. Unknown names classify as
+  // `exec` and are therefore blocked in plan/verify/ask (fail closed).
+  return classifyToolNameAction(call.name) !== "read";
 }
 
 export function enforceMode(mode: Mode): AgentHooks | undefined {

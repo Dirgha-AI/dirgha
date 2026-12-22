@@ -263,13 +263,25 @@ export function collectUsageFromEntries(
   return records;
 }
 
-/** Async variant that replays a live `Session` log. */
+/**
+ * Async variant that replays a live `Session` log.
+ *
+ * Usage accounting only reads timestamps/model/usage metadata, so it prefers
+ * the raw stream when the session offers one: a poisoned message must not
+ * print a drop report from `dirgha stats`, and must not change the totals.
+ * Callers with a gated-only session still work unchanged.
+ */
 export async function collectUsageFromSession(
-  session: { id: string; replay(): AsyncIterable<SessionEntry> },
+  session: {
+    id: string;
+    replay(): AsyncIterable<SessionEntry>;
+    replayTrusted?(): AsyncIterable<SessionEntry>;
+  },
   fallbackModel = 'unknown',
 ): Promise<UsageRecord[]> {
   const entries: SessionEntry[] = [];
-  for await (const entry of session.replay()) entries.push(entry);
+  const stream = session.replayTrusted ? session.replayTrusted() : session.replay();
+  for await (const entry of stream) entries.push(entry);
   return collectUsageFromEntries(entries, session.id, fallbackModel);
 }
 

@@ -19,16 +19,17 @@
 
 import { canonicalizeJcs, sha256Hex } from "../lokahi-crypto.js";
 import type { DecisionAuditResolution } from "../decision-audit.js";
+import { buildMaskedCallInputs } from "./call-inputs.js";
 import type { GuardDecisionLog, GuardDecisionLogRecord } from "./decision-log.js";
 import { buildGuardTrace } from "./explain.js";
-import { maskGuardRecord, type GuardMaskOptions } from "./masking.js";
+import type { GuardMaskOptions } from "./masking.js";
 import {
   GUARD_ACTIONS,
+  GUARD_AUDIT_UNAVAILABLE_RULE,
   GUARD_DECISION_SCHEMA,
   type ExplainLevel,
   type GuardCall,
   type GuardDecision,
-  type GuardMaskingSummary,
   type GuardTraceStep,
 } from "./types.js";
 
@@ -43,9 +44,6 @@ export const WASM_GATE_MODULE = "lokahi-gate-wasm";
 export const WASM_GATE_RULE_ALLOW = "lokahi_gate_allow";
 export const WASM_GATE_RULE_DENIED = "lokahi_gate_denied";
 export const WASM_GATE_RULE_UNAVAILABLE = "lokahi_gate_unavailable";
-
-/** Same fail-closed rule id the TypeScript adapter path uses. */
-export const GUARD_AUDIT_UNAVAILABLE_RULE = "guard.audit_unavailable";
 
 /** The subset of `LokahiGateResult` this bridge needs. */
 export interface WasmGateVerdict {
@@ -113,33 +111,6 @@ export function wasmGatePolicyVersion(input: {
   return `${WASM_GATE_MODULE}.v1+${digest.slice(0, 16)}`;
 }
 
-function buildInputs(
-  call: GuardCall,
-  maskOptions: GuardMaskOptions,
-  isS2Critical: boolean | undefined,
-): { inputs: Record<string, unknown>; masking: GuardMaskingSummary } {
-  const raw: Record<string, unknown> = {};
-  if (call && typeof call === "object") {
-    raw.tool = typeof call.tool === "string" ? call.tool : String(call.tool ?? "");
-    raw.action = typeof call.action === "string" ? call.action : String(call.action ?? "");
-    raw.target = typeof call.target === "string" ? call.target : String(call.target ?? "");
-    if (call.actor !== undefined) raw.actor = call.actor;
-    if (call.inputs !== undefined) raw.input = call.inputs;
-    if (call.metadata !== undefined) raw.metadata = call.metadata;
-  }
-  if (isS2Critical !== undefined) {
-    raw.metadata = {
-      ...(raw.metadata as Record<string, unknown> | undefined),
-      s2_critical: isS2Critical,
-    };
-  }
-  const masked = maskGuardRecord(raw, maskOptions);
-  return {
-    inputs: masked.value,
-    masking: { applied: masked.applied, redactions: masked.redactions },
-  };
-}
-
 function syntheticDecision(params: {
   call: GuardCall;
   ruleId: string;
@@ -151,7 +122,7 @@ function syntheticDecision(params: {
   maskOptions: GuardMaskOptions;
   policyVersion: string;
 }): GuardDecision {
-  const { inputs, masking } = buildInputs(
+  const { inputs, masking } = buildMaskedCallInputs(
     params.call,
     params.maskOptions,
     params.isS2Critical,

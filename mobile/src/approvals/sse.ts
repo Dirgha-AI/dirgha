@@ -19,7 +19,13 @@ export interface ApprovalStreamEvent {
   receivedAt: number;
 }
 
-const APPROVAL_STATUSES: readonly ApprovalStatus[] = ["pending", "approved", "refused", "expired"];
+const APPROVAL_STATUSES: readonly ApprovalStatus[] = [
+  "pending",
+  "approved",
+  "refused",
+  "expired",
+  "cancelled",
+];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

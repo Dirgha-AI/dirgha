@@ -72,9 +72,11 @@ plane. (`docs/ARCHITECTURE.md`; `docs/AGENT-INTEGRATION.md` §2.1, §3.)
 | GitHub / Google OAuth | Authorization-code flow with PKCE (S256) only (never implicit). 32-byte single-use `state` (only its SHA-256 stored, consumed atomically), pinned to the browser in a short-lived HttpOnly `dirgha_oauth` cookie. Unverified provider email is refused with `403 oauth_email_unverified` and creates no row. | `packages/control-plane/README.md` "Design notes". |
 | Generic OIDC SSO | OpenID Connect relying party using the provider's discovery document (JWKS signature check; `iss`, `aud`/`azp`, `exp`, `iat`, `nbf`, `nonce`; 60 s clock skew). Requires a boolean-true `email_verified` claim (configurable; Entra ID note documented). Group claims map to roles (`OIDC_ROLE_MAP`); `owner` is refused from claims and the default role never escalates. Back-channel logout is served only when the provider advertises support — otherwise the endpoint returns 404 and the session ends by logout or expiry (stated gap). SAML is not implemented. | `packages/control-plane/README.md` "Enterprise SSO". |
 | SCIM (inbound) | `/scim/v2/…` for Users and Groups, scoped to one configured workspace (`DIRGHA_SCIM_WORKSPACE_ID` + `DIRGHA_SCIM_BEARER_TOKEN`; `503` until both are set). Can never grant `owner`. Deprovision (`active=false`) removes membership, drops the SSO grant and revokes every live session. No outbound SCIM client exists in this tree. | `docs/AGENT-INTEGRATION.md` §3.3; `docs/privacy/DATA-RESIDENCY.md` §2–§3; `packages/control-plane/src/auth/scim.ts`, `scim-routes.ts`. |
-| TOTP MFA | Optional per-user TOTP (RFC 6238) enrolment and activation under `/api/v1/auth/mfa/*`, sealed with `DIRGHA_MASTER_KEY` (AES-256-GCM). Recovery codes are stored as SHA-256 hashes; a pending login challenge expires after 5 minutes and is limited to 5 attempts. Without `DIRGHA_MASTER_KEY` MFA endpoints return `503 master_key_unconfigured`; login falls through unchanged for users without MFA. WebAuthn/passkeys and SAML are not implemented; session-level step-up re-authentication and account lockout are not shipped. | `packages/control-plane/src/auth/mfa.ts`, `packages/control-plane/test/mfa.test.ts`. |
+| TOTP MFA | Optional per-user TOTP (RFC 6238) enrolment and activation under `/api/v1/auth/mfa/*`, sealed with `DIRGHA_MASTER_KEY` (AES-256-GCM). Recovery codes are stored as SHA-256 hashes; a pending login challenge expires after 5 minutes and is limited to 5 attempts. Without `DIRGHA_MASTER_KEY` MFA endpoints return `503 master_key_unconfigured`; login falls through unchanged for users without MFA. WebAuthn/passkeys and SAML are not implemented. | `packages/control-plane/src/auth/mfa.ts`, `packages/control-plane/test/mfa.test.ts`. |
+| Session step-up re-authentication | `POST /api/v1/auth/step-up` accepts exactly one of the account password or a fresh TOTP code from an enrolled authenticator (shared replay high-water mark with login; `400 totp_not_enrolled` when no TOTP is enrolled) and persists `sessions.step_up_at`. High-risk approvals (`high`/`critical` by default; TTL 300 s; `DIRGHA_APPROVAL_STEP_UP_*`) require fresh browser-session step-up and refuse with `403 step_up_required`; deny decisions and non-high-risk records are unaffected. Failed password or TOTP step-up attempts count toward the same lockout buckets as login. No WebAuthn/passkey verifier ships in-tree; one can be injected through `StepUpVerifier`. | `packages/control-plane/src/auth/routes.ts`; `packages/control-plane/src/approvals/step-up.ts`; `packages/control-plane/src/approvals/totp-stepup.ts`; `packages/control-plane/src/config.ts`; `packages/control-plane/test/approval-step-up.test.ts`; `docs/APPROVALS.md`. |
+| Failed-login and approval step-up lockout | Persistent SQLite (`login_lockouts`) buckets for normalized email and client IP, plus a separate per-user `approval-stepup:<userId>` bucket for failed approval step-up proofs. Defaults: enabled, 5 failures per email (also the approval step-up limit), 20 per IP, 900 s window and 900 s lockout (`DIRGHA_AUTH_LOCKOUT_*`). The Nth failure returns `429 account_locked` with `Retry-After`; a correct password clears the email bucket and a successful approval proof clears the approval bucket. A store read failure fails closed (`429 lockout_unavailable`); a store write failure still enforces the in-memory deadline. Not covered: OAuth/OIDC/SCIM logins, local CLI approvals, and an account-unlock UI. | `packages/control-plane/src/auth/lockout.ts`; `packages/control-plane/src/approvals/stepup-lockout.ts`; `packages/control-plane/test/auth-lockout.test.ts`; `packages/control-plane/test/approval-stepup-lockout.test.ts`; `packages/control-plane/README.md` "Failed-login lockout and approval step-up". |
 
-**Not implemented (no evidence found in this tree):** SAML 2.0, WebAuthn/passkeys, session-level step-up re-authentication, and SOC 2 / ISO 27001 certification. TOTP MFA is implemented (optional per user, requires `DIRGHA_MASTER_KEY`); the remaining identity gaps are recorded as `not-implemented` or `partial` in `QUESTIONNAIRE.md`, not assumed.
+**Not implemented (no evidence found in this tree):** SAML 2.0, WebAuthn/passkeys, and SOC 2 / ISO 27001 certification. TOTP MFA is implemented (optional per user, requires `DIRGHA_MASTER_KEY`); session-level step-up re-authentication and persistent failed-login / approval step-up lockout are implemented as above. The remaining identity gaps are recorded as `not-implemented` or `partial` in `QUESTIONNAIRE.md`, not assumed.
 
 ### 2.2 Roles and endpoint authorization
 
@@ -155,15 +157,27 @@ Roles: `owner` > `admin` > `approver` > `viewer`, enforced per endpoint
 - **Per-decision receipts.** TS Guard decisions can embed a canonical
   `guard.decision` receipt in the hash-chained decision log, and the log
   head is pinned with a signed `dirgha.guard.decision-log.head.v1` record
-  (`count` + `head`) so prefix truncation is detectable.
+  (`count` + `head`) so prefix truncation is detectable. Default product
+  entry points construct that log through `createDefaultGuardDecisionLog`
+  (`DIRGHA_GUARD_LOG` or `~/.dirgha/audit/guard-decisions.jsonl`), signing
+  every record when a local Dirgha ID key exists and writing unsigned
+  records otherwise. The bundled WASM verdict can be receipted through the
+  same log (`enforceWasmGate`, used by `dirgha guard check --wasm-gate`);
+  the native Rust gate still does not emit canonical receipts.
   (`src/safety/guard/decision-receipt.ts`; `src/safety/guard/decision-log.ts`;
-  `docs/GUARD.md` §3.) WASM/Rust gate decisions do not emit canonical
-  receipts yet.
+  `src/safety/guard/default-log.ts`; `src/safety/guard/wasm-gate.ts`;
+  `docs/GUARD.md` §3.)
 - **Findings become rules, with a human in the loop.** A confirmed scan
   finding maps to a proposed `deny`/`ask` Guard rule; applying it requires a
   digest-bound approval and emits approval/application receipts.
-  (`src/security/findings-to-rule.ts`; `docs/GUARD.md` §7.) The scan CLI
-  does not invoke the proposal path automatically.
+  (`src/security/findings-to-rule.ts`; `docs/GUARD.md` §7.) The scan
+  command does not invoke the proposal path automatically: `dirgha scan`
+  only scans and reports, while `dirgha scan propose [input|-] [--out=<file>]`
+  explicitly maps findings to draft `deny`/`ask` Guard rules and writes no
+  permissions file (proposals go to `--out` or stdout); `dirgha scan apply
+  <proposals-file> --proposal=<id> --approval=<id>` is the separate
+  approval-gated write. (`src/cli/subcommands/scan.ts`;
+  `src/security/findings-to-rule.ts`.)
 - **Spend is a guarded action.** The Pay adapter runs Guard with
   `action: "spend"`, requires a `spend` approval bound to the exact intent,
   writes a `pay.spend.decision` receipt before the rail runs, and receipts
@@ -337,8 +351,8 @@ contains the cited case; a claim naming an unknown suite or case is recorded
 as rejected and never counted. Indirect-only evidence is reported as
 `partial`, and classes with no suite are reported as `none`.
 
-As of this revision the catalog reports 12 classes: 9 covered, 1 partial and
-2 none. `mcp_abuse` is covered directly by the adversarial MCP corpus
+As of this revision the catalog reports 12 classes: 12 covered, 0 partial and
+0 none. `mcp_abuse` is covered directly by the adversarial MCP corpus
 (`src/mcp/__tests__/adversarial-corpus.test.ts`), which drives a hostile
 server through the real `McpServer`/`DefaultMcpClient` loopback pair and the
 real Guard MCP adapter, and proves refusal by both an error result and a
@@ -346,11 +360,42 @@ handler that never ran. `supply_chain` is covered by the module-manifest
 provenance suite (`src/redteam/__tests__/module-manifest-provenance.test.ts`),
 which runs the shipped validator over the real manifest and planted tampers
 (non-permissive licence, invented version, missing source, unknown origin
-alias, unexpected field). `unbounded_consumption` remains `partial`: process
-and memory caps are proven, but model-token and spend budgets are not.
-`memory_poisoning` and `insecure_output_handling` remain `none` honestly:
-this repository has no persisted-memory write-validation path and no
-generated-text sink sanitizer that a deterministic probe could exercise.
+alias, unexpected field). `insecure_output_handling` is covered for the
+file-path and shell-argv sinks by `src/redteam/__tests__/output-sink.test.ts`,
+which drives the real `isValidCwdPath` guard (parent traversal, absolute host
+path, symlink escape) and the sandbox argv-only / no-shell-wrapper contract
+inside workspace and direct-argv allow controls; HTML, SQL and markdown
+sinks are not probed. `unbounded_consumption` is covered by the sandbox
+process/memory caps plus `src/redteam/__tests__/resource-budget.test.ts`,
+which drives the real `RunBudget` hard caps (total tokens, spend, tool calls,
+sandbox time) and the tool-output distillation budget; token accounting still
+depends on the provider reporting usage, and no probe measures a live
+provider bill. `memory_poisoning` is covered for the write and the retrieval path by the
+`memory-poisoning` suite. `src/redteam/__tests__/memory-poisoning.test.ts`
+drives the real persistence APIs (keyed/structured store writes, auto-memory
+turn notes, ledger events and digests) with poisoned notes: every injection is
+refused with a named scanner rule, leaves no file behind, and never echoes a
+secret carried alongside it, while benign notes still persist and secret/PII
+redaction runs first. The companion
+`src/redteam/__tests__/memory-retrieval-poisoning.test.ts` plants poisoned
+notes directly on disk (bypassing the write gate, as a pre-existing or
+hand-edited file would) and runs the real context assembly
+(`loadAutoMemoryContext`, `renderLedgerContext`, `composeSystemPrompt`): the
+poisoned auto-memory note, ledger digest and ledger tail entry are dropped, the
+drop is reported with rule ids only, and nothing poisoned reaches the system
+prompt; benign notes still surface and a secret in one is redacted. The same
+scanner guards memory and `SKILL.md` bodies rather than duplicating detection;
+the persisted-instruction suite stays registered for the `SKILL.md` vector as
+indirect evidence. Operator-facing reads are covered too:
+`src/redteam/__tests__/memory-operator-read.test.ts` drives `dirgha memory
+show/list/search`, the keyed `load`/`search` API, the curator (store and
+auto-memory), `dirgha ledger tail/search/show`, and the exported library
+reads (`createLedgerStore().read/search`, `readLedger`, `readDigest`, the
+structured memory store `get`/`list`/`search`, and auto-memory entries)
+against notes planted directly on disk. Poisoned entries are withheld from
+output, the report names rule ids only, and the files stay byte-identical.
+Raw `...Trusted` helpers exist only for internal callers (write checks,
+curation, index rebuild, CLI display paths that gate themselves).
 `docs/validation/evidence/redteam-catalog.json` is the committed,
 deterministic record; the test suite fails if the artifact drifts from the
 generator or if a claim stops resolving

@@ -34,11 +34,17 @@ export function lastModelFromEntries(
 }
 
 export async function lastSessionModel(
-  session: Pick<Session, "replayAll">,
+  session: Pick<Session, "replayAll"> &
+    Partial<Pick<Session, "replayAllTrusted">>,
   fallback: string,
 ): Promise<string> {
   try {
-    return lastModelFromEntries(await session.replayAll(), fallback);
+    // Metadata-only read: prefer the raw stream so a poisoned message cannot
+    // print a drop report from a model lookup, and cannot hide a model_change.
+    const entries = session.replayAllTrusted
+      ? await session.replayAllTrusted()
+      : await session.replayAll();
+    return lastModelFromEntries(entries, fallback);
   } catch {
     return fallback;
   }

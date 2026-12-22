@@ -104,6 +104,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("policy", async () => (await import("./policy.js")).policySubcommand, ["lokahi"]),
   entry("approvals", async () => (await import("./approvals.js")).approvalsSubcommand),
   entry("guard", async () => (await import("./guard.js")).guardSubcommand),
+  entry("redteam", async () => (await import("./redteam.js")).redteamSubcommand),
   entry("demo", async () => (await import("./demo.js")).demoSubcommand),
   entry("teleop", async () => (await import("./teleop.js")).teleopSubcommand),
   entry("desktop", async () => (await import("./desktop.js")).desktopSubcommand, ["ui", "workbench"]),

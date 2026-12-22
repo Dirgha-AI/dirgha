@@ -1,0 +1,2079 @@
+{
+  "schema": "dirgha.receipt-chain-vectors/v1",
+  "clock": "2026-12-22T00:00:00Z",
+  "trust_store": {
+    "schema": "dirgha.trust-store/v1",
+    "keys": [
+      {
+        "key_id": "chain-key",
+        "algorithm": "Ed25519",
+        "public_key": "4v4qObcyZkKCfW2C1JdiLNbCl/54Jw6qQ2sB8Ia288s=",
+        "status": "active"
+      },
+      {
+        "key_id": "chain-key-revoked",
+        "algorithm": "Ed25519",
+        "public_key": "W2SJycf9Dc9QVF58FkiG70BJHsBsfxsSMEF5foEXU14=",
+        "status": "revoked"
+      }
+    ]
+  },
+  "receipts": {
+    "r0": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "decision",
+      "key_id": "chain-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "action_id": "act-0",
+        "seq": 0,
+        "decision": "ALLOW"
+      },
+      "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+      "issued_at": "2026-12-19T00:00:00Z",
+      "nonce": "nonce-000000000000",
+      "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+    },
+    "r1": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "decision",
+      "key_id": "chain-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "action_id": "act-1",
+        "seq": 1,
+        "decision": "ALLOW"
+      },
+      "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+      "issued_at": "2026-12-19T00:00:00Z",
+      "nonce": "nonce-000000000001",
+      "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+    },
+    "r2": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "decision",
+      "key_id": "chain-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "action_id": "act-2",
+        "seq": 2,
+        "decision": "ALLOW"
+      },
+      "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+      "issued_at": "2026-12-19T00:00:00Z",
+      "nonce": "nonce-000000000002",
+      "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+    },
+    "r3": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "decision",
+      "key_id": "chain-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "action_id": "act-3",
+        "seq": 3,
+        "decision": "ALLOW"
+      },
+      "payload_sha256": "f506a6d5c3a914a80a5a149e510835707346495679417f31b5253d8840db0772",
+      "issued_at": "2026-12-19T00:00:00Z",
+      "nonce": "nonce-000000000003",
+      "signature": "ZHKsbasEX4rgInzZBtSz/dNWnZBeQucvOLSwqthy9FwNXqGuTiB/zDBXudMqf0P0++QTlFpj2XA820F4GqlxBg=="
+    },
+    "r4": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "decision",
+      "key_id": "chain-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "action_id": "act-4",
+        "seq": 4,
+        "decision": "ALLOW"
+      },
+      "payload_sha256": "19e9f95b0d165ab4e5ee9af7b590988cc000deb776136ed542702100267d27dd",
+      "issued_at": "2026-12-19T00:00:00Z",
+      "nonce": "nonce-000000000004",
+      "signature": "KMObOoYvat+1Yo9F1UyJJC3TgSzG2Ic49Beorqb7htKlUzOaT9dpEegQ4eU2i4LDTbJ3rrU+JJXNac+3/CEwAw=="
+    }
+  },
+  "entries3": [
+    {
+      "schema": "dirgha.receipt-chain-entry/v1",
+      "seq": 0,
+      "prev_hash": null,
+      "receipt": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "decision",
+        "key_id": "chain-key",
+        "algorithm": "Ed25519",
+        "payload": {
+          "action_id": "act-0",
+          "seq": 0,
+          "decision": "ALLOW"
+        },
+        "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+        "issued_at": "2026-12-19T00:00:00Z",
+        "nonce": "nonce-000000000000",
+        "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+      },
+      "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+    },
+    {
+      "schema": "dirgha.receipt-chain-entry/v1",
+      "seq": 1,
+      "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+      "receipt": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "decision",
+        "key_id": "chain-key",
+        "algorithm": "Ed25519",
+        "payload": {
+          "action_id": "act-1",
+          "seq": 1,
+          "decision": "ALLOW"
+        },
+        "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+        "issued_at": "2026-12-19T00:00:00Z",
+        "nonce": "nonce-000000000001",
+        "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+      },
+      "entry_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65"
+    },
+    {
+      "schema": "dirgha.receipt-chain-entry/v1",
+      "seq": 2,
+      "prev_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65",
+      "receipt": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "decision",
+        "key_id": "chain-key",
+        "algorithm": "Ed25519",
+        "payload": {
+          "action_id": "act-2",
+          "seq": 2,
+          "decision": "ALLOW"
+        },
+        "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+        "issued_at": "2026-12-19T00:00:00Z",
+        "nonce": "nonce-000000000002",
+        "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+      },
+      "entry_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8"
+    }
+  ],
+  "entries5": [
+    {
+      "schema": "dirgha.receipt-chain-entry/v1",
+      "seq": 0,
+      "prev_hash": null,
+      "receipt": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "decision",
+        "key_id": "chain-key",
+        "algorithm": "Ed25519",
+        "payload": {
+          "action_id": "act-0",
+          "seq": 0,
+          "decision": "ALLOW"
+        },
+        "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+        "issued_at": "2026-12-19T00:00:00Z",
+        "nonce": "nonce-000000000000",
+        "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+      },
+      "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+    },
+    {
+      "schema": "dirgha.receipt-chain-entry/v1",
+      "seq": 1,
+      "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+      "receipt": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "decision",
+        "key_id": "chain-key",
+        "algorithm": "Ed25519",
+        "payload": {
+          "action_id": "act-1",
+          "seq": 1,
+          "decision": "ALLOW"
+        },
+        "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+        "issued_at": "2026-12-19T00:00:00Z",
+        "nonce": "nonce-000000000001",
+        "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+      },
+      "entry_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65"
+    },
+    {
+      "schema": "dirgha.receipt-chain-entry/v1",
+      "seq": 2,
+      "prev_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65",
+      "receipt": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "decision",
+        "key_id": "chain-key",
+        "algorithm": "Ed25519",
+        "payload": {
+          "action_id": "act-2",
+          "seq": 2,
+          "decision": "ALLOW"
+        },
+        "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+        "issued_at": "2026-12-19T00:00:00Z",
+        "nonce": "nonce-000000000002",
+        "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+      },
+      "entry_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8"
+    },
+    {
+      "schema": "dirgha.receipt-chain-entry/v1",
+      "seq": 3,
+      "prev_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8",
+      "receipt": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "decision",
+        "key_id": "chain-key",
+        "algorithm": "Ed25519",
+        "payload": {
+          "action_id": "act-3",
+          "seq": 3,
+          "decision": "ALLOW"
+        },
+        "payload_sha256": "f506a6d5c3a914a80a5a149e510835707346495679417f31b5253d8840db0772",
+        "issued_at": "2026-12-19T00:00:00Z",
+        "nonce": "nonce-000000000003",
+        "signature": "ZHKsbasEX4rgInzZBtSz/dNWnZBeQucvOLSwqthy9FwNXqGuTiB/zDBXudMqf0P0++QTlFpj2XA820F4GqlxBg=="
+      },
+      "entry_hash": "6a11d6eea51002e18a37fee97323cb4f5518b8af01bb08c252e9c5fdc42d6d3e"
+    },
+    {
+      "schema": "dirgha.receipt-chain-entry/v1",
+      "seq": 4,
+      "prev_hash": "6a11d6eea51002e18a37fee97323cb4f5518b8af01bb08c252e9c5fdc42d6d3e",
+      "receipt": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "decision",
+        "key_id": "chain-key",
+        "algorithm": "Ed25519",
+        "payload": {
+          "action_id": "act-4",
+          "seq": 4,
+          "decision": "ALLOW"
+        },
+        "payload_sha256": "19e9f95b0d165ab4e5ee9af7b590988cc000deb776136ed542702100267d27dd",
+        "issued_at": "2026-12-19T00:00:00Z",
+        "nonce": "nonce-000000000004",
+        "signature": "KMObOoYvat+1Yo9F1UyJJC3TgSzG2Ic49Beorqb7htKlUzOaT9dpEegQ4eU2i4LDTbJ3rrU+JJXNac+3/CEwAw=="
+      },
+      "entry_hash": "8dbfe0dc0e9144dad60888200c94f9d0c0f34deb100568cdfcd190bb80178bac"
+    }
+  ],
+  "checkpoint1": {
+    "schema": "dirgha.receipt-checkpoint/v1",
+    "epoch": 1,
+    "tree_size": 3,
+    "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+    "issued_at": "2026-12-19T00:00:00Z",
+    "previous_checkpoint_sha256": null,
+    "key_id": "chain-key",
+    "algorithm": "Ed25519",
+    "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+  },
+  "checkpoint2": {
+    "schema": "dirgha.receipt-checkpoint/v1",
+    "epoch": 2,
+    "tree_size": 5,
+    "merkle_root": "6af39a14842d104353a0d52bf0c4b6e77ca090c53483c80498a23bfb3c8b21c1",
+    "issued_at": "2026-12-19T01:00:00Z",
+    "previous_checkpoint_sha256": "af0cf013811ca53432ddfdc9127447f8c180b7811f13c0598a2110328c00e3f4",
+    "key_id": "chain-key",
+    "algorithm": "Ed25519",
+    "signature": "1LQTItSXHbbJMzJeKuyuJiARj0cRqOzK5oK9ZswpyJBTXUB+gCyub/zF2FXdBjZud+X8/wpXX56h93L3uSOLAg=="
+  },
+  "cases": {
+    "chain": [
+      {
+        "name": "valid_chain_3",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 1,
+            "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-1",
+                "seq": 1,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000001",
+              "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+            },
+            "entry_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 2,
+            "prev_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-2",
+                "seq": 2,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000002",
+              "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+            },
+            "entry_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8"
+          }
+        ],
+        "expected": {
+          "ok": true,
+          "verified": 3,
+          "state": "verified",
+          "errors": []
+        }
+      },
+      {
+        "name": "empty_chain",
+        "entries": [],
+        "expected": {
+          "ok": true,
+          "verified": 0,
+          "state": "verified",
+          "errors": []
+        }
+      },
+      {
+        "name": "truncated_prefix_is_internally_valid",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 1,
+            "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-1",
+                "seq": 1,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000001",
+              "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+            },
+            "entry_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65"
+          }
+        ],
+        "expected": {
+          "ok": true,
+          "verified": 2,
+          "state": "verified",
+          "errors": []
+        }
+      },
+      {
+        "name": "tampered_payload",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 1,
+            "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-1",
+                "seq": 1,
+                "decision": "DENY"
+              },
+              "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000001",
+              "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+            },
+            "entry_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 2,
+            "prev_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-2",
+                "seq": 2,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000002",
+              "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+            },
+            "entry_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8"
+          }
+        ],
+        "expected": {
+          "ok": false,
+          "verified": 2,
+          "state": "failed",
+          "errors": [
+            "entry[1]: entry_hash mismatch",
+            "entry[1]: receipt payload_hash_mismatch"
+          ]
+        }
+      },
+      {
+        "name": "broken_prev_link",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 1,
+            "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-1",
+                "seq": 1,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000001",
+              "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+            },
+            "entry_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 2,
+            "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-2",
+                "seq": 2,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000002",
+              "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+            },
+            "entry_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8"
+          }
+        ],
+        "expected": {
+          "ok": false,
+          "verified": 3,
+          "state": "failed",
+          "errors": [
+            "entry[2]: prev_hash mismatch",
+            "entry[2]: entry_hash mismatch"
+          ]
+        }
+      },
+      {
+        "name": "reordered_entries",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 2,
+            "prev_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-2",
+                "seq": 2,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000002",
+              "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+            },
+            "entry_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 1,
+            "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-1",
+                "seq": 1,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000001",
+              "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+            },
+            "entry_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65"
+          }
+        ],
+        "expected": {
+          "ok": false,
+          "verified": 3,
+          "state": "failed",
+          "errors": [
+            "entry[1]: sequence mismatch (expected 1)",
+            "entry[1]: prev_hash mismatch",
+            "entry[2]: sequence mismatch (expected 2)",
+            "entry[2]: prev_hash mismatch"
+          ]
+        }
+      },
+      {
+        "name": "duplicate_entry",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          }
+        ],
+        "expected": {
+          "ok": false,
+          "verified": 2,
+          "state": "failed",
+          "errors": [
+            "entry[1]: sequence mismatch (expected 1)",
+            "entry[1]: prev_hash mismatch"
+          ]
+        }
+      },
+      {
+        "name": "dropped_middle_entry",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 2,
+            "prev_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-2",
+                "seq": 2,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000002",
+              "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+            },
+            "entry_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8"
+          }
+        ],
+        "expected": {
+          "ok": false,
+          "verified": 2,
+          "state": "failed",
+          "errors": [
+            "entry[1]: sequence mismatch (expected 1)",
+            "entry[1]: prev_hash mismatch"
+          ]
+        }
+      },
+      {
+        "name": "tampered_entry_hash",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 1,
+            "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-1",
+                "seq": 1,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000001",
+              "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+            },
+            "entry_hash": "0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 2,
+            "prev_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-2",
+                "seq": 2,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000002",
+              "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+            },
+            "entry_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8"
+          }
+        ],
+        "expected": {
+          "ok": false,
+          "verified": 3,
+          "state": "failed",
+          "errors": [
+            "entry[1]: entry_hash mismatch",
+            "entry[2]: prev_hash mismatch"
+          ]
+        }
+      },
+      {
+        "name": "invalid_entry_hash",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 1,
+            "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-1",
+                "seq": 1,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000001",
+              "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+            },
+            "entry_hash": "zz"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 2,
+            "prev_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-2",
+                "seq": 2,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000002",
+              "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+            },
+            "entry_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8"
+          }
+        ],
+        "expected": {
+          "ok": false,
+          "verified": 3,
+          "state": "failed",
+          "errors": [
+            "entry[1]: invalid entry_hash",
+            "entry[1]: entry_hash mismatch",
+            "entry[2]: prev_hash mismatch"
+          ]
+        }
+      },
+      {
+        "name": "non_canonical_receipt",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.decision-receipt/1",
+              "actionId": "act-legacy",
+              "decision": "ALLOW",
+              "signature": null
+            },
+            "entry_hash": "257ba1803051f048edd1a04349af5fa3b4eb8267ff02cef7bfbfb2e5988b8e4a"
+          }
+        ],
+        "expected": {
+          "ok": false,
+          "verified": 0,
+          "state": "failed",
+          "errors": [
+            "entry[0]: receipt is not canonical dirgha.receipt/v1"
+          ]
+        }
+      },
+      {
+        "name": "malformed_entry",
+        "entries": [
+          42,
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 1,
+            "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-1",
+                "seq": 1,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000001",
+              "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+            },
+            "entry_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65"
+          }
+        ],
+        "expected": {
+          "ok": false,
+          "verified": 1,
+          "state": "failed",
+          "errors": [
+            "entry[0]: malformed entry",
+            "entry[1]: prev_hash mismatch"
+          ]
+        }
+      }
+    ],
+    "checkpoint": [
+      {
+        "name": "valid_checkpoint",
+        "checkpoint": {
+          "schema": "dirgha.receipt-checkpoint/v1",
+          "epoch": 1,
+          "tree_size": 3,
+          "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+          "issued_at": "2026-12-19T00:00:00Z",
+          "previous_checkpoint_sha256": null,
+          "key_id": "chain-key",
+          "algorithm": "Ed25519",
+          "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+        },
+        "expected": {
+          "ok": true,
+          "reason": "ok",
+          "key_id": "chain-key",
+          "tree_size": 3
+        }
+      },
+      {
+        "name": "tampered_merkle_root",
+        "checkpoint": {
+          "schema": "dirgha.receipt-checkpoint/v1",
+          "epoch": 1,
+          "tree_size": 3,
+          "merkle_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "issued_at": "2026-12-19T00:00:00Z",
+          "previous_checkpoint_sha256": null,
+          "key_id": "chain-key",
+          "algorithm": "Ed25519",
+          "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+        },
+        "expected": {
+          "ok": false,
+          "reason": "signature_invalid",
+          "key_id": "chain-key"
+        }
+      },
+      {
+        "name": "unsigned_wrong_root_signed",
+        "checkpoint": {
+          "schema": "dirgha.receipt-checkpoint/v1",
+          "epoch": 1,
+          "tree_size": 3,
+          "merkle_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "issued_at": "2026-12-19T00:00:00Z",
+          "previous_checkpoint_sha256": null,
+          "key_id": "chain-key",
+          "algorithm": "Ed25519",
+          "signature": "HC9bM1EVIQ49S1qNhsy/LfClBO2oPU8kIbOEEYDDJkmquZcpqTlCTYyyOoDEhMS7aTkg2gosT/3mBDxluTjNCA=="
+        },
+        "expected": {
+          "ok": true,
+          "reason": "ok",
+          "key_id": "chain-key",
+          "tree_size": 3
+        }
+      },
+      {
+        "name": "unsupported_schema",
+        "checkpoint": {
+          "schema": "dirgha.receipt-checkpoint/v2",
+          "epoch": 1,
+          "tree_size": 3,
+          "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+          "issued_at": "2026-12-19T00:00:00Z",
+          "previous_checkpoint_sha256": null,
+          "key_id": "chain-key",
+          "algorithm": "Ed25519",
+          "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+        },
+        "expected": {
+          "ok": false,
+          "reason": "unsupported_schema"
+        }
+      },
+      {
+        "name": "unsupported_algorithm",
+        "checkpoint": {
+          "schema": "dirgha.receipt-checkpoint/v1",
+          "epoch": 1,
+          "tree_size": 3,
+          "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+          "issued_at": "2026-12-19T00:00:00Z",
+          "previous_checkpoint_sha256": null,
+          "key_id": "chain-key",
+          "algorithm": "ML-DSA-44",
+          "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+        },
+        "expected": {
+          "ok": false,
+          "reason": "unsupported_algorithm"
+        }
+      },
+      {
+        "name": "extra_field",
+        "checkpoint": {
+          "schema": "dirgha.receipt-checkpoint/v1",
+          "epoch": 1,
+          "tree_size": 3,
+          "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+          "issued_at": "2026-12-19T00:00:00Z",
+          "previous_checkpoint_sha256": null,
+          "key_id": "chain-key",
+          "algorithm": "Ed25519",
+          "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA==",
+          "extra": true
+        },
+        "expected": {
+          "ok": false,
+          "reason": "malformed_checkpoint"
+        }
+      },
+      {
+        "name": "unknown_key_id",
+        "checkpoint": {
+          "schema": "dirgha.receipt-checkpoint/v1",
+          "epoch": 1,
+          "tree_size": 3,
+          "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+          "issued_at": "2026-12-19T00:00:00Z",
+          "previous_checkpoint_sha256": null,
+          "key_id": "absent-key",
+          "algorithm": "Ed25519",
+          "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+        },
+        "expected": {
+          "ok": false,
+          "reason": "unknown_key_id",
+          "key_id": "absent-key"
+        }
+      },
+      {
+        "name": "revoked_key",
+        "checkpoint": {
+          "schema": "dirgha.receipt-checkpoint/v1",
+          "epoch": 1,
+          "tree_size": 3,
+          "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+          "issued_at": "2026-12-19T00:00:00Z",
+          "previous_checkpoint_sha256": null,
+          "key_id": "chain-key-revoked",
+          "algorithm": "Ed25519",
+          "signature": "EaKTEWyi0tqAP9n9o5MHWfoNk+lbsilo0Xh6sSGCTQvefoh++l1EbKl1iD/v++WOful/ScAhaV7xQAyKTTPpAw=="
+        },
+        "expected": {
+          "ok": false,
+          "reason": "key_revoked",
+          "key_id": "chain-key-revoked"
+        }
+      },
+      {
+        "name": "bad_signature_encoding",
+        "checkpoint": {
+          "schema": "dirgha.receipt-checkpoint/v1",
+          "epoch": 1,
+          "tree_size": 3,
+          "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+          "issued_at": "2026-12-19T00:00:00Z",
+          "previous_checkpoint_sha256": null,
+          "key_id": "chain-key",
+          "algorithm": "Ed25519",
+          "signature": "not-base64"
+        },
+        "expected": {
+          "ok": false,
+          "reason": "signature_invalid"
+        }
+      },
+      {
+        "name": "malformed_checkpoint",
+        "checkpoint": [
+          {
+            "schema": "dirgha.receipt-checkpoint/v1",
+            "epoch": 1,
+            "tree_size": 3,
+            "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+            "issued_at": "2026-12-19T00:00:00Z",
+            "previous_checkpoint_sha256": null,
+            "key_id": "chain-key",
+            "algorithm": "Ed25519",
+            "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+          }
+        ],
+        "expected": {
+          "ok": false,
+          "reason": "malformed_checkpoint"
+        }
+      }
+    ],
+    "checkpoint_chain": [
+      {
+        "name": "valid_chain",
+        "checkpoints": [
+          {
+            "schema": "dirgha.receipt-checkpoint/v1",
+            "epoch": 1,
+            "tree_size": 3,
+            "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+            "issued_at": "2026-12-19T00:00:00Z",
+            "previous_checkpoint_sha256": null,
+            "key_id": "chain-key",
+            "algorithm": "Ed25519",
+            "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+          },
+          {
+            "schema": "dirgha.receipt-checkpoint/v1",
+            "epoch": 2,
+            "tree_size": 5,
+            "merkle_root": "6af39a14842d104353a0d52bf0c4b6e77ca090c53483c80498a23bfb3c8b21c1",
+            "issued_at": "2026-12-19T01:00:00Z",
+            "previous_checkpoint_sha256": "af0cf013811ca53432ddfdc9127447f8c180b7811f13c0598a2110328c00e3f4",
+            "key_id": "chain-key",
+            "algorithm": "Ed25519",
+            "signature": "1LQTItSXHbbJMzJeKuyuJiARj0cRqOzK5oK9ZswpyJBTXUB+gCyub/zF2FXdBjZud+X8/wpXX56h93L3uSOLAg=="
+          }
+        ],
+        "expected": {
+          "ok": true,
+          "verified": 2,
+          "state": "verified",
+          "errors": []
+        }
+      },
+      {
+        "name": "broken_link",
+        "checkpoints": [
+          {
+            "schema": "dirgha.receipt-checkpoint/v1",
+            "epoch": 1,
+            "tree_size": 3,
+            "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+            "issued_at": "2026-12-19T00:00:00Z",
+            "previous_checkpoint_sha256": null,
+            "key_id": "chain-key",
+            "algorithm": "Ed25519",
+            "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+          },
+          {
+            "schema": "dirgha.receipt-checkpoint/v1",
+            "epoch": 2,
+            "tree_size": 5,
+            "merkle_root": "6af39a14842d104353a0d52bf0c4b6e77ca090c53483c80498a23bfb3c8b21c1",
+            "issued_at": "2026-12-19T01:00:00Z",
+            "previous_checkpoint_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+            "key_id": "chain-key",
+            "algorithm": "Ed25519",
+            "signature": "1LQTItSXHbbJMzJeKuyuJiARj0cRqOzK5oK9ZswpyJBTXUB+gCyub/zF2FXdBjZud+X8/wpXX56h93L3uSOLAg=="
+          }
+        ],
+        "expected": {
+          "ok": false,
+          "verified": 1,
+          "state": "failed",
+          "errors": [
+            "checkpoint[1]: signature_invalid"
+          ]
+        }
+      },
+      {
+        "name": "epoch_not_increasing",
+        "checkpoints": [
+          {
+            "schema": "dirgha.receipt-checkpoint/v1",
+            "epoch": 1,
+            "tree_size": 3,
+            "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+            "issued_at": "2026-12-19T00:00:00Z",
+            "previous_checkpoint_sha256": null,
+            "key_id": "chain-key",
+            "algorithm": "Ed25519",
+            "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+          },
+          {
+            "schema": "dirgha.receipt-checkpoint/v1",
+            "epoch": 1,
+            "tree_size": 5,
+            "merkle_root": "6af39a14842d104353a0d52bf0c4b6e77ca090c53483c80498a23bfb3c8b21c1",
+            "issued_at": "2026-12-19T02:00:00Z",
+            "previous_checkpoint_sha256": "af0cf013811ca53432ddfdc9127447f8c180b7811f13c0598a2110328c00e3f4",
+            "key_id": "chain-key",
+            "algorithm": "Ed25519",
+            "signature": "hwib0BpOxD6LfKWzaOGin/tQb1VN0jSs6us5zz23SXYdlHeNwptL/dU4jHO5hBxdbj7e9YV2JJ2X2ACR3vN+BA=="
+          }
+        ],
+        "expected": {
+          "ok": false,
+          "verified": 2,
+          "state": "failed",
+          "errors": [
+            "checkpoint[1]: epoch is not increasing"
+          ]
+        }
+      },
+      {
+        "name": "tree_size_shrank",
+        "checkpoints": [
+          {
+            "schema": "dirgha.receipt-checkpoint/v1",
+            "epoch": 1,
+            "tree_size": 3,
+            "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+            "issued_at": "2026-12-19T00:00:00Z",
+            "previous_checkpoint_sha256": null,
+            "key_id": "chain-key",
+            "algorithm": "Ed25519",
+            "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+          },
+          {
+            "schema": "dirgha.receipt-checkpoint/v1",
+            "epoch": 2,
+            "tree_size": 2,
+            "merkle_root": "9533681d3c411c34f3af2ceaf5b095bf6364a59858d70d73aaf6197c0e96ed47",
+            "issued_at": "2026-12-19T03:00:00Z",
+            "previous_checkpoint_sha256": "af0cf013811ca53432ddfdc9127447f8c180b7811f13c0598a2110328c00e3f4",
+            "key_id": "chain-key",
+            "algorithm": "Ed25519",
+            "signature": "HWUA4pVnEqulVDPTQAE8ozIg36DzpPfMhLg3NSKWu9ZQW9q9CKgZA0IGGGnu2DQHuSEofPbSOCWKgjm8dJwMCQ=="
+          }
+        ],
+        "expected": {
+          "ok": false,
+          "verified": 2,
+          "state": "failed",
+          "errors": [
+            "checkpoint[1]: tree_size shrank"
+          ]
+        }
+      },
+      {
+        "name": "first_invalid_resets_link",
+        "checkpoints": [
+          {
+            "schema": "dirgha.receipt-checkpoint/v1",
+            "epoch": 1,
+            "tree_size": 3,
+            "merkle_root": "0000000000000000000000000000000000000000000000000000000000000000",
+            "issued_at": "2026-12-19T00:00:00Z",
+            "previous_checkpoint_sha256": null,
+            "key_id": "chain-key",
+            "algorithm": "Ed25519",
+            "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+          },
+          {
+            "schema": "dirgha.receipt-checkpoint/v1",
+            "epoch": 2,
+            "tree_size": 5,
+            "merkle_root": "6af39a14842d104353a0d52bf0c4b6e77ca090c53483c80498a23bfb3c8b21c1",
+            "issued_at": "2026-12-19T01:00:00Z",
+            "previous_checkpoint_sha256": "af0cf013811ca53432ddfdc9127447f8c180b7811f13c0598a2110328c00e3f4",
+            "key_id": "chain-key",
+            "algorithm": "Ed25519",
+            "signature": "1LQTItSXHbbJMzJeKuyuJiARj0cRqOzK5oK9ZswpyJBTXUB+gCyub/zF2FXdBjZud+X8/wpXX56h93L3uSOLAg=="
+          }
+        ],
+        "expected": {
+          "ok": false,
+          "verified": 1,
+          "state": "failed",
+          "errors": [
+            "checkpoint[0]: signature_invalid"
+          ]
+        }
+      }
+    ],
+    "ledger": [
+      {
+        "name": "valid_ledger",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 1,
+            "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-1",
+                "seq": 1,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000001",
+              "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+            },
+            "entry_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 2,
+            "prev_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-2",
+                "seq": 2,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000002",
+              "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+            },
+            "entry_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8"
+          }
+        ],
+        "checkpoint": {
+          "schema": "dirgha.receipt-checkpoint/v1",
+          "epoch": 1,
+          "tree_size": 3,
+          "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+          "issued_at": "2026-12-19T00:00:00Z",
+          "previous_checkpoint_sha256": null,
+          "key_id": "chain-key",
+          "algorithm": "Ed25519",
+          "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+        },
+        "expected": {
+          "ok": true,
+          "verified": 3,
+          "total": 3,
+          "truncated": false,
+          "state": "verified",
+          "errors": [],
+          "anchor": {
+            "present": false
+          }
+        }
+      },
+      {
+        "name": "truncated_prefix",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 1,
+            "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-1",
+                "seq": 1,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000001",
+              "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+            },
+            "entry_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65"
+          }
+        ],
+        "checkpoint": {
+          "schema": "dirgha.receipt-checkpoint/v1",
+          "epoch": 1,
+          "tree_size": 3,
+          "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+          "issued_at": "2026-12-19T00:00:00Z",
+          "previous_checkpoint_sha256": null,
+          "key_id": "chain-key",
+          "algorithm": "Ed25519",
+          "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+        },
+        "expected": {
+          "ok": false,
+          "verified": 2,
+          "total": 2,
+          "truncated": true,
+          "state": "failed",
+          "errors": [
+            "truncated: checkpoint covers 3 entries but only 2 are present"
+          ],
+          "anchor": {
+            "present": false
+          }
+        }
+      },
+      {
+        "name": "crash_window_tail",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 1,
+            "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-1",
+                "seq": 1,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000001",
+              "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+            },
+            "entry_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 2,
+            "prev_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-2",
+                "seq": 2,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000002",
+              "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+            },
+            "entry_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 3,
+            "prev_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "f23fc746f6adfcfc1540548a571e3c00cd6d0c049382e44845935770e077d500"
+          }
+        ],
+        "checkpoint": {
+          "schema": "dirgha.receipt-checkpoint/v1",
+          "epoch": 1,
+          "tree_size": 3,
+          "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+          "issued_at": "2026-12-19T00:00:00Z",
+          "previous_checkpoint_sha256": null,
+          "key_id": "chain-key",
+          "algorithm": "Ed25519",
+          "signature": "mMgm15ytFnkQteUa9ZOrCFC2ow8GSz4CLrtUjPJBwYoiLCiZ5/KENFlw4LN+S0t4StptA1jZ3iCPBtvNHmnBCA=="
+        },
+        "expected": {
+          "ok": true,
+          "verified": 4,
+          "total": 4,
+          "truncated": false,
+          "state": "verified",
+          "errors": [],
+          "anchor": {
+            "present": false
+          }
+        }
+      },
+      {
+        "name": "wrong_signed_root",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 1,
+            "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-1",
+                "seq": 1,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000001",
+              "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+            },
+            "entry_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 2,
+            "prev_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-2",
+                "seq": 2,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000002",
+              "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+            },
+            "entry_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8"
+          }
+        ],
+        "checkpoint": {
+          "schema": "dirgha.receipt-checkpoint/v1",
+          "epoch": 1,
+          "tree_size": 3,
+          "merkle_root": "0000000000000000000000000000000000000000000000000000000000000000",
+          "issued_at": "2026-12-19T00:00:00Z",
+          "previous_checkpoint_sha256": null,
+          "key_id": "chain-key",
+          "algorithm": "Ed25519",
+          "signature": "HC9bM1EVIQ49S1qNhsy/LfClBO2oPU8kIbOEEYDDJkmquZcpqTlCTYyyOoDEhMS7aTkg2gosT/3mBDxluTjNCA=="
+        },
+        "expected": {
+          "ok": false,
+          "verified": 3,
+          "total": 3,
+          "truncated": false,
+          "state": "failed",
+          "errors": [
+            "checkpoint merkle_root mismatch"
+          ],
+          "anchor": {
+            "present": false
+          }
+        }
+      },
+      {
+        "name": "anchor_present",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 1,
+            "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-1",
+                "seq": 1,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000001",
+              "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+            },
+            "entry_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 2,
+            "prev_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-2",
+                "seq": 2,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000002",
+              "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+            },
+            "entry_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8"
+          }
+        ],
+        "checkpoint": {
+          "schema": "dirgha.receipt-checkpoint/v1",
+          "epoch": 1,
+          "tree_size": 3,
+          "merkle_root": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+          "issued_at": "2026-12-19T00:00:00Z",
+          "previous_checkpoint_sha256": null,
+          "key_id": "chain-key",
+          "algorithm": "Ed25519",
+          "anchor": {
+            "scheme": "witness",
+            "reference": "anchor-1"
+          },
+          "signature": "VKoLtpZ7YD5BWFKBPTjWPu8o5z8OmoFElL5g6FVKEnvZGMOVNDVUxvesB/ivJ4U91jewazBnjQeJa1o1iNTHAA=="
+        },
+        "expected": {
+          "ok": true,
+          "verified": 3,
+          "total": 3,
+          "truncated": false,
+          "state": "verified",
+          "errors": [],
+          "anchor": {
+            "present": true
+          }
+        }
+      },
+      {
+        "name": "missing_checkpoint",
+        "entries": [
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 0,
+            "prev_hash": null,
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-0",
+                "seq": 0,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "92cd3bd5c3c5fbfee1d08efa864afd266567b36d7e58353adaa055b6d66b3455",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000000",
+              "signature": "5zyDlwAFdDwdqMwrmCEiYolq8GtwdHZeUysBsJgf0EU9o3+iyZuyjzUocy/Ob8a+SzdsAPQdPXwNXCkIQq2jDw=="
+            },
+            "entry_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 1,
+            "prev_hash": "0ad9fe6248e5c66a3c73d71c5dc87dbf4ea6be2361e7280a874c50426b94ecc9",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-1",
+                "seq": 1,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "9136f4fa12b257bae7ea4b4699ce3ab0a962709f333a69b75d521f4b2a258062",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000001",
+              "signature": "re5KCS2PGrhml6uuzXrBSTl97SoG5DBvWeLTp1NQDHN+GC7wf5SIMTnEZn1MVROU5BYYs1H9MRlvf9uuYam2DA=="
+            },
+            "entry_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65"
+          },
+          {
+            "schema": "dirgha.receipt-chain-entry/v1",
+            "seq": 2,
+            "prev_hash": "4609783c2e962c09b30bfc982db6d35f4e4500289fab222e1c1387514aa66a65",
+            "receipt": {
+              "schema": "dirgha.receipt/v1",
+              "kind": "decision",
+              "key_id": "chain-key",
+              "algorithm": "Ed25519",
+              "payload": {
+                "action_id": "act-2",
+                "seq": 2,
+                "decision": "ALLOW"
+              },
+              "payload_sha256": "337aed6516da598957a9ad6c7079bdbe3c092745c764fb87436b8f70b6476e5e",
+              "issued_at": "2026-12-19T00:00:00Z",
+              "nonce": "nonce-000000000002",
+              "signature": "o+TjTkOYBPXODmDM3PFn/g12TkvsZ47X6maVaBNl3j0F97FESCprprw8661yLWZBZnWUj42TDkUkBCngfYs9AQ=="
+            },
+            "entry_hash": "b97b5d83ed163697da220f6021b043c4788304f5411808bca9870a9899bb44a8"
+          }
+        ],
+        "expected": {
+          "ok": true,
+          "verified": 3,
+          "total": 3,
+          "truncated": false,
+          "state": "verified",
+          "errors": []
+        }
+      }
+    ]
+  },
+  "merkle": {
+    "empty_root_hex": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "trees": [
+      {
+        "size": 1,
+        "leaves_hex": [
+          "7b22656e7472795f68617368223a2230616439666536323438653563363661336337336437316335646338376462663465613662653233363165373238306138373463353034323662393465636339222c22707265765f68617368223a6e756c6c2c2272656365697074223a7b22616c676f726974686d223a2245643235353139222c226973737565645f6174223a22323032362d31322d31395430303a30303a30305a222c226b65795f6964223a22636861696e2d6b6579222c226b696e64223a226465636973696f6e222c226e6f6e6365223a226e6f6e63652d303030303030303030303030222c227061796c6f6164223a7b22616374696f6e5f6964223a226163742d30222c226465636973696f6e223a22414c4c4f57222c22736571223a307d2c227061796c6f61645f736861323536223a2239326364336264356333633566626665653164303865666138363461666432363635363762333664376535383335336164616130353562366436366233343535222c22736368656d61223a226469726768612e726563656970742f7631222c227369676e6174757265223a22357a79446c77414664447764714d77726d434569596f6c713847747764485a6555797342734a6766304555396f332b69795a75796a7a556f63792f4f6238612b537a6473415051645058774e58436b495171326a44773d3d227d2c22736368656d61223a226469726768612e726563656970742d636861696e2d656e7472792f7631222c22736571223a307d"
+        ],
+        "root_hex": "1ff5000cd78bfa429a14ccc98b355e5ab4670561d8931231169e422d4100b06b",
+        "inclusion": [
+          {
+            "index": 0,
+            "proof": []
+          }
+        ],
+        "consistency": []
+      },
+      {
+        "size": 2,
+        "leaves_hex": [
+          "7b22656e7472795f68617368223a2230616439666536323438653563363661336337336437316335646338376462663465613662653233363165373238306138373463353034323662393465636339222c22707265765f68617368223a6e756c6c2c2272656365697074223a7b22616c676f726974686d223a2245643235353139222c226973737565645f6174223a22323032362d31322d31395430303a30303a30305a222c226b65795f6964223a22636861696e2d6b6579222c226b696e64223a226465636973696f6e222c226e6f6e6365223a226e6f6e63652d303030303030303030303030222c227061796c6f6164223a7b22616374696f6e5f6964223a226163742d30222c226465636973696f6e223a22414c4c4f57222c22736571223a307d2c227061796c6f61645f736861323536223a2239326364336264356333633566626665653164303865666138363461666432363635363762333664376535383335336164616130353562366436366233343535222c22736368656d61223a226469726768612e726563656970742f7631222c227369676e6174757265223a22357a79446c77414664447764714d77726d434569596f6c713847747764485a6555797342734a6766304555396f332b69795a75796a7a556f63792f4f6238612b537a6473415051645058774e58436b495171326a44773d3d227d2c22736368656d61223a226469726768612e726563656970742d636861696e2d656e7472792f7631222c22736571223a307d",
+          "7b22656e7472795f68617368223a2234363039373833633265393632633039623330626663393832646236643335663465343530303238396661623232326531633133383735313461613636613635222c22707265765f68617368223a2230616439666536323438653563363661336337336437316335646338376462663465613662653233363165373238306138373463353034323662393465636339222c2272656365697074223a7b22616c676f726974686d223a2245643235353139222c226973737565645f6174223a22323032362d31322d31395430303a30303a30305a222c226b65795f6964223a22636861696e2d6b6579222c226b696e64223a226465636973696f6e222c226e6f6e6365223a226e6f6e63652d303030303030303030303031222c227061796c6f6164223a7b22616374696f6e5f6964223a226163742d31222c226465636973696f6e223a22414c4c4f57222c22736571223a317d2c227061796c6f61645f736861323536223a2239313336663466613132623235376261653765613462343639396365336162306139363237303966333333613639623735643532316634623261323538303632222c22736368656d61223a226469726768612e726563656970742f7631222c227369676e6174757265223a227265354b435332504772686d6c3675757a58724253546c3937536f473544427657654c5470314e5144484e2b47433777663553494d546e455a6e314d56524f5535425959733148394d526c766639757559616d3244413d3d227d2c22736368656d61223a226469726768612e726563656970742d636861696e2d656e7472792f7631222c22736571223a317d"
+        ],
+        "root_hex": "9533681d3c411c34f3af2ceaf5b095bf6364a59858d70d73aaf6197c0e96ed47",
+        "inclusion": [
+          {
+            "index": 0,
+            "proof": [
+              "24831a1fe9a01e1882d88ecd362763ec34626cc639b3a989ebc65c2120bc7557"
+            ]
+          },
+          {
+            "index": 1,
+            "proof": [
+              "1ff5000cd78bfa429a14ccc98b355e5ab4670561d8931231169e422d4100b06b"
+            ]
+          }
+        ],
+        "consistency": [
+          {
+            "first_size": 1,
+            "proof": [
+              "24831a1fe9a01e1882d88ecd362763ec34626cc639b3a989ebc65c2120bc7557"
+            ]
+          }
+        ]
+      },
+      {
+        "size": 3,
+        "leaves_hex": [
+          "7b22656e7472795f68617368223a2230616439666536323438653563363661336337336437316335646338376462663465613662653233363165373238306138373463353034323662393465636339222c22707265765f68617368223a6e756c6c2c2272656365697074223a7b22616c676f726974686d223a2245643235353139222c226973737565645f6174223a22323032362d31322d31395430303a30303a30305a222c226b65795f6964223a22636861696e2d6b6579222c226b696e64223a226465636973696f6e222c226e6f6e6365223a226e6f6e63652d303030303030303030303030222c227061796c6f6164223a7b22616374696f6e5f6964223a226163742d30222c226465636973696f6e223a22414c4c4f57222c22736571223a307d2c227061796c6f61645f736861323536223a2239326364336264356333633566626665653164303865666138363461666432363635363762333664376535383335336164616130353562366436366233343535222c22736368656d61223a226469726768612e726563656970742f7631222c227369676e6174757265223a22357a79446c77414664447764714d77726d434569596f6c713847747764485a6555797342734a6766304555396f332b69795a75796a7a556f63792f4f6238612b537a6473415051645058774e58436b495171326a44773d3d227d2c22736368656d61223a226469726768612e726563656970742d636861696e2d656e7472792f7631222c22736571223a307d",
+          "7b22656e7472795f68617368223a2234363039373833633265393632633039623330626663393832646236643335663465343530303238396661623232326531633133383735313461613636613635222c22707265765f68617368223a2230616439666536323438653563363661336337336437316335646338376462663465613662653233363165373238306138373463353034323662393465636339222c2272656365697074223a7b22616c676f726974686d223a2245643235353139222c226973737565645f6174223a22323032362d31322d31395430303a30303a30305a222c226b65795f6964223a22636861696e2d6b6579222c226b696e64223a226465636973696f6e222c226e6f6e6365223a226e6f6e63652d303030303030303030303031222c227061796c6f6164223a7b22616374696f6e5f6964223a226163742d31222c226465636973696f6e223a22414c4c4f57222c22736571223a317d2c227061796c6f61645f736861323536223a2239313336663466613132623235376261653765613462343639396365336162306139363237303966333333613639623735643532316634623261323538303632222c22736368656d61223a226469726768612e726563656970742f7631222c227369676e6174757265223a227265354b435332504772686d6c3675757a58724253546c3937536f473544427657654c5470314e5144484e2b47433777663553494d546e455a6e314d56524f5535425959733148394d526c766639757559616d3244413d3d227d2c22736368656d61223a226469726768612e726563656970742d636861696e2d656e7472792f7631222c22736571223a317d",
+          "7b22656e7472795f68617368223a2262393762356438336564313633363937646132323066363032316230343363343738383330346635343131383038626361393837306139383939626234346138222c22707265765f68617368223a2234363039373833633265393632633039623330626663393832646236643335663465343530303238396661623232326531633133383735313461613636613635222c2272656365697074223a7b22616c676f726974686d223a2245643235353139222c226973737565645f6174223a22323032362d31322d31395430303a30303a30305a222c226b65795f6964223a22636861696e2d6b6579222c226b696e64223a226465636973696f6e222c226e6f6e6365223a226e6f6e63652d303030303030303030303032222c227061796c6f6164223a7b22616374696f6e5f6964223a226163742d32222c226465636973696f6e223a22414c4c4f57222c22736571223a327d2c227061796c6f61645f736861323536223a2233333761656436353136646135393839353761396164366337303739626462653363303932373435633736346662383734333662386637306236343736653565222c22736368656d61223a226469726768612e726563656970742f7631222c227369676e6174757265223a226f2b546a546b4f594250584f446d444d3350466e2f673132546b76735a343758366d615661424e6c336a3046393746455343707270727738363631794c575a425a6e57556a343254446b556b42436e676659733941513d3d227d2c22736368656d61223a226469726768612e726563656970742d636861696e2d656e7472792f7631222c22736571223a327d"
+        ],
+        "root_hex": "58ac6dfb090adc098438efed17067209d419841881ae001add5baf007f470de7",
+        "inclusion": [
+          {
+            "index": 0,
+            "proof": [
+              "24831a1fe9a01e1882d88ecd362763ec34626cc639b3a989ebc65c2120bc7557",
+              "ad40a3e5bce00185137f273c65c93ff5e8abdbd89b17ae4f6724fd582252863b"
+            ]
+          },
+          {
+            "index": 1,
+            "proof": [
+              "1ff5000cd78bfa429a14ccc98b355e5ab4670561d8931231169e422d4100b06b",
+              "ad40a3e5bce00185137f273c65c93ff5e8abdbd89b17ae4f6724fd582252863b"
+            ]
+          },
+          {
+            "index": 2,
+            "proof": [
+              "9533681d3c411c34f3af2ceaf5b095bf6364a59858d70d73aaf6197c0e96ed47"
+            ]
+          }
+        ],
+        "consistency": [
+          {
+            "first_size": 1,
+            "proof": [
+              "24831a1fe9a01e1882d88ecd362763ec34626cc639b3a989ebc65c2120bc7557",
+              "ad40a3e5bce00185137f273c65c93ff5e8abdbd89b17ae4f6724fd582252863b"
+            ]
+          },
+          {
+            "first_size": 2,
+            "proof": [
+              "ad40a3e5bce00185137f273c65c93ff5e8abdbd89b17ae4f6724fd582252863b"
+            ]
+          }
+        ]
+      },
+      {
+        "size": 5,
+        "leaves_hex": [
+          "7b22656e7472795f68617368223a2230616439666536323438653563363661336337336437316335646338376462663465613662653233363165373238306138373463353034323662393465636339222c22707265765f68617368223a6e756c6c2c2272656365697074223a7b22616c676f726974686d223a2245643235353139222c226973737565645f6174223a22323032362d31322d31395430303a30303a30305a222c226b65795f6964223a22636861696e2d6b6579222c226b696e64223a226465636973696f6e222c226e6f6e6365223a226e6f6e63652d303030303030303030303030222c227061796c6f6164223a7b22616374696f6e5f6964223a226163742d30222c226465636973696f6e223a22414c4c4f57222c22736571223a307d2c227061796c6f61645f736861323536223a2239326364336264356333633566626665653164303865666138363461666432363635363762333664376535383335336164616130353562366436366233343535222c22736368656d61223a226469726768612e726563656970742f7631222c227369676e6174757265223a22357a79446c77414664447764714d77726d434569596f6c713847747764485a6555797342734a6766304555396f332b69795a75796a7a556f63792f4f6238612b537a6473415051645058774e58436b495171326a44773d3d227d2c22736368656d61223a226469726768612e726563656970742d636861696e2d656e7472792f7631222c22736571223a307d",
+          "7b22656e7472795f68617368223a2234363039373833633265393632633039623330626663393832646236643335663465343530303238396661623232326531633133383735313461613636613635222c22707265765f68617368223a2230616439666536323438653563363661336337336437316335646338376462663465613662653233363165373238306138373463353034323662393465636339222c2272656365697074223a7b22616c676f726974686d223a2245643235353139222c226973737565645f6174223a22323032362d31322d31395430303a30303a30305a222c226b65795f6964223a22636861696e2d6b6579222c226b696e64223a226465636973696f6e222c226e6f6e6365223a226e6f6e63652d303030303030303030303031222c227061796c6f6164223a7b22616374696f6e5f6964223a226163742d31222c226465636973696f6e223a22414c4c4f57222c22736571223a317d2c227061796c6f61645f736861323536223a2239313336663466613132623235376261653765613462343639396365336162306139363237303966333333613639623735643532316634623261323538303632222c22736368656d61223a226469726768612e726563656970742f7631222c227369676e6174757265223a227265354b435332504772686d6c3675757a58724253546c3937536f473544427657654c5470314e5144484e2b47433777663553494d546e455a6e314d56524f5535425959733148394d526c766639757559616d3244413d3d227d2c22736368656d61223a226469726768612e726563656970742d636861696e2d656e7472792f7631222c22736571223a317d",
+          "7b22656e7472795f68617368223a2262393762356438336564313633363937646132323066363032316230343363343738383330346635343131383038626361393837306139383939626234346138222c22707265765f68617368223a2234363039373833633265393632633039623330626663393832646236643335663465343530303238396661623232326531633133383735313461613636613635222c2272656365697074223a7b22616c676f726974686d223a2245643235353139222c226973737565645f6174223a22323032362d31322d31395430303a30303a30305a222c226b65795f6964223a22636861696e2d6b6579222c226b696e64223a226465636973696f6e222c226e6f6e6365223a226e6f6e63652d303030303030303030303032222c227061796c6f6164223a7b22616374696f6e5f6964223a226163742d32222c226465636973696f6e223a22414c4c4f57222c22736571223a327d2c227061796c6f61645f736861323536223a2233333761656436353136646135393839353761396164366337303739626462653363303932373435633736346662383734333662386637306236343736653565222c22736368656d61223a226469726768612e726563656970742f7631222c227369676e6174757265223a226f2b546a546b4f594250584f446d444d3350466e2f673132546b76735a343758366d615661424e6c336a3046393746455343707270727738363631794c575a425a6e57556a343254446b556b42436e676659733941513d3d227d2c22736368656d61223a226469726768612e726563656970742d636861696e2d656e7472792f7631222c22736571223a327d",
+          "7b22656e7472795f68617368223a2236613131643665656135313030326531386133376665653937333233636234663535313862386166303162623038633235326539633566646334326436643365222c22707265765f68617368223a2262393762356438336564313633363937646132323066363032316230343363343738383330346635343131383038626361393837306139383939626234346138222c2272656365697074223a7b22616c676f726974686d223a2245643235353139222c226973737565645f6174223a22323032362d31322d31395430303a30303a30305a222c226b65795f6964223a22636861696e2d6b6579222c226b696e64223a226465636973696f6e222c226e6f6e6365223a226e6f6e63652d303030303030303030303033222c227061796c6f6164223a7b22616374696f6e5f6964223a226163742d33222c226465636973696f6e223a22414c4c4f57222c22736571223a337d2c227061796c6f61645f736861323536223a2266353036613664356333613931346138306135613134396535313038333537303733343634393536373934313766333162353235336438383430646230373732222c22736368656d61223a226469726768612e726563656970742f7631222c227369676e6174757265223a225a484b736261734558347267496e7a5a4274537a2f644e576e5a4265517563764f4c5377717468793946774e587147755469422f7a44425875644d71663050302b2b51546c46706a325841383230463447716c7842673d3d227d2c22736368656d61223a226469726768612e726563656970742d636861696e2d656e7472792f7631222c22736571223a337d",
+          "7b22656e7472795f68617368223a2238646266653064633065393134346461643630383838323030633934663964306330663334646562313030353638636466636431393062623830313738626163222c22707265765f68617368223a2236613131643665656135313030326531386133376665653937333233636234663535313862386166303162623038633235326539633566646334326436643365222c2272656365697074223a7b22616c676f726974686d223a2245643235353139222c226973737565645f6174223a22323032362d31322d31395430303a30303a30305a222c226b65795f6964223a22636861696e2d6b6579222c226b696e64223a226465636973696f6e222c226e6f6e6365223a226e6f6e63652d303030303030303030303034222c227061796c6f6164223a7b22616374696f6e5f6964223a226163742d34222c226465636973696f6e223a22414c4c4f57222c22736571223a347d2c227061796c6f61645f736861323536223a2231396539663935623064313635616234653565653961663762353930393838636330303064656237373631333665643534323730323130303236376432376464222c22736368656d61223a226469726768612e726563656970742f7631222c227369676e6174757265223a224b4d4f624f6f597661742b31596f39463155794a4a43335467537a47324963343942656f7271623768744b6c557a4f6154396470456567513465553269344c4454624a337272552b4a4a584e61632b332f43457741773d3d227d2c22736368656d61223a226469726768612e726563656970742d636861696e2d656e7472792f7631222c22736571223a347d"
+        ],
+        "root_hex": "6af39a14842d104353a0d52bf0c4b6e77ca090c53483c80498a23bfb3c8b21c1",
+        "inclusion": [
+          {
+            "index": 0,
+            "proof": [
+              "24831a1fe9a01e1882d88ecd362763ec34626cc639b3a989ebc65c2120bc7557",
+              "4e26097a7fd1a878e3f5fa8afdd26979c652a41fbc901a1f2bb0c3293e061df4",
+              "c84301ff206ba1e61bf27ed35e5011dbaec5b28976c0deda5295584552be186c"
+            ]
+          },
+          {
+            "index": 1,
+            "proof": [
+              "1ff5000cd78bfa429a14ccc98b355e5ab4670561d8931231169e422d4100b06b",
+              "4e26097a7fd1a878e3f5fa8afdd26979c652a41fbc901a1f2bb0c3293e061df4",
+              "c84301ff206ba1e61bf27ed35e5011dbaec5b28976c0deda5295584552be186c"
+            ]
+          },
+          {
+            "index": 2,
+            "proof": [
+              "ab6f38c26cde2eb4788d7d06d270b729a6655864c01534b1539fbb0320bff964",
+              "9533681d3c411c34f3af2ceaf5b095bf6364a59858d70d73aaf6197c0e96ed47",
+              "c84301ff206ba1e61bf27ed35e5011dbaec5b28976c0deda5295584552be186c"
+            ]
+          },
+          {
+            "index": 3,
+            "proof": [
+              "ad40a3e5bce00185137f273c65c93ff5e8abdbd89b17ae4f6724fd582252863b",
+              "9533681d3c411c34f3af2ceaf5b095bf6364a59858d70d73aaf6197c0e96ed47",
+              "c84301ff206ba1e61bf27ed35e5011dbaec5b28976c0deda5295584552be186c"
+            ]
+          },
+          {
+            "index": 4,
+            "proof": [
+              "c067770c2758b2837d054b48abe2a3d5314dec22bfbad7727674e2b5fd80b91e"
+            ]
+          }
+        ],
+        "consistency": [
+          {
+            "first_size": 1,
+            "proof": [
+              "24831a1fe9a01e1882d88ecd362763ec34626cc639b3a989ebc65c2120bc7557",
+              "4e26097a7fd1a878e3f5fa8afdd26979c652a41fbc901a1f2bb0c3293e061df4",
+              "c84301ff206ba1e61bf27ed35e5011dbaec5b28976c0deda5295584552be186c"
+            ]
+          },
+          {
+            "first_size": 2,
+            "proof": [
+              "4e26097a7fd1a878e3f5fa8afdd26979c652a41fbc901a1f2bb0c3293e061df4",
+              "c84301ff206ba1e61bf27ed35e5011dbaec5b28976c0deda5295584552be186c"
+            ]
+          },
+          {
+            "first_size": 3,
+            "proof": [
+              "ad40a3e5bce00185137f273c65c93ff5e8abdbd89b17ae4f6724fd582252863b",
+              "ab6f38c26cde2eb4788d7d06d270b729a6655864c01534b1539fbb0320bff964",
+              "9533681d3c411c34f3af2ceaf5b095bf6364a59858d70d73aaf6197c0e96ed47",
+              "c84301ff206ba1e61bf27ed35e5011dbaec5b28976c0deda5295584552be186c"
+            ]
+          },
+          {
+            "first_size": 4,
+            "proof": [
+              "c84301ff206ba1e61bf27ed35e5011dbaec5b28976c0deda5295584552be186c"
+            ]
+          }
+        ]
+      }
+    ],
+    "duplicated_odd_leaf_root_hex": {
+      "3": "186501551666c419dbafa5f4a025ccc42547225296e92c748158d101a35c6258",
+      "5": "6c30db7446c86d04669510f8cab8e033f2704964a23c42b3f1424d9dd28a2724"
+    }
+  }
+}

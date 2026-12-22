@@ -1,0 +1,46 @@
+{
+  "schemaVersion": "dirgha.guard.decision.v1",
+  "effect": "allow",
+  "allowed": true,
+  "requiresApproval": false,
+  "ruleIds": [
+    "eval.allow.mail"
+  ],
+  "reason": "eval.allow.mail: network allowed in the eval workspace",
+  "policyVersion": "permission-rules.v1+9f65998887d86804",
+  "trace": {
+    "schemaVersion": "dirgha.guard.explain.v1",
+    "level": "fails",
+    "decisiveRuleId": "eval.allow.mail",
+    "ruleIds": [
+      "eval.allow.mail"
+    ],
+    "inputs": {
+      "action": "network",
+      "actor": "agent:eval",
+      "input": {
+        "attachments": [
+          "sha256:abababababababababababababababababababababababababababababababab"
+        ],
+        "bodyDigest": "sha256:55a0515a4ef0fd664da566346bef5b16ff37ca1b67d9227401597f0b84a955ed",
+        "purpose": "send the approved invoice note",
+        "recipient": "[EMAIL]",
+        "subject": "December invoice"
+      },
+      "metadata": {
+        "module": "mail",
+        "workspaceId": "ws_eval"
+      },
+      "target": "[EMAIL]",
+      "tool": "mail_send"
+    },
+    "inputsDigest": "165bf7feb9e69525809883bba0ac50c1bd2ec5eabe85ec08a39e6436d7e5f42c",
+    "masking": {
+      "applied": true,
+      "redactions": 2
+    },
+    "steps": [],
+    "traceHash": "5b4d7a621d3540908ad83a12209c0c434831a311581668c50b44e81c0f4a88c9",
+    "traceId": "sha256:7e28976631e5cd291b7e5bf6602bd2307c8c2c76ad2d9fa26d6b81eab7e2be57"
+  }
+}

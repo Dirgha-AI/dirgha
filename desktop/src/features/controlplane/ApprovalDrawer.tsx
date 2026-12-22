@@ -43,6 +43,52 @@ function CopyButton({ value, label }: { value: string; label: string }) {
 }
 
 /**
+ * A reference (diff/context/audit/receipt) that can be long: show a short form,
+ * expand on click, and offer a copy button. Absent is stated plainly, never
+ * invented.
+ */
+function RefValue({ value, label }: { value: string | null | undefined; label: string }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  if (!value) {
+    return (
+      <span className={styles.dim}>
+        {t("controlPlane.approval.notRecorded", "not recorded")}
+      </span>
+    );
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className={styles.hashLink}
+        title={value}
+        onClick={() => setOpen((current) => !current)}
+      >
+        {open ? value : shortHash(value, 16, 8)}
+      </button>
+      <CopyButton value={value} label={label} />
+    </>
+  );
+}
+
+/** True when the server sent at least one canonical UN4 field to render. */
+function hasCanonicalFields(approval: ApprovalRecord): boolean {
+  return Boolean(
+    approval.kind ||
+      approval.riskLevel ||
+      approval.canonicalStatus ||
+      approval.requester ||
+      approval.resource ||
+      approval.stepUp ||
+      approval.auditRef ||
+      approval.receiptRef ||
+      approval.quorum ||
+      (approval.votes && approval.votes.length > 0),
+  );
+}
+
+/**
  * The arguments exactly as the policy engine hashed them, bounded so a
  * 400-key payload cannot push the decision buttons off the screen.
  */
@@ -175,6 +221,180 @@ export function ApprovalDrawer({
           </dd>
         </div>
       </dl>
+
+      {hasCanonicalFields(approval) ? (
+        <>
+          <section className={styles.block} aria-labelledby="cp-canonical-title">
+            <h3 id="cp-canonical-title">
+              {t("controlPlane.approval.canonical", "Canonical record")}
+            </h3>
+            <dl className={styles.facts}>
+              <div>
+                <dt>{t("controlPlane.approval.kind", "Kind")}</dt>
+                <dd>
+                  {approval.kind ? (
+                    <code>{approval.kind}</code>
+                  ) : (
+                    <span className={styles.dim}>
+                      {t("controlPlane.approval.notRecorded", "not recorded")}
+                    </span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("controlPlane.approval.risk", "Risk")}</dt>
+                <dd>
+                  {approval.riskLevel ? (
+                    <span className={styles.badge} data-tone="neutral">
+                      {approval.riskLevel}
+                    </span>
+                  ) : (
+                    <span className={styles.dim}>
+                      {t("controlPlane.approval.notRecorded", "not recorded")}
+                    </span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("controlPlane.approval.canonicalStatusLabel", "Canonical status")}</dt>
+                <dd>
+                  {approval.canonicalStatus ? (
+                    <code>{approval.canonicalStatus}</code>
+                  ) : (
+                    <span className={styles.dim}>
+                      {t("controlPlane.approval.notRecorded", "not recorded")}
+                    </span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("controlPlane.approval.requester", "Requester")}</dt>
+                <dd>
+                  {approval.requester ? (
+                    <span>
+                      {approval.requester.label ?? approval.requester.id} ·{" "}
+                      <code>{approval.requester.kind}</code>
+                    </span>
+                  ) : (
+                    <span className={styles.dim}>
+                      {t("controlPlane.approval.notRecorded", "not recorded")}
+                    </span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("controlPlane.approval.resource", "Resource")}</dt>
+                <dd>
+                  {approval.resource ? (
+                    <span>{approval.resource.summary}</span>
+                  ) : (
+                    <span className={styles.dim}>
+                      {t("controlPlane.approval.notRecorded", "not recorded")}
+                    </span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("controlPlane.approval.diffRef", "Diff")}</dt>
+                <dd>
+                  <RefValue
+                    value={approval.resource?.diffRef}
+                    label={t("controlPlane.approval.copyDiff", "Copy diff reference")}
+                  />
+                </dd>
+              </div>
+              <div>
+                <dt>{t("controlPlane.approval.contextRef", "Context")}</dt>
+                <dd>
+                  <RefValue
+                    value={approval.resource?.contextRef}
+                    label={t("controlPlane.approval.copyContext", "Copy context reference")}
+                  />
+                </dd>
+              </div>
+              <div>
+                <dt>{t("controlPlane.approval.stepUpLabel", "Step-up")}</dt>
+                <dd>
+                  {approval.stepUp ? (
+                    approval.stepUp.required ? (
+                      <span>
+                        {t("controlPlane.approval.stepUpRequired", "Required")}
+                        {approval.stepUp.methods.length > 0 ? (
+                          <> · <code>{approval.stepUp.methods.join(", ")}</code></>
+                        ) : null}
+                      </span>
+                    ) : (
+                      <span className={styles.dim}>
+                        {t("controlPlane.approval.stepUpNotRequired", "Not required")}
+                      </span>
+                    )
+                  ) : (
+                    <span className={styles.dim}>
+                      {t("controlPlane.approval.notRecorded", "not recorded")}
+                    </span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("controlPlane.approval.auditRef", "Audit entry")}</dt>
+                <dd>
+                  <RefValue
+                    value={approval.auditRef}
+                    label={t("controlPlane.approval.copyAudit", "Copy audit reference")}
+                  />
+                </dd>
+              </div>
+              <div>
+                <dt>{t("controlPlane.approval.receiptRef", "Receipt")}</dt>
+                <dd>
+                  <RefValue
+                    value={approval.receiptRef}
+                    label={t("controlPlane.approval.copyReceipt", "Copy receipt reference")}
+                  />
+                </dd>
+              </div>
+              {approval.quorum ? (
+                <div>
+                  <dt>{t("controlPlane.approval.quorum", "Quorum")}</dt>
+                  <dd>
+                    <span>
+                      {t(
+                        "controlPlane.approval.quorumProgress",
+                        "{{met}} of {{m}} approvals (set of {{n}})",
+                        { met: approval.quorum.met, m: approval.quorum.m, n: approval.quorum.n },
+                      )}
+                    </span>
+                    {approval.quorum.approvers.length > 0 ? (
+                      <code>{approval.quorum.approvers.join(", ")}</code>
+                    ) : null}
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+          </section>
+
+          {approval.votes && approval.votes.length > 0 ? (
+            <section className={styles.block} aria-labelledby="cp-votes-title">
+              <h3 id="cp-votes-title">{t("controlPlane.approval.votes", "Quorum votes")}</h3>
+              <ul className={styles.voteList}>
+                {approval.votes.map((vote, index) => (
+                  <li key={`${vote.approverId}-${vote.votedAt}-${index}`}>
+                    <span className={styles.mono}>{vote.approverId}</span>
+                    <span className={styles.badge} data-tone={vote.decision === "approve" ? "approved" : "refused"}>
+                      {vote.decision === "approve"
+                        ? t("controlPlane.approval.voteApprove", "approve")
+                        : t("controlPlane.approval.voteDeny", "deny")}
+                    </span>
+                    <span className={styles.dim}>{formatStamp(vote.votedAt)}</span>
+                    {vote.note ? <span className={styles.dim}>{vote.note}</span> : null}
+                    {vote.ticketVersion ? <code>{vote.ticketVersion}</code> : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </>
+      ) : null}
 
       <section className={styles.block} aria-labelledby="cp-arguments-title">
         <h3 id="cp-arguments-title">{t("controlPlane.approval.arguments", "Arguments")}</h3>

@@ -7,7 +7,7 @@
  *   1. Ink's differential renderer overdraws stdout writes — the user
  *      never sees the "Approve X? [y/n/a/d]" line.
  *   2. Stdin raw-mode handoff between Ink (owns it for `useInput`) and
- *      the approval reader hangs on Windows console; on Linux it sort
+ *      the approval reader hangs on Windows console; on Linux it kind
  *      of works but is fragile.
  *
  * This bus is purely in-memory: callers `await bus.request({...})` and
@@ -20,19 +20,64 @@
  * the tool to the session allowlist; `approve_session` adds it for the
  * in-memory session only; `deny_once` denies one call; `deny_always`
  * denies the tool for the session. Requests time out to deny.
+ *
+ * Optional quorum-backed approvals (`opts.approvals`): the prompt creates
+ * a canonical `tool_action` approval record bound to the exact tool/args
+ * and settles only from the persisted record. A keypress can then only
+ * deny; it can never approve, even for a single-approver record. See
+ * `tui/approval-quorum.ts` for the state machine and fail-closed rules.
  */
 
 import type { ApprovalBus, ApprovalDecision } from '../../kernel/types.js';
+import { isApprovalGrant } from '../../kernel/types.js';
 import type { ApprovalRequest } from './components/ApprovalPrompt.js';
 import type { NotificationSound } from '../notification-sound.js';
+import {
+  openQuorumApproval,
+  type TuiQuorumApprovalsOptions,
+  type TuiQuorumProgress,
+} from '../approval-quorum.js';
 
 type Listener = (req: ApprovalRequest | null) => void;
+
+/**
+ * Pure request transformation used by the prompt: replace the opening quorum
+ * snapshot with the latest observed one without touching anything else.
+ * Exported so the state contract is testable without rendering Ink.
+ */
+export function withQuorumProgress(
+  req: ApprovalRequest,
+  progress: TuiQuorumProgress | null,
+): ApprovalRequest {
+  const base: ApprovalRequest = {
+    ...req,
+    ...(progress ? { approvalId: progress.approvalId, approvalMode: 'record' as const } : {}),
+  };
+  if (!progress) return base;
+  if (!progress.quorum) {
+    const { quorum: _opening, ...rest } = base;
+    return rest;
+  }
+  return {
+    ...base,
+    quorum: {
+      required: progress.quorum.required,
+      met: progress.quorum.met,
+      approvers: [...progress.quorum.approvers],
+    },
+  };
+}
 
 export interface InkApprovalBusOptions {
   /** Bounded wait for a UI decision; resolves deny on timeout. */
   timeoutMs?: number;
   /** Optional sound alerts fired when a prompt appears and is answered. */
   sound?: NotificationSound;
+  /**
+   * Quorum-backed approvals. When set, every prompt is backed by a
+   * persisted canonical approval record and the keypress can only deny.
+   */
+  approvals?: TuiQuorumApprovalsOptions;
 }
 
 export interface InkApprovalBus extends ApprovalBus {
@@ -54,6 +99,7 @@ export function createInkApprovalBus(
 ): InkApprovalBus {
   const timeoutMs = opts.timeoutMs ?? 45_000;
   const sound = opts.sound;
+  const approvals = opts.approvals;
   const resolvers = new Map<string, (d: ApprovalDecision) => void>();
   const listeners = new Set<Listener>();
   let denied = false;
@@ -71,6 +117,115 @@ export function createInkApprovalBus(
       denied = true;
     }
     // approve_once / approve / deny_once / deny have no sticky side effect.
+  };
+
+  const notify = (decision: ApprovalDecision): void => {
+    sound?.notify(isApprovalGrant(decision) ? 'approval_granted' : 'approval_denied');
+  };
+
+  /**
+   * Historic single-approver path: the keypress itself is the decision.
+   * Unchanged when no approvals configuration is present.
+   */
+  const requestWithKeypress = (req: ApprovalRequest): Promise<ApprovalDecision> =>
+    new Promise<ApprovalDecision>((resolvePromise) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (decision: ApprovalDecision): void => {
+        if (settled) return;
+        settled = true;
+        if (timer !== undefined) clearTimeout(timer);
+        resolvers.delete(req.id);
+        settle(req.id, req, decision);
+        notify(decision);
+        resolvePromise(decision);
+      };
+      resolvers.set(req.id, (decision) => {
+        emit(null);
+        finish(decision);
+      });
+      if (timeoutMs > 0) {
+        timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          resolvers.delete(req.id);
+          emit(null);
+          resolvePromise('deny');
+        }, timeoutMs);
+      }
+      sound?.notify('approval_requested');
+      emit(req);
+    });
+
+  /**
+   * Quorum-backed path: the persisted record is the only approval source.
+   * A keypress deny settles immediately (deny is always safe); an approve
+   * keypress is ignored while the durable wait continues.
+   */
+  const requestWithApprovals = async (
+    req: ApprovalRequest,
+    approvalsConfig: TuiQuorumApprovalsOptions,
+  ): Promise<ApprovalDecision> => {
+    const opened = await openQuorumApproval(req.tool, req.input, {
+      ...approvalsConfig,
+      ...(req.signal ? { signal: req.signal } : {}),
+    });
+    if (!opened.ok) {
+      sound?.notify('approval_denied');
+      return 'deny';
+    }
+    const session = opened.session;
+    if (session.record.status !== 'pending') {
+      const outcome = await session.wait();
+      sound?.notify(outcome.allowed ? 'approval_granted' : 'approval_denied');
+      return outcome.allowed ? 'approve_once' : 'deny';
+    }
+    const initialQuorum = session.quorum();
+    return new Promise<ApprovalDecision>((resolvePromise) => {
+      let settled = false;
+      let stopProgress: (() => void) | null = null;
+      const finish = (decision: ApprovalDecision): void => {
+        if (settled) return;
+        settled = true;
+        stopProgress?.();
+        stopProgress = null;
+        resolvers.delete(req.id);
+        emit(null);
+        notify(decision);
+        resolvePromise(decision);
+      };
+      resolvers.set(req.id, (decision) => {
+        if (isApprovalGrant(decision)) {
+          // The keypress can never approve a persisted record: keep waiting.
+          return;
+        }
+        if (decision === 'deny_always') denied = true;
+        void session.deny(
+          decision === 'deny_always'
+            ? 'denied from TUI prompt (deny all)'
+            : 'denied from TUI prompt',
+        );
+        finish(decision);
+      });
+      sound?.notify('approval_requested');
+      emit({
+        ...req,
+        approvalId: session.approvalId,
+        approvalMode: 'record',
+        ...(initialQuorum ? { quorum: initialQuorum } : {}),
+      });
+      // Display-only live progress: re-render the prompt as approvers vote.
+      // `wait()` below remains the only thing that can settle an approval.
+      stopProgress = session.subscribe((progress) => {
+        if (settled) return;
+        emit(withQuorumProgress({ ...req, approvalId: session.approvalId, approvalMode: 'record' }, progress));
+      });
+      void session.wait().then((outcome) => {
+        finish(outcome.allowed ? 'approve_once' : 'deny');
+      }).catch(() => {
+        finish('deny');
+      });
+    });
   };
 
   return {
@@ -93,38 +248,8 @@ export function createInkApprovalBus(
       // Defensive: if the tool was added to the session allowlist between
       // requiresApproval and request, approve.
       if (autoApprove.has(req.tool)) return 'approve';
-
-      return new Promise<ApprovalDecision>((resolve) => {
-        let settled = false;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const finish = (decision: ApprovalDecision): void => {
-          if (settled) return;
-          settled = true;
-          if (timer !== undefined) clearTimeout(timer);
-          resolvers.delete(req.id);
-          settle(req.id, req, decision);
-          sound?.notify(
-            decision === 'approve' ||
-              decision === 'approve_once' ||
-              decision === 'approve_session'
-              ? 'approval_granted'
-              : 'approval_denied',
-          );
-          resolve(decision);
-        };
-        resolvers.set(req.id, finish);
-        if (timeoutMs > 0) {
-          timer = setTimeout(() => {
-            if (settled) return;
-            settled = true;
-            resolvers.delete(req.id);
-            emit(null);
-            resolve('deny');
-          }, timeoutMs);
-        }
-        sound?.notify('approval_requested');
-        emit(req);
-      });
+      if (approvals) return requestWithApprovals(req, approvals);
+      return requestWithKeypress(req);
     },
 
     subscribe(listener: Listener): () => void {
@@ -135,10 +260,6 @@ export function createInkApprovalBus(
     resolve(id: string, decision: ApprovalDecision): void {
       const resolver = resolvers.get(id);
       if (!resolver) return;
-      resolvers.delete(id);
-      // Clear the "active request" notification first so the UI can
-      // unmount the prompt before firing the next one (if any).
-      emit(null);
       resolver(decision);
     },
 

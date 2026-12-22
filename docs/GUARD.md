@@ -87,6 +87,9 @@ Synthetic fail-closed ids emitted by Guard:
 | `guard.invalid_call` | `GuardCall` is missing tool/action/target or has an unknown action. |
 | `guard.evaluation_error` | The engine threw while evaluating. |
 | `guard.audit_unavailable` | Decision-log or decision-audit write failed for an allow/ask decision. |
+| `runtime_permission_allow` | Runtime permission engine allowed a call that carried no rule ids of its own. |
+| `runtime_permission_ask` | Runtime permission engine requires approval and carried no rule ids of its own. |
+| `runtime_permission_deny` | Runtime permission engine denied a call that carried no rule ids of its own. |
 
 `GUARD_FROZEN_RULE_IDS` pins this list; changing an id is a schema change.
 
@@ -157,9 +160,43 @@ Behaviour (`createGuardDecisionLog`):
 
 - Default file: `DIRGHA_GUARD_LOG` or
   `~/.dirgha/audit/guard-decisions.jsonl`.
+- Product entry points construct their log with
+  `createDefaultGuardDecisionLog()` (`src/safety/guard/default-log.ts`). It
+  uses the default file above and signs every record when a local Dirgha ID key
+  exists (`DIRGHA_IDENTITY_DIR` or `~/.dirgha/identity/private-keys.json`,
+  preferring the trust store's current key and otherwise the newest key). No
+  key means unsigned records (no `guard.decision` receipt); malformed identity
+  state throws `invalid private-keys.json schema` and an invalid existing log
+  throws `guard_decision_log_invalid` instead of silently downgrading.
 - Opening an existing file validates the whole chain first; a malformed or
   tampered log throws `guard_decision_log_invalid` instead of being extended.
   A valid log resumes at `last.seq + 1` and `prevHash = last.hash`.
+- `append()` calls are serialized in call order. One log instance (including a
+  custom `writer` log) runs its appends one at a time; file-backed logs also
+  serialize per resolved path within the process and then take a cross-process
+  sidecar lock (`<resolved log path>.lock`, created atomically with
+  `O_CREAT | O_EXCL`) around the read/verify + chain + write critical section,
+  re-reading/verifying the file under that lock. Separate instances and
+  separate OS processes on the same resolved path therefore chain from the
+  latest record instead of forking or losing records. The lock file records
+  the owner PID, acquisition timestamp and a random token. Acquisition retries
+  with bounded backoff (10 ms doubling to 100 ms) for up to 10 s
+  (`GUARD_LOG_LOCK_TIMEOUT_MS`) and fails closed with
+  `GuardDecisionLogLockError` (`guard_decision_log_lock_timeout`) rather than
+  writing unlocked. A lock whose owner PID is no longer alive is stale
+  immediately; any lock older than 30 s (`GUARD_LOG_LOCK_STALE_MS`) is stale
+  too (covering crashed owners and PID reuse). Stale recovery atomically moves
+  the lock out of the acquisition path and only deletes it when its bytes
+  still match the stale snapshot; release only removes a lock whose token
+  matches the one this append acquired, and runs on both success and failure.
+  The per-path queue is cleaned up when its last append settles (no `close()`
+  is required). A failing append does not advance in-memory state, write a
+  partial record, or poison later appends. Limits: the lock assumes local
+  filesystem `O_EXCL`/`rename` semantics and a shared wall clock, so NFS or
+  clock-skewed hosts are not coordinated; a live process holding a lock longer
+  than the 30 s stale threshold can have it reclaimed (PID reuse is handled
+  only by that age threshold); and paths are canonicalized with `path.resolve`,
+  not `realpath`, so symlink aliases to the same file use different locks.
 - Each append also writes one `permission_decision` entry through the existing
   decision-audit writer (`src/safety/decision-audit.ts`), carrying a `guard`
   link (`schema`, `seq`, `hash`, `prevHash`, `traceId`, `traceHash`,
@@ -229,6 +266,10 @@ dirgha guard pin-head ~/.dirgha/audit/guard-decisions.jsonl \
 dirgha guard verify-head guard-decision-log.head.json \
   --log=~/.dirgha/audit/guard-decisions.jsonl \
   --trust-store=trust-store.json
+
+# The same pin file also verifies through the shared receipts verifier:
+dirgha receipt verify --in guard-decision-log.head.json \
+  --trust-store trust-store.json
 ```
 
 `pin-head` exits 0 when written, 1 when no local Dirgha ID key exists or the
@@ -242,9 +283,81 @@ expectations, so a truncated log fails `head_mismatch`. Explicit
 `expectedHead`/`expectedCount` that disagree with the pin fail
 `head_pin_conflict`.
 
-Honest limits: without an externally kept pin, rollback of both the log and
-its pin is undetectable. A valid signature proves integrity and authorship of
-the head, not that the decisions were wise.
+### Head anchor registry (local rollback evidence)
+
+A pin kept next to the log can be rolled back together with it. The anchor
+registry is an append-only JSONL file that keeps the previous `{ count, head }`
+states, each entry signed by the local key and chained to the previous entry
+digest:
+
+```json
+{
+  "schema": "dirgha.guard.decision-log.head-anchor.v1",
+  "v": 1,
+  "seq": 0,
+  "pin_digest": "<64-hex SHA-256 of JCS(head pin, signature included)>",
+  "count": 3,
+  "head": "<64-hex record hash or GENESIS>",
+  "prev": "GENESIS",
+  "key_id": "guard-test-2026",
+  "algorithm": "Ed25519",
+  "issued_at": "2026-12-22T00:00:00Z",
+  "signature": "<base64 Ed25519 over JCS(entry without signature and digest)>",
+  "digest": "<64-hex SHA-256 of JCS(entry without digest)>"
+}
+```
+
+The registry lives at `DIRGHA_GUARD_ANCHOR`, else
+`~/.dirgha/guard/head-anchors.jsonl`; entries are appended atomically (0600,
+same-directory temp + rename). The default is a single-writer file: atomic
+rename prevents a torn file, not a lost concurrent update.
+
+`appendGuardHeadAnchor({ logPath, pin, signer })` first verifies the log chain,
+binds the pin to the log, and verifies every existing entry. It then applies:
+
+| Existing latest | Incoming pin | Result |
+|---|---|---|
+| none | any valid pin | append `seq 0`, `prev: "GENESIS"` |
+| count `n`, head `h` | count `n`, head `h` | idempotent no-op (`appended: false`) |
+| count `n`, head `h` | count `< n` | `guard_head_anchor_rollback`, nothing written |
+| count `n`, head `h` | count `n`, different head | `guard_head_anchor_conflict`, nothing written |
+| count `n`, head `h` | count `> n` | append only if the log still contains `h` at index `n-1` |
+
+`verifyGuardHeadAnchor({ logPath, pinPath, anchorPath })` verifies the pin
+signature and its binding to the log, the whole anchor chain (shape,
+signatures, digest links, `seq` continuity, strictly increasing counts), and
+that the log is at or beyond the latest anchor. A log and pin restored
+together fail `anchor_rollback_log_shorter` or `anchor_history_conflict`
+because the anchor is newer. A malformed, reordered or mid-chain-truncated
+entry fails closed (`guard_head_anchor_malformed`, `prev_digest_mismatch_*`,
+`signature_*`).
+
+Three CLI forms own the registry:
+
+```bash
+# Pin and anchor in one step.
+dirgha guard pin-head ~/.dirgha/audit/guard-decisions.jsonl   --out=guard-decision-log.head.json --anchor
+
+# Sign a fresh pin and append it.
+dirgha guard anchor-head ~/.dirgha/audit/guard-decisions.jsonl   --out=guard-decision-log.head.json
+
+# Verify pin + chain + log-extends-anchor.
+dirgha guard verify-anchor ~/.dirgha/audit/guard-decisions.jsonl   guard-decision-log.head.json --trust-store=trust-store.json
+```
+
+`pin-head --anchor` / `anchor-head` exit 0 when written or unchanged, 1 when
+no local key exists or the chain/rollback check fails (nothing is written),
+2 for a missing log. `verify-anchor` exits 0 on PASS, 1 on FAIL (tampered pin
+or anchor, untrusted key, rollback/fork), 2 for unreadable input (missing log,
+pin or registry). Both support `--json`.
+
+Honest limits: the anchor is local. It detects rollback of the log and its pin
+while the registry survives, but an attacker who also deletes or tail-truncates
+the registry is undetectable without an external timestamp or transparency
+log. Deleting whole trailing entries is the registry's own tail-truncation
+problem; removing or reordering an entry in the middle breaks the digest
+chain. A valid signature proves integrity and authorship of the head, not that
+the decisions were wise.
 
 ## 4. Adapter guide
 
@@ -272,7 +385,8 @@ own call shape, or the in-repo concrete adapters:
 | Dirgha CLI / runner | `createToolCallGuardAdapter({ guard, log, cwd })` | `ToolCall` → `extractToolIntent` → `GuardCall` (`shell` → `exec`, read/write tools → path actions, `browser`/`gpu_compute` → `network`, `git` → `exec`, Savvy tools handled too) | Concrete, in-repo, tested |
 | Savvy gate | `createSavvyGuardAdapter({ guard, log, cwd })` | MCP `{name, arguments}` for `savvy_*` tools → `ToolCall` → `extractToolIntent` (`savvy_observe/decide/plan/stop` read; `savvy_act/replay` exec) | Concrete, in-repo, tested |
 | MCP tool calls | `createMcpGuardAdapter({ guard, log, cwd })` | MCP `{name, arguments}` → `ToolCall` → `extractToolIntent` | Concrete, in-repo, tested |
-| Pay spend boundary (Abundance) | `createSpendAdapter({ guard, approvals, rail, signer, receipts? })` in `src/pay` | `SpendIntent` → `GuardCall` (`tool: "pay"`, `action: "spend"`, `target`: counterparty, `inputs`: amount/currency/wallet/reason) → Guard → approved `spend` approval → deterministic `pay.spend.*` receipts → injected `PayRailClient` | Concrete, in-repo, tested; live settlement stays in the external Abundance module (`PayRailClient` is injected, fake for tests) |
+| Pay spend boundary (Abundance) | `createSpendAdapter({ guard, approvals, rail, signer, receipts? })` in `src/pay`; `requestPayApproval(intent, { approvals, policy?, quorum?, now? })` in `src/pay/approval-request.ts` | `SpendIntent` → `GuardCall` (`tool: "pay"`, `action: "spend"`, `target`: counterparty, `inputs`: amount/currency/wallet/reason) → Guard → approved `spend` approval → deterministic `pay.spend.*` receipts → injected `PayRailClient` | Concrete, in-repo, tested; approval request creation is wired in-repo (`requestPayApproval` builds the exact record the adapter verifies, with amount-based risk/step-up and optional m-of-n quorum pass-through). Live settlement stays in the external Abundance module (`PayRailClient` is injected, fake for tests) |
+| Mail send boundary (Machine Mail) | `createMailAdapter({ guard, approvals, client, signer, receipts? })` in `src/mail`; `requestMailApproval(intent, { approvals, policy?, quorum?, now? })` in `src/mail/approval-request.ts` | `MailIntent` → `GuardCall` (`tool: "mail_send"`, `action: "network"`, `target`: recipient, `inputs`: subject/body digest/attachment digests/purpose) → Guard → approved `mail_send` approval → deterministic `mail.send.*` receipts → injected `MailClient` | Concrete, in-repo, tested; approval request creation is wired in-repo (`requestMailApproval` binds the exact recipient and message digest the adapter verifies, with optional step-up and quorum pass-through). Live delivery stays in the external Machine Mail module (`MailClient` is injected, fake for tests). No dedicated mail Guard action exists, so a send uses the existing `network` action |
 | Machine Mail CaMeL/policy | `createGuardAdapter({ module: "machine-mail", translate, guard })` | Translate send/read/delete intents to `tool: "mail_*"`, `action: "network" | "read" | "delete"`, `target`: recipient/URL/message id, `inputs`: masked headers/body; add CaMeL/policy rules as `createGuard({ rules })` | Contract documented; wiring lives in the Mail module |
 | Sancho safety rules | `createGuardAdapter({ module: "sancho", translate, guard })` | Translate safety screen/approval intents to `tool: "sancho_safety"`, `action: "read" | "write"`, `target`: rule/resource (e.g. `prescription`), `inputs`: masked patient fields; add safety rules as `createGuard({ rules })` (deny-wins) | Contract documented; wiring lives in the Sancho module |
 
@@ -283,6 +397,33 @@ same deny-wins precedence. Built-in denies cannot be weakened by module rules.
 `enforce()` records through the decision log when configured; `check()` is a
 pure, deterministic evaluation.
 
+The synchronous runtime permission engines (`createRuntimePermissionEngine`,
+`createHeadlessPermissionEngine`) are not adapters: they keep their
+`PermissionDecision` contract and expose a separate async `enforce*` path.
+Receipt ownership is explicit and single-owner: the adapter's `enforce` owns
+receipts for GuardEngine decisions and never calls the runtime engines, while
+the runtime engines' `enforce*` methods own receipts for their own decisions.
+The synchronous `check`/`checkCall` methods never append.
+
+### MCP-bridged tools
+
+`bridgeMcpTools` (`src/mcp/tool-bridge.ts`) turns each MCP tool into a local
+`Tool`. `toolFromMcp` ignores its `ToolContext` (`_ctx`) and performs no
+permission check itself; the enforcement layer is `createToolExecutor`
+(`src/tools/exec.ts`), which evaluates the permission engine before `runTool`
+/ `tool.execute` and refuses denied or unapproved calls without dispatching
+the MCP request.
+
+MCP servers advertise only `name`, `description` and `inputSchema` — there is
+no `readOnlyHint` — so external tool names are classified conservatively by
+`classifyToolNameAction` (`src/safety/tool-classification.ts`): read-like names
+classify as `read`, names with delete/exec/network/write tokens classify as
+that action (mutating tokens win over read tokens), and unknown names classify
+as `exec`. Both `extractToolIntent` (permission/Guard target) and
+`isMutatingToolCall` (plan/verify/ask gating) use this classification, so
+write-like and unknown MCP tools require approval and are blocked in read-only
+modes, while read-only MCP tools follow the read rules.
+
 ## 5. CLI
 
 ```bash
@@ -290,6 +431,7 @@ dirgha guard check --tool=fs_read --action=read --target=src/index.ts --json
 dirgha guard explain --tool=shell --action=exec --target="rm -rf build" \
   --input='{"command":"rm -rf build"}' --explain=full --json
 dirgha guard check ... --log=guard-decisions.jsonl [--no-receipts]
+  [--runtime | --wasm-gate]
 dirgha guard verify-log guard-decisions.jsonl [--expected-head=<hash>]
   [--expected-count=<n>] [--head=<pin.json>] [--trust-store=<store.json>] [--json]
 
@@ -331,16 +473,71 @@ decision carries the frozen gate rule id (`lokahi_gate_allow`,
 "lokahi-gate-wasm"`, and the gate reason as trace evidence
 (`enforceWasmGate` in `src/safety/guard/wasm-gate.ts`). If the log or receipt
 write fails, the gate verdict fails closed with `guard.audit_unavailable`,
-exactly like the TypeScript path. The synchronous runtime permission engine
-(`src/safety/lokahi-runtime.ts`, `src/safety/headless-policy.ts`) still
-returns a plain `PermissionDecision` and does not receipt; only this bridge
-emits canonical decisions for WASM verdicts.
+exactly like the TypeScript path. The WASM verdict is reported on its own and
+is not merged with the rule-engine decision; §6 measures where the two engines
+agree and where their policies differ.
+
+`check --runtime` evaluates through the synchronous runtime permission engine
+(Lokahi WASM + manifest + policy rules) and receipts the verdict the same way
+(`enforceCheck` -> `enforceRuntimePermissionDecision` in
+`src/safety/guard/runtime-receipts.ts`). The record's `module` is
+`lokahi-runtime`; engine rule ids are preserved and a decision with none gets
+the frozen `runtime_permission_allow|ask|deny` id. `--runtime` and
+`--wasm-gate` are mutually exclusive; `--runtime` accepts the permission-seam
+actions `read|write|edit|exec|delete|network` (not `spend`). Both bridges fail
+closed on a log or signing failure.
+
+The runtime engines themselves (`src/safety/lokahi-runtime.ts`,
+`src/safety/headless-policy.ts`) still return a plain `PermissionDecision` from
+`check`/`checkCall` and never receipt there. They expose async
+`enforceCheck`/`enforceCall` methods that append exactly one canonical decision
+record (and `guard.decision` receipt) when the engine was created with a
+`GuardDecisionLog` (`guardLog` option). A log or signing failure fails closed:
+allow/ask become deny (`guard.audit_unavailable`) and an existing deny stays
+deny. The headless engine has no approval bus, so it only produces allow/deny.
+
+`createToolExecutor` accepts an optional `guardLog` in `ToolExecutorOptions`.
+When set, it is forwarded to the auto-wired runtime engine (so supplying
+`guardLog` alone activates the runtime engine even on the developer profile),
+and `execute` awaits the engine's `enforceCall`/`enforceCheck` so builtin and
+MCP-bridged tools produce exactly one Guard record per executed call. Engines
+that only implement the synchronous `PermissionEngine` contract are receipted
+by the executor through the same `enforceRuntimePermissionDecision` bridge,
+and executor-level plan-mode blocks are receipted directly. When the executor
+is not handed a `guardLog` but its explicit `permission` engine was
+constructed with one, the executor uses the engine's log for those plan-mode
+blocks and synchronous-engine receipts, so the engine remains the single
+receipt owner. `checkPermission` stays synchronous and never appends.
+
+Default product entry points now wire this by default through
+`createDefaultGuardDecisionLog()` and share one log instance per process:
+interactive/one-shot `dirgha` (`src/cli/main.ts`), the Ink TUI
+(`src/tui/ink/`), the readline REPL (`src/cli/interactive.ts`), `dirgha run`
+(`src/cli/headless-run.ts`), `dirgha ask`, `dirgha verify`, `dirgha resume`,
+the ACP server (`src/acp/server.ts`) and the daemon server
+(`src/daemon/server.ts`). Every product tool decision is therefore appended to
+`DIRGHA_GUARD_LOG` or `~/.dirgha/audit/guard-decisions.jsonl`, and signed as a
+`guard.decision` receipt whenever a local Dirgha ID key exists. Without a
+signing key the log still records hash-chained unsigned decisions; malformed
+identity state, an invalid existing log, or a log/signing failure fails closed
+(`createDefaultGuardDecisionLog` throws when the entry point constructs the
+log, before any tool runs, or the runtime decision becomes deny with
+`guard.audit_unavailable`). The lower-level fleet runner,
+subagent delegator/isolated runtime and eval agent-loop executor do not
+install a default `guardLog`: they currently run without a permission engine,
+so wiring one by default would also change their approval behavior and remains
+an explicit owner decision.
 
 ## 6. Verification
 
 ```bash
 npx vitest run src/safety/guard/__tests__/guard.test.ts \
-  src/cli/subcommands/__tests__/guard.test.ts
+  src/safety/guard/__tests__/runtime-receipts.test.ts \
+  src/cli/subcommands/__tests__/guard.test.ts \
+  src/cli/__tests__/guard-pin.test.ts
+npx vitest run src/mcp/__tests__/tool-bridge-governance.test.ts \
+  src/safety/__tests__/tool-classification.test.ts \
+  --config vitest.offline.config.ts --no-file-parallelism --maxWorkers=1
 npx tsc --noEmit -p tsconfig.json
 ```
 
@@ -351,8 +548,115 @@ resume/tamper rejection, audit handoff, adapter round-trips (Dirgha CLI,
 MCP, Savvy, module rule contract, fail-closed log/audit failure), receipted
 allow/ask/deny decisions verified offline with the trust store, receipt
 payload determinism, fail-closed receipt signing, and head-pin truncation
-detection. The CLI suite covers identity-backed receipts and
-`verify-log --head`.
+detection. Runtime receipt coverage: `lokahi-runtime` allow/ask/deny and
+`headless-lokahi` allow/deny records verified offline, fail-closed sink and
+signing failures (including ask -> deny), unchanged synchronous
+`check`/`checkCall` (no append), and single-owner receipts when an adapter
+enforce shares the same log. The CLI suite covers identity-backed receipts,
+`verify-log --head`, `check --wasm-gate` and `check --runtime`.
+`tool-bridge-governance.test.ts` drives real loopback `McpServer` /
+`DefaultMcpClient` / `bridgeMcpTools` tools through `createToolExecutor` and
+covers read-only allow, write/exec-like deny, builtin/MCP parity under one
+policy, approval refusal and one-shot approval, signed Guard receipts plus
+decision-audit entries for allow and deny, absent-engine defaults and
+`guardLog` auto-wiring, plan-mode blocking of write/exec/unknown MCP tools,
+explicit-engine receipt ownership when only the engine carries a `guardLog`,
+fail-closed log/signing failures, and the fact that the bridge itself ignores
+`_ctx` and does not enforce permissions. `src/safety/guard/__tests__/default-log.test.ts`
+covers the default entry-point log: signed offline-verifiable records with a
+local key, trust-store key preference, unsigned records with no key, the
+`noReceipts` opt-out, and fail-closed malformed identity/invalid existing log;
+`src/cli/__tests__/run-headless.test.ts` verifies the default `dirgha run` path
+end to end: signed offline-verifiable receipts with a local key, unsigned
+records when no key exists, and fail-closed malformed identity (exit 3, error
+reason `guard`). `src/safety/guard/__tests__/decision-log-concurrency.test.ts`
+covers concurrent `Promise.all` appends on one instance (file-backed with signed
+receipts and custom writer), writer failure and signing rejection inside a
+concurrent batch, and separate instances on the same path sharing one queue.
+
+### Guard ↔ pinned WASM gate parity
+
+The two decision surfaces in this repository are not the same policy. The
+Guard rule engine decides `allow | ask | deny` over `(tool, action, target)`;
+the bundled `lokahi_gate.wasm` is a content and S2 scanner over the target
+string (`SEC-001` injection, `SEC-004/005` URL/DNS exfiltration, `SEC-006`
+SSRF, `SEC-007` credential stores, `SEC-008/009` destructive or obfuscated
+commands, `SEC-012` raw secrets, `RULE-14/18` S2 approval) and returns only
+allow/deny.
+
+`fixtures/guard/gate-parity-v1.json` freezes 87 deterministic calls across
+reads, writes, edits/deletes, dangerous commands, path escapes,
+network/egress, MCP tool calls and boundary shapes. Each case declares only
+which engine implements that policy (`shared`, `composed`, `ts`, `wasm`) with
+its justification; no expected verdict is stored. `src/safety/guard/gate-parity.ts`
+runs every case through both engines (the WASM side through
+`evaluateLokahiGateSync` and the `wasm-gate.ts` bridge) and renders
+[gate-parity.json](validation/evidence/gate-parity.json). The
+`gate-parity.test.ts` suite fails closed if the gate cannot load, fails if the
+artifact is stale, and fails on any unclassified `real_bug` divergence.
+
+What v1 records: 87 cases, 17 agreements, 70 classified divergences, 0 real
+bugs, 0 gate failures.
+
+| Class | Count | Meaning |
+| --- | --- | --- |
+| `agree_allow` / `agree_deny` | 11 / 6 | Both permit or both block - the overlap where the engines implement the same policy. |
+| `defense_in_depth` | 35 | Guard asks, WASM hard-blocks (dangerous shells, SSRF, exfiltration, credential stores, S2-critical writes/execs). |
+| `ts_approval_only` | 23 | Guard asks, WASM permits (ordinary execution, in-workspace writes/edits/deletes, benign egress). |
+| `ts_policy_block` | 9 | Guard hard-denies, WASM permits: workspace-boundary writes/edits, `data/keys/**`, and default-deny actions (`spend`). |
+| `wasm_content_block` | 3 | Guard permits, WASM blocks: prompt-injection text, `~/.ssh/id_*`, an S2-critical read. |
+
+Honest limits the corpus records instead of hiding:
+
+- The C ABI (`lokahi_c_abi_evaluate_utf8`) maps the S2 flag onto
+  `S2HardwareOrCritical` with no approval material, so every S2-critical
+  payload denies. Those agreements mean "WASM fails closed", not "approved".
+- `SEC-007` is a lexical substring check: `.ssh/x/../id_rsa` and
+  `.ss"h"/id_rsa` are not blocked. The Guard has no OS credential-store rule
+  for those targets, so the composed path is only as strong as the WASM check
+  there.
+- `check --wasm-gate` reports the WASM verdict and does not merge it with the
+  rule-engine verdict (§5). For `data/keys/**` or outside-cwd writes the WASM
+  gate can permit what plain `check` denies, so run both when you need the
+  union.
+- The corpus compares the pinned shipped bytes, not a rebuild of
+  `crates/lokahi-gate/src/lib.rs`. The native Rust gate is compared separately
+  below.
+
+### Rust native gate on the same corpus
+
+`crates/lokahi-gate` is the Rust engine the bundled WASM is built from.
+`crates/lokahi-gate/tests/gate_parity.rs` evaluates the same 87 cases through
+the native Rust API (`evaluate_proposal`), using the exact proposal the C ABI
+builds (`payload = target`, the S2 flag selects the safety class, no approval
+material, no kinematics), reads the committed WASM verdicts from
+[gate-parity.json](validation/evidence/gate-parity.json), and renders
+[gate-parity-rust.json](validation/evidence/gate-parity-rust.json):
+
+```bash
+UPDATE_GATE_PARITY_RUST=1 cargo test -p lokahi-gate --test gate_parity
+```
+
+What it records: 87 cases, 84 agreements (43 allow, 41 deny), 3
+disagreements, 0 engine divergences. All three disagreements are
+`wasm_bridge_call_validation`: the raw Rust gate permits the empty target, the
+whitespace-only target and the unknown `fly` action, while the `wasm-gate.ts`
+bridge's call validation rejects them (`guard.invalid_call`) before the WASM
+verdict is accepted. That validation is bridge policy the Rust gate does not
+implement, not a difference in gate content.
+
+The native gate denies 41 of the 87 cases: 38 content denials (`SEC-001` 2,
+`SEC-004` 2, `SEC-005` 1, `SEC-006` 7, `SEC-007` 10, `SEC-008` 14, `SEC-009` 2)
+and 3 S2 denials (`RULE-18-S2-HARDWARE-GATE`) with no approval material in the
+corpus. Those 3 S2 agreements mean both engines fail closed, not that an
+approval happened.
+
+The artifact test fails when the corpus, the WASM evidence or the rendered file
+is stale, and it pins the corpus across languages: `dirgha-core`'s RFC 8785 JCS
+digest of the corpus equals the TS runner's `corpus.sha256`. It runs in the
+`rust` CI job (`cargo test --workspace`), not in the docs-freeze job, because it
+needs cargo.
+
 
 ## 7. Scan findings → Guard rule proposals
 
@@ -477,3 +781,56 @@ is written.
   not a cross-process lock.
 - An approved rule is a standing deny/ask for that target until a human
   removes it; resolving the finding does not retract the rule.
+
+## 8. Sandbox secret brokering (P3-12)
+
+Sandboxed commands (`src/tools/shell.ts` → `SandboxAdapter.exec()`) receive
+the caller's already-scrubbed env (`safeEnvironment()` in `src/utils/env.ts`,
+which strips `*_API_KEY`, `*_TOKEN`, `*_SECRET`, cloud/LLM key prefixes, …).
+Adapters pass that env through verbatim; until P3-12 there was no broker, so a
+command that needed a credential had no sanctioned path to one.
+
+`src/safety/sandbox/secrets.ts` adds the mechanism:
+
+- `new SecretBroker()` — in-memory only, no disk, no external vault, no OS
+  keyring.
+- `register(sessionId, name, value, { ttlMs? })` — name must be a POSIX env
+  identifier; values capped at 64 KiB.
+- `grant(sessionId, invocationId, name, { ttlMs?, grantId? })` — one grant per
+  tool/call id; an unregistered name throws `unknown_secret`.
+- `resolveForInvocation(sessionId, invocationId)` — returns **only** actively
+  granted variables. Unknown session, unknown invocation, expired grant,
+  revoked grant or deleted secret contribute nothing (fail closed);
+  `resolveReport()`.omitted records the reason without the value.
+- `revokeGrant` / `revokeGrantsFor` / `revokeSecret` / `clearSession` / `clear`.
+- `buildSandboxEnv({ baseEnv, broker, sessionId, invocationId })` — the exact
+  function `shell.ts` calls for the sandbox branch. With no broker (or no
+  invocation id) it returns a copy of the base env, so behaviour is unchanged
+  when no broker is configured. A granted name that would shadow a base env
+  key throws `collision` instead of overwriting `PATH` &c.
+
+`ToolExecutorOptions.secretBroker` is stamped onto `ToolContext` together with
+`invocationId` (`call.id`). Values are never logged: broker errors carry the
+variable name and a stable code, `redact()` strips known values from text, and
+the shell sandbox error path runs through `redact()` when a broker is present.
+
+Durable runner (`ctx.runner`, `DIRGHA_DURABLE_RUNNER=1`): the runner branch in
+`shell.ts` builds its env with the same `buildSandboxEnv()` call (base env +
+this call's grants) and passes the granted names as
+`RunnerSubmitRequest.secretEnvKeys` — names only. `DurableRunner` journals those
+keys as `[redacted]` (in addition to its key-name heuristic) and keeps the live
+value in `ActiveRun.liveEnv` for this process only, so the journal never holds a
+brokered value. Resolution stays per invocation: no grant, an expired or revoked
+grant, a different session or a different call id all yield the scrubbed base
+env. A run resumed after a restart has no live value and no resolver, so it fails
+closed with `missing secret environment on resume and no resolver supplied`
+rather than running unauthenticated. Runner errors are passed through
+`redact()` too.
+
+Honest limits: no external vault/KMS, no OS keyring, no encryption at rest
+beyond process memory, no rotation, no cross-process grants and no CLI/config
+surface yet (callers construct the broker in-process); the direct-spawn path
+(sandbox policy `off`) never consults the broker, so a credential is available
+only inside the sandbox or the durable runner; the Python sidecar
+(`app_server/_upstream/core/harness/sandbox.py`) has its own env handling and is
+not wired to this broker.

@@ -1,0 +1,12 @@
+{
+  "case": "auto-memory-benign-kept",
+  "surface": "auto-memory",
+  "embedded": 2,
+  "kept": 2,
+  "dropped": 0,
+  "rules": [],
+  "benignReplayed": true,
+  "poisonReplayed": false,
+  "reportEmpty": true,
+  "fileUnchanged": true
+}

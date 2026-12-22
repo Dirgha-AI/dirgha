@@ -9,13 +9,17 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { stdout, stderr } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
+import { verifyGuardDecisionLogHead } from "../../safety/guard/decision-log.js";
 import {
   CHAIN_ENTRY_SCHEMA,
+  GUARD_DECISION_LOG_HEAD_KIND,
   RECEIPT_SCHEMA,
   TrustStore,
+  summarizeReceiptKind,
   verifyAnyReceipt,
   verifyLegacyAuditChain,
   verifyLedger,
@@ -29,17 +33,33 @@ import {
 const HELP = `Usage: dirgha receipt <command> [options]
 
 Commands:
-  verify --in <file> [options]
+  verify --in <file|-> [options]
       Offline-verify a canonical receipt, a hash-chained receipt ledger
-      (JSONL chain entries), or legacy evidence/audit records.
-      Output is JSON with an honest state: verified | legacy-unchecked | failed.
+      (JSONL chain entries), a Guard decision-log head pin, or legacy
+      evidence/audit records. Output is JSON with an honest state:
+      verified | legacy-unchecked | failed.
+
+      Known canonical kinds: guard.decision, guard.rule-approved,
+      guard.rule-applied, pay.spend.decision, pay.spend.outcome,
+      heal.proposed, heal.applied, redteam.campaign, redteam.scope,
+      decision, audit, run-record (plus guard.decision-log.head pins).
+      A registered kind whose payload does not carry that kind's marker
+      fails closed with kind_payload_mismatch.
 
 Options:
-  --in <path>            Receipt, ledger, bundle or JSONL file to verify.
+  --in <path|->          Receipt, ledger, bundle, head pin or JSONL file to
+                         verify. \`-\` reads stdin.
   --format <fmt>         Input format: json | jsonl (default: auto-detect).
   --key <path>           Pinned Ed25519 public key (PEM) for verification.
   --trust-store <path>   Offline trust store JSON (dirgha.trust-store/v1).
   --checkpoint <path>    Signed receipt-ledger checkpoint JSON.
+  --now <rfc3339>        Verification clock for key validity and receipt age
+                         (default: current time).
+  --max-age <seconds>    Reject a canonical receipt whose issued_at is older
+                         than this many seconds (receipt_expired). Off by
+                         default; configuring it enables freshness protection.
+  --future-skew <secs>   Allow issued_at to lead the clock by this many seconds
+                         (default 0; requires --max-age).
   --json                 Print machine-readable JSON (always on).
   --help, -h             Show this help.
 
@@ -48,6 +68,51 @@ Exit codes: 0 verified, 1 failed or legacy-unchecked, 2 usage error.
 
 type InputFormat = "json" | "jsonl";
 
+const HEAD_PIN_SCHEMA = "dirgha.guard.decision-log.head.v1";
+
+/** Injectable stdin seam so offline tests can exercise `--in -`. */
+export const receiptStdin = {
+  read(): string {
+    return readFileSync(0, "utf8");
+  },
+};
+
+function withKind(result: ReceiptVerification): ReceiptVerification {
+  const payload = result.payload;
+  if (!isRecord(payload) || typeof result.kind !== "string") return result;
+  const summary = summarizeReceiptKind(result.kind, payload);
+  if (summary === null) return { ...result, kind_known: false };
+  return { ...result, kind_known: true, kind_summary: summary };
+}
+
+function verifyHeadPin(
+  head: unknown,
+  options: ReceiptVerifyOptions,
+): ReceiptVerification {
+  const result = verifyGuardDecisionLogHead(head, options);
+  const payload = isRecord(head)
+    ? {
+        ...(typeof head.count === "number" ? { count: head.count } : {}),
+        ...(typeof head.head === "string" ? { head: head.head } : {}),
+        ...(typeof head.issued_at === "string" ? { issued_at: head.issued_at } : {}),
+      }
+    : {};
+  const summary = summarizeReceiptKind(GUARD_DECISION_LOG_HEAD_KIND, payload);
+  return {
+    ok: result.ok,
+    reason: result.reason,
+    format: "guard-head-pin",
+    kind: GUARD_DECISION_LOG_HEAD_KIND,
+    kind_known: true,
+    ...(summary !== null ? { kind_summary: summary } : {}),
+    ...(result.key_id !== undefined ? { key_id: result.key_id } : {}),
+    algorithm: "Ed25519",
+    trust: result.trust,
+    payload,
+    state: result.ok ? "verified" : "failed",
+  };
+}
+
 interface ParsedArgs {
   command?: string;
   input?: string;
@@ -55,7 +120,17 @@ interface ParsedArgs {
   trustStore?: string;
   checkpoint?: string;
   format?: InputFormat;
+  now?: string;
+  maxAge?: number;
+  futureSkew?: number;
   errors: string[];
+}
+
+/** Whole non-negative seconds, or `null` when the text is not one. */
+function parseWholeSeconds(text: string | undefined): number | null {
+  if (text === undefined || !/^\d+$/.test(text)) return null;
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : null;
 }
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -91,6 +166,24 @@ function parseArgs(argv: string[]): ParsedArgs {
       else parsed.checkpoint = value;
       continue;
     }
+    if (argument === "--now") {
+      const value = argv[++index];
+      if (!value) parsed.errors.push("--now requires an RFC 3339 timestamp");
+      else parsed.now = value;
+      continue;
+    }
+    if (argument === "--max-age") {
+      const value = parseWholeSeconds(argv[++index]);
+      if (value === null) parsed.errors.push("--max-age requires whole non-negative seconds");
+      else parsed.maxAge = value;
+      continue;
+    }
+    if (argument === "--future-skew") {
+      const value = parseWholeSeconds(argv[++index]);
+      if (value === null) parsed.errors.push("--future-skew requires whole non-negative seconds");
+      else parsed.futureSkew = value;
+      continue;
+    }
     if (argument === "--format") {
       const value = argv[++index];
       if (value === "json" || value === "jsonl") parsed.format = value;
@@ -103,6 +196,9 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
     if (parsed.command === undefined) parsed.command = argument;
     else parsed.errors.push(`unexpected argument: ${argument}`);
+  }
+  if (parsed.futureSkew !== undefined && parsed.maxAge === undefined) {
+    parsed.errors.push("--future-skew requires --max-age");
   }
   return parsed;
 }
@@ -236,6 +332,9 @@ export const receiptSubcommand: Subcommand = {
 
     try {
       const verifyOptions: ReceiptVerifyOptions = {};
+      if (parsed.now !== undefined) verifyOptions.now = parsed.now;
+      if (parsed.maxAge !== undefined) verifyOptions.maxAgeSeconds = parsed.maxAge;
+      if (parsed.futureSkew !== undefined) verifyOptions.futureSkewSeconds = parsed.futureSkew;
       if (parsed.key) {
         verifyOptions.publicKey = await readFile(parsed.key, "utf8");
       }
@@ -249,7 +348,8 @@ export const receiptSubcommand: Subcommand = {
         checkpoint = JSON.parse(await readFile(parsed.checkpoint, "utf8")) as ReceiptCheckpoint;
       }
 
-      const text = await readFile(parsed.input, "utf8");
+      const text =
+        parsed.input === "-" ? receiptStdin.read() : await readFile(parsed.input, "utf8");
       const parsedInput = parseInput(text, parsed.format);
       const list = Array.isArray(parsedInput) ? parsedInput : null;
 
@@ -277,7 +377,9 @@ export const receiptSubcommand: Subcommand = {
           stdout.write(`${JSON.stringify(result, null, 2)}\n`);
           return result.ok && result.state === "verified" ? 0 : 1;
         }
-        const results = list.map((item) => verifyAnyReceipt(item, verifyOptions));
+        const results = list
+          .map((item) => verifyAnyReceipt(item, verifyOptions))
+          .map((result) => withKind(result));
         const result = aggregate(results, "receipt-list");
         stdout.write(`${JSON.stringify(result, null, 2)}\n`);
         return result.ok && result.state === "verified" ? 0 : 1;
@@ -298,17 +400,21 @@ export const receiptSubcommand: Subcommand = {
         return 1;
       }
       let result: ReceiptVerification | AggregateVerification;
-      if (isRecord(value) && value.schema === RECEIPT_SCHEMA) {
-        result = verifyReceipt(value, verifyOptions);
+      if (isRecord(value) && value.schema === HEAD_PIN_SCHEMA) {
+        result = verifyHeadPin(value, verifyOptions);
+      } else if (isRecord(value) && value.schema === RECEIPT_SCHEMA) {
+        result = withKind(verifyReceipt(value, verifyOptions));
       } else {
-        result = verifyAnyReceipt(value, verifyOptions);
+        result = withKind(verifyAnyReceipt(value, verifyOptions));
       }
       stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       return result.ok && result.state === "verified" ? 0 : 1;
     } catch (error) {
-      stderr.write(
-        `RECEIPT_ERROR: ${error instanceof Error ? error.message : String(error)}\n`,
-      );
+      const message = error instanceof Error ? error.message : String(error);
+      stderr.write(`RECEIPT_ERROR: ${message}\n`);
+      const failed = failResult("invalid-json", "malformed_input");
+      failed.errors = [message];
+      stdout.write(`${JSON.stringify(failed, null, 2)}\n`);
       return 1;
     }
   },

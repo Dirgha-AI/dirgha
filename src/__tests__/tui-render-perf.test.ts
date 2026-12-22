@@ -462,8 +462,10 @@ describe("resize replay", () => {
       exitOnCtrlC: false,
       patchConsole: false,
     });
-    // Wait for the first Static render to land before resizing.
-    const ready = Date.now() + 3000;
+    // Wait for the first Static render to land before resizing. The margins
+    // are generous because the full suite runs files in parallel and loaded CI
+    // runners can delay React effects by more than a second.
+    const ready = Date.now() + 8000;
     while (
       Date.now() < ready &&
       !strip(stdout.frames.join("")).includes("PRIOR_OUTPUT_MARKER")
@@ -477,7 +479,7 @@ describe("resize replay", () => {
     // Re-emit until the replay lands: the hook subscribes in useEffect, so a
     // single resize sent before that effect runs would be dropped under load.
     stdout.columns = 60;
-    const deadline = Date.now() + 2000;
+    const deadline = Date.now() + 8000;
     let after = before;
     while (Date.now() < deadline && after <= before) {
       stdout.emit("resize");
@@ -490,7 +492,7 @@ describe("resize replay", () => {
     // does replay too in alternate-buffer mode because rows/cols changed.
     ink.unmount();
     await sleep(30);
-  }, 10_000);
+  }, 20_000);
 
   test("default scrollback mode does not duplicate Static output on shrink", async () => {
     const items = ["SCROLLBACK_ONCE"];
@@ -518,7 +520,7 @@ describe("resize replay", () => {
       exitOnCtrlC: false,
       patchConsole: false,
     });
-    const ready = Date.now() + 3000;
+    const ready = Date.now() + 8000;
     while (
       Date.now() < ready &&
       !strip(stdout.frames.join("")).includes("SCROLLBACK_ONCE")
@@ -536,7 +538,7 @@ describe("resize replay", () => {
     expect(count).toBe(1);
     ink.unmount();
     await sleep(30);
-  }, 10_000);
+  }, 20_000);
 
   test("App keeps prior live output visible across a resize shrink", async () => {
     const m = mountApp(baseConfig({ alternateBuffer: true }));

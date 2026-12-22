@@ -421,11 +421,12 @@ function runtimeEnv(paths) {
     XDG_CONFIG_HOME: join(paths.home, ".config"),
     XDG_DATA_HOME: join(paths.home, ".local", "share"),
     XDG_CACHE_HOME: join(paths.home, ".cache"),
-    // App-server runtime home contract (upstream names), not harness config.
+    // App-server runtime home contract (vendored upstream names, read by
+    // app_server/_upstream/core/config.py), not harness config.
     DEEPCODE_HOME: paths.home,
     DEEPCODE_SESSIONS_DIR: join(paths.home, "sessions"),
-    DEEPCODE_DATABASE_PATH: join(paths.runDir, "state.sqlite3"),
-    DEEPCODE_APP_SERVER_PATH: paths.wrapper,
+    DIRGHA_DATABASE_PATH: join(paths.runDir, "state.sqlite3"),
+    DIRGHA_APP_SERVER_PATH: paths.wrapper,
     DIRGHA_NATIVE_STUB_WORKSPACE: paths.workspace,
     DIRGHA_NATIVE_STUB_ARTIFACT_DIR: paths.artifactDir,
     DIRGHA_NATIVE_STUB_STATE: paths.statePath,

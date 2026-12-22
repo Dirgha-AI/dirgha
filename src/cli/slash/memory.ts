@@ -5,8 +5,17 @@
  * description and are stored as markdown.
  */
 
-import { createMemoryStore, type MemoryType } from '../../context/memory.js';
-import { MemoryWriteBlockedError, resolveMemoryPolicy } from '../../context/memory-policy.js';
+import {
+  createMemoryStore,
+  filterMemoryEntriesForRead,
+  gateMemoryEntryForRead,
+  type MemoryType,
+} from '../../context/memory.js';
+import {
+  MemoryWriteBlockedError,
+  redactMemoryText,
+  resolveMemoryPolicy,
+} from '../../context/memory-policy.js';
 import { loadConfig } from '../config.js';
 import {
   appendProjectMemory,
@@ -62,33 +71,46 @@ export const memoryCommand: SlashCommand = {
     const store = createMemoryStore({ policy });
 
     if (op === 'list') {
-      const all = await store.list();
+      const all = await store.listTrusted();
       if (all.length === 0) return '(no memories yet — add one with `/memory add <id> <desc>`)';
-      return all.map(m => `  ${m.id.padEnd(30)}  ${m.type.padEnd(10)}  ${m.name}`).join('\n');
+      const readable = filterMemoryEntriesForRead(all, 'memory list');
+      if (readable.length === 0) return '(all memories withheld by content gate)';
+      const withheld = all.length - readable.length;
+      const lines = readable.map(
+        (m) => `  ${redactMemoryText(m.id).padEnd(30)}  ${redactMemoryText(m.type).padEnd(10)}  ${redactMemoryText(m.name)}`,
+      );
+      if (withheld > 0) lines.push(`  (${withheld} withheld by content gate)`);
+      return lines.join('\n');
     }
 
     if (op === 'show') {
       const id = args[1];
       if (!id) return `Missing id.\n${usage()}`;
-      const entry = await store.get(id);
+      const entry = await store.getTrusted(id);
       if (!entry) return `Memory "${id}" not found.`;
+      const gated = gateMemoryEntryForRead(entry, 'memory show');
+      if (!gated) return `Memory "${id}" withheld by content gate (rule ids reported on stderr).`;
       return [
-        `# ${entry.name}`,
-        `id:          ${entry.id}`,
-        `type:        ${entry.type}`,
-        `description: ${entry.description}`,
-        `updatedAt:   ${entry.updatedAt}`,
+        `# ${redactMemoryText(gated.name)}`,
+        `id:          ${redactMemoryText(gated.id)}`,
+        `type:        ${redactMemoryText(gated.type)}`,
+        `description: ${redactMemoryText(gated.description)}`,
+        `updatedAt:   ${redactMemoryText(gated.updatedAt)}`,
         '',
-        entry.body.trim() || '(empty body)',
+        redactMemoryText(gated.body).trim() || '(empty body)',
       ].join('\n');
     }
 
     if (op === 'search') {
       const q = args.slice(1).join(' ');
       if (!q) return `Missing query.\n${usage()}`;
-      const hits = await store.search(q);
+      const hits = await store.searchTrusted(q);
       if (hits.length === 0) return `No memories match "${q}".`;
-      return hits.map(m => `  ${m.id} — ${m.name}`).join('\n');
+      const readable = filterMemoryEntriesForRead(hits, 'memory search');
+      if (readable.length === 0) return '(all matching memories withheld by content gate)';
+      return readable
+        .map((m) => `  ${redactMemoryText(m.id)} — ${redactMemoryText(m.name)}`)
+        .join('\n');
     }
 
     if (op === 'add') {
@@ -115,7 +137,7 @@ export const memoryCommand: SlashCommand = {
     if (op === 'remove' || op === 'rm') {
       const id = args[1];
       if (!id) return `Missing id.\n${usage()}`;
-      const existing = await store.get(id);
+      const existing = await store.getTrusted(id);
       if (!existing) return `Memory "${id}" not found.`;
       try {
         await store.remove(id);
@@ -132,7 +154,7 @@ export const memoryCommand: SlashCommand = {
       if (!VALID_TYPES.includes(typeArg as MemoryType)) {
         return `Type must be one of: ${VALID_TYPES.join(', ')}`;
       }
-      const entry = await store.get(id);
+      const entry = await store.getTrusted(id);
       if (!entry) return `Memory "${id}" not found.`;
       try {
         await store.upsert({ ...entry, type: typeArg as MemoryType });

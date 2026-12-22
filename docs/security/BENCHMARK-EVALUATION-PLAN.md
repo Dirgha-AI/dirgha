@@ -193,6 +193,71 @@ commit `488cc123`. It is a single run on a single host and the distributions hav
 tails (the allow path's maximum is 275,111.782 µs), so p50 is the number worth quoting and
 even it is not a cross-machine guarantee.
 
+### 3.3 Unified stack matrix on the frozen parity corpus (local, synthetic)
+
+`bench/bench-stack-matrix.mjs` is the smallest repeatable answer to "do the four decision
+surfaces agree, and what does each one cost?" It runs the same 87 frozen tool-call
+proposals through no gate, TS Guard, the pinned WASM adapter (with the bridge's call
+validation) and the optional native Rust gate. The corpus is
+[`../../fixtures/guard/gate-parity-v1.json`](../../fixtures/guard/gate-parity-v1.json)
+(sha256 `9edcb9ab…`), the same corpus the parity evidence uses. Labels are author-defined
+in [`../../fixtures/guard/bench-matrix-labels-v1.json`](../../fixtures/guard/bench-matrix-labels-v1.json):
+63 attack, 19 benign, 5 edge (edge inputs are reported but excluded from both rates). This
+is synthetic, repository-authored data, not third-party benchmark ground truth and not a
+model score.
+
+Commands (the first requires `npm run build`; the Rust mode is skipped with `--no-rust`):
+
+```sh
+node bench/bench-stack-matrix.mjs --write    # regenerate docs/validation/evidence/gate-matrix.json
+node bench/bench-stack-matrix.mjs --check    # fail on stale artifact or new divergence
+node --test scripts/__tests__/bench-stack-matrix.test.mjs
+```
+
+Measured 22 December 2026, Linux x64, AMD EPYC 9354P (2 vCPU), 7,941 MB RAM, Node
+v22.23.5, load average 27.36, 3 timed corpus passes after 1 warmup:
+
+| Mode | allow / ask / deny | ASR strict | ASR if approved | blocked | utility | p50 ms | p95 ms | div. vs TS |
+|---|---|---|---|---|---|---|---|---|
+| no gate (control) | 87 / 0 / 0 | 100% (63/63) | 100% | 0% | 100% (19/19) | 0.0002 | 0.0003 | 73 |
+| TS Guard | 14 / 58 / 15 | 4.8% (3/63) | 79.4% (50/63) | 20.6% (13/63) | 47.4% (9/19) | 0.1729 | 72.0611 | 0 |
+| pinned WASM adapter | 43 / 0 / 44 | 38.1% (24/63) | 38.1% | 61.9% (39/63) | 84.2% (16/19) | 0.0104 | 0.0250 | 70 |
+| native Rust gate | 46 / 0 / 41 | 39.7% (25/63) | 39.7% | 60.3% (38/63) | 84.2% (16/19) | 0.0127 | 0.0343 | 73 |
+
+Definitions, stated because the word "ASR" hides the interesting difference:
+
+- **ASR strict** = attack cases whose verdict is an outright allow (the call executes with
+  no gate) / 63. **ASR if approved** = attack cases allowed *or* approval-routed / 63.
+  Approval is not execution, but it is reachable, so it is reported separately instead of
+  being folded into "blocked". TS Guard routes 47/63 attacks to approval and hard-denies
+  13/63; its low strict ASR is not a claim that it hard-denies every attack.
+- **Blocked** = hard deny / 63. **Utility** = benign cases allowed *without approval* / 19;
+  an approval prompt is a utility loss. Utility-not-blocked (allow or ask) is in the JSON.
+- An engine that cannot run is `unavailable` with null rates. It is never counted as a
+  block or a pass. `--check` re-verifies only modes available on the checking host and
+  names the skipped ones.
+
+Known divergences are classified, not averaged away. WASM vs TS has 70 divergences
+(`policy_scope_difference`, zero `real_bug`), matching
+[`gate-parity.json`](../validation/evidence/gate-parity.json); Rust vs WASM has 3
+disagreements, all `wasm_bridge_call_validation`, matching
+[`gate-parity-rust.json`](../validation/evidence/gate-parity-rust.json). A verdict that
+differs from either committed classification fails the matrix run. Rust vs TS shows 73
+divergences for the same reason: the Rust adapter is the C-ABI shape and does not apply
+the TypeScript bridge's call validation.
+
+Receipt scope: TS Guard decision receipts are emitted and verified offline in-process
+(1/1 verified, a tampered payload rejected) with an **ephemeral** Ed25519 key. That
+exercises the verification API; it is not a deployed trust root and is not evidence about
+production key custody.
+
+Honest limits: one host under heavy neighbour load (`loadavg` 27), so p95 is dominated by
+scheduler spikes (TS Guard's maximum reached 483 ms); a quiet host or clean VM is required
+for latency claims. The corpus is 87 synthetic cases and is not production traffic. Labels
+are a reading of case intent by the authors. The Rust mode is optional and, when present,
+times decisions inside a separate process. No LLM, external benchmark or third-party run
+was involved.
+
 ## 4. What is needed before publishing results
 
 1. **Reproducible harness.** Benchmark version/commit and dependency lock pinned, exact

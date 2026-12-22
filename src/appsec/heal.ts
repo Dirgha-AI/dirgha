@@ -450,7 +450,7 @@ async function stopChild(child: ChildProcess): Promise<void> {
   await waitForExit(child, 2_000);
 }
 
-interface StartedTarget {
+export interface StartedTarget {
   url: string;
   stop(): Promise<void>;
 }
@@ -458,9 +458,10 @@ interface StartedTarget {
 /**
  * Start the fixture API from the worktree's own source, so the verification
  * proves the patch in that tree and not some other copy. Bound to 127.0.0.1
- * by the fixture itself.
+ * by the fixture itself. Exported so the red-team re-attack stage verifies a
+ * healed worktree through the same startup path.
  */
-async function startWorktreeFixture(worktreePath: string): Promise<StartedTarget> {
+export async function startWorktreeFixture(worktreePath: string): Promise<StartedTarget> {
   const fixturePath = join(worktreePath, "src", "appsec", "fixture-api.ts");
   if (!existsSync(fixturePath)) {
     throw new Error(`fixture API not found in worktree: ${fixturePath}`);

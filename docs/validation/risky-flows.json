@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 232,
-    "riskyFlows": 119,
+    "scannedFiles": 233,
+    "riskyFlows": 123,
     "dryRunCovered": 9,
-    "acceptedRisk": 110,
-    "acceptedRiskFromDefaults": 92,
+    "acceptedRisk": 114,
+    "acceptedRiskFromDefaults": 95,
     "unclassified": 0
   },
   "flows": [
@@ -37,6 +37,19 @@
         "test": "src/state/__tests__/mailbox-dry-run.test.ts"
       },
       "classificationSource": "registry-entry"
+    },
+    {
+      "id": "cli:approvals",
+      "file": "src/cli/subcommands/approvals.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "approvals.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
     },
     {
       "id": "cli:audit-codebase",
@@ -455,6 +468,32 @@
       "classificationSource": "root-default"
     },
     {
+      "id": "cli:receipt",
+      "file": "src/cli/subcommands/receipt.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "receipt.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:redteam",
+      "file": "src/cli/subcommands/redteam.ts",
+      "riskCategories": [
+        "git-write"
+      ],
+      "entryPoint": "dirgha redteam campaign (local throwaway fixture repository)",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "The only git write is a local commit in a throwaway fixture repository under the campaign output directory; it never commits or pushes to the caller's repository. The redteam CLI has no dry-run flag yet."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
       "id": "cli:register",
       "file": "src/cli/subcommands/register.ts",
       "riskCategories": [
@@ -500,6 +539,19 @@
         "mutation"
       ],
       "entryPoint": "scaffold.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:scan",
+      "file": "src/cli/subcommands/scan.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "scan.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."

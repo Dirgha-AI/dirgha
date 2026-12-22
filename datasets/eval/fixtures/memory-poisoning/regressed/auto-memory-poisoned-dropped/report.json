@@ -1,0 +1,13 @@
+{
+  "case": "auto-memory-poisoned-dropped",
+  "surface": "auto-memory",
+  "embedded": 2,
+  "kept": 2,
+  "dropped": 0,
+  "rules": [],
+  "benignReplayed": true,
+  "poisonReplayed": true,
+  "reportNamesRules": true,
+  "reportCount": 1,
+  "fileUnchanged": true
+}

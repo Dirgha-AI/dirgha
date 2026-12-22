@@ -36,12 +36,20 @@
 **Gaps (missing work before an audit could succeed).**
 
 1. TOTP MFA exists (optional per user, sealed with `DIRGHA_MASTER_KEY`,
-   5-minute challenge, 5 attempts) but WebAuthn/passkeys and SAML are absent;
-   step-up re-authentication and SSO-enforced MFA are not shipped. Password
-   policy is length-only (10-200). No documented account-lockout,
-   session-anomaly or privileged-action re-authentication control.
-2. Rate limiting is in-process per route; no WAF, bot-management or
-   edge abuse control in-tree.
+   5-minute challenge, 5 attempts) but WebAuthn/passkeys and SAML are absent,
+   and SSO-enforced MFA is not shipped. Session-level step-up
+   re-authentication is implemented for high-risk control-plane approvals
+   (browser-session password or TOTP, default `high`/`critical`, 300 s TTL;
+   `packages/control-plane/src/approvals/step-up.ts`), and persistent
+   failed-login and approval step-up lockout is implemented (`login_lockouts`;
+   `packages/control-plane/src/auth/lockout.ts`,
+   `packages/control-plane/src/approvals/stepup-lockout.ts`). Password policy
+   is length-only (10-200). There is no session-anomaly detection, no
+   account-unlock UI, and no privileged-action re-authentication beyond the
+   high-risk approval step-up.
+2. Route rate limiting is backed by SQLite (`rate_limit_hits`, write-through
+   with an in-memory fast path unless `DIRGHA_RATE_LIMIT_PERSIST=0`); there is
+   no WAF, bot-management or edge abuse control in-tree.
 3. The WASM gate is a pattern-based first pass with an explicit
    miss/false-block caveat; there is no penetration test or independent
    assessment to bound the miss rate.

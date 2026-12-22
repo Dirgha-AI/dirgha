@@ -16,9 +16,10 @@
  *   Organization — General, Identity & access, Policy, Members, Billing,
  *                  Usage, Activity, Audit log
  * Plugins is Capy-specific and stays under Agent so the working settings
- * embedding is not lost. Every section is either backed by a real page
- * (`availability: "available"`) or renders the honest unavailable state —
- * never a dead button. The pre-T-238 ids "models" and "agent-presets" keep
+ * embedding is not lost. Every section is backed by a real page
+ * (`availability: "available"`); a page whose data needs a control plane
+ * states that plainly when none is configured, rather than showing an empty
+ * list that could be mistaken for real data. The pre-T-238 ids "models" and "agent-presets" keep
  * working through `normalizeSettingsSectionId` so existing deep links land on
  * the same pages under their new names.
  */
@@ -173,7 +174,7 @@ const SECTION_META: readonly SettingsSectionMeta[] = [
     order: 80,
     labelKey: "settings.section.policy",
     label: "Policy",
-    availability: "unavailable",
+    availability: "available",
   },
   {
     id: "members",
@@ -181,7 +182,7 @@ const SECTION_META: readonly SettingsSectionMeta[] = [
     order: 90,
     labelKey: "settings.section.members",
     label: "Members",
-    availability: "unavailable",
+    availability: "available",
   },
   {
     id: "billing",
@@ -189,7 +190,7 @@ const SECTION_META: readonly SettingsSectionMeta[] = [
     order: 100,
     labelKey: "settings.section.billing",
     label: "Billing",
-    availability: "unavailable",
+    availability: "available",
   },
   {
     id: "usage",
@@ -205,7 +206,7 @@ const SECTION_META: readonly SettingsSectionMeta[] = [
     order: 120,
     labelKey: "settings.section.activity",
     label: "Activity",
-    availability: "unavailable",
+    availability: "available",
   },
   {
     id: "audit-log",
@@ -213,7 +214,7 @@ const SECTION_META: readonly SettingsSectionMeta[] = [
     order: 130,
     labelKey: "settings.section.auditLog",
     label: "Audit log",
-    availability: "unavailable",
+    availability: "available",
   },
 ];
 

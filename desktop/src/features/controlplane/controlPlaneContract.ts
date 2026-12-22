@@ -63,6 +63,26 @@ export interface TraceLedger {
   counts: { total: number; valid: number; invalid: number };
 }
 
+/** One persisted quorum vote, as the control plane serializes it. */
+export interface ApprovalVote {
+  approverId: string;
+  decision: "approve" | "deny";
+  note: string | null;
+  votedAt: string;
+  approverKeyFingerprint: string | null;
+  ticketVersion: string | null;
+  stepUpVerified: boolean | null;
+}
+
+/** m-of-n progress derived by the server from persisted votes only. */
+export interface ApprovalQuorum {
+  m: number;
+  n: number;
+  met: number;
+  approvers: string[];
+  satisfied: boolean;
+}
+
 export interface ApprovalRecord {
   id: string;
   workspaceId: string;
@@ -91,6 +111,10 @@ export interface ApprovalRecord {
   stepUp?: { required: boolean; methods: string[] };
   auditRef?: string | null;
   receiptRef?: string | null;
+  /** Present only on a record created with an m-of-n policy. */
+  quorum?: ApprovalQuorum;
+  /** Persisted votes, oldest first; absent on the historic single-approver path. */
+  votes?: ApprovalVote[];
 }
 
 export interface ApprovalQueue {
@@ -242,11 +266,108 @@ export function asTraceRecord(value: unknown): TraceRecord | null {
   };
 }
 
+const CANONICAL_STATUSES = [
+  "pending",
+  "approved",
+  "denied",
+  "expired",
+  "cancelled",
+] as const;
+
+const APPROVAL_RISK_LEVELS = ["low", "medium", "high", "critical"] as const;
+
+function asApprovalQuorum(value: unknown): ApprovalQuorum | null {
+  if (!isRecord(value)) return null;
+  const { m, n, met } = value;
+  if (typeof m !== "number" || !Number.isInteger(m) || m < 1) return null;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < m) return null;
+  if (typeof met !== "number" || !Number.isInteger(met) || met < 0) return null;
+  if (!Array.isArray(value.approvers)) return null;
+  if (!value.approvers.every((entry): entry is string => typeof entry === "string")) return null;
+  if (typeof value.satisfied !== "boolean") return null;
+  return { m, n, met, approvers: [...value.approvers], satisfied: value.satisfied };
+}
+
+function asApprovalVotes(value: unknown): ApprovalVote[] | null {
+  if (!Array.isArray(value)) return null;
+  const votes: ApprovalVote[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) return null;
+    if (typeof entry.approverId !== "string" || entry.approverId.length === 0) return null;
+    if (entry.decision !== "approve" && entry.decision !== "deny") return null;
+    if (typeof entry.votedAt !== "string") return null;
+    votes.push({
+      approverId: entry.approverId,
+      decision: entry.decision,
+      note: typeof entry.note === "string" ? entry.note : null,
+      votedAt: entry.votedAt,
+      approverKeyFingerprint:
+        typeof entry.approverKeyFingerprint === "string" ? entry.approverKeyFingerprint : null,
+      ticketVersion: typeof entry.ticketVersion === "string" ? entry.ticketVersion : null,
+      stepUpVerified:
+        typeof entry.stepUpVerified === "boolean" ? entry.stepUpVerified : null,
+    });
+  }
+  return votes;
+}
+
 export function asApproval(value: unknown): ApprovalRecord | null {
   if (!isRecord(value)) return null;
   if (typeof value.id !== "string" || typeof value.tool !== "string") return null;
   const status = asString(value.status, "pending");
   if (!["pending", "approved", "refused", "expired"].includes(status)) return null;
+
+  // Canonical fields are validated strictly when present: an unknown enum or a
+  // wrong-typed nested shape is refused at the boundary rather than rendered
+  // half-known. Absent fields stay absent so a legacy response still parses.
+  if (value.kind !== undefined && typeof value.kind !== "string") return null;
+  if (
+    value.riskLevel !== undefined &&
+    !(APPROVAL_RISK_LEVELS as readonly string[]).includes(value.riskLevel as string)
+  ) {
+    return null;
+  }
+  if (
+    value.canonicalStatus !== undefined &&
+    !(CANONICAL_STATUSES as readonly string[]).includes(value.canonicalStatus as string)
+  ) {
+    return null;
+  }
+  if (value.resource !== undefined) {
+    if (!isRecord(value.resource)) return null;
+    if (typeof value.resource.summary !== "string") return null;
+    if (value.resource.diffRef !== undefined && value.resource.diffRef !== null && typeof value.resource.diffRef !== "string") {
+      return null;
+    }
+    if (value.resource.contextRef !== undefined && value.resource.contextRef !== null && typeof value.resource.contextRef !== "string") {
+      return null;
+    }
+  }
+  if (value.requester !== undefined) {
+    if (!isRecord(value.requester)) return null;
+    if (typeof value.requester.id !== "string" || value.requester.id.length === 0) return null;
+    if (typeof value.requester.kind !== "string" || value.requester.kind.length === 0) return null;
+    if (value.requester.label !== undefined && typeof value.requester.label !== "string") return null;
+  }
+  if (value.stepUp !== undefined) {
+    if (!isRecord(value.stepUp)) return null;
+    if (typeof value.stepUp.required !== "boolean") return null;
+    if (!Array.isArray(value.stepUp.methods)) return null;
+    if (!value.stepUp.methods.every((method): method is string => typeof method === "string")) {
+      return null;
+    }
+  }
+  if (value.auditRef !== undefined && value.auditRef !== null && typeof value.auditRef !== "string") {
+    return null;
+  }
+  if (value.receiptRef !== undefined && value.receiptRef !== null && typeof value.receiptRef !== "string") {
+    return null;
+  }
+  const quorum = value.quorum === undefined || value.quorum === null ? undefined : asApprovalQuorum(value.quorum);
+  if (value.quorum !== undefined && value.quorum !== null && quorum === null) return null;
+  const votes = value.votes === undefined ? undefined : asApprovalVotes(value.votes);
+  if (value.votes !== undefined && votes === null) return null;
+
   return {
     id: value.id,
     workspaceId: asString(value.workspaceId),
@@ -302,6 +423,8 @@ export function asApproval(value: unknown): ApprovalRecord | null {
       : {}),
     ...(typeof value.auditRef === "string" ? { auditRef: value.auditRef } : {}),
     ...(typeof value.receiptRef === "string" ? { receiptRef: value.receiptRef } : {}),
+    ...(quorum ? { quorum } : {}),
+    ...(votes ? { votes } : {}),
   };
 }
 
@@ -1376,5 +1499,182 @@ export function asAutomationRunDto(value: unknown): AutomationRunDto | null {
     createdAt: asString(value.createdAt),
     startedAt: typeof value.startedAt === "string" ? value.startedAt : null,
     finishedAt: typeof value.finishedAt === "string" ? value.finishedAt : null,
+  };
+}
+
+// ── Organization reads (Settings → Policy / Members / Billing / Activity) ───
+//
+// Wire types mirrored from `packages/control-plane/src/workspaces/routes.ts`
+// (`GET /members`), `billing/routes.ts` (`GET /billing/status`) and
+// `runs/routes.ts` (`GET /runs`). Every parser refuses a row that is missing
+// what the pane needs to name it, so an unreadable entry is dropped (or the
+// whole read is rejected) instead of rendered half-known.
+
+export const WORKSPACE_ROLES = ["owner", "admin", "approver", "viewer"] as const;
+export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number];
+
+/** One membership from `GET /api/v1/workspaces/:id/members`. */
+export interface WorkspaceMember {
+  userId: string;
+  email: string;
+  role: WorkspaceRole;
+  createdAt: string;
+}
+
+export function asWorkspaceMember(value: unknown): WorkspaceMember | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.userId !== "string" || value.userId.length === 0) return null;
+  if (!oneOf(value.role, WORKSPACE_ROLES)) return null;
+  return {
+    userId: value.userId,
+    email: asString(value.email),
+    role: value.role,
+    createdAt: asString(value.createdAt),
+  };
+}
+
+/** One order row from the billing status response's `orders` list. */
+export interface BillingOrder {
+  id: string;
+  provider: string;
+  kind: string;
+  amountMinor: number;
+  currency: string;
+  status: string;
+  createdAt: string;
+}
+
+/** The hosted subscription mirror; fields the server omitted stay null. */
+export interface BillingEntitlement {
+  plan: string;
+  provider: string;
+  providerStatus: string;
+  currentEnd: string | null;
+  accessEndsAt: string | null;
+  hasPaidAccess: boolean;
+  paidCount: number;
+  graceDays: number;
+}
+
+/**
+ * `GET /api/v1/billing/status`. Read-only: this client lists the plan the
+ * server holds; it never opens a checkout or changes a subscription.
+ */
+export interface BillingStatus {
+  workspaceId: string;
+  plan: string;
+  status: string;
+  expiresAt: string | null;
+  provider: string;
+  hasPaidAccess: boolean;
+  entitlement: BillingEntitlement | null;
+  orders: BillingOrder[];
+}
+
+function asBillingOrder(value: unknown): BillingOrder | null {
+  if (!isRecord(value) || typeof value.id !== "string" || value.id.length === 0) return null;
+  return {
+    id: value.id,
+    provider: asString(value.provider),
+    kind: asString(value.kind),
+    amountMinor: finiteOr(value.amountMinor, 0),
+    currency: asString(value.currency),
+    status: asString(value.status),
+    createdAt: asString(value.createdAt),
+  };
+}
+
+function asBillingEntitlement(value: unknown): BillingEntitlement | null {
+  if (!isRecord(value)) return null;
+  return {
+    plan: asString(value.plan),
+    provider: asString(value.provider),
+    providerStatus: asString(value.providerStatus),
+    currentEnd: typeof value.currentEnd === "string" ? value.currentEnd : null,
+    accessEndsAt: typeof value.accessEndsAt === "string" ? value.accessEndsAt : null,
+    hasPaidAccess: value.hasPaidAccess === true,
+    paidCount: finiteOr(value.paidCount, 0),
+    graceDays: finiteOr(value.graceDays, 0),
+  };
+}
+
+export function asBillingStatus(value: unknown): BillingStatus | null {
+  if (!isRecord(value) || typeof value.workspaceId !== "string" || value.workspaceId.length === 0) {
+    return null;
+  }
+  if (typeof value.plan !== "string" || typeof value.status !== "string") return null;
+  return {
+    workspaceId: value.workspaceId,
+    plan: value.plan,
+    status: value.status,
+    expiresAt: typeof value.expiresAt === "string" ? value.expiresAt : null,
+    provider: asString(value.provider),
+    hasPaidAccess: value.hasPaidAccess === true,
+    entitlement: asBillingEntitlement(value.entitlement),
+    orders: Array.isArray(value.orders)
+      ? value.orders
+          .map(asBillingOrder)
+          .filter((order): order is BillingOrder => order !== null)
+      : [],
+  };
+}
+
+/** One run row from `GET /api/v1/runs`; the list omits its bundle document. */
+export interface ActivityRun {
+  id: string;
+  title: string;
+  outcome: string;
+  counts: { total: number; pass: number; fail: number; skip: number; blocked: number };
+  artifactCount: number;
+  commentCount: number;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface ActivityLedger {
+  runs: ActivityRun[];
+  counts: { total: number; passing: number; failing: number; shared: number };
+}
+
+function asRunCounts(value: unknown): ActivityRun["counts"] {
+  const record = isRecord(value) ? value : {};
+  return {
+    total: finiteOr(record.total, 0),
+    pass: finiteOr(record.pass, 0),
+    fail: finiteOr(record.fail, 0),
+    skip: finiteOr(record.skip, 0),
+    blocked: finiteOr(record.blocked, 0),
+  };
+}
+
+function asActivityRun(value: unknown): ActivityRun | null {
+  if (!isRecord(value) || typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.title !== "string" || value.title.length === 0) return null;
+  if (typeof value.outcome !== "string" || value.outcome.length === 0) return null;
+  return {
+    id: value.id,
+    title: value.title,
+    outcome: value.outcome,
+    counts: asRunCounts(value.counts),
+    artifactCount: finiteOr(value.artifactCount, 0),
+    commentCount: finiteOr(value.commentCount, 0),
+    createdBy: asString(value.createdBy),
+    createdAt: asString(value.createdAt),
+  };
+}
+
+export function asActivityLedger(value: unknown): ActivityLedger | null {
+  if (!isRecord(value) || !Array.isArray(value.runs)) return null;
+  const counts = isRecord(value.counts) ? value.counts : {};
+  return {
+    runs: value.runs
+      .map(asActivityRun)
+      .filter((run): run is ActivityRun => run !== null),
+    counts: {
+      total: finiteOr(counts.total, 0),
+      passing: finiteOr(counts.passing, 0),
+      failing: finiteOr(counts.failing, 0),
+      shared: finiteOr(counts.shared, 0),
+    },
   };
 }

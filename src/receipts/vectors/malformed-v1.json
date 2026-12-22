@@ -1,0 +1,2031 @@
+{
+  "schema": "dirgha.receipt-malformed-corpus/v1",
+  "note": "Deterministic malformed/adversarial corpus. Built by src/receipts/__tests__/support/malformed-corpus.ts from fixed test-only seeds; regenerate with DIRGHA_UPDATE_RECEIPT_CORPUS=1.",
+  "trust_store": {
+    "schema": "dirgha.trust-store/v1",
+    "keys": [
+      {
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "public_key": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+        "status": "active"
+      },
+      {
+        "key_id": "malformed-corpus-revoked",
+        "algorithm": "Ed25519",
+        "public_key": "iEuIV/TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQs=",
+        "status": "revoked",
+        "revoked_at": "2026-12-22T00:00:00Z",
+        "revocation_reason": "malformed-corpus"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "raw_empty_string",
+      "group": "raw-input",
+      "input_type": "text",
+      "input": "",
+      "expect": {
+        "ok": false,
+        "reason": "unknown_format",
+        "format": "unknown",
+        "state": "failed"
+      },
+      "note": "The CLI reports malformed_input before the verifier sees this."
+    },
+    {
+      "id": "raw_whitespace_only",
+      "group": "raw-input",
+      "input_type": "text",
+      "input": "   \n\t",
+      "expect": {
+        "ok": false,
+        "reason": "unknown_format",
+        "format": "unknown",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "raw_truncated_json",
+      "group": "raw-input",
+      "input_type": "text",
+      "input": "{\"schema\":\"dirgha.receipt/v1\"",
+      "expect": {
+        "ok": false,
+        "reason": "unknown_format",
+        "format": "unknown",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "raw_non_json_text",
+      "group": "raw-input",
+      "input_type": "text",
+      "input": "this is not a receipt",
+      "expect": {
+        "ok": false,
+        "reason": "unknown_format",
+        "format": "unknown",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "raw_json_array",
+      "group": "raw-input",
+      "input_type": "text",
+      "input": "[]",
+      "expect": {
+        "ok": false,
+        "reason": "unknown_format",
+        "format": "unknown",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "raw_json_array_with_record",
+      "group": "raw-input",
+      "input_type": "text",
+      "input": "[{}]",
+      "expect": {
+        "ok": false,
+        "reason": "unknown_format",
+        "format": "unknown",
+        "state": "failed"
+      },
+      "note": "The CLI treats a top-level array as a list and reports no_records."
+    },
+    {
+      "id": "raw_json_number",
+      "group": "raw-input",
+      "input_type": "text",
+      "input": "42",
+      "expect": {
+        "ok": false,
+        "reason": "unknown_format",
+        "format": "unknown",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "raw_json_null",
+      "group": "raw-input",
+      "input_type": "text",
+      "input": "null",
+      "expect": {
+        "ok": false,
+        "reason": "unknown_format",
+        "format": "unknown",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "raw_json_string",
+      "group": "raw-input",
+      "input_type": "text",
+      "input": "\"dirgha.receipt/v1\"",
+      "expect": {
+        "ok": false,
+        "reason": "unknown_format",
+        "format": "unknown",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "raw_json_boolean",
+      "group": "raw-input",
+      "input_type": "text",
+      "input": "false",
+      "expect": {
+        "ok": false,
+        "reason": "unknown_format",
+        "format": "unknown",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "value_empty_object",
+      "group": "raw-input",
+      "input_type": "value",
+      "input": {},
+      "expect": {
+        "ok": false,
+        "reason": "unknown_format",
+        "format": "unknown",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "envelope_missing_schema",
+      "group": "envelope-missing",
+      "input_type": "value",
+      "input": {
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "unknown_format",
+        "format": "unknown",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "envelope_missing_kind",
+      "group": "envelope-missing",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "envelope_missing_key_id",
+      "group": "envelope-missing",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "envelope_missing_algorithm",
+      "group": "envelope-missing",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "envelope_missing_payload",
+      "group": "envelope-missing",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "envelope_missing_payload_sha256",
+      "group": "envelope-missing",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "envelope_missing_issued_at",
+      "group": "envelope-missing",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "envelope_missing_nonce",
+      "group": "envelope-missing",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "envelope_missing_signature",
+      "group": "envelope-missing",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05"
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "envelope_extra_public_key",
+      "group": "envelope-extra",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg==",
+        "public_key": "MCowBQYDK2VwAyEA0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "unknown_format",
+        "format": "unknown",
+        "state": "failed"
+      },
+      "note": "An embedded public_key makes the shape ambiguous, so it is not canonical."
+    },
+    {
+      "id": "envelope_extra_scheme",
+      "group": "envelope-extra",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg==",
+        "scheme": "ed25519-v1"
+      },
+      "expect": {
+        "ok": false,
+        "reason": "unknown_format",
+        "format": "unknown",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "envelope_extra_note",
+      "group": "envelope-extra",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg==",
+        "note": "extra"
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "envelope_extra_kind_duplicate_field",
+      "group": "envelope-extra",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg==",
+        "kind_known": true
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "schema_wrong_version",
+      "group": "envelope-schema",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v2",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "unsupported_schema",
+        "format": "unknown",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "schema_null",
+      "group": "envelope-schema",
+      "input_type": "value",
+      "input": {
+        "schema": null,
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "unsupported_schema",
+        "format": "unknown",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "algorithm_rsa",
+      "group": "envelope-schema",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "RSA",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "unsupported_algorithm",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "algorithm_lowercase",
+      "group": "envelope-schema",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "unsupported_algorithm",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "payload_tampered_after_signing",
+      "group": "payload-binding",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "deny",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "payload_hash_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "guard.decision"
+    },
+    {
+      "id": "payload_sha256_zeroed",
+      "group": "payload-binding",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "payload_hash_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "payload_sha256_uppercase",
+      "group": "payload-binding",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "F6407A9F263A6CF69CCAEE5118A1F96C6EC69728672FD3D82A5288E0090E2A17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "payload_sha256_short",
+      "group": "payload-binding",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "payload_is_array",
+      "group": "payload-binding",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": [],
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "payload_is_null",
+      "group": "payload-binding",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": null,
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "payload_huge_unicode_valid",
+      "group": "payload-binding",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "heading": "Receipt — 決済 אבג",
+          "body": "日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト",
+          "combining": "éééééééééééééééééééééééééééééééééééééééééééééééééé",
+          "emoji": "🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️",
+          "note": "héllo wörld"
+        },
+        "payload_sha256": "39c20d600668582e945b75191ada1b2dcda50899395ae1303c19dcf80503a9e1",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-5bc7c3d07e9220d4022d890ccb73719c",
+        "signature": "xdVFJxFqvI5KjkFNGF0zlFTzbpOU63+1az34Dt2yn3K1KOCYL2v2ai5zzPEvHK6+mW32sJbMuDsJlqGNOH0mDQ=="
+      },
+      "expect": {
+        "ok": true,
+        "reason": "ok",
+        "format": "canonical",
+        "state": "verified"
+      },
+      "kind": "guard.decision",
+      "note": "~5 KiB unicode payload verifies without truncation."
+    },
+    {
+      "id": "payload_huge_unicode_tampered",
+      "group": "payload-binding",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "heading": "Receipt — 決済 אבג",
+          "body": "日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト日本語テキスト",
+          "combining": "éééééééééééééééééééééééééééééééééééééééééééééééééé",
+          "emoji": "🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️🔐🛡️",
+          "note": "tampered"
+        },
+        "payload_sha256": "39c20d600668582e945b75191ada1b2dcda50899395ae1303c19dcf80503a9e1",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-e9f2dedaca8c77fc9325b9c6e1377253",
+        "signature": "VGvmiE28tllWkKYPVatUXTMMQcqLkuuBMq3/PBtlRwIgu3N10bS6oStMLnomkblhzTJ7QOPUdfbzp5ClzsS4Cg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "payload_hash_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "payload_control_characters_valid",
+      "group": "payload-binding",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "text": "a\u0000b\u001fc\nd\te\\f"
+        },
+        "payload_sha256": "2a2765cbf1e1120b75cf2d8212c239fa565ec5de1077f859ae2f9d528f39189a",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-eda9684999b35946a0cdebb0894cfbce",
+        "signature": "28jIOVluFA5/foKos7FeeaQLxCsh7zF57bitNzQrYvcbtqvr0gmZ7OuRT9qJwQjiUf7+UNiHzxVtIlWAcnhMCg=="
+      },
+      "expect": {
+        "ok": true,
+        "reason": "ok",
+        "format": "canonical",
+        "state": "verified"
+      },
+      "kind": "decision",
+      "note": "JCS escapes control characters; this must not be a failure."
+    },
+    {
+      "id": "payload_proto_key_valid",
+      "group": "payload-binding",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "__proto__": {
+            "polluted": true
+          },
+          "action_id": "act-proto"
+        },
+        "payload_sha256": "1c396c564c3ba9763c476489bb07e09c8cbd15800867fc316e8d3c4cb0519edc",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-de13efcfa476de27df1e9385911dde4c",
+        "signature": "ANg+HYUOq0lTIfYeXdTmDIWqS4dn+Xd6Wfu3C5lZLXKj66BNAwASNZ0+YoKWv27oj1ENQC/0XLCQBGcTvlztCw=="
+      },
+      "expect": {
+        "ok": true,
+        "reason": "ok",
+        "format": "canonical",
+        "state": "verified"
+      },
+      "kind": "decision",
+      "note": "`__proto__` stays an own data key; no prototype pollution."
+    },
+    {
+      "id": "signature_tampered_first_byte",
+      "group": "signature",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Avwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "signature_invalid",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "signature_tampered_middle_byte",
+      "group": "signature",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGAWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "signature_invalid",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "signature_wrong_length_32",
+      "group": "signature",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f38="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "signature_invalid",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "note": "43 base64 chars decode to 32 bytes, not 64."
+    },
+    {
+      "id": "signature_hex_128",
+      "group": "signature",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "expect": {
+        "ok": false,
+        "reason": "signature_invalid",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "note": "Hex text is base64-valid but decodes to 96 bytes."
+    },
+    {
+      "id": "signature_non_base64",
+      "group": "signature",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "!!!not-base64!!!"
+      },
+      "expect": {
+        "ok": false,
+        "reason": "signature_invalid",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "signature_inner_whitespace",
+      "group": "signature",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": " Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklG IWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "signature_invalid",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "signature_no_padding",
+      "group": "signature",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg"
+      },
+      "expect": {
+        "ok": false,
+        "reason": "signature_invalid",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "signature_empty_string",
+      "group": "signature",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": ""
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "signature_null",
+      "group": "signature",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": null
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "signature_from_foreign_key",
+      "group": "signature",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-5ac13ff381f36619ab85f34bb19cee43",
+        "signature": "9xyUqSo3tSBc1+PRghLrEKgbkQs778zjZK19rcY5vEu0UiNSVbClix1Hop6ZuZYPORqFkty+QRZk1Z/JEpAmBg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "signature_invalid",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "guard.decision",
+      "note": "Payload hash is valid; the signature belongs to another key."
+    },
+    {
+      "id": "key_id_unknown",
+      "group": "keys",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-unknown",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-6e55e8c28b58472ad8b98ffaa49fb8e6",
+        "signature": "sYWGKPpNC9Lulpfo4iLCt4r2Tk1Ppc9jFOEjO5X/WEhFRV/lHfOeuXHjxEid4ZfkXfkZswaVj/oN36szIZh0DQ=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "unknown_key_id",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "key_id_revoked",
+      "group": "keys",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-revoked",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-9602ab332916b1624c75584817b2252f",
+        "signature": "tzhzsSR7bQ8zcqjjCbhXz83pXnSKlxcnRej3T0ehcCYq9sand64o3q+FdClJlO4ltL7W/Tq7wB9cPe9b0hg7AQ=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "key_revoked",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "key_id_not_string",
+      "group": "keys",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": 123,
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "kind_unregistered_signed",
+      "group": "kind",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "third.party.kind",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "custom": true
+        },
+        "payload_sha256": "c0b29628173dba03445f2a6b7f07aa6b5958f93af975feefff9ee025d4cc0c10",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-ee7d31108adbbcba602e2f952cd73bc0",
+        "signature": "vK1L5t66GfExsPE086XJApwwB4GDr4k/oakbPA9woGa/0TjM18b94nVvxUWAGZplMtI8bH3+h3/QIFjaSMb2Dw=="
+      },
+      "expect": {
+        "ok": true,
+        "reason": "ok",
+        "format": "canonical",
+        "state": "verified"
+      },
+      "kind": "third.party.kind",
+      "note": "Docs: unregistered kinds keep raw-envelope verification; the CLI reports kind_known=false."
+    },
+    {
+      "id": "kind_invalid_uppercase",
+      "group": "kind",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "Bad.Kind",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "custom": true
+        },
+        "payload_sha256": "c0b29628173dba03445f2a6b7f07aa6b5958f93af975feefff9ee025d4cc0c10",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-e922013b456a4d660d614f854fee1291",
+        "signature": "MSWxDFbftA7848lk437wa3E3kcgvBRS5HCm92AN0/5yVeqW/eYkCdfEsyselMmuLmCtv+6svmx8t11U4d9/RCw=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "Bad.Kind",
+      "note": "Envelope violates the documented ^[a-z][a-z0-9._-]*$ pattern."
+    },
+    {
+      "id": "kind_invalid_space",
+      "group": "kind",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "has space",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "custom": true
+        },
+        "payload_sha256": "c0b29628173dba03445f2a6b7f07aa6b5958f93af975feefff9ee025d4cc0c10",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-6271ce0ef3e679bf1df80c2ac5768b7d",
+        "signature": "y0h93LlVKQwpVy2o1jSChJVZjoCnB4aiBZqYk7kUjuyne0sjb3SEiTIxMc/vFqNmoJxehIEmD8suRf15EM70BA=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "has space",
+      "note": "Envelope violates the documented ^[a-z][a-z0-9._-]*$ pattern."
+    },
+    {
+      "id": "kind_invalid_leading_digit",
+      "group": "kind",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "9kind",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "custom": true
+        },
+        "payload_sha256": "c0b29628173dba03445f2a6b7f07aa6b5958f93af975feefff9ee025d4cc0c10",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-b7a0f32a2c5c36a57f835b44f916a441",
+        "signature": "+k3zpnjIyRoYSTjWgdbZuZZHFIInGdqXWbon5IqgdcoK2jlvfZXXBjmRMR/umPJgDNCyov+Js9T5MNnjkzzfCQ=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "9kind",
+      "note": "Envelope violates the documented ^[a-z][a-z0-9._-]*$ pattern."
+    },
+    {
+      "id": "kind_invalid_leading_dot",
+      "group": "kind",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": ".kind",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "custom": true
+        },
+        "payload_sha256": "c0b29628173dba03445f2a6b7f07aa6b5958f93af975feefff9ee025d4cc0c10",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-5b52e9315c68dc2a00338ddd5108435c",
+        "signature": "mcalkbs65FukTmBKsDPtaekTMBDpe4I7uaeS7I5FJ6YwQaJfvIcRJYvMqp3/8p5GUSFVlrs0dM5t/K3+CMBfCA=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": ".kind",
+      "note": "Envelope violates the documented ^[a-z][a-z0-9._-]*$ pattern."
+    },
+    {
+      "id": "kind_empty_string",
+      "group": "kind",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-cae662172fd450bb0cd710a769079c05",
+        "signature": "Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "nonce_short_permissive",
+      "group": "kind",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "custom": true
+        },
+        "payload_sha256": "c0b29628173dba03445f2a6b7f07aa6b5958f93af975feefff9ee025d4cc0c10",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "c",
+        "signature": "XTOTW23hy9s+4iNL+8PESIB3ID7fAahlryJ+3dshd12DOUkL39SUF6mmR+tZxNTgMRWLc+rORKTMIo9jdv2ZDA=="
+      },
+      "expect": {
+        "ok": true,
+        "reason": "ok",
+        "format": "canonical",
+        "state": "verified"
+      },
+      "kind": "decision",
+      "note": "Observed: verifyCanonical accepts a 1-char nonce while the emitter and docs require >=16. Recorded as remains, not a verified-good envelope."
+    },
+    {
+      "id": "nonce_exactly_16_valid",
+      "group": "kind",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "custom": true
+        },
+        "payload_sha256": "c0b29628173dba03445f2a6b7f07aa6b5958f93af975feefff9ee025d4cc0c10",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "0123456789abcdef",
+        "signature": "+EVRPXfTzpJ/43DLToOYwF3lyhHs/msI2oQvVujBWgT4J4xRoD7VIZ2lpvg36h1DbeoaJ3IYUoD/QmE7qtbtBA=="
+      },
+      "expect": {
+        "ok": true,
+        "reason": "ok",
+        "format": "canonical",
+        "state": "verified"
+      },
+      "kind": "decision"
+    },
+    {
+      "id": "issued_at_empty_string",
+      "group": "kind",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "custom": true
+        },
+        "payload_sha256": "c0b29628173dba03445f2a6b7f07aa6b5958f93af975feefff9ee025d4cc0c10",
+        "issued_at": "",
+        "nonce": "nonce-1f2212c6e73201372ab9b53eef77f437",
+        "signature": "ZspGEXwMMV0TBhXdp4W7ll9hgXw6PsBoAQabItZ56szvpcoerZYU+dOr+Dcm8z1BkgmGgM4RgKYhlCQnE4WnBg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "malformed_receipt",
+        "format": "canonical",
+        "state": "failed"
+      }
+    },
+    {
+      "id": "kind_payload_mismatch_guard.decision_as_guard.rule-approved",
+      "group": "kind-payload-mismatch",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.rule-approved",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-0d59aca7bf9ef7319f70b525c087aa5e",
+        "signature": "1iENaD3hhNNNNecxgSioeiRsBRGEKvwHwI6Z7vbXH6bWetNpN2ERkVKn1Ss6vm78KjFDGDOxw8SF6cCmJBIpCg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "kind_payload_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "guard.rule-approved",
+      "note": "Valid guard.decision payload signed under guard.rule-approved."
+    },
+    {
+      "id": "kind_payload_mismatch_guard.rule-approved_as_guard.rule-applied",
+      "group": "kind-payload-mismatch",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.rule-applied",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.rule-proposal.v1",
+          "event": "approved",
+          "proposal_id": "proposal-1",
+          "rule_id": "rule-a"
+        },
+        "payload_sha256": "71a99d60dd48e6ba7c060a6b7cff25f62665f4c6b19ea80ef24956bd468b7695",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-41f1846115aa8454c0cfe71ba6a4e49f",
+        "signature": "eJKkgpBuoq8Ua2hG7dBss39R8vGQ7bRqD3Am6TaDG7PBPeGULuTYW2F61jxuUMKzdgixYOPlkuF3BSLcmAGiAg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "kind_payload_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "guard.rule-applied",
+      "note": "Valid guard.rule-approved payload signed under guard.rule-applied."
+    },
+    {
+      "id": "kind_payload_mismatch_guard.rule-applied_as_pay.spend.decision",
+      "group": "kind-payload-mismatch",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "pay.spend.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.rule-proposal.v1",
+          "event": "applied",
+          "proposal_id": "proposal-1",
+          "rule_id": "rule-a",
+          "applied": true
+        },
+        "payload_sha256": "4263a0f843df05ab4c76100cb51eacbdb2d00818edbe356dda651d88669e19e1",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-f5282a6fb738c039a59c5caf83da9407",
+        "signature": "KnasMPu1OfBdxsFA4ZJGu44uFFtWtCmze1AEVtAFJSsNUsoChLA/YYY+zHqZpaVjxWRhFDM9F/coobGhQtQRAQ=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "kind_payload_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "pay.spend.decision",
+      "note": "Valid guard.rule-applied payload signed under pay.spend.decision."
+    },
+    {
+      "id": "kind_payload_mismatch_pay.spend.decision_as_pay.spend.outcome",
+      "group": "kind-payload-mismatch",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "pay.spend.outcome",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.pay.spend-receipt-payload/v1",
+          "module": "pay",
+          "intent_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "amount": 2500,
+          "currency": "usd_cents",
+          "verdict": "allow"
+        },
+        "payload_sha256": "38376397e966e5259338e2f4807d6e1a50cc12cc1e10e4b96a32cea262956cef",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-4b08cefd8bff066334f63bfdcc21973b",
+        "signature": "WvNgr0dP/pmjGDNaPVNq/J3Zlmw/TGtW+d0y7E2MYczfLnpieT6k98RBsrjZFuesXqi2sYDTH3M4u0a9zNP1BA=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "kind_payload_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "pay.spend.outcome",
+      "note": "Valid pay.spend.decision payload signed under pay.spend.outcome."
+    },
+    {
+      "id": "kind_payload_mismatch_pay.spend.outcome_as_heal.proposed",
+      "group": "kind-payload-mismatch",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "heal.proposed",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.pay.spend-receipt-payload/v1",
+          "module": "pay",
+          "intent_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "amount": 2500,
+          "outcome": "settled"
+        },
+        "payload_sha256": "5de73b3280a7c68776922a843353692bef05942eabc6db54a451d4b28e092442",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-8911f5c16f2608198d50795ee094c160",
+        "signature": "dj3qQgL91GXUxEPmZeVCIOa0DK0hGhU9EETPsiBlTqcXnIEawMXY6eNyT/M40tQkxSY6lZUdUk8azn5kv0zgCw=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "kind_payload_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "heal.proposed",
+      "note": "Valid pay.spend.outcome payload signed under heal.proposed."
+    },
+    {
+      "id": "kind_payload_mismatch_heal.proposed_as_heal.applied",
+      "group": "kind-payload-mismatch",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "heal.applied",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.appsec.heal-proposal.v1",
+          "event": "proposed",
+          "proposal_id": "heal-1",
+          "finding_id": "finding-1"
+        },
+        "payload_sha256": "058f631fef32ae9396414535288b30d84420b73ec68d94c68d00ff9c6ea0ee97",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-1adbcf7ba261165feb7f59f071f59a12",
+        "signature": "CA7jZ8zOLpead5rbJeAsf1rR+eYzM39AKLGoYhiML0aKpEAVtHJFj+Y+MKhjkIynXMdpgn7gQlDJtxCmFfobAQ=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "kind_payload_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "heal.applied",
+      "note": "Valid heal.proposed payload signed under heal.applied."
+    },
+    {
+      "id": "kind_payload_mismatch_heal.applied_as_redteam.campaign",
+      "group": "kind-payload-mismatch",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "redteam.campaign",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.appsec.heal-proposal.v1",
+          "event": "applied",
+          "proposal_id": "heal-1",
+          "finding_id": "finding-1",
+          "applied": true
+        },
+        "payload_sha256": "d1f7cfabd5da2d71cbde3f2ed273e227f4a7650689a48ed06b1d6f894ba888da",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-05ce22d8db52f5bf699d3e62e12d4898",
+        "signature": "Wppsz8QClp9pEGqdjShHp8MidYMeFg5/9YQFeZSFVY5J58W1kkrM/OjIcT7nMWqIv50A2xrhGNc/pjxynTHkBw=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "kind_payload_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "redteam.campaign",
+      "note": "Valid heal.applied payload signed under redteam.campaign."
+    },
+    {
+      "id": "kind_payload_mismatch_redteam.campaign_as_redteam.scope",
+      "group": "kind-payload-mismatch",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "redteam.scope",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "schema": "dirgha.redteam.campaign-receipt/1",
+          "campaign_id": "campaign-1",
+          "stage": "recon",
+          "seq": 0
+        },
+        "payload_sha256": "13a08000c081cc0327839864afdf90bcb9ab53ec8d9587c17eae5587bf42f4c2",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-7810d4c3d4a6425823361635d33f299d",
+        "signature": "luY7Hvr41jVmA1MlVRfnbIsYdu0hEjHfcyBiAZaobqs49yLw+SM4+0HcbXazPtpSTC1gjX22sHLpMUj8Avi3Bw=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "kind_payload_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "redteam.scope",
+      "note": "Valid redteam.campaign payload signed under redteam.scope."
+    },
+    {
+      "id": "kind_payload_mismatch_redteam.scope_as_mail.send.decision",
+      "group": "kind-payload-mismatch",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "mail.send.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "schema": "dirgha.redteam.scope/1",
+          "scope_id": "redteam-scope:1",
+          "targets": [
+            {
+              "kind": "loopback_url",
+              "origin": "http://127.0.0.1:8080"
+            }
+          ]
+        },
+        "payload_sha256": "f82ac35e7349fe69e21de37e7a6db5bee01a5fe06546fc68719bac618010c3ab",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-c803d4402506307fd6648bc21c91dbb2",
+        "signature": "lTTZJcYSudoSVt8IkBAUMQv/tbjJLcol5aLrgaKTqjc7jppGnpXqcPaUGVNi5U/aMkcEA6VVVDuDVjKDUETkBQ=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "kind_payload_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "mail.send.decision",
+      "note": "Valid redteam.scope payload signed under mail.send.decision."
+    },
+    {
+      "id": "kind_payload_mismatch_mail.send.decision_as_mail.send.outcome",
+      "group": "kind-payload-mismatch",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "mail.send.outcome",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.mail.send-receipt-payload/v1",
+          "module": "mail",
+          "recipient": "ops@example.test",
+          "subject": "Release notice",
+          "verdict": "allow"
+        },
+        "payload_sha256": "3b3f34c4317103d0a6a76b3a56d20eebb6311703b403373c2c0df10bd64f6a1b",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-49462638eb1e92aff06defe6ac142439",
+        "signature": "kNehGePrWiD+OMf2QwJ6h/8tbMpxexU2o4TxwfaNK9LDRlErO4eXb/uU3ujV1Y11nNSDAbAyeJQo5yvCm+ZbCw=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "kind_payload_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "mail.send.outcome",
+      "note": "Valid mail.send.decision payload signed under mail.send.outcome."
+    },
+    {
+      "id": "kind_payload_mismatch_mail.send.outcome_as_guard.decision",
+      "group": "kind-payload-mismatch",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.mail.send-receipt-payload/v1",
+          "module": "mail",
+          "recipient": "ops@example.test",
+          "subject": "Release notice",
+          "outcome": "sent"
+        },
+        "payload_sha256": "080861d044c8f242532f7b228095198a0883ba5703919088f693318b06e5ab0a",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-0899dcde06e3ab7dbcf07d8444847869",
+        "signature": "rso6Hbmp2JqUHHtmFpgbHsGMLq99vDVszJCCiWEwkLvnnX4nlmdyDYqy+g2uNSPC7n8iT+lnyG7TNxBJa8/DAA=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "kind_payload_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "guard.decision",
+      "note": "Valid mail.send.outcome payload signed under guard.decision."
+    },
+    {
+      "id": "kind_payload_mismatch_sentinel_as_guard",
+      "group": "kind-payload-mismatch",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "sentinel": true
+        },
+        "payload_sha256": "79202546fd23c41dd351a107b196d950693b950f4542c7d5bc8b1e55eacb5c08",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-d2def458db269c81a083212d11ed1606",
+        "signature": "Qqyt06QjCfsa5oyxfRV56WLZ0eyP/ckl7WaXPePRB20dBFv9141pG5UZKAbMF+358brLaEoZo5Qu8jKi75s/Dw=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "kind_payload_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "guard.decision"
+    },
+    {
+      "id": "kind_payload_mismatch_decision_as_outcome",
+      "group": "kind-payload-mismatch",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "pay.spend.outcome",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.pay.spend-receipt-payload/v1",
+          "module": "pay",
+          "intent_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "amount": 2500,
+          "currency": "usd_cents",
+          "verdict": "allow"
+        },
+        "payload_sha256": "38376397e966e5259338e2f4807d6e1a50cc12cc1e10e4b96a32cea262956cef",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-0dabafd5eb54bc1b2c6c91d72bf95606",
+        "signature": "D7bzCJILuB372jPQDo0xX3fsOssrRUdF8EbFNXqjzcISspxU3MeS7tRMNmv6L0FCEyktvIc5oyvMgshtFmFRBg=="
+      },
+      "expect": {
+        "ok": false,
+        "reason": "kind_payload_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "kind": "pay.spend.outcome"
+    },
+    {
+      "id": "summary_only_decision_accepts_guard_payload",
+      "group": "kind-summary-only",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "decision",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-feb7c8228e5eb15e2cbfcdf752f51be0",
+        "signature": "RKVRGrY9W1MzpM0N/SKVt7IMBIzARW1TZbWKmahvLipYGLRqiEf9SZATNWoa3qVtVh7cTDmkgy+3BpVrHp+LCQ=="
+      },
+      "expect": {
+        "ok": true,
+        "reason": "ok",
+        "format": "canonical",
+        "state": "verified"
+      },
+      "kind": "decision",
+      "note": "Summary-only legacy kind: signature-only by design, no marker binding."
+    },
+    {
+      "id": "summary_only_audit_accepts_guard_payload",
+      "group": "kind-summary-only",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "audit",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-e157c39e7a497830df239cfb235c4f25",
+        "signature": "J1SDtzawqQr8LjZDOCshQe6IHG0Xv7uLWcMp2J66JdATGQpEYSElLTuuFxSc23lDV44Cyih0NshlIfY2ahEVAg=="
+      },
+      "expect": {
+        "ok": true,
+        "reason": "ok",
+        "format": "canonical",
+        "state": "verified"
+      },
+      "kind": "audit",
+      "note": "Summary-only legacy kind: signature-only by design, no marker binding."
+    },
+    {
+      "id": "summary_only_run-record_accepts_guard_payload",
+      "group": "kind-summary-only",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "run-record",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "source_schema": "dirgha.guard.decision-log.v1",
+          "module": "dirgha-cli",
+          "verdict": "allow",
+          "requires_approval": false
+        },
+        "payload_sha256": "f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-7fd2faedba200424552bab50dddd413a",
+        "signature": "mIKI41nSCd7MezPHijBcxM8erOobZo0GWdm6hUZoqL9e3pkhA+twjhIgT6B+pQzESKyLSTKKn0Cmtcy9FofTAA=="
+      },
+      "expect": {
+        "ok": true,
+        "reason": "ok",
+        "format": "canonical",
+        "state": "verified"
+      },
+      "kind": "run-record",
+      "note": "Summary-only legacy kind: signature-only by design, no marker binding."
+    },
+    {
+      "id": "summary_only_head_pin_kind",
+      "group": "kind-summary-only",
+      "input_type": "value",
+      "input": {
+        "schema": "dirgha.receipt/v1",
+        "kind": "guard.decision-log.head",
+        "key_id": "malformed-corpus-active",
+        "algorithm": "Ed25519",
+        "payload": {
+          "count": 0,
+          "head": "GENESIS",
+          "issued_at": "2026-12-22T00:00:00Z"
+        },
+        "payload_sha256": "8ff38c6397eebfb91a52be595e52f5c410254b73c7c17379910fe424cb6066b6",
+        "issued_at": "2026-12-22T00:00:00Z",
+        "nonce": "nonce-d43da08ab4abaec70c250a7d63d580cf",
+        "signature": "wx+f3bJHHtniA47BbwOEvmSosXU/8u6/gG8S7PxQN92f+79YvjIDpPU1ZtOQvPcU6dyysEDHYikqieDUutvYDw=="
+      },
+      "expect": {
+        "ok": true,
+        "reason": "ok",
+        "format": "canonical",
+        "state": "verified"
+      },
+      "kind": "guard.decision-log.head",
+      "note": "The CLI routes signed head pins through verifyGuardDecisionLogHead by schema; this case records the generic verifier's behaviour."
+    },
+    {
+      "id": "duplicate_payload_sha256_last_correct",
+      "group": "duplicate-keys",
+      "input_type": "text",
+      "input": "{\"schema\":\"dirgha.receipt/v1\",\"kind\":\"guard.decision\",\"key_id\":\"malformed-corpus-active\",\"algorithm\":\"Ed25519\",\"payload\":{\"source_schema\":\"dirgha.guard.decision-log.v1\",\"module\":\"dirgha-cli\",\"verdict\":\"allow\",\"requires_approval\":false},\"payload_sha256\":\"f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17\",\"payload_sha256\":\"f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17\",\"issued_at\":\"2026-12-22T00:00:00Z\",\"nonce\":\"nonce-cae662172fd450bb0cd710a769079c05\",\"signature\":\"Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg==\"}",
+      "expect": {
+        "ok": true,
+        "reason": "ok",
+        "format": "canonical",
+        "state": "verified"
+      },
+      "kind": "guard.decision",
+      "note": "JSON.parse keeps the last duplicate; both values are the correct digest."
+    },
+    {
+      "id": "duplicate_payload_sha256_last_tampered",
+      "group": "duplicate-keys",
+      "input_type": "text",
+      "input": "{\"schema\":\"dirgha.receipt/v1\",\"kind\":\"guard.decision\",\"key_id\":\"malformed-corpus-active\",\"algorithm\":\"Ed25519\",\"payload\":{\"source_schema\":\"dirgha.guard.decision-log.v1\",\"module\":\"dirgha-cli\",\"verdict\":\"allow\",\"requires_approval\":false},\"payload_sha256\":\"f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17\",\"payload_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"issued_at\":\"2026-12-22T00:00:00Z\",\"nonce\":\"nonce-cae662172fd450bb0cd710a769079c05\",\"signature\":\"Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg==\"}",
+      "expect": {
+        "ok": false,
+        "reason": "payload_hash_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "note": "Last-wins means the tampered digest is the one verified."
+    },
+    {
+      "id": "duplicate_payload_last_tampered",
+      "group": "duplicate-keys",
+      "input_type": "text",
+      "input": "{\"schema\":\"dirgha.receipt/v1\",\"kind\":\"guard.decision\",\"key_id\":\"malformed-corpus-active\",\"algorithm\":\"Ed25519\",\"payload\":{\"source_schema\":\"dirgha.guard.decision-log.v1\",\"module\":\"dirgha-cli\",\"verdict\":\"allow\",\"requires_approval\":false},\"payload\":{\"source_schema\":\"dirgha.guard.decision-log.v1\",\"module\":\"dirgha-cli\",\"verdict\":\"allow\",\"requires_approval\":false,\"tampered\":true},\"payload_sha256\":\"f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17\",\"issued_at\":\"2026-12-22T00:00:00Z\",\"nonce\":\"nonce-cae662172fd450bb0cd710a769079c05\",\"signature\":\"Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg==\"}",
+      "expect": {
+        "ok": false,
+        "reason": "payload_hash_mismatch",
+        "format": "canonical",
+        "state": "failed"
+      },
+      "note": "Last-wins means the tampered payload is the one hashed."
+    },
+    {
+      "id": "text_pretty_printed_valid",
+      "group": "transport",
+      "input_type": "text",
+      "input": "{\n  \"schema\": \"dirgha.receipt/v1\",\n  \"kind\": \"guard.decision\",\n  \"key_id\": \"malformed-corpus-active\",\n  \"algorithm\": \"Ed25519\",\n  \"payload\": {\n    \"source_schema\": \"dirgha.guard.decision-log.v1\",\n    \"module\": \"dirgha-cli\",\n    \"verdict\": \"allow\",\n    \"requires_approval\": false\n  },\n  \"payload_sha256\": \"f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17\",\n  \"issued_at\": \"2026-12-22T00:00:00Z\",\n  \"nonce\": \"nonce-cae662172fd450bb0cd710a769079c05\",\n  \"signature\": \"Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg==\"\n}\n",
+      "expect": {
+        "ok": true,
+        "reason": "ok",
+        "format": "canonical",
+        "state": "verified"
+      },
+      "kind": "guard.decision",
+      "note": "Whitespace is not signed; a pretty-printed receipt verifies."
+    },
+    {
+      "id": "text_leading_trailing_whitespace_valid",
+      "group": "transport",
+      "input_type": "text",
+      "input": "\n\t {\"schema\":\"dirgha.receipt/v1\",\"kind\":\"guard.decision\",\"key_id\":\"malformed-corpus-active\",\"algorithm\":\"Ed25519\",\"payload\":{\"source_schema\":\"dirgha.guard.decision-log.v1\",\"module\":\"dirgha-cli\",\"verdict\":\"allow\",\"requires_approval\":false},\"payload_sha256\":\"f6407a9f263a6cf69ccaee5118a1f96c6ec69728672fd3d82a5288e0090e2a17\",\"issued_at\":\"2026-12-22T00:00:00Z\",\"nonce\":\"nonce-cae662172fd450bb0cd710a769079c05\",\"signature\":\"Pvwg+Xu2HDVLEYoSdqWohZM6B65/82Ilg1jbCklGIWhbT5NFMKdVgHF7s2BG+0U5mYKs5yaPzcAHoQInRX8QDg==\"} \r\n",
+      "expect": {
+        "ok": true,
+        "reason": "ok",
+        "format": "canonical",
+        "state": "verified"
+      },
+      "kind": "guard.decision"
+    }
+  ]
+}

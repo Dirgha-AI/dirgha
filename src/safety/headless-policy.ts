@@ -30,9 +30,16 @@ import type {
   PermissionEngine,
 } from "../tools/permission.js";
 import { canonicalizePath } from "../utils/fs.js";
-import { extractToolIntent } from "./lokahi-runtime.js";
+import { extractToolIntent, type RuntimeEnforceOptions } from "./lokahi-runtime.js";
 import { evaluateLokahiGateSync } from "./policy.js";
 import { SECRET_TARGET_RE } from "./demo-engine.js";
+import type { GuardDecisionLog } from "./guard/decision-log.js";
+import {
+  enforceRuntimePermissionDecision,
+  HEADLESS_POLICY_MODULE,
+  type RuntimeDecisionEnforceResult,
+} from "./guard/runtime-receipts.js";
+import type { ExplainLevel, GuardCall } from "./guard/types.js";
 
 /** The only tools a headless `verify` / `ask` run may call. */
 export const HEADLESS_ALLOWED_TOOLS = new Set([
@@ -56,12 +63,44 @@ export interface HeadlessPolicyOptions {
   /** Injectable WASM gate for deterministic offline tests. */
   wasmLoader?: Parameters<typeof evaluateLokahiGateSync>[2];
   onAdvisory?: (message: string) => void;
+  /**
+   * Optional canonical Guard decision log. When set, the async `enforce*`
+   * methods append one decision record (and `guard.decision` receipt when the
+   * log has a signer) per evaluation. `check` / `checkCall` never receipt.
+   */
+  guardLog?: GuardDecisionLog;
+  /** Module name recorded on receipts. Default "headless-lokahi". */
+  guardModule?: string;
+  /** Explain level for receipted decisions. Default "fails". */
+  guardExplain?: ExplainLevel;
+  /** Extra masking keys applied to receipted decisions. */
+  guardMaskKeys?: Array<string | RegExp>;
+}
+
+export interface HeadlessPermissionEngine extends PermissionEngine {
+  /** Decision log this engine was created with, if any. */
+  readonly guardLog?: GuardDecisionLog;
+  /**
+   * Async receipting variant of `check`: one evaluation, then (when the
+   * engine was created with `guardLog`) exactly one canonical decision-log
+   * record and `guard.decision` receipt. A log/signing failure fails closed:
+   * allow becomes deny (`guard.audit_unavailable`), deny stays deny.
+   */
+  enforceCheck(
+    req: PermissionCheck,
+    opts?: RuntimeEnforceOptions,
+  ): Promise<RuntimeDecisionEnforceResult>;
+  /** Same receipting contract for a full tool call. */
+  enforceCall(
+    call: ToolCall,
+    opts?: RuntimeEnforceOptions,
+  ): Promise<RuntimeDecisionEnforceResult>;
 }
 
 export function createHeadlessPermissionEngine(
   cwd: string,
   opts: HeadlessPolicyOptions = {},
-): PermissionEngine {
+): HeadlessPermissionEngine {
   const root = canonicalizePath(resolve(cwd));
   const rootPrefix = root.endsWith(sep) ? root : root + sep;
 
@@ -142,18 +181,112 @@ export function createHeadlessPermissionEngine(
     );
   };
 
+  const guardModule = opts.guardModule ?? HEADLESS_POLICY_MODULE;
+
+  const evaluateCall = (
+    call: ToolCall,
+  ): {
+    decision: PermissionDecision;
+    intent: ReturnType<typeof extractToolIntent> | undefined;
+  } => {
+    if (!HEADLESS_ALLOWED_TOOLS.has(call.name)) {
+      return {
+        decision: deny(
+          `headless-lokahi: tool '${call.name}' is not permitted in headless mode`,
+        ),
+        intent: undefined,
+      };
+    }
+    const intent = extractToolIntent(call, cwd);
+    return { decision: decide(intent.check), intent };
+  };
+
+  const callInputs = (input: unknown): Record<string, unknown> | undefined => {
+    if (input === undefined) return undefined;
+    if (typeof input === "object" && input !== null && !Array.isArray(input)) {
+      return input as Record<string, unknown>;
+    }
+    return { value: input };
+  };
+
+  const guardCallForIntent = (
+    call: ToolCall,
+    intent: ReturnType<typeof extractToolIntent> | undefined,
+  ): GuardCall => {
+    const inputs = callInputs(call.input);
+    if (intent === undefined) {
+      return {
+        ...(call.id !== undefined ? { id: call.id } : {}),
+        tool: call.name,
+        action: "exec",
+        target: cwd,
+        ...(inputs !== undefined ? { inputs } : {}),
+      };
+    }
+    return {
+      ...(call.id !== undefined ? { id: call.id } : {}),
+      tool: intent.check.tool,
+      action: intent.check.action,
+      target: intent.check.target,
+      ...(inputs !== undefined ? { inputs } : {}),
+      ...(intent.isS2Critical ? { metadata: { critical: true } } : {}),
+    };
+  };
+
+  const enforceDecision = (
+    decision: PermissionDecision,
+    call: GuardCall,
+    isS2Critical: boolean | undefined,
+    enforceOpts?: RuntimeEnforceOptions,
+  ): Promise<RuntimeDecisionEnforceResult> =>
+    enforceRuntimePermissionDecision({
+      decision,
+      call,
+      module: guardModule,
+      ...(opts.guardLog !== undefined ? { log: opts.guardLog } : {}),
+      ...(isS2Critical !== undefined ? { isS2Critical } : {}),
+      explain: enforceOpts?.explain ?? opts.guardExplain ?? "fails",
+      ...(opts.guardMaskKeys !== undefined ? { maskKeys: opts.guardMaskKeys } : {}),
+      ...(enforceOpts?.sessionId !== undefined
+        ? { sessionId: enforceOpts.sessionId }
+        : {}),
+      ...(enforceOpts?.callId !== undefined ? { callId: enforceOpts.callId } : {}),
+      ...(enforceOpts?.latencyMs !== undefined
+        ? { latencyMs: enforceOpts.latencyMs }
+        : {}),
+      ...(enforceOpts?.mode !== undefined ? { mode: enforceOpts.mode } : {}),
+      ...(enforceOpts?.approvalMode !== undefined
+        ? { approvalMode: enforceOpts.approvalMode }
+        : {}),
+      ...(enforceOpts?.resolution !== undefined
+        ? { resolution: enforceOpts.resolution }
+        : {}),
+    });
+
   return {
+    ...(opts.guardLog !== undefined ? { guardLog: opts.guardLog } : {}),
     check(req) {
       return decide(req);
     },
     checkCall(call: ToolCall) {
-      if (!HEADLESS_ALLOWED_TOOLS.has(call.name)) {
-        return deny(
-          `headless-lokahi: tool '${call.name}' is not permitted in headless mode`,
-        );
-      }
-      const intent = extractToolIntent(call, cwd);
-      return decide(intent.check);
+      return evaluateCall(call).decision;
+    },
+    async enforceCheck(req, enforceOpts) {
+      return enforceDecision(
+        decide(req),
+        { tool: req.tool, action: req.action, target: req.target },
+        undefined,
+        enforceOpts,
+      );
+    },
+    async enforceCall(call, enforceOpts) {
+      const { decision, intent } = evaluateCall(call);
+      return enforceDecision(
+        decision,
+        guardCallForIntent(call, intent),
+        intent?.isS2Critical,
+        enforceOpts,
+      );
     },
   };
 }

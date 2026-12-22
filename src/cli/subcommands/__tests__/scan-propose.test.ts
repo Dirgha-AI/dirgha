@@ -12,7 +12,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -171,6 +170,12 @@ async function approvedRecord(
     }),
   );
   if (decide) {
+    await store.stepUp({
+      operatorId: "tester",
+      scope: "action",
+      approvalId: record.id,
+      confirmation: { source: "flag" },
+    });
     const decided = await store.decide(record.id, {
       decision: "approve",
       decidedBy: "tester",

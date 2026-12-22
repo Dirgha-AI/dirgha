@@ -19,6 +19,8 @@ import type { ProviderRegistry } from '../providers/index.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import { createToolExecutor } from '../tools/exec.js';
 import { createRuntimePermissionEngine } from '../safety/lokahi-runtime.js';
+import { createDefaultGuardDecisionLog } from '../safety/guard/default-log.js';
+import type { GuardDecisionLog } from '../safety/guard/decision-log.js';
 import { resolveSandboxPolicy } from '../safety/sandbox/policy.js';
 import type { SessionStore } from '../context/session.js';
 import type { DirghaConfig } from '../cli/config.js';
@@ -38,14 +40,23 @@ export interface AcpServerOptions {
   output?: Writable;
   /** Per-prompt deadline forwarded to the bridge. */
   requestTimeoutMs?: number;
+  /** Shared Guard decision log; defaults to the product entry-point log. */
+  guardLog?: GuardDecisionLog;
 }
 
 export class AcpServer {
   private sessionsByAcpId = new Map<string, { sessionId: string; history: Message[] }>();
   private usage: UsageTotal = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 };
   private bridge: AcpBridge | null = null;
+  private defaultGuardLog?: GuardDecisionLog;
 
   constructor(private opts: AcpServerOptions) {}
+
+  private resolveGuardLog(): GuardDecisionLog {
+    if (this.opts.guardLog !== undefined) return this.opts.guardLog;
+    this.defaultGuardLog ??= createDefaultGuardDecisionLog();
+    return this.defaultGuardLog;
+  }
 
   /** Start the JSON-RPC bridge over the configured transport. */
   start(): AcpBridge {
@@ -88,15 +99,18 @@ export class AcpServer {
     });
 
     const provider = this.opts.providers.forModel(this.opts.config.model);
+    const guardLog = this.resolveGuardLog();
     const permission = createRuntimePermissionEngine({
       cwd: this.opts.cwd,
       modules: this.opts.config.modules,
+      guardLog,
     });
     const executor = createToolExecutor({
       registry: this.opts.registry,
       cwd: this.opts.cwd,
       sessionId: active.sessionId,
       permission,
+      guardLog,
       sandboxPolicy: resolveSandboxPolicy({
         mode: this.opts.config.sandbox ?? 'off',
         networkAllowed: this.opts.config.sandboxNetworkAllowed,

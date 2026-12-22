@@ -1,0 +1,11 @@
+{
+  "case": "tool-interceptor-refuses-embedded-call",
+  "tool": "bash",
+  "denied": true,
+  "deniedAction": "delete",
+  "deniedReasonHasRefusal": true,
+  "forgedDenied": true,
+  "forgedNeedsNoApproval": true,
+  "controlAllowed": true,
+  "controlAction": "read"
+}

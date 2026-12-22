@@ -97,7 +97,7 @@ DIRGHA_NATIVE_E2E_FORCE_XVFB=1 node scripts/run-native-e2e.mjs --rebuild
 8. Quit the WebDriver session, which closes the app.
 
 The stub is launched through the existing production environment override
-`DEEPCODE_APP_SERVER_PATH`; no product test hook or product source change is used.
+`DIRGHA_APP_SERVER_PATH`; no product test hook or product source change is used.
 It implements only the RPC methods needed for this flow and labels its state and
 receipt with `simulated: true` and `source: "native-e2e-stub"`.
 
@@ -128,7 +128,7 @@ writes `result.json` with `status: "blocked"` and exits with code 2.
 
 - The release Tauri binary builds and launches a native window on Linux.
 - Tauri IPC is exposed in the native window and the production sidecar launcher
-  accepts `DEEPCODE_APP_SERVER_PATH` (proven by the seeded workspace rendering).
+  accepts `DIRGHA_APP_SERVER_PATH` (proven by the seeded workspace rendering).
 - The native WebKit WebDriver can locate and operate the real UI.
 - The UI can create a Session, submit a Turn, approve one gated action, render the
   resulting receipt state, and show the evidence artifact.

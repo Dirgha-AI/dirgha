@@ -114,9 +114,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      # No npm ci: these scripts use Node builtins only (node:sqlite ships with
-      # Node 24). parity-smoke needs dist/ from `npm run build`, so it runs in
-      # the typescript job's Linux leg after Build instead of here.
+      # The drill now starts the restored control plane, so it needs the
+      # workspace dependencies (marked) installed; the soak self-test still
+      # uses Node builtins only. parity-smoke needs dist/ from `npm run build`,
+      # so it runs in the typescript job's Linux leg after Build instead.
+      - name: Install dependencies
+        run: npm ci
       - name: Backup and restore drill
         run: node scripts/backup-restore-drill.mjs --json
       - name: Soak memory self-test
@@ -279,3 +282,51 @@ jobs:
         run: npm run test:runner
       - name: SLO and observability
         run: node --test --test-reporter=spec test/slo.test.ts test/observability.test.ts
+
+  control-plane-security-tests:
+    name: Control-plane security tests (approvals, lockout, retention)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/control-plane
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # lockfileVersion 3; Node 24 bundles npm 11, so no npm upgrade step needed.
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Security-critical suites (approvals, lockout, retention)
+        run: npm run test:security
+
+  # The full control-plane glob (~100 files) used to be committed but ungated.
+  # It is sharded deterministically by
+  # packages/control-plane/scripts/run-test-shards.mjs: the matrix list below is
+  # the shard count, and scripts/__tests__/ci-control-plane-full-suite.test.mjs
+  # fails if any test file is not covered by exactly one shard, a shard is
+  # empty, or a matrix entry/step is dropped. No test is skipped or excluded.
+  control-plane-full-suite:
+    name: Control-plane full suite (shard ${{ matrix.shard }}/8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    defaults:
+      run:
+        working-directory: packages/control-plane
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # lockfileVersion 3; Node 24 bundles npm 11, so no npm upgrade step needed.
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Verify the shard partition
+        run: npm run test:shard -- --verify --shard=${{ matrix.shard }}/8
+      - name: Run shard ${{ matrix.shard }}/8
+        run: npm run test:shard -- --shard=${{ matrix.shard }}/8

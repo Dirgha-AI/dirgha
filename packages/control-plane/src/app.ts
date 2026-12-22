@@ -19,6 +19,7 @@ import { AlertEvaluator } from "./observability/alerts.ts";
 import { MetricsRegistry } from "./observability/metrics.ts";
 import { emitOtelSpan } from "./observability/otel.ts";
 import type { PairingDeps } from "./pairing/service.ts";
+import type { StepUpVerifier } from "./approvals/service.ts";
 import { registerRoutes } from "./routes.ts";
 import { registerDesktopEvidenceRoutes } from "./desktop-evidence/routes.ts";
 import { registerDiscoveryRoutes } from "./discovery/routes.ts";
@@ -38,6 +39,8 @@ export interface CreateAppOptions {
   pairing?: PairingDeps;
   /** Push-token registry; defaults to a process-local in-memory store. */
   pushTokens?: PushTokenStore;
+  /** Optional stronger step-up proof verifier (see `AppContext`). */
+  stepUpVerifier?: StepUpVerifier;
 }
 
 export interface ControlPlaneApp {
@@ -108,6 +111,7 @@ const ctx: AppContext = {
     alerts,
     pairing: options.pairing,
     pushTokens: options.pushTokens ?? new InMemoryPushTokenStore(),
+    stepUpVerifier: options.stepUpVerifier,
   };
   const staticFiles = options.config.staticDir ? createStaticHandler(options.config.staticDir) : null;
   registerRoutes(router, ctx);
@@ -134,15 +138,18 @@ const ctx: AppContext = {
     // break a request, hence the swallow.
     let routePattern = "unmatched";
     let recorded = false;
+    let requestCtx: RequestContext | undefined;
     const recordRequest = (): void => {
       if (recorded) return;
       recorded = true;
       try {
+        const workspaceId = requestCtx?.metricsWorkspaceId;
         metrics.recordRequest({
           method: req.method ?? "GET",
           route: routePattern,
           status: res.statusCode,
           durationMs: Date.now() - startedAt,
+          ...(workspaceId ? { workspaceId } : {}),
         });
         emitOtelSpan({
           method: req.method ?? "GET",
@@ -200,7 +207,7 @@ const ctx: AppContext = {
         if (staticFiles && staticFiles.handle(req, res, url.pathname)) return;
         throw notFound(`No route for ${req.method} ${url.pathname}`);
       }
-      const requestCtx: RequestContext = {
+      requestCtx = {
         ...ctx,
         req,
         res,

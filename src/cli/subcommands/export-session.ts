@@ -54,9 +54,15 @@ export const exportSessionSubcommand: Subcommand = {
     const session = await store.open(id);
     if (!session) { stderr.write(`session "${id}" not found\n`); return 1; }
 
+    // Default export is a shared artifact: replay through the read gate.
+    // `--no-redact` explicitly asks for a private, lossless archive, so it is
+    // the only path that takes the raw entry stream.
+    const rawExport = argv.includes('--no-redact');
     const entries: SessionEntry[] = [];
     const messages: Message[] = [];
-    for await (const entry of session.replay()) {
+    for await (const entry of rawExport
+      ? session.replayTrusted()
+      : session.replay()) {
       entries.push(entry);
       if (entry.type === 'message') messages.push(entry.message);
     }

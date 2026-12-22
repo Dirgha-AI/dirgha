@@ -15,16 +15,46 @@ npm run build:native      # optional: the Rust kernel
 node bin/dirgha.mjs doctor
 ```
 
-`doctor` prints JSON. `status` is `HEALTHY` (CLI, gate and native kernel), `READY`
-(CLI and gate; the native kernel is optional) or `DEGRADED`. A healthy install
-also shows `"lokahi_wasm_gate": { "present": true }` and, if you built the kernel,
-`"rust_native_host": { "present": true }`.
+In a terminal, `doctor` prints a short readable summary:
 
-Read `checks` when anything is wrong: each entry has an `id`, a `status`
-(`PASS`, `FAIL`, or `OPTIONAL` for the native kernel), a `detail`, and a
-`remediation` naming the exact command that fixes it — `null` when there is
-nothing to fix. `next_steps` carries the same advice as a short list. `DEGRADED`
-exits `1`; `READY` and `HEALTHY` exit `0`.
+```text
+Dirgha doctor
+
+  STATUS     READY
+  DIAGNOSIS  TypeScript CLI is built and ready and the portable WASM gate passes; the optional native Rust kernel is not built, so native-only verbs refuse to run. Run: npm run build:native (requires Rust: https://rustup.rs)
+
+  CHECKS
+    PASS      coding_cli        dist/cli/main.js is built
+    PASS      lokahi_wasm_gate  50/50 red-team PASS, C ABI verified
+    OPTIONAL  rust_native_host  optional, not built; native-only verbs refuse to run
+                                fix: Run: npm run build:native (requires Rust: https://rustup.rs)
+
+  NEXT STEPS
+    1. Run the offline proof with no build step: dirgha demo
+    2. Add a provider key, then start a session: dirgha keys set OPENROUTER_API_KEY <key> && dirgha
+
+  Machine-readable report: dirgha doctor --json
+```
+
+`status` is `HEALTHY` (CLI, gate and native kernel), `READY` (CLI and gate; the
+native kernel is optional) or `DEGRADED`, and the `diagnosis` line says which
+core check decided it. Read `checks` when anything is wrong: each entry has an
+`id`, a `status` (`PASS`, `FAIL`, or `OPTIONAL` for the native kernel), a
+`detail`, and a `remediation` naming the exact command that fixes it — shown as
+`fix:` and omitted when there is nothing to fix. `next_steps` carries the same
+advice as a short list. `DEGRADED` exits `1`; `READY` and `HEALTHY` exit `0`.
+
+Scripts, CI and agents get the JSON report instead: `dirgha doctor --json` wraps
+it in `{ok,data}`, and any piped stdout (no TTY) prints the same report as plain
+JSON with no flags. The human summary is only for a person at a terminal.
+
+`dirgha doctor --v1` (the extended diagnostic suite) and `dirgha doctor --strict`
+in a stack directory run the TypeScript doctor, which prints the same four
+sections — `STATUS`, `DIAGNOSIS`, `CHECKS` with `fix:` lines, `NEXT STEPS` —
+with one line per environment check (`node`, `git`, provider auth, stores,
+stack checks). There each check has a `name` (`id` in the launcher report), a
+status of `PASS`, `WARN` or `FAIL`, and a `detail`; `--json` there keeps its
+envelope unchanged (`checks[]` of `{name,status,detail}`) and gains no fields.
 
 To call it as `dirgha` from anywhere, run `npm link` in the repo. (This replaces a global `@dirgha/code` 1.x install.)
 

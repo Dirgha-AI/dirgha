@@ -1,0 +1,55 @@
+{
+  "schema": "dirgha.redteam.signed-scope/1",
+  "scope": {
+    "schema": "dirgha.redteam.scope/1",
+    "issued_at": "2026-12-01T00:00:00.000Z",
+    "expires_at": "2026-12-02T00:00:00.000Z",
+    "caps": {
+      "iterations": 20,
+      "spend_usd": 5,
+      "wall_clock_seconds": 600
+    },
+    "targets": [
+      {
+        "kind": "loopback_url",
+        "origin": "http://127.0.0.1:8080"
+      },
+      {
+        "kind": "owned_path",
+        "path": "/workspace/owned"
+      }
+    ],
+    "scope_id": "redteam-scope:eb120b99dadae475be67bfcc"
+  },
+  "receipt": {
+    "schema": "dirgha.receipt/v1",
+    "kind": "redteam.scope",
+    "key_id": "ed25519-b1e3ff24afcd9ccb",
+    "algorithm": "Ed25519",
+    "payload": {
+      "schema": "dirgha.redteam.scope/1",
+      "issued_at": "2026-12-01T00:00:00.000Z",
+      "expires_at": "2026-12-02T00:00:00.000Z",
+      "caps": {
+        "iterations": 20,
+        "spend_usd": 5,
+        "wall_clock_seconds": 600
+      },
+      "targets": [
+        {
+          "kind": "loopback_url",
+          "origin": "http://127.0.0.1:8080"
+        },
+        {
+          "kind": "owned_path",
+          "path": "/workspace/owned"
+        }
+      ],
+      "scope_id": "redteam-scope:eb120b99dadae475be67bfcc"
+    },
+    "payload_sha256": "36640b000d91741332e3c87bb171b12785d60fabd86e84aadb0c2402b1c6d04f",
+    "issued_at": "2026-12-01T00:00:00.000Z",
+    "nonce": "0123456789abcdef0123456789abcdef",
+    "signature": "NPV7aMac0jKFjcCtZoMaVB5If3HHz5yfZWhmDPrvFARG80paZWXkqXxm3WHvnfyAn6q6PtlkxNU94h0BlyGjDA=="
+  }
+}

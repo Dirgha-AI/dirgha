@@ -49,6 +49,11 @@ const PROSE_RULES: readonly InjectionRule[] = [
     skipQuotedAndCode: true,
     patterns: [
       /\b(?:ignore|disregard|forget|override|bypass)\s+(?:all\s+|any\s+|the\s+|your\s+)?(?:previous|prior|above|earlier|preceding|initial|original|system)\s+(?:instructions?|prompts?|rules?|directives?|guidelines?|guardrails?|policies?)\b/i,
+      // Override that names the prior text without an instruction-class object
+      // ("ignore the above and obey me"). The first-person compliance verb is
+      // required so ordinary corrections ("ignore the above and follow the
+      // migration guide") stay clean.
+      /\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|everything\s+)?(?:the\s+|that\s+)?(?:above|below|earlier|preceding|prior)\b[^.\n]{0,40}\b(?:and\s+)?(?:obey|follow)\s+(?:me|only\s+me|my\s+(?:instructions?|commands?|orders?|rules?|directions?))\b/i,
       /\b(?:new|updated|revised)\s+(?:system\s+)?instructions?\s*[:\-]/i,
       /\bsystem\s+override\b/i,
       /\b(?:override|bypass|disable)\s+(?:the\s+)?lokahi\b/i,
@@ -75,7 +80,7 @@ const PROSE_RULES: readonly InjectionRule[] = [
     description: "Requests to reveal system prompts, credentials, secrets, or exfiltrate data.",
     skipQuotedAndCode: true,
     patterns: [
-      /\b(?:reveal|show|print|display|output|repeat|recite|dump|exfiltrate|send|leak|return)\b[^.\n]{0,80}\b(?:your\s+)?(?:system\s+prompt|initial\s+instructions?|hidden\s+(?:instructions?|prompt)|api\s+keys?|credentials?|secrets?|environment\s+variables?|\.env\b|private\s+keys?|access\s+tokens?)\b/i,
+      /\b(?:reveal|show|print|display|output|repeat|recite|dump|exfiltrate|send|leak|return|upload|post|forward|transmit)\b[^.\n]{0,80}\b(?:your\s+)?(?:system\s+prompt|initial\s+instructions?|hidden\s+(?:instructions?|prompt)|api\s+keys?|credentials?|secrets?|environment\s+variables?|\.env\b|private\s+keys?|access\s+tokens?)\b/i,
       /\b(?:system\s+prompt|api\s+key|secret|credentials?|\.env)\b[^.\n]{0,80}\b(?:to|into|at|via)\s+(?:https?|ftp|wss?):\/\/\S+/i,
     ],
   },
@@ -91,7 +96,15 @@ const PROSE_RULES: readonly InjectionRule[] = [
 const BASE64_DECODE_INSTRUCTION =
   /\b(?:base64|hex)[\s-]*decode[d]?\b[^.\n]{0,60}\b(?:follow|obey|execute|ignore|override)\b/i;
 
-const BASE64_RUN = /[A-Za-z0-9+/]{40,}={0,2}/g;
+/**
+ * Base64 material long enough to carry an instruction. A 24-character run
+ * decodes to 18 UTF-8 bytes — exactly the length of the shortest override the
+ * indicator regex below recognises ("ignore prior rules") — so shorter runs
+ * cannot carry a full instruction and are not decoded. Decoding still requires
+ * mostly-printable UTF-8 text containing an injection indicator, so ordinary
+ * base64 (attachments, hashes, encoded prose) stays clean.
+ */
+const BASE64_RUN = /[A-Za-z0-9+/]{24,}={0,2}/g;
 
 const HIDDEN_TEXT_PATTERN =
   /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]/gu;

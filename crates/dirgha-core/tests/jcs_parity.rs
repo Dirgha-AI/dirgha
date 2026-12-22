@@ -3,10 +3,9 @@
 //! `fixtures/receipts/jcs-parity-v1.json` is the single corpus shared with the
 //! TypeScript canonicalizer: `src/receipts/__tests__/jcs-parity.test.ts`
 //! asserts the same canonical string and SHA-256 for every case, so the two
-//! implementations cannot drift silently. The fixture also states the known
-//! divergence (TS `JSON.stringify` control-character escapes) that keeps C0
-//! controls out of the shared corpus; the RFC form is covered by unit tests in
-//! `crates/dirgha-core/src/jcs.rs`.
+//! implementations cannot drift silently. The corpus covers all 32 C0 controls
+//! (RFC 8785 §3.2.2.2 mandatory short forms and lowercase `\u00xx`), quote and
+//! backslash, passthrough code points and C0 object keys.
 
 use dirgha_core::{canonical_sha256_hex, canonicalize_jcs};
 use serde_json::Value;
@@ -33,11 +32,11 @@ fn fixture_declares_the_agreed_schema() {
     assert!(
         fixture["knownDivergences"]
             .as_array()
-            .is_some_and(|divergences| !divergences.is_empty()),
-        "the fixture must state the known TS/Rust divergences"
+            .is_some_and(|divergences| divergences.is_empty()),
+        "the escaping divergence is closed; a new one must be declared explicitly"
     );
     assert!(
-        vectors(&fixture).len() >= 20,
+        vectors(&fixture).len() >= 29,
         "the parity corpus must not shrink silently"
     );
 }
