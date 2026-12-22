@@ -2068,6 +2068,20 @@ export const MIGRATIONS: string[] = [
     SELECT RAISE(ABORT, 'approval votes are append-only');
   END;
   `,
+  `
+  -- Approver-ticket metadata on quorum votes. When an approver ring is
+  -- configured, an approve vote carries a verified S2 ticket; the exact ticket
+  -- stays in ticket_json and the key identity, nonce and format version are
+  -- columns so replay is a lookup, not JSON parsing. The partial unique index
+  -- is the durable nonce ledger: one ticket can count in exactly one vote,
+  -- across approvals. Additive and forward-only; historic votes keep NULLs.
+  ALTER TABLE approval_votes ADD COLUMN approver_key_fingerprint TEXT;
+  ALTER TABLE approval_votes ADD COLUMN ticket_nonce TEXT;
+  ALTER TABLE approval_votes ADD COLUMN ticket_version TEXT;
+
+  CREATE UNIQUE INDEX IF NOT EXISTS approval_votes_ticket_nonce_idx
+    ON approval_votes(ticket_nonce) WHERE ticket_nonce IS NOT NULL;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

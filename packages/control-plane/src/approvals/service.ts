@@ -36,6 +36,12 @@ import {
   type ApprovalQuorumConfig,
   type QuorumState,
 } from "./quorum.ts";
+import {
+  verifyVoteTicket,
+  type S2ApprovalTicket,
+  type VerifiedVoteTicket,
+  type VoteTicketReason,
+} from "./ticket.ts";
 
 export const APPROVAL_KINDS = [
   "tool_action",
@@ -525,7 +531,27 @@ export interface DecideApprovalInput {
   reason?: string | null;
   idempotencyKey?: string | null;
   stepUp?: StepUpProof | null;
+  /** S2 ticket for this approver; required on an approve vote once a ring is configured. */
+  ticket?: S2ApprovalTicket | null;
   decidedBy: string;
+}
+
+/** One stable error shape for every refused quorum vote ticket. */
+function voteTicketRejected(reason: VoteTicketReason): ApiError {
+  return new ApiError(403, "vote_ticket_rejected", "The quorum vote ticket was rejected", { reason });
+}
+
+/**
+ * The nonce ledger check runs inside the inserting transaction: a ticket that
+ * already counted in any vote (this approval or another) is a replay.
+ */
+function assertTicketNotReplayed(
+  repo: Repository,
+  vote: { ticketNonce: string | null },
+): void {
+  if (vote.ticketNonce && repo.approvalVoteByTicketNonce(vote.ticketNonce)) {
+    throw voteTicketRejected("ticket_replayed");
+  }
 }
 
 export type DecideOutcome =
@@ -589,6 +615,7 @@ export async function decideApproval(
   const quorum = quorumOf(row);
   let quorumFinalize = true;
   let priorVotes: ApprovalVoteRow[] = [];
+  let verifiedVoteTicket: VerifiedVoteTicket | null = null;
   if (quorum) {
     const invalidQuorum = validateQuorumConfig(quorum);
     if (invalidQuorum) {
@@ -607,6 +634,24 @@ export async function decideApproval(
         return { kind: "quorum_pending", approval: row, quorum: quorumStateOf(quorum, priorVotes), idempotent: true };
       }
       throw conflict("This approver has already voted on the approval");
+    }
+    // With an approver ring configured, an approve vote must carry an S2
+    // ticket signed by the voting approver's registered key. A deny is a
+    // refusal and stays terminal (deny wins), exactly as in the local store,
+    // so it needs no ticket. No ring keeps the historic server-signed vote.
+    const approverRing = config.approvalApproverRing ?? [];
+    if (outcome === "approve" && approverRing.length > 0) {
+      const verification = verifyVoteTicket({
+        ticket: input.ticket ?? null,
+        ring: approverRing,
+        approvalId: row.id,
+        tool: row.tool,
+        input: parseJson(row.inputJson),
+        approverId: approver,
+        now,
+      });
+      if (!verification.ok) throw voteTicketRejected(verification.reason);
+      verifiedVoteTicket = verification;
     }
     const approveVotes = priorVotes.filter((vote) => vote.decision === "approve").length;
     quorumFinalize = outcome === "deny" || approveVotes + 1 >= quorum.m;
@@ -709,16 +754,24 @@ export async function decideApproval(
         decision: outcome,
         note: safeNote,
         signature: voteSignature,
-        ticketJson: JSON.stringify({
-          approvalId: row.id,
-          decision: outcome,
-          approverId: input.decidedBy,
-          votedAt: decidedAt,
-          actionHash,
-          signature_algorithm: "RFC8785-Ed25519",
-          alg: "ed25519",
-          signature: voteSignature,
-        }),
+        // Ring mode persists the exact approver ticket that was verified; the
+        // server's own vote envelope stays in `signature` as audit evidence.
+        ticketJson:
+          verifiedVoteTicket && input.ticket
+            ? JSON.stringify(input.ticket)
+            : JSON.stringify({
+                approvalId: row.id,
+                decision: outcome,
+                approverId: input.decidedBy,
+                votedAt: decidedAt,
+                actionHash,
+                signature_algorithm: "RFC8785-Ed25519",
+                alg: "ed25519",
+                signature: voteSignature,
+              }),
+        approverKeyFingerprint: verifiedVoteTicket?.approverKeyFingerprint ?? null,
+        ticketNonce: verifiedVoteTicket?.nonce ?? null,
+        ticketVersion: verifiedVoteTicket?.ticketVersion ?? null,
         stepUpJson,
         idempotencyKey,
         votedAt: decidedAt,
@@ -726,7 +779,11 @@ export async function decideApproval(
     : null;
 
   if (quorum && !quorumFinalize && voteInput) {
-    const recorded = repo.transaction(() => repo.recordApprovalVote(voteInput));
+    const pendingVote = voteInput;
+    const recorded = repo.transaction(() => {
+      assertTicketNotReplayed(repo, pendingVote);
+      return repo.recordApprovalVote(pendingVote);
+    });
     if (!recorded) throw conflict("A vote by this approver is already recorded");
     const votes = repo.approvalVotes(row.id);
     return {
@@ -737,9 +794,11 @@ export async function decideApproval(
     };
   }
 
+  const finalVote = voteInput;
   const updated = repo.transaction(() => {
-    if (voteInput) {
-      const recorded = repo.recordApprovalVote(voteInput);
+    if (finalVote) {
+      assertTicketNotReplayed(repo, finalVote);
+      const recorded = repo.recordApprovalVote(finalVote);
       if (!recorded) throw conflict("A vote by this approver is already recorded");
     }
     const decided = repo.decideApproval({
