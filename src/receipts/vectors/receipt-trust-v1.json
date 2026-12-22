@@ -1,0 +1,390 @@
+{
+  "schema": "dirgha.receipt-trust-vectors/v1",
+  "trust_store": {
+    "schema": "dirgha.trust-store/v1",
+    "keys": [
+      {
+        "algorithm": "Ed25519",
+        "key_id": "trust-2026-01",
+        "public_key": "SAdaWX5yGhVuLgeZ3lzAxTJNxufq8c3UYlCGjsUyFd0=",
+        "status": "active"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "trust-2026-02",
+        "public_key": "XiEsCYDks5/AlyETSqAhCTdO39JgwNPQPLUByNZUV6k=",
+        "status": "active"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "trust-2026-03",
+        "public_key": "F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+        "status": "active",
+        "not_before": "2027-01-01T00:00:00Z"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "trust-2026-revoked",
+        "public_key": "6yzxO/euOl9hQWih+wknLTl3HsS4UjcngV5GbK+O4WM=",
+        "status": "revoked",
+        "revocation_reason": "compromised",
+        "revoked_at": "2026-12-18T00:00:00Z"
+      }
+    ]
+  },
+  "receipts": {
+    "active_key_ok": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "trust-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "989b3f6d1982c6409fa92d3c4a12d39d",
+      "signature": "B/l1Banv8j98BcBKlnncldcHOGeAR/apAYs6H30jWa10KdmitKzTvQ2BbA9s3TXE1c/GxuQ2rJZlCDzPRR6WBg=="
+    },
+    "rotated_key_ok": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "trust-2026-02",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "60f020d33b30b64c489c8aa75c8929df",
+      "signature": "vAAJZT0rT0BOSdi1cMzvJvTrUeC0+cA9zBf1SmuezTmoC2K84KluPGWGUpm9SKcks2XZVq9ypObNYclJxmwtBw=="
+    },
+    "revoked_key": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "trust-2026-revoked",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "329f3afc558d7aa3471f068c9a550eab",
+      "signature": "6s0vNko8voPOYtnU7zxYWnd+C/SlpBl4dS2EDSHHOuegl3y4SEUebc1CQfJUj13lQU7lpaIKx4+iKi/UlxIFDA=="
+    },
+    "unknown_key_id": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "trust-2099-absent",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "566973de4ff01b7c17867bea7bb3eb75",
+      "signature": "p5oQ7miFLqp9kHvneN7QwpUnlws7BUqMKmKPw+5HAMr+JiZgSg2su41s9+SPgy81qSrnOehqB/qOaqAL6JbPAw=="
+    },
+    "future_not_before_ok": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "trust-2026-03",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "fe66f68382a9937f0e7a3ddfe54b769c",
+      "signature": "cl7akk3iFGVSRzsljH/DZFYG+1CzL8Mg6XecErX3JOiedVivHjEcKIy1DxJxsR4d6XdADnFMzae6Gmu5Ab/uAA=="
+    },
+    "tampered_signature": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "trust-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "989b3f6d1982c6409fa92d3c4a12d39d",
+      "signature": "B/l1Banv8j98BcBKlnncldcHOGeAR/apAYs6H30jWa10KdmitKzTvQ2BbA9s3TXE1c/GxuQ2rJZlCDzPRR6WBgA="
+    }
+  },
+  "expected": {
+    "active_key_ok": {
+      "ok": true,
+      "reason": "ok",
+      "key_id": "trust-2026-01"
+    },
+    "rotated_key_ok": {
+      "ok": true,
+      "reason": "ok",
+      "key_id": "trust-2026-02"
+    },
+    "revoked_key": {
+      "ok": false,
+      "reason": "key_revoked",
+      "key_id": "trust-2026-revoked"
+    },
+    "unknown_key_id": {
+      "ok": false,
+      "reason": "unknown_key_id",
+      "key_id": "trust-2099-absent"
+    },
+    "future_not_before_ok": {
+      "ok": true,
+      "reason": "ok",
+      "key_id": "trust-2026-03",
+      "note": "neither engine compares not_before to a clock; callers own that policy"
+    },
+    "tampered_signature": {
+      "ok": false,
+      "reason": "signature_invalid"
+    }
+  },
+  "malformed_stores": [
+    {
+      "name": "not_an_object",
+      "error_code": "not_an_object",
+      "document": []
+    },
+    {
+      "name": "unknown_document_field",
+      "error_code": "unknown_document_fields",
+      "document": {
+        "schema": "dirgha.trust-store/v1",
+        "keys": [],
+        "extra": 1
+      }
+    },
+    {
+      "name": "unsupported_schema",
+      "error_code": "unsupported_schema",
+      "document": {
+        "schema": "dirgha.trust-store/v2",
+        "keys": []
+      }
+    },
+    {
+      "name": "keys_not_a_list",
+      "error_code": "keys_not_a_list",
+      "document": {
+        "schema": "dirgha.trust-store/v1",
+        "keys": {}
+      }
+    },
+    {
+      "name": "entry_not_an_object",
+      "error_code": "entry_not_an_object",
+      "document": {
+        "schema": "dirgha.trust-store/v1",
+        "keys": [
+          "x"
+        ]
+      }
+    },
+    {
+      "name": "unknown_key_field",
+      "error_code": "unknown_key_fields",
+      "document": {
+        "schema": "dirgha.trust-store/v1",
+        "keys": [
+          {
+            "algorithm": "Ed25519",
+            "key_id": "trust-2026-01",
+            "public_key": "SAdaWX5yGhVuLgeZ3lzAxTJNxufq8c3UYlCGjsUyFd0=",
+            "status": "active",
+            "scope": "all"
+          }
+        ]
+      }
+    },
+    {
+      "name": "missing_key_field",
+      "error_code": "missing_key_field",
+      "document": {
+        "schema": "dirgha.trust-store/v1",
+        "keys": [
+          {
+            "algorithm": "Ed25519",
+            "key_id": "k",
+            "public_key": "SAdaWX5yGhVuLgeZ3lzAxTJNxufq8c3UYlCGjsUyFd0="
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid_key_id",
+      "error_code": "invalid_key_id",
+      "document": {
+        "schema": "dirgha.trust-store/v1",
+        "keys": [
+          {
+            "algorithm": "Ed25519",
+            "key_id": "   ",
+            "public_key": "SAdaWX5yGhVuLgeZ3lzAxTJNxufq8c3UYlCGjsUyFd0=",
+            "status": "active"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unsupported_algorithm",
+      "error_code": "unsupported_algorithm",
+      "document": {
+        "schema": "dirgha.trust-store/v1",
+        "keys": [
+          {
+            "algorithm": "ML-DSA-44",
+            "key_id": "trust-2026-01",
+            "public_key": "SAdaWX5yGhVuLgeZ3lzAxTJNxufq8c3UYlCGjsUyFd0=",
+            "status": "active"
+          }
+        ]
+      }
+    },
+    {
+      "name": "public_key_not_text",
+      "error_code": "public_key_not_text",
+      "document": {
+        "schema": "dirgha.trust-store/v1",
+        "keys": [
+          {
+            "algorithm": "Ed25519",
+            "key_id": "trust-2026-01",
+            "public_key": 7,
+            "status": "active"
+          }
+        ]
+      }
+    },
+    {
+      "name": "public_key_not_base64",
+      "error_code": "public_key_not_base64",
+      "document": {
+        "schema": "dirgha.trust-store/v1",
+        "keys": [
+          {
+            "algorithm": "Ed25519",
+            "key_id": "trust-2026-01",
+            "public_key": "not base64!",
+            "status": "active"
+          }
+        ]
+      }
+    },
+    {
+      "name": "public_key_wrong_length",
+      "error_code": "public_key_wrong_length",
+      "document": {
+        "schema": "dirgha.trust-store/v1",
+        "keys": [
+          {
+            "algorithm": "Ed25519",
+            "key_id": "trust-2026-01",
+            "public_key": "AAAA",
+            "status": "active"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unsupported_status",
+      "error_code": "unsupported_status",
+      "document": {
+        "schema": "dirgha.trust-store/v1",
+        "keys": [
+          {
+            "algorithm": "Ed25519",
+            "key_id": "trust-2026-01",
+            "public_key": "SAdaWX5yGhVuLgeZ3lzAxTJNxufq8c3UYlCGjsUyFd0=",
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    {
+      "name": "optional_field_not_string",
+      "error_code": "optional_field_not_string",
+      "document": {
+        "schema": "dirgha.trust-store/v1",
+        "keys": [
+          {
+            "algorithm": "Ed25519",
+            "key_id": "trust-2026-01",
+            "public_key": "SAdaWX5yGhVuLgeZ3lzAxTJNxufq8c3UYlCGjsUyFd0=",
+            "status": "active",
+            "not_before": 5
+          }
+        ]
+      }
+    },
+    {
+      "name": "duplicate_key_id",
+      "error_code": "duplicate_key_id",
+      "document": {
+        "schema": "dirgha.trust-store/v1",
+        "keys": [
+          {
+            "algorithm": "Ed25519",
+            "key_id": "trust-2026-01",
+            "public_key": "SAdaWX5yGhVuLgeZ3lzAxTJNxufq8c3UYlCGjsUyFd0=",
+            "status": "active"
+          },
+          {
+            "algorithm": "Ed25519",
+            "key_id": "trust-2026-01",
+            "public_key": "XiEsCYDks5/AlyETSqAhCTdO39JgwNPQPLUByNZUV6k=",
+            "status": "active"
+          }
+        ]
+      }
+    },
+    {
+      "name": "duplicate_public_key",
+      "error_code": "duplicate_public_key",
+      "document": {
+        "schema": "dirgha.trust-store/v1",
+        "keys": [
+          {
+            "algorithm": "Ed25519",
+            "key_id": "trust-2026-01",
+            "public_key": "SAdaWX5yGhVuLgeZ3lzAxTJNxufq8c3UYlCGjsUyFd0=",
+            "status": "active"
+          },
+          {
+            "algorithm": "Ed25519",
+            "key_id": "trust-2026-02",
+            "public_key": "SAdaWX5yGhVuLgeZ3lzAxTJNxufq8c3UYlCGjsUyFd0=",
+            "status": "active"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid_json",
+      "error_code": "invalid_json",
+      "json_text": "not json"
+    }
+  ],
+  "rotation": {
+    "add_key": {
+      "key_id": "trust-2026-09",
+      "public_key": "Lwp7KfU2UgBc1HIKP+es0IyFpOKc1vSNGQXidtrG/+8=",
+      "not_before": null
+    },
+    "revoke": {
+      "key_id": "trust-2026-02",
+      "at": "2026-12-22T00:00:00Z",
+      "reason": "scheduled-rotation"
+    },
+    "fingerprints": {
+      "trust-2026-01": "key:sha256:24aa2a5589edcb57fea0be3552f065de6d3a837feaccf60f8bde018fa4926b6a",
+      "trust-2026-02": "key:sha256:eeec86207f875ff654d070a8179f86becb1fda1395b3312be417542c99c6ba53",
+      "trust-2026-03": "key:sha256:6c8f8607dbe87077a62a2990ce07d94aaf749df76f87b98eb786a6d10f030765",
+      "trust-2026-revoked": "key:sha256:0cc42263abfb754678ab60fc3511210608a4b3a64b996170d96b4c21eb3cecbc"
+    }
+  }
+}

@@ -41,7 +41,7 @@ pub use receipt_kind::{
 };
 pub use trust_store::{
     lookup_trusted_key, parse_trust_store_document, parse_trust_store_json, trust_store_document,
-    TrustStoreError, TRUST_STORE_SCHEMA,
+    TrustResolveError, TrustStore, TrustStoreError, TrustedKey, TRUST_STORE_SCHEMA,
 };
 pub use ml_dsa::{
     verify_ml_dsa_signature, MlDsaSigningKey, ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN,
