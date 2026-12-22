@@ -2102,6 +2102,44 @@ export const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX IF NOT EXISTS approval_votes_ticket_nonce_idx
     ON approval_votes(ticket_nonce) WHERE ticket_nonce IS NOT NULL;
   `,
+  `
+  -- Runner job leases (G-05). A remote runner claims one queued job and holds
+  -- it under a fenced lease — owner, SHA-256 token hash, expiry — the same
+  -- fence durable automation runs use. A result is applied only under the
+  -- current, unexpired lease token; a stale or superseded token is refused.
+  -- A finished row keeps the completing lease's hash, so a duplicate delivery
+  -- replays the stored outcome instead of applying a second time. The
+  -- idempotency key is unique per workspace, so enqueuing the same job twice
+  -- returns the first row. Additive and forward-only.
+  CREATE TABLE IF NOT EXISTS runner_jobs (
+    id                TEXT PRIMARY KEY,
+    workspace_id      TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    runner_id         TEXT REFERENCES runners(id) ON DELETE SET NULL,
+    kind              TEXT NOT NULL,
+    status            TEXT NOT NULL DEFAULT 'queued'
+      CHECK (status IN ('queued','leased','succeeded','failed','cancelled')),
+    payload_json      TEXT NOT NULL DEFAULT '{}',
+    result_json       TEXT,
+    error             TEXT,
+    idempotency_key   TEXT NOT NULL,
+    attempt           INTEGER NOT NULL DEFAULT 0,
+    max_attempts      INTEGER NOT NULL DEFAULT 3,
+    lease_owner       TEXT,
+    lease_token_hash  TEXT,
+    lease_expires_at  TEXT,
+    heartbeat_at      TEXT,
+    available_at      TEXT,
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL,
+    started_at        TEXT,
+    finished_at       TEXT,
+    UNIQUE (workspace_id, idempotency_key)
+  );
+  CREATE INDEX IF NOT EXISTS runner_jobs_claim_idx
+    ON runner_jobs(workspace_id, status, available_at, created_at);
+  CREATE INDEX IF NOT EXISTS runner_jobs_runner_idx
+    ON runner_jobs(workspace_id, runner_id, created_at);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
