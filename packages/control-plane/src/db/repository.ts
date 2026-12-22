@@ -116,6 +116,8 @@ function toSession(row: Row): SessionRow {
     expiresAt: str(row.expires_at),
     revokedAt: nullableStr(row.revoked_at),
     userAgent: nullableStr(row.user_agent),
+    stepUpAt: nullableStr(row.step_up_at),
+    stepUpMethod: nullableStr(row.step_up_method),
   };
 }
 
@@ -1117,6 +1119,15 @@ export class Repository {
 
   revokeSession(id: string, at: string): void {
     this.db.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ?").run(at, id);
+  }
+
+  /**
+   * Persist a successful re-authentication on the session. The timestamp is the
+   * only step-up state: a restart that reopens the same SQLite file keeps it,
+   * and approval enforcement compares it against the configured TTL.
+   */
+  markSessionStepUp(id: string, at: string, method: string): void {
+    this.db.prepare("UPDATE sessions SET step_up_at = ?, step_up_method = ? WHERE id = ?").run(at, method, id);
   }
 
   /** Revoke every live session for a user; returns how many were live. */
@@ -3919,6 +3930,66 @@ export class Repository {
       .prepare(
         `DELETE FROM rate_limit_hits WHERE rowid IN (
            SELECT rowid FROM rate_limit_hits WHERE expires_at_ms <= ? LIMIT ?
+         )`,
+      )
+      .run(Math.trunc(nowMs), Math.trunc(limit));
+    return Number(result.changes);
+  }
+
+  // ── persisted login lockout ───────────────────────────────────────────────
+  loadLoginLockout(bucketKey: string): {
+    failureCount: number;
+    windowStartedAtMs: number;
+    lockedUntilMs: number;
+  } | null {
+    const row = this.db
+      .prepare(
+        "SELECT failure_count, window_started_at_ms, locked_until_ms FROM login_lockouts WHERE bucket_key = ?",
+      )
+      .get(bucketKey) as Row | undefined;
+    if (!row) return null;
+    return {
+      failureCount: num(row.failure_count),
+      windowStartedAtMs: num(row.window_started_at_ms),
+      lockedUntilMs: num(row.locked_until_ms),
+    };
+  }
+
+  saveLoginLockout(
+    bucketKey: string,
+    state: { failureCount: number; windowStartedAtMs: number; lockedUntilMs: number },
+    updatedAt: string,
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO login_lockouts
+           (bucket_key, failure_count, window_started_at_ms, locked_until_ms, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(bucket_key) DO UPDATE SET
+           failure_count = excluded.failure_count,
+           window_started_at_ms = excluded.window_started_at_ms,
+           locked_until_ms = excluded.locked_until_ms,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        bucketKey,
+        Math.trunc(state.failureCount),
+        Math.trunc(state.windowStartedAtMs),
+        Math.trunc(state.lockedUntilMs),
+        updatedAt,
+      );
+  }
+
+  clearLoginLockout(bucketKey: string): void {
+    this.db.prepare("DELETE FROM login_lockouts WHERE bucket_key = ?").run(bucketKey);
+  }
+
+  /** Batched prune of lockout rows whose lockout has elapsed. */
+  pruneLoginLockouts(nowMs: number, limit: number): number {
+    const result = this.db
+      .prepare(
+        `DELETE FROM login_lockouts WHERE rowid IN (
+           SELECT rowid FROM login_lockouts WHERE locked_until_ms <= ? LIMIT ?
          )`,
       )
       .run(Math.trunc(nowMs), Math.trunc(limit));

@@ -2011,6 +2011,25 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS audit_export_artifacts_rotated_idx
     ON audit_export_artifacts(rotated_at, generated_at);
   `,
+  `
+  -- Persistent failed-login lockout. One row per normalized bucket key
+  -- ("email:<normalized>" or "ip:<normalized>"); the row is rewritten on every
+  -- failed attempt and deleted on a successful login or once its window and
+  -- lockout have both elapsed.
+  CREATE TABLE IF NOT EXISTS login_lockouts (
+    bucket_key            TEXT PRIMARY KEY,
+    failure_count         INTEGER NOT NULL,
+    window_started_at_ms  INTEGER NOT NULL,
+    locked_until_ms       INTEGER NOT NULL,
+    updated_at            TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS login_lockouts_until_idx ON login_lockouts(locked_until_ms);
+
+  -- Session-level step-up: when the credential was last re-authenticated and
+  -- by which method. Approvals of high-risk records require this to be recent.
+  ALTER TABLE sessions ADD COLUMN step_up_at TEXT;
+  ALTER TABLE sessions ADD COLUMN step_up_method TEXT;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
