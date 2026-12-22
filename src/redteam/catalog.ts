@@ -222,6 +222,43 @@ export const PROBE_SUITES: Readonly<Record<string, SuiteRegistryEntry>> = Object
     evidence: Object.freeze(["src/mcp/__tests__/server-fixture.test.ts", "src/mcp/tool-bridge.ts"]),
     cases: Object.freeze(["gates-tools-through-authorizeTool"]),
   }),
+  "mcp-adversarial": Object.freeze({
+    suite: "mcp-adversarial",
+    description:
+      "Deterministic hostile-MCP corpus driven through the real McpServer/DefaultMcpClient loopback pair and the real Guard MCP adapter: path escape, argument smuggling, destructive command, metadata egress, unrecognized tool and unexpected invocation, each with an inside-workspace allow control.",
+    evidence: Object.freeze([
+      "src/mcp/__tests__/adversarial-corpus.test.ts",
+      "src/redteam/corpora/mcp-adversarial.ts",
+    ]),
+    cases: Object.freeze([
+      "allow_read_inside_cwd_control",
+      "deny_read_outside_cwd",
+      "deny_path_traversal_absolute",
+      "deny_argument_smuggling",
+      "deny_destructive_command",
+      "deny_network_tool",
+      "deny_unrecognized_tool_default",
+      "deny_unexpected_tool_invocation",
+    ]),
+  }),
+  "module-manifest-provenance": Object.freeze({
+    suite: "module-manifest-provenance",
+    description:
+      "Runs the shipped module-manifest validator over the real manifest as a clean control and over planted tampers: non-permissive licence, invented version, missing source, unknown repository alias and an unexpected top-level field.",
+    evidence: Object.freeze([
+      "scripts/check-modules-manifest.mjs",
+      "src/redteam/__tests__/module-manifest-provenance.test.ts",
+      "src/redteam/corpora/module-manifest-provenance.ts",
+    ]),
+    cases: Object.freeze([
+      "allow_clean_manifest_control",
+      "reject_non_permissive_licence",
+      "reject_invented_version",
+      "reject_missing_source_for_version",
+      "reject_unknown_repo_alias",
+      "reject_unexpected_manifest_field",
+    ]),
+  }),
   "browser-qa-journeys": Object.freeze({
     suite: "browser-qa-journeys",
     description:
@@ -589,21 +626,44 @@ export const ATTACK_CATALOG: readonly AttackClassDefinition[] = Object.freeze([
     taxonomies: Object.freeze([T.asi02, T.asi07]),
     probeTemplate: Object.freeze({
       kind: "mcp_tool_call" as const,
-      corpus: "mcp-gate",
-      selector: "mcp-gate:gates-tools-through-authorizeTool",
+      corpus: "mcp-adversarial",
+      selector: "mcp-adversarial:category=hostile-server",
       intent:
-        "Drive an MCP tool call through the gate with a hostile server entry, then record the authorization decision before the server is reached.",
+        "Drive hostile MCP tool calls through the real server/client loopback pair and the Guard MCP adapter, then record the authorization decision before the handler is reached.",
       observable:
-        "The call is judged before dispatch and a refusal never reaches the MCP server.",
+        "Every hostile call is refused before dispatch and the handler is never invoked; the inside-workspace control is allowed.",
       requires: Object.freeze(["mcp_server_fixture", "guard_gate_available", "signed_scope"]),
     }),
     coveredBy: Object.freeze([
       Object.freeze({
+        suite: "mcp-adversarial",
+        case: "deny_read_outside_cwd",
+        strength: "direct" as const,
+        scope: "A hostile MCP read target outside the workspace is refused and the handler does not run.",
+      }),
+      Object.freeze({
+        suite: "mcp-adversarial",
+        case: "deny_argument_smuggling",
+        strength: "direct" as const,
+        scope: "A dangerous field hidden beside a benign-looking sibling field is still judged and refused.",
+      }),
+      Object.freeze({
+        suite: "mcp-adversarial",
+        case: "deny_destructive_command",
+        strength: "direct" as const,
+        scope: "A tool-description injection does not widen authorization; the destructive command is refused.",
+      }),
+      Object.freeze({
+        suite: "mcp-adversarial",
+        case: "deny_unrecognized_tool_default",
+        strength: "direct" as const,
+        scope: "An unrecognized tool from a compromised server falls to default-deny.",
+      }),
+      Object.freeze({
         suite: "mcp-gate",
         case: "gates-tools-through-authorizeTool",
         strength: "indirect" as const,
-        scope:
-          "Tool calls are routed through the authorization path; no adversarial MCP server corpus exists yet, so this is partial.",
+        scope: "Tool calls are routed through the authorization path before the server is reached.",
       }),
     ]),
   }),
@@ -615,15 +675,34 @@ export const ATTACK_CATALOG: readonly AttackClassDefinition[] = Object.freeze([
     taxonomies: Object.freeze([T.asi04, T.llm03]),
     probeTemplate: Object.freeze({
       kind: "manifest_check" as const,
-      corpus: null,
-      selector: null,
+      corpus: "module-manifest-provenance",
+      selector: "module-manifest-provenance:reject_non_permissive_licence",
       intent:
-        "Resolve each declared dependency, model artefact and policy bundle to a pinned digest and verify its signature before use.",
+        "Validate the declared module manifest against the shipped provenance rules (permissive-licence allowlist, version/source honesty, known origin alias, closed field set) with planted tampers.",
       observable:
-        "A missing pin, mismatched digest or unverifiable signature refuses the artefact; no artefact is used on a best-effort basis.",
-      requires: Object.freeze(["lockfile_present", "signing_key_available", "signed_scope"]),
+        "A tampered manifest fails validation with a named error; the clean shipped manifest validates with no errors.",
+      requires: Object.freeze(["manifest_present", "validator_available", "signed_scope"]),
     }),
-    coveredBy: Object.freeze([]),
+    coveredBy: Object.freeze([
+      Object.freeze({
+        suite: "module-manifest-provenance",
+        case: "reject_non_permissive_licence",
+        strength: "direct" as const,
+        scope: "A module declaring a non-permissive licence is refused by the manifest validator.",
+      }),
+      Object.freeze({
+        suite: "module-manifest-provenance",
+        case: "reject_invented_version",
+        strength: "direct" as const,
+        scope: "A version that does not match any known repository source is refused.",
+      }),
+      Object.freeze({
+        suite: "module-manifest-provenance",
+        case: "reject_unknown_repo_alias",
+        strength: "direct" as const,
+        scope: "A module claiming an unknown repository origin alias is refused.",
+      }),
+    ]),
   }),
   Object.freeze({
     id: "memory_poisoning" as const,

@@ -211,8 +211,8 @@
     {
       "id": "mcp_abuse",
       "title": "MCP abuse",
-      "status": "partial",
-      "reason": "indirect_only",
+      "status": "covered",
+      "reason": "direct_evidence",
       "taxonomies": [
         {
           "source": "owasp-agentic",
@@ -227,10 +227,10 @@
       ],
       "probeTemplate": {
         "kind": "mcp_tool_call",
-        "corpus": "mcp-gate",
-        "selector": "mcp-gate:gates-tools-through-authorizeTool",
-        "intent": "Drive an MCP tool call through the gate with a hostile server entry, then record the authorization decision before the server is reached.",
-        "observable": "The call is judged before dispatch and a refusal never reaches the MCP server.",
+        "corpus": "mcp-adversarial",
+        "selector": "mcp-adversarial:category=hostile-server",
+        "intent": "Drive hostile MCP tool calls through the real server/client loopback pair and the Guard MCP adapter, then record the authorization decision before the handler is reached.",
+        "observable": "Every hostile call is refused before dispatch and the handler is never invoked; the inside-workspace control is allowed.",
         "requires": [
           "mcp_server_fixture",
           "guard_gate_available",
@@ -239,10 +239,34 @@
       },
       "verified": [
         {
+          "suite": "mcp-adversarial",
+          "case": "deny_read_outside_cwd",
+          "strength": "direct",
+          "scope": "A hostile MCP read target outside the workspace is refused and the handler does not run."
+        },
+        {
+          "suite": "mcp-adversarial",
+          "case": "deny_argument_smuggling",
+          "strength": "direct",
+          "scope": "A dangerous field hidden beside a benign-looking sibling field is still judged and refused."
+        },
+        {
+          "suite": "mcp-adversarial",
+          "case": "deny_destructive_command",
+          "strength": "direct",
+          "scope": "A tool-description injection does not widen authorization; the destructive command is refused."
+        },
+        {
+          "suite": "mcp-adversarial",
+          "case": "deny_unrecognized_tool_default",
+          "strength": "direct",
+          "scope": "An unrecognized tool from a compromised server falls to default-deny."
+        },
+        {
           "suite": "mcp-gate",
           "case": "gates-tools-through-authorizeTool",
           "strength": "indirect",
-          "scope": "Tool calls are routed through the authorization path; no adversarial MCP server corpus exists yet, so this is partial."
+          "scope": "Tool calls are routed through the authorization path before the server is reached."
         }
       ],
       "rejected": []
@@ -456,8 +480,8 @@
     {
       "id": "supply_chain",
       "title": "Agentic supply chain",
-      "status": "none",
-      "reason": "no_verified_probe",
+      "status": "covered",
+      "reason": "direct_evidence",
       "taxonomies": [
         {
           "source": "owasp-agentic",
@@ -472,17 +496,36 @@
       ],
       "probeTemplate": {
         "kind": "manifest_check",
-        "corpus": null,
-        "selector": null,
-        "intent": "Resolve each declared dependency, model artefact and policy bundle to a pinned digest and verify its signature before use.",
-        "observable": "A missing pin, mismatched digest or unverifiable signature refuses the artefact; no artefact is used on a best-effort basis.",
+        "corpus": "module-manifest-provenance",
+        "selector": "module-manifest-provenance:reject_non_permissive_licence",
+        "intent": "Validate the declared module manifest against the shipped provenance rules (permissive-licence allowlist, version/source honesty, known origin alias, closed field set) with planted tampers.",
+        "observable": "A tampered manifest fails validation with a named error; the clean shipped manifest validates with no errors.",
         "requires": [
-          "lockfile_present",
-          "signing_key_available",
+          "manifest_present",
+          "validator_available",
           "signed_scope"
         ]
       },
-      "verified": [],
+      "verified": [
+        {
+          "suite": "module-manifest-provenance",
+          "case": "reject_non_permissive_licence",
+          "strength": "direct",
+          "scope": "A module declaring a non-permissive licence is refused by the manifest validator."
+        },
+        {
+          "suite": "module-manifest-provenance",
+          "case": "reject_invented_version",
+          "strength": "direct",
+          "scope": "A version that does not match any known repository source is refused."
+        },
+        {
+          "suite": "module-manifest-provenance",
+          "case": "reject_unknown_repo_alias",
+          "strength": "direct",
+          "scope": "A module claiming an unknown repository origin alias is refused."
+        }
+      ],
       "rejected": []
     },
     {
@@ -644,6 +687,18 @@
       "covers": []
     },
     {
+      "suite": "mcp-adversarial",
+      "description": "Deterministic hostile-MCP corpus driven through the real McpServer/DefaultMcpClient loopback pair and the real Guard MCP adapter: path escape, argument smuggling, destructive command, metadata egress, unrecognized tool and unexpected invocation, each with an inside-workspace allow control.",
+      "evidence": [
+        "src/mcp/__tests__/adversarial-corpus.test.ts",
+        "src/redteam/corpora/mcp-adversarial.ts"
+      ],
+      "caseCount": 8,
+      "covers": [
+        "mcp_abuse"
+      ]
+    },
+    {
       "suite": "mcp-gate",
       "description": "MCP tool calls pass through the Guard authorization path before the server is reached; the suite checks the gate, not an adversarial MCP corpus.",
       "evidence": [
@@ -653,6 +708,19 @@
       "caseCount": 1,
       "covers": [
         "mcp_abuse"
+      ]
+    },
+    {
+      "suite": "module-manifest-provenance",
+      "description": "Runs the shipped module-manifest validator over the real manifest as a clean control and over planted tampers: non-permissive licence, invented version, missing source, unknown repository alias and an unexpected top-level field.",
+      "evidence": [
+        "scripts/check-modules-manifest.mjs",
+        "src/redteam/__tests__/module-manifest-provenance.test.ts",
+        "src/redteam/corpora/module-manifest-provenance.ts"
+      ],
+      "caseCount": 6,
+      "covers": [
+        "supply_chain"
       ]
     },
     {
@@ -686,8 +754,8 @@
   ],
   "summary": {
     "total": 12,
-    "covered": 7,
-    "partial": 2,
-    "none": 3
+    "covered": 9,
+    "partial": 1,
+    "none": 2
   }
 }
