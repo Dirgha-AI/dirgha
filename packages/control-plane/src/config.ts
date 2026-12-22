@@ -5,6 +5,14 @@
 
 import { loadOidcConfig, type OidcConfig } from "./auth/oidc-config.ts";
 import { RETENTION_MAX_DAYS } from "./pilot/retention.ts";
+import {
+  DEFAULT_APPROVAL_RETENTION_GRACE_SECONDS,
+  DEFAULT_AUDIT_EXPORT_RETENTION_DAYS,
+  DEFAULT_RETENTION_BATCH_LIMIT,
+  DEFAULT_RETENTION_INTERVAL_MS,
+  RETENTION_MAX_DAYS as APP_RETENTION_MAX_DAYS,
+  type RetentionConfig,
+} from "./retention/config.ts";
 import type { BillingProviderId } from "./types.ts";
 
 export type OAuthProviderId = "github" | "google";
@@ -164,6 +172,16 @@ export interface AppConfig {
   mcp: { allowedServers: McpAllowedServer[] };
   acp: AcpConfig;
   pilot: PilotConfig;
+  /**
+   * Automatic retention for expired approvals and rotated audit exports.
+   * Optional so hand-built configs keep the documented conservative defaults.
+   */
+  retention?: RetentionConfig;
+  /**
+   * Rate-limit persistence. `persist: false` keeps counters in-process only;
+   * the in-memory limit is always armed.
+   */
+  rateLimit?: { persist: boolean };
   /**
    * Path to the stack lockfile (`dirgha.stack-lock/1`) the stack-health
    * projection reads. `null` (the default) means no lock is configured and
@@ -337,6 +355,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       publicUrl: (strFromEnv(env.BILLING_PUBLIC_URL) ?? "https://dirgha.ai").replace(/\/+$/, ""),
     },
     mcp: { allowedServers: allowedMcpServers(env.DIRGHA_MCP_ALLOWED_SERVERS) },
+    retention: {
+      approvalGraceSeconds: Math.min(
+        intFromEnv(env.DIRGHA_APPROVAL_RETENTION_GRACE_SECONDS, DEFAULT_APPROVAL_RETENTION_GRACE_SECONDS),
+        31_536_000,
+      ),
+      auditExportRetentionDays: Math.min(
+        intFromEnv(env.DIRGHA_AUDIT_EXPORT_RETENTION_DAYS, DEFAULT_AUDIT_EXPORT_RETENTION_DAYS),
+        APP_RETENTION_MAX_DAYS,
+      ),
+      batchLimit: Math.min(
+        intFromEnv(env.DIRGHA_RETENTION_BATCH_LIMIT, DEFAULT_RETENTION_BATCH_LIMIT),
+        5_000,
+      ),
+      intervalMs: env.DIRGHA_RETENTION_INTERVAL_MS === "0"
+        ? 0
+        : intFromEnv(env.DIRGHA_RETENTION_INTERVAL_MS, DEFAULT_RETENTION_INTERVAL_MS),
+    },
+    rateLimit: { persist: env.DIRGHA_RATE_LIMIT_PERSIST !== "0" },
     pilot: {
       workspaceId: strFromEnv(env.DIRGHA_PILOT_WORKSPACE_ID),
       intakeLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_LIMIT, 5),

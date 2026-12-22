@@ -18,7 +18,7 @@ import { isRecord, requireString } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
 import { ApiError, badRequest, tooManyRequests } from "../http/errors.ts";
 import { safeEqualHex } from "../http/guards.ts";
-import { SlidingWindowLimiter } from "../http/rate-limit.ts";
+import { limiterFor, type SlidingWindowLimiter } from "../http/rate-limit.ts";
 import { newId } from "../lib/crypto.ts";
 import type { LeadInterest, LeadRow, LeadStatus } from "../types.ts";
 
@@ -325,8 +325,8 @@ function tokenLimiterGuard(
 }
 
 export function registerLeadRoutes(router: Router, ctx: AppContext): void {
-  const limiter = new SlidingWindowLimiter(SUBMIT_LIMIT, WINDOW_MS);
-  const tokenLimiter = new SlidingWindowLimiter(TOKEN_LIMIT, WINDOW_MS);
+  const limiter = limiterFor(ctx, "leads.submit", SUBMIT_LIMIT, WINDOW_MS);
+  const tokenLimiter = limiterFor(ctx, "leads.token", TOKEN_LIMIT, WINDOW_MS);
 
   router.post("/api/v1/leads", async (request) => {
     // Validate before counting: a typo is answered honestly instead of spending

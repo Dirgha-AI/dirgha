@@ -17,7 +17,7 @@ import type { AppContext, RequestContext } from "../http/context.ts";
 import { optionalString, requireString } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
 import { badRequest, tooManyRequests } from "../http/errors.ts";
-import { SlidingWindowLimiter } from "../http/rate-limit.ts";
+import { limiterFor } from "../http/rate-limit.ts";
 import { newId, sha256Hex } from "../lib/crypto.ts";
 import { normalizeLeadEmail, normalizeSource } from "../leads/routes.ts";
 import { deliverContactWebhook } from "./webhook.ts";
@@ -120,7 +120,7 @@ function contactView(row: ContactSubmissionRow): Record<string, unknown> {
 }
 
 export function registerContactRoutes(router: Router, ctx: AppContext): void {
-  const limiter = new SlidingWindowLimiter(SUBMIT_LIMIT, SUBMIT_WINDOW_MS);
+  const limiter = limiterFor(ctx, "contact.submit", SUBMIT_LIMIT, SUBMIT_WINDOW_MS);
 
   router.post("/api/contact", async (request) => {
     // Validation first: a typo is answered with the field's rule instead of

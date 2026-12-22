@@ -280,8 +280,19 @@ export function registerTraceRoutes(router: Router, _ctx: AppContext): void {
       throw badRequest('Query parameter "format" must be one of json, ndjson');
     }
     const bundle = buildBundle(ctx, workspaceId, workspace, filter);
+    // Register the exact bytes handed out. A newer export rotates this row;
+    // only rotated rows are ever retention-eligible.
+    const payloadText = format === "ndjson" ? auditExportToNdjson(bundle) : JSON.stringify(bundle);
+    ctx.repo.recordAuditExportArtifact({
+      id: newId("aexp"),
+      workspaceId,
+      format,
+      bodyDigest: bundle.bundleDigest,
+      generatedAt: bundle.generatedAt,
+      payload: payloadText.length <= 4_000_000 ? payloadText : null,
+    });
     if (format === "ndjson") {
-      return writeText(ctx, auditExportToNdjson(bundle), {
+      return writeText(ctx, payloadText, {
         "content-type": "application/x-ndjson; charset=utf-8",
         "x-dirgha-bundle-digest": bundle.bundleDigest,
       });
