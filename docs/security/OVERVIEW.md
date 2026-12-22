@@ -157,10 +157,16 @@ Roles: `owner` > `admin` > `approver` > `viewer`, enforced per endpoint
 - **Per-decision receipts.** TS Guard decisions can embed a canonical
   `guard.decision` receipt in the hash-chained decision log, and the log
   head is pinned with a signed `dirgha.guard.decision-log.head.v1` record
-  (`count` + `head`) so prefix truncation is detectable.
+  (`count` + `head`) so prefix truncation is detectable. Default product
+  entry points construct that log through `createDefaultGuardDecisionLog`
+  (`DIRGHA_GUARD_LOG` or `~/.dirgha/audit/guard-decisions.jsonl`), signing
+  every record when a local Dirgha ID key exists and writing unsigned
+  records otherwise. The bundled WASM verdict can be receipted through the
+  same log (`enforceWasmGate`, used by `dirgha guard check --wasm-gate`);
+  the native Rust gate still does not emit canonical receipts.
   (`src/safety/guard/decision-receipt.ts`; `src/safety/guard/decision-log.ts`;
-  `docs/GUARD.md` §3.) WASM/Rust gate decisions do not emit canonical
-  receipts yet.
+  `src/safety/guard/default-log.ts`; `src/safety/guard/wasm-gate.ts`;
+  `docs/GUARD.md` §3.)
 - **Findings become rules, with a human in the loop.** A confirmed scan
   finding maps to a proposed `deny`/`ask` Guard rule; applying it requires a
   digest-bound approval and emits approval/application receipts.
