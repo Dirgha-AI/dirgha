@@ -7,7 +7,7 @@
 import type { AppContext, RequestContext } from "../http/context.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
 import { badRequest, conflict, forbidden, notFound } from "../http/errors.ts";
-import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
+import { attributeRequestWorkspace, requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
 import { canonicalizeJcs, newId, sha256Hex, signManifest } from "../lib/crypto.ts";
 import type { PolicyRow } from "../types.ts";
@@ -100,6 +100,7 @@ function readPolicy(
   const role = workspaceRoleOf(ctx, identity, policy.workspaceId);
   if (!role || ROLE_RANK[role] < ROLE_RANK.viewer) throw notFound("Policy not found");
   if (ROLE_RANK[role] < ROLE_RANK[minimum]) throw forbidden(`Requires role ${minimum} or higher`);
+  attributeRequestWorkspace(ctx, policy.workspaceId);
   return policy;
 }
 

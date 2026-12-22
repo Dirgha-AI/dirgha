@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,7 @@ import { matchSkills } from "../matcher.js";
 import { learnCommand } from "../../cli/slash/learn.js";
 import { loadEvalSuite, toEvalTasks } from "../../eval/suite.js";
 import { runEvalSuite } from "../../eval/runner.js";
-import { verifyArtifact } from "../../eval/verifier.js";
+import { verifyArtifact, verifyCommand } from "../../eval/verifier.js";
 
 const tempDirs: string[] = [];
 
@@ -69,10 +69,26 @@ describe("/learn skill distillation", () => {
 
   it("passes the shipped skill-learn eval fixture through the eval harness", async () => {
     const here = dirname(fileURLToPath(import.meta.url));
-    const suitePath = resolve(here, "../../../datasets/eval/skill-learn.json");
+    const repoRoot = resolve(here, "../../..");
+    const suitePath = join(repoRoot, "datasets/eval/skill-learn.json");
+    const fixturesRoot = join(repoRoot, "datasets/eval/fixtures/skill-learn/good");
     const suite = await loadEvalSuite(suitePath);
     const tasks = toEvalTasks(suite);
-    expect(tasks).toHaveLength(1);
+    expect(tasks).toHaveLength(8);
+
+    const stageFixture = async (dir: string, target: string): Promise<void> => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const source = join(dir, entry.name);
+        const destination = join(target, entry.name);
+        if (entry.isDirectory()) {
+          await mkdir(destination, { recursive: true });
+          await stageFixture(source, destination);
+        } else if (entry.isFile()) {
+          await mkdir(target, { recursive: true });
+          await writeFile(destination, await readFile(source));
+        }
+      }
+    };
 
     const outcome = await runEvalSuite({
       suiteName: suite.name,
@@ -82,21 +98,25 @@ describe("/learn skill distillation", () => {
         const started = Date.now();
         const root = await tempDir("dirgha-learn-eval-");
         try {
-          await distillSkill({
-            name: "release-checklist",
-            messages: FIXTURE_MESSAGES,
-            sourceLabel: "eval fixture",
-            cwd: root,
-            userHome: root,
-          });
-          const check = task.expectedArtifact
-            ? await verifyArtifact(root, task.expectedArtifact)
-            : { ok: true, reason: "no artifact check" };
+          await stageFixture(join(fixturesRoot, task.id), root);
+          const checks = [];
+          if (task.expectedArtifact) {
+            checks.push(await verifyArtifact(root, task.expectedArtifact));
+          }
+          if (task.acceptCommand) {
+            checks.push(
+              await verifyCommand(root, task.acceptCommand, {
+                timeoutMs: task.timeoutMs,
+                env: { DIRGHA_EVAL_REPO_ROOT: repoRoot },
+              }),
+            );
+          }
+          const ok = checks.length > 0 && checks.every((check) => check.ok);
           return {
             result: {
               taskId: task.id,
-              ok: check.ok,
-              reason: check.reason,
+              ok,
+              reason: checks.map((check) => check.reason).join("; ") || "no check",
               durationMs: Date.now() - started,
             },
           };
@@ -107,8 +127,11 @@ describe("/learn skill distillation", () => {
     });
 
     expect(outcome.stoppedReason).toBe("completed");
-    expect(outcome.report.total).toBe(1);
-    expect(outcome.report.passed).toBe(1);
+    expect(outcome.report.results.map((result) => result.taskId)).toEqual(
+      expect.arrayContaining(tasks.map((task) => task.id)),
+    );
+    expect(outcome.report.total).toBe(8);
+    expect(outcome.report.passed).toBe(8);
     expect(outcome.report.failed).toBe(0);
   });
 

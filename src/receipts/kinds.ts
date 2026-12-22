@@ -34,6 +34,8 @@ const APPSEC_HEAL_PROPOSAL_SCHEMA = "dirgha.appsec.heal-proposal.v1";
 const CAMPAIGN_RECEIPT_SCHEMA = "dirgha.redteam.campaign-receipt/1";
 /** `src/redteam/scope.ts` — REDTEAM_SCOPE_SCHEMA. */
 const REDTEAM_SCOPE_SCHEMA = "dirgha.redteam.scope/1";
+/** `src/redteam/archive.ts` — ARCHIVE_ENTRY_SCHEMA. */
+const ARCHIVE_ENTRY_SCHEMA = "dirgha.redteam.archive-entry/1";
 /** `src/mail/types.ts` — MAIL_RECEIPT_PAYLOAD_SCHEMA. */
 const MAIL_RECEIPT_PAYLOAD_SCHEMA = "dirgha.mail.send-receipt-payload/v1";
 
@@ -224,6 +226,27 @@ const KIND_SPECS: readonly ReceiptKindSpec[] = [
     summarize: (payload) => ({
       ...pick(payload, ["scope_id", "issued_at", "expires_at"]),
       ...(Array.isArray(payload.targets) ? { target_count: payload.targets.length } : {}),
+    }),
+  },
+  {
+    kind: "redteam.archive",
+    title: "Red-team self-modification archive entry",
+    matches: (payload) => payload.schema === ARCHIVE_ENTRY_SCHEMA,
+    summarize: (payload) => ({
+      ...pick(payload, [
+        "entryId",
+        "sequence",
+        "event",
+        "kind",
+        "title",
+        "patchSha256",
+        "status",
+        "referenceEntryId",
+        "score",
+        "scoreDelta",
+        "rollbackOf",
+        "recordedAt",
+      ]),
     }),
   },
   {

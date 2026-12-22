@@ -24,6 +24,19 @@ export function safeEqualHex(a: string, b: string): boolean {
   return timingSafeEqual(left, right);
 }
 
+/**
+ * Tag the current request with a workspace whose authority was just proven.
+ * Call this only after authentication/authorization succeeded and only with
+ * an internal workspace id derived from the credential or a verified record —
+ * never with raw client input (path/query/body). `app.ts` forwards it to the
+ * metrics registry for per-workspace request counts and latency.
+ */
+export function attributeRequestWorkspace(ctx: RequestContext, workspaceId: string): void {
+  const trimmed = workspaceId.trim();
+  if (trimmed.length === 0) return;
+  ctx.metricsWorkspaceId = trimmed;
+}
+
 export function bearerToken(ctx: RequestContext): string | undefined {
   const header = ctx.req.headers.authorization;
   if (typeof header !== "string") return undefined;
@@ -62,6 +75,9 @@ export function resolveIdentity(ctx: RequestContext): Identity | undefined {
       workspaceId: token.workspaceId,
       role: token.role,
     };
+    // An API token is bound to one workspace, so its validated identity
+    // attributes the request even on identity-only routes.
+    attributeRequestWorkspace(ctx, token.workspaceId);
     return ctx.identity;
   }
 
@@ -109,11 +125,15 @@ export function requireWorkspaceRole(
   if (identity.kind === "token") {
     if (identity.workspaceId !== workspaceId) throw forbidden("API token is bound to another workspace");
     requireRole(identity, role);
+    attributeRequestWorkspace(ctx, workspaceId);
     return identity.role as Role;
   }
   const memberRole = ctx.repo.memberRole(workspaceId, identity.userId);
   if (!memberRole) throw forbidden("Not a member of this workspace");
   if (ROLE_RANK[memberRole] < ROLE_RANK[role]) throw forbidden(`Requires role ${role} or higher`);
+  // Attribute to the workspace actually authorised for this request (never
+  // the user's first membership), and only after the check passes.
+  attributeRequestWorkspace(ctx, workspaceId);
   return memberRole;
 }
 

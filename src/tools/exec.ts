@@ -22,13 +22,25 @@ import type { SandboxAdapter } from "../safety/sandbox/iface.js";
 import { resolveSandboxPolicy } from "../safety/sandbox/policy.js";
 import type { Runner } from "../runner/iface.js";
 import { durableRunnerEnabled, getAgentRunner } from "../runner/agent-bridge.js";
-import type { PermissionDecision, PermissionEngine } from "./permission.js";
+import type {
+  PermissionCheck,
+  PermissionDecision,
+  PermissionEngine,
+} from "./permission.js";
 import { safeEnvironment } from "../utils/env.js";
 import { selectSandbox } from "../safety/sandbox/select.js";
 import {
   createRuntimePermissionEngine,
   extractToolIntent,
+  type RuntimeEnforceOptions,
 } from "../safety/lokahi-runtime.js";
+import type { GuardDecisionLog } from "../safety/guard/decision-log.js";
+import {
+  enforceRuntimePermissionDecision,
+  RUNTIME_PERMISSION_MODULE,
+  type RuntimeDecisionEnforceResult,
+} from "../safety/guard/runtime-receipts.js";
+import { translateToolCall } from "../safety/guard/adapters.js";
 import { isReadOnlyMode, type Mode } from "../context/mode.js";
 import { isMutatingToolCall } from "../context/mode-enforcement.js";
 import {
@@ -60,6 +72,14 @@ export interface ToolExecutorOptions {
   log?: ToolContext["log"];
   onProgress?: (toolId: string, message: string) => void;
   permission?: PermissionEngine;
+  /**
+   * Optional canonical Guard decision log. When the permission engine exposes
+   * async `enforceCall`/`enforceCheck` methods, each executed call's verdict
+   * is appended exactly once (and receipted when the log has a signer),
+   * including builtin and MCP-bridged tools. Also forwarded to the auto-wired
+   * runtime engine when no explicit `permission` is supplied.
+   */
+  guardLog?: GuardDecisionLog;
   /** Execution mode; plan/verify/ask hard-deny mutating calls in the
    *  executor itself (defense in depth for direct executor callers). */
   executionMode?: Mode;
@@ -113,6 +133,17 @@ function governedMetadata(result: GovernedActionResult): Record<string, unknown>
   };
 }
 
+type AsyncPermissionEngine = PermissionEngine & {
+  enforceCall?: (
+    call: ToolCall,
+    opts?: RuntimeEnforceOptions,
+  ) => Promise<RuntimeDecisionEnforceResult>;
+  enforceCheck?: (
+    req: PermissionCheck,
+    opts?: RuntimeEnforceOptions,
+  ) => Promise<RuntimeDecisionEnforceResult>;
+};
+
 function toolError(kind: ToolErrorKind, message: string, opts: { durationMs?: number; fatal_to_loop?: boolean; cause?: unknown } = {}): ToolResult {
   const r = internalError(kind, message);
   if (opts.durationMs !== undefined) r.durationMs = opts.durationMs;
@@ -160,6 +191,7 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
   if (!permission) {
     const resolved = resolveModulesConfig();
     if (
+      opts.guardLog !== undefined ||
       resolved.orgLocked ||
       resolved.modules.lokahi.mode !== "off" ||
       resolved.modules.arniko.enabled ||
@@ -169,6 +201,10 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
       permission = createRuntimePermissionEngine({
         cwd: opts.cwd,
         modules: resolved.modules,
+        ...(opts.executionMode !== undefined
+          ? { executionMode: opts.executionMode }
+          : {}),
+        ...(opts.guardLog !== undefined ? { guardLog: opts.guardLog } : {}),
         onAdvisory: (msg) => {
           opts.log?.("warn", msg);
         },
@@ -189,8 +225,13 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
     ruleIds: [`mode-${String(executionMode)}`],
   });
 
+  const isPlanBlocked = (call: ToolCall): boolean =>
+    executionMode !== undefined &&
+    isReadOnlyMode(executionMode) &&
+    isMutatingToolCall(call);
+
   const checkPermission = (call: ToolCall): PermissionDecision => {
-    if (executionMode && isReadOnlyMode(executionMode) && isMutatingToolCall(call)) {
+    if (isPlanBlocked(call)) {
       return planBlocked(call);
     }
     if (!permission) {
@@ -199,6 +240,75 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
     return permission.checkCall
       ? permission.checkCall(call)
       : permission.check(extractToolIntent(call, opts.cwd).check);
+  };
+
+  /**
+   * Execute-time permission evaluation. Prefers the runtime engine's async
+   * `enforce*` path so the verdict is receipted exactly once when the engine
+   * was created with a `guardLog`. Engines that only implement the sync
+   * `PermissionEngine` interface keep the existing `checkCall`/`check`
+   * behaviour. Plan-mode blocks are receipted directly when the executor owns
+   * a `guardLog`.
+   */
+  const evaluateForExecute = async (
+    call: ToolCall,
+    startedAt: number,
+  ): Promise<PermissionDecision> => {
+    if (isPlanBlocked(call)) {
+      const decision = planBlocked(call);
+      if (opts.guardLog === undefined) return decision;
+      const outcome = await enforceRuntimePermissionDecision({
+        decision,
+        call: translateToolCall(call, opts.cwd),
+        module: RUNTIME_PERMISSION_MODULE,
+        log: opts.guardLog,
+        sessionId: opts.sessionId,
+        ...(call.id !== undefined ? { callId: call.id } : {}),
+        latencyMs: Date.now() - startedAt,
+        mode: executionMode ?? "act",
+        approvalMode,
+        resolution: "plan_mode",
+      });
+      return outcome.decision;
+    }
+    if (!permission) {
+      return {
+        allowed: true,
+        reason: "no permission engine configured",
+        requiresApproval: false,
+      };
+    }
+    const engine = permission as AsyncPermissionEngine;
+    const enforceOpts: RuntimeEnforceOptions = {
+      sessionId: opts.sessionId,
+      ...(call.id !== undefined ? { callId: call.id } : {}),
+      latencyMs: Date.now() - startedAt,
+      mode: executionMode ?? "act",
+      approvalMode,
+    };
+    if (typeof engine.enforceCall === "function") {
+      const outcome = await engine.enforceCall(call, enforceOpts);
+      return outcome.decision;
+    }
+    if (typeof engine.enforceCheck === "function") {
+      const req = extractToolIntent(call, opts.cwd).check;
+      const outcome = await engine.enforceCheck(req, enforceOpts);
+      return outcome.decision;
+    }
+    const decision = checkPermission(call);
+    if (opts.guardLog === undefined) return decision;
+    const outcome = await enforceRuntimePermissionDecision({
+      decision,
+      call: translateToolCall(call, opts.cwd),
+      module: RUNTIME_PERMISSION_MODULE,
+      log: opts.guardLog,
+      sessionId: opts.sessionId,
+      ...(call.id !== undefined ? { callId: call.id } : {}),
+      latencyMs: Date.now() - startedAt,
+      mode: executionMode ?? "act",
+      approvalMode,
+    });
+    return outcome.decision;
   };
 
   return {
@@ -217,7 +327,7 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
         return toolError('tool_not_found', `Tool "${call.name}" is not registered. ${available.length} tools available. ${suggestions.length > 0 ? 'Did you mean: ' + suggestions.join(', ') + '?' : 'Use the tool registry list to see what is callable.'}`);
       }
       const startedDecisionAt = Date.now();
-      const decision = checkPermission(call);
+      const decision = await evaluateForExecute(call, startedDecisionAt);
       const intent = extractToolIntent(call, opts.cwd);
       const planDenied =
         decision.ruleIds?.some((id) => id.startsWith("mode-")) === true ||

@@ -227,7 +227,12 @@ Plan, verify, and ask modes hard-deny mutating tools (`fs_write`, `fs_edit`,
 `transactional_write`, `shell`, `git`, `checkpoint`, `cron`, mutating browser/
 GitHub/GPU actions, and similar) inside the permission/executor path as well
 as in agent-loop hooks, so direct executor callers cannot bypass read-only
-modes. Reads remain allowed per policy.
+modes. Reads remain allowed per policy. MCP-bridged tools are classified
+conservatively from their names (`classifyToolNameAction` in
+`src/safety/tool-classification.ts`): read-like names are reads, write/delete/
+exec/network-like names map to those actions, and unknown names fall back to
+`exec`, so write-like and unknown MCP tools are blocked in read-only modes while
+read-only MCP tools remain allowed.
 
 Every executor permission decision appends one redacted, length-capped JSONL
 entry (`kind: "permission_decision"`) to `~/.dirgha/audit/events.jsonl` via the
@@ -236,6 +241,16 @@ strict audit writer, including tool, action, resource, decision, resolution
 rule ids, mode, approval mode, sandbox policy, and writable roots. If the audit
 append fails on an allow/ask decision the executor fails closed
 (`audit_unavailable`); a deny stays deny.
+
+When `createToolExecutor` is given a Guard `guardLog`, `execute` awaits the
+permission engine's async `enforceCall`/`enforceCheck` (or bridges a
+synchronous `PermissionEngine` itself) so each executed call — builtin or
+MCP-bridged — appends exactly one hash-chained Guard decision-log record, with
+a signed `guard.decision` receipt when the log has a signer, plus its
+permission-decision audit entry. Log or signing failures fail closed with
+`guard.audit_unavailable`. The MCP bridge itself performs no permission check
+and ignores its `ToolContext`; enforcement happens at the executor before the
+MCP handler is called. See `docs/GUARD.md` §4–§6.
 
 Approval prompts unify on `approve_once` / `approve_session` / `deny_once` /
 `deny_always`. `approve_once` is never cached, `approve_session` is in-memory
