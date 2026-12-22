@@ -63,6 +63,26 @@ export interface TraceLedger {
   counts: { total: number; valid: number; invalid: number };
 }
 
+/** One persisted quorum vote, as the control plane serializes it. */
+export interface ApprovalVote {
+  approverId: string;
+  decision: "approve" | "deny";
+  note: string | null;
+  votedAt: string;
+  approverKeyFingerprint: string | null;
+  ticketVersion: string | null;
+  stepUpVerified: boolean | null;
+}
+
+/** m-of-n progress derived by the server from persisted votes only. */
+export interface ApprovalQuorum {
+  m: number;
+  n: number;
+  met: number;
+  approvers: string[];
+  satisfied: boolean;
+}
+
 export interface ApprovalRecord {
   id: string;
   workspaceId: string;
@@ -91,6 +111,10 @@ export interface ApprovalRecord {
   stepUp?: { required: boolean; methods: string[] };
   auditRef?: string | null;
   receiptRef?: string | null;
+  /** Present only on a record created with an m-of-n policy. */
+  quorum?: ApprovalQuorum;
+  /** Persisted votes, oldest first; absent on the historic single-approver path. */
+  votes?: ApprovalVote[];
 }
 
 export interface ApprovalQueue {
@@ -242,11 +266,108 @@ export function asTraceRecord(value: unknown): TraceRecord | null {
   };
 }
 
+const CANONICAL_STATUSES = [
+  "pending",
+  "approved",
+  "denied",
+  "expired",
+  "cancelled",
+] as const;
+
+const APPROVAL_RISK_LEVELS = ["low", "medium", "high", "critical"] as const;
+
+function asApprovalQuorum(value: unknown): ApprovalQuorum | null {
+  if (!isRecord(value)) return null;
+  const { m, n, met } = value;
+  if (typeof m !== "number" || !Number.isInteger(m) || m < 1) return null;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < m) return null;
+  if (typeof met !== "number" || !Number.isInteger(met) || met < 0) return null;
+  if (!Array.isArray(value.approvers)) return null;
+  if (!value.approvers.every((entry): entry is string => typeof entry === "string")) return null;
+  if (typeof value.satisfied !== "boolean") return null;
+  return { m, n, met, approvers: [...value.approvers], satisfied: value.satisfied };
+}
+
+function asApprovalVotes(value: unknown): ApprovalVote[] | null {
+  if (!Array.isArray(value)) return null;
+  const votes: ApprovalVote[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) return null;
+    if (typeof entry.approverId !== "string" || entry.approverId.length === 0) return null;
+    if (entry.decision !== "approve" && entry.decision !== "deny") return null;
+    if (typeof entry.votedAt !== "string") return null;
+    votes.push({
+      approverId: entry.approverId,
+      decision: entry.decision,
+      note: typeof entry.note === "string" ? entry.note : null,
+      votedAt: entry.votedAt,
+      approverKeyFingerprint:
+        typeof entry.approverKeyFingerprint === "string" ? entry.approverKeyFingerprint : null,
+      ticketVersion: typeof entry.ticketVersion === "string" ? entry.ticketVersion : null,
+      stepUpVerified:
+        typeof entry.stepUpVerified === "boolean" ? entry.stepUpVerified : null,
+    });
+  }
+  return votes;
+}
+
 export function asApproval(value: unknown): ApprovalRecord | null {
   if (!isRecord(value)) return null;
   if (typeof value.id !== "string" || typeof value.tool !== "string") return null;
   const status = asString(value.status, "pending");
   if (!["pending", "approved", "refused", "expired"].includes(status)) return null;
+
+  // Canonical fields are validated strictly when present: an unknown enum or a
+  // wrong-typed nested shape is refused at the boundary rather than rendered
+  // half-known. Absent fields stay absent so a legacy response still parses.
+  if (value.kind !== undefined && typeof value.kind !== "string") return null;
+  if (
+    value.riskLevel !== undefined &&
+    !(APPROVAL_RISK_LEVELS as readonly string[]).includes(value.riskLevel as string)
+  ) {
+    return null;
+  }
+  if (
+    value.canonicalStatus !== undefined &&
+    !(CANONICAL_STATUSES as readonly string[]).includes(value.canonicalStatus as string)
+  ) {
+    return null;
+  }
+  if (value.resource !== undefined) {
+    if (!isRecord(value.resource)) return null;
+    if (typeof value.resource.summary !== "string") return null;
+    if (value.resource.diffRef !== undefined && value.resource.diffRef !== null && typeof value.resource.diffRef !== "string") {
+      return null;
+    }
+    if (value.resource.contextRef !== undefined && value.resource.contextRef !== null && typeof value.resource.contextRef !== "string") {
+      return null;
+    }
+  }
+  if (value.requester !== undefined) {
+    if (!isRecord(value.requester)) return null;
+    if (typeof value.requester.id !== "string" || value.requester.id.length === 0) return null;
+    if (typeof value.requester.kind !== "string" || value.requester.kind.length === 0) return null;
+    if (value.requester.label !== undefined && typeof value.requester.label !== "string") return null;
+  }
+  if (value.stepUp !== undefined) {
+    if (!isRecord(value.stepUp)) return null;
+    if (typeof value.stepUp.required !== "boolean") return null;
+    if (!Array.isArray(value.stepUp.methods)) return null;
+    if (!value.stepUp.methods.every((method): method is string => typeof method === "string")) {
+      return null;
+    }
+  }
+  if (value.auditRef !== undefined && value.auditRef !== null && typeof value.auditRef !== "string") {
+    return null;
+  }
+  if (value.receiptRef !== undefined && value.receiptRef !== null && typeof value.receiptRef !== "string") {
+    return null;
+  }
+  const quorum = value.quorum === undefined || value.quorum === null ? undefined : asApprovalQuorum(value.quorum);
+  if (value.quorum !== undefined && value.quorum !== null && quorum === null) return null;
+  const votes = value.votes === undefined ? undefined : asApprovalVotes(value.votes);
+  if (value.votes !== undefined && votes === null) return null;
+
   return {
     id: value.id,
     workspaceId: asString(value.workspaceId),
@@ -302,6 +423,8 @@ export function asApproval(value: unknown): ApprovalRecord | null {
       : {}),
     ...(typeof value.auditRef === "string" ? { auditRef: value.auditRef } : {}),
     ...(typeof value.receiptRef === "string" ? { receiptRef: value.receiptRef } : {}),
+    ...(quorum ? { quorum } : {}),
+    ...(votes ? { votes } : {}),
   };
 }
 

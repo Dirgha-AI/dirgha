@@ -86,6 +86,19 @@ export interface ApprovalDecisionDto {
   signature: string | null;
 }
 
+export interface ApprovalVoteDto {
+  approverId: string;
+  decision: "approve" | "deny";
+  note: string | null;
+  votedAt: string;
+  /** Ring key fingerprint that verified the vote's ticket; null without a ring. */
+  approverKeyFingerprint: string | null;
+  /** S2 ticket format version; null when no ticket was verified. */
+  ticketVersion: string | null;
+  /** Whether the vote carried a verified step-up proof; null when none was recorded. */
+  stepUpVerified: boolean | null;
+}
+
 export interface ApprovalCancellationDto {
   cancelledBy: string;
   cancelledAt: string;
@@ -130,6 +143,8 @@ export interface ApprovalDto {
   receiptRef: string | null;
   /** m-of-n quorum progress; null on the historic single-approver path. */
   quorum: QuorumState | null;
+  /** Persisted votes, oldest first; empty on the single-approver path. */
+  votes: ApprovalVoteDto[];
 }
 
 const MAX_TTL_SECONDS = 3600;
@@ -236,6 +251,15 @@ export function toApprovalDto(row: ApprovalRow, now: Date, votes: readonly Appro
     auditRef: row.auditRef ?? null,
     receiptRef: row.receiptRef ?? null,
     quorum,
+    votes: votes.map((vote) => ({
+      approverId: vote.approverId,
+      decision: vote.decision,
+      note: vote.note,
+      votedAt: vote.votedAt,
+      approverKeyFingerprint: vote.approverKeyFingerprint,
+      ticketVersion: vote.ticketVersion,
+      stepUpVerified: parseStepUpJson(vote.stepUpJson ?? null)?.verified ?? null,
+    })),
   };
 }
 

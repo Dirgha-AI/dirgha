@@ -91,3 +91,91 @@ describe("ApprovalDrawer", () => {
     expect(screen.queryByRole("button", { name: /Approve once/ })).toBeNull();
   });
 });
+
+describe("ApprovalDrawer canonical fields", () => {
+  beforeAll(() => {
+    initI18n();
+    __setLocaleForTests("en");
+  });
+  afterEach(cleanup);
+
+  const now = Date.parse("2026-11-30T07:00:10.000Z");
+
+  it("renders every canonical field the control plane returned", () => {
+    render(
+      <ApprovalDrawer
+        approval={approval({
+          kind: "spend",
+          riskLevel: "high",
+          canonicalStatus: "pending",
+          requester: { id: "agent_1", kind: "agent", label: "Planner" },
+          resource: {
+            summary: "Spend $20 on the card",
+            diffRef: "git:diff/abc123def4567890",
+            contextRef: "mem://context/9876543210",
+          },
+          stepUp: { required: true, methods: ["webauthn", "totp"] },
+          auditRef: "aud_1234567890abcdef",
+          receiptRef: "rcp_0987654321fedcba",
+          quorum: { m: 2, n: 3, met: 1, approvers: ["usr_a"], satisfied: false },
+          votes: [
+            {
+              approverId: "usr_a",
+              decision: "approve",
+              note: "looks right",
+              votedAt: "2026-11-30T07:00:05.000Z",
+              approverKeyFingerprint: "fp",
+              ticketVersion: "lokahi.s2.v1",
+              stepUpVerified: true,
+            },
+          ],
+        })}
+        nowMs={now}
+        {...props}
+      />,
+    );
+    expect(screen.getByText("spend")).toBeTruthy();
+    expect(screen.getByText("high")).toBeTruthy();
+    expect(screen.getByText("pending")).toBeTruthy();
+    expect(screen.getByText(/Planner/)).toBeTruthy();
+    expect(screen.getByText("Spend $20 on the card")).toBeTruthy();
+    expect(screen.getByText(/webauthn, totp/)).toBeTruthy();
+    expect(screen.getByText(/1 of 2 approvals \(set of 3\)/)).toBeTruthy();
+    expect(screen.getAllByText("usr_a").length).toBeGreaterThan(0);
+    expect(screen.getByText("looks right")).toBeTruthy();
+    expect(screen.getByText("lokahi.s2.v1")).toBeTruthy();
+    // Refs are truncated in the button label but carried in the title.
+    expect(screen.getByRole("button", { name: "Copy diff reference" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy context reference" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy audit reference" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy receipt reference" })).toBeTruthy();
+  });
+
+  it("renders a legacy record without inventing canonical values", () => {
+    render(<ApprovalDrawer approval={approval()} nowMs={now} {...props} />);
+    expect(screen.queryByText("Canonical record")).toBeNull();
+    expect(screen.queryByText("not recorded")).toBeNull();
+    expect(screen.queryByText("high")).toBeNull();
+    expect(screen.queryByText("Quorum votes")).toBeNull();
+  });
+
+  it("states an absent reference as not recorded when other canonical fields exist", () => {
+    render(
+      <ApprovalDrawer
+        approval={approval({
+          kind: "release",
+          riskLevel: "low",
+          canonicalStatus: "pending",
+          resource: { summary: "Cut 1.4.0", diffRef: null, contextRef: null },
+          auditRef: null,
+          receiptRef: null,
+        })}
+        nowMs={now}
+        {...props}
+      />,
+    );
+    expect(screen.getByText("Canonical record")).toBeTruthy();
+    expect(screen.getAllByText("not recorded").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/1 of/)).toBeNull();
+  });
+});
