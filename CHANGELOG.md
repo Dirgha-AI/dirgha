@@ -24,6 +24,35 @@
 
 ### Fixed
 
+- **Concurrent Guard decision-log appends no longer fork the hash chain.**
+  `createGuardDecisionLog()` serializes `append()` calls per log instance and
+  per resolved path within one process, re-reading and verifying file-backed
+  logs under that lock so shared instances chain from the latest record.
+  Failed or signing-rejected appends write no partial record, leave in-memory
+  state unchanged and do not poison later appends. Separate processes writing
+  the same file remain uncoordinated. Covered by
+  `src/safety/guard/__tests__/decision-log-concurrency.test.ts`.
+- **Public architecture docs now match shipped Guard, Scan and Rust receipt
+  behaviour.** `docs/architecture/SECURITY-ARCHITECTURE.md` and
+  `docs/architecture/STACK-TAXONOMY.md` now record that default product entry
+  points construct the Guard decision log through
+  `createDefaultGuardDecisionLog` (signing `guard.decision` receipts when a
+  local Dirgha ID key exists and writing unsigned records otherwise), that
+  `dirgha scan propose` / `dirgha scan apply` drive the approval-gated
+  findings-to-rule path manually while `dirgha scan` still does not
+  auto-propose, and that `crates/dirgha-core` verifies canonical
+  `dirgha.receipt/v1` receipts, RFC 8785 JCS, kind binding, trust-store/clock
+  policy, freshness, replay/`expected`, chain/Merkle checkpoints, legacy
+  dialects and the pure S2 ticket verifiers against shared vectors. Honest
+  limits stay stated: the native Rust gate does not emit canonical receipts,
+  Rust host receipts remain a separate `dirgha.host.receipt/v1` schema with no
+  unified schema, schema unification and Rust runtime wiring remain planned,
+  the host ledger is not interchangeable with the TS chain, and rotation
+  scheduling/revocation propagation remain out of scope.
+  `docs/architecture/RUST-CONVERSION.md` slice notes and §5 now agree with the
+  later slices and code instead of listing implemented parity as remaining, and
+  `docs/security/OVERVIEW.md` now names the default Guard log wiring and the
+  WASM bridge receipt path.
 - **Guard default wiring for product entry points.** The CLI (`dirgha`,
   readline REPL, Ink TUI, `run`, `ask`, `verify`, `resume`), ACP server and
   daemon now construct and share a default Guard decision log

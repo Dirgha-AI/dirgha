@@ -171,6 +171,14 @@ Behaviour (`createGuardDecisionLog`):
 - Opening an existing file validates the whole chain first; a malformed or
   tampered log throws `guard_decision_log_invalid` instead of being extended.
   A valid log resumes at `last.seq + 1` and `prevHash = last.hash`.
+- `append()` calls are serialized in call order. One log instance (including a
+  custom `writer` log) runs its appends one at a time; file-backed logs also
+  serialize per resolved path within the process and re-read/verify the file
+  under that lock, so separate instances on the same path chain from the
+  latest record instead of forking. The per-path queue is cleaned up when its
+  last append settles (no `close()` is required). Limits: separate processes
+  writing the same file are not coordinated, and a failing append does not
+  advance in-memory state, write a partial record, or poison later appends.
 - Each append also writes one `permission_decision` entry through the existing
   decision-audit writer (`src/safety/decision-audit.ts`), carrying a `guard`
   link (`schema`, `seq`, `hash`, `prevHash`, `traceId`, `traceHash`,
@@ -543,7 +551,10 @@ local key, trust-store key preference, unsigned records with no key, the
 `src/cli/__tests__/run-headless.test.ts` verifies the default `dirgha run` path
 end to end: signed offline-verifiable receipts with a local key, unsigned
 records when no key exists, and fail-closed malformed identity (exit 3, error
-reason `guard`).
+reason `guard`). `src/safety/guard/__tests__/decision-log-concurrency.test.ts`
+covers concurrent `Promise.all` appends on one instance (file-backed with signed
+receipts and custom writer), writer failure and signing rejection inside a
+concurrent batch, and separate instances on the same path sharing one queue.
 
 ### Guard ↔ pinned WASM gate parity
 
