@@ -34,6 +34,8 @@ const APPSEC_HEAL_PROPOSAL_SCHEMA = "dirgha.appsec.heal-proposal.v1";
 const CAMPAIGN_RECEIPT_SCHEMA = "dirgha.redteam.campaign-receipt/1";
 /** `src/redteam/scope.ts` — REDTEAM_SCOPE_SCHEMA. */
 const REDTEAM_SCOPE_SCHEMA = "dirgha.redteam.scope/1";
+/** `src/mail/types.ts` — MAIL_RECEIPT_PAYLOAD_SCHEMA. */
+const MAIL_RECEIPT_PAYLOAD_SCHEMA = "dirgha.mail.send-receipt-payload/v1";
 
 /** Kind used for the signed `dirgha.guard.decision-log.head.v1` pin file. */
 export const GUARD_DECISION_LOG_HEAD_KIND = "guard.decision-log.head" as const;
@@ -222,6 +224,47 @@ const KIND_SPECS: readonly ReceiptKindSpec[] = [
     summarize: (payload) => ({
       ...pick(payload, ["scope_id", "issued_at", "expires_at"]),
       ...(Array.isArray(payload.targets) ? { target_count: payload.targets.length } : {}),
+    }),
+  },
+  {
+    kind: "mail.send.decision",
+    title: "Mail send decision (pre-delivery)",
+    matches: (payload) =>
+      hasSourceSchema(payload, MAIL_RECEIPT_PAYLOAD_SCHEMA) && !("outcome" in payload),
+    summarize: (payload) => ({
+      ...pick(payload, [
+        "module",
+        "intent_digest",
+        "workspace_id",
+        "recipient",
+        "subject",
+        "body_digest",
+        "purpose",
+        "verdict",
+        "requires_approval",
+        "approval_status",
+      ]),
+      ...(Array.isArray(payload.attachment_digests)
+        ? { attachment_count: payload.attachment_digests.length }
+        : {}),
+    }),
+  },
+  {
+    kind: "mail.send.outcome",
+    title: "Mail send outcome (post-delivery)",
+    matches: (payload) =>
+      hasSourceSchema(payload, MAIL_RECEIPT_PAYLOAD_SCHEMA) && "outcome" in payload,
+    summarize: (payload) => ({
+      ...pick(payload, [
+        "module",
+        "intent_digest",
+        "workspace_id",
+        "recipient",
+        "subject",
+        "verdict",
+        "approval_status",
+        "outcome",
+      ]),
     }),
   },
   {
