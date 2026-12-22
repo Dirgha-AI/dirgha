@@ -376,6 +376,25 @@ have re-authenticated recently (`POST /api/v1/auth/step-up` persists
 `sessions.step_up_at`). Missing, revoked or expired freshness is `403
 step_up_required`; deny decisions and non-high-risk records are unchanged.
 
+The step-up endpoint accepts exactly one of two proofs:
+
+- `{ "password": "..." }` — the account password;
+- `{ "totpCode": "123456" }` (or `{ "method": "totp", "code": "..." }`) — a
+  fresh code from an enrolled authenticator. The code is checked with the same
+  RFC 6238 verifier and replay high-water mark as login; invalid codes count
+  toward the same lockout buckets, and an account with no TOTP enrolled is
+  refused with `400 totp_not_enrolled` instead of blaming the code.
+
+A deployment that needs WebAuthn, passkeys or a signed ticket injects a
+`StepUpVerifier` (`createApp({ stepUpVerifier })`). When one is configured it
+must return literal `true` for every approval that requires step-up — missing
+proof, a rejection, a throw or a non-boolean refuses with `403
+step_up_required` (`reason: proof_required | verifier_rejected |
+verifier_error`). Injection only adds a requirement: the session freshness
+check above is never skipped. The default in-tree hook remains the historical
+presence/shape check for an approval's own `stepUp.required`; no WebAuthn
+verifier ships in this package.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DIRGHA_AUTH_LOCKOUT_ENABLED` | `1` | `0` disables the lockout entirely |
@@ -388,9 +407,10 @@ step_up_required`; deny decisions and non-high-risk records are unchanged.
 | `DIRGHA_APPROVAL_STEP_UP_RISK_LEVELS` | `high,critical` | Risk levels that force step-up |
 | `DIRGHA_APPROVAL_STEP_UP_KINDS` | empty | Extra approval kinds that force step-up |
 
-Coverage: password login, the password step-up endpoint, and the control-plane
-approve route. Non-coverage: OAuth/OIDC/SCIM logins are not counted here, TOTP
-step-up is not a method, there is no account-unlock UI, and the lockout table is
+Coverage: password login, the password and TOTP step-up methods, and the
+control-plane approve route (including an injected `StepUpVerifier`). Non-
+coverage: OAuth/OIDC/SCIM logins are not counted here, there is no account-
+unlock UI, no WebAuthn/passkey verifier ships in-tree, and the lockout table is
 pruned only by the retention sweep when enabled.
 
 ## Pilot OS

@@ -13,6 +13,7 @@ import { loadConfig, type AppConfig } from "../src/config.ts";
 import { Repository } from "../src/db/repository.ts";
 import { EventBus } from "../src/events/bus.ts";
 import { createApp } from "../src/app.ts";
+import type { StepUpVerifier } from "../src/approvals/service.ts";
 
 export interface TestServer {
   baseUrl: string;
@@ -22,7 +23,10 @@ export interface TestServer {
   close(): Promise<void>;
 }
 
-export async function startTestServer(overrides: Partial<AppConfig> = {}): Promise<TestServer> {
+export async function startTestServer(
+  overrides: Partial<AppConfig> = {},
+  deps: { stepUpVerifier?: StepUpVerifier } = {},
+): Promise<TestServer> {
   const dir = mkdtempSync(join(tmpdir(), "dirgha-cp-test-"));
   const config: AppConfig = {
     ...loadConfig({
@@ -34,7 +38,7 @@ export async function startTestServer(overrides: Partial<AppConfig> = {}): Promi
   };
   const repo = new Repository(config.dbPath);
   const events = new EventBus();
-  const app = createApp({ config, repo, events });
+  const app = createApp({ config, repo, events, stepUpVerifier: deps.stepUpVerifier });
   const server: Server = createServer((req, res) => {
     void app.handle(req, res);
   });
