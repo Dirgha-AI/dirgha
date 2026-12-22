@@ -42,6 +42,7 @@ import { canonicalizeJcs, sha256Hex } from "../safety/lokahi-crypto.js";
 import { wrapLegacyResult, internalError } from './result-wrappers.js';
 import { distillToolResult } from './distill.js';
 import type { ActionContext, ModuleHost } from "../modules/index.js";
+import type { SecretBroker } from "../safety/sandbox/secrets.js";
 import {
   buildActionContext,
   executeGovernedAction,
@@ -79,6 +80,9 @@ export interface ToolExecutorOptions {
    *  ("auto"/"strict"), spawning tools fail closed if no real platform
    *  sandbox is available — see src/safety/sandbox/policy.ts. */
   sandboxPolicy?: SandboxPolicy;
+  /** Optional per-session secret broker (P3-12). When present, sandboxed
+   *  commands receive brokered secrets only when granted to the call id. */
+  secretBroker?: SecretBroker;
   /** Optional durable runner (UN7). When omitted and
    *  DIRGHA_DURABLE_RUNNER=1, the executor lazily creates the shared
    *  journal-backed runner; otherwise the existing path is unchanged. */
@@ -283,6 +287,8 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
         sandbox,
         sandboxMode: sandboxPolicy.mode,
         sandboxPolicy,
+        ...(opts.secretBroker ? { secretBroker: opts.secretBroker } : {}),
+        invocationId: call.id,
         ...(runner ? { runner } : {}),
         autoApprove: opts.autoApprove,
         writableRoots,

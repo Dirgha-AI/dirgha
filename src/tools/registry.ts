@@ -15,6 +15,7 @@ import type {
   ToolResult,
 } from "../kernel/types.js";
 import type { SandboxAdapter } from "../safety/sandbox/iface.js";
+import type { SecretBroker } from "../safety/sandbox/secrets.js";
 import type { SandboxPolicy } from "../safety/sandbox/policy.js";
 import type { Runner } from "../runner/iface.js";
 
@@ -40,6 +41,13 @@ export interface ToolContext {
    *  one or DIRGHA_DURABLE_RUNNER=1; tools fall back to their normal path
    *  when absent. */
   runner?: Runner;
+  /** Optional per-session secret broker (P3-12). When present, sandboxed
+   *  children receive a brokered secret only if it is granted to this
+   *  invocation; with no grant the child env is the scrubbed base env. */
+  secretBroker?: SecretBroker;
+  /** Tool/call id for the invocation currently executing. Stamped by the
+   *  executor; the broker resolves grants against it. */
+  invocationId?: string;
   /** True when the user has enabled YOLO mode (autoApprove all tools).
    *  fs-* tools relax the workspace-path check when this is true AND
    *  sandboxMode is 'off'. */
