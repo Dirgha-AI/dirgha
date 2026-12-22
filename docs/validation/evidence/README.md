@@ -18,3 +18,33 @@ evidence behind. Nothing here calls a model or touches the network.
 
 Regenerate after changing a suite or a fixture, and commit the result with
 the change that produced it.
+
+## Red-team self-audit
+
+`redteam-selfaudit.json` is the latest committed run of the nightly offline
+red-team self-audit:
+
+```bash
+node scripts/redteam-selfaudit.mjs
+```
+
+It scores three fixed corpora — the DI9 sandbox red-team suite, the AppSec
+differential probe suite, and the Browser QA unit contracts (no browser is
+launched) — against the floors in
+`docs/validation/redteam-selfaudit-baseline.json`, and records per-corpus
+counts, the git commit, the probed host capability, the offline limits, and a
+`runHash` over the verdicts only. The corpora take no seed and no model, so
+repeating a run on the same host produces the same `runHash`; durations and
+timestamps are excluded.
+
+CI runs the same command with
+`--out redteam-selfaudit-report/redteam-selfaudit.json` and uploads
+`redteam-selfaudit-report/` as an artifact, so a failing run still leaves
+evidence behind. Nothing here calls a model, launches a browser or touches the
+network. Re-seed the baseline only from a green run and commit it with the
+corpus change that produced it.
+
+The committed baseline is checked by
+`scripts/__tests__/redteam-selfaudit.test.mjs`, which also covers the planted
+regression, missing-corpus, lost-test, capability-fallback and malformed-
+baseline paths.
