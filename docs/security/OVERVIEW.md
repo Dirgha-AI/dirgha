@@ -304,3 +304,28 @@ variants) are maintained outside this public repository.
 - This pack will go stale if the code moves. Re-verify against the paths
   above at each release; `SECURITY.md` §4 is re-verified against the
   lockfiles at each release.
+
+## 11. Red-team attack-class catalog
+
+The repository ships a typed catalog of attack classes cross-walked from
+public taxonomies (OWASP Agentic and LLM Top 10, MITRE ATLAS-style technique
+labels) and the DI9 sandbox families, each mapped to a probe-template
+descriptor and to the probe suite that backs it today
+(`src/redteam/catalog.ts`). The catalog describes probes; it does not run
+them.
+
+Coverage is reported against named suite cases, not against intent. A class
+counts as `covered` only when the suite registered in the catalog really
+contains the cited case; a claim naming an unknown suite or case is recorded
+as rejected and never counted. Indirect-only evidence is reported as
+`partial`, and classes with no suite are reported as `none` — for example
+agentic supply chain, memory poisoning and insecure output handling.
+`docs/validation/evidence/redteam-catalog.json` is the committed,
+deterministic record; the test suite fails if the artifact drifts from the
+generator or if a claim stops resolving
+(`src/redteam/__tests__/catalog.test.ts`).
+
+Regenerate with `npm run redteam:catalog`; verify with
+`npm run redteam:catalog:check`.
+
+<!-- evidence: src/redteam/__tests__/catalog.test.ts -->
