@@ -14,6 +14,7 @@ import type { AppContext } from "../http/context.ts";
 import { optionalString, requireString } from "../http/context.ts";
 import { badRequest, conflict, gone, notFound, tooManyRequests } from "../http/errors.ts";
 import { requireCsrf, requireIdentity } from "../http/guards.ts";
+import { limiterFor } from "../http/rate-limit.ts";
 import type { Router } from "../http/router.ts";
 import {
   csrfCookie,
@@ -25,6 +26,8 @@ import {
 import type { PairedDeviceRow } from "../types.ts";
 import { NoopPushRegistration } from "./push.ts";
 import {
+  DEFAULT_REDEEM_LIMIT,
+  DEFAULT_REDEEM_WINDOW_MS,
   PairingError,
   PairingService,
   type PairingSessionPort,
@@ -93,8 +96,20 @@ function toApiError(error: unknown): never {
 
 export function registerPairingRoutes(router: Router, ctx: AppContext): void {
   const overrides = ctx.pairing ?? {};
+  // Redeem is public (the code is the credential), so its per-client budget has
+  // to survive a restart too: the limiter is repository-backed unless a caller
+  // injected one, and a store outage keeps the in-memory limit armed.
+  const redeemLimiter =
+    overrides.redeemLimiter ??
+    limiterFor(
+      ctx,
+      "pairing.redeem",
+      Math.max(1, overrides.redeemLimit ?? DEFAULT_REDEEM_LIMIT),
+      overrides.redeemWindowMs ?? DEFAULT_REDEEM_WINDOW_MS,
+    );
   const service = new PairingService({
     ...overrides,
+    redeemLimiter,
     store: overrides.store ?? new RepositoryPairingStore(ctx.repo),
     sessions: overrides.sessions ?? repositorySessionPort(ctx),
     push: overrides.push ?? new NoopPushRegistration(),

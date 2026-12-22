@@ -28,7 +28,6 @@ unexpected pass. It writes `eval-ci-report/report.json` and, with
 `--evidence <path>`, the same artifact under `docs/validation/evidence/`.
 The artifact records per-suite scores, thresholds, git commit, seed and the
 verdict-only `runHash` (durations and sandbox paths excluded).
-| `skill-learn.json` | `skill-learn` | 1 | Offline fixture for a `/learn`-distilled skill directory (frontmatter + body markers). |
 
 ## Schema
 

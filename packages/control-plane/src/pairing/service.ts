@@ -77,6 +77,13 @@ export interface PairingDeps {
   codeAttemptLimit?: number;
   redeemLimit?: number;
   redeemWindowMs?: number;
+  /**
+   * Redeem limiter built by the route slice with the repository-backed store
+   * (`limiterFor` in `http/rate-limit.ts`), so a restart does not hand out a
+   * fresh redeem budget. Absent in unit tests and hand-built services, which
+   * keep the in-process limiter.
+   */
+  redeemLimiter?: SlidingWindowLimiter;
 }
 
 export interface PairingServiceOptions extends PairingDeps {
@@ -156,10 +163,14 @@ export class PairingService {
     this.codeAttemptLimit = Math.max(1, options.codeAttemptLimit ?? DEFAULT_CODE_ATTEMPT_LIMIT);
     this.logger = options.logger ?? silentPairingLogger;
     this.redeemWindowMs = options.redeemWindowMs ?? DEFAULT_REDEEM_WINDOW_MS;
-    this.redeemLimiter = new SlidingWindowLimiter(
-      Math.max(1, options.redeemLimit ?? DEFAULT_REDEEM_LIMIT),
-      this.redeemWindowMs,
-    );
+    // The route slice injects a limiter backed by the repository so redeem
+    // budgets survive a restart; without one the limiter stays in-process.
+    this.redeemLimiter =
+      options.redeemLimiter ??
+      new SlidingWindowLimiter(
+        Math.max(1, options.redeemLimit ?? DEFAULT_REDEEM_LIMIT),
+        this.redeemWindowMs,
+      );
   }
 
   /** Mint a code for one user; the raw value leaves once and only its hash is stored. */

@@ -71,7 +71,7 @@ that a deterministic offline test cannot provide hermetically.
 | First-run wizard: exit/demo choice | 0; a wizard failure code passes through | `src/cli/main.ts:60-68`, `:681-687` | source-audited (interactive) |
 | Hardcoded verbs (`login`, `logout`, `setup`, `auth`, `fleet`, `orchestra`, `submit-paper` with a doi) | passthrough of each verb's own return | `src/cli/main.ts:215-336` | source-audited; `fleet`/`orchestra` are destructive-capable and were not executed |
 | `connect` | passthrough | `bin/dirgha.mjs:353-358` | source-audited |
-| `doctor` | 0 READY/HEALTHY, 1 DEGRADED; `--help` describes, exits 0 | `bin/dirgha.mjs:391-409` | source-audited here; executed by `bin/dirgha.test.mjs` |
+| `doctor` | 0 READY/HEALTHY, 1 DEGRADED; `--help` describes, exits 0 | `bin/dirgha.mjs:432-450` | source-audited here; executed by `bin/dirgha.test.mjs` |
 | Native-host verbs, gateway errors | passthrough, or 1 when the native host or build is missing | `bin/dirgha.mjs:412-554` | source-audited |
 | Unbuilt checkout (no `dist/cli/main.js`) | 1 with "TypeScript CLI is not built" on stderr | `bin/dirgha.mjs:558-573` | executed by `bin/dirgha.test.mjs` (unbuilt-checkout case) |
 | Control-plane startup configuration refusal | 78 (`EX_CONFIG`) — not a CLI path | `packages/control-plane/src/deploy/env.ts:28-29`, `packages/control-plane/src/server.ts:53-65`; `docs/deploy/env.md:24` | source-audited |

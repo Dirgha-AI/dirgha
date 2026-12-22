@@ -5,12 +5,11 @@ Dirgha CLI works with any OpenAI-compatible endpoint, including local model runn
 - **Ollama** (recommended for most users — easiest to install)
 - **llama.cpp** (server mode — bare-metal, smaller footprint)
 
-`dirgha doctor` probes both endpoints automatically. When a local server is running, you'll see a green check next to its line:
+`dirgha doctor` prints a JSON report (`status`, `checks[]`, `next_steps`) and describes the install, the portable WASM gate and the optional native kernel — it does not print a line per local endpoint. Probe the server directly instead:
 
-```
-$ dirgha doctor
-✓ Ollama        http://localhost:11434/api/tags (200)
-⚠ llama.cpp     http://localhost:8080/v1/models (HTTP 404)
+```bash
+curl -fsS http://localhost:11434/api/tags   >/dev/null && echo "Ollama reachable"
+curl -fsS http://localhost:8080/v1/models   >/dev/null && echo "llama.cpp reachable"
 ```
 
 ## Why run locally?
@@ -32,8 +31,7 @@ curl -fsSL https://ollama.com/install.sh | sh
 ollama pull llama3.2:3b
 
 # 3. Confirm Ollama is reachable
-dirgha doctor | grep -i ollama
-# → ✓ Ollama  http://localhost:11434/api/tags (200)
+curl -fsS http://localhost:11434/api/tags >/dev/null && echo "Ollama reachable"
 
 # 4. Tell Dirgha to use the local model
 export DIRGHA_MODEL=llama3.2:3b
@@ -69,9 +67,8 @@ wget https://huggingface.co/bartowski/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/mai
 # 3. Start the OpenAI-compatible server
 ./llama-server -m Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf --port 8080
 
-# 4. Confirm Dirgha sees it
-dirgha doctor | grep -i llama.cpp
-# → ✓ llama.cpp  http://localhost:8080/v1/models (200)
+# 4. Confirm the server answers
+curl -fsS http://localhost:8080/v1/models >/dev/null && echo "llama.cpp reachable"
 
 # 5. Use it
 DIRGHA_MODEL=qwen2.5-coder dirgha
@@ -115,8 +112,8 @@ sudo strace -e network -p $(pgrep -f 'dirgha\b' | head -1)
 
 ## Troubleshooting
 
-**`dirgha doctor` shows ⚠ Ollama not running**
-→ `ollama serve` (or restart the Ollama desktop app on macOS).
+**The Ollama probe fails**
+→ `ollama serve` (or restart the Ollama desktop app on macOS), then retry `curl -fsS http://localhost:11434/api/tags`.
 
 **Model responds but ignores tool calls**
 → Smaller models (1B–3B) sometimes drop tool-call JSON formatting. Try a 7B+ model OR set `DIRGHA_TOOLS_INLINE_JSON=1` to enable the JSON-in-content fallback.
