@@ -81,6 +81,15 @@ votes instead of closing on the first approve:
   cancelled no vote can complete it;
 - a vote that does not count (unregistered approver, wrong digest, duplicate
   key, replay, window closed) is refused and not persisted;
+- **one ticket, one vote, ever**: a verified S2 ticket nonce is single-use
+  across every approval, not just within one. Each counted vote persists the
+  exact ticket inside the hash-chained decision event, so the local store's log
+  is the nonce ledger: before appending a vote it rebuilds the spent-nonce set
+  and refuses a replay with `ticket_replayed` (the control plane's reason is the
+  same). The refusal survives a restart, no secret key material is stored, and
+  a ticket on a deny or on the single-approver path is never verified and never
+  spends a nonce. A malformed ticket in the log or a duplicated nonce fails
+  closed;
 - without a configured verifier a quorum record stays pending (fail closed).
 
 `dirgha approvals approve <id> --ticket=<s2-ticket.json>
@@ -130,7 +139,9 @@ an explicit confirmation instead:
 
 - **Local store** (`src/approvals/store.ts`): append-only hash-chained JSONL at
   `~/.dirgha/approvals/queue.jsonl`. Each line records `seq`, `prevHash`,
-  `hash`; `verify()` detects edits, deletions and malformed lines offline.
+  `hash`; `verify()` detects edits, deletions and malformed lines offline, and
+  also reports a double-spent S2 ticket nonce (`verifyNonceLedger()` checks the
+  nonce ledger alone).
 - **Control-plane** (`packages/control-plane/src/approvals/`): SQLite approvals
   table extended with canonical fields, idempotency/step-up/cancellation
   columns, per-record `record_digest`, and an append-only `approval_audit`
@@ -256,10 +267,6 @@ durable-runner adapter can implement the same interface.
 - Wire the interactive TUI prompt and the SDK gate (`src/sdk/gate.ts`, a
   boolean approval callback with its own non-S2 digest) to the quorum
   collector; both remain single-approver.
-- Add cross-approval durable nonce storage to the local store so an S2 ticket
-  replayed into a second approval record is refused there too (the
-  control-plane queue now has this ledger; within one approval, duplicates and
-  replays are already refused in both).
 - Add mobile surface adapter wiring.
 
 ## Control plane quorum (implemented)

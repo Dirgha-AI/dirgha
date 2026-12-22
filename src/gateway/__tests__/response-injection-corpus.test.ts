@@ -80,6 +80,8 @@ function ruleIdsFor(testCase: CorpusCase): string[] {
   }
   const watcher = createResponseInjectionWatcher(testCase.wire);
   for (const event of testCase.events ?? []) watcher.observeEvent(event);
+  // Mirror the streaming handlers: flush tools that never got a terminating event.
+  watcher.finish();
   return watcher.snapshot().ruleIds;
 }
 

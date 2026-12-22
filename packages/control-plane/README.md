@@ -342,7 +342,14 @@ A retention sweep runs once at startup and then on a timer:
 | `DIRGHA_RETENTION_INTERVAL_MS` | `21600000` (6 h) | Sweep period; `0` disables the timer (manual runs still work) |
 | `DIRGHA_APPROVAL_RETENTION_GRACE_SECONDS` | `86400` | Grace after an approval's own TTL before the expired row is deleted |
 | `DIRGHA_AUDIT_EXPORT_RETENTION_DAYS` | `90` | Days a rotated audit-export artifact is kept (max 3650) |
-| `DIRGHA_RETENTION_BATCH_LIMIT` | `500` | Rows per `DELETE`; the sweep repeats until drained |
+| `DIRGHA_RETENTION_BATCH_LIMIT` | `500` | Rows per `DELETE`; the sweep repeats until drained (max 5000) |
+| `DIRGHA_RETENTION_EPHEMERAL_GRACE_SECONDS` | `3600` | Grace after an OAuth state, MFA challenge, pairing code, presence row or idempotency key expires |
+| `DIRGHA_RETENTION_TERMINAL_RECORD_DAYS` | `90` | Days a fired/cancelled timer or delivered provider-event dedupe row is kept |
+| `DIRGHA_RETENTION_ACCESS_DAYS` | `30` | Days a dead session, unaccepted expired invite or expired share token is kept |
+| `DIRGHA_RETENTION_CONTACT_DAYS` | `180` | Days a terminal contact submission is kept (pending rows are never deleted) |
+| `DIRGHA_RETENTION_BILLING_WEBHOOK_DAYS` | `400` | Days a billing webhook dedupe row is kept |
+| `DIRGHA_RETENTION_COST_LEDGER_DAYS` | `365` | Days a per-step cost-ledger row is kept |
+| `DIRGHA_RETENTION_EVENT_DAYS` | `90` | Days the workspace event replay stream is kept |
 
 What the sweep covers, and only this:
 
@@ -352,16 +359,38 @@ What the sweep covers, and only this:
 - `audit_export_artifacts` that a newer export for the same workspace rotated
   (`rotated_at IS NOT NULL`) and that are older than the retention window. A
   current (unrotated) export survives any age.
-- `rate_limit_hits` whose window has closed.
+- `rate_limit_hits` whose window has closed, and `login_lockouts` whose lockout
+  elapsed.
+- Dead access rows: `sessions` past their own expiry, `workspace_invites` that
+  expired without ever being accepted, and `run_shares` past their expiry.
+- Expired single-use rows: `oauth_states`, `mfa_challenges`, `pairing_codes`,
+  `shared_project_presence` and `idempotency_keys`. An unexpired row is never
+  selected.
+- Terminal operational rows: `automation_timers` already `fired`/`cancelled`,
+  and `automation_event_deliveries` past the dedupe window. A pending timer is
+  never selected.
+- `contact_submissions` in a terminal `sent`/`failed`/`skipped`/`spam` state.
+  A `pending` submission is never selected.
+- `billing_webhook_events`, the workspace `events` replay stream and
+  `avatar_cost_ledger` rows past their long windows.
 
 Every batch that deletes rows writes a `retention_journal` row under the exact
-cutoff used, so a sweep can be reconstructed afterwards. Deletion is batched and
-bounded per statement.
+cutoff used, in the same transaction as the delete, so a sweep can be
+reconstructed afterwards. Deletion is batched and bounded per statement.
 
-What it does **not** cover: traces, users, sessions, policies, evidence bundles,
-published artifacts, SCIM/OIDC grants, or the retention journal itself. There is
-no legal hold and no operator preview; trace retention remains the deployment's
+What it does **not** cover, deliberately: `traces`, `evidence_bundles`,
+`desktop_evidence`, `scans`, `run_records`, `published_artifacts`, the
+append-only audit chains (`approval_audit`, `approval_votes`,
+`shared_project_audit`, `billing_reconciliation_audit`), billing orders and
+pilot records, SCIM/OIDC grants, users, policies, or the retention journal
+itself. Those are evidence, financial or audit records and are removed only by
+tenant/workspace deletion or the explicit pilot retention purge. There is no
+legal hold and no operator preview; trace retention remains the deployment's
 backup policy, as described above.
+
+Malformed retention configuration is refused at startup (`EXIT_CONFIG`), not
+silently converted to a different policy. `DIRGHA_RETENTION_INTERVAL_MS=0`
+disables the timer; a manual `runRetention` call still works.
 
 ### Failed-login lockout and approval step-up
 

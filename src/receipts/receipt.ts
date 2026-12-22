@@ -28,6 +28,11 @@ import {
 } from "./canonical.js";
 import { receiptKindBindingError } from "./kinds.js";
 import {
+  receiptFreshnessError,
+  normalizeFreshnessPolicy,
+  type ReceiptFreshnessPolicy,
+} from "./freshness.js";
+import {
   ALGORITHM_ED25519,
   BASE64_SIGNATURE_RE,
   CANONICAL_FIELDS,
@@ -97,10 +102,22 @@ export interface ReceiptVerifyOptions {
   replayGuard?: ReplayGuard;
   signatureVerifier?: SignatureVerifier;
   /**
-   * Verification clock for key validity (`Date`, or an RFC 3339 string).
-   * Defaults to the current time; tests inject a fixed clock.
+   * Verification clock for key validity and receipt freshness (`Date`, or an
+   * RFC 3339 string). Defaults to the current time; tests inject a fixed clock.
    */
   now?: Date | string;
+  /**
+   * Maximum accepted age of a canonical receipt's `issued_at`, in whole
+   * seconds. Unset (the default) keeps the historical behaviour: no age check.
+   * Configuring it is required for replay / freshness protection. When set,
+   * an older receipt fails closed with `receipt_expired` and a receipt more
+   * than `futureSkewSeconds` ahead of the clock fails with
+   * `receipt_not_yet_valid`. Non-canonical formats fail closed with
+   * `freshness_not_supported` rather than silently skipping the check.
+   */
+  maxAgeSeconds?: number;
+  /** Allowed lead of `issued_at` over the clock, in whole seconds (default `0`). */
+  futureSkewSeconds?: number;
 }
 
 export interface SignatureTrustOptions {
@@ -450,6 +467,7 @@ export function verifyEd25519WithTrust(
 function verifyCanonical(
   receipt: Record<string, unknown>,
   options: ReceiptVerifyOptions,
+  freshness: ReceiptFreshnessPolicy | null,
 ): ReceiptVerification {
   const keys = Object.keys(receipt);
   if (
@@ -529,6 +547,27 @@ function verifyCanonical(
       key_id: trust.keyId ?? receiptKeyId,
       algorithm: ALGORITHM_ED25519,
     });
+  }
+  if (freshness !== null) {
+    const nowMicros = clockFor(options);
+    if (nowMicros === null) {
+      return fail(FORMAT_CANONICAL, INVALID_CLOCK, {
+        kind,
+        key_id: trust.keyId ?? receiptKeyId,
+      });
+    }
+    const freshnessReason = receiptFreshnessError(
+      receipt.issued_at as string,
+      nowMicros,
+      freshness,
+    );
+    if (freshnessReason !== null) {
+      return fail(FORMAT_CANONICAL, freshnessReason, {
+        kind,
+        key_id: trust.keyId ?? receiptKeyId,
+        algorithm: ALGORITHM_ED25519,
+      });
+    }
   }
   return okResult(FORMAT_CANONICAL, {
     kind,
@@ -930,9 +969,20 @@ export function verifyReceipt(
       ...(options.expected !== undefined ? { expected: options.expected } : {}),
       ...(options.replayGuard !== undefined ? { replayGuard: options.replayGuard } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
+      ...(options.maxAgeSeconds !== undefined ? { maxAgeSeconds: options.maxAgeSeconds } : {}),
+      ...(options.futureSkewSeconds !== undefined
+        ? { futureSkewSeconds: options.futureSkewSeconds }
+        : {}),
     };
   }
+  const freshnessPolicy = normalizeFreshnessPolicy(options);
+  if (!freshnessPolicy.ok) {
+    return fail(detectFormat(receipt), freshnessPolicy.reason);
+  }
   const format = detectFormat(receipt);
+  if (freshnessPolicy.policy !== null && format !== FORMAT_CANONICAL) {
+    return fail(format, "freshness_not_supported");
+  }
   if (format === FORMAT_UNKNOWN) {
     if (isRecord(receipt) && "schema" in receipt && receipt.schema !== RECEIPT_SCHEMA) {
       return fail(FORMAT_UNKNOWN, "unsupported_schema");
@@ -944,7 +994,7 @@ export function verifyReceipt(
   let result: ReceiptVerification;
   try {
     if (format === FORMAT_CANONICAL) {
-      result = verifyCanonical(receipt, options);
+      result = verifyCanonical(receipt, options, freshnessPolicy.policy);
     } else if (format === FORMAT_LABS) {
       result = verifyLabsLike(receipt, "labs", options);
     } else if (format === FORMAT_CONTEXTDESK) {
