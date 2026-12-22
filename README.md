@@ -1,18 +1,18 @@
 <div align="center">
-  <img src="assets/banner.png" alt="Dirgha — a local coding agent under human-authored policy, with host-scoped execution and offline-verifiable traces" width="100%">
+  <img src="assets/banner.png" alt="Dirgha: a local-first control plane for agents, with a rule before every tool call, an approval bound to the action, and a receipt that verifies offline" width="100%">
 
   <h1>Dirgha</h1>
 
-  <p><strong>A coding agent that runs on your machine, under rules you can read, with a record you can verify.</strong></p>
+  <p><strong>Every agent action gets a rule, an owner, and a receipt.</strong></p>
 </div>
 
-Dirgha is an open-source coding agent for the terminal and the desktop. It runs on your own machine against the model provider you choose — OpenRouter, Anthropic, OpenAI, Gemini, DeepSeek, Groq, Mistral, NVIDIA NIM, any OpenAI-compatible endpoint, or fully offline with Ollama and llama.cpp.
+Dirgha is a local-first control plane for agents. It is security, control and payment infrastructure for enterprise agents and robots, and it runs on hardware you own.
 
-The same binary is also the control layer around it. Enforcement is a set of human-authored rules ([Lokahi](https://github.com/Dirgha-AI/lokahi)) evaluated **before** a tool runs, not an instruction in a prompt that an injected document can talk a model out of. A shell command, a file write, a git push or an MCP call is allowed or refused by policy. Remote execution is scoped to a pinned Ed25519 host key rather than a mutable hostname, and every run writes a trace you can verify offline.
+What you install is an open-source coding agent for the terminal and the desktop, against the model provider you choose: OpenRouter, Anthropic, OpenAI, Gemini, DeepSeek, Groq, Mistral, NVIDIA NIM, any OpenAI-compatible endpoint, or fully offline with Ollama and llama.cpp. The same binary is the control layer for the work that agent does, and for coding agents you already run. Enforcement is a set of human-authored rules ([Dirgha Guard](https://github.com/Dirgha-AI/lokahi), the `lokahi` module) evaluated **before** a tool runs, not an instruction in a prompt that an injected document can talk a model out of. A shell command, a file write, a git push or an MCP call is allowed or refused by policy. An action that needs a person waits for an approval bound to its digest. Remote execution is scoped to a pinned Ed25519 host key rather than a mutable hostname, and every run writes a receipt you can verify offline.
 
-For a solo developer none of that is in the way — the default profile leaves policy off and you get a fast local agent. For a team it is the same binary with a profile that fails closed.
+For a solo developer none of that is in the way: the default profile leaves policy off and you get a fast local agent. For a team it is the same binary with a profile that fails closed.
 
-**Contents** · [Why this exists](#why-this-exists) · [Install](#install) · [Quick start](#quick-start) · [Progressive governance](#progressive-governance) · [Core capabilities](#core-capabilities) · [Browser, voice, and computer](#browser-voice-and-computer) · [Dirgha Lab](#dirgha-lab) · [Eval harness](#eval-harness) · [The Dirgha Suite](#the-dirgha-suite) · [Community and contributing](#community-and-contributing) · [Documentation and scope](#documentation-and-scope)
+**Contents** · [Why this exists](#why-this-exists) · [Install](#install) · [Quick start](#quick-start) · [Progressive governance](#progressive-governance) · [Core capabilities](#core-capabilities) · [Browser, voice, and computer](#browser-voice-and-computer) · [Dirgha Lab](#dirgha-lab) · [Eval harness](#eval-harness) · [Modules](#modules) · [Community and contributing](#community-and-contributing) · [Documentation and scope](#documentation-and-scope)
 
 ## Why this exists
 
@@ -109,24 +109,24 @@ Start with [`docs/lab/QUICKSTART.md`](docs/lab/QUICKSTART.md) and the runnable [
 
 **Status: foundation.** The modules and their offline tests are in this tree, and `dirgha eval` exposes `run`, `gate`, `report` and `replay` over them. Seven committed offline suites (72 tasks total) run behind `node scripts/run-eval-ci.mjs`, which fails on a regression, a missing case or an unexpected pass. SWE-Bench Lite and Terminal-Bench expose offline dataset loaders and runners behind an injected executor, so no benchmark numbers are claimed. See [`docs/eval-harness.md`](docs/eval-harness.md) for the module map, suite and trajectory formats, budget model, gate policy, fingerprinting, sandboxing and redaction, and how to add a dataset.
 
-## The Dirgha Suite
+## Modules
 
-Dirgha is part of the [Dirgha AI](https://github.com/Dirgha-AI) open-source stack. Use the product whose job matches yours. The canonical module map — Dirgha names, repository aliases, status, recorded versions, licences and install hints — is [`docs/MODULES.md`](docs/MODULES.md), backed by `modules.manifest.json` and `dirgha modules`; the release train is in [`docs/RELEASES.md`](docs/RELEASES.md).
+Dirgha is one product built from modules. Some ship inside this binary and some install from their own repository; all of them are governed by the same gate and write the same receipt format. `dirgha modules` lists what is present on a machine, with versions and licences. The canonical map (Dirgha names, repository aliases, status, recorded versions, licences and install hints) is [`docs/MODULES.md`](docs/MODULES.md), backed by `modules.manifest.json`; the release train is in [`docs/RELEASES.md`](docs/RELEASES.md).
 
-| Need | Use |
-|---|---|
-| Coding agent, loopback gateway, desktop client, hosted control plane | **Dirgha** (this repository) |
-| Offline lab protocol compile/simulate/verify, protocol packs, driver certification | **Dirgha Lab** (`@dirgha/lab-sdk`, `dirgha lab`) |
-| Pre-release security scanning of code, IaC, containers and supply chain | **[Arniko](https://github.com/Dirgha-AI/arniko)** |
-| Deterministic allow/clamp/forbid decisions for MCP tools and robot actions | **[Lokahi](https://github.com/Dirgha-AI/lokahi)** |
-| Agent spend authority: caps, dual-signed approvals, escrow settlement | **[Abundance](https://github.com/Dirgha-AI/abundance)** |
+| Module | Job | Ships |
+|---|---|---|
+| **Dirgha** (this repository) | Coding agent, loopback gateway, digest-bound approvals, signed receipts, desktop client, self-hosted control plane | Built in |
+| **Dirgha Lab** (`@dirgha/lab-sdk`, `dirgha lab`) | Offline lab protocol compile, simulate and verify, protocol packs, driver certification | Built in |
+| **Dirgha Guard** ([`lokahi`](https://github.com/Dirgha-AI/lokahi)) | Deterministic allow, clamp or refuse for MCP tools and robot actions | Bundled |
+| **Dirgha Scan** ([`arniko`](https://github.com/Dirgha-AI/arniko)) | Pre-release scanning of code, IaC, containers and supply chain | Separate |
+| **Dirgha Pay** ([`abundance`](https://github.com/Dirgha-AI/abundance)) | Spend caps, dual-signed approvals, escrow settlement | Separate, preview |
 
-Repositories:
+Module sources:
 
-- **[`Dirgha-AI/dirgha`](https://github.com/Dirgha-AI/dirgha)** ([releases](https://github.com/Dirgha-AI/dirgha/releases), Apache-2.0) — Runtime, loopback gateway, host execution, and this desktop client. Subpackages: [`packages/control-plane`](packages/control-plane) (self-hosted control plane) and [`packages/integrations`](packages/integrations) (governed third-party app gateway: vaulted credentials, policy-gated execution, signed audit). The deterministic Lokahi tool gate ships inside `@dirgha/code` at [`src/sdk`](src/sdk) (`DirghaGate`, `DirghaStreamGuard`, Vercel AI and MCP adapters); it is not a separately published npm package.
-- **[`Dirgha-AI/arniko`](https://github.com/Dirgha-AI/arniko)** ([releases](https://github.com/Dirgha-AI/arniko/releases), Apache-2.0 OR MPL-2.0) — Pre-release code, IaC, container and supply-chain scanning that states what it proved.
-- **[`Dirgha-AI/lokahi`](https://github.com/Dirgha-AI/lokahi)** ([releases](https://github.com/Dirgha-AI/lokahi/releases), Apache-2.0) — The deterministic, fail-closed policy engine for MCP and VLA robots.
-- **[`Dirgha-AI/abundance`](https://github.com/Dirgha-AI/abundance)** ([releases](https://github.com/Dirgha-AI/abundance/releases), Apache-2.0) — Non-custodial spend authority and payment rail for agents.
+- **[`Dirgha-AI/dirgha`](https://github.com/Dirgha-AI/dirgha)** ([releases](https://github.com/Dirgha-AI/dirgha/releases), Apache-2.0). Runtime, loopback gateway, host execution, and this desktop client. Subpackages: [`packages/control-plane`](packages/control-plane) (self-hosted control plane) and [`packages/integrations`](packages/integrations) (governed third-party app gateway: vaulted credentials, policy-gated execution, signed audit). The deterministic gate ships inside `@dirgha/code` at [`src/sdk`](src/sdk) (`DirghaGate`, `DirghaStreamGuard`, Vercel AI and MCP adapters); it is not a separately published npm package.
+- **[`Dirgha-AI/lokahi`](https://github.com/Dirgha-AI/lokahi)** ([releases](https://github.com/Dirgha-AI/lokahi/releases), Apache-2.0). Source of Dirgha Guard: the deterministic, fail-closed policy engine for MCP and VLA robots.
+- **[`Dirgha-AI/arniko`](https://github.com/Dirgha-AI/arniko)** ([releases](https://github.com/Dirgha-AI/arniko/releases), Apache-2.0 OR MPL-2.0). Source of Dirgha Scan: pre-release code, IaC, container and supply-chain scanning that states what it proved.
+- **[`Dirgha-AI/abundance`](https://github.com/Dirgha-AI/abundance)** ([releases](https://github.com/Dirgha-AI/abundance/releases), Apache-2.0). Source of Dirgha Pay: non-custodial spend authority and payment rail for agents.
 
 ## Community and contributing
 
