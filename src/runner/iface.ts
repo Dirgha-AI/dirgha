@@ -99,6 +99,15 @@ export interface RunnerSubmitRequest {
   requiredCapabilities?: RequiredCapabilities;
   /** Initial checkpoint, e.g. when the caller already has progress state. */
   checkpoint?: unknown;
+  /**
+   * Names of env keys in `env` whose values are secrets. Names only —
+   * never values. The runner always journals these keys as
+   * `[redacted]` (in addition to the `secretEnvKeys` constructor list
+   * and the key-name heuristic), keeps the live value in process
+   * memory for this attempt only, and fails closed on resume when the
+   * value is gone.
+   */
+  secretEnvKeys?: string[];
 }
 
 export type RunnerRunStatus =
