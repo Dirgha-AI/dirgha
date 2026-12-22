@@ -40,16 +40,46 @@ The control-plane keeps its historical `status` wire values (`refused`,
   `idempotent: true` and writes no second audit entry. A different key on a
   closed approval is a conflict.
 - **Step-up**: when `stepUp.required` is true, an approve decision must carry
-  `{ method, proof }` accepted by the `StepUpVerifier` hook. The default hook
-  remains the documented presence/shape check: a method listed on the request
-  and a proof string of at least 8 characters. Deployments inject a real
-  verifier (`createApp({ stepUpVerifier })`) for WebAuthn/TOTP/signed tickets;
-  once configured it must return literal `true` for every approval that
-  requires step-up, and a missing proof, rejection, throw or non-boolean
-  refuses with `403 step_up_required` (`reason` names which). Only a SHA-256
-  `proofDigest` is stored, never the proof. Injection composes with, and never
-  replaces, the session requirement below: the session step-up is checked
-  first. The local store additionally requires a persisted grant for the
+  `{ method, proof }` accepted by the `StepUpVerifier` hook. Two verification
+  paths exist:
+  - **`totp` is built in.** With no verifier injected, a proof whose method is
+    `totp` is checked by `packages/control-plane/src/approvals/totp-stepup.ts`
+    against the deciding user's enrolled TOTP secret (sealed under
+    `DIRGHA_MASTER_KEY`), at the request clock, with the same +/-1 step window
+    as login (RFC 6238, 6 digits, 30 s). The proof must be exactly the 6-digit
+    code; the record's own `stepUp.methods` allowlist is enforced first. It
+    works on the record's own `stepUp.required` path, on the configured
+    high-risk step-up path and on quorum votes; the verified proof is persisted
+    on the vote and/or the decision. A missing secret, an unactivated
+    authenticator, a missing master key, an unreadable secret, a malformed,
+    wrong, expired or replayed code is `403 step_up_required` with a named
+    `reason` (`totp_code_invalid`, `totp_not_enrolled`, `totp_not_active`,
+    `totp_code_shape_invalid`, `totp_master_key_missing`,
+    `totp_secret_unreadable`, `totp_code_replayed`,
+    `totp_method_not_allowed`) and writes no decision, vote or audit row. The
+    raw code is never logged or persisted; only its SHA-256 `proofDigest` is
+    stored.
+  - **Replay is enforced with the existing per-user high-water mark.**
+    `user_mfa.last_used_step` is shared with login MFA and the session step-up:
+    a code is accepted only when its matched step is strictly greater than the
+    stored mark, and the mark advances on acceptance. A code spent at login,
+    at session step-up or on an earlier decision cannot be replayed for a
+    decision in the same 30 s step (and vice versa). The mark is monotonic for
+    the lifetime of the secret; re-enrolling resets it with the new secret. A
+    code that verifies but whose decision later fails in the same request is
+    spent: that is the fail-closed direction, and one code never verifies two
+    decisions.
+  - **Every other method keeps the historical presence/shape check**: a method
+    listed on the request and a proof string of at least 8 characters. That is
+    not a second factor. Deployments inject a real verifier
+    (`createApp({ stepUpVerifier })`) for WebAuthn/passkeys or signed tickets
+    (no WebAuthn verifier ships in-tree); an injected verifier owns proof
+    verification for every method, including `totp`, and must return literal
+    `true` for every approval that requires step-up. A missing proof,
+    rejection, throw or non-boolean refuses with `403 step_up_required`
+    (`reason` names which). Only a SHA-256 `proofDigest` is stored, never the
+    proof. Injection composes with, and never replaces, the session requirement
+    below: the session step-up is checked first. The local store additionally requires a persisted grant for the
   high-risk kinds below; see "Local step-up re-authentication". Independently,
   the control-plane refuses an approve decision on a `high`/`critical` record
   unless the deciding browser session re-authenticated within
@@ -130,9 +160,9 @@ an explicit confirmation instead:
   applies. Non-high-risk kinds are unchanged;
 - this binds integrity to the local store and OS operator, not to a second
   person: anyone who can read the key file already has the account that can run
-  `dirgha approvals`. Deployment WebAuthn verifiers stay behind
-  `StepUpVerifier` for the control plane; TOTP is already a session step-up
-  method there.
+  `dirgha approvals`. On the control plane, TOTP is a built-in approval proof
+  verifier and a session step-up method; a deployment WebAuthn verifier still
+  has to be injected through `StepUpVerifier`.
 
 `DIRGHA_APPROVALS_DIR` overrides the local approvals directory (used by tests).
 
@@ -193,11 +223,9 @@ approval endpoints. It supports an injected `fetchImpl`, clock, `baseUrl`,
 - `idempotencyKey` verbatim and the mobile `baseVersion` before a decision.
   `baseVersion` is the server's `version` field whenever the DTO carries one,
   and only falls back to `action.inputDigest`/`hostDigest` for a server that
-  does not send it. The control-plane decide route has no atomic
-  compare-and-set yet, so the bridge refuses a changed `baseVersion` on a
-  pre-flight read and also sends the value on the wire; the documented race
-  remains (see Remaining UN4 follow-ups). Making `version` authoritative is a
-  server-side CAS change in the control plane, not part of this surface.
+  does not send it. The control-plane decide route also enforces `baseVersion`
+  atomically (see "Control plane baseVersion compare-and-set" below), so the
+  bridge's pre-flight check is not the only guard.
 
 The mobile sheet renders `cancelled` as its own terminal state: the title,
 live message and described hint say the record was withdrawn, both actions stay
@@ -375,8 +403,10 @@ with `<ApprovalPrompt>`) and the readline fallback `createTuiApprovalBus`
   approval center is done (below); the web console still renders the historic
   wire summary.
 - The local step-up grant is explicit local confirmation signed by a per-store
-  key, not user authentication; a deployment WebAuthn/TOTP assertion check
-  still needs to replace the default `StepUpVerifier` proof hook.
+  key, not user authentication. On the control plane, TOTP proof verification
+  is now built in for approval decisions (above); a deployment **WebAuthn**
+  assertion verifier still has to be injected through `StepUpVerifier`, and no
+  WebAuthn/passkey verifier ships in-tree.
 - Enforce step-up grants on the control-plane queue: this change covers the
   TypeScript local store only.
 - Enforce S2 ticket verification on the control-plane HTTP queue: implemented
@@ -385,12 +415,60 @@ with `<ApprovalPrompt>`) and the readline fallback `createTuiApprovalBus`
   approver ticket is verified.
 - Mobile surface adapter wiring is implemented
   (`mobile/src/approvals/control-plane-api.ts`, above), and the sheet renders a
-  terminal `cancelled` record (approve/deny disabled, nothing sent). Remains:
-  the control-plane decide route has no atomic `baseVersion` compare-and-set,
-  so the mobile pre-flight check is advisory and a change between read and
-  decide is still possible; the surface now prefers the DTO's `version` field,
-  but the server-side CAS that makes it authoritative is a separate
-  control-plane change.
+  terminal `cancelled` record (approve/deny disabled, nothing sent). The
+  control-plane decide route enforces an atomic `baseVersion`
+  compare-and-set (below), and the bridge prefers the DTO's `version` field.
+
+## Control plane baseVersion compare-and-set (implemented)
+
+`POST /api/v1/approvals/:id/decide` accepts an optional `baseVersion`
+(`packages/control-plane/src/approvals/service.ts`,
+`packages/control-plane/src/approvals/routes.ts`). Omitted or `null` keeps the
+previous decide behaviour exactly. A non-string or blank value is `400
+invalid_request`. When present it must equal the record's version at decision
+time, otherwise the request is `409 approval_changed` with
+`details.reason = "approval_changed"` and the current approval DTO hoisted to
+the top level of the body (the shape the mobile bridge reads on a 409); the
+refused request changes nothing: no status, vote, audit entry or receipt.
+
+The version is a deterministic SHA-256 hex digest, RFC 8785 canonical JSON:
+
+```
+sha256(JCS({
+  v: 1,
+  record: approvalRecordDigest(row),
+  votes: [{ id, approverId, decision, votedAt, signature, idempotencyKey }],
+}))
+```
+
+`approvalRecordDigest` covers every mutable approval column (status, decision
+fields, cancellation fields, audit/receipt refs, ...), so a decision, deny or
+cancel changes the version; votes are hashed in ledger order, so a quorum vote
+changes it too. `quorum_m`/`quorum_n`, notification delivery status and time
+(`secondsRemaining`) are outside the digest: identical persisted state yields
+an identical version. Every approval DTO carries `version`, and the approvals
+endpoints serialize quorum records with their full vote ledger so the value is
+the same from the list, the record read and every event.
+
+Semantics on both the single-approver and quorum paths:
+
+- the check runs before any write and is repeated as the first statement of
+  the `BEGIN IMMEDIATE` write transaction (no await in between), so two
+  concurrent decides on the same `baseVersion` produce exactly one decision,
+  one audit entry and a 409 for the loser;
+- an idempotent replay (same idempotency key, same decider, same outcome; for
+  quorum, the approver's own recorded vote key) stays idempotent and is not
+  turned into a 409 by the version its own success produced;
+- the same old `baseVersion` with a new idempotency key, after another
+  approver's vote, after a deny or after a cancel is a 409;
+- an expired record still reports `410 gone` (terminal) before the
+  compare-and-set is considered.
+
+Remaining limit: a client that omits `baseVersion` keeps the historic
+behaviour (two concurrent decisions can both append audit entries and run the
+appliers even though only one decision is persisted), and the version covers
+the approval row plus its votes, not the applied side effects
+(Captain/relay/budget appliers) that run after the transaction.
 
 ## Desktop approval center canonical rendering (implemented)
 

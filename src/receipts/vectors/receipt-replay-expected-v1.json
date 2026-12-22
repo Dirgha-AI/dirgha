@@ -1,0 +1,369 @@
+{
+  "schema": "dirgha.receipt-replay-expected-vectors/v1",
+  "clock": "2026-12-22T00:00:00Z",
+  "trust_store": {
+    "schema": "dirgha.trust-store/v1",
+    "keys": [
+      {
+        "algorithm": "Ed25519",
+        "key_id": "replay-key",
+        "public_key": "LfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=",
+        "status": "active"
+      }
+    ]
+  },
+  "receipts": {
+    "alpha": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "replay-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c",
+        "count": 3,
+        "nested": {
+          "zeta": "line\nbreak\u0001end",
+          "alpha": {
+            "y": [
+              2,
+              1
+            ],
+            "x": true
+          }
+        },
+        "ctrl\u0001key": "quote\"backslash\\"
+      },
+      "payload_sha256": "91e0a5691ba233bf0a65f65d7a7c521a2f5c24fe3b822d2a79f96560787fc405",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "28e1dfb0e925551f18914938704f8bf5",
+      "signature": "a/1ViUoMl0iO9I/qI6SviK7+tCMA1N0+HhWo35YfCB8VmQlNHITm2xgCUi/avgCAN5c7LgLr17y4gMqfqwnNDg=="
+    },
+    "beta": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "replay-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c",
+        "count": 4,
+        "nested": {
+          "zeta": "line\nbreak\u0001end",
+          "alpha": {
+            "y": [
+              2,
+              1
+            ],
+            "x": true
+          }
+        },
+        "ctrl\u0001key": "quote\"backslash\\"
+      },
+      "payload_sha256": "f0be1626f289856a3cf85f1914f3bb822f4a719be06db67d9a75d8173ccccd34",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "a98b6ffadc9730859d9678743f59c47d",
+      "signature": "5zWhFYgEWYKm2w5PwLwamYgktErq4EXYJa7XKfHO/OFE4oonPvOA41r+nWTbsXlQvEUDfA/ZPg7TCnkJIFnOCg=="
+    },
+    "tampered-alpha": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "replay-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c",
+        "count": 3,
+        "nested": {
+          "zeta": "line\nbreak\u0001end",
+          "alpha": {
+            "y": [
+              2,
+              1
+            ],
+            "x": true
+          }
+        },
+        "ctrl\u0001key": "quote\"backslash\\"
+      },
+      "payload_sha256": "91e0a5691ba233bf0a65f65d7a7c521a2f5c24fe3b822d2a79f96560787fc405",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "28e1dfb0e925551f18914938704f8bf5",
+      "signature": "5zWhFYgEWYKm2w5PwLwamYgktErq4EXYJa7XKfHO/OFE4oonPvOA41r+nWTbsXlQvEUDfA/ZPg7TCnkJIFnOCg=="
+    }
+  },
+  "cases": [
+    {
+      "name": "expected_exact_match_ok",
+      "steps": [
+        {
+          "receipt": "alpha",
+          "expected": {
+            "count": 3,
+            "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+          },
+          "verdict": {
+            "ok": true,
+            "reason": "ok"
+          }
+        }
+      ]
+    },
+    {
+      "name": "expected_nested_jcs_equivalent_ok",
+      "steps": [
+        {
+          "receipt": "alpha",
+          "expected": {
+            "nested": {
+              "alpha": {
+                "x": true,
+                "y": [
+                  2,
+                  1
+                ]
+              },
+              "zeta": "line\nbreak\u0001end"
+            },
+            "ctrl\u0001key": "quote\"backslash\\"
+          },
+          "verdict": {
+            "ok": true,
+            "reason": "ok"
+          }
+        }
+      ]
+    },
+    {
+      "name": "expected_empty_object_matches_any_payload",
+      "steps": [
+        {
+          "receipt": "alpha",
+          "expected": {},
+          "verdict": {
+            "ok": true,
+            "reason": "ok"
+          }
+        }
+      ]
+    },
+    {
+      "name": "expected_mismatch",
+      "steps": [
+        {
+          "receipt": "alpha",
+          "expected": {
+            "count": 4
+          },
+          "verdict": {
+            "ok": false,
+            "reason": "expected_mismatch"
+          }
+        }
+      ]
+    },
+    {
+      "name": "expected_missing_key",
+      "steps": [
+        {
+          "receipt": "alpha",
+          "expected": {
+            "absent": true
+          },
+          "verdict": {
+            "ok": false,
+            "reason": "expected_mismatch"
+          }
+        }
+      ]
+    },
+    {
+      "name": "expected_non_object_is_malformed",
+      "steps": [
+        {
+          "receipt": "alpha",
+          "expected": 42,
+          "verdict": {
+            "ok": false,
+            "reason": "malformed_expected"
+          }
+        },
+        {
+          "receipt": "alpha",
+          "expected": null,
+          "verdict": {
+            "ok": false,
+            "reason": "malformed_expected"
+          }
+        },
+        {
+          "receipt": "alpha",
+          "expected": [
+            "count"
+          ],
+          "verdict": {
+            "ok": false,
+            "reason": "malformed_expected"
+          }
+        }
+      ]
+    },
+    {
+      "name": "replay_first_ok_second_detected",
+      "steps": [
+        {
+          "receipt": "alpha",
+          "replay": true,
+          "verdict": {
+            "ok": true,
+            "reason": "ok"
+          }
+        },
+        {
+          "receipt": "alpha",
+          "replay": true,
+          "verdict": {
+            "ok": false,
+            "reason": "replay_detected"
+          }
+        }
+      ]
+    },
+    {
+      "name": "replay_guard_shared_across_receipts",
+      "steps": [
+        {
+          "receipt": "alpha",
+          "replay": true,
+          "verdict": {
+            "ok": true,
+            "reason": "ok"
+          }
+        },
+        {
+          "receipt": "beta",
+          "replay": true,
+          "verdict": {
+            "ok": true,
+            "reason": "ok"
+          }
+        },
+        {
+          "receipt": "alpha",
+          "replay": true,
+          "verdict": {
+            "ok": false,
+            "reason": "replay_detected"
+          }
+        },
+        {
+          "receipt": "beta",
+          "replay": true,
+          "verdict": {
+            "ok": false,
+            "reason": "replay_detected"
+          }
+        }
+      ]
+    },
+    {
+      "name": "failed_verification_does_not_consume_token",
+      "steps": [
+        {
+          "receipt": "tampered-alpha",
+          "replay": true,
+          "verdict": {
+            "ok": false,
+            "reason": "signature_invalid"
+          }
+        },
+        {
+          "receipt": "alpha",
+          "replay": true,
+          "verdict": {
+            "ok": true,
+            "reason": "ok"
+          }
+        }
+      ]
+    },
+    {
+      "name": "failed_expected_does_not_consume_token",
+      "steps": [
+        {
+          "receipt": "alpha",
+          "expected": {
+            "count": 4
+          },
+          "replay": true,
+          "verdict": {
+            "ok": false,
+            "reason": "expected_mismatch"
+          }
+        },
+        {
+          "receipt": "alpha",
+          "expected": {
+            "count": 3
+          },
+          "replay": true,
+          "verdict": {
+            "ok": true,
+            "reason": "ok"
+          }
+        },
+        {
+          "receipt": "alpha",
+          "replay": true,
+          "verdict": {
+            "ok": false,
+            "reason": "replay_detected"
+          }
+        }
+      ]
+    },
+    {
+      "name": "malformed_expected_does_not_consume_token",
+      "steps": [
+        {
+          "receipt": "alpha",
+          "expected": 42,
+          "replay": true,
+          "verdict": {
+            "ok": false,
+            "reason": "malformed_expected"
+          }
+        },
+        {
+          "receipt": "alpha",
+          "replay": true,
+          "verdict": {
+            "ok": true,
+            "reason": "ok"
+          }
+        }
+      ]
+    },
+    {
+      "name": "expected_is_checked_before_replay",
+      "steps": [
+        {
+          "receipt": "alpha",
+          "replay": true,
+          "verdict": {
+            "ok": true,
+            "reason": "ok"
+          }
+        },
+        {
+          "receipt": "alpha",
+          "expected": {
+            "count": 4
+          },
+          "replay": true,
+          "verdict": {
+            "ok": false,
+            "reason": "expected_mismatch"
+          }
+        }
+      ]
+    }
+  ]
+}
