@@ -42,6 +42,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Build the TypeScript CLI
+        # `gpu certify` is implemented in the TS CLI (dist/cli/main.js); the
+        # launcher refuses to run it from a source-only checkout.
+        run: npm run build
       - name: Offline schema certification (example manifest)
         run: node bin/dirgha.mjs gpu certify examples/gpu-provider-starter/manifest.example.json --offline --json
       - name: Live certification (only when an endpoint key is configured)

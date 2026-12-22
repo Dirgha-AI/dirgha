@@ -82,6 +82,12 @@ dirgha gpu certify ./mycloud-gpu.json --live
 dirgha gpu submit ./mycloud-gpu.json
 ```
 
+The nightly e2e workflow (`.github/workflows/nightly-e2e.yml`) builds the
+TypeScript CLI first, then certifies
+`examples/gpu-provider-starter/manifest.example.json` offline with
+`gpu certify ... --offline --json`; the live probe runs only when
+`SOVEREIGN_CLOUD_API_KEY` is configured.
+
 ### Security & Enterprise Governance Guarantees
 
 - **SSRF Protection:** Every submitted endpoint is validated via DNS resolution against private, loopback, link-local, CGNAT, and cloud metadata IP ranges (IPv4 and IPv6) before registration and before every runtime request.
