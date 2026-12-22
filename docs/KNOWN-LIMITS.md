@@ -135,6 +135,17 @@ as `test:runner`, and the `.github/workflows/ci.yml` `control-plane-runner-tests
 job runs `npm run test:runner` plus `test/slo.test.ts` and
 `test/observability.test.ts` (commits `a56b6fcd`, `6d69af8d`).
 
+`packages/control-plane/package.json` also exposes `test:security`, and the
+`.github/workflows/ci.yml` `control-plane-security-tests` job runs it: approval
+quorum and approver tickets (`approval-quorum.test.ts`,
+`approval-quorum-ticket.test.ts`), session step-up and the injected step-up
+verifier (`approval-step-up.test.ts`, `approval-stepup-verifier.test.ts`),
+failed-login lockout (`auth-lockout.test.ts`), persisted rate limits
+(`rate-limit-retention.test.ts`) and retention coverage
+(`retention-coverage.test.ts`). Between the two jobs ten security-critical
+files are gated, and `scripts/__tests__/ci-control-plane-security-gate.test.mjs`
+fails if any of them stops being run by a workflow.
+
 The full `npm run test:control-plane` glob (~100 test files) is still not run
 by any CI workflow, so most of the control-plane suite is committed but not
 gated. There is no chaos or fault-injection test against a real process kill,
