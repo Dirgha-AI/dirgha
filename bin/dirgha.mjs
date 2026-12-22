@@ -275,9 +275,49 @@ export async function runDoctor(options = {}) {
       ? "TypeScript CLI, portable WASM gate and native Rust kernel are ready."
       : `TypeScript CLI is built and ready and the portable WASM gate passes; the optional native Rust kernel is not built, so native-only verbs refuse to run. ${nativeBuildRemediation()}`;
 
+  // Per-check verdicts, each with the exact command that fixes it. A DEGRADED
+  // report has to say what to run, not just that something failed; an absent
+  // optional component is reported as OPTIONAL rather than folded into the
+  // core verdict. `remediation` is null only when there is nothing to fix.
+  const checks = [
+    {
+      id: "coding_cli",
+      status: v1DistPresent ? "PASS" : "FAIL",
+      detail: v1DistPresent ? "dist/cli/main.js is built" : "dist/cli/main.js is missing",
+      remediation: v1DistPresent ? null : "Run: npm run build (from a source checkout), then: dirgha doctor",
+    },
+    {
+      id: "lokahi_wasm_gate",
+      status: wasmHealthy ? "PASS" : "FAIL",
+      detail: `${wasmCheck.redTeamPassed}/50 red-team PASS, C ABI ${wasmCheck.cAbiVerified ? "verified" : "not verified"}`,
+      remediation: wasmHealthy
+        ? null
+        : "Restore the pinned module at extensions/firefox-mv3/lokahi_gate.wasm (reinstall the package or a clean checkout), then: dirgha doctor",
+    },
+    {
+      id: "rust_native_host",
+      status: nativeBin ? "PASS" : "OPTIONAL",
+      detail: nativeBin ? "native Rust kernel present" : "optional, not built; native-only verbs refuse to run",
+      remediation: nativeBin ? null : nativeBuildRemediation(),
+    },
+  ];
+
+  const nextSteps =
+    status === "DEGRADED" || status === "BROKEN"
+      ? [
+          "Fix the FAIL check above, then re-run: dirgha doctor",
+          "Run the offline proof with no build step: dirgha demo",
+        ]
+      : [
+          "Run the offline proof with no build step: dirgha demo",
+          "Add a provider key, then start a session: dirgha keys set OPENROUTER_API_KEY <key> && dirgha",
+        ];
+
   const report = {
     status,
     diagnosis,
+    checks,
+    next_steps: nextSteps,
     package: `@dirgha/code@${PKG_VERSION}`,
     kernel_version: PKG_VERSION,
     platform: `${process.platform}-${process.arch}`,

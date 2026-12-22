@@ -414,6 +414,57 @@ test("an unbuilt checkout refuses the verb instead of exiting 0 with no output",
   }
 });
 
+test("doctor lists one check per component and tells a DEGRADED reader what to run", async () => {
+  const rep = await runDoctor();
+  const ids = rep.checks.map((check) => check.id);
+  assert.deepEqual(ids, ["coding_cli", "lokahi_wasm_gate", "rust_native_host"]);
+
+  // Every check carries a status, a detail and a remediation slot.
+  for (const check of rep.checks) {
+    assert.ok(["PASS", "FAIL", "OPTIONAL"].includes(check.status), `unexpected status ${check.status}`);
+    assert.equal(typeof check.detail, "string");
+    assert.ok(check.detail.length > 0);
+    assert.ok(check.remediation === null || typeof check.remediation === "string");
+  }
+
+  // A failed check must say exactly how to fix it, and the fix must name a
+  // command — "something went wrong" is not remediation.
+  for (const check of rep.checks.filter((c) => c.status === "FAIL")) {
+    assert.match(check.remediation, /npm run build|reinstall|restore/i);
+  }
+  // PASS checks have nothing to remediate.
+  for (const check of rep.checks.filter((c) => c.status === "PASS")) {
+    assert.equal(check.remediation, null);
+  }
+  // The optional native host is described as optional, never as a failure.
+  assert.equal(rep.checks.find((c) => c.id === "rust_native_host").status === "FAIL", false);
+
+  // Next steps track the verdict: a degraded install is told to fix and re-run,
+  // a healthy one is pointed at the demo and the first session.
+  assert.ok(Array.isArray(rep.next_steps) && rep.next_steps.length >= 2);
+  if (rep.status === "DEGRADED" || rep.status === "BROKEN") {
+    assert.ok(rep.next_steps.some((step) => /doctor|npm run build|FAIL/i.test(step)));
+  } else {
+    assert.ok(rep.next_steps.some((step) => step.includes("dirgha demo")));
+  }
+});
+
+test("doctor --json keeps {ok,data} and puts the same checks inside data", () => {
+  let raw;
+  let status = 0;
+  try {
+    raw = execFileSync(process.execPath, [cliPath, "doctor", "--json"], { encoding: "utf8", timeout: 120_000 });
+  } catch (error) {
+    raw = error.stdout?.toString() ?? "";
+    status = error.status;
+  }
+  const envelope = JSON.parse(raw);
+  assert.equal(typeof envelope.ok, "boolean");
+  assert.ok(Array.isArray(envelope.data.checks));
+  assert.equal(envelope.ok, status === 0);
+  assert.ok(Array.isArray(envelope.data.next_steps));
+});
+
 test("doctor reports the manifest version, not a hard-coded literal", async () => {
   const rep = await runDoctor();
   const pkgVersion = JSON.parse(readFileSync(path.join(__dirname, "..", "package.json"), "utf8")).version;
