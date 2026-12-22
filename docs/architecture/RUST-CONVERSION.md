@@ -123,7 +123,7 @@ legacy dialects, the trust-store document format or the chain.
 | Trust-store document ingestion | **Remains TS-only** — Rust takes the resolved key slice, not `dirgha.trust-store/v1` JSON | `src/receipts/trust-store.ts` |
 | Kind registry (`kind_payload_mismatch`, summaries) | **Remains TS-only** — registered kinds are bound to payload markers in TS; Rust verifies the envelope and signature only | `src/receipts/kinds.ts` |
 | Chain, Merkle checkpoints | **Implemented in the seventh slice below** | `crates/dirgha-core/src/chain.rs`, `crates/dirgha-core/src/merkle.rs` |
-| Replay guard, `expected` binding | **Remains TS-only** | `src/receipts/receipt.ts` |
+| Replay guard, `expected` binding | **Implemented in the eighth slice below** | `crates/dirgha-core/src/receipt.rs` |
 
 ### Rank 3 third slice: kind binding and trust-store ingestion (22 December 2026)
 
@@ -145,7 +145,7 @@ a claim.
 | Trust-store resolver surface and policy | **Implemented in the fourth slice below** — in-memory `TrustStore`, lookup by id and public key, active/revoked listing, add/revoke round-trip, fingerprints and the `unknown_key_id` / `key_revoked` resolver policy | `crates/dirgha-core/src/trust_store.rs` |
 | Legacy dialects (`labs`, `contextdesk`, `core`) | **Remains TS-only** — different envelope shapes and trust rules | `src/receipts/receipt.ts` |
 | Chain, Merkle checkpoints | **Implemented in the seventh slice below** | `crates/dirgha-core/src/chain.rs`, `crates/dirgha-core/src/merkle.rs` |
-| Replay guard, `expected` binding | **Remains TS-only** | `src/receipts/receipt.ts` |
+| Replay guard, `expected` binding | **Implemented in the eighth slice below** | `crates/dirgha-core/src/receipt.rs` |
 
 
 ### Rank 3 fourth slice: trust-store resolver, rotation and clock policy (22 December 2026)
@@ -169,7 +169,8 @@ inventing a stricter rule that would make the two engines disagree.
 | Rust corpus test | **Implemented** — parses the store, matches every verdict, exercises the resolver policy, all error codes and the rotation round trip | `crates/dirgha-core/tests/receipt_trust_vectors.rs` |
 | TS corpus test | **Implemented** — same file and verdicts through `verifyReceipt` and `verifyForIngest`, plus codes, rotation and a deterministic regeneration check (`GEN_RECEIPT_TRUST_VECTORS=1`) | `src/receipts/__tests__/trust-vectors.test.ts` |
 | Key-id padding parity fix | **Implemented** — Rust validated a trimmed `key_id` but stored the trimmed value; TS stores it verbatim. Rust now validates on the trimmed form and stores the raw string, so a padded id can never shadow the canonical one | `crates/dirgha-core/src/trust_store.rs` |
-| Legacy dialects, replay guard, `expected` binding | **Remains TS-only** — the canonical chain and Merkle checkpoints land in the seventh slice below | `src/receipts/receipt.ts` |
+| Legacy dialects | **Remains TS-only** — different envelope shapes and trust rules | `src/receipts/receipt.ts` |
+| Replay guard, `expected` binding | **Implemented in the eighth slice below** | `crates/dirgha-core/src/receipt.rs` |
 
 ### Rank 3 fifth slice: shared key clock policy (22 December 2026)
 
@@ -236,8 +237,30 @@ including the fact that it does **not** duplicate an odd trailing leaf.
 | TS corpus test | **Implemented** — same file and verdicts, deterministic regeneration (`GEN_RECEIPT_CHAIN_VECTORS=1`), odd-leaf counterexample and checkpoint root binding | `src/receipts/__tests__/chain-vectors.test.ts` |
 | Rust corpus test | **Implemented** — same file, exact verdicts and error strings, roots/proofs, checkpoint links, ledger truncation and entry-leaf byte parity | `crates/dirgha-core/tests/receipt_chain_vectors.rs` |
 | Anchor *publishing* hook | **Remains TS-only** — `publishCheckpointAnchor` is an async callback; Rust verifies an optional anchor but does not publish one | `src/receipts/chain.ts` |
-| Replay guard and `expected` payload binding | **Remains TS-only** — opt-in receipt-verification options, not ledger semantics | `src/receipts/receipt.ts` |
+| Replay guard and `expected` payload binding | **Implemented in the eighth slice below** | `crates/dirgha-core/src/receipt.rs` |
 | Legacy audit/decision chain verification | **Remains TS-only** — different record shapes | `src/receipts/adapters.ts` |
+
+
+### Rank 3 eighth slice: replay guard and `expected` payload binding (22 December 2026)
+
+The eighth slice closes the last receipt-verification gap the earlier slices
+named. TS already had the semantics; Rust now mirrors them for canonical
+receipts against one shared stateful corpus. Ordering is part of the contract:
+the receipt is fully verified first, then `expected` is bound, then the replay
+token is recorded, so a rejected receipt never consumes its nonce.
+
+| Piece | Status | Where |
+|---|---|---|
+| Replay guard | **Implemented** — `ReceiptReplayGuard` (`new`, `from_tokens`, `has_seen`, `record -> bool`, `len`, `is_empty`); a token is recorded at most once | `crates/dirgha-core/src/receipt.rs`, re-exported as `ReceiptReplayGuard` |
+| Replay token | **Implemented** — `canonical_replay_token` returns exactly `nonce:<nonce>` for `dirgha.receipt/v1`; legacy dialects keep their own token shapes in TS | `crates/dirgha-core/src/receipt.rs` |
+| `expected` binding | **Implemented** — `payload_matches_expected` mirrors TS `payloadMatches`: every expected key must exist and be JCS-equal, extra payload keys are allowed, and an empty expected object matches anything | `crates/dirgha-core/src/receipt.rs` |
+| Named failures | **Implemented** — `ReceiptError::{MalformedExpected, ExpectedMismatch, ReplayDetected}` whose `reason()` is exactly `malformed_expected`, `expected_mismatch`, `replay_detected` | `crates/dirgha-core/src/receipt.rs` |
+| Options API | **Implemented (additive)** — `ReceiptVerifyOptions { clock_micros, freshness, expected, replay_guard }` plus `verify_canonical_receipt_with_options`; the existing `verify_canonical_receipt*` functions are unchanged | `crates/dirgha-core/src/receipt.rs` |
+| Shared corpus | **Implemented** — 12 stateful cases over 3 signed receipts: exact and nested JCS matches, empty expected, mismatch, missing key, non-object expected, replay first/second, a shared guard across different nonces, failed signature/expected/malformed steps not consuming tokens, and expected-before-replay ordering | `src/receipts/vectors/receipt-replay-expected-v1.json` |
+| TS corpus test | **Implemented** — same file and verdicts through `verifyReceipt`, guard unit checks, deterministic regeneration (`GEN_RECEIPT_REPLAY_EXPECTED_VECTORS=1`) | `src/receipts/__tests__/replay-expected-vectors.test.ts` |
+| Rust corpus test | **Implemented** — same file and verdicts through `verify_canonical_receipt_with_options`, token/guard checks and a direct failed-step-does-not-consume proof | `crates/dirgha-core/tests/receipt_replay_expected.rs` |
+| Legacy dialects | **Remains TS-only** — Rust still verifies only `dirgha.receipt/v1`; labs/contextdesk/core keep their TS replay tokens | `src/receipts/receipt.ts` |
+| Replay persistence | **Out of scope** — the guard is in-memory in both engines; durable replay storage is a caller concern | `src/receipts/receipt.ts`, `crates/dirgha-core/src/receipt.rs` |
 
 
 ## 3. Phase-1 concrete slice: exec environment scrub

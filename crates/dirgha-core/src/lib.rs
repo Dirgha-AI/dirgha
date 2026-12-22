@@ -46,13 +46,15 @@ pub use chain::{
     CHAIN_ENTRY_SCHEMA, CHECKPOINT_ALGORITHM_ED25519, CHECKPOINT_SCHEMA,
 };
 pub use receipt::{
-    canonical_receipt_digest, decode_base64_strict, key_clock_error, parse_timestamp_micros,
-    receipt_freshness_error, system_timestamp_micros, verify_canonical_receipt,
-    verify_canonical_receipt_json, verify_canonical_receipt_json_with_clock,
-    verify_canonical_receipt_with_clock, verify_canonical_receipt_with_clock_and_policy,
+    canonical_receipt_digest, canonical_replay_token, decode_base64_strict, key_clock_error,
+    parse_timestamp_micros, payload_matches_expected, receipt_freshness_error,
+    system_timestamp_micros, verify_canonical_receipt, verify_canonical_receipt_json,
+    verify_canonical_receipt_json_with_clock, verify_canonical_receipt_with_clock,
+    verify_canonical_receipt_with_clock_and_policy, verify_canonical_receipt_with_options,
     verify_canonical_receipt_with_policy, KeyClockError, ReceiptError, ReceiptFreshnessError,
-    ReceiptFreshnessPolicy, ReceiptKeyRecord, ReceiptKeyStatus, VerifiedReceipt,
-    CANONICAL_RECEIPT_FIELDS, RECEIPT_ALGORITHM_ED25519, RECEIPT_SCHEMA_V1,
+    ReceiptFreshnessPolicy, ReceiptKeyRecord, ReceiptKeyStatus, ReceiptReplayGuard,
+    ReceiptVerifyOptions, VerifiedReceipt, CANONICAL_RECEIPT_FIELDS, RECEIPT_ALGORITHM_ED25519,
+    RECEIPT_SCHEMA_V1,
 };
 pub use receipt_kind::{
     canonical_receipt_kinds, is_known_receipt_kind, receipt_kind_binding_error,
