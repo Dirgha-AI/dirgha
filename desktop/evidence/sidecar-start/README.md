@@ -33,7 +33,7 @@ cd desktop
 # sidecar bundle (opt-in; needs Python 3.12 + network for the lock):
 DIRGHA_BUILD_SIDECAR=true npm run sidecar:prepare
 # or point at an existing App Server executable:
-DEEPCODE_APP_SERVER_PATH=/path/to/deepcode-app-server node scripts/measure-sidecar-start.mjs --runs 5
+DIRGHA_APP_SERVER_PATH=/path/to/deepcode-app-server node scripts/measure-sidecar-start.mjs --runs 5
 ```
 
 `--dry-run` prints the resolved launch plan without spawning anything and is
