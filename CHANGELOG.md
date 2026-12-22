@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`dirgha redteam archive` CLI for the self-modification archive.**
+  `archive list <dir>` prints entry metadata only (sequence, ids, event, kind,
+  status, effective status, score, delta, reference/rollback ids, entry hash
+  and patch hash; never titles, summaries, approvals, tickets or key
+  material). `archive verify <dir>` verifies signatures, chain links, head
+  anchor, approval bindings, rollback references and computed scores offline,
+  printing PASS/FAIL with entry/verified counts and named reasons; it accepts
+  `--key=<public-key.pem>` or `--trust-store=<store.json>` (matching
+  `dirgha receipt verify`), optional `--expected-count` / `--expected-head`
+  checkpoints, and fails closed with `trust_store_required` when neither trust
+  source is supplied. `archive record <dir>` and `archive rollback <dir>`
+  append through `recordAcceptedUpgrade` / `recordRollback` from a complete
+  entry spec and signing-key file, require pre-minted approval evidence bound
+  to `patchSha256`, never mint approvals or print key/spec contents, and write
+  nothing on refusal. Every action supports deterministic text and `--json`
+  output and follows the redteam exit-code convention (0 success, 1 failure,
+  2 usage); covered by `src/cli/subcommands/__tests__/redteam-cli.test.ts`.
+
 ### Fixed
 
 - **Public security docs now match the shipped lockout, step-up and scan
