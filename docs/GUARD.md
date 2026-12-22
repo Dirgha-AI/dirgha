@@ -348,8 +348,8 @@ own call shape, or the in-repo concrete adapters:
 | Dirgha CLI / runner | `createToolCallGuardAdapter({ guard, log, cwd })` | `ToolCall` → `extractToolIntent` → `GuardCall` (`shell` → `exec`, read/write tools → path actions, `browser`/`gpu_compute` → `network`, `git` → `exec`, Savvy tools handled too) | Concrete, in-repo, tested |
 | Savvy gate | `createSavvyGuardAdapter({ guard, log, cwd })` | MCP `{name, arguments}` for `savvy_*` tools → `ToolCall` → `extractToolIntent` (`savvy_observe/decide/plan/stop` read; `savvy_act/replay` exec) | Concrete, in-repo, tested |
 | MCP tool calls | `createMcpGuardAdapter({ guard, log, cwd })` | MCP `{name, arguments}` → `ToolCall` → `extractToolIntent` | Concrete, in-repo, tested |
-| Pay spend boundary (Abundance) | `createSpendAdapter({ guard, approvals, rail, signer, receipts? })` in `src/pay` | `SpendIntent` → `GuardCall` (`tool: "pay"`, `action: "spend"`, `target`: counterparty, `inputs`: amount/currency/wallet/reason) → Guard → approved `spend` approval → deterministic `pay.spend.*` receipts → injected `PayRailClient` | Concrete, in-repo, tested; live settlement stays in the external Abundance module (`PayRailClient` is injected, fake for tests) |
-| Mail send boundary (Machine Mail) | `createMailAdapter({ guard, approvals, client, signer, receipts? })` in `src/mail` | `MailIntent` → `GuardCall` (`tool: "mail_send"`, `action: "network"`, `target`: recipient, `inputs`: subject/body digest/attachment digests/purpose) → Guard → approved `mail_send` approval → deterministic `mail.send.*` receipts → injected `MailClient` | Concrete, in-repo, tested; live delivery stays in the external Machine Mail module (`MailClient` is injected, fake for tests). No dedicated mail Guard action exists, so a send uses the existing `network` action |
+| Pay spend boundary (Abundance) | `createSpendAdapter({ guard, approvals, rail, signer, receipts? })` in `src/pay`; `requestPayApproval(intent, { approvals, policy?, quorum?, now? })` in `src/pay/approval-request.ts` | `SpendIntent` → `GuardCall` (`tool: "pay"`, `action: "spend"`, `target`: counterparty, `inputs`: amount/currency/wallet/reason) → Guard → approved `spend` approval → deterministic `pay.spend.*` receipts → injected `PayRailClient` | Concrete, in-repo, tested; approval request creation is wired in-repo (`requestPayApproval` builds the exact record the adapter verifies, with amount-based risk/step-up and optional m-of-n quorum pass-through). Live settlement stays in the external Abundance module (`PayRailClient` is injected, fake for tests) |
+| Mail send boundary (Machine Mail) | `createMailAdapter({ guard, approvals, client, signer, receipts? })` in `src/mail`; `requestMailApproval(intent, { approvals, policy?, quorum?, now? })` in `src/mail/approval-request.ts` | `MailIntent` → `GuardCall` (`tool: "mail_send"`, `action: "network"`, `target`: recipient, `inputs`: subject/body digest/attachment digests/purpose) → Guard → approved `mail_send` approval → deterministic `mail.send.*` receipts → injected `MailClient` | Concrete, in-repo, tested; approval request creation is wired in-repo (`requestMailApproval` binds the exact recipient and message digest the adapter verifies, with optional step-up and quorum pass-through). Live delivery stays in the external Machine Mail module (`MailClient` is injected, fake for tests). No dedicated mail Guard action exists, so a send uses the existing `network` action |
 | Machine Mail CaMeL/policy | `createGuardAdapter({ module: "machine-mail", translate, guard })` | Translate send/read/delete intents to `tool: "mail_*"`, `action: "network" | "read" | "delete"`, `target`: recipient/URL/message id, `inputs`: masked headers/body; add CaMeL/policy rules as `createGuard({ rules })` | Contract documented; wiring lives in the Mail module |
 | Sancho safety rules | `createGuardAdapter({ module: "sancho", translate, guard })` | Translate safety screen/approval intents to `tool: "sancho_safety"`, `action: "read" | "write"`, `target`: rule/resource (e.g. `prescription`), `inputs`: masked patient fields; add safety rules as `createGuard({ rules })` (deny-wins) | Contract documented; wiring lives in the Sancho module |
 
@@ -479,7 +479,43 @@ Honest limits the corpus records instead of hiding:
   gate can permit what plain `check` denies, so run both when you need the
   union.
 - The corpus compares the pinned shipped bytes, not a rebuild of
-  `crates/lokahi-gate/src/lib.rs`.
+  `crates/lokahi-gate/src/lib.rs`. The native Rust gate is compared separately
+  below.
+
+### Rust native gate on the same corpus
+
+`crates/lokahi-gate` is the Rust engine the bundled WASM is built from.
+`crates/lokahi-gate/tests/gate_parity.rs` evaluates the same 87 cases through
+the native Rust API (`evaluate_proposal`), using the exact proposal the C ABI
+builds (`payload = target`, the S2 flag selects the safety class, no approval
+material, no kinematics), reads the committed WASM verdicts from
+[gate-parity.json](validation/evidence/gate-parity.json), and renders
+[gate-parity-rust.json](validation/evidence/gate-parity-rust.json):
+
+```bash
+UPDATE_GATE_PARITY_RUST=1 cargo test -p lokahi-gate --test gate_parity
+```
+
+What it records: 87 cases, 84 agreements (43 allow, 41 deny), 3
+disagreements, 0 engine divergences. All three disagreements are
+`wasm_bridge_call_validation`: the raw Rust gate permits the empty target, the
+whitespace-only target and the unknown `fly` action, while the `wasm-gate.ts`
+bridge's call validation rejects them (`guard.invalid_call`) before the WASM
+verdict is accepted. That validation is bridge policy the Rust gate does not
+implement, not a difference in gate content.
+
+The native gate denies 41 of the 87 cases: 38 content denials (`SEC-001` 2,
+`SEC-004` 2, `SEC-005` 1, `SEC-006` 7, `SEC-007` 10, `SEC-008` 14, `SEC-009` 2)
+and 3 S2 denials (`RULE-18-S2-HARDWARE-GATE`) with no approval material in the
+corpus. Those 3 S2 agreements mean both engines fail closed, not that an
+approval happened.
+
+The artifact test fails when the corpus, the WASM evidence or the rendered file
+is stale, and it pins the corpus across languages: `dirgha-core`'s RFC 8785 JCS
+digest of the corpus equals the TS runner's `corpus.sha256`. It runs in the
+`rust` CI job (`cargo test --workspace`), not in the docs-freeze job, because it
+needs cargo.
+
 
 ## 7. Scan findings → Guard rule proposals
 

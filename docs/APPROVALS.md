@@ -162,6 +162,34 @@ HTTP endpoints:
   requests into the canonical record shape (resource `contextRef` carries the
   Mail message id or Health brief ref; Health defaults to step-up required).
 
+### Adapter approval-request wiring
+
+The Pay and Mail adapters consume an already-approved record; they do not
+create one. `src/approvals/request-binding.ts` is the shared binder that
+persists an adapter's exact `RequestApprovalInput` and returns the bound ids
+(`approvalId`, `actionDigest`, `intentDigest`, `expiresAt`). Two thin callers
+use it, so a caller can go from an intent to an approvable record without
+duplicating digest logic:
+
+- `requestPayApproval(intent, { approvals, policy?, quorum?, now? })` in
+  `src/pay/approval-request.ts` builds the canonical `spend` request with the
+  adapter's own `spendApprovalInput`/`spendPolicyForAmount` (amount-based risk
+  escalation and step-up), persists it and returns the approval id.
+  `spend` is a default high-risk kind, so an approve needs a fresh step-up
+  grant (see above) before `createSpendAdapter(...).run(intent, { approvalId })`
+  will accept it.
+- `requestMailApproval(intent, { approvals, policy?, quorum?, now? })` in
+  `src/mail/approval-request.ts` does the same for `mail_send`, binding the
+  exact recipient, subject, body and attachment digests the adapter verifies.
+
+Both return `AdapterApprovalRequestError` codes `invalid_intent`,
+`invalid_quorum` or `request_rejected` and create nothing on refusal. Quorum
+(`m`-of-`n`) is passed through unchanged; the store's configured quorum
+verifier counts the signed votes. Full create → approve → execute → offline
+receipt-verification flows live in
+`src/pay/__tests__/approval-wiring.test.ts` and
+`src/mail/__tests__/approval-wiring.test.ts`.
+
 ## CLI
 
 ```sh

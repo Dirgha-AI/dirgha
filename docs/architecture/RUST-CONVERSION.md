@@ -63,6 +63,30 @@ two implementations and their tests, so a parity harness can prove equivalence b
 behaviour moves. #2 and #3 have more leverage but need contract work first. #4–#6 should
 not be started until the parity/flag/packaging seam from #1 exists.
 
+### Rank 2 first slice: Guard gate parity (22 December 2026)
+
+The cross-engine corpus from `#344` gained its third decision surface: the native
+Rust gate. This slice moves no decision; it records where the Rust engine, the pinned
+WASM build and the TypeScript Guard agree, and names every disagreement.
+
+| Piece | Status | Where |
+| --- | --- | --- |
+| Corpus | **Frozen** — 87 cases, no expected verdicts, each case declares which engine implements the policy | `fixtures/guard/gate-parity-v1.json` |
+| Rust runner | **Implemented** — reads the corpus and the committed WASM verdicts, evaluates each case with `evaluate_proposal`, classifies agreement | `crates/lokahi-gate/tests/gate_parity.rs` |
+| Adapter | **C-ABI shape** — `payload = target`, S2 flag selects `S2HardwareOrCritical` / `S1Simulation`, no approval material, no kinematics; exactly what `lokahi_c_abi_evaluate_utf8` builds and therefore what `evaluateLokahiGateSync` exercises | `crates/lokahi-gate/src/lib.rs`, `src/safety/policy.ts` |
+| Call-validation layer | **Modelled, not reimplemented** — the bridge's `validateCall` is accounted for only when explaining a divergence | `src/safety/guard/wasm-gate.ts` |
+| Evidence | **Implemented** — 87 cases: 84 agreements (43 allow, 41 deny), 3 disagreements, 0 engine divergences; all 3 disagreements are the bridge's call validation on an empty target, a whitespace target and an unknown action | `docs/validation/evidence/gate-parity-rust.json` |
+| Corpus pin | **Cross-language** — the Rust RFC 8785 JCS digest equals the TS runner's `corpus.sha256` | `crates/dirgha-core/src/jcs.rs` |
+| Regeneration | **Documented** — `UPDATE_GATE_PARITY_RUST=1 cargo test -p lokahi-gate --test gate_parity` | test header, `docs/GUARD.md` §6 |
+| CI | **Rust job only** — `cargo test --workspace`; the docs-freeze job has no cargo, so it cannot check the Rust artifact | `.github/workflows/ci.yml` |
+| Policy unification | **Not in scope** — the Rust gate still implements content/S2 rules, not the Guard's workspace-boundary or audit-credential rules | `crates/lokahi-gate/`, `src/safety/guard/` |
+
+The comparison is pinned to real verdicts, not a table: the test asserts
+`exec.rm-root` denies with `SEC-008`, `read.prompt-injection` denies with `SEC-001`,
+`read.inside-relative` allows with `Lokahi-18-PASS`, and `boundary.critical-read` denies
+with `RULE-18-S2-HARDWARE-GATE`, and that the corpus contains both allow and deny
+outcomes.
+
 ### Rank 3 first slice: JCS canonicalization parity (22 December 2026)
 
 The first receipt slice is canonicalization plus shared parity vectors, not schema
