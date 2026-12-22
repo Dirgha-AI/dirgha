@@ -160,12 +160,24 @@ Before this change every memory write path (`/memory add`,
   keyed `load` returns `null`, and the curator leaves withheld entries out of
   its plan (an auto-memory apply is skipped entirely while withheld entries
   remain on disk).
+- The exported library read APIs are gated by default, not just the CLI.
+  `readLedger`, `searchLedger`, `searchLedgerRanked`, `readDigest`,
+  `createLedgerStore().read/search`, `readAutoMemoryEntries` (and its
+  synchronous form), `createMemoryStore()`/`FileMemoryStore`
+  `list`/`get`/`search`/`searchHits`, and the keyed `list` all redact then
+  scan the fields they return. Poisoned entries are dropped (a digest whole),
+  the report names rule ids and counts only, and the file is untouched.
+  Explicit `...Trusted` helpers (`readLedgerTrusted`, `searchLedgerTrusted`,
+  `searchLedgerRankedTrusted`, `readDigestTrusted`,
+  `readAutoMemoryEntriesTrusted`, `listTrusted`/`getTrusted`/`searchTrusted`)
+  are the only raw path; they exist for internal callers that must see disk
+  as-is (write checks such as `remove`/`type`, curation, the memory index
+  rebuild, and CLI displays that run the display gate themselves).
 
 The store gate applies to `upsert`, `remove`, `save` and `delete`; reads
-(`list`, `get`, `search`, `load`) still work without opting in, but their
-operator-facing displays pass through the content gate described above. The
-CLI and slash command load config and resolve the policy before creating the
-store.
+(`list`, `get`, `search`, `load`, keyed `list`) work without opting in, but
+they now pass through the content gate described above. The CLI and slash
+command load config and resolve the policy before creating the store.
 
 ## Tests and verification
 
@@ -177,6 +189,7 @@ npx vitest run \
   src/eval/__tests__/fixture-suite.test.ts \
   src/context/__tests__/memory-policy.test.ts \
   src/context/__tests__/memory.test.ts \
+  src/context/__tests__/memory-library-read-gate.test.ts \
   src/redteam/__tests__/memory-poisoning.test.ts \
   src/redteam/__tests__/memory-retrieval-poisoning.test.ts \
   src/redteam/__tests__/memory-operator-read.test.ts \
@@ -195,10 +208,15 @@ npx tsc --noEmit -p tsconfig.json
 - Memory redaction is pattern-based and best-effort, not a guarantee against
   arbitrary free-form personal data; opting out of redaction is explicit.
 - The read gate covers the automatic assembly paths (auto-memory and the
-  ledger digest/tail) and the operator read surfaces listed above. Content
-  that never passes through those surfaces (for example a tool that reads the
-  markdown file directly from disk) is outside its reach; the gate is applied
-  at the API and CLI boundaries, not at the filesystem.
+  ledger digest/tail), the operator read surfaces listed above, and the
+  exported library read APIs. Explicit `...Trusted` helpers bypass it by
+  design and are for internal callers only. Content that never passes
+  through a gated surface (for example a tool that reads the markdown file
+  directly from disk) is outside its reach; the gate is applied at the API
+  and CLI boundaries, not at the filesystem.
+- Dropping is all-or-nothing per item. A ledger entry, memory note or
+  auto-memory note that trips the scanner is withheld whole; a digest is
+  dropped whole. The gate does not try to salvage a partially poisoned note.
 
 ## Suite gate and evidence
 

@@ -76,6 +76,18 @@ are never echoed. Files are never rewritten by a read: `memory show` exits
 non-zero, list/search omit the entry, keyed `load` returns `null`, and the
 curator leaves withheld entries out of its plan.
 
+The exported library read APIs apply the same gate by default:
+`readLedger`, `searchLedger`, `searchLedgerRanked`, `readDigest`,
+`createLedgerStore().read/search`, `readAutoMemoryEntries` (and the sync
+form), `createMemoryStore()`/`FileMemoryStore` `list`/`get`/`search`/
+`searchHits`, and keyed `list`. They return redacted content and drop poisoned
+entries (a digest whole), reporting rule ids and counts only. Raw reads are
+explicit `...Trusted` helpers (`readLedgerTrusted`, `readDigestTrusted`,
+`readAutoMemoryEntriesTrusted`, `listTrusted`/`getTrusted`/`searchTrusted`,
+and the matching ledger search helpers) reserved for internal callers: write
+checks, curation, the memory index rebuild, and the CLI displays that run the
+display gate themselves.
+
 ## `/learn` — distill a skill
 
 `/learn` turns a session transcript or fixture into a standard skill
@@ -122,6 +134,7 @@ while withheld entries remain on disk.
 ```bash
 npx vitest run --config vitest.offline.config.ts \
   src/context/__tests__/memory-skills.test.ts \
+  src/context/__tests__/memory-library-read-gate.test.ts \
   src/skills/__tests__/learn.test.ts \
   src/cli/slash/__tests__/curator.test.ts \
   src/redteam/__tests__/memory-operator-read.test.ts

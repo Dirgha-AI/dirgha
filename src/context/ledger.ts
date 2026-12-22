@@ -26,6 +26,7 @@ import {
   filterPersistedMemoryForRead,
   gatePersistedTextForRead,
   reportMemoryRetrievalDrop,
+  scanPersistedMemoryForRead,
 } from "./memory-content-guard.js";
 import { redactMemoryText } from "./memory-policy.js";
 
@@ -89,7 +90,13 @@ export async function appendLedger(
   }
 }
 
-export async function readLedger(
+/**
+ * Raw ledger read. Bypasses the read-time content gate, so it is reserved for
+ * internal callers that must see exactly what is on disk: write checks,
+ * curation and CLI display paths that run {@link filterLedgerEntriesForRead}
+ * themselves. Library consumers use the gated {@link readLedger}.
+ */
+export async function readLedgerTrusted(
   scope: LedgerScope,
   limit?: number,
 ): Promise<LedgerEntry[]> {
@@ -109,13 +116,42 @@ export async function readLedger(
   return out;
 }
 
+/**
+ * Gated ledger read: the default public library API. Each entry is redacted
+ * and scanned as it would be replayed; poisoned entries are dropped and
+ * reported by rule id only. The file on disk is never modified.
+ */
+export async function readLedger(
+  scope: LedgerScope,
+  limit?: number,
+): Promise<LedgerEntry[]> {
+  return gateLedgerItems(
+    await readLedgerTrusted(scope, limit),
+    (entry) => entry,
+    "ledger read",
+  ).map(({ entry }) => entry);
+}
+
+/** Raw substring search over the ledger; see {@link readLedgerTrusted}. */
+export async function searchLedgerTrusted(
+  scope: LedgerScope,
+  query: string,
+): Promise<LedgerEntry[]> {
+  const all = await readLedgerTrusted(scope);
+  const q = query.toLowerCase();
+  return all.filter((e) => e.text.toLowerCase().includes(q));
+}
+
+/** Gated substring search; the default public library API. */
 export async function searchLedger(
   scope: LedgerScope,
   query: string,
 ): Promise<LedgerEntry[]> {
-  const all = await readLedger(scope);
-  const q = query.toLowerCase();
-  return all.filter((e) => e.text.toLowerCase().includes(q));
+  return gateLedgerItems(
+    await searchLedgerTrusted(scope, query),
+    (entry) => entry,
+    "ledger search",
+  ).map(({ entry }) => entry);
 }
 
 // --- Lightweight TF-IDF cosine ranking over ledger entries -----------
@@ -238,13 +274,13 @@ function cosineRank(
  * to substring search so callers don't get empty results from short
  * queries like "ok".
  */
-export async function searchLedgerRanked(
+export async function searchLedgerRankedTrusted(
   scope: LedgerScope,
   query: string,
   opts: { topK?: number } = {},
 ): Promise<Array<{ entry: LedgerEntry; score: number }>> {
   const topK = opts.topK ?? 5;
-  const all = await readLedger(scope);
+  const all = await readLedgerTrusted(scope);
   const ranked = cosineRank(query, all);
   if (ranked.length > 0) return ranked.slice(0, topK);
   // Fallback: substring search wrapped in the same shape so callers
@@ -257,6 +293,19 @@ export async function searchLedgerRanked(
     .map((entry) => ({ entry, score: 0 }));
 }
 
+/** Gated ranked search; the default public library API. Scores are kept. */
+export async function searchLedgerRanked(
+  scope: LedgerScope,
+  query: string,
+  opts: { topK?: number } = {},
+): Promise<Array<{ entry: LedgerEntry; score: number }>> {
+  return gateLedgerItems(
+    await searchLedgerRankedTrusted(scope, query, opts),
+    (hit) => hit.entry,
+    "ledger search",
+  ).map(({ item, entry }) => ({ entry, score: item.score }));
+}
+
 export async function writeDigest(
   scope: LedgerScope,
   content: string,
@@ -267,8 +316,27 @@ export async function writeDigest(
   await appendLedger(scope, { kind: "compaction", text: "digest rewritten" });
 }
 
-export async function readDigest(scope: LedgerScope): Promise<string> {
+/**
+ * Raw digest read; see {@link readLedgerTrusted}. CLI displays use this plus
+ * {@link gateLedgerDigestForRead} so they can tell "withheld" from "empty".
+ */
+export async function readDigestTrusted(scope: LedgerScope): Promise<string> {
   return readFile(scope.digestPath, "utf8").catch(() => "");
+}
+
+/**
+ * Gated digest read: the default public library API. The digest is redacted
+ * and scanned as one block; a poisoned digest is dropped whole (returned as
+ * "") and reported by rule id only. The file on disk is never modified.
+ */
+export async function readDigest(scope: LedgerScope): Promise<string> {
+  const raw = await readDigestTrusted(scope);
+  if (!raw.trim()) return raw;
+  const redacted = redactMemoryText(raw);
+  const scan = scanPersistedMemoryForRead(redacted);
+  if (scan.allowed) return redacted;
+  reportMemoryRetrievalDrop("ledger digest", 1, scan.rules);
+  return "";
 }
 
 /**
@@ -303,8 +371,8 @@ export async function renderLedgerContext(
   scope: LedgerScope,
   opts: { tailEntries?: number } = {},
 ): Promise<string> {
-  const digest = sanitiseRetrievedBlock(await readDigest(scope), "ledger digest");
-  const tail = await readLedger(scope, opts.tailEntries ?? 20);
+  const digest = sanitiseRetrievedBlock(await readDigestTrusted(scope), "ledger digest");
+  const tail = await readLedgerTrusted(scope, opts.tailEntries ?? 20);
   // Mirror the write path: redact first, then validate the exact line that
   // would be rendered (kind and timestamp included, not just the text).
   const filteredTail = filterPersistedMemoryForRead(tail, (entry) =>
@@ -410,4 +478,66 @@ export function gateLedgerDigestForRead(
 ): string | null {
   if (!digest.trim()) return digest;
   return gatePersistedTextForRead(redactMemoryText(digest), surface);
+}
+
+/**
+ * Shared gate for library reads that return whole entries. The exact text a
+ * consumer can read is scanned (entry line plus metadata, all redacted first);
+ * rejected items are dropped and reported by rule id only. Kept entries come
+ * back redacted, never as the on-disk originals.
+ */
+function gateLedgerItems<T>(
+  items: readonly T[],
+  toEntry: (item: T) => LedgerEntry,
+  surface: string,
+): Array<{ item: T; entry: LedgerEntry }> {
+  const kept: Array<{ item: T; entry: LedgerEntry }> = [];
+  const rules: string[] = [];
+  let dropped = 0;
+  for (const item of items) {
+    const entry = toEntry(item);
+    // Scan every field a library consumer can read, each on its own line: the
+    // note text keeps its line starts (so a `<system>` marker is not hidden
+    // behind a display prefix), and ts/kind are scanned as a bracketed line.
+    const scanText = [
+      redactMemoryText(entry.text),
+      redactMemoryText(`[${entry.ts}] (${entry.kind})`),
+      ...(entry.metadata === undefined
+        ? []
+        : [redactMemoryText(JSON.stringify(entry.metadata))]),
+    ].join("\n");
+    const scan = scanPersistedMemoryForRead(scanText);
+    if (!scan.allowed) {
+      dropped++;
+      for (const rule of scan.rules) if (!rules.includes(rule)) rules.push(rule);
+      continue;
+    }
+    kept.push({
+      item,
+      entry: {
+        ts: redactMemoryText(entry.ts),
+        kind: redactMemoryText(entry.kind) as LedgerEntryKind,
+        text: redactMemoryText(entry.text),
+        ...(entry.metadata !== undefined
+          ? { metadata: redactMetadataValue(entry.metadata) as Record<string, unknown> }
+          : {}),
+      },
+    });
+  }
+  if (dropped > 0) reportMemoryRetrievalDrop(surface, dropped, rules);
+  return kept;
+}
+
+/** Recursively redact metadata values and keys before a gated read returns them. */
+function redactMetadataValue(value: unknown): unknown {
+  if (typeof value === "string") return redactMemoryText(value);
+  if (Array.isArray(value)) return value.map(redactMetadataValue);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, inner] of Object.entries(value)) {
+      out[redactMemoryText(key)] = redactMetadataValue(inner);
+    }
+    return out;
+  }
+  return value;
 }

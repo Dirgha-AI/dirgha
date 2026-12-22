@@ -157,7 +157,7 @@
     "check:modules": "node scripts/module-manifest-check.mjs",
     "check:doc-paths": "node scripts/check-doc-paths.mjs",
     "check:public-docs": "node scripts/check-public-docs.mjs",
-    "test:docs": "node --test scripts/docs-truth.test.mjs scripts/evidence-index.test.mjs scripts/module-manifest-check.test.mjs",
+    "test:docs": "node --test scripts/docs-truth.test.mjs scripts/evidence-index.test.mjs scripts/module-manifest-check.test.mjs scripts/__tests__/ci-control-plane-security-gate.test.mjs",
     "docs:gates": "npm run docs:truth && npm run docs:evidence:check && npm run check:modules && npm run test:docs",
     "hero-demo": "node --disable-warning=ExperimentalWarning scripts/hero-demo.mjs",
     "test:hero-demo": "node --test scripts/hero-demo.test.mjs",

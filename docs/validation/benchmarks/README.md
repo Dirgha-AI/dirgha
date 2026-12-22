@@ -337,14 +337,15 @@ report-level `status` stays `pass`/`fail`.
 ## Related checkers and drills
 
 Companion scripts that validate the benchmarks above, plus the parity, backup and
-doc-hygiene drills. All are stdlib-only Node ESM and exit 0 on pass or an honest
-SKIP.
+doc-hygiene drills. They are Node ESM: the backup drill also needs the
+control-plane dependencies for the restored service. All exit 0 on pass or an
+honest SKIP.
 
 | Command | What it checks |
 |---|---|
 | `node scripts/parity-smoke.mjs --json` | Cross-surface approval/receipt parity: one governed flow through the policy engine and pinned Lokahi gate probe, the cli/desktop/web approval adapters on one hash-chained queue, a canonical receipt, then offline verification. SKIPs without `dist/`. See `docs/experience/PARITY-PROOF.md`. |
 | `node scripts/check-bench-regression.mjs` | Baseline-vs-candidate `p50_us`/`p95_us` ratios per result id; defaults fail above 2x (p50) / 3x (p95) only when the absolute delta also exceeds 25 µs / 100 µs. See the section above. |
-| `node scripts/backup-restore-drill.mjs --json` | End-to-end control-plane backup/restore: seed SQLite, back up, restore, re-check integrity, schema version, row counts and SHA256 against the bundle manifest. Manual steps stay in `docs/operations/BACKUP-RESTORE-DRILL.md`. |
+| `node scripts/backup-restore-drill.mjs --json` | End-to-end control-plane backup/restore/start: seed SQLite with the real schema, back up, restore, re-check integrity, schema version, row counts and SHA256 against the bundle manifest, start the server against the restored database, check `/api/v1/health` and read a restored workspace/evidence row back through the API; reports measured durations and RTO. Manual steps stay in `docs/operations/BACKUP-RESTORE-DRILL.md`. |
 | `node scripts/check-doc-paths.mjs` | Every backticked repo-relative file path in `docs/{architecture,experience,product,operations}/*.md` still exists. |
 | `node scripts/check-public-docs.mjs` | Public/private hygiene for `docs/**/*.md`, root `README.md` and `AGENTS.md`: no private workspace paths, pricing, unbacked status ratios or competitor names. |
 
