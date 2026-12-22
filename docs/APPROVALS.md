@@ -309,9 +309,9 @@ match; no SDK-persisted digest is compared across upgrades.
 
 ## Remaining UN4 follow-ups
 
-- Wire the desktop/web approval center UI to render canonical fields
-  (`kind`, `riskLevel`, `resource.diffRef/contextRef`, `canonicalStatus`,
-  `stepUp`, `auditRef`/`receiptRef`, `quorum`/`votes`).
+- Wire the **web** approval center UI to render canonical fields. The desktop
+  approval center is done (below); the web console still renders the historic
+  wire summary.
 - The local step-up grant is explicit local confirmation signed by a per-store
   key, not user authentication; a deployment WebAuthn/TOTP assertion check
   still needs to replace the default `StepUpVerifier` proof hook.
@@ -329,6 +329,25 @@ match; no SDK-persisted digest is compared across upgrades.
   the mobile pre-flight check is advisory and a change between read and decide
   is still possible; and the mobile sheet does not yet render a `cancelled`
   record, so those fail closed instead of showing a state.
+
+## Desktop approval center canonical rendering (implemented)
+
+`desktop/src/features/controlplane/controlPlaneContract.ts` parses the
+canonical fields strictly when present and leaves them absent for a legacy
+response (an unknown `riskLevel`/`canonicalStatus`, a malformed `resource`,
+`stepUp`, `quorum` or `votes` shape is refused at the boundary).
+`ApprovalDrawer.tsx` renders `kind`, `riskLevel`, `canonicalStatus`,
+`requester`, `resource.summary`, `resource.diffRef`/`contextRef`,
+`stepUp.required`/`methods`, `auditRef`, `receiptRef`, the m-of-n `quorum`
+progress with its approver ids, and each persisted `vote` (approver, decision,
+note, time, ticket version). Refs are shown short, expand on click and have a
+copy button; an absent field reads "not recorded", never an invented value.
+The control-plane `toApprovalDto` now serializes `votes` additively from the
+same `approval_votes` rows that produce `quorum`, so a count and the votes
+behind it always agree. Covered by `ApprovalDrawer.test.tsx`,
+`controlPlaneContract.test.ts` and `packages/control-plane/test/
+approval-votes-dto.test.ts`; every rendered key is translated in
+`desktop/src/app/i18n.zh-CN.ts`.
 
 ## Control plane quorum (implemented)
 
