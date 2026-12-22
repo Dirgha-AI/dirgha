@@ -389,6 +389,17 @@ add/revoke round-trip, fingerprints, and the shared `unknown_key_id` /
 suites, `receipt-trust-clock-v1.json` pins the key clock matrix, and
 `receipt-freshness-v1.json` pins the receipt `issued_at` freshness policy.
 
+The legacy receipt dialects verify in Rust too:
+`crates/dirgha-core/src/receipt_legacy.rs` mirrors the `labs`, `contextdesk`
+and `core` branches of `verifyReceipt` — embedded-key trust, the labs hash
+binding, Ed25519/HMAC/unsigned core schemes and the strict `ingest` profile —
+with identical reason strings. Both suites consume
+`src/receipts/vectors/legacy-dialects-v1.json`, so no dialect can be
+"implemented" on one side only. The canonical `dirgha.receipt/v1` envelope is
+still verified by `crates/dirgha-core/src/receipt.rs`; the legacy entry point
+reports `unsupported_format` for it rather than keeping a second
+implementation.
+
 ## Conformance vectors
 
 `src/receipts/vectors/receipts-v1.json` contains frozen cross-format vectors:

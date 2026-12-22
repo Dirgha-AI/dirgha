@@ -15,6 +15,7 @@ pub mod merkle;
 pub mod ml_dsa;
 pub mod receipt;
 pub mod receipt_kind;
+pub mod receipt_legacy;
 pub mod segment;
 pub mod trust_store;
 
@@ -60,6 +61,12 @@ pub use receipt_kind::{
     CAMPAIGN_RECEIPT_SCHEMA, GUARD_DECISION_LOG_HEAD_KIND, GUARD_DECISION_LOG_SCHEMA,
     GUARD_RULE_PROPOSAL_SCHEMA, KIND_PAYLOAD_MISMATCH, REDTEAM_SCOPE_SCHEMA,
     SPEND_RECEIPT_PAYLOAD_SCHEMA,
+};
+pub use receipt_legacy::{
+    detect_format, verify_legacy_receipt, KeySet, LegacyClock, LegacyKeyResolver, LegacyVerdict,
+    LegacyVerifyOptions, ReceiptFormat, VerifyProfile,
+    FORMAT_CANONICAL, FORMAT_CONTEXTDESK, FORMAT_CORE, FORMAT_LABS, FORMAT_UNKNOWN,
+    SCHEME_ED25519, SCHEME_HMAC, SCHEME_UNSIGNED,
 };
 pub use trust_store::{
     lookup_trusted_key, parse_trust_store_document, parse_trust_store_json, trust_store_document,
