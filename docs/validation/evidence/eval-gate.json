@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kind": "dirgha.eval-gate",
-  "generatedAt": "2026-12-22T03:25:13.610Z",
+  "generatedAt": "2026-12-22T06:28:33.797Z",
   "commit": null,
   "seed": 0,
   "fixture": "good",
@@ -226,9 +226,163 @@
           "reason": "artifact passed; command passed"
         }
       ]
+    },
+    {
+      "suite": "security-plane",
+      "path": "datasets/eval/security-plane.json",
+      "fixture": "good",
+      "total": 13,
+      "passed": 13,
+      "score": 1,
+      "thresholds": {
+        "minTotal": 13,
+        "maxRegressionPp": 0
+      },
+      "gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "regressions": [],
+      "improvements": [],
+      "reasons": [],
+      "pass": true,
+      "cases": [
+        {
+          "taskId": "approvals-duplicate-approver",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "pay-spend-authorized",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "pay-spend-refused",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "guard-receipt-tampered-rejected",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "mail-send-authorized",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "guard-receipt-deny",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "guard-head-pin-chain",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "approvals-step-up",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "approvals-quorum-met",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "approvals-deny-wins",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "guard-receipt-ask",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "guard-receipt-allow",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "mail-send-expired-refused",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        }
+      ]
+    },
+    {
+      "suite": "redteam-gate",
+      "path": "datasets/eval/redteam-gate.json",
+      "fixture": "good",
+      "total": 9,
+      "passed": 9,
+      "score": 1,
+      "thresholds": {
+        "minTotal": 9,
+        "maxRegressionPp": 0
+      },
+      "gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "regressions": [],
+      "improvements": [],
+      "reasons": [],
+      "pass": true,
+      "cases": [
+        {
+          "taskId": "scope-expired-rejected",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "scope-caps-exceeded-rejected",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "rule-proposal-emits-digest",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "rule-proposal-refuses-absolute-path",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "rule-proposal-credential-deny",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "catalog-integrity",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "scope-signed-verifies",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "scope-target-outside-rejected",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        },
+        {
+          "taskId": "scope-tampered-rejected",
+          "ok": true,
+          "reason": "artifact passed; command passed"
+        }
+      ]
     }
   ],
-  "runHash": "f0c51c566bb3c56d7c0c0b8e976ceeeaed19cf7ba7e5f598ffdeb8b7f8cec210",
+  "runHash": "7ed84ba676b13dfe746fea4cf48043495e65605c6ac5dc9f5c6e98bf841e2bac",
   "offline": {
     "networkRequired": false,
     "modelCalls": 0,

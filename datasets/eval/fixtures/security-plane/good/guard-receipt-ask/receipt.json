@@ -1,0 +1,25 @@
+{
+  "schema": "dirgha.receipt/v1",
+  "kind": "guard.decision",
+  "key_id": "ed25519-790901b82a89fe50",
+  "algorithm": "Ed25519",
+  "payload": {
+    "source_schema": "dirgha.guard.decision-log.v1",
+    "module": "dirgha-cli",
+    "verdict": "ask",
+    "requires_approval": true,
+    "rule_ids": [
+      "eval.ask.network"
+    ],
+    "decisive_rule_id": "eval.ask.network",
+    "policy_version": "permission-rules.v1+3310826790d91295",
+    "action_digest": "sha256:ee124dab84ad8bdb37e887f2f39fe350123f647267687442678faaca112fad55",
+    "inputs_digest": "f56d41f4928be53ce6471995807fe1143de444f7dfdc51c1562c461d93896564",
+    "trace_hash": "19972e57ccb954682255ce7563c9126088d4e7cfd31561e184fd59a601dcd635",
+    "trace_id": "sha256:7e12dd0d23e2ba15853831377c55cafbbeb66b71a0548cd1d2cb003dc30a29fd"
+  },
+  "payload_sha256": "f54abbf19d135a67131f6a3c51ce206235d1245f8b01826150d5cbbd6a7472b4",
+  "issued_at": "2026-12-01T00:00:00.000Z",
+  "nonce": "0123456789abcdef0123456789abcdef",
+  "signature": "euo+neRVeKdACvVLSObv2WyAhvgcb0rLiYoGMOcU5g3iNkNbrO3MIolY8FHRzaqNTE3fu5+AXybe/AYjRUjTCw=="
+}

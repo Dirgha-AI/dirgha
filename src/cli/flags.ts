@@ -69,6 +69,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "debug-timing",
   // Guard receipt opt-out (on by default when an identity key exists).
   "no-receipts",
+  "no-self-test",
 ]);
 
 /**
@@ -162,6 +163,9 @@ const VALUE_FLAGS = new Set<string>([
   "note",
   "org",
   "out",
+  "corpus",
+  "baseline",
+  "at",
   "output-format",
   "format",
   "path",

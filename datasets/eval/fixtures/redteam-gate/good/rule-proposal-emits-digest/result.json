@@ -1,0 +1,45 @@
+{
+  "ok": true,
+  "proposal": {
+    "schema": "dirgha.guard.rule-proposal.v1",
+    "proposalId": "scan.arniko-semgrep.js-express-open-redirect.6ad8c533c650",
+    "finding": {
+      "scanner": "arniko-semgrep",
+      "ruleId": "js.express.open-redirect",
+      "message": "User-controlled redirect target reaches res.redirect",
+      "severity": "error",
+      "file": "src/routes/redirect.ts",
+      "line": 42,
+      "state": "present"
+    },
+    "findingDigest": "6ad8c533c650f3cc4e254a80a23fd562180b9e6e63750e239e7682fe1c8fa974",
+    "effect": "deny",
+    "rule": {
+      "id": "scan.arniko-semgrep.js-express-open-redirect.6ad8c533c650",
+      "action": "write",
+      "resource": "src/routes/redirect.ts",
+      "effect": "deny",
+      "reason": "scan arniko-semgrep/js.express.open-redirect: deny write on file src/routes/redirect.ts until the finding is resolved",
+      "source": "user"
+    },
+    "ruleDigest": "a5e76a472ec0de5a799b5617000c823792012863b7a8c6fff4e0d07ab4e463ea",
+    "rationale": "severity error maps to deny for write on file src/routes/redirect.ts",
+    "explain": {
+      "policy": "dirgha.guard.scan-rule-proposal.v1",
+      "findingDigest": "6ad8c533c650f3cc4e254a80a23fd562180b9e6e63750e239e7682fe1c8fa974",
+      "severity": "error",
+      "state": "present",
+      "effect": "deny",
+      "targetKind": "file",
+      "target": "src/routes/redirect.ts",
+      "basis": [
+        "effect:deny",
+        "scanner:arniko-semgrep",
+        "severity:error",
+        "state:present",
+        "target:file"
+      ]
+    },
+    "proposalDigest": "5c5508f8841d7b7476871727e02dad743221dce3f3dc334ec3dee5fcae8ed80d"
+  }
+}

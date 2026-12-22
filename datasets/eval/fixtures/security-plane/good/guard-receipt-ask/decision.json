@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "dirgha.guard.decision.v1",
+  "effect": "ask",
+  "allowed": true,
+  "requiresApproval": true,
+  "ruleIds": [
+    "eval.ask.network"
+  ],
+  "reason": "eval.ask.network: network egress needs human approval",
+  "policyVersion": "permission-rules.v1+3310826790d91295",
+  "trace": {
+    "schemaVersion": "dirgha.guard.explain.v1",
+    "level": "fails",
+    "decisiveRuleId": "eval.ask.network",
+    "ruleIds": [
+      "eval.ask.network"
+    ],
+    "inputs": {
+      "action": "network",
+      "actor": "agent:eval",
+      "input": {
+        "url": "https://example.invalid/data"
+      },
+      "target": "https://example.invalid/data",
+      "tool": "fetch_url"
+    },
+    "inputsDigest": "f56d41f4928be53ce6471995807fe1143de444f7dfdc51c1562c461d93896564",
+    "masking": {
+      "applied": false,
+      "redactions": 0
+    },
+    "steps": [
+      {
+        "ruleId": "eval.ask.network",
+        "action": "network",
+        "effect": "ask",
+        "matched": true,
+        "source": "builtin"
+      }
+    ],
+    "traceHash": "19972e57ccb954682255ce7563c9126088d4e7cfd31561e184fd59a601dcd635",
+    "traceId": "sha256:7e12dd0d23e2ba15853831377c55cafbbeb66b71a0548cd1d2cb003dc30a29fd"
+  }
+}

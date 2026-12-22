@@ -465,10 +465,23 @@ export interface StepUpVerifyInput {
   now: Date;
 }
 
-/** Pluggable step-up hook; deployments replace this with WebAuthn/TOTP/signed
- * ticket verification. */
+/**
+ * Pluggable step-up proof verifier, injected on the approval decision path.
+ *
+ * The contract is deliberately narrow: a verifier receives the approval, the
+ * claimed `{ method, proof }` and the decider, and returns `true` only when the
+ * proof is valid for this approval and this decider. Anything else — a throw,
+ * a rejected promise, a non-boolean — is a refusal, never a pass.
+ *
+ * Deployments plug WebAuthn/TOTP/signed-ticket verification in here. When one
+ * is injected the server requires its verdict in addition to the session
+ * step-up timestamp; the default hook below is only the historical
+ * presence/shape check for an approval's own `stepUp.required`, not a
+ * substitute for a real second factor.
+ */
 export type StepUpVerifier = (input: StepUpVerifyInput) => boolean | Promise<boolean>;
 
+/** Historical placeholder: method must be listed and proof at least 8 chars. */
 export const defaultStepUpVerifier: StepUpVerifier = ({ approval, proof }) => {
   if (!approval.stepUpRequired) return true;
   if (!proof || typeof proof.method !== "string" || typeof proof.proof !== "string") return false;
@@ -502,7 +515,7 @@ export async function decideApproval(
   config: AppConfig,
   input: DecideApprovalInput,
   now: Date,
-  opts: { verifyStepUp?: StepUpVerifier } = {},
+  opts: { verifyStepUp?: StepUpVerifier; stepUpAlreadyVerified?: boolean } = {},
 ): Promise<DecideOutcome> {
   const existing = repo.approvalById(input.approvalId);
   if (!existing) throw notFound("Approval not found");
@@ -540,13 +553,19 @@ export async function decideApproval(
   }
 
   let stepUpJson: string | null = null;
-  if (outcome === "approve" && row.stepUpRequired === true) {
+  // Record the verified proof for the record's own requirement and, equally,
+  // when the injected verifier accepted a proof for a high-risk approval.
+  if (outcome === "approve" && (row.stepUpRequired === true || (opts.stepUpAlreadyVerified === true && input.stepUp))) {
     const proof = input.stepUp;
     const verifier = opts.verifyStepUp ?? defaultStepUpVerifier;
-    let verified = false;
-    if (proof && typeof proof.method === "string" && typeof proof.proof === "string") {
+    // The HTTP route verifies the injected verifier once, for both the
+    // high-risk session requirement and this record's own requirement, and
+    // tells us here. Trusting that flag is safe only because the route sets it
+    // after a real verification; an absent flag re-runs the verifier.
+    let verified = opts.stepUpAlreadyVerified === true;
+    if (!verified && proof && typeof proof.method === "string" && typeof proof.proof === "string") {
       try {
-        verified = await verifier({ approval: row, proof, deciderId: input.decidedBy, now });
+        verified = (await verifier({ approval: row, proof, deciderId: input.decidedBy, now })) === true;
       } catch {
         verified = false;
       }

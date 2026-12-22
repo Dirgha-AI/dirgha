@@ -8,6 +8,7 @@ import type * as http from "node:http";
 import { StringDecoder } from "node:string_decoder";
 import { evaluateInterceptedToolCall } from "./interceptor.js";
 import { redactSecrets } from "./redaction.js";
+import { ResponseInjectionBlockedError } from "./hardening/response-injection.js";
 
 const MAX_BUFFERED_SSE_BYTES = 10 * 1024 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES = 1024 * 1024;
@@ -420,6 +421,30 @@ function parseAnthropicEvent(rawEvent: string): { eventType: string; data: unkno
   return { eventType: dataType, data, hasData: true };
 }
 
+/**
+ * Delivers one parsed event to the observer. A response-side `block` decision
+ * arrives as `ResponseInjectionBlockedError`; that refuses the stream (fail
+ * closed) with an explicit log line rather than being mislabelled as a
+ * malformed SSE event. Any other observer error keeps its existing handling.
+ */
+function notifyObserver(
+  observer: StreamObserver | undefined,
+  parsed: unknown,
+  failClosed: (context: string, error: unknown) => void,
+): boolean {
+  if (!observer?.onParsedEvent) return true;
+  try {
+    observer.onParsedEvent(parsed);
+    return true;
+  } catch (error) {
+    if (error instanceof ResponseInjectionBlockedError) {
+      failClosed("Blocked response-side injection in model output", error);
+      return false;
+    }
+    throw error;
+  }
+}
+
 /** Intercepts Anthropic `/v1/messages` SSE streams. */
 export function handleAnthropicSSEStream(
   upstreamRes: http.IncomingMessage,
@@ -590,7 +615,7 @@ export function handleAnthropicSSEStream(
       writer.write(rawEvent + "\n\n");
       return;
     }
-    observer?.onParsedEvent?.(parsed);
+    if (!notifyObserver(observer, parsed, failClosed)) return;
 
     try {
       if (terminalPhaseStarted && ["content_block_start", "content_block_delta", "content_block_stop"].includes(eventType)) {
@@ -819,7 +844,7 @@ export function handleOpenAISSEStream(
       budget.add(nextMetadataBytes - metadataBytes);
       metadataBytes = nextMetadataBytes;
       metadata = nextMetadata;
-      observer?.onParsedEvent?.(parsed);
+      if (!notifyObserver(observer, parsed, failClosed)) return;
       if (parsed.choices !== undefined && !Array.isArray(parsed.choices)) {
         throw new Error("OpenAI choices must be an array.");
       }

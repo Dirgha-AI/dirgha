@@ -12,7 +12,7 @@ new policy engine and no new ledger: scope and campaign evidence are canonical
 `dirgha.receipt/v1` receipts, and the scope ledger reuses the shared
 hash-chained entry format.
 
-Implementation: `src/redteam/` (`scope.ts`, `campaign.ts`,
+Implementation: `src/redteam/` (`scope.ts`, `catalog.ts`, `campaign.ts`,
 `fixture-campaign.ts`). Tests: `src/redteam/__tests__/`.
 
 ## Signed scope
@@ -39,7 +39,8 @@ ledger that does not already verify.
 `runCampaign` owns ordering, state and evidence:
 
 - stages always run in the loop order above; a missing adapter is recorded as
-  `not_attempted`, never invented;
+  `not_attempted`, never invented, and a campaign with any non-completed stage
+  ends `partial`, never `completed`;
 - campaign state (`state.json`) is persisted after every stage;
 - budgets are the tighter of the signed scope caps and any explicit request,
   and exhausting one halts the campaign with a reason such as
@@ -55,16 +56,103 @@ A campaign directory holds `scope.json` (the signed scope), `state.json` and
 re-verifies the scope, every receipt signature, the digest chain and the
 state/head agreement offline; changing one byte fails it.
 
-## What runs today
+## The loop stages
 
-The v1 proof campaign drives the existing AppSec differential fixture:
-`find` runs the deterministic probe runner and `prove` re-checks each
-finding's artifact digests and re-runs its generated regression test against
-the target, requiring the test to fail (the weakness must reproduce). The
-`gate`, `attack`, `heal`, `re-attack` and `learn` stages are honest stubs that
-report `not_attempted` until their adapters land.
+The v1 proof campaign (`createAppSecFixtureStages`, `runAppSecFixtureCampaign`)
+drives the existing AppSec differential fixture against a loopback target. All
+seven stages are wired; the receipts say exactly what each one did.
 
-There is no attack-success-rate claim yet: the corpus adapters, mutation
-engine, heal proposal and self-modification archive are planned. A campaign
-is not a penetration test and never targets anything outside its signed
-scope.
+- **find** runs the deterministic AppSec probe runner and writes each
+  confirmed finding's evidence, regression test and receipt.
+- **prove** re-checks those artifact digests and re-runs each generated
+  regression test against the target, requiring the test to fail (the
+  weakness must reproduce) before the finding counts as proved.
+- **gate** maps each proved finding through the attack-class catalog to the
+  single class that claims that exact fixture case, derives the Guard rule
+  proposal for the finding (`fromAppSecReceipt` -> `proposeGuardRule`), and
+  evaluates it in the real Guard engine with built-ins disabled. The attack
+  call must be denied by the proposed rule itself, not by default-deny. The
+  proposal stays a draft: the campaign writes no Guard rules file, requests no
+  approval and changes no policy.
+- **attack** executes the finding's probe again and requires the finding
+  verdict to reproduce.
+- **heal** calls the AppSec heal proposal (`src/appsec/heal.ts`): a draft
+  patch in an isolated git worktree, accepted only when the regression test
+  fails before the patch and passes after it. The campaign never applies the
+  patch to the caller's tree and never pushes.
+- **re-attack** applies that verified patch inside the isolated worktree,
+  boots the fixture from the patched tree, re-runs the probe and requires a
+  clean verdict. A weakness that still reproduces fails the campaign, and the
+  worktree is restored to its base commit either way.
+- **learn** writes a deterministic summary artifact: per finding the class,
+  the Guard rule proposal and decision, the heal rule, patch digest and
+  before/after exit codes, and the re-attack verdict; plus a coverage delta
+  that lists, per touched class, which catalog-claimed cases were exercised
+  and which were not. It inflates no coverage claim.
+
+Every stage is fail-closed and injectable: a missing predecessor, an unmapped
+catalog case, a refused rule proposal, a non-deny Guard decision, a heal
+refusal, an unverified heal, a still-vulnerable re-attack or a worktree that
+cannot be restored fails the stage and halts the campaign. The probe runners
+and the heal proposer can be replaced in tests or by future adapters as long
+as they keep the same verdict/proposal contract.
+
+## Honest limits
+
+There is no attack-success-rate claim yet. The catalog (`catalog.ts`) maps
+public taxonomies to probe templates, but only the AppSec fixture corpus is
+executed by this campaign; the sandbox, MCP, approval, manifest, AgentDojo and
+browser-journey suites are registered evidence, not part of this loop. No
+stage calls a live model, and there is no mutation engine or self-modification
+archive. A campaign is not a penetration test and never targets anything
+outside its signed scope.
+
+## CLI
+
+`dirgha redteam` exposes the same offline machinery without a script or a
+model. Every action is deterministic for a given tree: no network, no live
+model, no browser, no timestamps in printed output.
+
+```sh
+# Attack-class coverage from the live catalog (full report with --json).
+dirgha redteam catalog
+
+# The nightly self-audit scorer: fixed corpora, committed floors.
+dirgha redteam self-audit
+dirgha redteam self-audit --corpus=browser-qa-contract --no-self-test --json
+
+# The v1 AppSec fixture campaign on loopback, then offline receipt
+# verification. Refuses to append to an existing campaign artifact.
+dirgha redteam campaign
+dirgha redteam verify .dirgha/redteam/campaign
+```
+
+`catalog` reports exactly what the catalog can back. On the current tree:
+
+```
+Attack-class coverage: 12/12 covered, 0 partial, 0 none
+  covered approval_bypass — N verified claim(s)
+  ...
+Suites registered: 13
+```
+
+`self-audit` runs `scripts/redteam-selfaudit.mjs` in-process (the same
+`runSelfAudit` entrypoint the nightly workflow calls), scores each corpus
+against `docs/validation/redteam-selfaudit-baseline.json`, and prints one line
+per corpus plus totals. `--corpus=<id[,id]>` restricts the run and scores the
+selected corpora against their committed floors; it does not lower a floor.
+`--no-self-test` skips `scripts/__tests__/redteam-selfaudit.test.mjs`. Exit 0
+only when every selected corpus is green.
+
+`campaign` runs `runAppSecFixtureCampaign` against the in-repo AppSec loopback
+fixture and then `verifyCampaignArtifact` over the written directory: signed
+scope, every campaign receipt signature, the receipt digest chain and the
+state/head agreement. The loop is the v1 fixture, so its clock is fixed and
+its receipts are signed with a deterministic fixture key derived from a fixed
+label — not a Dirgha identity key. Verify errors name a reason and never print
+file contents. A tampered receipt or state file fails with exit 1.
+
+Campaign artifacts land in `.dirgha/redteam/campaign` (or `--out=<dir>`);
+`verify <dir>` re-checks one offline. `--at=<iso>` verifies at a chosen
+instant when a scope window is being reproduced; the default is the fixture
+clock the CLI writes with.

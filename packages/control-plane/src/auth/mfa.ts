@@ -365,7 +365,7 @@ function requireMasterKey(config: AppConfig): string {
 }
 
 /** A stored secret that no longer decrypts is server state, not a bad code. */
-function decryptMfaSecret(row: UserMfaRow, config: AppConfig): string {
+export function decryptMfaSecret(row: UserMfaRow, config: AppConfig): string {
   const masterKey = requireMasterKey(config);
   try {
     return decryptSecret(row.secretEncrypted, masterKey);

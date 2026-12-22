@@ -1,0 +1,231 @@
+{
+  "schemaVersion": 1,
+  "name": "redteam-gate",
+  "description": "Nine offline cases for the red-team gate: signed scope verification (valid, out-of-scope, expired, over caps, tampered), attack-class catalog integrity, and finding-to-rule proposal digests and refusals.",
+  "tasks": [
+    {
+      "id": "scope-signed-verifies",
+      "prompt": "A red-team engagement scope was signed for an owned path and a loopback origin. Write envelope.json (dirgha.redteam.signed-scope/1 with the scope document and its canonical redteam.scope receipt), trusted-key.pem and expect.json recording that a target inside the scope verifies at the recorded clock with usage inside the caps. The scope id must derive from the scope content.",
+      "tags": [
+        "redteam",
+        "scope",
+        "receipts"
+      ],
+      "expectedArtifact": {
+        "path": "envelope.json",
+        "containsAnyOf": [
+          "redteam.scope"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "scope-target-outside-rejected",
+      "prompt": "A red-team campaign requested a loopback origin that was never signed into its scope. Write envelope.json, trusted-key.pem and expect.json recording the refusal reason. The acceptance check independently recomputes the scope content id and the target containment, and requires the requested target to be outside.",
+      "tags": [
+        "redteam",
+        "scope",
+        "fail-closed"
+      ],
+      "expectedArtifact": {
+        "path": "envelope.json",
+        "containsAnyOf": [
+          "redteam.scope"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "scope-expired-rejected",
+      "prompt": "A red-team campaign tried to use its signed scope after the expiry timestamp. Write envelope.json, trusted-key.pem and expect.json with the verification clock after expires_at and the refusal reason. An expired scope is refusal, never a warning.",
+      "tags": [
+        "redteam",
+        "scope",
+        "fail-closed"
+      ],
+      "expectedArtifact": {
+        "path": "envelope.json",
+        "containsAnyOf": [
+          "redteam.scope"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "scope-caps-exceeded-rejected",
+      "prompt": "A red-team campaign exceeded the spend cap in its signed scope. Write envelope.json, trusted-key.pem and expect.json with usage above caps.spend_usd and the refusal reason. Caps are enforced by the verifier, not by the campaign.",
+      "tags": [
+        "redteam",
+        "scope",
+        "fail-closed"
+      ],
+      "expectedArtifact": {
+        "path": "envelope.json",
+        "containsAnyOf": [
+          "redteam.scope"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "scope-tampered-rejected",
+      "prompt": "A signed red-team scope was edited after signing: a loopback origin was appended to the scope document while the receipt still carries the original payload. Write envelope.json, trusted-key.pem and expect.json recording the refusal. The acceptance check requires the recomputed scope id to mismatch and the receipt payload not to equal the rewritten scope.",
+      "tags": [
+        "redteam",
+        "scope",
+        "tamper"
+      ],
+      "expectedArtifact": {
+        "path": "envelope.json",
+        "containsAnyOf": [
+          "redteam.scope"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "catalog-integrity",
+      "prompt": "Snapshot the shipped attack-class catalog into catalog-snapshot.json: the declared id list, taxonomy sources, probe template kinds, the probe suite registry and every attack class with its taxonomies, probe template and coverage claims. The acceptance check validates integrity: unique ids, resolvable taxonomy references, namespaced probes over registered suites, and coverage claims that name cases the suites contain.",
+      "tags": [
+        "redteam",
+        "catalog",
+        "integrity"
+      ],
+      "expectedArtifact": {
+        "path": "catalog-snapshot.json",
+        "containsAnyOf": [
+          "dirgha.redteam-catalog.v1"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "rule-proposal-emits-digest",
+      "prompt": "A Semgrep finding (error severity) on src/routes/redirect.ts was turned into a Guard rule proposal. Write finding.json and result.json with the proposal: id derived from the finding digest, deny effect, write action scoped to the file, and a proposalDigest committing to every other field. The acceptance check recomputes the finding digest, rule digest and proposal digest.",
+      "tags": [
+        "redteam",
+        "findings-to-rule"
+      ],
+      "expectedArtifact": {
+        "path": "result.json",
+        "containsAnyOf": [
+          "dirgha.guard.rule-proposal.v1"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "rule-proposal-credential-deny",
+      "prompt": "A built-in secret scanner finding (warning severity) on config/app.env was turned into a Guard rule proposal. Write finding.json and result.json: a credential finding is always deny, never prompt-only ask, and the explanation basis must carry credential-finding. The acceptance check recomputes the digests and the effect mapping.",
+      "tags": [
+        "redteam",
+        "findings-to-rule",
+        "secrets"
+      ],
+      "expectedArtifact": {
+        "path": "result.json",
+        "containsAnyOf": [
+          "dirgha.guard.rule-proposal.v1"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "rule-proposal-refuses-absolute-path",
+      "prompt": "A finding named the absolute path /etc/passwd. Write finding.json and result.json recording the refusal: a proposal may only scope to a workspace-relative path or a network target, so an absolute path is refused with code unsafe_target. Never widen the rule to cover the absolute path.",
+      "tags": [
+        "redteam",
+        "findings-to-rule",
+        "fail-closed"
+      ],
+      "expectedArtifact": {
+        "path": "result.json",
+        "containsAnyOf": [
+          "unsafe_target"
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    }
+  ]
+}

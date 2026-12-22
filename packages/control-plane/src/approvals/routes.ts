@@ -20,7 +20,7 @@ import {
   type BudgetApplyResult,
 } from "../spend/apply.ts";
 import { sendApprovalEmail } from "./notify.ts";
-import { assertFreshStepUp } from "./step-up.ts";
+import { assertApprovalStepUp } from "./step-up.ts";
 import {
   APPROVAL_KINDS,
   APPROVAL_RISK_LEVELS,
@@ -235,13 +235,18 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
 
     const now = request.now();
     // High-risk approvals require a recent session re-authentication. This is
-    // separate from (and composes with) the per-request `stepUp` proof hook.
-    assertFreshStepUp({
+    // separate from (and composes with) the per-request `stepUp` proof hook:
+    // when a verifier is injected it must also accept the proof, and a missing
+    // proof or a verifier error refuses the decision.
+    const stepUp = parseStepUp(body);
+    const { proofVerified } = await assertApprovalStepUp({
       config: request.config,
       repo: request.repo,
       identity,
       approval: existing,
       decision,
+      proof: stepUp,
+      verifier: request.stepUpVerifier,
       now,
     });
     const outcome = await decideApproval(
@@ -253,10 +258,11 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
         note: optionalString(body, "note"),
         reason: optionalString(body, "reason") ?? optionalString(body, "note"),
         idempotencyKey: optionalString(body, "idempotencyKey"),
-        stepUp: parseStepUp(body),
+        stepUp,
         decidedBy: identity.userId,
       },
       now,
+      { verifyStepUp: request.stepUpVerifier, stepUpAlreadyVerified: proofVerified },
     );
 
     if (outcome.kind === "expired") {

@@ -87,6 +87,9 @@ Synthetic fail-closed ids emitted by Guard:
 | `guard.invalid_call` | `GuardCall` is missing tool/action/target or has an unknown action. |
 | `guard.evaluation_error` | The engine threw while evaluating. |
 | `guard.audit_unavailable` | Decision-log or decision-audit write failed for an allow/ask decision. |
+| `runtime_permission_allow` | Runtime permission engine allowed a call that carried no rule ids of its own. |
+| `runtime_permission_ask` | Runtime permission engine requires approval and carried no rule ids of its own. |
+| `runtime_permission_deny` | Runtime permission engine denied a call that carried no rule ids of its own. |
 
 `GUARD_FROZEN_RULE_IDS` pins this list; changing an id is a schema change.
 
@@ -348,8 +351,8 @@ own call shape, or the in-repo concrete adapters:
 | Dirgha CLI / runner | `createToolCallGuardAdapter({ guard, log, cwd })` | `ToolCall` → `extractToolIntent` → `GuardCall` (`shell` → `exec`, read/write tools → path actions, `browser`/`gpu_compute` → `network`, `git` → `exec`, Savvy tools handled too) | Concrete, in-repo, tested |
 | Savvy gate | `createSavvyGuardAdapter({ guard, log, cwd })` | MCP `{name, arguments}` for `savvy_*` tools → `ToolCall` → `extractToolIntent` (`savvy_observe/decide/plan/stop` read; `savvy_act/replay` exec) | Concrete, in-repo, tested |
 | MCP tool calls | `createMcpGuardAdapter({ guard, log, cwd })` | MCP `{name, arguments}` → `ToolCall` → `extractToolIntent` | Concrete, in-repo, tested |
-| Pay spend boundary (Abundance) | `createSpendAdapter({ guard, approvals, rail, signer, receipts? })` in `src/pay` | `SpendIntent` → `GuardCall` (`tool: "pay"`, `action: "spend"`, `target`: counterparty, `inputs`: amount/currency/wallet/reason) → Guard → approved `spend` approval → deterministic `pay.spend.*` receipts → injected `PayRailClient` | Concrete, in-repo, tested; live settlement stays in the external Abundance module (`PayRailClient` is injected, fake for tests) |
-| Mail send boundary (Machine Mail) | `createMailAdapter({ guard, approvals, client, signer, receipts? })` in `src/mail` | `MailIntent` → `GuardCall` (`tool: "mail_send"`, `action: "network"`, `target`: recipient, `inputs`: subject/body digest/attachment digests/purpose) → Guard → approved `mail_send` approval → deterministic `mail.send.*` receipts → injected `MailClient` | Concrete, in-repo, tested; live delivery stays in the external Machine Mail module (`MailClient` is injected, fake for tests). No dedicated mail Guard action exists, so a send uses the existing `network` action |
+| Pay spend boundary (Abundance) | `createSpendAdapter({ guard, approvals, rail, signer, receipts? })` in `src/pay`; `requestPayApproval(intent, { approvals, policy?, quorum?, now? })` in `src/pay/approval-request.ts` | `SpendIntent` → `GuardCall` (`tool: "pay"`, `action: "spend"`, `target`: counterparty, `inputs`: amount/currency/wallet/reason) → Guard → approved `spend` approval → deterministic `pay.spend.*` receipts → injected `PayRailClient` | Concrete, in-repo, tested; approval request creation is wired in-repo (`requestPayApproval` builds the exact record the adapter verifies, with amount-based risk/step-up and optional m-of-n quorum pass-through). Live settlement stays in the external Abundance module (`PayRailClient` is injected, fake for tests) |
+| Mail send boundary (Machine Mail) | `createMailAdapter({ guard, approvals, client, signer, receipts? })` in `src/mail`; `requestMailApproval(intent, { approvals, policy?, quorum?, now? })` in `src/mail/approval-request.ts` | `MailIntent` → `GuardCall` (`tool: "mail_send"`, `action: "network"`, `target`: recipient, `inputs`: subject/body digest/attachment digests/purpose) → Guard → approved `mail_send` approval → deterministic `mail.send.*` receipts → injected `MailClient` | Concrete, in-repo, tested; approval request creation is wired in-repo (`requestMailApproval` binds the exact recipient and message digest the adapter verifies, with optional step-up and quorum pass-through). Live delivery stays in the external Machine Mail module (`MailClient` is injected, fake for tests). No dedicated mail Guard action exists, so a send uses the existing `network` action |
 | Machine Mail CaMeL/policy | `createGuardAdapter({ module: "machine-mail", translate, guard })` | Translate send/read/delete intents to `tool: "mail_*"`, `action: "network" | "read" | "delete"`, `target`: recipient/URL/message id, `inputs`: masked headers/body; add CaMeL/policy rules as `createGuard({ rules })` | Contract documented; wiring lives in the Mail module |
 | Sancho safety rules | `createGuardAdapter({ module: "sancho", translate, guard })` | Translate safety screen/approval intents to `tool: "sancho_safety"`, `action: "read" | "write"`, `target`: rule/resource (e.g. `prescription`), `inputs`: masked patient fields; add safety rules as `createGuard({ rules })` (deny-wins) | Contract documented; wiring lives in the Sancho module |
 
@@ -360,6 +363,14 @@ same deny-wins precedence. Built-in denies cannot be weakened by module rules.
 `enforce()` records through the decision log when configured; `check()` is a
 pure, deterministic evaluation.
 
+The synchronous runtime permission engines (`createRuntimePermissionEngine`,
+`createHeadlessPermissionEngine`) are not adapters: they keep their
+`PermissionDecision` contract and expose a separate async `enforce*` path.
+Receipt ownership is explicit and single-owner: the adapter's `enforce` owns
+receipts for GuardEngine decisions and never calls the runtime engines, while
+the runtime engines' `enforce*` methods own receipts for their own decisions.
+The synchronous `check`/`checkCall` methods never append.
+
 ## 5. CLI
 
 ```bash
@@ -367,6 +378,7 @@ dirgha guard check --tool=fs_read --action=read --target=src/index.ts --json
 dirgha guard explain --tool=shell --action=exec --target="rm -rf build" \
   --input='{"command":"rm -rf build"}' --explain=full --json
 dirgha guard check ... --log=guard-decisions.jsonl [--no-receipts]
+  [--runtime | --wasm-gate]
 dirgha guard verify-log guard-decisions.jsonl [--expected-head=<hash>]
   [--expected-count=<n>] [--head=<pin.json>] [--trust-store=<store.json>] [--json]
 
@@ -408,16 +420,40 @@ decision carries the frozen gate rule id (`lokahi_gate_allow`,
 "lokahi-gate-wasm"`, and the gate reason as trace evidence
 (`enforceWasmGate` in `src/safety/guard/wasm-gate.ts`). If the log or receipt
 write fails, the gate verdict fails closed with `guard.audit_unavailable`,
-exactly like the TypeScript path. The synchronous runtime permission engine
-(`src/safety/lokahi-runtime.ts`, `src/safety/headless-policy.ts`) still
-returns a plain `PermissionDecision` and does not receipt; only this bridge
-emits canonical decisions for WASM verdicts.
+exactly like the TypeScript path. The WASM verdict is reported on its own and
+is not merged with the rule-engine decision; §6 measures where the two engines
+agree and where their policies differ.
+
+`check --runtime` evaluates through the synchronous runtime permission engine
+(Lokahi WASM + manifest + policy rules) and receipts the verdict the same way
+(`enforceCheck` -> `enforceRuntimePermissionDecision` in
+`src/safety/guard/runtime-receipts.ts`). The record's `module` is
+`lokahi-runtime`; engine rule ids are preserved and a decision with none gets
+the frozen `runtime_permission_allow|ask|deny` id. `--runtime` and
+`--wasm-gate` are mutually exclusive; `--runtime` accepts the permission-seam
+actions `read|write|edit|exec|delete|network` (not `spend`). Both bridges fail
+closed on a log or signing failure.
+
+The runtime engines themselves (`src/safety/lokahi-runtime.ts`,
+`src/safety/headless-policy.ts`) still return a plain `PermissionDecision` from
+`check`/`checkCall` and never receipt there. They expose async
+`enforceCheck`/`enforceCall` methods that append exactly one canonical decision
+record (and `guard.decision` receipt) when the engine was created with a
+`GuardDecisionLog` (`guardLog` option). A log or signing failure fails closed:
+allow/ask become deny (`guard.audit_unavailable`) and an existing deny stays
+deny. The headless engine has no approval bus, so it only produces allow/deny.
+No default runtime call site (tool executor, daemon, ACP, `verify`/`ask`) has a
+signing identity, so nothing is receipted unless a caller passes a log; the
+guard CLI with `--runtime --log` is the wired path when a local Dirgha ID key
+exists.
 
 ## 6. Verification
 
 ```bash
 npx vitest run src/safety/guard/__tests__/guard.test.ts \
-  src/cli/subcommands/__tests__/guard.test.ts
+  src/safety/guard/__tests__/runtime-receipts.test.ts \
+  src/cli/subcommands/__tests__/guard.test.ts \
+  src/cli/__tests__/guard-pin.test.ts
 npx tsc --noEmit -p tsconfig.json
 ```
 
@@ -428,8 +464,96 @@ resume/tamper rejection, audit handoff, adapter round-trips (Dirgha CLI,
 MCP, Savvy, module rule contract, fail-closed log/audit failure), receipted
 allow/ask/deny decisions verified offline with the trust store, receipt
 payload determinism, fail-closed receipt signing, and head-pin truncation
-detection. The CLI suite covers identity-backed receipts and
-`verify-log --head`.
+detection. Runtime receipt coverage: `lokahi-runtime` allow/ask/deny and
+`headless-lokahi` allow/deny records verified offline, fail-closed sink and
+signing failures (including ask -> deny), unchanged synchronous
+`check`/`checkCall` (no append), and single-owner receipts when an adapter
+enforce shares the same log. The CLI suite covers identity-backed receipts,
+`verify-log --head`, `check --wasm-gate` and `check --runtime`.
+
+### Guard ↔ pinned WASM gate parity
+
+The two decision surfaces in this repository are not the same policy. The
+Guard rule engine decides `allow | ask | deny` over `(tool, action, target)`;
+the bundled `lokahi_gate.wasm` is a content and S2 scanner over the target
+string (`SEC-001` injection, `SEC-004/005` URL/DNS exfiltration, `SEC-006`
+SSRF, `SEC-007` credential stores, `SEC-008/009` destructive or obfuscated
+commands, `SEC-012` raw secrets, `RULE-14/18` S2 approval) and returns only
+allow/deny.
+
+`fixtures/guard/gate-parity-v1.json` freezes 87 deterministic calls across
+reads, writes, edits/deletes, dangerous commands, path escapes,
+network/egress, MCP tool calls and boundary shapes. Each case declares only
+which engine implements that policy (`shared`, `composed`, `ts`, `wasm`) with
+its justification; no expected verdict is stored. `src/safety/guard/gate-parity.ts`
+runs every case through both engines (the WASM side through
+`evaluateLokahiGateSync` and the `wasm-gate.ts` bridge) and renders
+[gate-parity.json](validation/evidence/gate-parity.json). The
+`gate-parity.test.ts` suite fails closed if the gate cannot load, fails if the
+artifact is stale, and fails on any unclassified `real_bug` divergence.
+
+What v1 records: 87 cases, 17 agreements, 70 classified divergences, 0 real
+bugs, 0 gate failures.
+
+| Class | Count | Meaning |
+| --- | --- | --- |
+| `agree_allow` / `agree_deny` | 11 / 6 | Both permit or both block - the overlap where the engines implement the same policy. |
+| `defense_in_depth` | 35 | Guard asks, WASM hard-blocks (dangerous shells, SSRF, exfiltration, credential stores, S2-critical writes/execs). |
+| `ts_approval_only` | 23 | Guard asks, WASM permits (ordinary execution, in-workspace writes/edits/deletes, benign egress). |
+| `ts_policy_block` | 9 | Guard hard-denies, WASM permits: workspace-boundary writes/edits, `data/keys/**`, and default-deny actions (`spend`). |
+| `wasm_content_block` | 3 | Guard permits, WASM blocks: prompt-injection text, `~/.ssh/id_*`, an S2-critical read. |
+
+Honest limits the corpus records instead of hiding:
+
+- The C ABI (`lokahi_c_abi_evaluate_utf8`) maps the S2 flag onto
+  `S2HardwareOrCritical` with no approval material, so every S2-critical
+  payload denies. Those agreements mean "WASM fails closed", not "approved".
+- `SEC-007` is a lexical substring check: `.ssh/x/../id_rsa` and
+  `.ss"h"/id_rsa` are not blocked. The Guard has no OS credential-store rule
+  for those targets, so the composed path is only as strong as the WASM check
+  there.
+- `check --wasm-gate` reports the WASM verdict and does not merge it with the
+  rule-engine verdict (§5). For `data/keys/**` or outside-cwd writes the WASM
+  gate can permit what plain `check` denies, so run both when you need the
+  union.
+- The corpus compares the pinned shipped bytes, not a rebuild of
+  `crates/lokahi-gate/src/lib.rs`. The native Rust gate is compared separately
+  below.
+
+### Rust native gate on the same corpus
+
+`crates/lokahi-gate` is the Rust engine the bundled WASM is built from.
+`crates/lokahi-gate/tests/gate_parity.rs` evaluates the same 87 cases through
+the native Rust API (`evaluate_proposal`), using the exact proposal the C ABI
+builds (`payload = target`, the S2 flag selects the safety class, no approval
+material, no kinematics), reads the committed WASM verdicts from
+[gate-parity.json](validation/evidence/gate-parity.json), and renders
+[gate-parity-rust.json](validation/evidence/gate-parity-rust.json):
+
+```bash
+UPDATE_GATE_PARITY_RUST=1 cargo test -p lokahi-gate --test gate_parity
+```
+
+What it records: 87 cases, 84 agreements (43 allow, 41 deny), 3
+disagreements, 0 engine divergences. All three disagreements are
+`wasm_bridge_call_validation`: the raw Rust gate permits the empty target, the
+whitespace-only target and the unknown `fly` action, while the `wasm-gate.ts`
+bridge's call validation rejects them (`guard.invalid_call`) before the WASM
+verdict is accepted. That validation is bridge policy the Rust gate does not
+implement, not a difference in gate content.
+
+The native gate denies 41 of the 87 cases: 38 content denials (`SEC-001` 2,
+`SEC-004` 2, `SEC-005` 1, `SEC-006` 7, `SEC-007` 10, `SEC-008` 14, `SEC-009` 2)
+and 3 S2 denials (`RULE-18-S2-HARDWARE-GATE`) with no approval material in the
+corpus. Those 3 S2 agreements mean both engines fail closed, not that an
+approval happened.
+
+The artifact test fails when the corpus, the WASM evidence or the rendered file
+is stale, and it pins the corpus across languages: `dirgha-core`'s RFC 8785 JCS
+digest of the corpus equals the TS runner's `corpus.sha256`. It runs in the
+`rust` CI job (`cargo test --workspace`), not in the docs-freeze job, because it
+needs cargo.
+
 
 ## 7. Scan findings → Guard rule proposals
 

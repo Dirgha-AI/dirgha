@@ -1,0 +1,9 @@
+{
+  "ok": false,
+  "stage": "approval",
+  "code": "approval_expired",
+  "message": "The approval window has closed",
+  "receipted": false,
+  "delivered": false,
+  "settlement": null
+}

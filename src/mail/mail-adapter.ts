@@ -151,7 +151,8 @@ export function computeMailIntentDigest(intent: MailIntent): string {
   )}`;
 }
 
-function validateIntent(intent: MailIntent): string | null {
+/** Structural validation shared by the adapter and `requestMailApproval`. */
+export function validateMailIntent(intent: MailIntent): string | null {
   if (!intent || typeof intent !== "object") return "intent must be an object";
   if (!str(intent.workspaceId)) return "workspaceId is required";
   if (!intent.requester || !str(intent.requester.id)) return "requester.id is required";
@@ -334,7 +335,7 @@ export function createMailAdapter(options: MailAdapterOptions): MailAdapter {
     toApprovalInput: (intent) => mailApprovalInput(intent, approvalPolicy(intent)),
     approvalPolicy,
     async run(intent, runOpts = {}) {
-      const invalid = validateIntent(intent);
+      const invalid = validateMailIntent(intent);
       if (invalid !== null) {
         return refuse("validate", "invalid_intent", `invalid mail intent: ${invalid}`);
       }

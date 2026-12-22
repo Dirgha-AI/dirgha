@@ -26,8 +26,19 @@
 //! Object key order is irrelevant by construction: RFC 8785 sorts keys before
 //! signing, so a reordered receipt is the same receipt. Array order inside the
 //! payload is bound by the digest and signature.
+//!
+//! # Kind binding
+//!
+//! After the signature verifies, a registered kind's payload must carry that
+//! kind's marker ([`crate::receipt_kind`]). A valid signature over the wrong
+//! payload shape fails closed with [`ReceiptError::KindPayloadMismatch`]
+//! (`kind_payload_mismatch`), never a verified receipt. Unregistered kinds keep
+//! signature-only verification and report `kind_known: false`, matching TS.
 
 use crate::jcs::{canonicalize, canonical_sha256_hex, JcsError};
+use crate::receipt_kind::{
+    is_known_receipt_kind, receipt_kind_binding_error, KIND_PAYLOAD_MISMATCH,
+};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde_json::{Map, Value};
 use thiserror::Error;
@@ -80,6 +91,10 @@ impl ReceiptKeyRecord {
 /// What a successful verification proves about the receipt.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VerifiedReceipt {
+    pub kind: String,
+    /// True when [`crate::receipt_kind`] knows the kind. Unknown kinds still
+    /// verify on the signature alone, exactly like TS (`kind_known: false`).
+    pub kind_known: bool,
     pub key_id: String,
     pub algorithm: &'static str,
     pub payload: Value,
@@ -106,6 +121,8 @@ pub enum ReceiptError {
     UnknownKeyId(String),
     #[error("key_revoked: '{0}' is revoked")]
     KeyRevoked(String),
+    #[error("kind_payload_mismatch: '{0}' payload does not carry this kind's marker")]
+    KindPayloadMismatch(String),
     #[error("malformed_receipt: canonicalization failed: {0}")]
     Canonicalization(#[from] JcsError),
 }
@@ -123,6 +140,7 @@ impl ReceiptError {
             Self::SignatureInvalid => "signature_invalid",
             Self::UnknownKeyId(_) => "unknown_key_id",
             Self::KeyRevoked(_) => "key_revoked",
+            Self::KindPayloadMismatch(_) => KIND_PAYLOAD_MISMATCH,
         }
     }
 }
@@ -290,7 +308,17 @@ pub fn verify_canonical_receipt(
         .verify_strict(message.as_bytes(), &signature)
         .map_err(|_| ReceiptError::SignatureInvalid)?;
 
+    // 5. A registered kind must commit to its payload marker. This runs after
+    //    the signature exactly like TS, so a mismatch is never reported for an
+    //    unauthenticated receipt.
+    if let Some(reason) = receipt_kind_binding_error(&kind, payload) {
+        debug_assert_eq!(reason, KIND_PAYLOAD_MISMATCH);
+        return Err(ReceiptError::KindPayloadMismatch(kind));
+    }
+
     Ok(VerifiedReceipt {
+        kind_known: is_known_receipt_kind(&kind),
+        kind,
         key_id: record.key_id.clone(),
         algorithm: RECEIPT_ALGORITHM_ED25519,
         payload: payload.clone(),
