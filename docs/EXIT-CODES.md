@@ -16,7 +16,7 @@ suites execute further rows and are cited where used:
 
 Prerequisite for the executed rows: a built checkout (`npm run build`).
 The launcher refuses most verbs with exit 1 when `dist/` is missing
-(`bin/dirgha.mjs:564-573`); that refusal is its own row in the audit table,
+(`bin/dirgha.mjs:698-713`); that refusal is its own row in the audit table,
 not a result from `src/cli/main.ts`.
 
 ## Canonical table
@@ -33,7 +33,7 @@ not a result from `src/cli/main.ts`.
 | passthrough | Generic subcommands, the hardcoded verbs (`login`, `logout`, `setup`, `auth`, `fleet`, `orchestra`, `submit-paper`), `connect`, and native-host verbs return whatever their target returns. The wrapper preserves the code word-for-word. | The target verb owns its codes; the wrapper's promise is only that it does not remap them. A thrown generic-subcommand error becomes 1. |
 
 Non-zero never means success, and a missing build never exits 0
-(`bin/dirgha.mjs:564-573`).
+(`bin/dirgha.mjs:698-713`).
 
 ## Audit: code by path
 
@@ -44,8 +44,8 @@ that a deterministic offline test cannot provide hermetically.
 
 | Path | Code | Produced at | Evidence |
 |---|---|---|---|
-| `--help` (no verb) | 0 | Launcher fast path `bin/dirgha.mjs:330-344`; direct `dist` entry `src/cli/main.ts:79-82` | executed — `exit-codes.test.ts` |
-| `--version`, `-V` | 0 | Launcher `bin/dirgha.mjs:317-320`; direct `dist` entry `src/cli/main.ts:104-107` | executed — `exit-codes.test.ts` |
+| `--help` (no verb) | 0 | Launcher fast path `bin/dirgha.mjs:459-474`; direct `dist` entry `src/cli/main.ts:79-82` | executed — `exit-codes.test.ts` |
+| `--version`, `-V` | 0 | Launcher `bin/dirgha.mjs:446-449`; direct `dist` entry `src/cli/main.ts:104-107` | executed — `exit-codes.test.ts` |
 | Unknown verb near a real command (`logi`) | 1, suggestion on stderr | `src/cli/main.ts:91-101` | executed — `exit-codes.test.ts` |
 | `--sandbox=<bad>` with a prompt | 1, hard error, nothing runs | `src/cli/main.ts:122-133` | executed — `exit-codes.test.ts` |
 | Bare `--sandbox` (no value) | 1 — the next token is consumed as the value and rejected | `src/cli/main.ts:119-133` | executed during audit (manual probe) |
@@ -56,7 +56,9 @@ that a deterministic offline test cannot provide hermetically.
 | `--print` / `--json` with no prompt, empty piped stdin | 1, help on stdout | `src/cli/main.ts:673-677` | executed — `exit-codes.test.ts` |
 | `agent --help` (generic dispatch) | 0, passed through unchanged | `src/cli/main.ts:354-413` (passthrough at `:410`) | executed — `exit-codes.test.ts` |
 | Generic subcommand throws | 1 (code stays at its initial 1; message on stderr) | `src/cli/main.ts:372-379` | source-audited |
-| `demo` | 0 pass / 1 a step failed / 2 usage | `src/demo/offline-demo.mjs:857-901`; launcher passthrough `bin/dirgha.mjs:367-378`; documented in `docs/demo.md:65` | executed — `exit-codes.test.ts` (0, 2); 1 in `src/demo/__tests__/offline-demo.test.mjs:140-152` |
+| `guard pin-head` / `guard anchor-head` | 0 written or unchanged / 1 no local key, invalid chain, rollback or fork (nothing written) / 2 missing log | `src/cli/subcommands/guard.ts` | executed — `guard-anchor.test.ts` (in-process) |
+| `guard verify-anchor` | 0 PASS / 1 FAIL (tampered pin or anchor, untrusted key, rollback/fork) / 2 unreadable input | `src/cli/subcommands/guard.ts` | executed — `guard-anchor.test.ts` (in-process) |
+| `demo` | 0 pass / 1 a step failed / 2 usage | `src/demo/offline-demo.mjs:857-901`; launcher passthrough `bin/dirgha.mjs:496-508`; documented in `docs/demo.md:65` | executed — `exit-codes.test.ts` (0, 2); 1 in `src/demo/__tests__/offline-demo.test.mjs:140-152` |
 | `agent inbox --wait` deadline, nothing delivered | 2 (`MAILBOX-TIMEOUT`) | `src/cli/subcommands/agent.ts:54-56`, `:335-341`; `docs/agent-bus.md:76-82` and `:259` | executed — `src/__tests__/agent-mailbox.test.ts:211-222` |
 | Other `agent` verbs | 0 ok / 1 usage, refusal, or storage failure | `src/cli/subcommands/agent.ts:98-108`, `:253-280` | executed in part — `src/__tests__/agent-mailbox.test.ts`; remainder source-audited |
 | Usage errors inside most subcommands | 2 | e.g. `src/cli/subcommands/memory.ts:57`, `src/cli/subcommands/ledger.ts:66`, `src/cli/subcommands/keys.ts:173` | source-audited (representative lines) |
@@ -70,10 +72,10 @@ that a deterministic offline test cannot provide hermetically.
 | `SIGINT` / `SIGTERM` on the prompt path | 130 / 143 after MCP shutdown | `src/cli/main.ts:637-645` | source-audited |
 | First-run wizard: exit/demo choice | 0; a wizard failure code passes through | `src/cli/main.ts:60-68`, `:681-687` | source-audited (interactive) |
 | Hardcoded verbs (`login`, `logout`, `setup`, `auth`, `fleet`, `orchestra`, `submit-paper` with a doi) | passthrough of each verb's own return | `src/cli/main.ts:215-336` | source-audited; `fleet`/`orchestra` are destructive-capable and were not executed |
-| `connect` | passthrough | `bin/dirgha.mjs:353-358` | source-audited |
-| `doctor` | 0 READY/HEALTHY, 1 DEGRADED; `--help` describes, exits 0 | `bin/dirgha.mjs:432-450` | source-audited here; executed by `bin/dirgha.test.mjs` |
-| Native-host verbs, gateway errors | passthrough, or 1 when the native host or build is missing | `bin/dirgha.mjs:412-554` | source-audited |
-| Unbuilt checkout (no `dist/cli/main.js`) | 1 with "TypeScript CLI is not built" on stderr | `bin/dirgha.mjs:558-573` | executed by `bin/dirgha.test.mjs` (unbuilt-checkout case) |
+| `connect` | passthrough | `bin/dirgha.mjs:482-487` | source-audited |
+| `doctor` | 0 READY/HEALTHY, 1 DEGRADED; human summary on a TTY, JSON on a pipe or with `--json`; `--help` describes, exits 0 | `bin/dirgha.mjs:520-548` | source-audited here; executed by `bin/dirgha.test.mjs` |
+| Native-host verbs, gateway errors | passthrough, or 1 when the native host or build is missing | `bin/dirgha.mjs:644-695` | source-audited |
+| Unbuilt checkout (no `dist/cli/main.js`) | 1 with "TypeScript CLI is not built" on stderr | `bin/dirgha.mjs:698-713` | executed by `bin/dirgha.test.mjs` (unbuilt-checkout case) |
 | Control-plane startup configuration refusal | 78 (`EX_CONFIG`) — not a CLI path | `packages/control-plane/src/deploy/env.ts:28-29`, `packages/control-plane/src/server.ts:53-65`; `docs/deploy/env.md:24` | source-audited |
 
 ## How an agent should branch
@@ -123,12 +125,12 @@ is a breaking contract change and out of scope for a documentation pass.
   fatal startup). Within each verb the meaning in the audit table is
   stable; across verbs it is not.
 - **The version string depends on the entry point; the code does not.**
-  Through the launcher: `@dirgha/code <version>` (`bin/dirgha.mjs:318`).
+  Through the launcher: `@dirgha/code <version>` (`bin/dirgha.mjs:447`).
   Invoking `dist/cli/main.js` directly: `dirgha <version>`
   (`src/cli/main.ts:105`). Both exit 0.
 - **Help needs a build.** `--help` through the launcher falls through to
   the unbuilt refusal (exit 1) when `dist/` is missing
-  (`bin/dirgha.mjs:330-345`, `:564-573`). `--version` and `demo` do not.
+  (`bin/dirgha.mjs:459-474`, `:698-713`). `--version` and `demo` do not.
 
 ## Verification
 

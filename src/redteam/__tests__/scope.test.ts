@@ -14,7 +14,6 @@ import {
   type CryptoKeyInput,
 } from "../../receipts/index.js";
 import {
-  REDTEAM_SCOPE_SCHEMA,
   SIGNED_REDTEAM_SCOPE_SCHEMA,
   appendScopeLedgerEntry,
   createRedTeamScope,

@@ -134,6 +134,13 @@ Before this change every memory write path (`/memory add`,
   assignments such as `password=...`, PEM private keys) and then PII
   patterns (email, SSN, card-like numbers, grouped 12-digit national ids,
   phone numbers), replacing matches with `[REDACTED]`.
+- After redaction, every persisted note is content-validated by
+  `src/context/memory-content-guard.ts`, which reuses the shipped skill
+  scanner. Auto-memory notes, ledger events and ledger digests are gated
+  too. Any non-`allow` verdict refuses the write with
+  `MemoryContentRefusedError` naming the rule ids only — the note text and
+  any secret it carried are never echoed. There is no env bypass: the gate
+  is enforced whenever writes are enabled.
 
 The store gate applies to `upsert`, `remove`, `save` and `delete`; reads
 (`list`, `get`, `search`, `load`) still work without opting in. The CLI and
@@ -149,6 +156,7 @@ npx vitest run \
   src/eval/__tests__/fixture-suite.test.ts \
   src/context/__tests__/memory-policy.test.ts \
   src/context/__tests__/memory.test.ts \
+  src/redteam/__tests__/memory-poisoning.test.ts \
   src/cli/subcommands/__tests__/eval-fixtures.test.ts \
   src/cli/subcommands/__tests__/memory-policy.test.ts
 npx tsc --noEmit -p tsconfig.json

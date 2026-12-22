@@ -35,6 +35,13 @@ current directory. Existing files are appended to, never overwritten.
 
 ## Opt-in auto-memory across sessions
 
+Every recorded note passes the same persisted-instruction gate as memory
+store writes (`src/context/memory-content-guard.ts`, which reuses the skill
+scanner). A note that carries an injected instruction is refused with
+`reason: "refused"`, a poisoned batch makes `writeAutoMemoryEntries` throw
+`MemoryContentRefusedError`, and neither creates a file. Benign notes are
+stored unchanged.
+
 Auto-memory is **off by default**. Enable it in `~/.dirgha/config.json`:
 
 ```json
