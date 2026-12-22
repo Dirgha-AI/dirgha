@@ -21,7 +21,14 @@ import {
 import { requireCsrf, requireIdentity } from "../http/guards.ts";
 import { newId } from "../lib/crypto.ts";
 import type { Identity, PublicUser, UserRow, WorkspaceMembershipView } from "../types.ts";
-import { beginMfaChallenge, registerMfaRoutes, userMfa } from "./mfa.ts";
+import {
+  beginMfaChallenge,
+  decryptMfaSecret,
+  registerMfaRoutes,
+  touchUserMfaStep,
+  userMfa,
+  verifyTotp,
+} from "./mfa.ts";
 import { assertPasswordPolicy, hashPassword, verifyPassword } from "./passwords.ts";
 import {
   clearSessionCookies,
@@ -245,7 +252,22 @@ export function registerAuthRoutes(router: Router, ctx: AppContext): void {
     if (identity.kind !== "session" || !identity.sessionId) {
       throw forbidden("Step-up requires a browser session, not an API token");
     }
-    const password = rawPassword(request.body, "password");
+    // Two methods prove the same thing here: the account password (a real
+    // re-authentication) or a fresh TOTP code from an enrolled authenticator.
+    // Exactly one is accepted; supplying both is ambiguous and refused.
+    const body = isRecord(request.body) ? request.body : {};
+    const password = typeof body.password === "string" && body.password.length > 0 ? body.password : null;
+    const totpMethod = body.method === "totp";
+    const totpRaw =
+      typeof body.totpCode === "string"
+        ? body.totpCode
+        : totpMethod && typeof body.code === "string"
+          ? body.code
+          : null;
+    const totpCode = totpRaw && totpRaw.trim().length > 0 ? totpRaw.trim() : null;
+    if ((password === null) === (totpCode === null)) {
+      throw badRequest('Provide exactly one of "password" or "totpCode"');
+    }
     const user = request.repo.userById(identity.userId);
     if (!user) throw unauthorized();
 
@@ -260,17 +282,44 @@ export function registerAuthRoutes(router: Router, ctx: AppContext): void {
         .sort((left, right) => right.retryAfterSeconds - left.retryAfterSeconds)[0];
       if (locked) throw lockoutError(request, locked);
     }
-    if (!verifyPassword(password, user.passwordHash)) {
-      if (lockoutConfig.enabled) {
-        const emailVerdict = loginLockout.recordFailure(emailKey, lockoutConfig.emailLimit, nowMs);
-        const ipVerdict = loginLockout.recordFailure(ipKey, lockoutConfig.ipLimit, nowMs);
-        const locked = emailVerdict.locked ? emailVerdict : ipVerdict;
-        if (locked.locked) throw lockoutError(request, locked);
+
+    /** Failures of either method count toward the same lockout buckets. */
+    const failAttempt = (error: ApiError): ApiError => {
+      if (!lockoutConfig.enabled) return error;
+      const emailVerdict = loginLockout.recordFailure(emailKey, lockoutConfig.emailLimit, nowMs);
+      const ipVerdict = loginLockout.recordFailure(ipKey, lockoutConfig.ipLimit, nowMs);
+      const locked = emailVerdict.locked ? emailVerdict : ipVerdict;
+      return locked.locked ? lockoutError(request, locked) : error;
+    };
+
+    let method: "password" | "totp";
+    if (password !== null) {
+      if (!verifyPassword(password, user.passwordHash)) throw failAttempt(invalidCredentials());
+      method = "password";
+    } else {
+      const row = userMfa(request.repo, user.id);
+      if (!row || !row.enabled) {
+        // No secret to check against is a configuration refusal, not a bad
+        // code: say so plainly instead of blaming the user's code.
+        throw new ApiError(
+          400,
+          "totp_not_enrolled",
+          "TOTP is not enrolled for this account; use the password step-up instead",
+        );
       }
-      throw invalidCredentials();
+      const secret = decryptMfaSecret(row, request.config);
+      const step = verifyTotp(secret, totpCode as string, nowMs);
+      // Same replay rule as login: a spent step is a replay even though the
+      // HMAC still matches. The high-water mark is shared with login.
+      const fresh = step !== null && (row.lastUsedStep === null || step > row.lastUsedStep);
+      if (!fresh) {
+        throw failAttempt(new ApiError(401, "invalid_totp", "Invalid authentication code"));
+      }
+      touchUserMfaStep(request.repo, user.id, step, now.toISOString());
+      method = "totp";
     }
     if (lockoutConfig.enabled) loginLockout.clear(emailKey);
-    request.repo.markSessionStepUp(identity.sessionId, now.toISOString(), "password");
+    request.repo.markSessionStepUp(identity.sessionId, now.toISOString(), method);
     const ttlSeconds = approvalStepUpConfig(request.config).ttlSeconds;
     return {
       body: {
@@ -278,7 +327,7 @@ export function registerAuthRoutes(router: Router, ctx: AppContext): void {
           active: true,
           verifiedAt: now.toISOString(),
           expiresAt: new Date(nowMs + ttlSeconds * 1000).toISOString(),
-          method: "password",
+          method,
           ttlSeconds,
         },
       },
