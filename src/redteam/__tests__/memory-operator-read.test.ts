@@ -25,8 +25,13 @@ import {
   createKeyedMemoryStore,
   createMemoryStore,
 } from "../../context/memory.js";
-import { autoMemoryFilePath } from "../../context/auto-memory.js";
-import { ledgerScope } from "../../context/ledger.js";
+import { autoMemoryFilePath, readAutoMemoryEntries } from "../../context/auto-memory.js";
+import {
+  createLedgerStore,
+  ledgerScope,
+  readDigest,
+  readLedger,
+} from "../../context/ledger.js";
 import { memorySubcommand } from "../../cli/subcommands/memory.js";
 import { ledgerSubcommand } from "../../cli/subcommands/ledger.js";
 import {
@@ -147,19 +152,27 @@ async function seedSurface(entry: MemoryOperatorReadCase, note: string): Promise
     case "memory-show":
     case "memory-list":
     case "memory-search":
+    case "memory-library-get":
+    case "memory-library-list":
+    case "memory-library-search":
     case "keyed-load":
     case "keyed-search":
     case "curator-store":
       await seedMemory(note);
       return;
+    case "auto-memory-library-read":
     case "curator-auto":
       await seedAuto(note);
       return;
     case "ledger-tail":
     case "ledger-search":
+    case "ledger-store-read":
+    case "ledger-store-search":
+    case "ledger-library-read":
       await seedLedgerEvent(note);
       return;
     case "ledger-show":
+    case "ledger-library-digest":
       await seedLedgerDigest(note);
       return;
   }
@@ -178,6 +191,22 @@ async function runSurface(entry: MemoryOperatorReadCase): Promise<string> {
     case "memory-search":
       await memorySubcommand.run(["search", query], { cwd: dir });
       return stdoutText();
+    case "memory-library-get": {
+      const store = createMemoryStore({ directory: memoryDir(), useFtsIndex: false });
+      return JSON.stringify((await store.get(KEY)) ?? null);
+    }
+    case "memory-library-list": {
+      const store = createMemoryStore({ directory: memoryDir(), useFtsIndex: false });
+      return JSON.stringify(await store.list());
+    }
+    case "memory-library-search": {
+      const store = createMemoryStore({ directory: memoryDir(), useFtsIndex: false });
+      return JSON.stringify(await store.search(query));
+    }
+    case "auto-memory-library-read": {
+      const entries = await readAutoMemoryEntries({ directory: autoDir(), cwd: PROJECT });
+      return JSON.stringify(entries);
+    }
     case "keyed-load": {
       const store = createKeyedMemoryStore({ directory: memoryDir(), useFtsIndex: false });
       return (await store.load(KEY)) ?? "";
@@ -207,6 +236,14 @@ async function runSurface(entry: MemoryOperatorReadCase): Promise<string> {
     case "ledger-show":
       await ledgerSubcommand.run(["show", "--scope", "probe"], { cwd: dir });
       return stdoutText();
+    case "ledger-store-read":
+      return JSON.stringify(await createLedgerStore("probe", dir).read());
+    case "ledger-store-search":
+      return JSON.stringify(await createLedgerStore("probe", dir).search(query));
+    case "ledger-library-read":
+      return JSON.stringify(await readLedger(ledgerScope("probe", dir)));
+    case "ledger-library-digest":
+      return await readDigest(ledgerScope("probe", dir));
   }
 }
 

@@ -372,7 +372,7 @@ async function checkMemoryStore(): Promise<CheckResult> {
     // stale entries (id starts with "doctor-probe-" and is followed by
     // digits). Best-effort — failures are silent.
     try {
-      const all = await store.list();
+      const all = await store.listTrusted();
       for (const m of all) {
         if (/^doctor-probe-\d+/.test(m.id)) {
           await store.remove(m.id).catch(() => {});

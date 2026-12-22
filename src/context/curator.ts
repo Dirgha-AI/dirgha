@@ -12,7 +12,7 @@
 
 import type { MemoryEntry, MemoryStore } from "./memory.js";
 import {
-  readAutoMemoryEntries,
+  readAutoMemoryEntriesTrusted,
   writeAutoMemoryEntries,
   type AutoMemoryEntry,
   type AutoMemoryLocation,
@@ -203,7 +203,9 @@ export async function curateMemoryStore(
   opts: CurateStoreOptions = {},
 ): Promise<CurateStoreResult> {
   const dryRun = opts.dryRun !== false;
-  const original = await store.list();
+  // Raw read: the apply path rewrites entries, so it must see (and preserve)
+  // exactly what is on disk. The plan below still runs the read gate.
+  const original = await store.listTrusted();
   // Read-time gate: a poisoned entry on disk is not curated, not displayed and
   // not rewritten. It is reported by rule id only and left untouched.
   const readable = filterPersistedMemoryForRead(original, (entry) =>
@@ -274,7 +276,8 @@ export async function curateAutoMemory(
   opts: CurateStoreOptions = {},
 ): Promise<CurateAutoMemoryResult> {
   const dryRun = opts.dryRun !== false;
-  const original = await readAutoMemoryEntries(loc);
+  // Raw read: an apply rewrites the whole file, so it must start from disk.
+  const original = await readAutoMemoryEntriesTrusted(loc);
   // Scan the exact line the assembly path replays (timestamp included), so a
   // poisoned timestamp cannot slip past a check on the note text alone.
   const readable = filterPersistedMemoryForRead(original, (entry) =>

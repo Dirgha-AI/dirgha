@@ -182,7 +182,7 @@ export const memorySubcommand: Subcommand = {
     const store = createMemoryStore({ policy });
 
     if (op === 'list') {
-      const all = await store.list();
+      const all = await store.listTrusted();
       if (all.length === 0) {
         stdout.write(style(defaultTheme.muted, '(no memories yet — add one with `dirgha memory add <id> <desc>`)\n'));
         return 0;
@@ -205,7 +205,7 @@ export const memorySubcommand: Subcommand = {
     if (op === 'show') {
       const id = argv[1];
       if (!id) { stderr.write(`Missing id.\n${HELP}\n`); return 2; }
-      const entry = await store.get(id);
+      const entry = await store.getTrusted(id);
       if (!entry) { stderr.write(`Memory "${id}" not found.\n`); return 1; }
       const gated = gateMemoryEntryForRead(entry, 'memory show');
       if (!gated) return 1;
@@ -222,7 +222,7 @@ export const memorySubcommand: Subcommand = {
     if (op === 'search') {
       const q = argv.slice(1).join(' ');
       if (!q) { stderr.write(`Missing query.\n${HELP}\n`); return 2; }
-      const hits = await store.search(q);
+      const hits = await store.searchTrusted(q);
       if (hits.length === 0) { stdout.write(`No memories match "${q}".\n`); return 0; }
       const readable = filterMemoryEntriesForRead(hits, 'memory search');
       if (readable.length === 0) {
@@ -288,7 +288,7 @@ export const memorySubcommand: Subcommand = {
     if (op === 'remove' || op === 'rm') {
       const id = argv[1];
       if (!id) { stderr.write(`Missing id.\n${HELP}\n`); return 2; }
-      const existing = await store.get(id);
+      const existing = await store.getTrusted(id);
       if (!existing) { stderr.write(`Memory "${id}" not found.\n`); return 1; }
       try {
         await store.remove(id);
@@ -307,7 +307,7 @@ export const memorySubcommand: Subcommand = {
         stderr.write(`Type must be one of: ${VALID_TYPES.join(', ')}\n`);
         return 2;
       }
-      const entry = await store.get(id);
+      const entry = await store.getTrusted(id);
       if (!entry) { stderr.write(`Memory "${id}" not found.\n`); return 1; }
       try {
         await store.upsert({ ...entry, type: typeArg as MemoryType });

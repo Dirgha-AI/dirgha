@@ -2,25 +2,30 @@
 /**
  * End-to-end backup/restore drill for the self-hosted control plane.
  *
- * Seeds a throwaway SQLite database (or stages a copy passed with --db), runs
- * scripts/backup-control-plane.mjs, restores the bundle with
- * scripts/restore-control-plane.mjs into a second scratch directory, then
- * re-checks SQLite integrity, schema version, row counts and the database
- * SHA256 against the bundle manifest. Both scratch directories are removed.
+ * Seeds a throwaway SQLite database with the real control-plane schema (or
+ * stages a copy passed with --db), runs scripts/backup-control-plane.mjs,
+ * restores the bundle with scripts/restore-control-plane.mjs into a second
+ * scratch directory, re-checks SQLite integrity, schema version, row counts
+ * and the database SHA256 against the bundle manifest, then starts the real
+ * control-plane server against the restored database on an ephemeral
+ * localhost port, waits (bounded) for /api/v1/health and reads a restored
+ * workspace and evidence row back through the API.
  *
- * The drill stops after step 4 of docs/operations/BACKUP-RESTORE-DRILL.md:
- * starting the service, health checks, evidence verification and the recorded
- * RTO stay manual.
+ * Every scratch process and directory is removed afterwards, on success and
+ * on failure. The summary records measured durations (backup, restore,
+ * startup-to-healthy, total) and an end-to-end RTO measured from restore start
+ * to healthy.
  *
  * Usage:
  *   node scripts/backup-restore-drill.mjs [--db <path>] [--json]
+ *                                        [--startup-timeout-ms <ms>]
  *
  * Exit codes: 0 pass or honest skip, 1 drill failure, 2 usage error.
  * Apache-2.0.
  */
 
-import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import {
   copyFileSync,
   createReadStream,
@@ -31,9 +36,11 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
+import { get as httpGet } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 export const DRILL_SCHEMA = "dirgha.backup-restore-drill/v1";
@@ -45,25 +52,37 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
 const BACKUP_SCRIPT = join(HERE, "backup-control-plane.mjs");
 const RESTORE_SCRIPT = join(HERE, "restore-control-plane.mjs");
+const SERVER_ENTRY = join(REPO_ROOT, "packages", "control-plane", "src", "server.ts");
+const SCHEMA_MODULE = join(REPO_ROOT, "packages", "control-plane", "src", "db", "schema.ts");
 const CHILD_TIMEOUT_MS = 120_000;
+const DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
+const DEFAULT_POLL_INTERVAL_MS = 100;
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
+const HEALTH_PATH = "/api/v1/health";
+const MAX_CAPTURED_BYTES = 64 * 1024;
 
 const USAGE = `Usage:
-  node scripts/backup-restore-drill.mjs [--db <path>] [--json]
+  node scripts/backup-restore-drill.mjs [--db <path>] [--json] [--startup-timeout-ms <ms>]
 
-Seeds a tiny SQLite database (or stages a copy of --db), takes a real backup
-bundle, restores it into a second scratch directory, verifies integrity, schema
-version, row counts and checksum against the manifest, prints a summary and
-deletes the scratch directories.
+Seeds a tiny SQLite database with the real control-plane schema (or stages a
+copy of --db), takes a real backup bundle, restores it into a second scratch
+directory, verifies integrity, schema version, row counts and checksum against
+the manifest, starts the control-plane server against the restored database,
+checks /api/v1/health and one restored workspace/evidence row through the API,
+prints a summary with measured durations, and deletes every scratch process and
+directory.
 
 Options:
-  --db <path>  Use an existing SQLite database instead of the seeded one
-  --json       Print the machine-readable summary (${DRILL_SCHEMA})
-  --help, -h   Show this help
+  --db <path>              Use an existing SQLite database instead of the seeded one
+  --json                   Print the machine-readable summary (${DRILL_SCHEMA})
+  --startup-timeout-ms <n>  Bound for the restored service to become healthy (default ${DEFAULT_STARTUP_TIMEOUT_MS})
+  --help, -h               Show this help
 
 Exit codes: 0 pass or skip, 1 drill failure, 2 usage error.
 
 node:sqlite is required to seed and verify a database; without it and without
---db the drill prints an explicit SKIP instead of pretending to pass.`;
+--db the drill prints an explicit SKIP instead of pretending to pass. Starting
+the restored service needs the control-plane dependencies in node_modules.`;
 
 // node:sqlite is still experimental on some Node versions; its absence is a
 // legitimate environment, not a crash. Loaded lazily so --help stays quiet.
@@ -80,53 +99,30 @@ async function loadSqlite() {
 }
 
 /**
- * Minimal control-plane-shaped schema. It only needs the tables the backup
- * and restore scripts require plus the columns their manifest inspection
- * reads; the drill is about the round trip, not the full product schema.
+ * The control-plane schema and its forward-only migrations, imported from the
+ * real source so the drill's database is one the service can actually open.
  */
-const SEED_SCHEMA = `
-CREATE TABLE users (
-  id TEXT PRIMARY KEY,
-  email TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-CREATE TABLE workspaces (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-CREATE TABLE workspace_keys (
-  workspace_id TEXT NOT NULL,
-  public_key_pem TEXT NOT NULL,
-  private_key_ciphertext TEXT,
-  key_fingerprint TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  PRIMARY KEY (workspace_id, key_fingerprint)
-);
-CREATE TABLE policies (
-  id TEXT PRIMARY KEY,
-  workspace_id TEXT NOT NULL,
-  status TEXT NOT NULL,
-  signer_fingerprint TEXT,
-  manifest_json TEXT NOT NULL,
-  signed_manifest_json TEXT,
-  created_at TEXT NOT NULL,
-  signed_at TEXT
-);
-CREATE TABLE evidence_bundles (
-  id TEXT PRIMARY KEY,
-  workspace_id TEXT NOT NULL,
-  bundle_json TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-`;
+async function loadControlPlaneSchema() {
+  try {
+    return await import(pathToFileURL(SCHEMA_MODULE).href);
+  } catch (error) {
+    throw new Error(
+      `Cannot load the control-plane schema from ${SCHEMA_MODULE}: ${message(error)}; ` +
+        "this Node.js must be able to run TypeScript sources (type stripping)",
+    );
+  }
+}
 
 function message(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+function sleep(ms) {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+}
+
 function parseArgs(argv) {
-  const options = { db: null, json: false, help: false };
+  const options = { db: null, json: false, help: false, startupTimeoutMs: null };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--help" || argument === "-h") {
@@ -137,25 +133,46 @@ function parseArgs(argv) {
       options.json = true;
       continue;
     }
+    let key;
     let value;
-    if (argument === "--db") {
-      value = argv[index + 1];
-      if (value === undefined || value.startsWith("--")) throw new Error("--db requires a value");
-      index += 1;
-    } else if (argument.startsWith("--db=")) {
-      value = argument.slice("--db=".length);
+    const equalAt = argument.indexOf("=");
+    if (argument === "--db" || argument.startsWith("--db=")) {
+      key = "db";
+      value = equalAt === -1 ? argv[index + 1] : argument.slice(equalAt + 1);
+      if (equalAt === -1) {
+        if (value === undefined || value.startsWith("--")) throw new Error("--db requires a value");
+        index += 1;
+      }
+    } else if (argument === "--startup-timeout-ms" || argument.startsWith("--startup-timeout-ms=")) {
+      key = "startupTimeoutMs";
+      value = equalAt === -1 ? argv[index + 1] : argument.slice(equalAt + 1);
+      if (equalAt === -1) {
+        if (value === undefined || value.startsWith("--")) throw new Error("--startup-timeout-ms requires a value");
+        index += 1;
+      }
     } else {
       throw new Error(`Unknown argument: ${argument}`);
     }
-    if (!value.trim()) throw new Error("--db requires a non-empty value");
-    if (options.db !== null) throw new Error("Duplicate option: --db");
-    options.db = value;
+    if (!value.trim()) throw new Error(`--${key === "db" ? "db" : "startup-timeout-ms"} requires a non-empty value`);
+    if (key === "db") {
+      if (options.db !== null) throw new Error("Duplicate option: --db");
+      options.db = value;
+    } else {
+      if (options.startupTimeoutMs !== null) throw new Error("Duplicate option: --startup-timeout-ms");
+      const parsed = Number(value);
+      if (!Number.isInteger(parsed) || parsed <= 0) throw new Error("--startup-timeout-ms must be a positive integer");
+      options.startupTimeoutMs = parsed;
+    }
   }
   return options;
 }
 
 function quoteIdentifier(value) {
   return `"${value.replace(/"/g, '""')}"`;
+}
+
+function sha256Hex(value) {
+  return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
 async function sha256File(path) {
@@ -191,6 +208,22 @@ function childEnv(databasePath) {
   return env;
 }
 
+/**
+ * Environment for the scratch control-plane process. It is a local drill, not
+ * a deployment, so the deploy-time environment contract does not apply; the
+ * database path and port are always the drill's own values. Secret values are
+ * inherited untouched (the master key may be needed to use a restore) and are
+ * never printed.
+ */
+function serviceEnv(databasePath, port) {
+  const env = { ...process.env, NODE_NO_WARNINGS: "1" };
+  delete env.DIRGHA_REQUIRE_DEPLOY_ENV;
+  env.DIRGHA_DB_PATH = databasePath;
+  env.HOST = "127.0.0.1";
+  env.PORT = String(port);
+  return env;
+}
+
 function childFailure(label, result) {
   const detail =
     result.error ?? (result.signal ? `killed by signal ${result.signal}` : `exit code ${result.status}`);
@@ -202,42 +235,76 @@ function childFailure(label, result) {
   return `${label} failed (${detail})${stderr ? `: ${stderr}` : ""}`;
 }
 
-function seedDatabase(databasePath, DatabaseSync) {
-  const now = new Date().toISOString();
+/** Seed rows in the real schema so the restored database is one the service can serve. */
+function seedDatabase(databasePath, DatabaseSync, migrate) {
+  const now = "2026-12-10T12:00:00.000Z";
   const db = new DatabaseSync(databasePath);
   try {
-    // A non-zero user_version proves the schema version survives the round trip.
-    db.exec("PRAGMA user_version = 7");
-    db.exec(SEED_SCHEMA);
-    db.prepare("INSERT INTO users (id, email, created_at) VALUES (?, ?, ?)").run(
-      "usr_drill1",
-      "drill@example.test",
-      now,
-    );
-    db.prepare("INSERT INTO workspaces (id, name, created_at) VALUES (?, ?, ?)").run(
+    migrate(db);
+    db.exec("PRAGMA foreign_keys = ON");
+    db.prepare(
+      "INSERT INTO users (id, email, name, password_hash, created_at, last_login_at) VALUES (?, ?, ?, ?, ?, NULL)",
+    ).run("usr_drill1", "drill@example.test", "Drill owner", "drill-password-hash", now);
+    db.prepare("INSERT INTO workspaces (id, name, slug, created_by, created_at) VALUES (?, ?, ?, ?, ?)").run(
       "wsp_drill1",
       "Drill workspace",
+      "drill-workspace",
+      "usr_drill1",
+      now,
+    );
+    db.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)").run(
+      "wsp_drill1",
+      "usr_drill1",
+      "owner",
       now,
     );
     db.prepare(
-      "INSERT INTO workspace_keys (workspace_id, public_key_pem, private_key_ciphertext, key_fingerprint, created_at) VALUES (?, ?, NULL, ?, ?)",
-    ).run("wsp_drill1", "drill-public-key-pem", "sha256:drill", now);
+      "INSERT INTO workspace_keys (workspace_id, public_key_pem, private_key_ciphertext, key_fingerprint, algorithm, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(
+      "wsp_drill1",
+      "drill-public-key-pem",
+      // Sentinel, not a real ciphertext: it makes the bundle key-required so the
+      // summary is honest about a restore that cannot be *used* without the key.
+      "v1.drill.sentinel.ciphertext",
+      "sha256:drill",
+      "ed25519",
+      now,
+    );
     db.prepare(
-      "INSERT INTO policies (id, workspace_id, status, signer_fingerprint, manifest_json, signed_manifest_json, created_at, signed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO policies (id, workspace_id, name, starter_key, manifest_json, signed_manifest_json, status, signer_fingerprint, created_by, created_at, signed_at) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
     ).run(
       "pol_drill1",
       "wsp_drill1",
-      "signed",
-      "sha256:drill",
+      "drill-policy",
       JSON.stringify({ name: "drill-policy", statements: [{ effect: "allow", action: "write" }] }),
       JSON.stringify({ name: "drill-policy", signature: "drill" }),
+      "signed",
+      "sha256:drill",
+      "usr_drill1",
       now,
       now,
     );
-    db.prepare("INSERT INTO evidence_bundles (id, workspace_id, bundle_json, created_at) VALUES (?, ?, ?, ?)").run(
+    const bundle = {
+      schema: "dirgha.evidence-bundle/1",
+      bundleId: "bundle-drill-1",
+      createdAt: now,
+      scope: null,
+      limitations: [],
+      receipts: [],
+    };
+    const bundleJson = JSON.stringify(bundle);
+    db.prepare(
+      "INSERT INTO evidence_bundles (id, workspace_id, bundle_id, bundle_digest, receipt_count, signer_fingerprint, bundle_json, public_key_pem, verified, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+    ).run(
       "evb_drill1",
       "wsp_drill1",
-      JSON.stringify({ schema: "dirgha.evidence-bundle/1", bundleId: "bundle-drill-1" }),
+      bundle.bundleId,
+      sha256Hex(bundleJson),
+      0,
+      "sha256:drill",
+      bundleJson,
+      "drill-public-key-pem",
+      "usr_drill1",
       now,
     );
   } finally {
@@ -327,17 +394,309 @@ async function verifyRestored({ bundleDir, restoredDir, DatabaseSync }) {
   };
 }
 
-function removeScratch(path) {
+/**
+ * Put one known credential into the restored (scratch) database so the API can
+ * be read back after the service starts. The workspace row and, when present,
+ * the evidence row are the ones that came out of the bundle; the token only
+ * makes them reachable over HTTP. The token value is never returned in the
+ * summary and never printed.
+ */
+function prepareRestoredCredential({ databasePath, DatabaseSync }) {
+  const db = new DatabaseSync(databasePath);
   try {
-    rmSync(path, { recursive: true, force: true });
-    return null;
-  } catch (error) {
-    return message(error);
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec("PRAGMA foreign_keys = ON");
+    let workspace = db
+      .prepare(
+        "SELECT w.id AS id, w.name AS name FROM workspaces w JOIN evidence_bundles e ON e.workspace_id = w.id ORDER BY e.id ASC LIMIT 1",
+      )
+      .get();
+    if (!workspace) {
+      workspace = db.prepare("SELECT id, name FROM workspaces ORDER BY id ASC LIMIT 1").get();
+    }
+    if (!workspace) {
+      return { checked: false, reason: "no workspace rows in the restored database" };
+    }
+    const now = new Date().toISOString();
+    db.prepare(
+      "INSERT OR IGNORE INTO users (id, email, name, password_hash, created_at, last_login_at) VALUES (?, ?, ?, ?, ?, NULL)",
+    ).run("usr_drill_api", "drill-api@example.test", "Drill API", "drill-password-hash", now);
+    db.prepare(
+      "INSERT OR IGNORE INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)",
+    ).run(workspace.id, "usr_drill_api", "owner", now);
+    const token = `drg_drill_${randomBytes(16).toString("hex")}`;
+    db.prepare(
+      "INSERT OR REPLACE INTO api_tokens (id, workspace_id, name, token_prefix, token_hash, role, created_by, created_at, last_used_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
+    ).run("tok_drill_api", workspace.id, "backup drill", token.slice(0, 8), sha256Hex(token), "owner", "usr_drill_api", now);
+    const evidence = db
+      .prepare("SELECT id FROM evidence_bundles WHERE workspace_id = ? ORDER BY id ASC LIMIT 1")
+      .get(workspace.id);
+    return {
+      checked: true,
+      token,
+      workspace: { id: String(workspace.id), name: String(workspace.name) },
+      evidenceId: evidence ? String(evidence.id) : null,
+    };
+  } finally {
+    db.close();
   }
 }
 
-async function drill(options) {
+function readDatabaseValue(databasePath, DatabaseSync, sql, ...params) {
+  const db = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    const row = db.prepare(sql).get(...params);
+    return row === undefined ? undefined : Object.values(row)[0];
+  } finally {
+    db.close();
+  }
+}
+
+function httpGetText(port, path, { headers = {}, timeoutMs } = {}) {
+  return new Promise((resolvePromise, reject) => {
+    const request = httpGet(
+      { host: "127.0.0.1", port, path, headers, agent: false, timeout: Math.max(1, timeoutMs) },
+      (response) => {
+        let text = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk) => {
+          text += chunk;
+          if (text.length > 1_000_000) request.destroy(new Error("response too large"));
+        });
+        response.on("end", () => resolvePromise({ status: response.statusCode ?? 0, text }));
+      },
+    );
+    request.on("timeout", () => request.destroy(new Error("request timed out")));
+    request.on("error", reject);
+  });
+}
+
+function parseJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function healthProblem(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return "body is not a JSON object";
+  if (body.status !== "ok") return `status is ${JSON.stringify(body.status)}`;
+  if (body.service !== "dirgha-control-plane") return `service is ${JSON.stringify(body.service)}`;
+  if (body.checks?.database !== "ok") return `database check is ${JSON.stringify(body.checks?.database)}`;
+  return null;
+}
+
+function appendBounded(captured, chunk) {
+  const text = captured + String(chunk);
+  return text.length > MAX_CAPTURED_BYTES ? text.slice(-MAX_CAPTURED_BYTES) : text;
+}
+
+function lastLine(text) {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .at(-1);
+}
+
+function describeExit(state) {
+  if (state.error) return `spawn error: ${state.error}`;
+  if (state.signal) return `killed by signal ${state.signal}`;
+  return `exit code ${String(state.exitCode)}`;
+}
+
+function childStateOf(child) {
+  const state = { exited: false, exitCode: null, signal: null, error: null, stdout: "", stderr: "" };
+  child.stdout?.on("data", (chunk) => {
+    state.stdout = appendBounded(state.stdout, chunk);
+  });
+  child.stderr?.on("data", (chunk) => {
+    state.stderr = appendBounded(state.stderr, chunk);
+  });
+  child.on("exit", (code, signal) => {
+    state.exited = true;
+    state.exitCode = code;
+    state.signal = signal;
+  });
+  child.on("error", (error) => {
+    state.error = message(error);
+  });
+  return state;
+}
+
+async function findFreePort() {
+  const server = createNetServer();
+  await new Promise((resolvePromise, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolvePromise());
+  });
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  await new Promise((resolvePromise) => server.close(() => resolvePromise()));
+  if (!Number.isInteger(port) || port <= 0) throw new Error("Could not allocate an ephemeral localhost port");
+  return port;
+}
+
+async function pollHealth({ port, state, timeoutMs, pollIntervalMs }) {
   const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
+  let attempts = 0;
+  let lastStatus = null;
+  let lastError = "no response";
+  while (Date.now() <= deadline) {
+    if (state.exited) {
+      const stderr = lastLine(state.stderr);
+      throw new Error(`control-plane server exited before becoming healthy (${describeExit(state)})${stderr ? `: ${stderr}` : ""}`);
+    }
+    attempts += 1;
+    let response;
+    try {
+      response = await httpGetText(port, HEALTH_PATH, {
+        timeoutMs: Math.max(250, Math.min(1_000, deadline - Date.now())),
+      });
+    } catch (error) {
+      lastError = message(error);
+      await sleep(pollIntervalMs);
+      continue;
+    }
+    lastStatus = response.status;
+    if (response.status !== 200) {
+      lastError = `health endpoint returned HTTP ${response.status}`;
+      await sleep(pollIntervalMs);
+      continue;
+    }
+    const body = parseJson(response.text);
+    if (body === undefined) {
+      throw new Error(`health endpoint returned invalid JSON: ${response.text.slice(0, 200)}`);
+    }
+    const problem = healthProblem(body);
+    if (problem) {
+      lastError = problem;
+      await sleep(pollIntervalMs);
+      continue;
+    }
+    return { status: 200, body, attempts, elapsedMs: Date.now() - startedAt };
+  }
+  throw new Error(
+    `control-plane server did not become healthy within ${timeoutMs}ms ` +
+      `(attempts: ${attempts}, last status: ${lastStatus ?? "none"}, last error: ${lastError})`,
+  );
+}
+
+async function verifyRestoredApi({ port, credential, databasePath, DatabaseSync }) {
+  const headers = { authorization: `Bearer ${credential.token}`, accept: "application/json" };
+  const workspaces = await httpGetText(port, "/api/v1/workspaces", { headers, timeoutMs: 5_000 });
+  if (workspaces.status !== 200) throw new Error(`GET /api/v1/workspaces returned HTTP ${workspaces.status}`);
+  const workspaceList = parseJson(workspaces.text)?.workspaces;
+  if (!Array.isArray(workspaceList)) throw new Error("GET /api/v1/workspaces did not return a workspaces array");
+  const served = workspaceList.find((item) => item?.id === credential.workspace.id);
+  if (!served) {
+    throw new Error(`restored workspace ${credential.workspace.id} is not served by GET /api/v1/workspaces`);
+  }
+  if (served.name !== credential.workspace.name) {
+    throw new Error(
+      `restored workspace name ${JSON.stringify(credential.workspace.name)} but the API served ${JSON.stringify(served.name)}`,
+    );
+  }
+
+  const result = {
+    checked: true,
+    workspace: { id: String(served.id), name: String(served.name), servedByApi: true },
+    evidence: { checked: false, reason: "no evidence bundle rows in the restored database" },
+  };
+  if (credential.evidenceId) {
+    const path = `/api/v1/evidence/bundles/${encodeURIComponent(credential.evidenceId)}?workspaceId=${encodeURIComponent(credential.workspace.id)}`;
+    const response = await httpGetText(port, path, { headers, timeoutMs: 5_000 });
+    if (response.status !== 200) throw new Error(`GET evidence bundle returned HTTP ${response.status}`);
+    const bundle = parseJson(response.text)?.bundle;
+    if (!bundle || bundle.id !== credential.evidenceId) {
+      throw new Error(`evidence API did not return the restored bundle ${credential.evidenceId}`);
+    }
+    const storedJson = readDatabaseValue(
+      databasePath,
+      DatabaseSync,
+      "SELECT bundle_json FROM evidence_bundles WHERE id = ?",
+      credential.evidenceId,
+    );
+    if (typeof storedJson !== "string") {
+      throw new Error(`restored evidence row ${credential.evidenceId} is missing from the database`);
+    }
+    if (!isDeepStrictEqual(parseJson(storedJson), bundle.document)) {
+      throw new Error("evidence document served by the API differs from the restored row");
+    }
+    result.evidence = {
+      checked: true,
+      id: String(bundle.id),
+      servedByApi: true,
+      documentMatchesRestoredRow: true,
+    };
+  }
+  return result;
+}
+
+function waitForExit(child, timeoutMs) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolvePromise) => {
+    const timer = setTimeout(() => {
+      child.off("exit", onExit);
+      resolvePromise(false);
+    }, timeoutMs);
+    const onExit = () => {
+      clearTimeout(timer);
+      resolvePromise(true);
+    };
+    child.once("exit", onExit);
+  });
+}
+
+/** SIGTERM, bounded wait, then SIGKILL. Never leaves an orphan behind. */
+async function stopChild(child, state, timeoutMs) {
+  if (state.exited || child.exitCode !== null || child.signalCode !== null) {
+    return { stopped: true, forced: false, exitCode: state.exitCode, signal: state.signal };
+  }
+  child.kill("SIGTERM");
+  let stopped = await waitForExit(child, timeoutMs);
+  let forced = false;
+  if (!stopped) {
+    forced = true;
+    child.kill("SIGKILL");
+    stopped = await waitForExit(child, 2_000);
+  }
+  return { stopped, forced, exitCode: state.exitCode, signal: state.signal };
+}
+
+async function removeScratch(path) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      rmSync(path, { recursive: true, force: true });
+      return null;
+    } catch (error) {
+      if (attempt === 2) return message(error);
+      await sleep(100);
+    }
+  }
+  return null;
+}
+
+export async function drill(options = {}) {
+  const startedAt = Date.now();
+  const settings = {
+    startupTimeoutMs: options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS,
+    pollIntervalMs: options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS,
+    shutdownTimeoutMs: options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS,
+    serverEntry: options.serverEntry ?? SERVER_ENTRY,
+    scratchRoot: options.scratchRoot ?? tmpdir(),
+  };
+  const marks = {
+    backupMs: null,
+    restoreMs: null,
+    verifyMs: null,
+    startupToHealthyMs: null,
+    healthyAt: null,
+    restoreStartedAt: null,
+  };
   const sqlite = await loadSqlite();
   const summary = {
     schema: DRILL_SCHEMA,
@@ -347,6 +706,9 @@ async function drill(options) {
     nodeSqlite: Boolean(sqlite),
   };
   let scratch = null;
+  let child = null;
+  let childState = null;
+  let cleanupError = null;
 
   try {
     if (!sqlite && !options.db) {
@@ -356,7 +718,7 @@ async function drill(options) {
       return summary;
     }
 
-    scratch = mkdtempSync(join(tmpdir(), "dirgha-backup-drill-"));
+    scratch = mkdtempSync(join(settings.scratchRoot, "dirgha-backup-drill-"));
     const dataDir = join(scratch, "data");
     const bundleDir = join(scratch, "bundle");
     const restoredDir = join(scratch, "restored");
@@ -368,12 +730,15 @@ async function drill(options) {
       databasePath = staged.databasePath;
       summary.staged = { database: basename(databasePath), sidecars: staged.sidecars };
     } else {
+      const schema = await loadControlPlaneSchema();
       databasePath = join(dataDir, "dirgha.db");
-      seedDatabase(databasePath, sqlite.DatabaseSync);
+      seedDatabase(databasePath, sqlite.DatabaseSync, schema.migrate);
     }
     const env = childEnv(options.db ? databasePath : null);
 
+    const backupStartedAt = Date.now();
     const backup = runChild(BACKUP_SCRIPT, ["--data-dir", dataDir, "--out", bundleDir], env);
+    marks.backupMs = Date.now() - backupStartedAt;
     if (backup.status !== 0) {
       summary.stage = "backup";
       summary.error = childFailure("backup-control-plane.mjs", backup);
@@ -382,7 +747,9 @@ async function drill(options) {
       return summary;
     }
 
+    marks.restoreStartedAt = Date.now();
     const restore = runChild(RESTORE_SCRIPT, ["--bundle", bundleDir, "--target-dir", restoredDir], env);
+    marks.restoreMs = Date.now() - marks.restoreStartedAt;
     if (restore.status !== 0) {
       summary.stage = "restore";
       summary.error = childFailure("restore-control-plane.mjs", restore);
@@ -391,7 +758,9 @@ async function drill(options) {
       return summary;
     }
 
+    const verifyStartedAt = Date.now();
     const verified = await verifyRestored({ bundleDir, restoredDir, DatabaseSync: sqlite.DatabaseSync });
+    marks.verifyMs = Date.now() - verifyStartedAt;
     summary.checks = {
       backupExitCode: backup.status,
       restoreExitCode: restore.status,
@@ -400,14 +769,73 @@ async function drill(options) {
     summary.bundle = verified.bundle;
     summary.restored = verified.restored;
 
-    const failed = Object.entries(verified.checks).filter(
-      ([, value]) => value !== true && value !== "ok",
-    );
+    const failed = Object.entries(verified.checks).filter(([, value]) => value !== true && value !== "ok");
     if (failed.length > 0) {
       summary.stage = "verify";
       summary.error = `Post-restore verification failed: ${failed
         .map(([name, value]) => `${name}=${String(value)}`)
         .join(", ")}`;
+      return summary;
+    }
+
+    // ── Start the restored service ─────────────────────────────────────────
+    const port = await findFreePort();
+    const spawnStartedAt = Date.now();
+    child = spawn(process.execPath, [settings.serverEntry], {
+      cwd: REPO_ROOT,
+      env: serviceEnv(join(restoredDir, verified.bundle.database), port),
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    childState = childStateOf(child);
+    summary.service = { started: true, healthy: false, port, healthPath: HEALTH_PATH, pid: child.pid };
+
+    let health;
+    try {
+      health = await pollHealth({
+        port,
+        state: childState,
+        timeoutMs: settings.startupTimeoutMs,
+        pollIntervalMs: settings.pollIntervalMs,
+      });
+    } catch (error) {
+      summary.stage = "health";
+      summary.error = message(error);
+      return summary;
+    }
+    marks.startupToHealthyMs = Date.now() - spawnStartedAt;
+    marks.healthyAt = Date.now();
+    summary.service = {
+      ...summary.service,
+      healthy: true,
+      healthStatus: health.status,
+      health: {
+        status: health.body.status,
+        service: health.body.service,
+        version: health.body.version,
+        checks: health.body.checks,
+      },
+      startupToHealthyMs: marks.startupToHealthyMs,
+      attempts: health.attempts,
+    };
+
+    // ── Read restored state back through the API ──────────────────────────
+    try {
+      const credential = prepareRestoredCredential({
+        databasePath: join(restoredDir, verified.bundle.database),
+        DatabaseSync: sqlite.DatabaseSync,
+      });
+      summary.restoredState = credential.checked
+        ? await verifyRestoredApi({
+            port,
+            credential,
+            databasePath: join(restoredDir, verified.bundle.database),
+            DatabaseSync: sqlite.DatabaseSync,
+          })
+        : { checked: false, reason: credential.reason };
+    } catch (error) {
+      summary.stage = "api-state";
+      summary.error = message(error);
       return summary;
     }
 
@@ -418,12 +846,49 @@ async function drill(options) {
     summary.error = message(error);
     return summary;
   } finally {
-    summary.durationMs = Date.now() - startedAt;
+    // Always stop the scratch service before removing its scratch directory.
+    if (child) {
+      const stopped = await stopChild(child, childState, settings.shutdownTimeoutMs);
+      summary.service = {
+        ...(summary.service ?? {}),
+        stopped: stopped.stopped,
+        forced: stopped.forced,
+        exitCode: stopped.exitCode,
+        signal: stopped.signal,
+      };
+      if (!stopped.stopped) cleanupError = "control-plane server did not exit after SIGTERM/SIGKILL";
+    }
     if (scratch) {
-      const cleanupError = removeScratch(scratch);
-      summary.scratch = cleanupError ? { cleaned: false, error: cleanupError } : { cleaned: true };
+      const scratchError = await removeScratch(scratch);
+      summary.scratch = scratchError ? { cleaned: false, error: scratchError } : { cleaned: true };
+      if (scratchError) cleanupError = cleanupError ? `${cleanupError}; ${scratchError}` : scratchError;
+    }
+    summary.durations = {
+      backupMs: marks.backupMs,
+      restoreMs: marks.restoreMs,
+      verifyMs: marks.verifyMs,
+      startupToHealthyMs: marks.startupToHealthyMs,
+      totalMs: Date.now() - startedAt,
+    };
+    summary.durationMs = summary.durations.totalMs;
+    if (marks.healthyAt !== null && marks.restoreStartedAt !== null) {
+      summary.rtoMs = marks.healthyAt - marks.restoreStartedAt;
+    }
+    if (cleanupError) {
+      summary.cleanup = { ok: false, error: cleanupError };
+      if (summary.status === "pass") {
+        summary.status = "fail";
+        summary.stage = "cleanup";
+        summary.error = `Cleanup failed: ${cleanupError}`;
+      }
+    } else if (scratch) {
+      summary.cleanup = { ok: true };
     }
   }
+}
+
+function formatMs(value) {
+  return value === null || value === undefined ? "n/a" : `${value}ms`;
 }
 
 function printHuman(summary) {
@@ -438,7 +903,7 @@ function printHuman(summary) {
     if (summary.stage) console.log(`stage: ${summary.stage}`);
     console.log(`error: ${summary.error}`);
     if (summary.stderr) {
-      const last = summary.stderr.split(/\r?\n/).filter(Boolean).at(-1);
+      const last = lastLine(summary.stderr);
       if (last) console.log(`stderr: ${last}`);
     }
   } else {
@@ -457,11 +922,38 @@ function printHuman(summary) {
         .map(([table, count]) => `${table}=${count}`)
         .join(" ")}`,
     );
+    if (summary.service?.healthy) {
+      console.log(
+        `service: health ${summary.service.healthStatus} (database ${summary.service.health.checks.database}) ` +
+          `on 127.0.0.1:${summary.service.port} after ${formatMs(summary.service.startupToHealthyMs)}`,
+      );
+    }
+    if (summary.restoredState?.checked) {
+      console.log(
+        `restored-state: workspace ${summary.restoredState.workspace.id} ` +
+          `${JSON.stringify(summary.restoredState.workspace.name)} served by GET /api/v1/workspaces`,
+      );
+      console.log(
+        summary.restoredState.evidence.checked
+          ? `restored-state: evidence ${summary.restoredState.evidence.id} served by the API and equal to the restored row`
+          : `restored-state: evidence not exercised (${summary.restoredState.evidence.reason})`,
+      );
+    } else if (summary.restoredState) {
+      console.log(`restored-state: not exercised (${summary.restoredState.reason})`);
+    }
   }
   if (summary.scratch && !summary.scratch.cleaned) {
     console.log(`scratch: cleanup failed: ${summary.scratch.error}`);
   }
-  console.log(`duration: ${summary.durationMs}ms`);
+  if (summary.durations) {
+    console.log(
+      `durations: backup=${formatMs(summary.durations.backupMs)} restore=${formatMs(summary.durations.restoreMs)} ` +
+        `startup-to-healthy=${formatMs(summary.durations.startupToHealthyMs)} total=${formatMs(summary.durations.totalMs)} ` +
+        `rto=${formatMs(summary.rtoMs)}`,
+    );
+  } else {
+    console.log(`duration: ${summary.durationMs}ms`);
+  }
 }
 
 export async function main(argv = process.argv.slice(2)) {
