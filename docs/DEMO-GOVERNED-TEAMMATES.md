@@ -45,6 +45,11 @@ used, and the temporary directory is removed on exit unless `--keep` or
 
 ## Expected output
 
+Each step prints a `[PASS] <step-id>` or `[FAIL] <step-id>` line the moment it
+finishes, so a run shows progress instead of a blank terminal; the full
+checklist with step titles and details is printed once at the end. `--json`
+streams nothing and emits only the result object.
+
 ```text
 dirgha hero demo — governed AI teammates (UN10)
 fresh temp HOME + temp git repo · offline · deterministic scripted provider · no API keys
