@@ -86,10 +86,25 @@ from the bundled fixtures and the pinned Lokahi gate module.
 
 RESULT PASS  7/7 checks
 receipt digest sha256:522f91801b0041c4af4a237182fff35a7974172b8fe892e1b3c4f99022d0f0c5
+
+What this proves
+  The pinned gate refused the destructive shell call and allowed the read. The
+  receipt records both outcomes and verifies offline against a key pinned in the
+  source; an edited copy fails the chain and a re-signed copy fails the signature.
+
+Next steps
+  dirgha demo --keep                  keep the receipt and tampered copies to inspect
+  dirgha receipt verify --in <file>   verify any receipt offline
+  dirgha doctor                       check this install: CLI build, WASM gate, providers
+  docs/demo.md                        what each step checks, line by line
 ```
 
 If your digest differs, something in `demo/` or the pinned gate module changed;
 `git status` and `git diff` will show it.
+
+The footer is fixed text: it names what the run proved and the next command
+that does something useful. It is not printed under `--json`, where the payload
+is the report.
 
 ## Tail truncation: the signed receipt already carries head attestation
 

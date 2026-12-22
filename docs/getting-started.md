@@ -15,7 +15,16 @@ npm run build:native      # optional: the Rust kernel
 node bin/dirgha.mjs doctor
 ```
 
-`doctor` prints JSON. Look for `"status": "HEALTHY"`, `"lokahi_wasm_gate": { "present": true }` and, if you built the kernel, `"rust_native_host": { "present": true }`.
+`doctor` prints JSON. `status` is `HEALTHY` (CLI, gate and native kernel), `READY`
+(CLI and gate; the native kernel is optional) or `DEGRADED`. A healthy install
+also shows `"lokahi_wasm_gate": { "present": true }` and, if you built the kernel,
+`"rust_native_host": { "present": true }`.
+
+Read `checks` when anything is wrong: each entry has an `id`, a `status`
+(`PASS`, `FAIL`, or `OPTIONAL` for the native kernel), a `detail`, and a
+`remediation` naming the exact command that fixes it — `null` when there is
+nothing to fix. `next_steps` carries the same advice as a short list. `DEGRADED`
+exits `1`; `READY` and `HEALTHY` exit `0`.
 
 To call it as `dirgha` from anywhere, run `npm link` in the repo. (This replaces a global `@dirgha/code` 1.x install.)
 
