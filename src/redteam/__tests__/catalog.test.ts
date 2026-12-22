@@ -34,7 +34,6 @@ import {
   resolveProbeTemplates,
   type AttackClassDefinition,
   type CoverageClaim,
-  type SuiteRegistryEntry,
 } from "../catalog.js";
 
 const ROOT = process.cwd();
@@ -50,15 +49,6 @@ function withClaim(
 ): AttackClassDefinition {
   const base = getAttackClass(classId);
   return { ...base, coveredBy: [...base.coveredBy, claim] };
-}
-
-function suite(name: string, cases: readonly string[]): SuiteRegistryEntry {
-  return {
-    suite: name,
-    description: "test-only suite",
-    evidence: [],
-    cases,
-  };
 }
 
 describe("attack-class catalog", () => {
