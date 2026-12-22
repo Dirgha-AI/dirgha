@@ -114,9 +114,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      # No npm ci: these scripts use Node builtins only (node:sqlite ships with
-      # Node 24). parity-smoke needs dist/ from `npm run build`, so it runs in
-      # the typescript job's Linux leg after Build instead of here.
+      # The drill now starts the restored control plane, so it needs the
+      # workspace dependencies (marked) installed; the soak self-test still
+      # uses Node builtins only. parity-smoke needs dist/ from `npm run build`,
+      # so it runs in the typescript job's Linux leg after Build instead.
+      - name: Install dependencies
+        run: npm ci
       - name: Backup and restore drill
         run: node scripts/backup-restore-drill.mjs --json
       - name: Soak memory self-test

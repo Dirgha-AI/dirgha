@@ -960,13 +960,17 @@ files and scheduling are operator duties)
 
 ### Q12.3 — Is the restore drill tested, and what remains manual?
 **Answer.** `scripts/backup-restore-drill.mjs` (`npm run backup:drill`)
-automates steps 1–4 of the runbook: seed or stage a database, take a real
-bundle, restore it into a scratch directory, then re-check `PRAGMA
-integrity_check`, schema version, row counts and database SHA256 against
-`manifest.json`, deleting both scratch directories afterwards. It stops after
-restore: starting the service, the health check, evidence verification and a
-recorded RTO remain manual. There is no scheduled drill automation and no
-recorded measured RTO in the repository. Without `--db` the script needs
+automates steps 1–5 of the runbook: seed or stage a database, take a real
+bundle, restore it into a scratch directory, re-check `PRAGMA integrity_check`,
+schema version, row counts and database SHA256 against `manifest.json`, then
+start the control-plane server against the restored database on an ephemeral
+localhost port, require `GET /api/v1/health` to answer 200 with a valid JSON
+body, and read a restored workspace and evidence row back through the API. It
+stops the service and deletes every scratch directory afterwards (on success
+and failure) and reports measured durations plus an RTO from restore start to
+healthy. Still manual: cryptographic evidence verification with a trusted key,
+master-key custody and signing smoke tests, off-host copy/retention and a
+production-VM RTO; nothing schedules the drill. Without `--db` the script needs
 `node:sqlite`; when that module is missing it prints an explicit SKIP with the
 reason instead of pretending to pass. The drill is intended quarterly and after
 every schema migration or key-custody change; backups hold personal data and
