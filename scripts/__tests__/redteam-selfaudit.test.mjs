@@ -43,6 +43,8 @@ function extraCorpora() {
     "guard-gate-parity",
     "eval-ci-gate",
     "gate-parity-rust",
+    "arniko-audit",
+    "builtin-secret-scanner",
   ]) {
     const corpus = CORPORA.find(entry => entry.id === id);
     entries[id] = {
@@ -292,7 +294,16 @@ for (const id of Object.keys(extraCorpora())) {
 
 test("the new corpora are first-class self-audit entries with real commands", () => {
   const ids = CORPORA.map(corpus => corpus.id);
-  for (const id of ["gateway-injection", "gateway-response-injection", "receipt-malformed", "guard-gate-parity", "eval-ci-gate", "gate-parity-rust"]) {
+  for (const id of [
+    "gateway-injection",
+    "gateway-response-injection",
+    "receipt-malformed",
+    "guard-gate-parity",
+    "eval-ci-gate",
+    "gate-parity-rust",
+    "arniko-audit",
+    "builtin-secret-scanner",
+  ]) {
     assert.ok(ids.includes(id), id);
   }
   const evalCi = CORPORA.find(corpus => corpus.id === "eval-ci-gate");
@@ -301,6 +312,15 @@ test("the new corpora are first-class self-audit entries with real commands", ()
   const rust = CORPORA.find(corpus => corpus.id === "gate-parity-rust");
   assert.equal(rust.runner, "command");
   assert.deepEqual(rust.command.slice(0, 3), ["cargo", "test", "-p"]);
+  const arniko = CORPORA.find(corpus => corpus.id === "arniko-audit");
+  assert.equal(arniko.runner, "command");
+  assert.equal(arniko.parser, "cargo-test");
+  assert.equal(arniko.path, "crates/arniko-audit/src/lib.rs");
+  assert.deepEqual(arniko.command, ["cargo", "test", "-p", "arniko-audit", "--lib", "--offline"]);
+  const secretScanner = CORPORA.find(corpus => corpus.id === "builtin-secret-scanner");
+  assert.equal(secretScanner.runner, undefined);
+  assert.equal(secretScanner.filter, null);
+  assert.equal(secretScanner.path, "src/security/__tests__/builtin-secret-scanner.test.ts");
 });
 
 test("summarizeEvalCiReport fails closed on a missing, red or malformed report", () => {
@@ -325,6 +345,10 @@ test("parseCargoTestOutput sums result lines and fails closed on missing output"
   const red = parseCargoTestOutput("test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n");
   assert.equal(red.failed, 1);
   assert.ok(red.gateReasons.length > 0);
+  const ignored = parseCargoTestOutput(
+    "running 28 tests\ntest tests::helper ... ignored, invoked in a child process\ntest result: ok. 27 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 30.50s\n",
+  );
+  assert.deepEqual(ignored, { total: 28, passed: 27, failed: 0, skipped: 1, gateReasons: [] });
   assert.ok(parseCargoTestOutput("").error);
   assert.ok(parseCargoTestOutput("error: could not compile").error);
 });

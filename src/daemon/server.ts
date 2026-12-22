@@ -28,6 +28,8 @@ import type { ProviderRegistry } from "../providers/index.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import { createToolExecutor } from "../tools/exec.js";
 import { createRuntimePermissionEngine } from "../safety/lokahi-runtime.js";
+import { createDefaultGuardDecisionLog } from "../safety/guard/default-log.js";
+import type { GuardDecisionLog } from "../safety/guard/decision-log.js";
 import type { SessionStore, Session } from "../context/session.js";
 import type { DirghaConfig } from "../cli/config.js";
 
@@ -43,6 +45,8 @@ export interface DaemonServerOptions {
   sessions: SessionStore;
   config: DirghaConfig;
   cwd: string;
+  /** Shared Guard decision log; defaults to the product entry-point log. */
+  guardLog?: GuardDecisionLog;
 }
 
 type ServerState = "running" | "shuttingDown" | "exited";
@@ -59,8 +63,15 @@ export class DaemonServer {
     cachedTokens: 0,
     costUsd: 0,
   };
+  private defaultGuardLog?: GuardDecisionLog;
 
   constructor(private opts: DaemonServerOptions) {}
+
+  private resolveGuardLog(): GuardDecisionLog {
+    if (this.opts.guardLog !== undefined) return this.opts.guardLog;
+    this.defaultGuardLog ??= createDefaultGuardDecisionLog();
+    return this.defaultGuardLog;
+  }
 
   start(): void {
     let buffer = "";
@@ -268,15 +279,18 @@ export class DaemonServer {
     });
 
     const provider = this.opts.providers.forModel(this.opts.config.model);
+    const guardLog = this.resolveGuardLog();
     const permission = createRuntimePermissionEngine({
       cwd: this.opts.cwd,
       modules: this.opts.config.modules,
+      guardLog,
     });
     const executor = createToolExecutor({
       registry: this.opts.registry,
       cwd: this.opts.cwd,
       sessionId: params.sessionId,
       permission,
+      guardLog,
       sandboxMode: this.opts.config.sandbox ?? "off",
     });
     const sanitized = this.opts.registry.sanitize({ descriptionLimit: 200 });

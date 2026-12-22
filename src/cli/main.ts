@@ -511,6 +511,8 @@ if (flags.otel === true) {
     await import("../safety/modules-config.js");
   const { createRuntimePermissionEngine } =
     await import("../safety/lokahi-runtime.js");
+  const { createDefaultGuardDecisionLog } =
+    await import("../safety/guard/default-log.js");
   const { contextWindowFor, resolveModelAlias } =
     await import("../intelligence/prices.js");
   const { resolveRoleModel } = await import("../intelligence/role-models.js");
@@ -622,9 +624,11 @@ if (flags.otel === true) {
     onNotice: (msg) => process.stderr.write(`${msg}\n`),
   });
 
+  const guardLog = createDefaultGuardDecisionLog();
   const permissionEngine = createRuntimePermissionEngine({
     cwd: cwd(),
     modules: config.modules,
+    guardLog,
     onAdvisory: (msg) => {
       process.stderr.write(`${msg}\n`);
     },
@@ -937,6 +941,7 @@ if (flags.otel === true) {
         slashCommands,
         ledgerContext: inkLedgerPromise,
         lspContext: inkLspPromise,
+        guardLog,
       });
       await inkPromise;
       await Promise.race([
@@ -959,6 +964,7 @@ if (flags.otel === true) {
         cwd: cwd(),
         systemPrompt: system,
         taskDelegatorRef,
+        guardLog,
       });
       await Promise.race([
         getLspManager().shutdown(),
@@ -1122,6 +1128,7 @@ if (flags.otel === true) {
     cwd: cwd(),
     sessionId,
     permission: permissionEngine,
+    guardLog,
     executionMode: mode,
     approvalMode: autoApprove ? "yolo" : "ask",
     // Config already folded the env layer (DIRGHA_SANDBOX_MODE /

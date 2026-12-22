@@ -160,6 +160,14 @@ Behaviour (`createGuardDecisionLog`):
 
 - Default file: `DIRGHA_GUARD_LOG` or
   `~/.dirgha/audit/guard-decisions.jsonl`.
+- Product entry points construct their log with
+  `createDefaultGuardDecisionLog()` (`src/safety/guard/default-log.ts`). It
+  uses the default file above and signs every record when a local Dirgha ID key
+  exists (`DIRGHA_IDENTITY_DIR` or `~/.dirgha/identity/private-keys.json`,
+  preferring the trust store's current key and otherwise the newest key). No
+  key means unsigned records (no `guard.decision` receipt); malformed identity
+  state throws `invalid private-keys.json schema` and an invalid existing log
+  throws `guard_decision_log_invalid` instead of silently downgrading.
 - Opening an existing file validates the whole chain first; a malformed or
   tampered log throws `guard_decision_log_invalid` instead of being extended.
   A valid log resumes at `last.seq + 1` and `prevHash = last.hash`.
@@ -469,12 +477,30 @@ and `execute` awaits the engine's `enforceCall`/`enforceCheck` so builtin and
 MCP-bridged tools produce exactly one Guard record per executed call. Engines
 that only implement the synchronous `PermissionEngine` contract are receipted
 by the executor through the same `enforceRuntimePermissionDecision` bridge,
-and executor-level plan-mode blocks are receipted directly. `checkPermission`
-stays synchronous and never appends. No default product entry point (daemon,
-ACP, `verify`/`ask`, interactive main) currently constructs or passes a
-`guardLog`; callers must supply one (with a signer on the log for receipts),
-and the guard CLI with `--runtime --log` remains the wired CLI path when a
-local Dirgha ID key exists.
+and executor-level plan-mode blocks are receipted directly. When the executor
+is not handed a `guardLog` but its explicit `permission` engine was
+constructed with one, the executor uses the engine's log for those plan-mode
+blocks and synchronous-engine receipts, so the engine remains the single
+receipt owner. `checkPermission` stays synchronous and never appends.
+
+Default product entry points now wire this by default through
+`createDefaultGuardDecisionLog()` and share one log instance per process:
+interactive/one-shot `dirgha` (`src/cli/main.ts`), the Ink TUI
+(`src/tui/ink/`), the readline REPL (`src/cli/interactive.ts`), `dirgha run`
+(`src/cli/headless-run.ts`), `dirgha ask`, `dirgha verify`, `dirgha resume`,
+the ACP server (`src/acp/server.ts`) and the daemon server
+(`src/daemon/server.ts`). Every product tool decision is therefore appended to
+`DIRGHA_GUARD_LOG` or `~/.dirgha/audit/guard-decisions.jsonl`, and signed as a
+`guard.decision` receipt whenever a local Dirgha ID key exists. Without a
+signing key the log still records hash-chained unsigned decisions; malformed
+identity state, an invalid existing log, or a log/signing failure fails closed
+(`createDefaultGuardDecisionLog` throws when the entry point constructs the
+log, before any tool runs, or the runtime decision becomes deny with
+`guard.audit_unavailable`). The lower-level fleet runner,
+subagent delegator/isolated runtime and eval agent-loop executor do not
+install a default `guardLog`: they currently run without a permission engine,
+so wiring one by default would also change their approval behavior and remains
+an explicit owner decision.
 
 ## 6. Verification
 
@@ -508,8 +534,16 @@ covers read-only allow, write/exec-like deny, builtin/MCP parity under one
 policy, approval refusal and one-shot approval, signed Guard receipts plus
 decision-audit entries for allow and deny, absent-engine defaults and
 `guardLog` auto-wiring, plan-mode blocking of write/exec/unknown MCP tools,
+explicit-engine receipt ownership when only the engine carries a `guardLog`,
 fail-closed log/signing failures, and the fact that the bridge itself ignores
-`_ctx` and does not enforce permissions.
+`_ctx` and does not enforce permissions. `src/safety/guard/__tests__/default-log.test.ts`
+covers the default entry-point log: signed offline-verifiable records with a
+local key, trust-store key preference, unsigned records with no key, the
+`noReceipts` opt-out, and fail-closed malformed identity/invalid existing log;
+`src/cli/__tests__/run-headless.test.ts` verifies the default `dirgha run` path
+end to end: signed offline-verifiable receipts with a local key, unsigned
+records when no key exists, and fail-closed malformed identity (exit 3, error
+reason `guard`).
 
 ### Guard ↔ pinned WASM gate parity
 

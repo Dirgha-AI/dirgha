@@ -33,6 +33,7 @@ import {
   createHeadlessPermissionEngine,
   HEADLESS_ALLOWED_TOOLS,
 } from "../../safety/headless-policy.js";
+import { createDefaultGuardDecisionLog } from "../../safety/guard/default-log.js";
 import { enforceMode } from "../../context/mode-enforcement.js";
 import type { Message } from "../../kernel/types.js";
 import { modePreamble, type Mode } from "../../context/mode.js";
@@ -192,14 +193,17 @@ export const askSubcommand: Subcommand = {
     // Headless subcommands bypass main.ts's interactive permission engine.
     // Install the fail-closed Lokahi-backed engine explicitly so secrets,
     // path escapes and destructive shell remain refused in `dirgha ask`.
+    const guardLog = createDefaultGuardDecisionLog();
     const permission = createHeadlessPermissionEngine(cwd, {
       onAdvisory: (msg) => stderr.write(`${msg}\n`),
+      guardLog,
     });
     const executor = createToolExecutor({
       registry,
       cwd,
       sessionId,
       permission,
+      guardLog,
       executionMode: resolvedMode,
     });
     const sanitized = registry.sanitize({

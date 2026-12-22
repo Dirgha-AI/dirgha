@@ -15,6 +15,9 @@
  *   verify <dir> [--at=<iso>] [--json]
  *                                    Verify a campaign artifact offline
  *                                    (PASS/FAIL).
+ *   archive <list|verify|record|rollback> <dir> [options]
+ *                                    Inspect, verify, or append to a
+ *                                    self-modification archive offline.
  *
  * Every action is offline: no network, no model, no browser. The campaign is
  * the loopback AppSec fixture only. Printed output carries no timestamps or
@@ -58,14 +61,32 @@ import {
   signRedTeamScope,
   type SignedRedTeamScope,
 } from "../../redteam/scope.js";
-import { toPrivateKeyObject, toPublicKeyObject } from "../../receipts/index.js";
+import {
+  TrustStore,
+  toPrivateKeyObject,
+  toPublicKeyObject,
+} from "../../receipts/index.js";
+import {
+  readArchive,
+  recordAcceptedUpgrade,
+  recordRollback,
+  verifyArchive,
+  type ArchiveApprovalEvidenceInput,
+  type ArchiveEntryKind,
+  type ArchiveMeasurementContext,
+  type ArchiveMetrics,
+  type ArchiveRollbackReference,
+  type ArchiveVerification,
+  type RecordArchiveResult,
+} from "../../redteam/archive.js";
 import { startFixtureApi } from "../../appsec/index.js";
 
 const EXIT_OK = 0;
 const EXIT_FAIL = 1;
 const EXIT_USAGE = 2;
 
-const ACTIONS = ["catalog", "self-audit", "campaign", "verify"] as const;
+const ACTIONS = ["catalog", "self-audit", "campaign", "verify", "archive"] as const;
+const ARCHIVE_ACTIONS = ["list", "verify", "record", "rollback"] as const;
 
 /**
  * The v1 fixture campaign is a deterministic simulation, so its clock is
@@ -168,12 +189,42 @@ Actions:
   verify <dir> [--at=<iso>] [--json]
         Verify a campaign artifact written by this command: signed scope,
         every receipt signature, the digest chain and state/head agreement.
+  archive <list|verify|record|rollback> <dir> [options]
+        Operate on a self-modification archive (archive.jsonl plus
+        archive.head.json) offline:
+        list <dir> [--json]
+              Print entry metadata only (sequence, id, event, kind, status,
+              effective status, score, delta); never entry text or approvals.
+        verify <dir> [--key=<public-key.pem>]
+               [--trust-store=<store.json>] [--expected-count=<n>]
+               [--expected-head=<sha256>] [--json]
+              Verify every signature, chain link, approval binding, rollback
+              reference, head anchor and computed score offline. Trust comes
+              from --key (pinned Ed25519 public key PEM) or --trust-store
+              (dirgha.trust-store/v1 JSON), matching 'dirgha receipt verify';
+              without either it fails closed with trust_store_required.
+        record <dir> --input=<entry.json>
+               --signing-key=<private-key.pem> --key-id=<id>
+               [--trust-store=<store.json>] [--at=<iso>]
+               [--nonce=<hex>] [--json]
+              Append an accepted upgrade from a complete entry spec. The spec
+              must include pre-minted approval evidence bound to patchSha256
+              and a rollback reference; this command never mints approvals.
+        rollback <dir> --entry=<entry-id> --input=<rollback.json>
+               --signing-key=<private-key.pem> --key-id=<id>
+               [--trust-store=<store.json>] [--at=<iso>]
+               [--nonce=<hex>] [--json]
+              Append a rollback event for an accepted upgrade.
 
 Notes:
   Everything runs offline: no network, no model, no browser. The campaign
   uses the in-repo AppSec loopback fixture and a deterministic fixture key,
   not a Dirgha identity key. Verify errors name a reason; no file contents
-  are printed.
+  are printed. Archive record/rollback read a private key from a file,
+  never print key or spec contents, and require complete approval evidence
+  (mint S2 tickets beforehand with createArchiveApprovalTicket or the S2
+  tooling). Archives are typically signed by one key; for multi-key or
+  revoked-key archives pass --trust-store to both verify and append.
 
 Exit codes: 0 success / PASS · 1 failure / FAIL · 2 usage.
 `);
@@ -648,6 +699,665 @@ async function runVerifyAction(
   return verification.ok ? EXIT_OK : EXIT_FAIL;
 }
 
+/* ------------------------------------------------------------------ *
+ * archive
+ * ------------------------------------------------------------------ */
+
+interface ArchiveFlagValue {
+  present: boolean;
+  value?: string;
+}
+
+function archiveFlag(
+  flags: Record<string, string | boolean>,
+  name: string,
+): ArchiveFlagValue {
+  if (flags[name] === undefined) return { present: false };
+  const raw = flags[name];
+  return {
+    present: true,
+    ...(typeof raw === "string" && raw.trim().length > 0
+      ? { value: raw.trim() }
+      : {}),
+  };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+interface ArchiveSummaryEntry {
+  sequence: number;
+  entryId: string;
+  event: string;
+  kind: string;
+  status: string;
+  effectiveStatus: string;
+  score: number;
+  scoreDelta: number;
+  referenceEntryId: string | null;
+  rollbackOf: string | null;
+  rollbackEntryId?: string;
+  entryHash: string;
+  patchSha256: string;
+}
+
+function summarizeArchiveEntry(
+  record: Awaited<ReturnType<typeof readArchive>>["records"][number],
+): ArchiveSummaryEntry {
+  return {
+    sequence: record.entry.sequence,
+    entryId: record.entry.entryId,
+    event: record.entry.event,
+    kind: record.entry.kind,
+    status: record.entry.status,
+    effectiveStatus: record.effectiveStatus,
+    score: record.entry.score,
+    scoreDelta: record.entry.scoreDelta,
+    referenceEntryId: record.entry.referenceEntryId,
+    rollbackOf: record.entry.rollbackOf,
+    ...(record.rollbackEntryId !== undefined
+      ? { rollbackEntryId: record.rollbackEntryId }
+      : {}),
+    entryHash: record.entryHash,
+    patchSha256: record.entry.patchSha256,
+  };
+}
+
+async function runArchiveList(
+  dirArg: string,
+  flags: Record<string, string | boolean>,
+  ctx: SubcommandCtx,
+): Promise<number> {
+  const dir = resolve(ctx.cwd, dirArg);
+  const read = await readArchive(dir);
+  const entries = read.records.map(summarizeArchiveEntry);
+  if (flags.json === true) {
+    stdout.write(
+      `${JSON.stringify(
+        {
+          schema: "dirgha.redteam.cli.archive.list.v1",
+          action: "archive",
+          command: "list",
+          pass: read.ok,
+          ok: read.ok,
+          reason: read.reason,
+          count: entries.length,
+          headEntryHash: read.headEntryHash,
+          entries,
+          errors: read.errors,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+  } else {
+    stdout.write(`Archive list: ${read.ok ? "PASS" : "FAIL"}\n`);
+    stdout.write(`Entries: ${entries.length}\n`);
+    stdout.write(`Head: ${read.headEntryHash ?? "none"}\n`);
+    for (const entry of entries) {
+      const rollback = entry.rollbackOf === null ? "" : ` rollbackOf=${entry.rollbackOf}`;
+      const reference =
+        entry.referenceEntryId === null ? "baseline" : entry.referenceEntryId;
+      stdout.write(
+        `  [${entry.sequence}] ${entry.entryId} event=${entry.event} ` +
+          `kind=${entry.kind} status=${entry.status} ` +
+          `effective=${entry.effectiveStatus} score=${entry.score} ` +
+          `delta=${entry.scoreDelta} reference=${reference}${rollback}\n`,
+      );
+    }
+    for (const error of read.errors) stdout.write(`  reason: ${error}\n`);
+  }
+  return read.ok ? EXIT_OK : EXIT_FAIL;
+}
+
+interface ArchiveVerifyOutput {
+  ok: boolean;
+  reason: string;
+  entries: number;
+  verifiedEntries: number;
+  headEntryHash: string | null;
+  errors: string[];
+}
+
+function writeArchiveVerifyOutput(
+  result: ArchiveVerifyOutput,
+  trust: string,
+  expectedEntries: number | null,
+  expectedHeadHash: string | null,
+  json: boolean,
+): void {
+  if (json) {
+    stdout.write(
+      `${JSON.stringify(
+        {
+          schema: "dirgha.redteam.cli.archive.verify.v1",
+          action: "archive",
+          command: "verify",
+          pass: result.ok,
+          ok: result.ok,
+          reason: result.reason,
+          entries: result.entries,
+          verifiedEntries: result.verifiedEntries,
+          headEntryHash: result.headEntryHash,
+          trust,
+          expectedEntries,
+          expectedHeadHash,
+          errors: result.errors,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    return;
+  }
+  stdout.write(`Archive verify: ${result.ok ? "PASS" : "FAIL"}\n`);
+  stdout.write(
+    `Entries: ${result.entries}, verified: ${result.verifiedEntries}\n`,
+  );
+  stdout.write(`Head: ${result.headEntryHash ?? "none"}\n`);
+  stdout.write(`Trust: ${trust}\n`);
+  stdout.write(`Reason: ${result.reason}\n`);
+  for (const error of result.errors) stdout.write(`  reason: ${error}\n`);
+}
+
+async function runArchiveVerify(
+  dirArg: string,
+  flags: Record<string, string | boolean>,
+  ctx: SubcommandCtx,
+): Promise<number> {
+  const keyFlag = archiveFlag(flags, "key");
+  const trustStoreFlag = archiveFlag(flags, "trust-store");
+  const expectedCountFlag = archiveFlag(flags, "expected-count");
+  const expectedHeadFlag = archiveFlag(flags, "expected-head");
+
+  if (keyFlag.present && keyFlag.value === undefined) {
+    stderr.write("--key requires a public key path\n");
+    return EXIT_USAGE;
+  }
+  if (trustStoreFlag.present && trustStoreFlag.value === undefined) {
+    stderr.write("--trust-store requires a trust store path\n");
+    return EXIT_USAGE;
+  }
+
+  let expectedEntries: number | undefined;
+  if (expectedCountFlag.present) {
+    if (
+      expectedCountFlag.value === undefined ||
+      !/^\d+$/.test(expectedCountFlag.value) ||
+      !Number.isSafeInteger(Number(expectedCountFlag.value))
+    ) {
+      stderr.write("--expected-count must be a non-negative integer\n");
+      return EXIT_USAGE;
+    }
+    expectedEntries = Number(expectedCountFlag.value);
+  }
+  let expectedHeadHash: string | undefined;
+  if (expectedHeadFlag.present) {
+    if (
+      expectedHeadFlag.value === undefined ||
+      !/^[0-9a-f]{64}$/.test(expectedHeadFlag.value)
+    ) {
+      stderr.write("--expected-head must be 64 lowercase hex characters\n");
+      return EXIT_USAGE;
+    }
+    expectedHeadHash = expectedHeadFlag.value;
+  }
+  const trustParts: string[] = [];
+  let publicKey: string | undefined;
+  let keyResolver: ReturnType<TrustStore["resolver"]> | undefined;
+  if (keyFlag.value !== undefined) {
+    try {
+      publicKey = readFileSync(resolve(ctx.cwd, keyFlag.value), "utf8");
+      trustParts.push("key");
+    } catch {
+      writeArchiveVerifyOutput(
+        {
+          ok: false,
+          reason: "archive_key_read_failed",
+          entries: 0,
+          verifiedEntries: 0,
+          headEntryHash: null,
+          errors: ["archive_key_read_failed"],
+        },
+        "key",
+        expectedEntries ?? null,
+        expectedHeadHash ?? null,
+        flags.json === true,
+      );
+      return EXIT_FAIL;
+    }
+  }
+  if (trustStoreFlag.value !== undefined) {
+    try {
+      const storeText = readFileSync(resolve(ctx.cwd, trustStoreFlag.value), "utf8");
+      keyResolver = TrustStore.fromJSON(storeText).resolver();
+      trustParts.push("trust-store");
+    } catch {
+      writeArchiveVerifyOutput(
+        {
+          ok: false,
+          reason: "archive_trust_store_invalid",
+          entries: 0,
+          verifiedEntries: 0,
+          headEntryHash: null,
+          errors: ["archive_trust_store_invalid"],
+        },
+        "trust-store",
+        expectedEntries ?? null,
+        expectedHeadHash ?? null,
+        flags.json === true,
+      );
+      return EXIT_FAIL;
+    }
+  }
+  const trust = trustParts.length === 0 ? "none" : trustParts.join("+");
+
+  const dir = resolve(ctx.cwd, dirArg);
+  let verification: ArchiveVerification;
+  try {
+    verification = await verifyArchive(dir, {
+      ...(publicKey !== undefined ? { publicKey } : {}),
+      ...(keyResolver !== undefined ? { keyResolver } : {}),
+      ...(expectedEntries !== undefined ? { expectedEntries } : {}),
+      ...(expectedHeadHash !== undefined ? { expectedHeadHash } : {}),
+    });
+  } catch (err) {
+    const reason = `archive_verify_failed:${
+      err instanceof Error ? err.message : String(err)
+    }`;
+    writeArchiveVerifyOutput(
+      {
+        ok: false,
+        reason,
+        entries: 0,
+        verifiedEntries: 0,
+        headEntryHash: null,
+        errors: [reason],
+      },
+      trust,
+      expectedEntries ?? null,
+      expectedHeadHash ?? null,
+      flags.json === true,
+    );
+    return EXIT_FAIL;
+  }
+  writeArchiveVerifyOutput(
+    verification,
+    trust,
+    expectedEntries ?? null,
+    expectedHeadHash ?? null,
+    flags.json === true,
+  );
+  return verification.ok ? EXIT_OK : EXIT_FAIL;
+}
+
+function readArchiveFlagFile(
+  path: string,
+  cwd: string,
+): { ok: true; text: string } | { ok: false } {
+  try {
+    return { ok: true, text: readFileSync(resolve(cwd, path), "utf8") };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function writeArchiveWriteOutput(
+  command: "record" | "rollback",
+  result: RecordArchiveResult,
+  json: boolean,
+): void {
+  if (!result.ok) {
+    if (json) {
+      stdout.write(
+        `${JSON.stringify(
+          {
+            schema: `dirgha.redteam.cli.archive.${command}.v1`,
+            action: "archive",
+            command,
+            pass: false,
+            ok: false,
+            refused: true,
+            reason: result.reason,
+            errors: [result.reason],
+          },
+          null,
+          2,
+        )}\n`,
+      );
+    } else {
+      stdout.write(`Archive ${command}: FAIL\n`);
+      stdout.write(`Reason: ${result.reason}\n`);
+    }
+    return;
+  }
+  const entry = result.entry;
+  if (json) {
+    stdout.write(
+      `${JSON.stringify(
+        {
+          schema: `dirgha.redteam.cli.archive.${command}.v1`,
+          action: "archive",
+          command,
+          pass: true,
+          ok: true,
+          reason: "ok",
+          entryId: result.entryId,
+          entryHash: result.entryHash,
+          sequence: result.sequence,
+          event: entry.event,
+          kind: entry.kind,
+          status: entry.status,
+          effectiveStatus: result.effectiveStatus,
+          score: result.score,
+          scoreDelta: result.scoreDelta,
+          referenceEntryId: entry.referenceEntryId,
+          rollbackOf: entry.rollbackOf,
+          errors: [],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    return;
+  }
+  stdout.write(`Archive ${command}: PASS\n`);
+  stdout.write(`Sequence: ${result.sequence}\n`);
+  stdout.write(`Entry: ${result.entryId}\n`);
+  stdout.write(`Hash: ${result.entryHash}\n`);
+  stdout.write(
+    `Event: ${entry.event}, kind: ${entry.kind}, status: ${entry.status}, ` +
+      `effective: ${result.effectiveStatus}\n`,
+  );
+  stdout.write(
+    `Score: ${result.score}, delta: ${result.scoreDelta}\n`,
+  );
+}
+
+async function loadOptionalTrustResolver(
+  flags: Record<string, string | boolean>,
+  cwd: string,
+): Promise<
+  | { ok: true; keyResolver?: ReturnType<TrustStore["resolver"]> }
+  | { ok: false; reason: string }
+> {
+  const trustStoreFlag = archiveFlag(flags, "trust-store");
+  if (!trustStoreFlag.present) return { ok: true };
+  if (trustStoreFlag.value === undefined) {
+    return { ok: false, reason: "archive_trust_store_missing" };
+  }
+  const file = readArchiveFlagFile(trustStoreFlag.value, cwd);
+  if (!file.ok) return { ok: false, reason: "archive_trust_store_unreadable" };
+  try {
+    const resolver = TrustStore.fromJSON(file.text).resolver();
+    return { ok: true, keyResolver: resolver };
+  } catch {
+    return { ok: false, reason: "archive_trust_store_invalid" };
+  }
+}
+
+async function runArchiveRecord(
+  dirArg: string,
+  flags: Record<string, string | boolean>,
+  ctx: SubcommandCtx,
+): Promise<number> {
+  const inputFlag = archiveFlag(flags, "input");
+  const keyFlag = archiveFlag(flags, "signing-key");
+  const keyIdFlag = archiveFlag(flags, "key-id");
+  const atFlag = archiveFlag(flags, "at");
+  const nonceFlag = archiveFlag(flags, "nonce");
+  if (inputFlag.value === undefined) {
+    stderr.write("Usage: dirgha redteam archive record <dir> --input=<entry.json> --signing-key=<private-key.pem> --key-id=<id> [--at=<iso>] [--nonce=<hex>] [--json]\n");
+    return EXIT_USAGE;
+  }
+  if (keyFlag.value === undefined) {
+    stderr.write("--signing-key requires a private key file\n");
+    return EXIT_USAGE;
+  }
+  if (keyIdFlag.value === undefined) {
+    stderr.write("--key-id requires a non-empty key id\n");
+    return EXIT_USAGE;
+  }
+  let clock: Date | undefined;
+  if (atFlag.present) {
+    if (atFlag.value === undefined) {
+      stderr.write("--at requires an ISO timestamp\n");
+      return EXIT_USAGE;
+    }
+    clock = new Date(atFlag.value);
+    if (Number.isNaN(clock.getTime())) {
+      stderr.write(`Invalid --at timestamp: ${atFlag.value}\n`);
+      return EXIT_USAGE;
+    }
+  }
+  if (nonceFlag.present && (nonceFlag.value === undefined || nonceFlag.value.length < 16)) {
+    stderr.write("--nonce must be at least 16 characters\n");
+    return EXIT_USAGE;
+  }
+
+  const signingKey = readArchiveFlagFile(keyFlag.value, ctx.cwd);
+  if (!signingKey.ok) {
+    writeArchiveWriteOutput(
+      "record",
+      { ok: false, refused: true, reason: "archive_signing_key_read_failed" },
+      flags.json === true,
+    );
+    return EXIT_FAIL;
+  }
+  const inputFile = readArchiveFlagFile(inputFlag.value, ctx.cwd);
+  if (!inputFile.ok) {
+    writeArchiveWriteOutput(
+      "record",
+      { ok: false, refused: true, reason: "archive_input_read_failed" },
+      flags.json === true,
+    );
+    return EXIT_FAIL;
+  }
+  let spec: unknown;
+  try {
+    spec = JSON.parse(inputFile.text) as unknown;
+  } catch {
+    writeArchiveWriteOutput(
+      "record",
+      { ok: false, refused: true, reason: "archive_input_invalid_json" },
+      flags.json === true,
+    );
+    return EXIT_FAIL;
+  }
+  if (!isPlainRecord(spec)) {
+    writeArchiveWriteOutput(
+      "record",
+      { ok: false, refused: true, reason: "archive_input_invalid" },
+      flags.json === true,
+    );
+    return EXIT_FAIL;
+  }
+  const trust = await loadOptionalTrustResolver(flags, ctx.cwd);
+  if (!trust.ok) {
+    writeArchiveWriteOutput(
+      "record",
+      { ok: false, refused: true, reason: trust.reason },
+      flags.json === true,
+    );
+    return EXIT_FAIL;
+  }
+
+  const result = await recordAcceptedUpgrade({
+    directory: resolve(ctx.cwd, dirArg),
+    signer: { privateKey: signingKey.text, keyId: keyIdFlag.value },
+    ...(trust.keyResolver !== undefined ? { keyResolver: trust.keyResolver } : {}),
+    kind: spec.kind as ArchiveEntryKind,
+    title: spec.title as string,
+    summary: spec.summary as string,
+    patchSha256: spec.patchSha256 as string,
+    ...(spec.baseCommit !== undefined
+      ? { baseCommit: spec.baseCommit as string }
+      : {}),
+    ...(spec.baseVersion !== undefined
+      ? { baseVersion: spec.baseVersion as string }
+      : {}),
+    measurementContext: spec.measurementContext as ArchiveMeasurementContext,
+    metrics: spec.metrics as ArchiveMetrics,
+    ...(spec.scoreDelta !== undefined
+      ? { scoreDelta: spec.scoreDelta as number }
+      : {}),
+    ...(spec.referenceEntryId !== undefined
+      ? { referenceEntryId: spec.referenceEntryId as string }
+      : {}),
+    approvals: spec.approvals as ArchiveApprovalEvidenceInput,
+    rollback: spec.rollback as ArchiveRollbackReference,
+    ...(clock !== undefined ? { clock } : {}),
+    ...(nonceFlag.value !== undefined ? { nonce: nonceFlag.value } : {}),
+  });
+  writeArchiveWriteOutput("record", result, flags.json === true);
+  return result.ok ? EXIT_OK : EXIT_FAIL;
+}
+
+async function runArchiveRollback(
+  dirArg: string,
+  flags: Record<string, string | boolean>,
+  ctx: SubcommandCtx,
+): Promise<number> {
+  const inputFlag = archiveFlag(flags, "input");
+  const entryFlag = archiveFlag(flags, "entry");
+  const keyFlag = archiveFlag(flags, "signing-key");
+  const keyIdFlag = archiveFlag(flags, "key-id");
+  const atFlag = archiveFlag(flags, "at");
+  const nonceFlag = archiveFlag(flags, "nonce");
+  if (entryFlag.value === undefined) {
+    stderr.write("Usage: dirgha redteam archive rollback <dir> --entry=<entry-id> --input=<rollback.json> --signing-key=<private-key.pem> --key-id=<id> [--at=<iso>] [--nonce=<hex>] [--json]\n");
+    return EXIT_USAGE;
+  }
+  if (inputFlag.value === undefined) {
+    stderr.write("--input requires a rollback spec file\n");
+    return EXIT_USAGE;
+  }
+  if (keyFlag.value === undefined) {
+    stderr.write("--signing-key requires a private key file\n");
+    return EXIT_USAGE;
+  }
+  if (keyIdFlag.value === undefined) {
+    stderr.write("--key-id requires a non-empty key id\n");
+    return EXIT_USAGE;
+  }
+  let clock: Date | undefined;
+  if (atFlag.present) {
+    if (atFlag.value === undefined) {
+      stderr.write("--at requires an ISO timestamp\n");
+      return EXIT_USAGE;
+    }
+    clock = new Date(atFlag.value);
+    if (Number.isNaN(clock.getTime())) {
+      stderr.write(`Invalid --at timestamp: ${atFlag.value}\n`);
+      return EXIT_USAGE;
+    }
+  }
+  if (nonceFlag.present && (nonceFlag.value === undefined || nonceFlag.value.length < 16)) {
+    stderr.write("--nonce must be at least 16 characters\n");
+    return EXIT_USAGE;
+  }
+
+  const signingKey = readArchiveFlagFile(keyFlag.value, ctx.cwd);
+  if (!signingKey.ok) {
+    writeArchiveWriteOutput(
+      "rollback",
+      { ok: false, refused: true, reason: "archive_signing_key_read_failed" },
+      flags.json === true,
+    );
+    return EXIT_FAIL;
+  }
+  const inputFile = readArchiveFlagFile(inputFlag.value, ctx.cwd);
+  if (!inputFile.ok) {
+    writeArchiveWriteOutput(
+      "rollback",
+      { ok: false, refused: true, reason: "archive_input_read_failed" },
+      flags.json === true,
+    );
+    return EXIT_FAIL;
+  }
+  let spec: unknown;
+  try {
+    spec = JSON.parse(inputFile.text) as unknown;
+  } catch {
+    writeArchiveWriteOutput(
+      "rollback",
+      { ok: false, refused: true, reason: "archive_input_invalid_json" },
+      flags.json === true,
+    );
+    return EXIT_FAIL;
+  }
+  if (!isPlainRecord(spec)) {
+    writeArchiveWriteOutput(
+      "rollback",
+      { ok: false, refused: true, reason: "archive_input_invalid" },
+      flags.json === true,
+    );
+    return EXIT_FAIL;
+  }
+  const trust = await loadOptionalTrustResolver(flags, ctx.cwd);
+  if (!trust.ok) {
+    writeArchiveWriteOutput(
+      "rollback",
+      { ok: false, refused: true, reason: trust.reason },
+      flags.json === true,
+    );
+    return EXIT_FAIL;
+  }
+
+  const result = await recordRollback({
+    directory: resolve(ctx.cwd, dirArg),
+    signer: { privateKey: signingKey.text, keyId: keyIdFlag.value },
+    ...(trust.keyResolver !== undefined ? { keyResolver: trust.keyResolver } : {}),
+    entryId: entryFlag.value,
+    ...(spec.title !== undefined ? { title: spec.title as string } : {}),
+    ...(spec.summary !== undefined ? { summary: spec.summary as string } : {}),
+    rollback: spec.rollback as ArchiveRollbackReference,
+    approvals: spec.approvals as ArchiveApprovalEvidenceInput,
+    ...(clock !== undefined ? { clock } : {}),
+    ...(nonceFlag.value !== undefined ? { nonce: nonceFlag.value } : {}),
+  });
+  writeArchiveWriteOutput("rollback", result, flags.json === true);
+  return result.ok ? EXIT_OK : EXIT_FAIL;
+}
+
+async function runArchiveAction(
+  argv: string[],
+  ctx: SubcommandCtx,
+): Promise<number> {
+  const { flags, positionals } = parseFlags(argv);
+  if (flags.help === true || flags.h === true) {
+    printHelp();
+    return EXIT_OK;
+  }
+  const sub = positionals[0];
+  if (sub === undefined) {
+    printHelp();
+    return EXIT_OK;
+  }
+  if (!(ARCHIVE_ACTIONS as readonly string[]).includes(sub)) {
+    stderr.write(
+      `Unknown archive subaction "${sub}". Choose from: ${ARCHIVE_ACTIONS.join(", ")}.\n`,
+    );
+    return EXIT_USAGE;
+  }
+  const dirArg = positionals[1];
+  if (dirArg === undefined) {
+    stderr.write(
+      `Usage: dirgha redteam archive ${sub} <dir> [options]\n`,
+    );
+    return EXIT_USAGE;
+  }
+  if (positionals.length > 2) {
+    stderr.write(`Unexpected argument: ${positionals[2]}\n`);
+    return EXIT_USAGE;
+  }
+  if (sub === "list") return runArchiveList(dirArg, flags, ctx);
+  if (sub === "verify") return runArchiveVerify(dirArg, flags, ctx);
+  if (sub === "record") return runArchiveRecord(dirArg, flags, ctx);
+  return runArchiveRollback(dirArg, flags, ctx);
+}
+
 export const redteamSubcommand: Subcommand = {
   name: "redteam",
   description:
@@ -681,6 +1391,7 @@ export const redteamSubcommand: Subcommand = {
     }
     if (action === "self-audit") return runSelfAuditAction(rest, ctx);
     if (action === "campaign") return runCampaignAction(rest, ctx);
+    if (action === "archive") return runArchiveAction(rest, ctx);
     return runVerifyAction(rest, ctx);
   },
 };
