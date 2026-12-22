@@ -86,6 +86,8 @@ const VALUE_FLAGS = new Set<string>([
   "url",
   "burst-window-ms",
   "proposal",
+  "rules-file",
+  "receipts",
   "worktree-root",
   "accept-timeout",
   "action",
