@@ -138,15 +138,18 @@ const ctx: AppContext = {
     // break a request, hence the swallow.
     let routePattern = "unmatched";
     let recorded = false;
+    let requestCtx: RequestContext | undefined;
     const recordRequest = (): void => {
       if (recorded) return;
       recorded = true;
       try {
+        const workspaceId = requestCtx?.metricsWorkspaceId;
         metrics.recordRequest({
           method: req.method ?? "GET",
           route: routePattern,
           status: res.statusCode,
           durationMs: Date.now() - startedAt,
+          ...(workspaceId ? { workspaceId } : {}),
         });
         emitOtelSpan({
           method: req.method ?? "GET",
@@ -204,7 +207,7 @@ const ctx: AppContext = {
         if (staticFiles && staticFiles.handle(req, res, url.pathname)) return;
         throw notFound(`No route for ${req.method} ${url.pathname}`);
       }
-      const requestCtx: RequestContext = {
+      requestCtx = {
         ...ctx,
         req,
         res,
