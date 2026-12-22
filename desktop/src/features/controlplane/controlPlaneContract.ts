@@ -1378,3 +1378,180 @@ export function asAutomationRunDto(value: unknown): AutomationRunDto | null {
     finishedAt: typeof value.finishedAt === "string" ? value.finishedAt : null,
   };
 }
+
+// ── Organization reads (Settings → Policy / Members / Billing / Activity) ───
+//
+// Wire types mirrored from `packages/control-plane/src/workspaces/routes.ts`
+// (`GET /members`), `billing/routes.ts` (`GET /billing/status`) and
+// `runs/routes.ts` (`GET /runs`). Every parser refuses a row that is missing
+// what the pane needs to name it, so an unreadable entry is dropped (or the
+// whole read is rejected) instead of rendered half-known.
+
+export const WORKSPACE_ROLES = ["owner", "admin", "approver", "viewer"] as const;
+export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number];
+
+/** One membership from `GET /api/v1/workspaces/:id/members`. */
+export interface WorkspaceMember {
+  userId: string;
+  email: string;
+  role: WorkspaceRole;
+  createdAt: string;
+}
+
+export function asWorkspaceMember(value: unknown): WorkspaceMember | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.userId !== "string" || value.userId.length === 0) return null;
+  if (!oneOf(value.role, WORKSPACE_ROLES)) return null;
+  return {
+    userId: value.userId,
+    email: asString(value.email),
+    role: value.role,
+    createdAt: asString(value.createdAt),
+  };
+}
+
+/** One order row from the billing status response's `orders` list. */
+export interface BillingOrder {
+  id: string;
+  provider: string;
+  kind: string;
+  amountMinor: number;
+  currency: string;
+  status: string;
+  createdAt: string;
+}
+
+/** The hosted subscription mirror; fields the server omitted stay null. */
+export interface BillingEntitlement {
+  plan: string;
+  provider: string;
+  providerStatus: string;
+  currentEnd: string | null;
+  accessEndsAt: string | null;
+  hasPaidAccess: boolean;
+  paidCount: number;
+  graceDays: number;
+}
+
+/**
+ * `GET /api/v1/billing/status`. Read-only: this client lists the plan the
+ * server holds; it never opens a checkout or changes a subscription.
+ */
+export interface BillingStatus {
+  workspaceId: string;
+  plan: string;
+  status: string;
+  expiresAt: string | null;
+  provider: string;
+  hasPaidAccess: boolean;
+  entitlement: BillingEntitlement | null;
+  orders: BillingOrder[];
+}
+
+function asBillingOrder(value: unknown): BillingOrder | null {
+  if (!isRecord(value) || typeof value.id !== "string" || value.id.length === 0) return null;
+  return {
+    id: value.id,
+    provider: asString(value.provider),
+    kind: asString(value.kind),
+    amountMinor: finiteOr(value.amountMinor, 0),
+    currency: asString(value.currency),
+    status: asString(value.status),
+    createdAt: asString(value.createdAt),
+  };
+}
+
+function asBillingEntitlement(value: unknown): BillingEntitlement | null {
+  if (!isRecord(value)) return null;
+  return {
+    plan: asString(value.plan),
+    provider: asString(value.provider),
+    providerStatus: asString(value.providerStatus),
+    currentEnd: typeof value.currentEnd === "string" ? value.currentEnd : null,
+    accessEndsAt: typeof value.accessEndsAt === "string" ? value.accessEndsAt : null,
+    hasPaidAccess: value.hasPaidAccess === true,
+    paidCount: finiteOr(value.paidCount, 0),
+    graceDays: finiteOr(value.graceDays, 0),
+  };
+}
+
+export function asBillingStatus(value: unknown): BillingStatus | null {
+  if (!isRecord(value) || typeof value.workspaceId !== "string" || value.workspaceId.length === 0) {
+    return null;
+  }
+  if (typeof value.plan !== "string" || typeof value.status !== "string") return null;
+  return {
+    workspaceId: value.workspaceId,
+    plan: value.plan,
+    status: value.status,
+    expiresAt: typeof value.expiresAt === "string" ? value.expiresAt : null,
+    provider: asString(value.provider),
+    hasPaidAccess: value.hasPaidAccess === true,
+    entitlement: asBillingEntitlement(value.entitlement),
+    orders: Array.isArray(value.orders)
+      ? value.orders
+          .map(asBillingOrder)
+          .filter((order): order is BillingOrder => order !== null)
+      : [],
+  };
+}
+
+/** One run row from `GET /api/v1/runs`; the list omits its bundle document. */
+export interface ActivityRun {
+  id: string;
+  title: string;
+  outcome: string;
+  counts: { total: number; pass: number; fail: number; skip: number; blocked: number };
+  artifactCount: number;
+  commentCount: number;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface ActivityLedger {
+  runs: ActivityRun[];
+  counts: { total: number; passing: number; failing: number; shared: number };
+}
+
+function asRunCounts(value: unknown): ActivityRun["counts"] {
+  const record = isRecord(value) ? value : {};
+  return {
+    total: finiteOr(record.total, 0),
+    pass: finiteOr(record.pass, 0),
+    fail: finiteOr(record.fail, 0),
+    skip: finiteOr(record.skip, 0),
+    blocked: finiteOr(record.blocked, 0),
+  };
+}
+
+function asActivityRun(value: unknown): ActivityRun | null {
+  if (!isRecord(value) || typeof value.id !== "string" || value.id.length === 0) return null;
+  if (typeof value.title !== "string" || value.title.length === 0) return null;
+  if (typeof value.outcome !== "string" || value.outcome.length === 0) return null;
+  return {
+    id: value.id,
+    title: value.title,
+    outcome: value.outcome,
+    counts: asRunCounts(value.counts),
+    artifactCount: finiteOr(value.artifactCount, 0),
+    commentCount: finiteOr(value.commentCount, 0),
+    createdBy: asString(value.createdBy),
+    createdAt: asString(value.createdAt),
+  };
+}
+
+export function asActivityLedger(value: unknown): ActivityLedger | null {
+  if (!isRecord(value) || !Array.isArray(value.runs)) return null;
+  const counts = isRecord(value.counts) ? value.counts : {};
+  return {
+    runs: value.runs
+      .map(asActivityRun)
+      .filter((run): run is ActivityRun => run !== null),
+    counts: {
+      total: finiteOr(counts.total, 0),
+      passing: finiteOr(counts.passing, 0),
+      failing: finiteOr(counts.failing, 0),
+      shared: finiteOr(counts.shared, 0),
+    },
+  };
+}

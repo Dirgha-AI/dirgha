@@ -42,7 +42,10 @@ export interface S2QuorumVerifierOptions {
    * Optional nonce store shared across verifications. Omit for a fresh set per
    * call: within one approval, repeated tickets are already refused by the
    * verifier's own duplicate counting. Cross-approval replay detection needs a
-   * caller-owned, durable set.
+   * caller-owned, durable set; LocalApprovalStore already rebuilds one from its
+   * hash-chained decision log before every vote, so store callers do not need
+   * to pass it. Do not seed this with nonces already counted on the record
+   * being verified: every collected vote is re-verified on each call.
    */
   usedNonces?: Set<string>;
 }

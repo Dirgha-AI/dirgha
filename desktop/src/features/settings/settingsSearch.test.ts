@@ -63,13 +63,17 @@ describe("settings search index", () => {
     );
   });
 
-  it("finds the Policy section and keeps it honestly unavailable", () => {
+  it("finds the Policy section and describes its backed control-plane read", () => {
     const groups = searchSettings("policy");
     expect(groups.length).toBeGreaterThan(0);
     expect(groups[0].sectionId).toBe("policy");
-    expect(groups[0].availability).toBe("unavailable");
+    expect(groups[0].availability).toBe("available");
     expect(groups[0].results[0].entry.title).toBe("Policy");
     expect(groups[0].results[0].entry.anchor).toBeUndefined();
+    expect(groups[0].results[0].entry.description).toMatch(/control plane/);
+    expect(groups[0].results[0].entry.description).not.toMatch(
+      /not available|not configured/i,
+    );
   });
 
   it("keeps Git & PRs searchable as a backed Session-scoped section", () => {
