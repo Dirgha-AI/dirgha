@@ -286,6 +286,9 @@ function toApprovalVote(row: Row): ApprovalVoteRow {
     note: nullableStr(row.note),
     signature: str(row.signature),
     ticketJson: nullableStr(row.ticket_json),
+    approverKeyFingerprint: nullableStr(row.approver_key_fingerprint),
+    ticketNonce: nullableStr(row.ticket_nonce),
+    ticketVersion: nullableStr(row.ticket_version),
     stepUpJson: nullableStr(row.step_up_json),
     idempotencyKey: nullableStr(row.idempotency_key),
     votedAt: str(row.voted_at),
@@ -1769,6 +1772,18 @@ export class Repository {
   }
 
   /**
+   * The vote that already consumed an S2 ticket nonce, if any. This is the
+   * durable cross-approval replay ledger; callers check it inside the same
+   * transaction that inserts the vote.
+   */
+  approvalVoteByTicketNonce(nonce: string): ApprovalVoteRow | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM approval_votes WHERE ticket_nonce = ? LIMIT 1")
+      .get(nonce) as Row | undefined;
+    return row ? toApprovalVote(row) : undefined;
+  }
+
+  /**
    * Persist one quorum vote. Returns undefined when the approver already voted
    * (the UNIQUE (approval_id, approver_id) constraint), so a replay can never
    * count twice. Callers run this inside `transaction` with the count.
@@ -1782,6 +1797,9 @@ export class Repository {
     note: string | null;
     signature: string;
     ticketJson?: string | null;
+    approverKeyFingerprint?: string | null;
+    ticketNonce?: string | null;
+    ticketVersion?: string | null;
     stepUpJson?: string | null;
     idempotencyKey?: string | null;
     votedAt: string;
@@ -1789,8 +1807,8 @@ export class Repository {
     const result = this.db
       .prepare(
         `INSERT INTO approval_votes (id, workspace_id, approval_id, approver_id, decision, note, signature,
-           ticket_json, step_up_json, idempotency_key, voted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ticket_json, approver_key_fingerprint, ticket_nonce, ticket_version, step_up_json, idempotency_key, voted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (approval_id, approver_id) DO NOTHING`,
       )
       .run(
@@ -1802,6 +1820,9 @@ export class Repository {
         input.note,
         input.signature,
         input.ticketJson ?? null,
+        input.approverKeyFingerprint ?? null,
+        input.ticketNonce ?? null,
+        input.ticketVersion ?? null,
         input.stepUpJson ?? null,
         input.idempotencyKey ?? null,
         input.votedAt,

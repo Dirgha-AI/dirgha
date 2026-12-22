@@ -199,6 +199,19 @@ export interface AppConfig {
    * `riskLevel` or `kind` matches requires a recent session re-authentication.
    */
   approvalStepUp?: ApprovalStepUpConfig;
+  /**
+   * Approver ring for quorum votes: registered approver id -> Ed25519 public
+   * key. When non-empty every approve vote on an m-of-n approval must carry an
+   * S2 ticket signed by the voting approver's registered key. Empty keeps the
+   * historic server-signed vote path (`DIRGHA_APPROVAL_APPROVER_RING` unset).
+   */
+  approvalApproverRing?: ApprovalApproverKey[];
+}
+
+/** One registered approver key; the same shape the local store accepts. */
+export interface ApprovalApproverKey {
+  approverId: string;
+  publicKeyPem: string;
 }
 
 export interface LoginLockoutConfig {
@@ -334,6 +347,42 @@ function allowedMcpServers(value: string | undefined): McpAllowedServer[] {
   });
 }
 
+/**
+ * Parse the approver ring from one JSON env value: an array of
+ * `{ approverId, publicKeyPem }`. Malformed configuration throws at boot
+ * (fail closed) instead of silently disabling ticket verification; duplicate
+ * approver ids are refused because they would make the key binding ambiguous.
+ */
+function approvalApproverRing(value: string | undefined): ApprovalApproverKey[] {
+  if (!value?.trim()) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error("DIRGHA_APPROVAL_APPROVER_RING must be valid JSON");
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error("DIRGHA_APPROVAL_APPROVER_RING must be a JSON array of { approverId, publicKeyPem }");
+  }
+  const seen = new Set<string>();
+  return parsed.map((item) => {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw new Error("Each approver ring entry must be an object");
+    }
+    const record = item as Record<string, unknown>;
+    const approverId = typeof record.approverId === "string" ? record.approverId.trim() : "";
+    const publicKeyPem = typeof record.publicKeyPem === "string" ? record.publicKeyPem : "";
+    if (!approverId || !publicKeyPem.trim()) {
+      throw new Error("Each approver ring entry needs non-empty approverId and publicKeyPem");
+    }
+    if (seen.has(approverId)) {
+      throw new Error(`Duplicate approverId in DIRGHA_APPROVAL_APPROVER_RING: ${approverId}`);
+    }
+    seen.add(approverId);
+    return { approverId, publicKeyPem };
+  });
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const corsOrigin = env.CORS_ORIGIN?.trim() || "http://localhost:5173";
   const github = credentialPair(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET);
@@ -442,6 +491,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       riskLevels: listFromEnv(env.DIRGHA_APPROVAL_STEP_UP_RISK_LEVELS) ?? DEFAULT_APPROVAL_STEP_UP.riskLevels,
       kinds: listFromEnv(env.DIRGHA_APPROVAL_STEP_UP_KINDS) ?? DEFAULT_APPROVAL_STEP_UP.kinds,
     },
+    approvalApproverRing: approvalApproverRing(env.DIRGHA_APPROVAL_APPROVER_RING),
     pilot: {
       workspaceId: strFromEnv(env.DIRGHA_PILOT_WORKSPACE_ID),
       intakeLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_LIMIT, 5),

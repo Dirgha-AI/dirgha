@@ -249,15 +249,17 @@ durable-runner adapter can implement the same interface.
   still needs to replace the default `StepUpVerifier` proof hook.
 - Enforce step-up grants on the control-plane queue: this change covers the
   TypeScript local store only.
-- Enforce S2 ticket verification on the control-plane HTTP queue: quorum is
-  now counted from persisted SQLite votes (below), but ticket signature
-  verification against a registered approver ring stays in the local store.
+- Enforce S2 ticket verification on the control-plane HTTP queue: implemented
+  for quorum approve votes when an approver ring is configured (below);
+  without a ring the vote is server-signed by the workspace key and no
+  approver ticket is verified.
 - Wire the interactive TUI prompt and the SDK gate (`src/sdk/gate.ts`, a
   boolean approval callback with its own non-S2 digest) to the quorum
   collector; both remain single-approver.
-- Add cross-approval durable nonce storage so an S2 ticket replayed into a
-  second approval record is refused (within one approval, duplicates and
-  replays are already refused).
+- Add cross-approval durable nonce storage to the local store so an S2 ticket
+  replayed into a second approval record is refused there too (the
+  control-plane queue now has this ledger; within one approval, duplicates and
+  replays are already refused in both).
 - Add mobile surface adapter wiring.
 
 ## Control plane quorum (implemented)
@@ -275,5 +277,29 @@ so a restart keeps votes and completion. Malformed quorum (`m < 1`, `n < m`,
 non-integers) is rejected at intake (400); a malformed stored quorum is refused
 at decision time. Records without a quorum keep the single-approver behaviour
 unchanged, and the high-risk step-up gate still applies to every approve vote.
-Non-coverage: quorum has no ticket-signature verifier on this surface, and
+
+When `DIRGHA_APPROVAL_APPROVER_RING` is configured (a JSON array of
+`{ approverId, publicKeyPem }`, the same registration shape the local store
+takes), `packages/control-plane/src/approvals/ticket.ts` verifies the approver's
+S2 ticket on every approve vote, fail closed. Ring `approverId` values are
+control-plane user ids; the ticket is the canonical
+`lokahi.s2.v1` Ed25519 ticket: the signed bytes are RFC 8785 canonical JSON of
+the ticket minus `signature`, the signature is `ed25519:<base64>`, and the key
+is identified by `approverKeyFingerprint` (SHA-256 of the SPKI DER key). The
+ticket must bind this approval's tool and S2 action digest, its approver must
+be the identity casting the vote, and it is verified against only that
+approver's registered key. A refusal is `403 vote_ticket_rejected` with a
+stable `details.reason` (`ticket_missing`, `ticket_malformed`,
+`ticket_signature_missing`, `ticket_signature_malformed`,
+`ticket_signature_invalid`, `ticket_action_mismatch`, `ticket_approval_mismatch`,
+`ticket_approver_mismatch`, `ticket_approver_not_registered`,
+`ticket_key_not_in_ring`, `ticket_expired`, `ticket_future_timestamp`,
+`ticket_replayed`, `approver_ring_invalid`). The verified fingerprint, nonce
+and ticket version are persisted on the vote (`approver_key_fingerprint`,
+`ticket_nonce`, `ticket_version`), and the nonce is a durable one-use ledger
+with a unique index: the same ticket cannot count in a second approval, and the
+refusal survives a restart. Deny needs no ticket: it is a refusal and closes
+the record (deny wins). Without a ring, the historic server-signed vote path is
+unchanged: the vote is signed with the workspace key and no approver ticket is
+verified. Non-coverage: no in-tree ticket minting UI or client, and
 SAML/WebAuthn/HA/encryption gaps are unchanged.

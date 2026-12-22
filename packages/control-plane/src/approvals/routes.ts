@@ -22,6 +22,7 @@ import {
 import { sendApprovalEmail } from "./notify.ts";
 import { assertApprovalStepUp } from "./step-up.ts";
 import { parseQuorumPayload } from "./quorum.ts";
+import type { S2ApprovalTicket } from "./ticket.ts";
 import {
   APPROVAL_KINDS,
   APPROVAL_RISK_LEVELS,
@@ -79,6 +80,14 @@ function parseStepUp(body: Record<string, unknown>): StepUpProof | null {
   const proof = optionalString(raw, "proof");
   if (!method || !proof) return null;
   return { method, proof };
+}
+
+/** The optional S2 ticket a quorum vote carries; shape is verified fail-closed later. */
+function parseVoteTicket(body: Record<string, unknown>): S2ApprovalTicket | null {
+  const raw = body.ticket;
+  if (raw === undefined || raw === null) return null;
+  if (!isRecord(raw)) throw badRequest('Field "ticket" must be an S2 approval ticket object');
+  return raw as unknown as S2ApprovalTicket;
 }
 
 function parseCreateStepUp(body: Record<string, unknown>): boolean | { required?: boolean; methods?: string[] } {
@@ -253,6 +262,7 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     // when a verifier is injected it must also accept the proof, and a missing
     // proof or a verifier error refuses the decision.
     const stepUp = parseStepUp(body);
+    const ticket = parseVoteTicket(body);
     const { proofVerified } = await assertApprovalStepUp({
       config: request.config,
       repo: request.repo,
@@ -273,6 +283,7 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
         reason: optionalString(body, "reason") ?? optionalString(body, "note"),
         idempotencyKey: optionalString(body, "idempotencyKey"),
         stepUp,
+        ticket,
         decidedBy: identity.userId,
       },
       now,
