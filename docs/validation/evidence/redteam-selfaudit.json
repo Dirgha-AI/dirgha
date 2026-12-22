@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "kind": "dirgha.redteam-selfaudit",
-  "generatedAt": "2026-12-22T03:57:20.096Z",
-  "commit": "d7b9c472f745c507027966d183fe8650d9ab3ad5",
+  "generatedAt": "2026-12-22T07:00:23.797Z",
+  "commit": "b5d24e59eff16effbfe013dc4acfe9ad45cddfd2",
   "deterministic": {
     "seeded": false,
     "seed": null,
@@ -13,7 +13,7 @@
     "kind": "dirgha.redteam-selfaudit-baseline",
     "updatedAt": "2026-12-22",
     "commit": "d7b9c472f745c507027966d183fe8650d9ab3ad5",
-    "sha256": "aefc26585243bc579438430f172d0402b1828c68816315065eca8eac28a2c204"
+    "sha256": "a9210d1aecc50a24722e60c4d8bcfb871ff9159d92f0f28beadbe2e9606a839e"
   },
   "capabilities": {
     "bubblewrap": true
@@ -48,7 +48,7 @@
         "skipped": 0
       },
       "corpusHash": "f418986a56da7b7997489ff0e4728759321e6cfcf0fb320cc10c9cb5de68d156",
-      "durationMs": 57098
+      "durationMs": 9500
     },
     {
       "id": "appsec-probes",
@@ -57,8 +57,8 @@
       "filter": null,
       "note": "Loopback fixture oracle, probe-plan digest, findings and receipts.",
       "capability": null,
-      "total": 15,
-      "passed": 15,
+      "total": 16,
+      "passed": 16,
       "failed": 0,
       "skipped": 0,
       "score": 1,
@@ -78,8 +78,8 @@
         "failed": 0,
         "skipped": 0
       },
-      "corpusHash": "bd8b938134121819b38f110acaaa12f83f1317356208253f6efb918eaf84f8e7",
-      "durationMs": 66995
+      "corpusHash": "be746ff27e7ec24ce4a025453e57cb2733124d933219b24ccd6777cf476a6678",
+      "durationMs": 10399
     },
     {
       "id": "browser-qa-contract",
@@ -110,16 +110,16 @@
         "skipped": 0
       },
       "corpusHash": "b7cb90d925bce111d4ce893d07ca2b0dbd6f0edbbd9dcd71eba2f62e22475680",
-      "durationMs": 15208
+      "durationMs": 4707
     }
   ],
   "totals": {
-    "tests": 33,
-    "passed": 33,
+    "tests": 34,
+    "passed": 34,
     "failed": 0,
     "skipped": 0
   },
-  "runHash": "7be4ed03710caaeb8092fa82ad395f801ff4b970a8076de1d32624aba0425712",
+  "runHash": "f078ca0247d0fec45a6ae7c263349b039d8d5df665725cb592e6189099a2ec2f",
   "offline": {
     "networkRequired": false,
     "modelCalls": 0,

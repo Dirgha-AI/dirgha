@@ -43,8 +43,8 @@
     "appsec-probes": {
       "path": "src/appsec/__tests__/appsec.test.ts",
       "observed": {
-        "total": 15,
-        "passed": 15,
+        "total": 16,
+        "passed": 16,
         "failed": 0,
         "skipped": 0
       },

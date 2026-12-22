@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -29,30 +29,53 @@ const execFileAsync = promisify(execFile);
 const fixtures: FixtureApi[] = [];
 const tempDirs: string[] = [];
 
+/**
+ * Wall-clock ceiling for one `node --test` child run.
+ *
+ * This is a hang guard, not a performance assertion. Measured on a 2-core
+ * Linux host: a full four-file generated-test run takes 3.9-6.3s at load 6,
+ * and exceeded the previous 15s ceiling at load 18. Killing the child at the
+ * ceiling used to surface as `code: 1` with truncated TAP, which the suite
+ * then reported as a genuine "generated tests fail on the clean fixture"
+ * regression. The child timeout is now generous and its expiry is reported
+ * as `timedOut` so it can never be mistaken for a probe verdict.
+ */
+const NODE_TEST_TIMEOUT_MS = 120_000;
+
+interface NodeTestRun {
+  code: number;
+  output: string;
+  timedOut: boolean;
+}
+
 async function runNodeTests(
   testPaths: string[],
   env: Record<string, string | undefined>,
-): Promise<{ code: number; output: string }> {
+  timeoutMs: number = NODE_TEST_TIMEOUT_MS,
+): Promise<NodeTestRun> {
   try {
     const { stdout, stderr } = await execFileAsync(
       "node",
       ["--test", "--test-reporter=tap", ...testPaths],
       {
         env: { ...process.env, ...env },
-        timeout: 15_000,
+        timeout: timeoutMs,
       },
     );
-    return { code: 0, output: `${stdout}${stderr}` };
+    return { code: 0, output: `${stdout}${stderr}`, timedOut: false };
   } catch (err) {
     const failure = err as {
       code?: number | string;
       stdout?: string;
       stderr?: string;
       message?: string;
+      killed?: boolean;
+      signal?: string | null;
     };
     return {
       code: typeof failure.code === "number" ? failure.code : 1,
       output: `${failure.stdout ?? ""}${failure.stderr ?? ""}${failure.message ?? ""}`,
+      timedOut: failure.killed === true || failure.signal === "SIGTERM",
     };
   }
 }
@@ -298,8 +321,9 @@ describe("AppSec probe runner against the fixture API", () => {
     expect(await audit.verify()).toEqual({ valid: true });
   });
 
-  // Two `node --test` child runs are allowed 15s each inside runNodeTests, so
-  // the 20s default test timeout is below the worst case and flakes under load.
+  // Two `node --test` child runs are allowed NODE_TEST_TIMEOUT_MS each inside
+  // runNodeTests, so the test timeout must sit above the worst case instead of
+  // cutting a live child off mid-run.
   it("emits reproducible node:test files that fail on the vulnerable fixture and pass when clean", async () => {
     const vulnerableApi = await startFixture();
     const result = await runAppSecProbes({ target: vulnerableApi.url, outputDir: tempDir() });
@@ -314,6 +338,10 @@ describe("AppSec probe runner against the fixture API", () => {
       APPSEC_TARGET_URL: vulnerableApi.url,
       APPSEC_TENANT_A_TOKEN: vulnerableToken,
     });
+    expect(
+      vulnerableRun.timedOut,
+      `generated tests were killed at the ${NODE_TEST_TIMEOUT_MS}ms ceiling instead of finishing:\n${vulnerableRun.output}`,
+    ).toBe(false);
     expect(
       vulnerableRun.code,
       `generated tests should fail on vulnerable fixture:\n${vulnerableRun.output}`,
@@ -330,6 +358,10 @@ describe("AppSec probe runner against the fixture API", () => {
       APPSEC_TENANT_A_TOKEN: cleanToken,
     });
     expect(
+      cleanRun.timedOut,
+      `generated tests were killed at the ${NODE_TEST_TIMEOUT_MS}ms ceiling instead of finishing:\n${cleanRun.output}`,
+    ).toBe(false);
+    expect(
       cleanRun.code,
       `generated tests should pass on clean fixture:\n${cleanRun.output}`,
     ).toBe(0);
@@ -339,6 +371,45 @@ describe("AppSec probe runner against the fixture API", () => {
         `${finding.findingId} should pass on clean fixture:\n${cleanRun.output}`,
       ).toMatch(new RegExp(`ok \\d+ - ${finding.findingId}:`));
     }
+  }, 300_000);
+
+  it("reports a killed node:test child as a timeout, never as a probe verdict", async () => {
+    const dir = tempDir();
+    const slowPath = join(dir, "planted-slow.test.mjs");
+    writeFileSync(
+      slowPath,
+      [
+        'import { test } from "node:test";',
+        'test("planted slow case", async () => {',
+        "  await new Promise((resolve) => setTimeout(resolve, 5_000));",
+        "});",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const killed = await runNodeTests([slowPath], {}, 250);
+    expect(killed.timedOut).toBe(true);
+    expect(killed.code).not.toBe(0);
+    expect(killed.output).not.toMatch(/^ok \d+ - /m);
+
+    const fastPath = join(dir, "planted-fast.test.mjs");
+    writeFileSync(
+      fastPath,
+      [
+        'import { test } from "node:test";',
+        'import assert from "node:assert/strict";',
+        'test("planted fast case", () => {',
+        "  assert.equal(1, 1);",
+        "});",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const finished = await runNodeTests([fastPath], {});
+    expect(finished.timedOut).toBe(false);
+    expect(finished.code).toBe(0);
+    expect(finished.output).toMatch(/^ok \d+ - planted fast case$/m);
   }, 60_000);
 });
 
