@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **README names the product in the first screen and maps the modules.** The opening
+  paragraph says what Dirgha is and what is installed before the feature list, the
+  supported-provider sentence keeps only the OpenAI-compatible endpoint and the offline
+  local option, the "Eval harness" section is now "Evaluation", and the module table
+  lists Dirgha Receipts and Dirgha Avatars beside Dirgha and Dirgha Lab. The same-gate
+  sentence points at `docs/architecture/SECURITY-ARCHITECTURE.md` for what is
+  implemented instead of claiming every module is already governed.
+
+### Added
+
+- **`hero-demo` prints each step as it completes.** The seven-step offline proof now
+  streams its progress instead of going quiet until the summary, so a recording shows
+  the work happening and a slow first step no longer looks like a hang. The final
+  PASS/FAIL line and the exit code are unchanged.
+
 ### Fixed
 
 - **`hero-demo` runs on Windows under Node 24.** The register hook is loaded through
