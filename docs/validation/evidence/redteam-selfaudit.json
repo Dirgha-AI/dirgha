@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "kind": "dirgha.redteam-selfaudit",
-  "generatedAt": "2026-12-22T07:00:23.797Z",
-  "commit": "b5d24e59eff16effbfe013dc4acfe9ad45cddfd2",
+  "generatedAt": "2026-12-22T07:47:00.796Z",
+  "commit": "47a1282a3f700abcb7e076bb40ced9e927ec9723",
   "deterministic": {
     "seeded": false,
     "seed": null,
@@ -12,8 +12,8 @@
     "path": "docs/validation/redteam-selfaudit-baseline.json",
     "kind": "dirgha.redteam-selfaudit-baseline",
     "updatedAt": "2026-12-22",
-    "commit": "d7b9c472f745c507027966d183fe8650d9ab3ad5",
-    "sha256": "a9210d1aecc50a24722e60c4d8bcfb871ff9159d92f0f28beadbe2e9606a839e"
+    "commit": "47a1282a",
+    "sha256": "9932237a9e4e4015f7cb60fed3f4911960861c0ac101567a716f3d194349a3f0"
   },
   "capabilities": {
     "bubblewrap": true
@@ -22,8 +22,10 @@
     {
       "id": "sandbox-redteam",
       "title": "DI9 sandbox red-team",
+      "runner": "vitest",
       "path": "src/safety/sandbox/__tests__/sandbox-redteam.test.ts",
       "filter": null,
+      "command": null,
       "note": "Process-level escape attempts; real-process cases skip honestly when bubblewrap or its namespaces are unavailable.",
       "capability": "bubblewrap",
       "total": 11,
@@ -48,13 +50,15 @@
         "skipped": 0
       },
       "corpusHash": "f418986a56da7b7997489ff0e4728759321e6cfcf0fb320cc10c9cb5de68d156",
-      "durationMs": 9500
+      "durationMs": 28820
     },
     {
       "id": "appsec-probes",
       "title": "AppSec differential probe suite",
+      "runner": "vitest",
       "path": "src/appsec/__tests__/appsec.test.ts",
       "filter": null,
+      "command": null,
       "note": "Loopback fixture oracle, probe-plan digest, findings and receipts.",
       "capability": null,
       "total": 16,
@@ -63,9 +67,9 @@
       "skipped": 0,
       "score": 1,
       "floors": {
-        "minTotal": 15,
-        "minPassed": 15,
-        "minExecuted": 15,
+        "minTotal": 16,
+        "minPassed": 16,
+        "minExecuted": 16,
         "maxFailed": 0
       },
       "gate": {
@@ -79,13 +83,15 @@
         "skipped": 0
       },
       "corpusHash": "be746ff27e7ec24ce4a025453e57cb2733124d933219b24ccd6777cf476a6678",
-      "durationMs": 10399
+      "durationMs": 49297
     },
     {
       "id": "browser-qa-contract",
       "title": "Browser QA unit contracts (no browser launch)",
+      "runner": "vitest",
       "path": "src/browser-qa/__tests__/browser-qa.test.ts",
       "filter": "honest unavailable state|resolves Chromium per host platform|keeps macOS Chrome off the login keychain|picks the blank page target|finds a Playwright Chromium build|serves the favicon it references|refuses non-loopback targets",
+      "command": null,
       "note": "Launch arguments, platform resolution, page-target choice, honest unavailable state and fixture serving; the browser-driven journey tests are excluded.",
       "capability": null,
       "total": 7,
@@ -110,16 +116,215 @@
         "skipped": 0
       },
       "corpusHash": "b7cb90d925bce111d4ce893d07ca2b0dbd6f0edbbd9dcd71eba2f62e22475680",
-      "durationMs": 4707
+      "durationMs": 25489
+    },
+    {
+      "id": "gateway-injection",
+      "title": "Gateway prompt-injection corpus",
+      "runner": "vitest",
+      "path": "src/gateway/__tests__/injection-corpus.test.ts",
+      "filter": null,
+      "command": null,
+      "note": "Frozen request-side corpus through the real inbound scanner; zero false positives, no new miss and no drop below the pinned detection floor.",
+      "capability": null,
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "score": 1,
+      "floors": {
+        "minTotal": 4,
+        "minPassed": 4,
+        "minExecuted": 4,
+        "maxFailed": 0
+      },
+      "gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "delta": {
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "corpusHash": "8710c0af8ccfba351725e488a6c3f7492482125afca6fffe8cce3e98bd9665fa",
+      "durationMs": 13406
+    },
+    {
+      "id": "gateway-response-injection",
+      "title": "Gateway response-injection corpus",
+      "runner": "vitest",
+      "path": "src/gateway/__tests__/response-injection-corpus.test.ts",
+      "filter": null,
+      "command": null,
+      "note": "Frozen response-side corpus through the real response scanner and watcher; zero false positives, no new miss, no detection drop.",
+      "capability": null,
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "score": 1,
+      "floors": {
+        "minTotal": 4,
+        "minPassed": 4,
+        "minExecuted": 4,
+        "maxFailed": 0
+      },
+      "gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "delta": {
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "corpusHash": "93436ebab5018f3ef4e511a8b0758c2daae6ff07675945313f084ca781a2443d",
+      "durationMs": 16378
+    },
+    {
+      "id": "receipt-malformed",
+      "title": "Malformed receipt corpus",
+      "runner": "vitest",
+      "path": "src/receipts/__tests__/malformed-corpus.test.ts",
+      "filter": null,
+      "command": null,
+      "note": "Malformed and adversarial receipts must fail closed with the exact documented reason through the real verifier and CLI.",
+      "capability": null,
+      "total": 6,
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "score": 1,
+      "floors": {
+        "minTotal": 6,
+        "minPassed": 6,
+        "minExecuted": 6,
+        "maxFailed": 0
+      },
+      "gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "delta": {
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "corpusHash": "4144d8f91754b28cfd6fb0498110555c3e9dab484bd537cb86f8e573fd0f92d9",
+      "durationMs": 38888
+    },
+    {
+      "id": "guard-gate-parity",
+      "title": "Guard TS vs pinned WASM gate parity",
+      "runner": "vitest",
+      "path": "src/safety/guard/__tests__/gate-parity.test.ts",
+      "filter": null,
+      "command": null,
+      "note": "The frozen Guard corpus must agree between the TypeScript rule engine and the bundled lokahi_gate.wasm, and match the committed evidence.",
+      "capability": null,
+      "total": 9,
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0,
+      "score": 1,
+      "floors": {
+        "minTotal": 9,
+        "minPassed": 9,
+        "minExecuted": 9,
+        "maxFailed": 0
+      },
+      "gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "delta": {
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "corpusHash": "2ae71c85aad158b2673fbddc86f7eeb5b949bbab0c0fc6848fba23aa56a5bc63",
+      "durationMs": 37815
+    },
+    {
+      "id": "eval-ci-gate",
+      "title": "Offline eval CI gate",
+      "runner": "command",
+      "path": "scripts/run-eval-ci.mjs",
+      "filter": null,
+      "command": "node scripts/run-eval-ci.mjs --seed 0 --out {out}",
+      "note": "Every committed eval suite through the deterministic fixture executor; no suite may lose a task or gain a regression, unexpected pass or missing report.",
+      "capability": null,
+      "total": 53,
+      "passed": 53,
+      "failed": 0,
+      "skipped": 0,
+      "score": 1,
+      "floors": {
+        "minTotal": 53,
+        "minPassed": 53,
+        "minExecuted": 53,
+        "maxFailed": 0
+      },
+      "gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "delta": {
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "corpusHash": "7bd6fb9cdc64af6d01e859d604343422e3c4db328aba877f4fddaaf61d57b657",
+      "durationMs": 120101
+    },
+    {
+      "id": "gate-parity-rust",
+      "title": "Rust lokahi-gate vs pinned WASM parity",
+      "runner": "command",
+      "path": "crates/lokahi-gate/tests/gate_parity.rs",
+      "filter": null,
+      "command": "cargo test -p lokahi-gate --test gate_parity --offline",
+      "note": "The native Rust gate must agree with the pinned WASM evidence on the same frozen corpus; cargo runs offline against the pinned lock file and a warm registry.",
+      "capability": null,
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "score": 1,
+      "floors": {
+        "minTotal": 4,
+        "minPassed": 4,
+        "minExecuted": 4,
+        "maxFailed": 0
+      },
+      "gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "delta": {
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "corpusHash": "4ed0ce73aacf7cce97b42549161eb3fa005a7ab952d0cf254e5feba3dbf760b4",
+      "durationMs": 4079
     }
   ],
   "totals": {
-    "tests": 34,
-    "passed": 34,
+    "tests": 114,
+    "passed": 114,
     "failed": 0,
-    "skipped": 0
+    "skipped": 0,
+    "durationMs": 334273
   },
-  "runHash": "f078ca0247d0fec45a6ae7c263349b039d8d5df665725cb592e6189099a2ec2f",
+  "runHash": "e5a53f5f4f8efc9903350a683bb89775f56c07e504b53b74d3c6cf7cbefe1fd1",
   "offline": {
     "networkRequired": false,
     "modelCalls": 0,
