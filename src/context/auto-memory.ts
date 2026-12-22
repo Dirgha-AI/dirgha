@@ -19,7 +19,10 @@ import { homedir } from "node:os";
 import {
   MemoryContentRefusedError,
   assertMemoryContentSafe,
+  filterPersistedMemoryForRead,
+  reportMemoryRetrievalDrop,
 } from "./memory-content-guard.js";
+import { redactMemoryText } from "./memory-policy.js";
 
 export const AUTO_MEMORY_MAX_ENTRIES = 100;
 export const AUTO_MEMORY_NOTE_MAX_CHARS = 400;
@@ -134,18 +137,36 @@ export async function writeAutoMemoryEntries(
 export async function loadAutoMemoryContext(opts: AutoMemoryOptions): Promise<string> {
   if (!opts.enabled) return "";
   const entries = await readAutoMemoryEntries(opts);
-  return formatAutoMemoryContext(opts, entries);
+  return formatAutoMemoryContext(opts, sanitiseRetrievedEntries(entries));
 }
 
 export function loadAutoMemoryContextSync(opts: AutoMemoryOptions): string {
   if (!opts.enabled) return "";
-  return formatAutoMemoryContext(opts, readAutoMemoryEntriesSync(opts));
+  return formatAutoMemoryContext(opts, sanitiseRetrievedEntries(readAutoMemoryEntriesSync(opts)));
 }
 
-function formatAutoMemoryContext(loc: AutoMemoryLocation, entries: AutoMemoryEntry[]): string {
-  if (entries.length === 0) return "";
+/**
+ * Read-time gate. A note already on disk may predate the write gate or have
+ * been edited out of band, so it is redacted and scanned again before it can
+ * be replayed into a prompt. The exact line that would be rendered is scanned
+ * (timestamp included), so a poisoned timestamp cannot smuggle an instruction
+ * past a check on the note text alone. Poisoned notes are dropped and
+ * reported by rule id only; the file on disk is left untouched.
+ */
+function sanitiseRetrievedEntries(entries: AutoMemoryEntry[]): string[] {
+  // Mirror the write path: redact first, then validate the final text.
+  const filtered = filterPersistedMemoryForRead(entries, (entry) =>
+    redactMemoryText(`- [${entry.timestamp}] ${entry.text}`),
+  );
+  if (filtered.dropped > 0) {
+    reportMemoryRetrievalDrop("auto-memory", filtered.dropped, filtered.rules);
+  }
+  return filtered.kept.map(({ text }) => text);
+}
+
+function formatAutoMemoryContext(loc: AutoMemoryLocation, lines: string[]): string {
+  if (lines.length === 0) return "";
   const path = autoMemoryFilePath(loc);
-  const lines = entries.map((entry) => `- [${entry.timestamp}] ${entry.text}`);
   return `<auto_memory source="${path}">\n${lines.join("\n")}\n</auto_memory>`;
 }
 
