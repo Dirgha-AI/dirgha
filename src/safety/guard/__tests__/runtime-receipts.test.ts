@@ -116,6 +116,15 @@ describe("runtime permission decisions", () => {
     expect(ask.ruleIds).toEqual(["write-inside-cwd"]);
     expect(ask.trace.decisiveRuleId).toBe("write-inside-cwd");
 
+    // An approval-gated decision with no engine rule ids uses the frozen ask rule.
+    const askFallback = buildRuntimeGuardDecision({
+      decision: { allowed: true, reason: "write inside cwd", requiresApproval: true },
+      call: { tool: "fs_write", action: "write", target: "src/a.ts" },
+      module: RUNTIME_PERMISSION_MODULE,
+    });
+    expect(askFallback.effect).toBe("ask");
+    expect(askFallback.ruleIds).toEqual([RUNTIME_PERMISSION_RULE_ASK]);
+
     const deny = buildRuntimeGuardDecision({
       decision: { allowed: false, reason: "blocked", requiresApproval: false },
       call: { tool: "shell", action: "exec", target: "rm -rf /" },

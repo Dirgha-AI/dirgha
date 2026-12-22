@@ -7,9 +7,11 @@
 //! 4. **Safety Classes (`S0`/`S1`/`S2`) & L3 Lazy-Load Plugin Manifests**.
 
 
+pub mod chain;
 pub mod exec_env;
 pub mod host;
 pub mod jcs;
+pub mod merkle;
 pub mod ml_dsa;
 pub mod receipt;
 pub mod receipt_kind;
@@ -27,10 +29,30 @@ pub use host::{
     SIGNATURE_ALG_ED25519, SIGNATURE_ALG_ML_DSA_44, SIGNATURE_ALG_ML_DSA_65,
 };
 pub use jcs::{canonical_sha256_hex, canonicalize as canonicalize_jcs, JcsError};
+pub use merkle::{
+    consistency_proof, empty_root, inclusion_proof, leaf_hash, merkle_root, node_hash, proof_from_hex,
+    proof_to_hex, verify_consistency, verify_inclusion, MerkleTree, LEAF_PREFIX, NODE_PREFIX,
+};
+pub use chain::{
+    build_consistency_proof, build_inclusion_proof, chain_entry_hash, checkpoint_digest,
+    create_chain_entry, create_checkpoint, create_receipt_chain, entries_to_values,
+    entry_leaf_bytes, sign_checkpoint, verify_chain, verify_chain_at, verify_chain_with_clock,
+    verify_checkpoint, verify_checkpoint_at, verify_checkpoint_chain,
+    verify_checkpoint_chain_at, verify_consistency_proof_bundle,
+    verify_inclusion_proof_bundle, verify_ledger, verify_ledger_with_anchor, AnchorStatus,
+    ChainEntry, ChainError, ChainVerificationResult, CheckpointVerification,
+    ConsistencyProofBundle, CreateCheckpointOptions, InclusionProofBundle,
+    LedgerVerificationResult, ReceiptAnchor, ReceiptCheckpoint, UnsignedCheckpoint,
+    CHAIN_ENTRY_SCHEMA, CHECKPOINT_ALGORITHM_ED25519, CHECKPOINT_SCHEMA,
+};
 pub use receipt::{
-    canonical_receipt_digest, decode_base64_strict, verify_canonical_receipt,
-    verify_canonical_receipt_json, ReceiptError, ReceiptKeyRecord, ReceiptKeyStatus,
-    VerifiedReceipt, CANONICAL_RECEIPT_FIELDS, RECEIPT_ALGORITHM_ED25519, RECEIPT_SCHEMA_V1,
+    canonical_receipt_digest, decode_base64_strict, key_clock_error, parse_timestamp_micros,
+    receipt_freshness_error, system_timestamp_micros, verify_canonical_receipt,
+    verify_canonical_receipt_json, verify_canonical_receipt_json_with_clock,
+    verify_canonical_receipt_with_clock, verify_canonical_receipt_with_clock_and_policy,
+    verify_canonical_receipt_with_policy, KeyClockError, ReceiptError, ReceiptFreshnessError,
+    ReceiptFreshnessPolicy, ReceiptKeyRecord, ReceiptKeyStatus, VerifiedReceipt,
+    CANONICAL_RECEIPT_FIELDS, RECEIPT_ALGORITHM_ED25519, RECEIPT_SCHEMA_V1,
 };
 pub use receipt_kind::{
     canonical_receipt_kinds, is_known_receipt_kind, receipt_kind_binding_error,

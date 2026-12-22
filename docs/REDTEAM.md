@@ -150,7 +150,11 @@ The corpora are `sandbox-redteam`, `appsec-probes`, `browser-qa-contract`,
 the repo's real test or gate command (the committed vitest file, the offline
 eval gate, or `cargo test -p lokahi-gate --test gate_parity`), and any
 non-zero exit, missing report, lost test case or exercised count below its
-floor fails the audit.
+floor fails the audit. The committed floors live in
+`docs/validation/redteam-selfaudit-baseline.json`; the latest committed run
+(`docs/validation/evidence/redteam-selfaudit.json`) records 114/114 tests
+across the nine corpora, and a fresh run reports its own counts against the
+same floors.
 
 `campaign` runs `runAppSecFixtureCampaign` against the in-repo AppSec loopback
 fixture and then `verifyCampaignArtifact` over the written directory: signed

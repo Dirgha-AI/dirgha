@@ -6,9 +6,10 @@
  * `crates/dirgha-core/tests/receipt_trust_vectors.rs`. It pins the resolver
  * policy both engines must share: an active key verifies, a revoked key and an
  * unknown id fail closed with their named reasons, a tampered signature fails,
- * a `not_before` stamp in the future does *not* block verification (neither
- * engine has a clock policy), and every malformed `dirgha.trust-store/v1`
- * document fails with the same stable error code.
+ * a `not_before` stamp in the future is rejected as `key_not_yet_valid` at the
+ * corpus clock, and every malformed `dirgha.trust-store/v1` document fails
+ * with the same stable error code. The full clock matrix lives in
+ * `receipt-trust-clock-v1.json` (`trust-clock-vectors.test.ts`).
  *
  * Regenerate with:
  *   GEN_RECEIPT_TRUST_VECTORS=1 npx vitest run src/receipts/__tests__/trust-vectors.test.ts \
@@ -17,25 +18,30 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { createPublicKey, createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   TrustStore,
   TrustStoreError,
-  signReceipt,
-  toPrivateKeyObject,
   verifyForIngest,
   verifyReceipt,
   type CanonicalReceipt,
 } from "../index.js";
+import {
+  fingerprintFor,
+  keyEntry,
+  publicKeyFor,
+  signTrustReceipt,
+} from "./support/trust-vectors.js";
 
 const VECTOR_PATH = resolve(process.cwd(), "src/receipts/vectors/receipt-trust-v1.json");
 const REGENERATE = process.env.GEN_RECEIPT_TRUST_VECTORS === "1";
 
 interface TrustVectors {
   schema: string;
+  /** Frozen verification clock for every verdict in this corpus. */
+  clock: string;
   trust_store: unknown;
   receipts: Record<string, CanonicalReceipt>;
   expected: Record<string, { ok: boolean; reason: string; key_id?: string; note?: string }>;
@@ -47,50 +53,13 @@ interface TrustVectors {
   };
 }
 
-/** Raw 32-byte Ed25519 public key for a test-only 32-byte seed. */
-function publicKeyFor(seed: number): string {
-  const der = createPublicKey(toPrivateKeyObject(Buffer.alloc(32, seed))).export({
-    format: "der",
-    type: "spki",
-  });
-  return Buffer.from(der.subarray(-32)).toString("base64");
-}
-
-function fingerprintFor(publicKeyBase64: string): string {
-  const raw = Buffer.from(publicKeyBase64, "base64");
-  return `key:sha256:${createHash("sha256").update(raw).digest("hex")}`;
-}
-
 const SEED_ACTIVE = 0x31;
 const SEED_ROTATED = 0x32;
 const SEED_FUTURE = 0x33;
 const SEED_REVOKED = 0x34;
 const SEED_ADDED = 0x39;
 
-const RUN_PAYLOAD = { head_hash: "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c" };
-
-function sign(name: string, keyId: string, seed: number): CanonicalReceipt {
-  return signReceipt(RUN_PAYLOAD, toPrivateKeyObject(Buffer.alloc(32, seed)), {
-    keyId,
-    kind: "run-record",
-    nonce: createHash("sha256").update(`nonce:${name}`).digest("hex").slice(0, 32),
-    issuedAt: "2026-12-22T00:00:00Z",
-  });
-}
-
-function keyEntry(
-  keyId: string,
-  seed: number,
-  extra: Record<string, unknown> = {},
-): Record<string, unknown> {
-  return {
-    algorithm: "Ed25519",
-    key_id: keyId,
-    public_key: publicKeyFor(seed),
-    status: "active",
-    ...extra,
-  };
-}
+const sign = signTrustReceipt;
 
 /** Deterministic rebuild of the committed corpus. */
 function buildCorpus(): TrustVectors {
@@ -208,13 +177,18 @@ function buildCorpus(): TrustVectors {
   const addedPublicKey = publicKeyFor(SEED_ADDED);
   return {
     schema: "dirgha.receipt-trust-vectors/v1",
+    clock: "2026-12-22T00:00:00Z",
     trust_store: document,
     receipts: {
       active_key_ok: activeReceipt,
       rotated_key_ok: sign("rotated_key_ok", "trust-2026-02", SEED_ROTATED),
       revoked_key: sign("revoked_key", "trust-2026-revoked", SEED_REVOKED),
       unknown_key_id: sign("unknown_key_id", "trust-2099-absent", SEED_ACTIVE),
-      future_not_before_ok: sign("future_not_before_ok", "trust-2026-03", SEED_FUTURE),
+      future_not_before_rejected: sign(
+        "future_not_before_rejected",
+        "trust-2026-03",
+        SEED_FUTURE,
+      ),
       tampered_signature: tampered,
     },
     expected: {
@@ -222,11 +196,11 @@ function buildCorpus(): TrustVectors {
       rotated_key_ok: { ok: true, reason: "ok", key_id: "trust-2026-02" },
       revoked_key: { ok: false, reason: "key_revoked", key_id: "trust-2026-revoked" },
       unknown_key_id: { ok: false, reason: "unknown_key_id", key_id: "trust-2099-absent" },
-      future_not_before_ok: {
-        ok: true,
-        reason: "ok",
+      future_not_before_rejected: {
+        ok: false,
+        reason: "key_not_yet_valid",
         key_id: "trust-2026-03",
-        note: "neither engine compares not_before to a clock; callers own that policy",
+        note: "the corpus clock (2026-12-22) precedes not_before (2027-01-01)",
       },
       tampered_signature: { ok: false, reason: "signature_invalid" },
     },
@@ -277,8 +251,11 @@ describe("receipt trust-store conformance vectors", () => {
       for (const verify of [verifyReceipt, verifyForIngest]) {
         const result =
           verify === verifyForIngest
-            ? verifyForIngest(vectors.receipts[name], resolver)
-            : verifyReceipt(vectors.receipts[name], { keyResolver: resolver });
+            ? verifyForIngest(vectors.receipts[name], resolver, { now: vectors.clock })
+            : verifyReceipt(vectors.receipts[name], {
+                keyResolver: resolver,
+                now: vectors.clock,
+              });
         expect(result.ok, `${name}: ${result.reason}`).toBe(expected.ok);
         expect(result.reason, name).toBe(expected.reason);
         if (expected.key_id !== undefined) expect(result.key_id, name).toBe(expected.key_id);
@@ -303,7 +280,7 @@ describe("receipt trust-store conformance vectors", () => {
     expect(store.fingerprint("trust-2099-absent")).toBeNull();
   });
 
-  it("carries not_before without enforcing it (no clock policy)", () => {
+  it("exposes not_before / revoked_at metadata on resolved records", () => {
     const future = store.lookup("trust-2026-03");
     expect(future?.notBefore).toBe("2027-01-01T00:00:00Z");
     expect(store.lookup("trust-2026-revoked")?.revokedAt).toBe("2026-12-18T00:00:00Z");
@@ -344,6 +321,7 @@ describe("receipt trust-store conformance vectors", () => {
 
     const result = verifyReceipt(vectors.receipts.rotated_key_ok, {
       keyResolver: rotated.resolver(),
+      now: vectors.clock,
     });
     expect(result).toMatchObject({ ok: false, reason: "key_revoked" });
 

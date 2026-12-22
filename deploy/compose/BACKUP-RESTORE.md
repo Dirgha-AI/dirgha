@@ -194,6 +194,10 @@ Run at least once a quarter, and after every schema or key-custody change:
 4. Start the service against the restored data (scratch port is fine) and
    check `/api/v1/health`, a login/session round-trip, and a signing
    operation with the re-provisioned master key.
+   `scripts/backup-restore-drill.mjs` automates the restore, service start,
+   `/api/v1/health` check and a restored workspace/evidence read through the
+   API on a scratch database; the login round-trip and the signing/decryption
+   smoke test with the real master key stay manual.
 5. Record the drill date, bundle used, and result next to the backup log.
    A drill that has never been run is not a restore plan.
 
@@ -208,7 +212,10 @@ Run at least once a quarter, and after every schema or key-custody change:
   GB this is minutes on the same VM; cross-region object-storage retrieval,
   key-custody retrieval, and TLS/DNS re-pointing are additive. Measure it in
   the drill and write the measured number here — do not quote an unmeasured
-  RTO.
+  RTO. The in-repo drill measured 9.6-16.4 s from restore start to
+  `/api/v1/health` on a tiny seeded database across runs (2026-12-22,
+  `docs/operations/BACKUP-RESTORE-DRILL.md`); that is a lower bound on a local
+  scratch disk, not a production RTO.
 - SQLite is single-writer: there is no multi-region failover in this topology
   (see `README.md` "Limits"). RTO in this lane means "host down until the
   volume is restored somewhere else", not an automatic switch.

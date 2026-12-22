@@ -110,16 +110,21 @@ restore drill is documented in
 [`docs/operations/BACKUP-RESTORE-DRILL.md`](operations/BACKUP-RESTORE-DRILL.md)
 (day-to-day procedure: `deploy/compose/BACKUP-RESTORE.md`).
 `scripts/backup-restore-drill.mjs` (`npm run backup:drill`) automates steps
-1-4: seed or stage a database, take a real bundle with
+1-5: seed or stage a database, take a real bundle with
 `scripts/backup-control-plane.mjs`, restore it with
-`scripts/restore-control-plane.mjs` into a scratch directory, then re-check
-integrity, schema version, row counts and SHA256 against the manifest; both
-scratch directories are deleted.
+`scripts/restore-control-plane.mjs` into a scratch directory, re-check
+integrity, schema version, row counts and SHA256 against the manifest, then
+start the real control-plane server against the restored database on an
+ephemeral localhost port, require `/api/v1/health` to answer 200 with a valid
+JSON body and read a restored workspace and evidence row back through the API.
+It reports measured durations and an RTO (restore start to healthy), and
+deletes every scratch process and directory on success and on failure.
 
-The script stops after the restore. Starting the service, the health check,
-evidence verification and an end-to-end RTO remain manual, and there is no
-scheduled drill automation; a measured drill duration (not an RTO) is recorded
-in the drill page (2026-12-21). Workspace files and the
+What stays with an operator: cryptographic evidence verification with a
+trusted key, master-key custody and signing/decryption smoke tests, off-host
+copy and retention, workspace files, and a production-VM RTO (the in-repo
+measurement is a lower bound on a scratch database). There is no scheduled
+drill automation. Workspace files and the
 master key are not in the bundle, off-host copies and retention are operator
 duties, and the bundle is plaintext SQLite that must be protected like the
 database. A restore is not a failover path.
@@ -134,6 +139,17 @@ step that runs exactly once. `packages/control-plane/package.json` exposes it
 as `test:runner`, and the `.github/workflows/ci.yml` `control-plane-runner-tests`
 job runs `npm run test:runner` plus `test/slo.test.ts` and
 `test/observability.test.ts` (commits `a56b6fcd`, `6d69af8d`).
+
+`packages/control-plane/package.json` also exposes `test:security`, and the
+`.github/workflows/ci.yml` `control-plane-security-tests` job runs it: approval
+quorum and approver tickets (`approval-quorum.test.ts`,
+`approval-quorum-ticket.test.ts`), session step-up and the injected step-up
+verifier (`approval-step-up.test.ts`, `approval-stepup-verifier.test.ts`),
+failed-login lockout (`auth-lockout.test.ts`), persisted rate limits
+(`rate-limit-retention.test.ts`) and retention coverage
+(`retention-coverage.test.ts`). Between the two jobs ten security-critical
+files are gated, and `scripts/__tests__/ci-control-plane-security-gate.test.mjs`
+fails if any of them stops being run by a workflow.
 
 The full `npm run test:control-plane` glob (~100 test files) is still not run
 by any CI workflow, so most of the control-plane suite is committed but not
@@ -255,10 +271,10 @@ executor, harness modules fetch no datasets and open no sockets, and no
 benchmark numbers are claimed ([`docs/eval-harness.md`](eval-harness.md)).
 [`docs/eval-ci.md`](eval-ci.md) gates regressions with a deterministic fixture
 executor, not a model, so it proves the comparison and gate logic, not model
-quality; the governed-workflows suite (`datasets/eval/governed-workflows.json`)
-is part of that deterministic gating. Safety-path micro-benchmarks are
-single-host snapshots: the committed baseline was measured on a different
-Linux host from CI, and the regression gate
+quality; the seven committed suites under `datasets/eval/` (including
+`governed-workflows.json`) are part of that deterministic gating. Safety-path
+micro-benchmarks are single-host snapshots: the committed baseline was
+measured on a different Linux host from CI, and the regression gate
 (`scripts/check-bench-regression.mjs`) only fails above 2.0× p50 / 3.0× p95
 when the absolute delta also clears a 25 µs / 100 µs noise floor
 (`--min-p50-delta-us` / `--min-p95-delta-us`, commit `2c6a2109`). It therefore
