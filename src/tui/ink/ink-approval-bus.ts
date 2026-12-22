@@ -35,9 +35,38 @@ import type { NotificationSound } from '../notification-sound.js';
 import {
   openQuorumApproval,
   type TuiQuorumApprovalsOptions,
+  type TuiQuorumProgress,
 } from '../approval-quorum.js';
 
 type Listener = (req: ApprovalRequest | null) => void;
+
+/**
+ * Pure request transformation used by the prompt: replace the opening quorum
+ * snapshot with the latest observed one without touching anything else.
+ * Exported so the state contract is testable without rendering Ink.
+ */
+export function withQuorumProgress(
+  req: ApprovalRequest,
+  progress: TuiQuorumProgress | null,
+): ApprovalRequest {
+  const base: ApprovalRequest = {
+    ...req,
+    ...(progress ? { approvalId: progress.approvalId, approvalMode: 'record' as const } : {}),
+  };
+  if (!progress) return base;
+  if (!progress.quorum) {
+    const { quorum: _opening, ...rest } = base;
+    return rest;
+  }
+  return {
+    ...base,
+    quorum: {
+      required: progress.quorum.required,
+      met: progress.quorum.met,
+      approvers: [...progress.quorum.approvers],
+    },
+  };
+}
 
 export interface InkApprovalBusOptions {
   /** Bounded wait for a UI decision; resolves deny on timeout. */
@@ -154,9 +183,12 @@ export function createInkApprovalBus(
     const initialQuorum = session.quorum();
     return new Promise<ApprovalDecision>((resolvePromise) => {
       let settled = false;
+      let stopProgress: (() => void) | null = null;
       const finish = (decision: ApprovalDecision): void => {
         if (settled) return;
         settled = true;
+        stopProgress?.();
+        stopProgress = null;
         resolvers.delete(req.id);
         emit(null);
         notify(decision);
@@ -182,8 +214,16 @@ export function createInkApprovalBus(
         approvalMode: 'record',
         ...(initialQuorum ? { quorum: initialQuorum } : {}),
       });
+      // Display-only live progress: re-render the prompt as approvers vote.
+      // `wait()` below remains the only thing that can settle an approval.
+      stopProgress = session.subscribe((progress) => {
+        if (settled) return;
+        emit(withQuorumProgress({ ...req, approvalId: session.approvalId, approvalMode: 'record' }, progress));
+      });
       void session.wait().then((outcome) => {
         finish(outcome.allowed ? 'approve_once' : 'deny');
+      }).catch(() => {
+        finish('deny');
       });
     });
   };

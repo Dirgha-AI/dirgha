@@ -21,10 +21,16 @@ import {
   approvalBindingDigest,
   openQuorumApproval,
   type TuiQuorumApprovalsOptions,
+  type TuiQuorumProgress,
 } from '../approval-quorum.js';
 import { LocalApprovalStore } from '../../approvals/store.js';
 import { createS2QuorumVerifier } from '../../approvals/quorum.js';
-import type { QuorumVerifier } from '../../approvals/model.js';
+import type {
+  ApprovalDecision,
+  ApprovalRecord,
+  QuorumVerifier,
+  RequestApprovalInput,
+} from '../../approvals/model.js';
 import { createUnifiedApprovalTicket } from '../../safety/approval-contract.js';
 import { generateEd25519Keypair } from '../../safety/lokahi-crypto.js';
 import { computeActionHash } from '../../safety/lokahi-conformance.js';
@@ -557,5 +563,218 @@ describe('TUI approval: quorum-backed prompt', () => {
       stdinSpy.mockRestore();
       stdoutSpy.mockRestore();
     }
+  });
+});
+
+// ── Live quorum progress (display only) ──────────────────────────────────────
+
+function voteFor(approver: string): ApprovalDecision {
+  return {
+    outcome: 'approve',
+    decidedBy: approver,
+    decidedAt: T0.toISOString(),
+    reason: null,
+    idempotencyKey: `progress-${approver}`,
+    stepUp: null,
+    signature: null,
+  };
+}
+
+/** A store whose record can be mutated between polls, with an injectable read failure. */
+function controllableStore(real: LocalApprovalStore) {
+  const state: {
+    record: ApprovalRecord | null;
+    failNextRead: boolean;
+    reads: number;
+  } = { record: null, failNextRead: false, reads: 0 };
+  const store = {
+    async request(input: RequestApprovalInput): Promise<ApprovalRecord> {
+      const record = await real.request(input);
+      state.record = record;
+      return record;
+    },
+    async get(id: string): Promise<ApprovalRecord | null> {
+      state.reads += 1;
+      if (state.failNextRead) {
+        state.failNextRead = false;
+        throw new Error('transient store read failure');
+      }
+      if (!state.record || state.record.id !== id) return null;
+      return structuredClone(state.record);
+    },
+  };
+  return { store, state };
+}
+
+describe('TUI approval: live quorum progress', () => {
+  let dir: string;
+  let real: LocalApprovalStore;
+  let verifyQuorum: QuorumVerifier;
+  let mint: ReturnType<typeof ring>['mint'];
+
+  const neverWaiter = { wait: () => new Promise<never>(() => {}) };
+
+  const open = async (
+    waiter: { wait: (id: string) => Promise<never> } | ReturnType<typeof votingWaiter> = neverWaiter,
+  ) => {
+    const { store, state } = controllableStore(real);
+    const opened = await openQuorumApproval(TOOL, ARGS, {
+      store,
+      quorum: QUORUM,
+      verifyQuorum,
+      now: () => T0,
+      progressIntervalMs: 10,
+      waiter,
+    });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) throw new Error(opened.outcome.reason);
+    return { session: opened.session, state };
+  };
+
+  const addVote = (
+    state: { record: ApprovalRecord | null },
+    approver: string,
+  ): void => {
+    if (!state.record) throw new Error('no record');
+    state.record = {
+      ...state.record,
+      votes: [...(state.record.votes ?? []), voteFor(approver)],
+    };
+  };
+
+  beforeEach(() => {
+    dir = tempDir();
+    const keys = ring();
+    mint = keys.mint;
+    verifyQuorum = createS2QuorumVerifier({ trustedApprovers: keys.trustedApprovers });
+    real = new LocalApprovalStore({
+      dir,
+      now: () => T0,
+      auditWriter: async () => undefined,
+      quorumVerifier: verifyQuorum,
+    });
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('publishes updated quorum counts while approvers vote', async () => {
+    const { session, state } = await open();
+    const seen: TuiQuorumProgress[] = [];
+    const unsubscribe = session.subscribe((progress) => seen.push(progress));
+    try {
+      expect(seen[0]).toMatchObject({
+        status: 'pending',
+        quorum: { required: 2, met: 0, approvers: [] },
+      });
+
+      addVote(state, 'steward-a');
+      await until(() => seen.some((p) => p.quorum?.met === 1));
+      addVote(state, 'steward-b');
+      await until(() => seen.some((p) => p.quorum?.met === 2));
+
+      expect(seen.at(-1)?.quorum?.approvers).toEqual(['steward-a', 'steward-b']);
+      expect(seen.at(-1)?.approvalId).toBe(session.approvalId);
+    } finally {
+      unsubscribe();
+      session.abort();
+    }
+  });
+
+  it('stops observing after the wait settles', async () => {
+    const { session, state } = await open({
+      async wait(approvalId: string) {
+        return {
+          approvalId,
+          outcome: 'timeout' as never,
+          record: state.record,
+          waitedMs: 0,
+        };
+      },
+    });
+    const seen: TuiQuorumProgress[] = [];
+    session.subscribe((progress) => seen.push(progress));
+
+    await expect(session.wait()).resolves.toMatchObject({ allowed: false, status: 'timeout' });
+    const settledCount = seen.length;
+    addVote(state, 'steward-a');
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    expect(seen.length).toBe(settledCount);
+  });
+
+  it('stops observing on deny and never throws out of a listener', async () => {
+    const { session, state } = await open();
+    const seen: TuiQuorumProgress[] = [];
+    session.subscribe((progress) => seen.push(progress));
+
+    await session.deny('operator denied at the prompt');
+    const deniedCount = seen.length;
+    addVote(state, 'steward-a');
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    expect(seen.length).toBe(deniedCount);
+  });
+
+  it('survives a transient store.get failure and a throwing listener', async () => {
+    const { session, state } = await open();
+    const seen: TuiQuorumProgress[] = [];
+    let renderThrew = false;
+    session.subscribe(() => {
+      if (renderThrew) return;
+      renderThrew = true;
+      throw new Error('render callback failed');
+    });
+    session.subscribe((progress) => seen.push(progress));
+
+    state.failNextRead = true;
+    addVote(state, 'steward-a');
+    await until(() => seen.some((p) => p.quorum?.met === 1));
+    expect(renderThrew).toBe(true);
+    session.abort();
+  });
+
+  it('does not change allow or deny outcomes', async () => {
+    const allowed = await openQuorumApproval(TOOL, ARGS, {
+      store: real,
+      quorum: QUORUM,
+      verifyQuorum,
+      now: () => T0,
+      progressIntervalMs: 10,
+      waiter: votingWaiter(real, [
+        { decidedBy: 'steward-a', ticket: mint('steward-a') },
+        { decidedBy: 'steward-b', ticket: mint('steward-b') },
+      ]),
+    });
+    expect(allowed.ok).toBe(true);
+    if (!allowed.ok) return;
+    const allowedProgress: TuiQuorumProgress[] = [];
+    allowed.session.subscribe((progress) => allowedProgress.push(progress));
+    await expect(allowed.session.wait()).resolves.toMatchObject({
+      allowed: true,
+      status: 'approved',
+    });
+    expect(allowedProgress.length).toBeGreaterThan(0);
+
+    const denied = await openQuorumApproval(TOOL, ARGS, {
+      store: real,
+      quorum: QUORUM,
+      verifyQuorum,
+      now: () => T0,
+      progressIntervalMs: 10,
+      waiter: votingWaiter(
+        real,
+        [{ decidedBy: 'steward-a', ticket: mint('steward-a') }],
+        'timeout',
+      ),
+    });
+    expect(denied.ok).toBe(true);
+    if (!denied.ok) return;
+    denied.session.subscribe(() => undefined);
+    await expect(denied.session.wait()).resolves.toMatchObject({
+      allowed: false,
+      status: 'timeout',
+    });
   });
 });
