@@ -44,6 +44,12 @@ The control-plane keeps its historical `status` wire values (`refused`,
   requires a method listed on the request and a proof string of at least 8
   characters; deployments plug WebAuthn/TOTP/signed-ticket verification into
   the same interface. Only a SHA-256 `proofDigest` is stored, never the proof.
+  The local store additionally requires a persisted grant for the high-risk
+  kinds below; see "Local step-up re-authentication". Independently, the
+  control-plane refuses an approve decision on a `high`/`critical` record
+  unless the deciding browser session re-authenticated within
+  `DIRGHA_APPROVAL_STEP_UP_TTL_SECONDS` (default 300 s); deny decisions are
+  never blocked.
 - **Cancellation**: only a pending approval can be cancelled; cancellation is
   idempotent by key and terminal.
 
@@ -76,6 +82,41 @@ registrations file is a JSON array of `{ approverId, publicKeyPem }`. The
 interactive TUI prompt remains single-approver (one human at one terminal);
 quorum decisions belong to the approval center, where distinct approvers act
 from their own sessions.
+
+## Local step-up re-authentication
+
+The local CLI has no password or keychain to re-enter, so the runtime does not
+pretend to perform password authentication. `dirgha approvals step-up` records
+an explicit confirmation instead:
+
+- at least one of `spend`, `release`, `policy_override`, `data_export`
+  (`DIRGHA_APPROVAL_STEP_UP_KINDS`) always requires a fresh grant before an
+  **approve**; the record's own `stepUp.required` is still honoured;
+- `DIRGHA_APPROVAL_STEP_UP_KINDS=none` is the only way to disable kind-based
+  enforcement, and must be the whole value; unknown tokens never weaken the
+  default set;
+- `dirgha approvals step-up --for=<id> --confirm` binds the grant to that
+  approval's exact action digest (approval id, tool, action, target,
+  `inputDigest`, `s2ActionHash`); without `--for` a short session grant is
+  recorded and is reusable only by the same operator within its TTL;
+- TTL defaults to **300s** (`DIRGHA_APPROVAL_STEP_UP_TTL`, 1-3600s); an invalid
+  value falls back to 300s; the method allowlist defaults to `local-confirm`
+  (`DIRGHA_APPROVAL_STEP_UP_METHODS` adds methods, never removes it);
+- grants are appended to `~/.dirgha/approvals/step-up.jsonl` and signed with a
+  per-store HMAC key (`step-up.key`, mode 0600, generated on first use); an
+  edited grant or a missing key is unusable (fail closed), and grants survive a
+  restart until they expire;
+- an approve from a different operator, for a different approval, or after the
+  TTL is refused with `step_up_required`; the record stays pending and no
+  approval audit entry is written;
+- **deny is unchanged**: a deny never needs a step-up, and deny-wins still
+  applies. Non-high-risk kinds are unchanged;
+- this binds integrity to the local store and OS operator, not to a second
+  person: anyone who can read the key file already has the account that can run
+  `dirgha approvals`. Deployment WebAuthn/TOTP verifiers stay behind
+  `StepUpVerifier` for the control plane.
+
+`DIRGHA_APPROVALS_DIR` overrides the local approvals directory (used by tests).
 
 ## Store and API
 
@@ -122,6 +163,7 @@ dirgha approvals request --kind=spend --tool=pay --action=charge \
   --target=card --summary="Spend $20" [--quorum=2-of-3] [--json]
 dirgha approvals approve <id> --reason="ok" --idempotency-key=k1 [--step-up=webauthn:<proof>] \
   [--ticket=<s2-ticket.json>] [--trusted-approvers=<registrations.json>] [--json]
+dirgha approvals step-up [--for=<id>] [--operator=<id>] [--method=local-confirm] [--ttl=<seconds>] --confirm [--json]
 dirgha approvals deny <id> --reason="no" [--json]       # alias: refuse
 dirgha approvals cancel <id> --reason="withdrawn" [--json]
 dirgha approvals wait <id> [--timeout=<ms>] [--poll=<ms>] [--json]
@@ -166,10 +208,11 @@ durable-runner adapter can implement the same interface.
 - Wire the desktop/web approval center UI to render canonical fields
   (`kind`, `riskLevel`, `resource.diffRef/contextRef`, `canonicalStatus`,
   `stepUp`, `auditRef`/`receiptRef`, `quorum`/`votes`).
-- Replace the default step-up proof check with deployment WebAuthn/TOTP
-  verifiers behind the existing `StepUpVerifier` hook. The default remains a
-  documented placeholder (method allowlist + minimum proof length), not an
-  assertion check.
+- The local step-up grant is explicit local confirmation signed by a per-store
+  key, not user authentication; a deployment WebAuthn/TOTP assertion check
+  still needs to replace the default `StepUpVerifier` proof hook.
+- Enforce step-up grants on the control-plane queue: this change covers the
+  TypeScript local store only.
 - Enforce quorum on the control-plane HTTP queue: the canonical DTO carries
   `quorum`/`votes` when present, but the SQLite queue does not yet count votes
   or verify tickets, so the CLI refuses `--quorum` in remote mode.

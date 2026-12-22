@@ -26,6 +26,7 @@ import {
   verifyEd25519,
   type CryptoKeyInput,
 } from "./canonical.js";
+import { receiptKindBindingError } from "./kinds.js";
 import {
   ALGORITHM_ED25519,
   BASE64_SIGNATURE_RE,
@@ -125,6 +126,7 @@ function fail(
 function okResult(
   format: ReceiptFormat | string,
   fields: {
+    kind?: string;
     keyId?: string;
     algorithm?: string;
     trust?: TrustLevel;
@@ -142,6 +144,7 @@ function okResult(
     trust: fields.trust ?? "ed25519-verified",
     state: fields.state ?? "verified",
   };
+  if (fields.kind !== undefined) result.kind = fields.kind;
   if (fields.keyId !== undefined) result.key_id = fields.keyId;
   if (fields.algorithm !== undefined) result.algorithm = fields.algorithm;
   if (fields.payload !== undefined) result.payload = fields.payload;
@@ -462,7 +465,17 @@ function verifyCanonical(
         : {}),
     });
   }
+  const kind = receipt.kind as string;
+  const kindError = receiptKindBindingError(kind, payload);
+  if (kindError !== null) {
+    return fail(FORMAT_CANONICAL, kindError, {
+      kind,
+      key_id: trust.keyId ?? receiptKeyId,
+      algorithm: ALGORITHM_ED25519,
+    });
+  }
   return okResult(FORMAT_CANONICAL, {
+    kind,
     keyId: trust.keyId ?? receiptKeyId,
     algorithm: ALGORITHM_ED25519,
     trust: trust.trust,

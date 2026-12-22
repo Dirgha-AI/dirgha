@@ -21,6 +21,7 @@
 import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { assertMemoryContentSafe } from "./memory-content-guard.js";
 
 export type LedgerEntryKind =
   | "goal" // user-stated goal or sub-goal
@@ -69,6 +70,10 @@ export async function appendLedger(
   scope: LedgerScope,
   entry: Omit<LedgerEntry, "ts">,
 ): Promise<void> {
+  // Ledger entries are replayed into a later prompt, so validate the text
+  // itself. Checked outside the IO try/catch: a refusal is a content error,
+  // not an IO failure, and must not be silently swallowed.
+  assertMemoryContentSafe(entry.text);
   try {
     await ensureDir(scope.jsonlPath);
     const full: LedgerEntry = { ts: new Date().toISOString(), ...entry };
@@ -250,6 +255,7 @@ export async function writeDigest(
   scope: LedgerScope,
   content: string,
 ): Promise<void> {
+  assertMemoryContentSafe(content);
   await ensureDir(scope.digestPath);
   await writeFile(scope.digestPath, content, "utf8");
   await appendLedger(scope, { kind: "compaction", text: "digest rewritten" });

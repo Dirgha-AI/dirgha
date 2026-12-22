@@ -31,6 +31,14 @@ export {
   type VerificationState,
 } from "./schema.js";
 export {
+  CANONICAL_RECEIPT_KINDS,
+  GUARD_DECISION_LOG_HEAD_KIND,
+  isKnownReceiptKind,
+  receiptKindBindingError,
+  summarizeReceiptKind,
+  type ReceiptKindSummary,
+} from "./kinds.js";
+export {
   canonicalizeJcs,
   canonicalSha256,
   decodeBase64Strict,

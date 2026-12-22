@@ -92,6 +92,56 @@ This harness must be safe to run on a laptop with no credentials and no policy p
   `node --cpu-prof` run, which this harness does not do.
 - No comparison across machines is valid without both machines' full sample sets.
 
+## Measured startup baseline and regression gate (Linux)
+
+`cli-startup-baseline.json` is the committed baseline for the artifact at commit
+`18a9e2bbaffa` (package `2.2.8`), and `cli-startup-check.mjs` re-measures it and exits non-zero
+when a run crosses `max(floor, 3 x baseline)`.
+
+Measured 2026-12-22 on a **2-vCPU shared host at load average ~20.5**, 13 sequential runs,
+`node v22.23.5`, wall clock:
+
+| Workload | Command | Median | Mean | p95 | Min | Max |
+|---|---|---|---|---|---|---|
+| `version` | `node bin/dirgha.mjs --version` | 1601 ms | 1506 ms | 2090 ms | 806 ms | 2090 ms |
+| `help` | `node bin/dirgha.mjs --help` | 1122 ms | 1431 ms | 3488 ms | 379 ms | 3488 ms |
+
+Caveats, stated plainly:
+
+- **These are loaded-host numbers, not laptop numbers.** A single `--version` run before load
+  climbed took 0.58 s wall at load 6.8; under load ~20 the same command's median doubled and the
+  `help` max reached 9x its min. The `minMs`/`maxMs` spread in the JSON is the honest error bar, and
+  the baseline is therefore generous by design. Do not compare these to a developer machine; on a
+  quiet host expect substantially lower numbers.
+- Two baseline sessions 15 minutes apart differed by up to 2.4x on the median, which is exactly why
+  the threshold is a multiplier with a floor rather than an absolute millisecond budget.
+- `--help` needs `dist/cli/help-text.js`. Without a build it exits 1 and prints
+  `The TypeScript CLI is not built`; the gate therefore fails closed on an unbuilt checkout
+  instead of silently measuring nothing. `--version` reads `package.json` and needs no build.
+- The build used for this baseline emitted `dist/` despite pre-existing type errors from optional
+  dependencies missing in the measuring environment (e.g. `better-sqlite3`). `help-text.js` itself
+  is dependency-free; the type errors are unrelated to startup and are not claimed fixed.
+- Wall time is the only signal recorded. Node has no portable per-child CPU accounting without
+  `/usr/bin/time`, and `cli-startup-probe.sh` already reports the CPU-subtracted view.
+
+```bash
+node bench/cli-startup-check.mjs                      # gate: both workloads, exit 1 on regression
+node bench/cli-startup-check.mjs --runs 21            # more samples
+node bench/cli-startup-check.mjs --workload version   # reduced check, explicit
+node bench/cli-startup-check.mjs --update-baseline    # re-measure and rewrite the JSON
+DIRGHA_CLI_STARTUP_THRESHOLD_MULTIPLIER=4 node bench/cli-startup-check.mjs  # loaded host
+```
+
+The env override may only *loosen* to at most 10x and never below the committed multiplier; a
+missing, unreadable or malformed baseline is a failure, never a skip. The report JSON is written to
+`bench/cli-startup-report.json` by default and is not committed. Gate logic lives in
+`bench/cli-startup-gate.mjs` and is covered by `node --test scripts/__tests__/cli-startup-gate.test.mjs`
+(planted regression fails, within-baseline passes, malformed/missing baseline fails closed).
+
+The GitHub workflow `.github/workflows/cli-startup-bench.yml` is **report-only**: hosted runners are
+shared and wall-clock gates there are flaky, so it uploads the report and does not block merges. The
+hard gate is the local command above on a host you control.
+
 ## Packaged sidecar stress harness
 
 `desktop-sidecar-stress.py` measures the frozen `deepcode-app-server` executable over its real

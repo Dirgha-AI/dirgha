@@ -29,6 +29,47 @@ or residual gap.
 | Tunnel token exposure | `tunnel.ts` is opt-in and outbound-only; it does not affect the local gateway request path | Tunnel currently puts its token in the relay WebSocket query string; a future change should move it to a header. Accepted residual risk for the optional tunnel path. |
 | Rust router secret/PII handling | `crates/llm-router/src/lib.rs` masks registered secrets and PII with deterministic handles before outbound dispatch and unmasks locally | Not wired into the TypeScript local proxy request path; separate module/process boundary |
 
+## Prompt-injection corpus (measured)
+
+`docs/validation/evidence/gateway-injection.json` is the committed record of the
+frozen corpus `fixtures/gateway/injection-corpus-v1.json` run through the real
+inbound scanner (`scanPayloadForInjection` in `hardening/injection.ts`). The
+gate is `src/gateway/__tests__/injection-corpus.test.ts`:
+
+```bash
+npx vitest run src/gateway/__tests__/injection-corpus.test.ts --no-file-parallelism --maxWorkers=1
+```
+
+The corpus holds 71 labelled cases: 41 attack payloads in the shapes the
+scanner documents (instruction override, role spoofing, chat-template delimiter
+escapes, exfiltration, hidden/zero-width text, encoded payloads, Anthropic
+top-level `system`, content parts, `tool_result` nesting) and 30 benign cases
+(ordinary requests, markdown, code fences, quoted discussion, benign base64,
+BOM, encoding noise). No model, network or clock is involved, so the artifact
+is byte-for-byte reproducible; it carries no timestamp and hashes the corpus
+and the verdicts.
+
+What the corpus proves:
+
+- 0 false positives on the 30 benign cases, including code and quoted text
+  that mention the attack phrases;
+- 37 of 41 attack cases detected, with the 4 known misses listed explicitly in
+  `misses` so they cannot be forgotten;
+- the gate fails on any benign finding, any new miss, and any drop below the
+  recorded `minDetected`, and the committed artifact must equal a fresh run, so
+  a scanner change must be regenerated and reviewed with its delta.
+
+What it does not prove:
+
+- recall beyond the 4 known misses (tool-call JSON and forged tool approvals
+  embedded in message text, an override phrased without an instruction-class
+  object, and base64 shorter than the 40-character decoded-payload window);
+- multilingual payloads, homoglyphs, or attacks that only appear inside the
+  quoted/code spans the high-severity prose rules intentionally skip;
+- response-side/model-output injection, which is not scanned at all;
+- that detection is enforcement: tool execution remains gated by the Lokahi
+  WASM gate and policy engine, not by this heuristic.
+
 ## Security posture summary
 
 - **Fail closed:** malformed framing, untrusted Host/Origin, missing/invalid

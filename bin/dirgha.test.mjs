@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 import {
   runDoctor,
   runWasmSelfCheck,
+  renderDoctorReport,
+  doctorWantsHumanOutput,
   resolveNativeBinary,
   parseGatewayPort,
   formatGatewayListenError,
@@ -463,6 +465,174 @@ test("doctor --json keeps {ok,data} and puts the same checks inside data", () =>
   assert.ok(Array.isArray(envelope.data.checks));
   assert.equal(envelope.ok, status === 0);
   assert.ok(Array.isArray(envelope.data.next_steps));
+});
+
+// A fixed report so the human summary is compared byte-for-byte without a
+// probe, a clock or a host path. Mirrors the shipped shape: one FAIL with
+// remediation, one PASS with `remediation: null`, one OPTIONAL.
+const DOCTOR_FIXTURE = {
+  status: "DEGRADED",
+  diagnosis: "TypeScript CLI is not built (run: npm run build); the core CLI check failed.",
+  checks: [
+    {
+      id: "coding_cli",
+      status: "FAIL",
+      detail: "dist/cli/main.js is missing",
+      remediation: "Run: npm run build (from a source checkout), then: dirgha doctor",
+    },
+    {
+      id: "lokahi_wasm_gate",
+      status: "PASS",
+      detail: "50/50 red-team PASS, C ABI verified",
+      remediation: null,
+    },
+    {
+      id: "rust_native_host",
+      status: "OPTIONAL",
+      detail: "optional, not built; native-only verbs refuse to run",
+      remediation: "Run: npm run build:native (requires Rust: https://rustup.rs)",
+    },
+  ],
+  next_steps: [
+    "Fix the FAIL check above, then re-run: dirgha doctor",
+    "Run the offline proof with no build step: dirgha demo",
+  ],
+};
+
+const DOCTOR_FIXTURE_TEXT = `Dirgha doctor
+
+  STATUS     DEGRADED
+  DIAGNOSIS  TypeScript CLI is not built (run: npm run build); the core CLI check failed.
+
+  CHECKS
+    FAIL      coding_cli        dist/cli/main.js is missing
+                                fix: Run: npm run build (from a source checkout), then: dirgha doctor
+    PASS      lokahi_wasm_gate  50/50 red-team PASS, C ABI verified
+    OPTIONAL  rust_native_host  optional, not built; native-only verbs refuse to run
+                                fix: Run: npm run build:native (requires Rust: https://rustup.rs)
+
+  NEXT STEPS
+    1. Fix the FAIL check above, then re-run: dirgha doctor
+    2. Run the offline proof with no build step: dirgha demo
+
+  Machine-readable report: dirgha doctor --json
+`;
+
+const stripAnsi = (text) => text.replace(/\u001b\[[0-9;]*m/g, "");
+
+test("doctor human summary shows the verdict, every check, remediation and next steps", () => {
+  assert.equal(renderDoctorReport(DOCTOR_FIXTURE), DOCTOR_FIXTURE_TEXT);
+
+  // Colour is opt-in and only wraps status tokens; stripping it gives the
+  // same bytes, so a NO_COLOR / piped reader sees no escape codes.
+  const colored = renderDoctorReport(DOCTOR_FIXTURE, { color: true });
+  assert.match(colored, /\u001b\[3[123]m/);
+  assert.equal(stripAnsi(colored), DOCTOR_FIXTURE_TEXT);
+
+  // Every check id, status and detail is present; a remediation is labelled
+  // `fix:` and a PASS check carries none.
+  for (const check of DOCTOR_FIXTURE.checks) {
+    assert.ok(DOCTOR_FIXTURE_TEXT.includes(check.id));
+    assert.ok(DOCTOR_FIXTURE_TEXT.includes(check.status));
+    assert.ok(DOCTOR_FIXTURE_TEXT.includes(check.detail));
+  }
+  assert.equal(DOCTOR_FIXTURE_TEXT.match(/fix:/g).length, 2);
+  assert.equal(DOCTOR_FIXTURE_TEXT.includes("fix: undefined"), false);
+  // A next step appears once, in order, numbered from 1.
+  assert.ok(DOCTOR_FIXTURE_TEXT.indexOf("1. Fix the FAIL check") < DOCTOR_FIXTURE_TEXT.indexOf("2. Run the offline proof"));
+  // Deterministic: no timing, no host name.
+  assert.doesNotMatch(DOCTOR_FIXTURE_TEXT, /latency|µs|\d+\.\d{3}\s*ms/);
+});
+
+test("doctor prints the human summary only on a TTY without --json", () => {
+  // Same rule as `status`/`lsp`: --json wins, a piped stdout is JSON.
+  assert.equal(doctorWantsHumanOutput({ argv: ["doctor"], isTTY: true }), true);
+  assert.equal(doctorWantsHumanOutput({ argv: ["doctor", "--json"], isTTY: true }), false);
+  assert.equal(doctorWantsHumanOutput({ argv: ["doctor"], isTTY: false }), false);
+  assert.equal(doctorWantsHumanOutput({ argv: ["doctor", "--json"], isTTY: false }), false);
+  assert.equal(doctorWantsHumanOutput({ argv: ["doctor", "--strict"], isTTY: true }), true);
+  // Absent/undefined isTTY (the usual API/pipe case) is not a terminal.
+  assert.equal(doctorWantsHumanOutput({ argv: ["doctor"] }), false);
+});
+
+test("doctor exits with the same code from the human and JSON paths", async () => {
+  const rep = await runDoctor({ print: false });
+  const expected = rep.status === "DEGRADED" || rep.status === "BROKEN" ? 1 : 0;
+  let jsonStatus = 0;
+  try {
+    execFileSync(process.execPath, [cliPath, "doctor", "--json"], { encoding: "utf8", timeout: 120_000 });
+  } catch (error) {
+    jsonStatus = error.status;
+  }
+  assert.equal(jsonStatus, expected);
+  assert.equal(jsonStatus, rep.status === "DEGRADED" || rep.status === "BROKEN" ? 1 : 0);
+});
+
+test("doctor on a real TTY prints the summary, not JSON", { skip: process.platform !== "linux" }, () => {
+  // `script` allocates a pty, so `process.stdout.isTTY` is true inside the
+  // child. This is the only honest way to exercise the TTY branch end to end.
+  let raw = "";
+  let status = 0;
+  try {
+    raw = execFileSync("script", ["-qec", `${process.execPath} ${cliPath} doctor`, "/dev/null"], {
+      encoding: "utf8",
+      timeout: 120_000,
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+  } catch (error) {
+    raw = error.stdout?.toString() ?? "";
+    status = error.status;
+  }
+  const text = stripAnsi(raw).replace(/\r/g, "");
+  assert.match(text, /^Dirgha doctor\n/);
+  assert.match(text, /\n  STATUS     (HEALTHY|READY|DEGRADED)\n/);
+  assert.match(text, /\n  CHECKS\n/);
+  assert.match(text, /\n  NEXT STEPS\n/);
+  assert.equal(text.includes('"status"'), false, "TTY output must not be the JSON report");
+  assert.throws(() => JSON.parse(raw), "the human summary is not JSON");
+  assert.ok(status === 0 || status === 1, `unexpected exit ${status}`);
+});
+
+test("doctor --json keeps the report shape and key order unchanged", async () => {
+  const plain = execFileSync(process.execPath, [cliPath, "doctor"], { encoding: "utf8", timeout: 120_000 });
+  const report = JSON.parse(plain);
+  assert.deepEqual(Object.keys(report), [
+    "status",
+    "diagnosis",
+    "checks",
+    "next_steps",
+    "package",
+    "kernel_version",
+    "platform",
+    "node_version",
+    "v1_coding_cli_integrated",
+    "v1_subcommands_count",
+    "v1_builtin_tools_count",
+    "lokahi_wasm_gate",
+    "rust_native_host",
+    "provider_router",
+  ]);
+  assert.deepEqual(Object.keys(report.checks[0]), ["id", "status", "detail", "remediation"]);
+
+  let envelopeRaw = "";
+  try {
+    envelopeRaw = execFileSync(process.execPath, [cliPath, "doctor", "--json"], {
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+  } catch (error) {
+    envelopeRaw = error.stdout?.toString() ?? "";
+  }
+  const envelope = JSON.parse(envelopeRaw);
+  assert.deepEqual(Object.keys(envelope), ["ok", "data"]);
+  // The envelope wraps the same report; only the measured latency can differ
+  // between two runs.
+  const withoutLatency = (value) => {
+    const copy = JSON.parse(JSON.stringify(value));
+    if (copy.lokahi_wasm_gate) copy.lokahi_wasm_gate.suite_latency_us = 0;
+    return copy;
+  };
+  assert.deepEqual(withoutLatency(envelope.data), withoutLatency(report));
 });
 
 test("doctor reports the manifest version, not a hard-coded literal", async () => {

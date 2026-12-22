@@ -16,6 +16,10 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { homedir } from "node:os";
+import {
+  MemoryContentRefusedError,
+  assertMemoryContentSafe,
+} from "./memory-content-guard.js";
 
 export const AUTO_MEMORY_MAX_ENTRIES = 100;
 export const AUTO_MEMORY_NOTE_MAX_CHARS = 400;
@@ -115,6 +119,9 @@ export async function writeAutoMemoryEntries(
   loc: AutoMemoryLocation,
   entries: AutoMemoryEntry[],
 ): Promise<string> {
+  // Validate before creating directories or writing: a poisoned note must
+  // leave no file behind, not even an empty one.
+  for (const entry of entries) assertMemoryContentSafe(entry.text);
   const dir = autoMemoryDirectory(loc);
   await mkdir(dir, { recursive: true });
   const path = autoMemoryFilePath(loc);
@@ -145,7 +152,7 @@ function formatAutoMemoryContext(loc: AutoMemoryLocation, entries: AutoMemoryEnt
 export interface RecordAutoMemoryResult {
   written: boolean;
   path?: string;
-  reason?: "disabled" | "empty" | "duplicate";
+  reason?: "disabled" | "empty" | "duplicate" | "refused";
 }
 
 /**
@@ -160,6 +167,14 @@ export async function recordAutoMemory(
   if (!opts.enabled) return { written: false, reason: "disabled" };
   const cleaned = cleanNote(note);
   if (!cleaned) return { written: false, reason: "empty" };
+  try {
+    assertMemoryContentSafe(cleaned);
+  } catch (error) {
+    if (error instanceof MemoryContentRefusedError) {
+      return { written: false, reason: "refused" };
+    }
+    throw error;
+  }
 
   const existing = await readAutoMemoryEntries(opts);
   const last = existing[existing.length - 1];

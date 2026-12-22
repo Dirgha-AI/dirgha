@@ -229,6 +229,10 @@ dirgha guard pin-head ~/.dirgha/audit/guard-decisions.jsonl \
 dirgha guard verify-head guard-decision-log.head.json \
   --log=~/.dirgha/audit/guard-decisions.jsonl \
   --trust-store=trust-store.json
+
+# The same pin file also verifies through the shared receipts verifier:
+dirgha receipt verify --in guard-decision-log.head.json \
+  --trust-store trust-store.json
 ```
 
 `pin-head` exits 0 when written, 1 when no local Dirgha ID key exists or the
@@ -242,9 +246,81 @@ expectations, so a truncated log fails `head_mismatch`. Explicit
 `expectedHead`/`expectedCount` that disagree with the pin fail
 `head_pin_conflict`.
 
-Honest limits: without an externally kept pin, rollback of both the log and
-its pin is undetectable. A valid signature proves integrity and authorship of
-the head, not that the decisions were wise.
+### Head anchor registry (local rollback evidence)
+
+A pin kept next to the log can be rolled back together with it. The anchor
+registry is an append-only JSONL file that keeps the previous `{ count, head }`
+states, each entry signed by the local key and chained to the previous entry
+digest:
+
+```json
+{
+  "schema": "dirgha.guard.decision-log.head-anchor.v1",
+  "v": 1,
+  "seq": 0,
+  "pin_digest": "<64-hex SHA-256 of JCS(head pin, signature included)>",
+  "count": 3,
+  "head": "<64-hex record hash or GENESIS>",
+  "prev": "GENESIS",
+  "key_id": "guard-test-2026",
+  "algorithm": "Ed25519",
+  "issued_at": "2026-12-22T00:00:00Z",
+  "signature": "<base64 Ed25519 over JCS(entry without signature and digest)>",
+  "digest": "<64-hex SHA-256 of JCS(entry without digest)>"
+}
+```
+
+The registry lives at `DIRGHA_GUARD_ANCHOR`, else
+`~/.dirgha/guard/head-anchors.jsonl`; entries are appended atomically (0600,
+same-directory temp + rename). The default is a single-writer file: atomic
+rename prevents a torn file, not a lost concurrent update.
+
+`appendGuardHeadAnchor({ logPath, pin, signer })` first verifies the log chain,
+binds the pin to the log, and verifies every existing entry. It then applies:
+
+| Existing latest | Incoming pin | Result |
+|---|---|---|
+| none | any valid pin | append `seq 0`, `prev: "GENESIS"` |
+| count `n`, head `h` | count `n`, head `h` | idempotent no-op (`appended: false`) |
+| count `n`, head `h` | count `< n` | `guard_head_anchor_rollback`, nothing written |
+| count `n`, head `h` | count `n`, different head | `guard_head_anchor_conflict`, nothing written |
+| count `n`, head `h` | count `> n` | append only if the log still contains `h` at index `n-1` |
+
+`verifyGuardHeadAnchor({ logPath, pinPath, anchorPath })` verifies the pin
+signature and its binding to the log, the whole anchor chain (shape,
+signatures, digest links, `seq` continuity, strictly increasing counts), and
+that the log is at or beyond the latest anchor. A log and pin restored
+together fail `anchor_rollback_log_shorter` or `anchor_history_conflict`
+because the anchor is newer. A malformed, reordered or mid-chain-truncated
+entry fails closed (`guard_head_anchor_malformed`, `prev_digest_mismatch_*`,
+`signature_*`).
+
+Three CLI forms own the registry:
+
+```bash
+# Pin and anchor in one step.
+dirgha guard pin-head ~/.dirgha/audit/guard-decisions.jsonl   --out=guard-decision-log.head.json --anchor
+
+# Sign a fresh pin and append it.
+dirgha guard anchor-head ~/.dirgha/audit/guard-decisions.jsonl   --out=guard-decision-log.head.json
+
+# Verify pin + chain + log-extends-anchor.
+dirgha guard verify-anchor ~/.dirgha/audit/guard-decisions.jsonl   guard-decision-log.head.json --trust-store=trust-store.json
+```
+
+`pin-head --anchor` / `anchor-head` exit 0 when written or unchanged, 1 when
+no local key exists or the chain/rollback check fails (nothing is written),
+2 for a missing log. `verify-anchor` exits 0 on PASS, 1 on FAIL (tampered pin
+or anchor, untrusted key, rollback/fork), 2 for unreadable input (missing log,
+pin or registry). Both support `--json`.
+
+Honest limits: the anchor is local. It detects rollback of the log and its pin
+while the registry survives, but an attacker who also deletes or tail-truncates
+the registry is undetectable without an external timestamp or transparency
+log. Deleting whole trailing entries is the registry's own tail-truncation
+problem; removing or reordering an entry in the middle breaks the digest
+chain. A valid signature proves integrity and authorship of the head, not that
+the decisions were wise.
 
 ## 4. Adapter guide
 
@@ -273,6 +349,7 @@ own call shape, or the in-repo concrete adapters:
 | Savvy gate | `createSavvyGuardAdapter({ guard, log, cwd })` | MCP `{name, arguments}` for `savvy_*` tools → `ToolCall` → `extractToolIntent` (`savvy_observe/decide/plan/stop` read; `savvy_act/replay` exec) | Concrete, in-repo, tested |
 | MCP tool calls | `createMcpGuardAdapter({ guard, log, cwd })` | MCP `{name, arguments}` → `ToolCall` → `extractToolIntent` | Concrete, in-repo, tested |
 | Pay spend boundary (Abundance) | `createSpendAdapter({ guard, approvals, rail, signer, receipts? })` in `src/pay` | `SpendIntent` → `GuardCall` (`tool: "pay"`, `action: "spend"`, `target`: counterparty, `inputs`: amount/currency/wallet/reason) → Guard → approved `spend` approval → deterministic `pay.spend.*` receipts → injected `PayRailClient` | Concrete, in-repo, tested; live settlement stays in the external Abundance module (`PayRailClient` is injected, fake for tests) |
+| Mail send boundary (Machine Mail) | `createMailAdapter({ guard, approvals, client, signer, receipts? })` in `src/mail` | `MailIntent` → `GuardCall` (`tool: "mail_send"`, `action: "network"`, `target`: recipient, `inputs`: subject/body digest/attachment digests/purpose) → Guard → approved `mail_send` approval → deterministic `mail.send.*` receipts → injected `MailClient` | Concrete, in-repo, tested; live delivery stays in the external Machine Mail module (`MailClient` is injected, fake for tests). No dedicated mail Guard action exists, so a send uses the existing `network` action |
 | Machine Mail CaMeL/policy | `createGuardAdapter({ module: "machine-mail", translate, guard })` | Translate send/read/delete intents to `tool: "mail_*"`, `action: "network" | "read" | "delete"`, `target`: recipient/URL/message id, `inputs`: masked headers/body; add CaMeL/policy rules as `createGuard({ rules })` | Contract documented; wiring lives in the Mail module |
 | Sancho safety rules | `createGuardAdapter({ module: "sancho", translate, guard })` | Translate safety screen/approval intents to `tool: "sancho_safety"`, `action: "read" | "write"`, `target`: rule/resource (e.g. `prescription`), `inputs`: masked patient fields; add safety rules as `createGuard({ rules })` (deny-wins) | Contract documented; wiring lives in the Sancho module |
 
@@ -334,7 +411,9 @@ write fails, the gate verdict fails closed with `guard.audit_unavailable`,
 exactly like the TypeScript path. The synchronous runtime permission engine
 (`src/safety/lokahi-runtime.ts`, `src/safety/headless-policy.ts`) still
 returns a plain `PermissionDecision` and does not receipt; only this bridge
-emits canonical decisions for WASM verdicts.
+emits canonical decisions for WASM verdicts. The WASM verdict is reported on
+its own and is not merged with the rule-engine decision; §6 measures where
+the two engines agree and where their policies differ.
 
 ## 6. Verification
 
@@ -353,6 +432,54 @@ allow/ask/deny decisions verified offline with the trust store, receipt
 payload determinism, fail-closed receipt signing, and head-pin truncation
 detection. The CLI suite covers identity-backed receipts and
 `verify-log --head`.
+
+### Guard ↔ pinned WASM gate parity
+
+The two decision surfaces in this repository are not the same policy. The
+Guard rule engine decides `allow | ask | deny` over `(tool, action, target)`;
+the bundled `lokahi_gate.wasm` is a content and S2 scanner over the target
+string (`SEC-001` injection, `SEC-004/005` URL/DNS exfiltration, `SEC-006`
+SSRF, `SEC-007` credential stores, `SEC-008/009` destructive or obfuscated
+commands, `SEC-012` raw secrets, `RULE-14/18` S2 approval) and returns only
+allow/deny.
+
+`fixtures/guard/gate-parity-v1.json` freezes 87 deterministic calls across
+reads, writes, edits/deletes, dangerous commands, path escapes,
+network/egress, MCP tool calls and boundary shapes. Each case declares only
+which engine implements that policy (`shared`, `composed`, `ts`, `wasm`) with
+its justification; no expected verdict is stored. `src/safety/guard/gate-parity.ts`
+runs every case through both engines (the WASM side through
+`evaluateLokahiGateSync` and the `wasm-gate.ts` bridge) and renders
+[gate-parity.json](validation/evidence/gate-parity.json). The
+`gate-parity.test.ts` suite fails closed if the gate cannot load, fails if the
+artifact is stale, and fails on any unclassified `real_bug` divergence.
+
+What v1 records: 87 cases, 17 agreements, 70 classified divergences, 0 real
+bugs, 0 gate failures.
+
+| Class | Count | Meaning |
+| --- | --- | --- |
+| `agree_allow` / `agree_deny` | 11 / 6 | Both permit or both block - the overlap where the engines implement the same policy. |
+| `defense_in_depth` | 35 | Guard asks, WASM hard-blocks (dangerous shells, SSRF, exfiltration, credential stores, S2-critical writes/execs). |
+| `ts_approval_only` | 23 | Guard asks, WASM permits (ordinary execution, in-workspace writes/edits/deletes, benign egress). |
+| `ts_policy_block` | 9 | Guard hard-denies, WASM permits: workspace-boundary writes/edits, `data/keys/**`, and default-deny actions (`spend`). |
+| `wasm_content_block` | 3 | Guard permits, WASM blocks: prompt-injection text, `~/.ssh/id_*`, an S2-critical read. |
+
+Honest limits the corpus records instead of hiding:
+
+- The C ABI (`lokahi_c_abi_evaluate_utf8`) maps the S2 flag onto
+  `S2HardwareOrCritical` with no approval material, so every S2-critical
+  payload denies. Those agreements mean "WASM fails closed", not "approved".
+- `SEC-007` is a lexical substring check: `.ssh/x/../id_rsa` and
+  `.ss"h"/id_rsa` are not blocked. The Guard has no OS credential-store rule
+  for those targets, so the composed path is only as strong as the WASM check
+  there.
+- `check --wasm-gate` reports the WASM verdict and does not merge it with the
+  rule-engine verdict (§5). For `data/keys/**` or outside-cwd writes the WASM
+  gate can permit what plain `check` denies, so run both when you need the
+  union.
+- The corpus compares the pinned shipped bytes, not a rebuild of
+  `crates/lokahi-gate/src/lib.rs`.
 
 ## 7. Scan findings → Guard rule proposals
 

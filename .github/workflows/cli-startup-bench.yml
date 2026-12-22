@@ -1,0 +1,68 @@
+# CLI startup bench (report-only).
+#
+# Measures `dirgha --version` and `dirgha --help` against
+# bench/cli-startup-baseline.json on a GitHub-hosted runner.
+#
+# Deliberately NOT a blocking gate: hosted runners are shared and their
+# wall-clock noise is larger than the regression this would catch, so a hard
+# fail here would be flaky. The job uploads the report and warns in the step
+# summary. The blocking gate is `node bench/cli-startup-check.mjs` on a host
+# the maintainer controls (see bench/README.md).
+
+name: CLI startup bench
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "45 4 * * 1" # Mondays 04:45 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-startup-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: Measure CLI startup (report only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build (needed for the --help workload)
+        run: npm run build
+      - name: Measure against the committed baseline
+        # Report-only: a loaded runner may exceed the threshold; that is data,
+        # not a merge blocker. --json keeps the report for upload.
+        continue-on-error: true
+        env:
+          DIRGHA_CLI_STARTUP_RUNS: "11"
+        run: node bench/cli-startup-check.mjs --json bench/cli-startup-report.json
+      - name: Summarize
+        if: always()
+        run: |
+          if [ -f bench/cli-startup-report.json ]; then
+            node -e '
+              const r = require("./bench/cli-startup-report.json");
+              const lines = [`commit ${r.commit}`, `cli ${r.cliVersion}`, `host load ${r.host.loadavg.join(" ")}`];
+              for (const [name, w] of Object.entries(r.workloads)) {
+                lines.push(`${name}: median ${w.medianMs} ms, p95 ${w.p95Ms} ms (runs ${w.runs})`);
+              }
+              lines.push(`gate: ${r.gate?.ok ? "within baseline" : "above baseline (report-only)"}`);
+              require("node:fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+            '
+          else
+            echo "no report produced" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: cli-startup-report
+          path: bench/cli-startup-report.json
+          if-no-files-found: warn

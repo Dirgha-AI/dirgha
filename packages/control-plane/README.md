@@ -363,6 +363,36 @@ published artifacts, SCIM/OIDC grants, or the retention journal itself. There is
 no legal hold and no operator preview; trace retention remains the deployment's
 backup policy, as described above.
 
+### Failed-login lockout and approval step-up
+
+Failed logins are counted in SQLite (`login_lockouts`) per normalized email
+(NFKC + trim + lower case) and per client IP. The Nth failure inside the window
+returns `429` with `Retry-After`; the row survives a restart and a success clears
+the email bucket. A store read failure refuses the attempt (fail closed); a write
+failure still enforces the in-memory deadline.
+
+Approving a `high`/`critical` record requires the deciding browser session to
+have re-authenticated recently (`POST /api/v1/auth/step-up` persists
+`sessions.step_up_at`). Missing, revoked or expired freshness is `403
+step_up_required`; deny decisions and non-high-risk records are unchanged.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DIRGHA_AUTH_LOCKOUT_ENABLED` | `1` | `0` disables the lockout entirely |
+| `DIRGHA_AUTH_LOCKOUT_EMAIL_LIMIT` | `5` | Failures per email in the window |
+| `DIRGHA_AUTH_LOCKOUT_IP_LIMIT` | `20` | Failures per IP in the window |
+| `DIRGHA_AUTH_LOCKOUT_WINDOW_SECONDS` | `900` | Counting window |
+| `DIRGHA_AUTH_LOCKOUT_LOCKOUT_SECONDS` | `900` | Lockout duration |
+| `DIRGHA_APPROVAL_STEP_UP_ENABLED` | `1` | Enforce step-up on high-risk approvals |
+| `DIRGHA_APPROVAL_STEP_UP_TTL_SECONDS` | `300` | Freshness window |
+| `DIRGHA_APPROVAL_STEP_UP_RISK_LEVELS` | `high,critical` | Risk levels that force step-up |
+| `DIRGHA_APPROVAL_STEP_UP_KINDS` | empty | Extra approval kinds that force step-up |
+
+Coverage: password login, the password step-up endpoint, and the control-plane
+approve route. Non-coverage: OAuth/OIDC/SCIM logins are not counted here, TOTP
+step-up is not a method, there is no account-unlock UI, and the lockout table is
+pruned only by the retention sweep when enabled.
+
 ## Pilot OS
 
 A paid pilot is a fixed forward chain:

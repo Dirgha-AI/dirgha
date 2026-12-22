@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "measuredAt": "2026-12-22T05:14:39.289Z",
+  "commit": "18a9e2bbaffa",
+  "cliVersion": "@dirgha/code 2.2.8",
+  "host": {
+    "platform": "linux",
+    "release": "6.8.0-151-generic",
+    "cpuCount": 2,
+    "nodeVersion": "v22.23.5",
+    "loadavg": [
+      20.75,
+      16.07,
+      9.2
+    ],
+    "caveat": "2-vCPU shared host; wall time moves with other agents. Gate compares p95 against a generous threshold."
+  },
+  "runs": 13,
+  "command": "node bench/cli-startup-check.mjs --update-baseline",
+  "threshold": {
+    "multiplier": 3,
+    "floorMs": 1500,
+    "rationale": "3x the measured median, floored at 1500 ms. On this 2-vCPU shared host two baseline sessions 15 minutes apart differed by up to 2.4x on the median (load ~20), and single-sample spread reached ~9x on the help workload; the multiplier clears that noise while still catching the eager-import regressions this gate exists for (10 s vs <1 s). The gate fails closed on a missing or malformed baseline."
+  },
+  "workloads": {
+    "version": {
+      "medianMs": 1600.9,
+      "meanMs": 1506.2,
+      "p95Ms": 2090,
+      "minMs": 805.8,
+      "maxMs": 2090,
+      "runs": 13
+    },
+    "help": {
+      "medianMs": 1121.8,
+      "meanMs": 1430.8,
+      "p95Ms": 3487.9,
+      "minMs": 378.9,
+      "maxMs": 3487.9,
+      "runs": 13
+    }
+  }
+}
