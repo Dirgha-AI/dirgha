@@ -205,11 +205,15 @@ export async function runHeroDemo(options = {}) {
   };
 
   let failed = false;
+  const record = (step) => {
+    steps.push(step);
+    options.onStep?.(step);
+  };
   const runStep = async (id, title, fn, opts = {}) => {
     if (opts.requires !== undefined) {
       const dependency = steps.find((step) => step.id === opts.requires);
       if (dependency && !dependency.ok) {
-        steps.push({
+        record({
           id,
           title,
           ok: false,
@@ -221,7 +225,7 @@ export async function runHeroDemo(options = {}) {
     try {
       const outcome = await fn();
       const ok = outcome?.ok !== false;
-      steps.push({
+      record({
         id,
         title,
         ok,
@@ -231,7 +235,7 @@ export async function runHeroDemo(options = {}) {
       if (!ok) failed = true;
     } catch (error) {
       failed = true;
-      steps.push({
+      record({
         id,
         title,
         ok: false,
@@ -889,6 +893,9 @@ export async function runHeroDemoCli(argv) {
   const result = await runHeroDemo({
     keep: options.keep,
     outDir: options.out ? resolve(process.cwd(), options.out) : undefined,
+    ...(options.json
+      ? {}
+      : { onStep: (step) => stdout.write(`${step.ok ? "[PASS]" : "[FAIL]"} ${step.id}\n`) }),
   });
   if (options.json) {
     const payload = { ...result };
