@@ -9,7 +9,9 @@ dirgha doctor
 dirgha setup --features
 ```
 
-`dirgha doctor` prints a JSON report. `status` is `HEALTHY`, `READY` or `DEGRADED`, and a `diagnosis` line says which core check decided it. `checks` is an array of `{ id, status, detail, remediation }` entries — `status` is `PASS`, `FAIL` or `OPTIONAL`, and `remediation` names the exact command that fixes a failure (`null` when there is nothing to fix). `next_steps` repeats the advice as a short list. Paste the whole report when you file a bug. `dirgha setup --features` repairs optional native dependencies (SQLite for chat history and session search) if they failed to install.
+`dirgha doctor` prints a short readable summary on a terminal: the overall `status` (`HEALTHY`, `READY` or `DEGRADED`), a `diagnosis` line saying which core check decided it, one line per check, and the next commands. Each check has an `id`, a `status` (`PASS`, `FAIL` or `OPTIONAL`), a `detail`, and — when there is something to fix — a `fix:` line naming the exact command. Paste the whole output when you file a bug.
+
+`dirgha doctor --json` prints the same report as JSON (wrapped in `{ok,data}`), and any piped stdout gets JSON without a flag, so scripts and agents are unaffected. In JSON, `checks` entries are `{ id, status, detail, remediation }` (`remediation` is `null` when there is nothing to fix) and `next_steps` repeats the advice as a short list. `dirgha setup --features` repairs optional native dependencies (SQLite for chat history and session search) if they failed to install.
 
 ## Windows
 

@@ -5,7 +5,7 @@ Dirgha CLI works with any OpenAI-compatible endpoint, including local model runn
 - **Ollama** (recommended for most users — easiest to install)
 - **llama.cpp** (server mode — bare-metal, smaller footprint)
 
-`dirgha doctor` prints a JSON report (`status`, `checks[]`, `next_steps`) and describes the install, the portable WASM gate and the optional native kernel — it does not print a line per local endpoint. Probe the server directly instead:
+`dirgha doctor` reports on the install, the portable WASM gate and the optional native kernel — a readable summary on a TTY, JSON on a pipe or with `--json` (`status`, `checks[]`, `next_steps`) — and does not print a line per local endpoint. Probe the server directly instead:
 
 ```bash
 curl -fsS http://localhost:11434/api/tags   >/dev/null && echo "Ollama reachable"
