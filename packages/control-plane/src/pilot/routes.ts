@@ -25,7 +25,7 @@ import type { AppContext, RequestContext } from "../http/context.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
 import { ApiError, badRequest, notFound, tooManyRequests } from "../http/errors.ts";
-import { SlidingWindowLimiter } from "../http/rate-limit.ts";
+import { limiterFor } from "../http/rate-limit.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import { newId, randomBase62, sha256Hex } from "../lib/crypto.ts";
 import type { Identity, Role } from "../types.ts";
@@ -369,9 +369,9 @@ function rangeInstant(raw: string | undefined, label: "from" | "to"): number {
 export function registerPilotRoutes(router: Router, ctx: AppContext): void {
   // Intake is limited per client address and per contact email; status reads are
   // limited per client address. All three counters are per-process.
-  const intakeIpLimiter = new SlidingWindowLimiter(ctx.config.pilot.intakeLimitPerWindow, 10 * 60_000);
-  const intakeEmailLimiter = new SlidingWindowLimiter(ctx.config.pilot.intakeEmailLimitPerWindow, 10 * 60_000);
-  const statusLimiter = new SlidingWindowLimiter(30, 60_000);
+  const intakeIpLimiter = limiterFor(ctx, "pilot.intake.ip", ctx.config.pilot.intakeLimitPerWindow, 10 * 60_000);
+  const intakeEmailLimiter = limiterFor(ctx, "pilot.intake.email", ctx.config.pilot.intakeEmailLimitPerWindow, 10 * 60_000);
+  const statusLimiter = limiterFor(ctx, "pilot.status", 30, 60_000);
   // Per-process counters: rate-limit hits and successful audit exports have no
   // row to aggregate. Everything else on the metrics endpoint is read from SQLite.
   const liveCounters = newPilotLiveCounters();

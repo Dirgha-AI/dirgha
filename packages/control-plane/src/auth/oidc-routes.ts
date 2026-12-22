@@ -16,7 +16,7 @@ import type { AppContext, RequestContext } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
 import type { AppConfig } from "../config.ts";
 import { ApiError, badRequest, notFound, tooManyRequests } from "../http/errors.ts";
-import { SlidingWindowLimiter } from "../http/rate-limit.ts";
+import { limiterFor } from "../http/rate-limit.ts";
 import { serializeCookie } from "../http/cookies.ts";
 import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import { csrfCookie, issueSession, sessionCookie, userAgentOf } from "./sessions.ts";
@@ -180,7 +180,7 @@ function displayName(claims: Record<string, unknown>, email: string): string {
 
 export function registerOidcRoutes(router: Router, ctx: AppContext): void {
   const provider = new OidcProvider(ctx.config.oidc);
-  const starts = new SlidingWindowLimiter(START_LIMIT, START_WINDOW_MS);
+  const starts = limiterFor(ctx, "auth.oidc.start", START_LIMIT, START_WINDOW_MS);
 
   router.get("/api/auth/oidc", async (request) => {
     if (!provider.enabled) {
