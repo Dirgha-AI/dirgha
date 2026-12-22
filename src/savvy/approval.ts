@@ -86,6 +86,8 @@ export function createApprovedSavvyClient(
       id: `${prefix}-${counter}`,
       tool: plan.tool,
       summary: plan.summary,
+      // Bind the exact operation arguments: a quorum-backed prompt digests them.
+      input: { args },
     });
     if (!isApproved(response)) {
       throw new SavvyBridgeError(
