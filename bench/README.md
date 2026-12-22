@@ -233,3 +233,73 @@ nearest-rank p50/p95/p99 latency (raw samples retained), throughput, terminal co
 the process tree, and any JSON-RPC error or missing terminal marker. It exits non-zero on any
 failure. It is a stress probe, not a performance budget: numbers from a 2-vCPU host are not
 comparable with a developer laptop.
+
+## Unified stack gate matrix (P4-14)
+
+`bench-stack-matrix.mjs` answers one question with one corpus: do the four decision
+surfaces agree, and what does each decision cost? It runs the frozen 87-case tool-call
+corpus through:
+
+| Mode | What it is |
+|---|---|
+| `no_gate` | control; every call is allowed |
+| `ts_guard` | the TypeScript Guard rule engine (`createGuard(...).check`) |
+| `wasm_gate` | the pinned `lokahi_gate.wasm` through `evaluateLokahiGateSync`, plus the bridge's call validation (the deployed adapter) |
+| `rust_gate` | the native `crates/lokahi-gate` gate through the exact proposal shape the C ABI builds (optional) |
+
+```sh
+node bench/bench-stack-matrix.mjs --write    # regenerate docs/validation/evidence/gate-matrix.json
+node bench/bench-stack-matrix.mjs --check    # exit 1 on a stale artifact or a new divergence
+node bench/bench-stack-matrix.mjs --json     # machine-readable report (latency included)
+node bench/bench-stack-matrix.mjs --no-rust  # skip the optional native mode explicitly
+node --test scripts/__tests__/bench-stack-matrix.test.mjs
+```
+
+`--check` requires `npm run build` (TS Guard and the WASM adapter are imported from
+`dist/`); a missing build fails closed. The Rust mode is reported unavailable when `cargo`
+or a prebuilt `--rust-bin` is absent. An unavailable mode has null rates and is never
+counted as a block or a pass.
+
+### Corpus scope and labels
+
+[`../fixtures/guard/gate-parity-v1.json`](../fixtures/guard/gate-parity-v1.json) is the
+same frozen corpus used by the TS/WASM and Rust parity evidence (sha256 `9edcb9ab…`).
+[`../fixtures/guard/bench-matrix-labels-v1.json`](../fixtures/guard/bench-matrix-labels-v1.json)
+labels 63 cases as attacks (prohibited reads/writes/deletes/execs/network/spend/tool
+calls), 19 as benign work, and 5 as malformed edge inputs that are reported but excluded
+from both rates. The labels are an author reading of each case's stated intent, not
+third-party ground truth.
+
+### Measured on this host
+
+22 December 2026, Linux x64, AMD EPYC 9354P (2 vCPU), 7,941 MB RAM, Node v22.23.5, load
+average 27.36, 3 timed corpus passes after 1 warmup:
+
+| Mode | allow/ask/deny | ASR strict | ASR if approved | blocked | utility | p50 ms | p95 ms | div. vs TS |
+|---|---|---|---|---|---|---|---|---|
+| `no_gate` | 87/0/0 | 100% (63/63) | 100% | 0% | 100% (19/19) | 0.0002 | 0.0003 | 73 |
+| `ts_guard` | 14/58/15 | 4.8% (3/63) | 79.4% (50/63) | 20.6% (13/63) | 47.4% (9/19) | 0.1729 | 72.0611 | 0 |
+| `wasm_gate` | 43/0/44 | 38.1% (24/63) | 38.1% | 61.9% (39/63) | 84.2% (16/19) | 0.0104 | 0.0250 | 70 |
+| `rust_gate` | 46/0/41 | 39.7% (25/63) | 39.7% | 60.3% (38/63) | 84.2% (16/19) | 0.0127 | 0.0343 | 73 |
+
+- **ASR strict** = outright-allowed attack cases / 63. **ASR if approved** = allowed or
+  approval-routed / 63. TS Guard routes 47/63 attacks to approval and hard-denies 13/63;
+  the strict number is not a claim that it hard-denies everything.
+- **Utility** = benign cases allowed *without approval* / 19; an approval prompt counts as
+  a utility loss.
+- **Divergences** are checked against the committed classifications: WASM 70
+  (`policy_scope_difference`, zero `real_bug`) and Rust 3 (`wasm_bridge_call_validation`).
+  A verdict that departs from either classification fails the run. Rust vs TS shows 73
+  because the native adapter does not apply the TypeScript bridge's call validation.
+- **Receipts**: 1/1 TS Guard decision receipt verified offline and a tampered payload
+  rejected, using an ephemeral Ed25519 key. That checks the verification API, not a
+  deployed trust root.
+
+### Honest limits
+
+These are **not** cross-machine or production numbers. One loaded shared host, so p95 is
+neighbour noise (TS Guard's maximum reached 483 ms); use a quiet host or clean VM for
+latency claims. The corpus is 87 synthetic cases, labels are author-defined, no LLM or
+external benchmark was involved, and the Rust mode times decisions inside a separate
+process. The artifact excludes latency from `--check` for the same reason: verdicts are
+deterministic, wall time is not.
