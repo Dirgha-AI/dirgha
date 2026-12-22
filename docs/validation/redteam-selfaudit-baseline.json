@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "kind": "dirgha.redteam-selfaudit-baseline",
   "updatedAt": "2026-12-22",
-  "commit": "6a657396",
+  "commit": "9b3b88b3",
   "measuredOn": {
     "platform": "linux",
     "node": "v22.23.5",
@@ -157,6 +157,36 @@
         "minTotal": 4,
         "minPassed": 4,
         "minExecuted": 4,
+        "maxFailed": 0
+      }
+    },
+    "arniko-audit": {
+      "path": "crates/arniko-audit/src/lib.rs",
+      "observed": {
+        "total": 28,
+        "passed": 27,
+        "failed": 0,
+        "skipped": 1
+      },
+      "floors": {
+        "minTotal": 28,
+        "minPassed": 27,
+        "minExecuted": 27,
+        "maxFailed": 0
+      }
+    },
+    "builtin-secret-scanner": {
+      "path": "src/security/__tests__/builtin-secret-scanner.test.ts",
+      "observed": {
+        "total": 19,
+        "passed": 19,
+        "failed": 0,
+        "skipped": 0
+      },
+      "floors": {
+        "minTotal": 19,
+        "minPassed": 19,
+        "minExecuted": 19,
         "maxFailed": 0
       }
     }
