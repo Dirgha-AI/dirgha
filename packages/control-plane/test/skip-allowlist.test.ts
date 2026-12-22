@@ -24,6 +24,7 @@ import test from "node:test";
 import {
   ALLOWED_SKIP_REASONS,
   NEEDS_BUILT_CLI_REASON,
+  NEEDS_BWRAP_REASON,
   missingBuiltCliArtifacts,
   skipUnlessBuilt,
 } from "./built-cli.ts";
@@ -52,8 +53,9 @@ const SKIP_PATTERNS: Array<{ label: string; pattern: RegExp }> = [
 test("every skip in the control-plane suite uses an allow-listed reason", () => {
   // The allow-list is pinned here: adding a reason is a deliberate edit
   // to both this assertion and ALLOWED_SKIP_REASONS in built-cli.ts.
-  assert.deepEqual([...ALLOWED_SKIP_REASONS], ["needs_built_cli"]);
+  assert.deepEqual([...ALLOWED_SKIP_REASONS], ["needs_built_cli", "needs_bwrap"]);
   assert.equal(NEEDS_BUILT_CLI_REASON, "needs_built_cli");
+  assert.equal(NEEDS_BWRAP_REASON, "needs_bwrap");
 
   const files = readdirSync(TEST_DIR)
     .filter((name) => name.endsWith(".test.ts") && name !== SELF)
@@ -66,7 +68,7 @@ test("every skip in the control-plane suite uses an allow-listed reason", () => 
     for (const { label, pattern } of SKIP_PATTERNS) {
       if (pattern.test(text)) {
         violations.push(
-          `${file}: ${label} — route the skip through skipUnlessBuilt(t) in built-cli.ts so its reason stays on the allow-list`,
+          `${file}: ${label} — route the skip through an allow-listed helper in built-cli.ts so its reason stays on the allow-list`,
         );
       }
     }
@@ -81,8 +83,14 @@ test("every skip in the control-plane suite uses an allow-listed reason", () => 
   if (!/\bt\.skip\(`\$\{NEEDS_BUILT_CLI_REASON\}/.test(helper)) {
     violations.push("built-cli.ts: t.skip must be called with the NEEDS_BUILT_CLI_REASON constant");
   }
+  if (!/\bt\.skip\(`\$\{NEEDS_BWRAP_REASON\}/.test(helper)) {
+    violations.push("built-cli.ts: t.skip must be called with the NEEDS_BWRAP_REASON constant");
+  }
   if (!helper.includes(`"${NEEDS_BUILT_CLI_REASON}"`) && !helper.includes(`'${NEEDS_BUILT_CLI_REASON}'`)) {
     violations.push(`built-cli.ts: NEEDS_BUILT_CLI_REASON must equal "${NEEDS_BUILT_CLI_REASON}"`);
+  }
+  if (!helper.includes(`"${NEEDS_BWRAP_REASON}"`) && !helper.includes(`'${NEEDS_BWRAP_REASON}'`)) {
+    violations.push(`built-cli.ts: NEEDS_BWRAP_REASON must equal "${NEEDS_BWRAP_REASON}"`);
   }
 
   assert.deepEqual(violations, [], "non-allow-listed skips found");

@@ -933,6 +933,9 @@ describe("DurableRunner relay legs", () => {
         relayId: "rly_1",
         legId: "rleg_1",
         legNumber: 1,
+        slotIndex: 0,
+        tier: null,
+        mode: "single",
         targetScore: 50,
         baseArtifactSha256: "sha_100",
       });
@@ -1335,7 +1338,13 @@ describe("HttpRunnerApi", () => {
     const api = new HttpRunnerApi({ baseUrl: "http://cp.local", workspaceId: "ws_1", token: "tok-1", fetchImpl });
 
     const leg = await api.getRelayLeg("arun_1");
-    assert.deepEqual(leg, { ...relayLeg, roleModels: {} });
+    assert.deepEqual(leg, {
+      ...relayLeg,
+      tier: null,
+      mode: undefined,
+      slotCount: undefined,
+      roleModels: {},
+    });
     assert.equal(await api.getRelayLeg("arun_plain"), null);
     assert.equal(await api.getRelayLeg("arun_missing"), null);
 
