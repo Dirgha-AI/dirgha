@@ -34,18 +34,28 @@ export function fingerprintFor(publicKeyBase64: string): string {
   return `key:sha256:${createHash("sha256").update(raw).digest("hex")}`;
 }
 
+/** Sign the shared payload with a test-only seed at an explicit `issued_at`. */
+export function signTrustReceiptAt(
+  name: string,
+  keyId: string,
+  seed: number,
+  issuedAt: string,
+): CanonicalReceipt {
+  return signReceipt(TRUST_RUN_PAYLOAD, toPrivateKeyObject(Buffer.alloc(32, seed)), {
+    keyId,
+    kind: "run-record",
+    nonce: createHash("sha256").update(`nonce:${name}`).digest("hex").slice(0, 32),
+    issuedAt,
+  });
+}
+
 /** Sign the shared payload with a test-only seed; the nonce derives from `name`. */
 export function signTrustReceipt(
   name: string,
   keyId: string,
   seed: number,
 ): CanonicalReceipt {
-  return signReceipt(TRUST_RUN_PAYLOAD, toPrivateKeyObject(Buffer.alloc(32, seed)), {
-    keyId,
-    kind: "run-record",
-    nonce: createHash("sha256").update(`nonce:${name}`).digest("hex").slice(0, 32),
-    issuedAt: TRUST_ISSUED_AT,
-  });
+  return signTrustReceiptAt(name, keyId, seed, TRUST_ISSUED_AT);
 }
 
 /** One `dirgha.trust-store/v1` key entry for a seed, with optional metadata. */

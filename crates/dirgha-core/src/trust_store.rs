@@ -30,9 +30,10 @@
 //! `key_not_yet_valid`, and a malformed stamp rejects as
 //! `invalid_key_timestamp`. Equality is a boundary: valid exactly at
 //! `not_before`, revoked exactly at `revoked_at`. The default clock is the
-//! system time; tests and the shared corpus always inject a fixed one. The
-//! receipt's own `issued_at` is not checked. Rotation *scheduling*, key
-//! discovery and network lookups are not implemented in either engine.
+//! system time; tests and the shared corpus always inject a fixed one. Receipt
+//! age is a separate opt-in policy in [`crate::receipt`] and is never applied
+//! here. Rotation *scheduling*, key discovery and network lookups are not
+//! implemented in either engine.
 
 use crate::receipt::{
     KeyClockError, ReceiptKeyRecord, ReceiptKeyStatus, decode_base64_strict,

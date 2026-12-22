@@ -141,7 +141,8 @@ wall clock.
 * Equality is a boundary: a key is valid exactly at its `not_before` and
   already revoked exactly at its `revoked_at`.
 * A key with no timestamps behaves exactly as before. A receipt's own
-  `issued_at` is not checked against the clock.
+  `issued_at` is not checked by the key clock policy; receipt age is a
+  separate opt-in policy (see below).
 * Status listings (`activeKeys` / `revokedKeys`) stay status-based; the clock
   applies when a key is resolved for verification.
 * The trust-store schema has no expiry field, so there is no `key_expired`
@@ -152,6 +153,40 @@ equal `revoked_at`, revoked status, unknown key, malformed timestamps,
 malformed clocks, offset and fractional clocks) is frozen in
 `src/receipts/vectors/receipt-trust-clock-v1.json`, consumed by both the TS and
 Rust suites.
+
+### Receipt freshness (`issued_at`) policy
+
+Key validity and receipt age are different questions. A signed receipt stays
+replayable forever unless the verifier bounds its age, so freshness is an
+explicit opt-in policy: leave `maxAgeSeconds` (TS) / no policy (Rust) unset and
+behaviour is exactly as before, including a stale or future `issued_at`.
+**Configuring the option is required for replay / freshness protection**; the
+default is unlimited for backward compatibility, not a default window.
+
+When configured, the injected clock (`now` in TS, the `clock` argument in Rust)
+is reused and the following precedence applies after the signature and kind
+binding have passed, so an unauthenticated receipt never reports a time-based
+reason:
+
+* `issued_at` is parsed with the same strict RFC 3339 microsecond parser as the
+  key timestamps. A malformed value fails closed with `invalid_issued_at`.
+* An age greater than `maxAge` fails with `receipt_expired`; a receipt issued
+  exactly `maxAge` ago is still fresh.
+* An `issued_at` ahead of the clock by more than `futureSkewSeconds` fails with
+  `receipt_not_yet_valid`. The default skew is `0`, so any future stamp rejects;
+  set `futureSkewSeconds` to tolerate bounded clock lead.
+* A malformed clock fails with `invalid_clock`. A malformed policy
+  (`maxAgeSeconds` not a non-negative whole number, or `futureSkewSeconds`
+  without `maxAgeSeconds`) fails with `invalid_freshness_policy`.
+* The policy applies to canonical `dirgha.receipt/v1` receipts only.
+  Configuring it for a legacy, chain-only or checkpoint format fails closed
+  with `freshness_not_supported` instead of silently skipping the check.
+
+The matrix (fresh, stale, exact boundary, future with/without skew, malformed
+`issued_at`, policy off, alternative clocks, invalid policy and clock) is frozen
+in `src/receipts/vectors/receipt-freshness-v1.json`, consumed by both the TS and
+Rust suites. `dirgha receipt verify --now <rfc3339> --max-age <seconds>`
+(optionally `--future-skew <seconds>`) exposes the same policy on the CLI.
 
 The strict `ingest` profile (`verifyForIngest(receipt, resolver)`) accepts only
 Ed25519 receipts whose `key_id` resolves to an active trusted key that is valid
@@ -345,7 +380,8 @@ resolver surface: lookup by `key_id` or public key, active/revoked listing,
 add/revoke round-trip, fingerprints, and the shared `unknown_key_id` /
 `key_revoked` / `key_not_yet_valid` clock policy. The shared corpus
 `src/receipts/vectors/receipt-trust-v1.json` pins that agreement for both
-suites, and `receipt-trust-clock-v1.json` pins the clock matrix.
+suites, `receipt-trust-clock-v1.json` pins the key clock matrix, and
+`receipt-freshness-v1.json` pins the receipt `issued_at` freshness policy.
 
 ## Conformance vectors
 
