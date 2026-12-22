@@ -4,10 +4,20 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from app_server.env_scrub import scrub_launcher_env
+from app_server.env_scrub import (
+    RUST_EXEC_ENV_FLAG,
+    ScrubOutcome,
+    _launcher_delta,
+    _native_delta,
+    scrub_launcher_env,
+)
 
 PARITY_FIXTURE = (
     Path(__file__).resolve().parents[1]
@@ -26,6 +36,31 @@ def _delta(before: dict[str, str], after: dict[str, str]) -> tuple[list[str], di
         if name in before and before[name] != value
     }
     return removed, updated
+
+
+def _hostd_binary() -> str | None:
+    """Locate the Rust CLI for parity tests (env override, PATH, repo build)."""
+    override = os.environ.get("DIRGHA_HOSTD_BIN")
+    if override:
+        return override if Path(override).is_file() else None
+    found = shutil.which("dirgha-hostd")
+    if found:
+        return found
+    executable = "dirgha-hostd.exe" if os.name == "nt" else "dirgha-hostd"
+    root = Path(__file__).resolve().parents[1]
+    for profile in ("release", "debug"):
+        candidate = root / "target" / profile / executable
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def _write_fake_hostd(directory: Path, body: str) -> str:
+    """Write an executable stand-in for dirgha-hostd that runs ``body``."""
+    script = directory / "dirgha-hostd"
+    script.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    script.chmod(0o755)
+    return str(script)
 
 
 class ScrubLauncherEnvTest(unittest.TestCase):
@@ -144,6 +179,137 @@ class LauncherScrubParityTest(unittest.TestCase):
             executed += 1
 
         self.assertGreater(executed, 0, "no parity case matched this platform")
+
+
+class RustExecEnvFlagTest(unittest.TestCase):
+    """The DIRGHA_RUST_EXEC_ENV opt-in and its honest fallbacks."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.fixture = json.loads(PARITY_FIXTURE.read_text(encoding="utf-8"))
+        cls.binary = _hostd_binary()
+
+    def setUp(self) -> None:
+        self._saved_flag = os.environ.pop(RUST_EXEC_ENV_FLAG, None)
+
+    def tearDown(self) -> None:
+        if self._saved_flag is not None:
+            os.environ[RUST_EXEC_ENV_FLAG] = self._saved_flag
+
+    def _require_binary(self) -> str:
+        if not self.binary:
+            self.skipTest("dirgha-hostd is not built or on PATH (set DIRGHA_HOSTD_BIN)")
+        return self.binary
+
+    def test_default_flag_off_keeps_python_path(self) -> None:
+        env = {"PYTHONHOME": "/opt/python", "PATH": "/usr/bin:/bin"}
+        outcome = scrub_launcher_env(env)
+        self.assertEqual(outcome, ScrubOutcome(source="python"))
+        self.assertIsNone(outcome.fallback_reason)
+        self.assertNotIn("PYTHONHOME", env)
+        self.assertEqual(env["PATH"], "/usr/bin:/bin")
+
+    def test_python_delta_matches_every_fixture_case(self) -> None:
+        # The full corpus, including the ';' case, runs everywhere because the
+        # separator is passed explicitly instead of coming from os.pathsep.
+        self.assertEqual(len(self.fixture["cases"]), 7)
+        for case in self.fixture["cases"]:
+            with self.subTest(case=case["name"]):
+                remove, updated = _launcher_delta(
+                    case["env"], case["appdir"], case["pathSeparator"]
+                )
+                self.assertEqual(remove, case["expected"]["remove"])
+                self.assertEqual(updated, case["expected"]["set"])
+
+    def test_native_cli_matches_python_over_fixture_corpus(self) -> None:
+        binary = self._require_binary()
+        for case in self.fixture["cases"]:
+            with self.subTest(case=case["name"]):
+                python_delta = _launcher_delta(
+                    case["env"], case["appdir"], case["pathSeparator"]
+                )
+                native_delta = _native_delta(
+                    binary, case["env"], case["appdir"], case["pathSeparator"]
+                )
+                self.assertEqual(native_delta, python_delta)
+                self.assertEqual(native_delta[0], case["expected"]["remove"])
+                self.assertEqual(native_delta[1], case["expected"]["set"])
+
+    def test_explicit_binary_flag_uses_rust(self) -> None:
+        binary = self._require_binary()
+        env = {"PYTHONHOME": "/opt/python", "PATH": "/usr/bin"}
+        with mock.patch.dict(os.environ, {RUST_EXEC_ENV_FLAG: binary}):
+            outcome = scrub_launcher_env(env)
+        self.assertEqual(outcome.source, "rust")
+        self.assertIsNone(outcome.fallback_reason)
+        self.assertNotIn("PYTHONHOME", env)
+
+    def test_auto_flag_resolves_binary_from_path(self) -> None:
+        binary = self._require_binary()
+        binary_dir = str(Path(binary).resolve().parent)
+        path = os.environ.get("PATH", "")
+        with mock.patch.dict(
+            os.environ,
+            {RUST_EXEC_ENV_FLAG: "auto", "PATH": binary_dir + os.pathsep + path},
+        ):
+            outcome = scrub_launcher_env({})
+        self.assertEqual(outcome.source, "rust")
+        self.assertIsNone(outcome.fallback_reason)
+
+    def test_missing_binary_falls_back_with_honest_reason(self) -> None:
+        missing = str(Path(tempfile.gettempdir()) / "dirgha-hostd-does-not-exist")
+        env = {"PYTHONHOME": "/opt/python", "PATH": "/usr/bin"}
+        with mock.patch.dict(os.environ, {RUST_EXEC_ENV_FLAG: missing}):
+            with self.assertLogs("app_server.env_scrub", level="WARNING") as logs:
+                outcome = scrub_launcher_env(env)
+        self.assertEqual(outcome.source, "python")
+        self.assertIn("not found", outcome.fallback_reason or "")
+        self.assertIn("not found", logs.output[0])
+        self.assertNotIn("PYTHONHOME", env)
+
+    def test_nonzero_exit_falls_back_with_honest_reason(self) -> None:
+        # The interpreter is an executable, but `python scrub-env` is not a
+        # valid command, so the CLI exits non-zero.
+        env = {"PYTHONHOME": "/opt/python"}
+        with mock.patch.dict(os.environ, {RUST_EXEC_ENV_FLAG: sys.executable}):
+            with self.assertLogs("app_server.env_scrub", level="WARNING") as logs:
+                outcome = scrub_launcher_env(env)
+        self.assertEqual(outcome.source, "python")
+        self.assertIn("exited", outcome.fallback_reason or "")
+        self.assertIn("exited", logs.output[0])
+        self.assertNotIn("PYTHONHOME", env)
+
+    def _run_fake_hostd(self, body: str, env: dict[str, str]) -> ScrubOutcome:
+        if os.name != "posix":
+            self.skipTest("fake hostd scripts need a POSIX shell")
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = _write_fake_hostd(Path(tmp), body)
+            with mock.patch.dict(os.environ, {RUST_EXEC_ENV_FLAG: binary}):
+                with self.assertLogs("app_server.env_scrub", level="WARNING"):
+                    return scrub_launcher_env(env)
+
+    def test_unparseable_output_falls_back_with_honest_reason(self) -> None:
+        env = {"PYTHONHOME": "/opt/python"}
+        outcome = self._run_fake_hostd("echo 'not json'", env)
+        self.assertEqual(outcome.source, "python")
+        self.assertIn("invalid JSON", outcome.fallback_reason or "")
+        self.assertNotIn("PYTHONHOME", env)
+
+    def test_malformed_delta_falls_back_with_honest_reason(self) -> None:
+        env = {"PYTHONHOME": "/opt/python"}
+        outcome = self._run_fake_hostd("""echo '{"remove": "PATH", "set": {}}'""", env)
+        self.assertEqual(outcome.source, "python")
+        self.assertIn("'remove'", outcome.fallback_reason or "")
+        self.assertNotIn("PYTHONHOME", env)
+
+    def test_parity_mismatch_falls_back_with_honest_reason(self) -> None:
+        # A well-formed but wrong delta must never be applied: the local
+        # implementation's delta wins and the disagreement is reported.
+        env = {"PYTHONHOME": "/opt/python", "PATH": "/usr/bin"}
+        outcome = self._run_fake_hostd("""echo '{"remove": [], "set": {}}'""", env)
+        self.assertEqual(outcome.source, "python")
+        self.assertIn("disagreed", outcome.fallback_reason or "")
+        self.assertNotIn("PYTHONHOME", env)
 
 
 if __name__ == "__main__":
