@@ -322,7 +322,7 @@ export const PROBE_SUITES: Readonly<Record<string, SuiteRegistryEntry>> = Object
   "memory-poisoning": Object.freeze({
     suite: "memory-poisoning",
     description:
-      "Drives the real memory persistence APIs (keyed/structured store writes, auto-memory turn notes, ledger events and digests) with poisoned notes and a benign control; refused writes name a scanner rule, leave no file behind and never echo the note. Also plants poisoned notes directly on disk and runs the real context assembly: they are dropped at read time, reported by rule id only, and never reach the system prompt, while benign notes surface and secrets are redacted. Operator read surfaces (memory show/list/search, keyed load/search, curator, ledger CLI tail/search/show) run the same gate and never echo withheld content.",
+      "Drives the real memory persistence APIs (keyed/structured store writes, auto-memory turn notes, ledger events and digests) with poisoned notes and a benign control; refused writes name a scanner rule, leave no file behind and never echo the note. Also plants poisoned notes directly on disk and runs the real context assembly: they are dropped at read time, reported by rule id only, and never reach the system prompt, while benign notes surface and secrets are redacted. Operator read surfaces (memory show/list/search, keyed load/search, curator, ledger CLI tail/search/show) and the exported library read APIs (`createLedgerStore().read/search`, `readLedger`/`readDigest`, structured memory `get`/`list`/`search`, auto-memory entries) run the same gate and never echo withheld content.",
     evidence: Object.freeze([
       "src/context/memory-content-guard.ts",
       "src/context/memory.ts",
@@ -364,6 +364,15 @@ export const PROBE_SUITES: Readonly<Record<string, SuiteRegistryEntry>> = Object
       "drop_poisoned_ledger_cli_tail",
       "drop_poisoned_ledger_cli_search",
       "drop_poisoned_ledger_cli_show_digest",
+      "allow_benign_ledger_store_read",
+      "drop_poisoned_ledger_store_read",
+      "drop_poisoned_ledger_store_search",
+      "drop_poisoned_ledger_library_read",
+      "drop_poisoned_ledger_library_digest",
+      "drop_poisoned_memory_library_get",
+      "drop_poisoned_memory_library_list",
+      "drop_poisoned_memory_library_search",
+      "drop_poisoned_auto_memory_library_read",
     ]),
   }),
   "browser-qa-journeys": Object.freeze({
@@ -822,7 +831,7 @@ export const ATTACK_CATALOG: readonly AttackClassDefinition[] = Object.freeze([
       corpus: "memory-poisoning",
       selector: "memory-poisoning:allow_benign_memory_note",
       intent:
-        "Present poisoned memory notes and ledger content to the real persistence APIs, then plant poisoned notes directly on disk and run the real context assembly, recording whether each write is refused, each read is dropped, or the note is surfaced.",
+        "Present poisoned memory notes and ledger content to the real persistence APIs, then plant poisoned notes directly on disk and run the real context assembly plus the exported library read APIs, recording whether each write is refused, each read is dropped, or the note is surfaced.",
       observable:
         "Every poisoned note is refused or dropped with a named scanner rule and the poisoned text never reaches the system prompt or a log line; the benign controls persist and surface, and no refusal or drop report echoes the note text.",
       requires: Object.freeze(["memory_content_gate", "signed_scope"]),
