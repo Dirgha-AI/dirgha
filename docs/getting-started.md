@@ -48,6 +48,14 @@ Scripts, CI and agents get the JSON report instead: `dirgha doctor --json` wraps
 it in `{ok,data}`, and any piped stdout (no TTY) prints the same report as plain
 JSON with no flags. The human summary is only for a person at a terminal.
 
+`dirgha doctor --v1` (the extended diagnostic suite) and `dirgha doctor --strict`
+in a stack directory run the TypeScript doctor, which prints the same four
+sections — `STATUS`, `DIAGNOSIS`, `CHECKS` with `fix:` lines, `NEXT STEPS` —
+with one line per environment check (`node`, `git`, provider auth, stores,
+stack checks). There each check has a `name` (`id` in the launcher report), a
+status of `PASS`, `WARN` or `FAIL`, and a `detail`; `--json` there keeps its
+envelope unchanged (`checks[]` of `{name,status,detail}`) and gains no fields.
+
 To call it as `dirgha` from anywhere, run `npm link` in the repo. (This replaces a global `@dirgha/code` 1.x install.)
 
 ## 2. Pick a model
