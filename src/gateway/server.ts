@@ -37,6 +37,11 @@ import {
   type InjectionAction,
 } from "./hardening/injection.js";
 import {
+  parseResponseInjectionAction,
+  RESPONSE_INJECTION_ACTION_ENV,
+  type ResponseInjectionAction,
+} from "./hardening/response-injection.js";
+import {
   CREDENTIAL_ENVIRONMENT_ENV,
   hasResolvableCredential,
   parseProviderCredentialMaps,
@@ -103,6 +108,8 @@ export interface GatewayServerOptions {
   modelRouting?: ModelRoutingConfig;
   /** Inbound prompt-injection action; also parsed from `DIRGHA_GATEWAY_INJECTION_ACTION`. */
   injectionAction?: InjectionAction;
+  /** Response-side injection action; also from `DIRGHA_GATEWAY_RESPONSE_INJECTION_ACTION`. */
+  responseInjectionAction?: ResponseInjectionAction;
   /** Ask OpenAI streaming upstreams for usage (`stream_options.include_usage`). */
   requestStreamUsage?: boolean;
 }
@@ -215,6 +222,8 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
 
   const injectionAction =
     options.injectionAction ?? parseInjectionAction(process.env[INJECTION_ACTION_ENV]);
+  const responseInjectionAction =
+    options.responseInjectionAction ?? parseResponseInjectionAction(process.env[RESPONSE_INJECTION_ACTION_ENV]);
   const credentialMaps = options.credentialMaps
     ? parseProviderCredentialMaps(options.credentialMaps)
     : providerCredentialMapsFromEnv();
@@ -256,6 +265,7 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
     ...(credentialMaps ? { credentialMaps } : {}),
     ...(modelRouting ? { modelRouting } : {}),
     injectionAction,
+    responseInjectionAction,
     ...(credentialEnvironment ? { credentialEnvironment } : {}),
     requestStreamUsage,
   };
