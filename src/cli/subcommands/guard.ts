@@ -32,13 +32,17 @@ import {
 import {
   createGuard,
   createGuardDecisionLog,
+  enforceWasmGate,
   EXPLAIN_LEVELS,
   verifyDecisionLogFile,
+  verifyGuardDecisionLogHeadPin,
+  writeGuardDecisionLogHeadPin,
   type ExplainLevel,
   type GuardCall,
   type GuardDecision,
   type GuardReceiptSigner,
 } from "../../safety/guard/index.js";
+import { evaluateLokahiGateSync } from "../../safety/policy.js";
 
 function printGuardHelp(): void {
   stdout.write(`Usage: dirgha guard <command> [options]
@@ -61,6 +65,14 @@ Commands:
         head hash, so a truncated prefix fails) and --trust-store resolves
         its Ed25519 key. Exit 0 valid, 1 tamper/invalid, 2 missing/unreadable
         input.
+  pin-head <log> [--out=<pin.json>] [--identity-dir=<dir>] [--json]
+        Verify the chain, sign a dirgha.guard.decision-log.head.v1 pin and
+        write it atomically (0600). Exit 0 written, 1 no key/signing or log
+        invalid, 2 missing log. Writes nothing on failure.
+  verify-head <pin.json> [--log=<file>] [--trust-store=<file>] [--json]
+        Verify a pin offline (PASS/FAIL) and, with --log, bind it to the
+        log's count + head so truncation fails. Exit 0 PASS, 1 FAIL,
+        2 unreadable input.
 
 Explain levels:
   notes   every evaluated rule, compact fields
@@ -88,9 +100,11 @@ function stringFlag(
  * Malformed identity state throws: the caller's fail-closed path then
  * downgrades allow/ask instead of silently writing unsigned records.
  */
-function loadGuardSigner(): GuardReceiptSigner | undefined {
+export function loadGuardSigner(identityDir?: string): GuardReceiptSigner | undefined {
   const dir =
-    process.env.DIRGHA_IDENTITY_DIR ?? join(homedir(), ".dirgha", "identity");
+    identityDir ??
+    process.env.DIRGHA_IDENTITY_DIR ??
+    join(homedir(), ".dirgha", "identity");
   const keysPath = join(dir, "private-keys.json");
   if (!existsSync(keysPath)) return undefined;
   const raw = JSON.parse(readFileSync(keysPath, "utf8")) as {
@@ -152,6 +166,112 @@ export const guardSubcommand: Subcommand = {
     if (!sub || sub === "help" || flags.help || flags.h) {
       printGuardHelp();
       return 0;
+    }
+
+    // `pin-head` — verify the chain, sign a head pin, write it atomically.
+    if (sub === "pin-head" || sub === "pin") {
+      const target =
+        positionals[1] ??
+        (typeof flags.log === "string" ? flags.log : undefined);
+      if (!target) {
+        stderr.write(
+          "Usage: dirgha guard pin-head <log> [--out=<pin.json>] [--identity-dir=<dir>] [--json]\n",
+        );
+        return 2;
+      }
+      const logPath = resolve(ctx.cwd, target);
+      if (!existsSync(logPath)) {
+        stderr.write(`Guard decision log not found: ${logPath}\n`);
+        return 2;
+      }
+      const outFlag = stringFlag(flags, "out");
+      const outPath = outFlag !== undefined ? resolve(ctx.cwd, outFlag) : undefined;
+      try {
+        const signer = loadGuardSigner(stringFlag(flags, "identity-dir"));
+        if (signer === undefined) {
+          stderr.write(
+            "Cannot pin the head: no local Dirgha ID signing key (create one with `dirgha identity`). Nothing was written.\n",
+          );
+          return 1;
+        }
+        const result = writeGuardDecisionLogHeadPin({
+          logPath,
+          ...(outPath !== undefined ? { outPath } : {}),
+          signer,
+        });
+        if (asJson) {
+          stdout.write(
+            JSON.stringify({ ...result.pin, path: result.outPath }, null, 2) + "\n",
+          );
+        } else {
+          stdout.write(
+            `Guard decision log head pin: WRITTEN ${result.outPath}\n  count: ${result.pin.count}\n  head:  ${result.pin.head}\n  key:   ${result.pin.key_id}\n`,
+          );
+        }
+        return 0;
+      } catch (err) {
+        stderr.write(
+          `Cannot pin guard decision log head: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+        return 1;
+      }
+    }
+
+    // `verify-head` — verify a pin offline and bind it to a log when given.
+    if (sub === "verify-head" || sub === "verify-pin") {
+      const pinPath =
+        positionals[1] ??
+        (typeof flags.pin === "string" ? flags.pin : undefined);
+      if (!pinPath) {
+        stderr.write(
+          "Usage: dirgha guard verify-head <pin.json> [--log=<file>] [--trust-store=<file>] [--json]\n",
+        );
+        return 2;
+      }
+      const logFlag = stringFlag(flags, "log");
+      try {
+        let keyResolver: ReceiptKeyResolver | undefined;
+        const trustStorePath = stringFlag(flags, "trust-store");
+        if (trustStorePath !== undefined) {
+          keyResolver = ReceiptTrustStore.fromJSON(
+            readFileSync(resolve(ctx.cwd, trustStorePath), "utf8"),
+          ).resolver();
+        } else {
+          const dir =
+            stringFlag(flags, "identity-dir") ??
+            process.env.DIRGHA_IDENTITY_DIR ??
+            join(homedir(), ".dirgha", "identity");
+          const identityStore = join(dir, "trust-store.json");
+          if (existsSync(identityStore)) {
+            keyResolver = ReceiptTrustStore.fromJSON(
+              readFileSync(identityStore, "utf8"),
+            ).resolver();
+          }
+        }
+        const result = verifyGuardDecisionLogHeadPin({
+          pinPath: resolve(ctx.cwd, pinPath),
+          ...(logFlag !== undefined ? { logPath: resolve(ctx.cwd, logFlag) } : {}),
+          ...(keyResolver !== undefined ? { trust: { keyResolver } } : {}),
+        });
+        if (asJson) {
+          stdout.write(JSON.stringify(result, null, 2) + "\n");
+        } else if (result.ok) {
+          stdout.write(
+            `Guard decision-log head pin: PASS (sig ${result.trust}, key ${result.key_id ?? "?"}, count ${result.count ?? "?"}, head ${result.head ?? "?"})` +
+              (result.log !== undefined ? " — bound to log\n" : " — signature only (no --log)\n"),
+          );
+        } else {
+          stdout.write(
+            `Guard decision-log head pin: FAIL (${result.reason})\n`,
+          );
+        }
+        return result.ok ? 0 : 1;
+      } catch (err) {
+        stderr.write(
+          `Cannot verify guard decision-log head pin: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+        return 2;
+      }
     }
 
     if (sub === "verify-log") {
@@ -272,6 +392,49 @@ export const guardSubcommand: Subcommand = {
 
     const guard = createGuard({ cwd: ctx.cwd });
     let decision = guard.check(call, { explain });
+
+    // `--wasm-gate`: evaluate the bundled lokahi_gate.wasm and receipt the
+    // verdict through the same log + signing path as the TypeScript engine.
+    if (flags["wasm-gate"] === true) {
+      const critical =
+        call.metadata !== undefined && call.metadata.critical === true;
+      const gate = evaluateLokahiGateSync(call.target, critical);
+      let log;
+      try {
+        if (typeof flags.log === "string") {
+          const signer =
+            flags["no-receipts"] === true ? undefined : loadGuardSigner();
+          log = createGuardDecisionLog({
+            path: resolve(ctx.cwd, flags.log),
+            ...(signer !== undefined ? { receipts: { signer } } : {}),
+          });
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        decision = guard.failClosed(
+          call,
+          "guard.audit_unavailable",
+          `audit_unavailable: ${message}`,
+          { explain },
+        );
+        stderr.write(`Guard decision-log write failed: ${message}\n`);
+        renderDecision(decision, asJson, sub === "explain");
+        return 1;
+      }
+      const outcome = await enforceWasmGate({
+        call,
+        gate,
+        ...(log !== undefined ? { log } : {}),
+        explain,
+        mode: "check",
+        approvalMode: "ask",
+      });
+      if (outcome.auditError !== undefined) {
+        stderr.write(`Guard decision-log write failed: ${outcome.auditError}\n`);
+      }
+      renderDecision(outcome.decision, asJson, sub === "explain");
+      return outcome.decision.effect === "allow" ? 0 : 1;
+    }
 
     if (typeof flags.log === "string") {
       const logPath = resolve(ctx.cwd, flags.log);

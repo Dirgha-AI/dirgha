@@ -216,7 +216,26 @@ head pin commits to both the record count and the head hash:
 `createGuardDecisionLogHead(records, privateKey, { keyId, issuedAt })` signs
 one; `log.headPin()` does the same with the log's configured signer.
 `verifyGuardDecisionLogHead(pin, { keyResolver })` checks shape and signature
-through the same trust-store path as receipts. Pass the pin as `head` to
+through the same trust-store path as receipts.
+
+Two CLI subcommands own the pin file, and both fail closed:
+
+```bash
+# Verify the chain first, sign a pin, write it atomically (0600).
+dirgha guard pin-head ~/.dirgha/audit/guard-decisions.jsonl \
+  --out=guard-decision-log.head.json
+
+# Verify a pin offline (PASS/FAIL); --log also binds it to count + head.
+dirgha guard verify-head guard-decision-log.head.json \
+  --log=~/.dirgha/audit/guard-decisions.jsonl \
+  --trust-store=trust-store.json
+```
+
+`pin-head` exits 0 when written, 1 when no local Dirgha ID key exists or the
+chain is invalid (nothing is written), 2 when the log is missing. It never
+pins a broken chain and never prints key material. `verify-head` exits 0 on
+PASS, 1 on FAIL (tampered pin, wrong signature, untrusted key, truncated or
+rewritten log), 2 on unreadable input. Pass the pin as `head` to
 `verifyDecisionLogRecords/Text/File` (or to `log.verify()` / the log
 constructor's `pin` option): its `count` and `head` become the pinned
 expectations, so a truncated log fails `head_mismatch`. Explicit
@@ -295,6 +314,18 @@ record; `--no-receipts` opts out. A malformed identity file or a signing
 failure fails closed exactly like a log write failure. `verify-log --head`
 takes a signed head pin and `--trust-store` a `dirgha.trust-store/v1` file to
 resolve its key.
+
+`check --wasm-gate` evaluates the bundled `lokahi_gate.wasm` instead of the
+permission-rule engine and receipts the verdict through the same log: the
+decision carries the frozen gate rule id (`lokahi_gate_allow`,
+`lokahi_gate_denied`, `lokahi_gate_unavailable`), `module:
+"lokahi-gate-wasm"`, and the gate reason as trace evidence
+(`enforceWasmGate` in `src/safety/guard/wasm-gate.ts`). If the log or receipt
+write fails, the gate verdict fails closed with `guard.audit_unavailable`,
+exactly like the TypeScript path. The synchronous runtime permission engine
+(`src/safety/lokahi-runtime.ts`, `src/safety/headless-policy.ts`) still
+returns a plain `PermissionDecision` and does not receipt; only this bridge
+emits canonical decisions for WASM verdicts.
 
 ## 6. Verification
 

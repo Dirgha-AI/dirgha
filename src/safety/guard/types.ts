@@ -50,6 +50,9 @@ export const GUARD_FROZEN_RULE_IDS = [
   "guard.invalid_call",
   "guard.evaluation_error",
   "guard.audit_unavailable",
+  "lokahi_gate_allow",
+  "lokahi_gate_denied",
+  "lokahi_gate_unavailable",
 ] as const;
 
 export type GuardFrozenRuleId = (typeof GUARD_FROZEN_RULE_IDS)[number];
