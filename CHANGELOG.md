@@ -150,6 +150,15 @@
 
 ### Added
 
+- **Scan-side (Arniko) corpora in the nightly red-team self-audit.** The
+  offline self-audit now runs two more fixed corpora against committed floors:
+  `arniko-audit`, the Rust scanner library's tests via
+  `cargo test -p arniko-audit --lib --offline` (parsed by the existing
+  `cargo-test` parser, with the harness's ignored child-process helper counted
+  as skipped), and `builtin-secret-scanner`, the TypeScript built-in secret
+  scanner's rules, redaction, suppressions and directory limits. Docs:
+  `docs/REDTEAM.md`, `docs/validation/evidence/README.md`.
+
 - **Persisted session and compaction reads now pass the memory content gate.**
   `Session.replay`/`replayAll`/`messages`, `SessionStore.listSummaries` titles,
   the SQLite snapshot (`dbReadSnapshot`) and chat-history search

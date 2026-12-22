@@ -303,15 +303,22 @@ only when every selected corpus is green.
 
 The corpora are `sandbox-redteam`, `appsec-probes`, `browser-qa-contract`,
 `gateway-injection`, `gateway-response-injection`, `receipt-malformed`,
-`guard-gate-parity`, `eval-ci-gate` and `gate-parity-rust`. Each entry invokes
-the repo's real test or gate command (the committed vitest file, the offline
-eval gate, or `cargo test -p lokahi-gate --test gate_parity`), and any
-non-zero exit, missing report, lost test case or exercised count below its
-floor fails the audit. The committed floors live in
+`guard-gate-parity`, `eval-ci-gate`, `gate-parity-rust`, `arniko-audit` and
+`builtin-secret-scanner`. Each entry invokes the repo's real test or gate
+command (the committed vitest file, the offline eval gate,
+`cargo test -p lokahi-gate --test gate_parity`, or
+`cargo test -p arniko-audit --lib`), and any non-zero exit, missing report,
+lost test case or exercised count below its floor fails the audit. The
+`arniko-audit` corpus is the Scan-side (Arniko) instance of the same loop: the
+Rust scanner library's SARIF/VEX normalisation, PURL dedup, budgeted scan,
+symbolic patch and credential redaction tests run offline, with the harness's
+ignored child-process helper counted as skipped; `builtin-secret-scanner`
+covers the TypeScript built-in secret scanner rules, redaction and directory
+limits. The committed floors live in
 `docs/validation/redteam-selfaudit-baseline.json`; the latest committed run
-(`docs/validation/evidence/redteam-selfaudit.json`) records 114/114 tests
-across the nine corpora, and a fresh run reports its own counts against the
-same floors.
+(`docs/validation/evidence/redteam-selfaudit.json`) records 181 tests (180
+passed, 1 ignored) across the eleven corpora, and a fresh run reports its own
+counts against the same floors.
 
 `campaign` runs `runAppSecFixtureCampaign` against the in-repo AppSec loopback
 fixture and then `verifyCampaignArtifact` over the written directory: signed
