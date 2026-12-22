@@ -375,9 +375,13 @@ the persisted-instruction suite stays registered for the `SKILL.md` vector as
 indirect evidence. Operator-facing reads are covered too:
 `src/redteam/__tests__/memory-operator-read.test.ts` drives `dirgha memory
 show/list/search`, the keyed `load`/`search` API, the curator (store and
-auto-memory) and `dirgha ledger tail/search/show` against notes planted
-directly on disk. Poisoned entries are withheld from output, the report names
-rule ids only, and the files stay byte-identical.
+auto-memory), `dirgha ledger tail/search/show`, and the exported library
+reads (`createLedgerStore().read/search`, `readLedger`, `readDigest`, the
+structured memory store `get`/`list`/`search`, and auto-memory entries)
+against notes planted directly on disk. Poisoned entries are withheld from
+output, the report names rule ids only, and the files stay byte-identical.
+Raw `...Trusted` helpers exist only for internal callers (write checks,
+curation, index rebuild, CLI display paths that gate themselves).
 `docs/validation/evidence/redteam-catalog.json` is the committed,
 deterministic record; the test suite fails if the artifact drifts from the
 generator or if a claim stops resolving
