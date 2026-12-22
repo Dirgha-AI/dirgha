@@ -577,7 +577,7 @@ pub fn verify_canonical_receipt_with_clock_and_policy(
     verify_canonical_receipt_at(receipt, keys, clock_micros, Some(policy))
 }
 
-fn verify_canonical_receipt_at(
+pub(crate) fn verify_canonical_receipt_at(
     receipt: &Value,
     keys: &[ReceiptKeyRecord],
     clock_micros: i64,
