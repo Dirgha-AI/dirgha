@@ -36,6 +36,7 @@ import type {
   ApiTokenRow,
   ApprovalRow,
   ApprovalAuditRow,
+  ApprovalVoteRow,
   BillingOrderRow,
   BillingReconciliationAction,
   BillingReconciliationAuditRow,
@@ -270,6 +271,24 @@ function toApproval(row: Row): ApprovalRow {
     auditRef: nullableStr(row.audit_ref),
     receiptRef: nullableStr(row.receipt_ref),
     recordDigest: nullableStr(row.record_digest),
+    quorumM: row.quorum_m === null || row.quorum_m === undefined ? null : num(row.quorum_m),
+    quorumN: row.quorum_n === null || row.quorum_n === undefined ? null : num(row.quorum_n),
+  };
+}
+
+function toApprovalVote(row: Row): ApprovalVoteRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    approvalId: str(row.approval_id),
+    approverId: str(row.approver_id),
+    decision: str(row.decision) as "approve" | "deny",
+    note: nullableStr(row.note),
+    signature: str(row.signature),
+    ticketJson: nullableStr(row.ticket_json),
+    stepUpJson: nullableStr(row.step_up_json),
+    idempotencyKey: nullableStr(row.idempotency_key),
+    votedAt: str(row.voted_at),
   };
 }
 
@@ -882,6 +901,8 @@ export interface CreateApprovalInput {
   stepUpRequired?: boolean;
   stepUpMethods?: string[];
   recordDigest?: string | null;
+  quorumM?: number | null;
+  quorumN?: number | null;
 }
 
 export interface CreateTraceInput {
@@ -1601,8 +1622,8 @@ export class Repository {
         `INSERT INTO approvals (id, workspace_id, tool, action, target, input_json, host_digest, rule_id,
            ttl_seconds, requested_at, expires_at, status, requested_by, assignee_user_id, assignee_role, notify,
            kind, risk_level, resource_summary, diff_ref, context_ref, requester_kind, requester_label,
-           step_up_required, step_up_methods_json, record_digest)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           step_up_required, step_up_methods_json, record_digest, quorum_m, quorum_n)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -1630,6 +1651,8 @@ export class Repository {
         input.stepUpRequired ? 1 : 0,
         JSON.stringify(input.stepUpMethods ?? []),
         input.recordDigest ?? null,
+        input.quorumM ?? null,
+        input.quorumN ?? null,
       );
     return this.approvalById(input.id) as ApprovalRow;
   }
@@ -1735,6 +1758,57 @@ export class Repository {
         input.id,
       );
     return this.approvalById(input.id);
+  }
+
+  /** Votes for one approval, oldest first. The quorum count is always read here. */
+  approvalVotes(approvalId: string): ApprovalVoteRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM approval_votes WHERE approval_id = ? ORDER BY voted_at ASC, rowid ASC")
+      .all(approvalId) as Row[];
+    return rows.map(toApprovalVote);
+  }
+
+  /**
+   * Persist one quorum vote. Returns undefined when the approver already voted
+   * (the UNIQUE (approval_id, approver_id) constraint), so a replay can never
+   * count twice. Callers run this inside `transaction` with the count.
+   */
+  recordApprovalVote(input: {
+    id: string;
+    workspaceId: string;
+    approvalId: string;
+    approverId: string;
+    decision: "approve" | "deny";
+    note: string | null;
+    signature: string;
+    ticketJson?: string | null;
+    stepUpJson?: string | null;
+    idempotencyKey?: string | null;
+    votedAt: string;
+  }): ApprovalVoteRow | undefined {
+    const result = this.db
+      .prepare(
+        `INSERT INTO approval_votes (id, workspace_id, approval_id, approver_id, decision, note, signature,
+           ticket_json, step_up_json, idempotency_key, voted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (approval_id, approver_id) DO NOTHING`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.approvalId,
+        input.approverId,
+        input.decision,
+        input.note,
+        input.signature,
+        input.ticketJson ?? null,
+        input.stepUpJson ?? null,
+        input.idempotencyKey ?? null,
+        input.votedAt,
+      );
+    if (Number(result.changes) === 0) return undefined;
+    const row = this.db.prepare("SELECT * FROM approval_votes WHERE id = ?").get(input.id) as Row | undefined;
+    return row ? toApprovalVote(row) : undefined;
   }
 
   setApprovalDigest(id: string, digest: string): void {

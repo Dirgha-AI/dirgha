@@ -2030,6 +2030,44 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE sessions ADD COLUMN step_up_at TEXT;
   ALTER TABLE sessions ADD COLUMN step_up_method TEXT;
   `,
+  `
+  -- m-of-n quorum on the control-plane approval queue. A record carrying
+  -- quorum_m/quorum_n stays pending until that many distinct approvers have
+  -- voted approve; any deny closes it. Votes are append-only and one per
+  -- (approval, approver), so a replay or a duplicate identity cannot count
+  -- twice. Additive and forward-only; records without a quorum are unchanged.
+  ALTER TABLE approvals ADD COLUMN quorum_m INTEGER;
+  ALTER TABLE approvals ADD COLUMN quorum_n INTEGER;
+
+  CREATE TABLE IF NOT EXISTS approval_votes (
+    id              TEXT PRIMARY KEY,
+    workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    approval_id     TEXT NOT NULL,
+    approver_id     TEXT NOT NULL,
+    decision        TEXT NOT NULL CHECK (decision IN ('approve','deny')),
+    note            TEXT,
+    signature       TEXT NOT NULL,
+    ticket_json     TEXT,
+    step_up_json    TEXT,
+    idempotency_key TEXT,
+    voted_at        TEXT NOT NULL,
+    UNIQUE (approval_id, approver_id)
+  );
+  CREATE INDEX IF NOT EXISTS approval_votes_approval_idx
+    ON approval_votes(approval_id, voted_at);
+  CREATE INDEX IF NOT EXISTS approval_votes_ws_idx
+    ON approval_votes(workspace_id, voted_at);
+  CREATE TRIGGER IF NOT EXISTS approval_votes_append_only_update
+  BEFORE UPDATE ON approval_votes
+  BEGIN
+    SELECT RAISE(ABORT, 'approval votes are append-only');
+  END;
+  CREATE TRIGGER IF NOT EXISTS approval_votes_append_only_delete
+  BEFORE DELETE ON approval_votes
+  BEGIN
+    SELECT RAISE(ABORT, 'approval votes are append-only');
+  END;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

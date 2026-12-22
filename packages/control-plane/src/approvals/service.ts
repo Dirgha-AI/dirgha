@@ -19,6 +19,7 @@ import type { AppContext } from "../http/context.ts";
 import { ApiError, badRequest, conflict, forbidden, gone, notFound } from "../http/errors.ts";
 import { canonicalizeJcs, newId, randomToken, safeEqual, sha256Hex, signCanonical } from "../lib/crypto.ts";
 import type {
+  ApprovalVoteRow,
   ApprovalNotify,
   ApprovalRow,
   ApprovalStatus,
@@ -29,6 +30,12 @@ import type {
 import { ROLE_RANK } from "../types.ts";
 import { getOrCreateKey, loadPrivateKey } from "../policies/keys.ts";
 import { redactSecrets, redactText } from "./redact.ts";
+import {
+  quorumStateOf,
+  validateQuorumConfig,
+  type ApprovalQuorumConfig,
+  type QuorumState,
+} from "./quorum.ts";
 
 export const APPROVAL_KINDS = [
   "tool_action",
@@ -115,6 +122,8 @@ export interface ApprovalDto {
   cancelled: ApprovalCancellationDto | null;
   auditRef: string | null;
   receiptRef: string | null;
+  /** m-of-n quorum progress; null on the historic single-approver path. */
+  quorum: QuorumState | null;
 }
 
 const MAX_TTL_SECONDS = 3600;
@@ -155,8 +164,10 @@ export function secondsRemaining(row: ApprovalRow, now: Date): number {
   return remaining > 0 ? remaining : 0;
 }
 
-export function toApprovalDto(row: ApprovalRow, now: Date): ApprovalDto {
+export function toApprovalDto(row: ApprovalRow, now: Date, votes: readonly ApprovalVoteRow[] = []): ApprovalDto {
   const canonicalStatus = canonicalStatusOf(row);
+  const quorumConfig = quorumOf(row);
+  const quorum = quorumConfig ? quorumStateOf(quorumConfig, votes) : null;
   const stepUp = parseStepUpJson(row.decisionStepUpJson ?? null);
   const decision: ApprovalDecisionDto | null = row.decidedAt
     ? {
@@ -218,7 +229,15 @@ export function toApprovalDto(row: ApprovalRow, now: Date): ApprovalDto {
     cancelled,
     auditRef: row.auditRef ?? null,
     receiptRef: row.receiptRef ?? null,
+    quorum,
   };
+}
+
+/** The record's stored m-of-n policy, or null for the single-approver path. */
+export function quorumOf(row: ApprovalRow): ApprovalQuorumConfig | null {
+  if (row.quorumM === null || row.quorumM === undefined) return null;
+  if (row.quorumN === null || row.quorumN === undefined) return null;
+  return { m: row.quorumM, n: row.quorumN };
 }
 
 /** Bind a decision to the exact action it was requested for. */
@@ -309,6 +328,7 @@ export interface CreateApprovalInput {
   requesterKind?: string;
   requesterLabel?: string | null;
   stepUp?: boolean | { required?: boolean; methods?: string[] } | null;
+  quorum?: ApprovalQuorumConfig | null;
 }
 
 /**
@@ -373,6 +393,13 @@ export function createApproval(
   if (stepUpRequired && stepUpMethods.length === 0) {
     throw badRequest('Field "stepUp.methods" must name at least one method when step-up is required');
   }
+  // Malformed quorum is refused at intake, never silently downgraded to the
+  // single-approver path.
+  const quorum = input.quorum ?? null;
+  const invalidQuorum = validateQuorumConfig(quorum);
+  if (invalidQuorum) {
+    throw badRequest(`Field "quorum" is invalid: ${invalidQuorum}`, { reason: invalidQuorum });
+  }
 
   const created = repo.createApproval({
     id: newId("apr"),
@@ -399,6 +426,8 @@ export function createApproval(
     requesterLabel: input.requesterLabel ?? null,
     stepUpRequired,
     stepUpMethods,
+    quorumM: quorum?.m ?? null,
+    quorumN: quorum?.n ?? null,
   });
   const digest = approvalRecordDigest(created);
   repo.setApprovalDigest(created.id, digest);
@@ -501,6 +530,7 @@ export interface DecideApprovalInput {
 
 export type DecideOutcome =
   | { kind: "decided"; approval: ApprovalRow; idempotent: boolean }
+  | { kind: "quorum_pending"; approval: ApprovalRow; quorum: QuorumState; idempotent: boolean }
   | { kind: "expired"; approval: ApprovalRow };
 
 /**
@@ -550,6 +580,36 @@ export async function decideApproval(
     }
     if (row.status === "approved") throw conflict("Approval is already approved");
     throw conflict(`Approval is already ${row.status}`);
+  }
+
+  // m-of-n quorum: an approve is a persisted vote and the record stays pending
+  // until `m` distinct approvers have voted. A deny always finalizes (deny
+  // wins). Everything is read from SQLite, so a restart cannot lose progress
+  // and a replayed/duplicate vote can never count twice.
+  const quorum = quorumOf(row);
+  let quorumFinalize = true;
+  let priorVotes: ApprovalVoteRow[] = [];
+  if (quorum) {
+    const invalidQuorum = validateQuorumConfig(quorum);
+    if (invalidQuorum) {
+      throw new ApiError(409, "invalid_quorum", `Approval carries an invalid quorum: ${invalidQuorum}`, {
+        reason: invalidQuorum,
+      });
+    }
+    const approver = (input.decidedBy ?? "").trim();
+    if (!approver) {
+      throw new ApiError(403, "approver_required", "A quorum vote requires an approver identity");
+    }
+    priorVotes = repo.approvalVotes(row.id);
+    const prior = priorVotes.find((vote) => vote.approverId === approver);
+    if (prior) {
+      if (prior.idempotencyKey && prior.idempotencyKey === idempotencyKey) {
+        return { kind: "quorum_pending", approval: row, quorum: quorumStateOf(quorum, priorVotes), idempotent: true };
+      }
+      throw conflict("This approver has already voted on the approval");
+    }
+    const approveVotes = priorVotes.filter((vote) => vote.decision === "approve").length;
+    quorumFinalize = outcome === "deny" || approveVotes + 1 >= quorum.m;
   }
 
   let stepUpJson: string | null = null;
@@ -624,7 +684,64 @@ export async function decideApproval(
   const auditId = newId("aud");
   const receiptRef = `approval_receipt:${row.id}:${sha256Hex(decisionSignature).slice(0, 16)}`;
 
+  // A vote is signed over the same action binding as the decision, so a vote
+  // cannot be moved to another approval or action.
+  const voteId = newId("vote");
+  const voteSignature = quorum
+    ? signCanonical(
+        {
+          approvalId: row.id,
+          decision: outcome,
+          approverId: input.decidedBy,
+          votedAt: decidedAt,
+          actionHash,
+          alg: "ed25519",
+        },
+        privateKeyPem,
+      )
+    : "";
+  const voteInput = quorum
+    ? {
+        id: voteId,
+        workspaceId: row.workspaceId,
+        approvalId: row.id,
+        approverId: input.decidedBy,
+        decision: outcome,
+        note: safeNote,
+        signature: voteSignature,
+        ticketJson: JSON.stringify({
+          approvalId: row.id,
+          decision: outcome,
+          approverId: input.decidedBy,
+          votedAt: decidedAt,
+          actionHash,
+          signature_algorithm: "RFC8785-Ed25519",
+          alg: "ed25519",
+          signature: voteSignature,
+        }),
+        stepUpJson,
+        idempotencyKey,
+        votedAt: decidedAt,
+      }
+    : null;
+
+  if (quorum && !quorumFinalize && voteInput) {
+    const recorded = repo.transaction(() => repo.recordApprovalVote(voteInput));
+    if (!recorded) throw conflict("A vote by this approver is already recorded");
+    const votes = repo.approvalVotes(row.id);
+    return {
+      kind: "quorum_pending",
+      approval: repo.approvalById(row.id) as ApprovalRow,
+      quorum: quorumStateOf(quorum, votes),
+      idempotent: false,
+    };
+  }
+
   const updated = repo.transaction(() => {
+    if (voteInput) {
+      const recorded = repo.recordApprovalVote(voteInput);
+      if (!recorded) throw conflict("A vote by this approver is already recorded");
+    }
     const decided = repo.decideApproval({
       id: row.id,
       status: outcome === "approve" ? "approved" : "refused",
@@ -642,7 +759,9 @@ export async function decideApproval(
     const digest = approvalRecordDigest(decided);
     repo.setApprovalDigest(row.id, digest);
     const finalRow = repo.approvalById(row.id) as ApprovalRow;
-    const dto = redactSecrets(toApprovalDto(finalRow, now));
+    const dto = redactSecrets(
+      toApprovalDto(finalRow, now, quorum ? repo.approvalVotes(finalRow.id) : []),
+    );
     repo.appendApprovalAudit({
       id: auditId,
       workspaceId: row.workspaceId,
