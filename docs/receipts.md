@@ -169,7 +169,16 @@ primitives in `src/receipts/merkle.ts`.
   embeds it per record. `verifyGuardDecisionReceipt` verifies offline and can
   bind the payload to the originating decision. The log head is pinned with a
   signed `dirgha.guard.decision-log.head.v1` record (`count` + `head`), which
-  is what makes prefix truncation detectable; see `docs/GUARD.md` §3.
+  is what makes prefix truncation detectable; see `docs/GUARD.md` §3. WASM
+  gate verdicts become canonical decisions through
+  `src/safety/guard/wasm-gate.ts` (`enforceWasmGate`), so a `lokahi_gate.wasm`
+  allow/deny is receipted by the same signer path and verifies offline; a
+  receipt write failure fails closed with `guard.audit_unavailable`.
+  `dirgha guard pin-head` writes the head pin file atomically and
+  `dirgha guard verify-head` verifies it offline (PASS/FAIL) and binds it to a
+  log's count + head. Not covered: external anchoring or timestamping of the
+  pin, and no Rust host gate emits `guard.decision` in this tree
+  (`crates/lokahi-gate` uses its own `GateVerdict`/`AuditLedger`).
 * **Guard rule proposals** (`src/security/findings-to-rule.ts`): a scan
   finding maps to a `deny`/`ask` rule proposal bound to a `policy_override`
   approval by digest. Approval emits `guard.rule-approved` and application
