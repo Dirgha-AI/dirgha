@@ -142,6 +142,78 @@ The GitHub workflow `.github/workflows/cli-startup-bench.yml` is **report-only**
 shared and wall-clock gates there are flaky, so it uploads the report and does not block merges. The
 hard gate is the local command above on a host you control.
 
+## What the launcher actually spends (profiled, not guessed)
+
+Measured 2026-12-22 on the same 2-vCPU shared host at load average **15–17.5**, Node v22.23.5,
+13 runs per workload. Method, in order: `node --cpu-prof` on `--version`; then in-process
+`performance.now()` marks injected into a copy of `bin/dirgha.mjs` (`first statement` → `module init
+done` → `main()` → output); then 9 interleaved A/B pairs of the pre-change and post-change launcher.
+
+**CPU profile of `node bin/dirgha.mjs --version`** (313 ms sampled, 9 profile nodes):
+
+| Self time | Frame |
+|---|---|
+| 184.0 ms | `loadAndTranslate` (`node:internal/modules/esm/loader`) — Node translating modules |
+| 99.3 ms | `getCanBeRequiredByUsersWithoutScheme` (`node:internal/bootstrap/realm`) — Node bootstrap |
+| 11.8 ms | `(program)` — the launcher's own JavaScript |
+| 6.6 ms | `(garbage collector)` |
+| < 5 ms | `onImport.tracePromise`, `internalBinding`, stream setup, `read` |
+
+283 of 313 ms is Node's own bootstrap and module translation. The launcher's JavaScript is ~12 ms in
+that (sampling-inflated) run; the marks put it at **~1.5 ms warm**:
+
+| Mark | Warm runs | First run in session |
+|---|---|---|
+| first statement (after imports) | 0.92–1.29 ms | **284.09 ms** |
+| `package.json` read + parse | +0.55–0.66 ms | +2.34 ms |
+| `isMain` realpath checks | +0.25 ms | +0.28 ms |
+| `main()` prints and exits | +0.53 ms | +0.54 ms |
+
+So: **`--version` is at the Node floor.** The warm path is ~2.5 ms of process work, of which 0.65 ms
+was an eager `package.json` read and the rest is unavoidable (locating the install root, deciding
+whether the file was invoked as `main`, printing). The 284 ms on the first run of a session is spent
+*before the launcher's first statement* — page-cache misses and one-off module compilation, not
+anything this repo can delete. That is also the honest explanation for the "0.58 s quiet-host" and
+"1601 ms loaded-host" numbers being the same code.
+
+### Reduction in this change
+
+Two costs were provably eager and avoidable, and both are now deferred to first use:
+
+1. **`package.json` read + `JSON.parse` (11 KB) at module top.** `--help`, `connect`, `demo`, and the
+   gateway never print a version. It is now a memoised `pkgVersion()` accessor, so `--version`,
+   `doctor` and `--self-test` pay it once and everything else pays nothing.
+2. **`node:child_process` imported at boot.** `spawnSync` is reached only by the gateway/native-kernel
+   dispatch, so the module is loaded by `loadChildProcess()` on that path. `--version`, `--help`,
+   `doctor`, `connect` and `demo` no longer translate the child-process graph.
+
+Both are guarded statically in `src/cli/__tests__/startup-lazy.test.ts` (no `spawnSync` static import,
+no top-level `package.json` read, `help-text.ts` still import-free), alongside the existing
+manifest/barrel guards.
+
+### Before/after on this host, and why no win is claimed
+
+Same command, same host, 13 runs each, load average 17.5 before and 15.8 after:
+
+| Workload | Before median | Before p95 | After median | After p95 |
+|---|---|---|---|---|
+| `version` | 903.3 ms | 1791.9 ms | 1094.5 ms | 2396.9 ms |
+| `help` | 1010.0 ms | 2207.0 ms | 887.3 ms | 1600.7 ms |
+
+The two workloads moved in opposite directions. That is the honest reading: **the wall-clock effect
+is inside the noise, and this change does not claim one.** The interleaved A/B makes the point
+sharply — the *unmodified* prefix (the mark immediately after the import block, identical in both
+files) measured 1.30 ms before and 2.12 ms after, a 0.8 ms gap in code that had not changed. Any
+method on this host resolves at ±1 ms at best, so "the launcher got faster" cannot be measured here;
+only "the launcher no longer does work it does not need" can be, and that is what the module-graph
+tests assert.
+
+`bench/cli-startup-baseline.json` is deliberately **unchanged**. Its contract is "the artifact as
+measured", and a re-measure on this host would record scheduler contention, not the CLI (its own
+rationale already documents 2.4x drift between sessions). Rewriting it on a loaded host would trade a
+generous, honest threshold for a tight, noisy one — a gate that fails on neighbours. Re-baseline from
+a quiet host or a clean VM.
+
 ## Packaged sidecar stress harness
 
 `desktop-sidecar-stress.py` measures the frozen `deepcode-app-server` executable over its real
