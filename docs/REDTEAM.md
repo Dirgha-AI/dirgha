@@ -232,10 +232,13 @@ Guard rules, or run a mutation engine. A valid archive entry attests that the
 caller supplied and signed the recorded evidence and that the approvals
 verified against the supplied approver keys; it is not a claim that the
 measured attack-success-rate or utility numbers came from a live model or a
-production corpus. Tests use deterministic fixture keys and offline fixtures,
-not real Dirgha identity keys or live model calls, and a sidecar head anchor
-is only as trustworthy as where a caller stores an external copy of the head
-hash.
+production corpus. The CLI `archive record` / `archive rollback` surface
+does not create tickets or approver keys for the caller: recording requires
+an already-complete approval evidence set, and the library functions remain
+the only way to construct one programmatically. Tests use deterministic
+fixture keys and offline fixtures, not real Dirgha identity keys or live
+model calls, and a sidecar head anchor is only as trustworthy as where a
+caller stores an external copy of the head hash.
 
 ## Honest limits
 
@@ -266,6 +269,19 @@ dirgha redteam self-audit --corpus=browser-qa-contract --no-self-test --json
 # verification. Refuses to append to an existing campaign artifact.
 dirgha redteam campaign
 dirgha redteam verify .dirgha/redteam/campaign
+
+# Self-modification archive: metadata-only listing, offline verification,
+# and approval-bound append of an accepted upgrade or rollback.
+dirgha redteam archive list .dirgha/redteam/archive
+dirgha redteam archive verify .dirgha/redteam/archive --key=public-key.pem
+dirgha redteam archive verify .dirgha/redteam/archive \
+  --trust-store=trust-store.json --json
+dirgha redteam archive record .dirgha/redteam/archive \
+  --input=entry.json --signing-key=private-key.pem --key-id=<key-id> \
+  --at=<iso> --nonce=<hex>
+dirgha redteam archive rollback .dirgha/redteam/archive \
+  --entry=<entry-id> --input=rollback.json --signing-key=private-key.pem \
+  --key-id=<key-id> --at=<iso> --nonce=<hex>
 ```
 
 `catalog` reports exactly what the catalog can back. On the current tree:
@@ -309,3 +325,67 @@ Campaign artifacts land in `.dirgha/redteam/campaign` (or `--out=<dir>`);
 `verify <dir>` re-checks one offline. `--at=<iso>` verifies at a chosen
 instant when a scope window is being reproduced; the default is the fixture
 clock the CLI writes with.
+
+### Archive CLI
+
+`archive list <dir> [--json]` reads the archive through `readArchive` and
+prints only entry metadata: `sequence`, `entryId`, `event`, `kind`, recorded
+`status`, derived `effectiveStatus`, `score`, `scoreDelta`,
+`referenceEntryId`, `rollbackOf`, `entryHash` and `patchSha256`. It never
+prints titles, summaries, approval evidence, tickets, key material or raw file
+lines. The JSON envelope (`schema: "dirgha.redteam.cli.archive.list.v1"`)
+also carries `count`, `headEntryHash`, `errors`, `pass` and `reason`. Exit 0
+when the archive reads cleanly, 1 when it is missing, malformed or unreadable
+(named reason), 2 on usage errors.
+
+`archive verify <dir> [--key=<public-key.pem>] [--trust-store=<store.json>]
+[--expected-count=<n>] [--expected-head=<sha256>] [--json]` calls
+`verifyArchive` and prints PASS/FAIL with the entry and verified-entry counts,
+head hash, trust mode and every named error. Trust follows the
+`dirgha receipt verify` conventions:
+
+- `--key=<public-key.pem>` pins one Ed25519 public key (PEM, or any key form
+  `CryptoKeyInput` accepts) for every archive receipt signature;
+- `--trust-store=<store.json>` loads a `dirgha.trust-store/v1` JSON document
+  and resolves each receipt's `key_id` through it (this path also honours
+  key `not_before` / `revoked_at` and status);
+- when both are supplied the trust-store resolver takes precedence; when
+  neither is supplied verification fails closed with `trust_store_required`
+  (exit 1), it never auto-trusts.
+- `--expected-count` and `--expected-head` are optional external checkpoints
+  checked against the parsed entries in addition to `archive.head.json`, so a
+  tail truncation or reordered/rewritten head fails with `archive_truncated`
+  or `archive_head_mismatch`.
+- A missing key file fails closed as `archive_key_read_failed`; an unreadable
+  or malformed trust store fails closed as `archive_trust_store_invalid`.
+  Verification errors are named reasons (`entry[<n>]:...`, chain and signature
+  reasons, `archive_missing`, etc.) and no archive contents are printed.
+
+`archive record` and `archive rollback` append through `recordAcceptedUpgrade`
+and `recordRollback`:
+
+- `record <dir> --input=<entry.json> --signing-key=<private-key.pem>
+  --key-id=<id> [--trust-store=<store.json>] [--at=<iso>] [--nonce=<hex>]
+  [--json]` appends an accepted upgrade. The input JSON carries the `kind`,
+  `title`, `summary`, `patchSha256`, optional `baseCommit` / `baseVersion`,
+  `measurementContext`, `metrics`, optional `scoreDelta` / `referenceEntryId`,
+  complete `approvals`, and `rollback` reference.
+- `rollback <dir> --entry=<entry-id> --input=<rollback.json>
+  --signing-key=<private-key.pem> --key-id=<id> [--trust-store=<store.json>]
+  [--at=<iso>] [--nonce=<hex>] [--json]` appends a rollback event for an
+  accepted upgrade; the input JSON carries `rollback`, complete `approvals`,
+  and optional `title` / `summary`.
+- The CLI is approval-bound and never mints approvals: the `approvals` object
+  must already contain the registered approver public keys, the `m`/`n`/`ttl`
+  config and signatures over S2 tickets bound to the entry's `patchSha256`
+  (mint them beforehand with `createArchiveApprovalTicket` or the S2
+  tooling). Signing keys are read from files, never printed, and `--at` /
+  `--nonce` are only passed when supplied (otherwise the library uses its
+  clock and a random nonce). `--trust-store` is used to verify an existing
+  archive whose signer keys are not the pinned signer key; without it the
+  signing key's derived public key verifies the existing chain.
+- Success emits `schema: "dirgha.redteam.cli.archive.record.v1"` or
+  `schema: "dirgha.redteam.cli.archive.rollback.v1"` with the appended entry
+  metadata and exits 0. A refusal (bad spec, insufficient quorum, digest
+  mismatch, existing tampered chain, missing signer key, etc.) prints the
+  named reason, writes nothing, and exits 1; missing flags exit 2.
