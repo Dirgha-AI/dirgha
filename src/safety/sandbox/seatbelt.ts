@@ -13,6 +13,7 @@ import type {
   SandboxResult,
 } from "./iface.js";
 import { runDirect } from "./noop.js";
+import { egressReportForTier, effectiveNetworkAllowed } from "./egress.js";
 
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
@@ -48,6 +49,7 @@ export class SeatbeltSandbox implements SandboxAdapter {
         ? "macOS sandbox-exec available (process-level Seatbelt profile)"
         : `macOS sandbox-exec not found or not executable at ${SANDBOX_EXEC}`,
       capabilities: this.capabilities(),
+      egress: egressReportForTier("seatbelt"),
     };
   }
 
@@ -74,7 +76,14 @@ function buildProfile(opts: SandboxExecOptions): string {
   const write = (opts.writablePaths ?? [opts.cwd])
     .map((p) => `(subpath "${escape(p)}")`)
     .join(" ");
-  const net = opts.networkAllowed ? "(allow network*)" : "(deny network*)";
+  // Seatbelt cannot filter destinations: an allowlist request is narrowed to
+  // a wholesale deny rather than widening to (allow network*).
+  const networkAllowed = effectiveNetworkAllowed(
+    "seatbelt",
+    opts.networkAllowed,
+    opts.egressPolicy,
+  );
+  const net = networkAllowed ? "(allow network*)" : "(deny network*)";
   return `
 (version 1)
 (deny default)

@@ -34,6 +34,11 @@ import {
   isKnownSandboxPlatform,
   type SandboxAdapter,
 } from "./iface.js";
+import {
+  parseEgressPolicy,
+  type EgressPolicy,
+  type EgressPolicyInput,
+} from "./egress.js";
 
 /**
  * User-controlled sandbox mode. `off` runs commands with no containment
@@ -52,6 +57,11 @@ export interface SandboxPolicy {
    * after resolution.
    */
   networkAllowed: boolean;
+  /**
+   * Optional egress allowlist. Default-deny by construction; attached only
+   * when explicitly configured or supplied through the environment.
+   */
+  egress?: EgressPolicy;
 }
 
 export const DEFAULT_SANDBOX_POLICY: SandboxPolicy = {
@@ -96,7 +106,25 @@ export function parseSandboxNetwork(
 export interface ResolveSandboxPolicyInput {
   mode?: string | SandboxMode;
   networkAllowed?: boolean;
+  /** Explicit egress policy (validated here, at configuration time). */
+  egress?: EgressPolicyInput;
   env?: Record<string, string | undefined>;
+}
+
+function resolveEgress(
+  input: ResolveSandboxPolicyInput,
+  env: Record<string, string | undefined>,
+): EgressPolicy | undefined {
+  const explicit = input.egress;
+  const envAllow = env.DIRGHA_SANDBOX_EGRESS_ALLOW;
+  const envLoopback = env.DIRGHA_SANDBOX_EGRESS_LOOPBACK;
+  if (explicit === undefined && envAllow === undefined && envLoopback === undefined) {
+    return undefined;
+  }
+  // Invalid entries throw here, before any command is built - never inside
+  // an adapter's exec path.
+  if (explicit !== undefined) return parseEgressPolicy(explicit);
+  return parseEgressPolicy({ allow: envAllow, loopback: envLoopback });
 }
 
 /**
@@ -111,14 +139,17 @@ export function resolveSandboxPolicy(
   const env = input.env ?? process.env;
   const rawMode = input.mode ?? env.DIRGHA_SANDBOX_MODE;
   const mode: SandboxMode = isSandboxMode(rawMode) ? rawMode : "off";
-  if (mode !== "auto") {
-    return { mode, networkAllowed: false };
+  const egress = resolveEgress(input, env);
+  let networkAllowed = false;
+  if (mode === "auto") {
+    networkAllowed =
+      input.networkAllowed ??
+      parseSandboxNetwork(env.DIRGHA_SANDBOX_NETWORK) ??
+      false;
   }
-  const networkAllowed =
-    input.networkAllowed ??
-    parseSandboxNetwork(env.DIRGHA_SANDBOX_NETWORK) ??
-    false;
-  return { mode, networkAllowed };
+  const policy: SandboxPolicy = { mode, networkAllowed };
+  if (egress !== undefined) policy.egress = egress;
+  return policy;
 }
 
 /**
@@ -138,6 +169,7 @@ export function policyFromContext(ctx: {
     return resolveSandboxPolicy({
       mode: ctx.sandboxPolicy.mode,
       networkAllowed: ctx.sandboxPolicy.networkAllowed,
+      egress: ctx.sandboxPolicy.egress,
       env: {},
     });
   }

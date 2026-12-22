@@ -10,6 +10,12 @@
  * seatbelt) share the host kernel and are NOT VM-grade isolation.
  */
 
+import type {
+  EgressEnforcement,
+  EgressPolicy,
+  EgressReport,
+} from "./egress.js";
+
 export type SandboxPlatform =
   | 'macos'
   | 'linux'
@@ -115,6 +121,12 @@ export interface SandboxDescriptor {
   /** Human-readable reason for the availability answer. */
   reason: string;
   capabilities: SandboxCapabilities;
+  /**
+   * Honest egress-allowlist answer for this tier on this host. Never
+   * `enforced` unless the tier actually filters destinations and proved it
+   * with a probe (see egress.ts).
+   */
+  egress: EgressReport;
 }
 
 export interface SandboxExecOptions {
@@ -124,6 +136,12 @@ export interface SandboxExecOptions {
   readOnlyPaths?: string[];
   writablePaths?: string[];
   networkAllowed: boolean;
+  /**
+   * Optional egress allowlist request. Default-deny by construction; a tier
+   * that cannot filter destinations narrows it to a full network deny rather
+   * than running with unrestricted egress (see planEgress in egress.ts).
+   */
+  egressPolicy?: EgressPolicy;
   timeoutMs: number;
   signal?: AbortSignal;
 }
@@ -145,6 +163,14 @@ export interface SandboxAdapter {
   capabilities?(): SandboxCapabilities;
   /** Honest availability + reason + capabilities. */
   describe?(): Promise<SandboxDescriptor>;
+  /**
+   * Egress-allowlist enforcement claim for this adapter. Defaults to the
+   * declared per-tier value. An `enforced` claim additionally requires
+   * `probeEgress()` to pass, or `describeSandboxAdapter` refuses the claim.
+   */
+  egressEnforcement?(): EgressEnforcement;
+  /** Required when `egressEnforcement()` returns `enforced`. */
+  probeEgress?(policy?: EgressPolicy): Promise<boolean>;
   exec(opts: SandboxExecOptions): Promise<SandboxResult>;
 }
 

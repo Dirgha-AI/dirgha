@@ -1,4 +1,5 @@
 export * from './iface.js';
+export * from './egress.js';
 export * from './capabilities.js';
 export * from './cgroup.js';
 export * from './seccomp.js';
