@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createInkApprovalBus } from '../ink/ink-approval-bus.js';
+import { createInkApprovalBus, withQuorumProgress } from '../ink/ink-approval-bus.js';
 import { createTuiApprovalBus } from '../approval.js';
 import type { ApprovalRequest } from '../ink/components/ApprovalPrompt.js';
 import {
@@ -776,5 +776,43 @@ describe('TUI approval: live quorum progress', () => {
       allowed: false,
       status: 'timeout',
     });
+  });
+});
+
+describe('TUI approval: quorum progress request transform', () => {
+  const opening: ApprovalRequest = {
+    id: 'req-p',
+    tool: TOOL,
+    summary: 'summary',
+    approvalId: 'approval-p',
+    approvalMode: 'record',
+    quorum: { required: 2, met: 0, approvers: [] },
+  };
+
+  it('replaces only the quorum snapshot and leaves the request intact', () => {
+    const next = withQuorumProgress(opening, {
+      approvalId: 'approval-p',
+      status: 'pending',
+      quorum: { required: 2, met: 1, approvers: ['steward-a'] },
+    });
+    expect(next).toMatchObject({
+      id: 'req-p',
+      tool: TOOL,
+      approvalId: 'approval-p',
+      approvalMode: 'record',
+      quorum: { required: 2, met: 1, approvers: ['steward-a'] },
+    });
+    // The opening snapshot is immutable input.
+    expect(opening.quorum).toMatchObject({ met: 0, approvers: [] });
+  });
+
+  it('drops the quorum block when the record carries none', () => {
+    const next = withQuorumProgress(opening, {
+      approvalId: 'approval-p',
+      status: 'denied',
+      quorum: null,
+    });
+    expect(next.quorum).toBeUndefined();
+    expect(next.approvalMode).toBe('record');
   });
 });
