@@ -173,12 +173,30 @@ Behaviour (`createGuardDecisionLog`):
   A valid log resumes at `last.seq + 1` and `prevHash = last.hash`.
 - `append()` calls are serialized in call order. One log instance (including a
   custom `writer` log) runs its appends one at a time; file-backed logs also
-  serialize per resolved path within the process and re-read/verify the file
-  under that lock, so separate instances on the same path chain from the
-  latest record instead of forking. The per-path queue is cleaned up when its
-  last append settles (no `close()` is required). Limits: separate processes
-  writing the same file are not coordinated, and a failing append does not
-  advance in-memory state, write a partial record, or poison later appends.
+  serialize per resolved path within the process and then take a cross-process
+  sidecar lock (`<resolved log path>.lock`, created atomically with
+  `O_CREAT | O_EXCL`) around the read/verify + chain + write critical section,
+  re-reading/verifying the file under that lock. Separate instances and
+  separate OS processes on the same resolved path therefore chain from the
+  latest record instead of forking or losing records. The lock file records
+  the owner PID, acquisition timestamp and a random token. Acquisition retries
+  with bounded backoff (10 ms doubling to 100 ms) for up to 10 s
+  (`GUARD_LOG_LOCK_TIMEOUT_MS`) and fails closed with
+  `GuardDecisionLogLockError` (`guard_decision_log_lock_timeout`) rather than
+  writing unlocked. A lock whose owner PID is no longer alive is stale
+  immediately; any lock older than 30 s (`GUARD_LOG_LOCK_STALE_MS`) is stale
+  too (covering crashed owners and PID reuse). Stale recovery atomically moves
+  the lock out of the acquisition path and only deletes it when its bytes
+  still match the stale snapshot; release only removes a lock whose token
+  matches the one this append acquired, and runs on both success and failure.
+  The per-path queue is cleaned up when its last append settles (no `close()`
+  is required). A failing append does not advance in-memory state, write a
+  partial record, or poison later appends. Limits: the lock assumes local
+  filesystem `O_EXCL`/`rename` semantics and a shared wall clock, so NFS or
+  clock-skewed hosts are not coordinated; a live process holding a lock longer
+  than the 30 s stale threshold can have it reclaimed (PID reuse is handled
+  only by that age threshold); and paths are canonicalized with `path.resolve`,
+  not `realpath`, so symlink aliases to the same file use different locks.
 - Each append also writes one `permission_decision` entry through the existing
   decision-audit writer (`src/safety/decision-audit.ts`), carrying a `guard`
   link (`schema`, `seq`, `hash`, `prevHash`, `traceId`, `traceHash`,

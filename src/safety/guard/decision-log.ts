@@ -15,6 +15,11 @@
  * Optional per-record canonical receipts (`receipts.signer`) and Ed25519 head
  * pins (`createGuardDecisionLogHead`) reuse the Dirgha Receipts envelope and
  * trust-store verification path.
+ *
+ * Appends serialize per resolved path in-process; file-backed appends also
+ * take a cross-process sidecar lock (`<resolvedPath>.lock`, see
+ * `decision-log-lock.ts`) around the read/verify + chain + write critical
+ * section.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -52,12 +57,18 @@ import {
   type GuardMaskOptions,
 } from "./masking.js";
 import {
+  acquireGuardDecisionLogLock,
+  type GuardDecisionLogLockOptions,
+} from "./decision-log-lock.js";
+import {
   GUARD_DECISION_LOG_SCHEMA,
   type GuardCall,
   type GuardDecision,
   type GuardEffect,
   type GuardMaskingSummary,
 } from "./types.js";
+
+export * from "./decision-log-lock.js";
 
 export const GUARD_DECISION_LOG_VERSION = 1 as const;
 export const GENESIS_HASH = "GENESIS";
@@ -164,6 +175,8 @@ export interface GuardDecisionLogOptions {
   receipts?: GuardReceiptConfig;
   /** Pin applied when opening an existing log and as defaults for verify(). */
   pin?: GuardLogVerifyOptions;
+  /** Cross-process append-lock timing and test overrides. */
+  lock?: GuardDecisionLogLockOptions;
 }
 
 export interface GuardLogVerifyOptions extends SignatureTrustOptions {
@@ -576,12 +589,14 @@ export function createGuardDecisionLog(
       ...(opts.now ? { now: opts.now } : {}),
     });
 
+  const resolvedFilePath = filePath ? resolve(filePath) : null;
+
   const writeLine = async (line: string): Promise<void> => {
     if (opts.writer) {
       await opts.writer(line);
       return;
     }
-    const target = filePath ?? defaultGuardLogPath();
+    const target = resolvedFilePath ?? resolve(defaultGuardLogPath());
     await mkdir(dirname(target), { recursive: true });
     await appendFile(target, line, "utf8");
   };
@@ -591,130 +606,153 @@ export function createGuardDecisionLog(
       ? GENESIS_HASH
       : (records[records.length - 1] as GuardDecisionLogRecord).hash;
 
-  const appendQueueKey: unknown = filePath
-    ? resolve(filePath)
-    : Symbol("guard-decision-log-writer");
+  const appendQueueKey: unknown =
+    resolvedFilePath ?? Symbol("guard-decision-log-writer");
 
   const append = (
     input: GuardLogAppendInput,
   ): Promise<GuardDecisionLogRecord> =>
     runSerialized(appendQueueKey, async () => {
-      // File-backed logs re-read under the queue lock so a second instance on
-      // the same resolved path in this process chains from the latest record
-      // instead of forking the chain from its construction-time snapshot.
-      if (filePath) {
-        let text = "";
-        try {
-          text = await readFile(filePath, "utf8");
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-        }
-        const parsed = parseDecisionLogText(text);
-        if (parsed.error) {
-          throw new Error(`guard_decision_log_invalid: ${parsed.error}`);
-        }
-        const verification = verifyDecisionLogRecords(parsed.records);
-        if (!verification.valid) {
-          throw new Error(
-            `guard_decision_log_invalid: ${verification.reason ?? "invalid_chain"}`,
+      let releaseLock: (() => Promise<void>) | undefined;
+      let primaryError: unknown;
+      let record!: GuardDecisionLogRecord;
+      try {
+        // File-backed logs are serialized within this process by the queue
+        // above, then take a cross-process sidecar lock before re-reading and
+        // verifying the file so separate OS processes on the same resolved path
+        // chain from the latest record instead of forking the chain.
+        if (resolvedFilePath !== null) {
+          const lock = await acquireGuardDecisionLogLock(
+            resolvedFilePath,
+            opts.lock,
           );
+          releaseLock = lock.release;
+          let text = "";
+          try {
+            text = await readFile(resolvedFilePath, "utf8");
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+          }
+          const parsed = parseDecisionLogText(text);
+          if (parsed.error) {
+            throw new Error(`guard_decision_log_invalid: ${parsed.error}`);
+          }
+          const verification = verifyDecisionLogRecords(parsed.records);
+          if (!verification.valid) {
+            throw new Error(
+              `guard_decision_log_invalid: ${verification.reason ?? "invalid_chain"}`,
+            );
+          }
+          records.length = 0;
+          records.push(...parsed.records);
         }
-        records.length = 0;
-        records.push(...parsed.records);
-      }
 
-      const decision = input.decision;
-      const call = input.call;
-      const toolMask = maskGuardString(call.tool ?? "", maskOptions);
-      const actionMask = maskGuardString(String(call.action ?? ""), maskOptions);
-      const resourceMask = maskGuardString(call.target ?? "", maskOptions);
-      const reasonMask = maskGuardString(decision.reason ?? "", maskOptions);
-      const actorMask =
-        call.actor !== undefined
-          ? maskGuardString(call.actor, maskOptions)
+        const decision = input.decision;
+        const call = input.call;
+        const toolMask = maskGuardString(call.tool ?? "", maskOptions);
+        const actionMask = maskGuardString(String(call.action ?? ""), maskOptions);
+        const resourceMask = maskGuardString(call.target ?? "", maskOptions);
+        const reasonMask = maskGuardString(decision.reason ?? "", maskOptions);
+        const actorMask =
+          call.actor !== undefined
+            ? maskGuardString(call.actor, maskOptions)
+            : undefined;
+        const inputsMask = maskGuardRecord(decision.trace.inputs ?? {}, maskOptions);
+
+        const totalRedactions =
+          decision.trace.masking.redactions +
+          inputsMask.redactions +
+          toolMask.redactions +
+          actionMask.redactions +
+          resourceMask.redactions +
+          reasonMask.redactions +
+          (actorMask?.redactions ?? 0);
+        const masking: GuardMaskingSummary = {
+          applied: totalRedactions > 0,
+          redactions: totalRedactions,
+        };
+
+        const seq = records.length;
+        const prevHash = currentHead();
+        const ts = now().toISOString();
+        // Built before anything is written: a signing failure rejects the append
+        // and the adapter then downgrades allow/ask to deny (fail closed).
+        const receipt = receiptsEnabled
+          ? emitGuardDecisionReceipt({
+              decision,
+              module: input.module,
+              signer: receiptConfig!.signer!,
+              issuedAt: receiptConfig!.issuedAt?.() ?? ts,
+              nonce: receiptNonce(),
+            })
           : undefined;
-      const inputsMask = maskGuardRecord(decision.trace.inputs ?? {}, maskOptions);
+        const base: Omit<GuardDecisionLogRecord, "hash"> = {
+          schema: GUARD_DECISION_LOG_SCHEMA,
+          v: GUARD_DECISION_LOG_VERSION,
+          seq,
+          prevHash,
+          ts,
+          decisionId: input.decisionId ?? newId(),
+          policyVersion: decision.policyVersion,
+          module: input.module,
+          tool: toolMask.value,
+          action: actionMask.value,
+          resource: resourceMask.value,
+          effect: decision.effect,
+          ruleIds: [...decision.ruleIds].sort(),
+          reason: reasonMask.value,
+          inputs: inputsMask.value,
+          traceId: decision.trace.traceId,
+          traceHash: decision.trace.traceHash,
+          masking,
+          ...(receipt !== undefined ? { receipt } : {}),
+          ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+          ...(input.callId !== undefined
+            ? { callId: input.callId }
+            : call.id !== undefined
+              ? { callId: call.id }
+              : {}),
+          ...(actorMask !== undefined ? { actor: actorMask.value } : {}),
+        };
+        const hash = computeDecisionLogRecordHash(base);
+        record = { ...base, hash };
 
-      const totalRedactions =
-        decision.trace.masking.redactions +
-        inputsMask.redactions +
-        toolMask.redactions +
-        actionMask.redactions +
-        resourceMask.redactions +
-        reasonMask.redactions +
-        (actorMask?.redactions ?? 0);
-      const masking: GuardMaskingSummary = {
-        applied: totalRedactions > 0,
-        redactions: totalRedactions,
-      };
-
-      const seq = records.length;
-      const prevHash = currentHead();
-      const ts = now().toISOString();
-      // Built before anything is written: a signing failure rejects the append
-      // and the adapter then downgrades allow/ask to deny (fail closed).
-      const receipt = receiptsEnabled
-        ? emitGuardDecisionReceipt({
-            decision,
-            module: input.module,
-            signer: receiptConfig!.signer!,
-            issuedAt: receiptConfig!.issuedAt?.() ?? ts,
-            nonce: receiptNonce(),
-          })
-        : undefined;
-      const base: Omit<GuardDecisionLogRecord, "hash"> = {
-        schema: GUARD_DECISION_LOG_SCHEMA,
-        v: GUARD_DECISION_LOG_VERSION,
-        seq,
-        prevHash,
-        ts,
-        decisionId: input.decisionId ?? newId(),
-        policyVersion: decision.policyVersion,
-        module: input.module,
-        tool: toolMask.value,
-        action: actionMask.value,
-        resource: resourceMask.value,
-        effect: decision.effect,
-        ruleIds: [...decision.ruleIds].sort(),
-        reason: reasonMask.value,
-        inputs: inputsMask.value,
-        traceId: decision.trace.traceId,
-        traceHash: decision.trace.traceHash,
-        masking,
-        ...(receipt !== undefined ? { receipt } : {}),
-        ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
-        ...(input.callId !== undefined
-          ? { callId: input.callId }
-          : call.id !== undefined
-            ? { callId: call.id }
-            : {}),
-        ...(actorMask !== undefined ? { actor: actorMask.value } : {}),
-      };
-      const hash = computeDecisionLogRecordHash(base);
-      const record: GuardDecisionLogRecord = { ...base, hash };
-
-      await writeLine(`${JSON.stringify(record)}\n`);
-      records.push(record);
+        await writeLine(`${JSON.stringify(record)}\n`);
+        records.push(record);
+      } catch (err) {
+        primaryError = err;
+        throw err;
+      } finally {
+        // Release only the lock we acquired, on both success and failure. A
+        // release error must not mask the append's own error.
+        if (releaseLock !== undefined) {
+          try {
+            await releaseLock();
+          } catch (releaseErr) {
+            if (primaryError === undefined) throw releaseErr;
+          }
+        }
+      }
 
       await audit.record({
         ts: record.ts,
         kind: "permission_decision",
         ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
         ...(record.callId !== undefined ? { callId: record.callId } : {}),
-        tool: toolMask.value,
-        action: actionMask.value,
-        resource: resourceMask.value,
-        decision: decision.effect,
+        tool: record.tool,
+        action: record.action,
+        resource: record.resource,
+        decision: input.decision.effect,
         resolution:
           input.resolution ??
-          (decision.effect === "deny" ? "hard_deny" : "policy"),
-        ruleIds: [...decision.ruleIds].sort(),
+          (input.decision.effect === "deny" ? "hard_deny" : "policy"),
+        ruleIds: [...input.decision.ruleIds].sort(),
         mode: input.mode ?? "act",
         approvalMode: input.approvalMode ?? "ask",
         sandbox: input.sandbox ?? { mode: "off", networkAllowed: false },
         writableRoots: input.writableRoots ?? [],
         latencyMs: input.latencyMs ?? 0,
-        reason: reasonMask.value,
+        reason: record.reason,
         guard: {
           schema: GUARD_DECISION_LOG_SCHEMA,
           seq: record.seq,
@@ -733,8 +771,8 @@ export function createGuardDecisionLog(
     verifyOpts: GuardLogVerifyOptions = {},
   ): Promise<GuardLogVerifyResult> => {
     const merged: GuardLogVerifyOptions = { ...(opts.pin ?? {}), ...verifyOpts };
-    if (filePath) {
-      const text = await readFile(filePath, "utf8").catch(() => "");
+    if (resolvedFilePath !== null) {
+      const text = await readFile(resolvedFilePath, "utf8").catch(() => "");
       return verifyDecisionLogText(text, merged);
     }
     return verifyDecisionLogRecords(records, merged);
