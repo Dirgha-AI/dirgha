@@ -34,6 +34,11 @@ import type {
 import { runDirect } from "./noop.js";
 import { assertArgvOnly, rejectShellWrappers } from "./argv.js";
 import { resolveSandboxProfile, type SandboxProfile } from "./profile.js";
+import {
+  egressReportForTier,
+  effectiveNetworkAllowed,
+  type EgressPolicy,
+} from "./egress.js";
 
 /** Container runtimes tried in order when auto-detecting. */
 export const CONTAINER_RUNTIMES = ["docker", "podman"] as const;
@@ -105,6 +110,7 @@ export class ContainerSandbox implements SandboxAdapter {
       available,
       reason: detail,
       capabilities: this.capabilities(),
+      egress: egressReportForTier("container"),
     };
   }
 
@@ -137,6 +143,7 @@ export class ContainerSandbox implements SandboxAdapter {
       writablePaths: opts.writablePaths,
       readOnlyPaths: opts.readOnlyPaths,
       networkAllowed: opts.networkAllowed,
+      egressPolicy: opts.egressPolicy,
       command: opts.command,
     });
 
@@ -155,6 +162,8 @@ export interface BuildContainerArgvInput {
   /** Where caches/temp files go; defaults to a private run dir under the cwd. */
   scratchDir?: string;
   networkAllowed: boolean;
+  /** Optional allowlist request; only a filtering tier may keep network. */
+  egressPolicy?: EgressPolicy;
   command: string[];
 }
 
@@ -175,7 +184,14 @@ export function buildContainerArgv(input: BuildContainerArgvInput): string[] {
   const readOnly = input.readOnlyPaths ?? plan.readOnlyPaths;
 
   const argv: string[] = [input.runtime, "run", "--rm", "--init"];
-  argv.push("--network", input.networkAllowed ? "bridge" : "none");
+  // No container tier filters destinations today, so an allowlist request is
+  // narrowed to --network none instead of widening to bridge.
+  const networkAllowed = effectiveNetworkAllowed(
+    "container",
+    input.networkAllowed,
+    input.egressPolicy,
+  );
+  argv.push("--network", networkAllowed ? "bridge" : "none");
   argv.push("--workdir", input.cwd);
   for (const path of readOnly) {
     // Root is already mounted by the runtime; mounting "/" again is a no-op.

@@ -24,6 +24,7 @@
  */
 
 import type { SandboxAdapter, SandboxCapabilities, SandboxDescriptor, SandboxExecOptions, SandboxResult } from './iface.js';
+import { egressReportForTier } from './egress.js';
 
 const WINDOWS_UNAVAILABLE_CAPABILITIES: SandboxCapabilities = {
   fsIsolation: false,
@@ -49,6 +50,7 @@ export class WindowsSandbox implements SandboxAdapter {
       reason:
         'Windows containment unavailable: no JobObject or integrity-level helper has shipped',
       capabilities: this.capabilities(),
+      egress: egressReportForTier('windows-unavailable'),
     };
   }
 
