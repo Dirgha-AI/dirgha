@@ -271,7 +271,9 @@ row in the append-only `approval_votes` table keyed by `(approval_id,
 approver_id)`, and the record stays `pending` until `m` distinct approvers have
 voted approve (HTTP 202 with `quorum.met`). Deny wins and closes the record
 immediately. A duplicate approver vote is refused (409) unless the same
-idempotency key is replayed; a replayed vote never advances the count. Quorum
+idempotency key is replayed; a replayed vote never advances the count, and it
+stays idempotent even after another approver has completed the quorum (HTTP 200
+with `idempotent: true` and the record's current state, no second vote). Quorum
 insert and count run in one SQLite transaction, and progress is read from disk,
 so a restart keeps votes and completion. Malformed quorum (`m < 1`, `n < m`,
 non-integers) is rejected at intake (400); a malformed stored quorum is refused
