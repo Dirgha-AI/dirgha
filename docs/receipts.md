@@ -309,8 +309,10 @@ keep the TS-only token shapes.
   supplied. Engine rule ids are preserved, a decision with none gets a frozen
   `runtime_permission_allow|ask|deny` id, and a log or signing failure fails
   closed with `guard.audit_unavailable` (allow/ask -> deny, deny stays deny).
-  No default runtime call site has a signing identity, so records appear only
-  when a caller supplies a log.
+  `createToolExecutor` accepts the same `guardLog` option and awaits the engine's
+  `enforce*` path (or bridges a synchronous `PermissionEngine`) so builtin and
+  MCP-bridged tool calls record one decision each; no default runtime call site
+  has a signing identity, so records appear only when a caller supplies a log.
   `dirgha guard pin-head` writes the head pin file atomically and
   `dirgha guard verify-head` verifies it offline (PASS/FAIL) and binds it to a
   log's count + head. `pin-head --anchor` (or `anchor-head`) appends the pin

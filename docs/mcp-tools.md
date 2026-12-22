@@ -4,6 +4,8 @@
 
 Every call passes through the safety gate. Tools whose description starts with **Demo:** do not call real models, vendors or services, and their responses include `"simulated": true`.
 
+Client-side, when these tools are bridged into a local agent with `bridgeMcpTools`, `createToolExecutor` governs every call before dispatch: deny policy, approval-required refusal, and read-only mode blocking apply to MCP-bridged tools, and a Guard decision record plus receipt is appended for each executed call when the executor has a `guardLog`. The bridge itself performs no permission check and ignores its `ToolContext`; see `docs/GUARD.md` §4.
+
 Total: 24 tools.
 
 | Tool | Description | Inputs |

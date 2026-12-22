@@ -371,6 +371,25 @@ receipts for GuardEngine decisions and never calls the runtime engines, while
 the runtime engines' `enforce*` methods own receipts for their own decisions.
 The synchronous `check`/`checkCall` methods never append.
 
+### MCP-bridged tools
+
+`bridgeMcpTools` (`src/mcp/tool-bridge.ts`) turns each MCP tool into a local
+`Tool`. `toolFromMcp` ignores its `ToolContext` (`_ctx`) and performs no
+permission check itself; the enforcement layer is `createToolExecutor`
+(`src/tools/exec.ts`), which evaluates the permission engine before `runTool`
+/ `tool.execute` and refuses denied or unapproved calls without dispatching
+the MCP request.
+
+MCP servers advertise only `name`, `description` and `inputSchema` — there is
+no `readOnlyHint` — so external tool names are classified conservatively by
+`classifyToolNameAction` (`src/safety/tool-classification.ts`): read-like names
+classify as `read`, names with delete/exec/network/write tokens classify as
+that action (mutating tokens win over read tokens), and unknown names classify
+as `exec`. Both `extractToolIntent` (permission/Guard target) and
+`isMutatingToolCall` (plan/verify/ask gating) use this classification, so
+write-like and unknown MCP tools require approval and are blocked in read-only
+modes, while read-only MCP tools follow the read rules.
+
 ## 5. CLI
 
 ```bash
@@ -442,10 +461,20 @@ record (and `guard.decision` receipt) when the engine was created with a
 `GuardDecisionLog` (`guardLog` option). A log or signing failure fails closed:
 allow/ask become deny (`guard.audit_unavailable`) and an existing deny stays
 deny. The headless engine has no approval bus, so it only produces allow/deny.
-No default runtime call site (tool executor, daemon, ACP, `verify`/`ask`) has a
-signing identity, so nothing is receipted unless a caller passes a log; the
-guard CLI with `--runtime --log` is the wired path when a local Dirgha ID key
-exists.
+
+`createToolExecutor` accepts an optional `guardLog` in `ToolExecutorOptions`.
+When set, it is forwarded to the auto-wired runtime engine (so supplying
+`guardLog` alone activates the runtime engine even on the developer profile),
+and `execute` awaits the engine's `enforceCall`/`enforceCheck` so builtin and
+MCP-bridged tools produce exactly one Guard record per executed call. Engines
+that only implement the synchronous `PermissionEngine` contract are receipted
+by the executor through the same `enforceRuntimePermissionDecision` bridge,
+and executor-level plan-mode blocks are receipted directly. `checkPermission`
+stays synchronous and never appends. No default product entry point (daemon,
+ACP, `verify`/`ask`, interactive main) currently constructs or passes a
+`guardLog`; callers must supply one (with a signer on the log for receipts),
+and the guard CLI with `--runtime --log` remains the wired CLI path when a
+local Dirgha ID key exists.
 
 ## 6. Verification
 
@@ -454,6 +483,9 @@ npx vitest run src/safety/guard/__tests__/guard.test.ts \
   src/safety/guard/__tests__/runtime-receipts.test.ts \
   src/cli/subcommands/__tests__/guard.test.ts \
   src/cli/__tests__/guard-pin.test.ts
+npx vitest run src/mcp/__tests__/tool-bridge-governance.test.ts \
+  src/safety/__tests__/tool-classification.test.ts \
+  --config vitest.offline.config.ts --no-file-parallelism --maxWorkers=1
 npx tsc --noEmit -p tsconfig.json
 ```
 
@@ -470,6 +502,14 @@ signing failures (including ask -> deny), unchanged synchronous
 `check`/`checkCall` (no append), and single-owner receipts when an adapter
 enforce shares the same log. The CLI suite covers identity-backed receipts,
 `verify-log --head`, `check --wasm-gate` and `check --runtime`.
+`tool-bridge-governance.test.ts` drives real loopback `McpServer` /
+`DefaultMcpClient` / `bridgeMcpTools` tools through `createToolExecutor` and
+covers read-only allow, write/exec-like deny, builtin/MCP parity under one
+policy, approval refusal and one-shot approval, signed Guard receipts plus
+decision-audit entries for allow and deny, absent-engine defaults and
+`guardLog` auto-wiring, plan-mode blocking of write/exec/unknown MCP tools,
+fail-closed log/signing failures, and the fact that the bridge itself ignores
+`_ctx` and does not enforce permissions.
 
 ### Guard ↔ pinned WASM gate parity
 
