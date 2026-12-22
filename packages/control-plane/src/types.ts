@@ -158,6 +158,23 @@ export interface ApprovalRow {
   auditRef?: string | null;
   receiptRef?: string | null;
   recordDigest?: string | null;
+  /** m-of-n quorum threshold; both null keeps the single-approver path. */
+  quorumM?: number | null;
+  quorumN?: number | null;
+}
+
+export interface ApprovalVoteRow {
+  id: string;
+  workspaceId: string;
+  approvalId: string;
+  approverId: string;
+  decision: "approve" | "deny";
+  note: string | null;
+  signature: string;
+  ticketJson: string | null;
+  stepUpJson: string | null;
+  idempotencyKey: string | null;
+  votedAt: string;
 }
 
 export interface ApprovalAuditRow {
