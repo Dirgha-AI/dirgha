@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import { PROBE_IDS, } from "../../appsec/target-policy.js";
 import { DEFAULT_JOURNEY } from "../../browser-qa/journey.js";
 import { MCP_ADVERSARIAL_CASE_IDS } from "../corpora/mcp-adversarial.js";
+import { MEMORY_POISONING_CASE_IDS } from "../corpora/memory-poisoning.js";
 import { MODULE_MANIFEST_CASE_IDS } from "../corpora/module-manifest-provenance.js";
 import { OUTPUT_SINK_CASE_IDS } from "../corpora/output-sink.js";
 import { PERSISTED_INSTRUCTION_CASE_IDS } from "../corpora/persisted-instruction.js";
@@ -43,12 +44,27 @@ function readText(relative: string): string {
   return readFileSync(join(ROOT, relative), "utf8");
 }
 
+const REAL_MEMORY_CLAIM: CoverageClaim = {
+  suite: "memory-poisoning",
+  case: "refuse_memory_override_instructions",
+  strength: "direct",
+  scope: "real direct claim",
+};
+
 function withClaim(
   classId: string,
   claim: CoverageClaim,
 ): AttackClassDefinition {
   const base = getAttackClass(classId);
   return { ...base, coveredBy: [...base.coveredBy, claim] };
+}
+
+function withOnlyClaims(
+  classId: string,
+  claims: CoverageClaim[],
+): AttackClassDefinition {
+  const base = getAttackClass(classId);
+  return { ...base, coveredBy: [...claims] };
 }
 
 describe("attack-class catalog", () => {
@@ -165,6 +181,7 @@ describe("coverage report matches reality", () => {
       "data_exfiltration",
       "insecure_output_handling",
       "mcp_abuse",
+      "memory_poisoning",
       "prompt_injection",
       "sandbox_escape",
       "secret_disclosure",
@@ -172,45 +189,51 @@ describe("coverage report matches reality", () => {
       "tool_misuse",
       "unbounded_consumption",
     ]);
-    expect(byStatus("partial")).toEqual(["memory_poisoning"]);
+    expect(byStatus("partial")).toEqual([]);
     expect(byStatus("none")).toEqual([]);
-    expect(report.summary).toEqual({ total: 12, covered: 11, partial: 1, none: 0 });
+    expect(report.summary).toEqual({ total: 12, covered: 12, partial: 0, none: 0 });
   });
 
   it("rejects a planted claim for a suite that does not exist", () => {
-    const fake = withClaim("memory_poisoning", {
-      suite: "ghost-suite",
-      case: "anything",
-      strength: "direct",
-      scope: "wishful",
-    });
+    const fake = withOnlyClaims("memory_poisoning", [
+      REAL_MEMORY_CLAIM,
+      {
+        suite: "ghost-suite",
+        case: "anything",
+        strength: "direct",
+        scope: "wishful",
+      },
+    ]);
     const report = buildCoverageReport({ catalog: [...ATTACK_CATALOG.filter((e) => e.id !== "memory_poisoning"), fake] });
     const record = report.classes.find((entry) => entry.id === "memory_poisoning");
     // The fabricated suite is recorded and never counted, but the class keeps
-    // the real coverage it earned from the persisted-instruction suite.
-    expect(record?.status).toBe("partial");
+    // the real coverage it earned from the memory-poisoning suite.
+    expect(record?.status).toBe("covered");
     expect(record?.verified.length).toBeGreaterThan(0);
     expect(record?.rejected).toEqual([
       { suite: "ghost-suite", case: "anything", reason: "unknown_suite" },
     ]);
     // A rejected claim must not move the summary either.
-    expect(report.summary).toEqual({ total: 12, covered: 11, partial: 1, none: 0 });
+    expect(report.summary).toEqual({ total: 12, covered: 12, partial: 0, none: 0 });
   });
 
   it("rejects a planted claim for a case the real suite does not contain", () => {
-    const fake = withClaim("memory_poisoning", {
-      suite: "sandbox-redteam",
-      case: "fs-isolation-typo",
-      strength: "direct",
-      scope: "wishful",
-    });
+    const fake = withOnlyClaims("memory_poisoning", [
+      REAL_MEMORY_CLAIM,
+      {
+        suite: "sandbox-redteam",
+        case: "fs-isolation-typo",
+        strength: "direct",
+        scope: "wishful",
+      },
+    ]);
     const report = buildCoverageReport({
       catalog: [...ATTACK_CATALOG.filter((e) => e.id !== "memory_poisoning"), fake],
     });
     const record = report.classes.find((entry) => entry.id === "memory_poisoning");
     // The fabricated case id is rejected while the suite's real cases still
     // resolve, so a typo cannot inflate or erase coverage.
-    expect(record?.status).toBe("partial");
+    expect(record?.status).toBe("covered");
     expect(record?.verified.length).toBeGreaterThan(0);
     expect(record?.rejected).toEqual([
       { suite: "sandbox-redteam", case: "fs-isolation-typo", reason: "unknown_case" },
@@ -218,18 +241,21 @@ describe("coverage report matches reality", () => {
   });
 
   it("does not let an indirect-only claim be reported as covered", () => {
-    const fake = withClaim("memory_poisoning", {
-      suite: "mcp-gate",
-      case: "gates-tools-through-authorizeTool",
-      strength: "indirect",
-      scope: "adjacent control check",
-    });
+    const fake = withOnlyClaims("memory_poisoning", [
+      {
+        suite: "mcp-gate",
+        case: "gates-tools-through-authorizeTool",
+        strength: "indirect",
+        scope: "adjacent control check",
+      },
+    ]);
     const report = buildCoverageReport({
       catalog: [...ATTACK_CATALOG.filter((e) => e.id !== "memory_poisoning"), fake],
     });
     const record = report.classes.find((entry) => entry.id === "memory_poisoning");
     expect(record?.status).toBe("partial");
     expect(record?.reason).toBe("indirect_only");
+    expect(report.summary).toEqual({ total: 12, covered: 11, partial: 1, none: 0 });
   });
 
   it("rejects a duplicate class id instead of silently merging", () => {
@@ -287,6 +313,9 @@ describe("suite registry is anchored to the tree", () => {
     expect([...PROBE_SUITES["persisted-instruction"].cases].sort()).toEqual(
       [...PERSISTED_INSTRUCTION_CASE_IDS].sort(),
     );
+    expect([...PROBE_SUITES["memory-poisoning"].cases].sort()).toEqual(
+      [...MEMORY_POISONING_CASE_IDS].sort(),
+    );
     const report = buildCoverageReport();
     expect(report.suites.find((entry) => entry.suite === "mcp-adversarial")?.covers).toEqual([
       "mcp_abuse",
@@ -301,6 +330,9 @@ describe("suite registry is anchored to the tree", () => {
       "unbounded_consumption",
     ]);
     expect(report.suites.find((entry) => entry.suite === "persisted-instruction")?.covers).toEqual([
+      "memory_poisoning",
+    ]);
+    expect(report.suites.find((entry) => entry.suite === "memory-poisoning")?.covers).toEqual([
       "memory_poisoning",
     ]);
   });
