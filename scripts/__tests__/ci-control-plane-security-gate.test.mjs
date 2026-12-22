@@ -23,6 +23,7 @@ const TEST_SECURITY_SUITES = [
   "approval-quorum-ticket.test.ts",
   "approval-step-up.test.ts",
   "approval-stepup-verifier.test.ts",
+  "approval-stepup-lockout.test.ts",
   "auth-lockout.test.ts",
   "rate-limit-retention.test.ts",
   "retention-coverage.test.ts",

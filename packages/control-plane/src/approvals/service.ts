@@ -43,6 +43,12 @@ import {
   type VoteTicketReason,
 } from "./ticket.ts";
 import { assertTotpStepUp, TOTP_STEP_UP_METHOD, totpStepUpRefused } from "./totp-stepup.ts";
+import {
+  ApprovalStepUpLockout,
+  approvalStepUpLockoutError,
+  createApprovalStepUpLockout,
+  isApprovalStepUpProofFailure,
+} from "./stepup-lockout.ts";
 
 export const APPROVAL_KINDS = [
   "tool_action",
@@ -692,7 +698,12 @@ export async function decideApproval(
   config: AppConfig,
   input: DecideApprovalInput,
   now: Date,
-  opts: { verifyStepUp?: StepUpVerifier; stepUpAlreadyVerified?: boolean } = {},
+  opts: {
+    verifyStepUp?: StepUpVerifier;
+    stepUpAlreadyVerified?: boolean;
+    /** Shared per-user step-up lockout; a repo-backed one is built when absent. */
+    stepUpLockout?: ApprovalStepUpLockout;
+  } = {},
 ): Promise<DecideOutcome> {
   const existing = repo.approvalById(input.approvalId);
   if (!existing) throw notFound("Approval not found");
@@ -709,6 +720,14 @@ export async function decideApproval(
   }
 
   const outcome: "approve" | "deny" = input.decision === "approve" ? "approve" : "deny";
+  const stepUpLockout = opts.stepUpLockout ?? createApprovalStepUpLockout(config, repo);
+  // Check the per-user approval step-up budget before any proof is verified (or
+  // any vote/decision is written). A locked caller is refused even with a
+  // correct code; deny is safe and is never checked or blocked here.
+  if (outcome === "approve") {
+    const verdict = stepUpLockout.check(input.decidedBy, now.getTime());
+    if (verdict.locked) throw approvalStepUpLockoutError(verdict);
+  }
   const idempotencyKey = (input.idempotencyKey ?? "").trim() || newId("dec");
   const quorum = quorumOf(row);
   if (row.status !== "pending") {
@@ -832,7 +851,15 @@ export async function decideApproval(
         } catch (error) {
           // A precise TOTP refusal (403 step_up_required with its reason) is
           // the answer; anything else is a failed verification, never a pass.
-          if (error instanceof ApiError) throw error;
+          if (error instanceof ApiError) {
+            // Only genuine proof failures consume the per-user budget;
+            // configuration/state refusals do not.
+            if (isApprovalStepUpProofFailure(error)) {
+              const verdict = stepUpLockout.recordFailure(input.decidedBy, now.getTime());
+              if (verdict.locked) throw approvalStepUpLockoutError(verdict);
+            }
+            throw error;
+          }
           verified = false;
         }
       } else {
@@ -844,13 +871,20 @@ export async function decideApproval(
       }
     }
     if (!verified) {
-      throw new ApiError(
+      const error = new ApiError(
         403,
         "step_up_required",
         proof ? "Step-up verification was rejected" : "Step-up verification is required for this approval",
         { reason: proof ? "proof_rejected" : "proof_required", method: proof?.method ?? null, approvalId: row.id },
       );
+      if (isApprovalStepUpProofFailure(error)) {
+        const verdict = stepUpLockout.recordFailure(input.decidedBy, now.getTime());
+        if (verdict.locked) throw approvalStepUpLockoutError(verdict);
+      }
+      throw error;
     }
+    // A verified proof resets the user's approval step-up failure budget.
+    stepUpLockout.clear(input.decidedBy);
     stepUpJson = JSON.stringify({
       verified: true,
       method: proof!.method,
