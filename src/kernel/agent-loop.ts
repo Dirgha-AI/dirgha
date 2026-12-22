@@ -1967,6 +1967,8 @@ async function executeToolCalls(
                   id: call.id,
                   tool: call.name,
                   summary: `${call.name}: ${truncateForSummary(input)}`,
+                  input,
+                  signal: cfg.signal,
                 }),
                 new Promise<"deny">((res) => {
                   if (cfg.signal!.aborted) {
@@ -1984,6 +1986,7 @@ async function executeToolCalls(
                 id: call.id,
                 tool: call.name,
                 summary: `${call.name}: ${truncateForSummary(input)}`,
+                input,
               });
         } catch {
           decision = "deny";

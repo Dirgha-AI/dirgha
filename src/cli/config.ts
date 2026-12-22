@@ -159,6 +159,23 @@ export interface DirghaConfig {
    */
   soundAlerts?: boolean;
   /**
+   * Quorum-backed tool approval for the interactive TUI, e.g. "2-of-3".
+   * When set, every approval prompt creates a canonical `tool_action`
+   * approval record bound to the exact tool/args and the tool runs only
+   * after the persisted record is approved with a verified quorum. A local
+   * keypress can then only deny. Requires `approvalApprovers`; unset keeps
+   * the historic single-approver keypress prompt.
+   */
+  approvalQuorum?: string;
+  /**
+   * Path to the approver registrations JSON
+   * (`[{ approverId, publicKeyPem }]`) used to verify TUI quorum votes.
+   * Relative paths resolve against the session cwd.
+   */
+  approvalApprovers?: string;
+  /** TTL in seconds for records created by the TUI prompt (1-3600, default 900). */
+  approvalTtlSeconds?: number;
+  /**
    * When true (default), the top-K most relevant KB articles from
    * ~/.dirgha/knowledge/ are injected into the system prompt on each
    * turn based on the user's input. Set to false to opt out.
@@ -582,6 +599,16 @@ function readEnvOverrides(): Partial<DirghaConfig> {
   }
   if (process.env.DIRGHA_SOUND === "on") out.soundAlerts = true;
   if (process.env.DIRGHA_SOUND === "off") out.soundAlerts = false;
+  if (process.env.DIRGHA_APPROVAL_QUORUM?.trim()) {
+    out.approvalQuorum = process.env.DIRGHA_APPROVAL_QUORUM.trim();
+  }
+  if (process.env.DIRGHA_APPROVAL_APPROVERS?.trim()) {
+    out.approvalApprovers = process.env.DIRGHA_APPROVAL_APPROVERS.trim();
+  }
+  const approvalTtlEnv = Number.parseInt(process.env.DIRGHA_APPROVAL_TTL_SECONDS ?? "", 10);
+  if (Number.isInteger(approvalTtlEnv) && approvalTtlEnv >= 1 && approvalTtlEnv <= 3600) {
+    out.approvalTtlSeconds = approvalTtlEnv;
+  }
   // DIRGHA_SANDBOX_NETWORK: allow|deny (plus true/false/1/0). Anything
   // unrecognised leaves the field unset so resolution defaults to deny.
   const sandboxNetEnv = process.env.DIRGHA_SANDBOX_NETWORK?.trim().toLowerCase();
