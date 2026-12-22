@@ -218,11 +218,13 @@ scanner findings into scan evidence (`POST /api/v1/scans/ingest`). A missing sca
 is reported missing, never clean.
 
 **Proposed.** A scanner module port: `scan(target) → { findings, sarif, vex?, coverage }`
-and a deterministic **policy-input mapping** `findings → obligations` (for example a
-high-severity finding adds an `ask`/`deny` obligation to a later action or release gate,
-with the finding fingerprint bound into the receipt). Today scan results are evidence and
-runtime hooks; they do not automatically change Guard's decision. Wiring scan evidence into
-policy input is **planned** (§7 phase 3).
+and a deterministic **policy-input mapping** `findings → obligations`. A first,
+library-only slice of that mapping exists: `src/security/findings-to-rule.ts`
+turns a normalized finding into a proposed Guard deny/ask rule with a stable id
+and canonical digests, gated by a digest-bound approvals TTL and receipted
+through the shared receipt path (`docs/GUARD.md` §7). It does not change Guard's
+decision automatically, and `dirgha scan` does not invoke it yet. Binding a
+finding fingerprint into a runtime Guard decision remains **planned** (§7 phase 3).
 
 ### 3.5 Witness / anchor interface — checkpoint / Merkle
 
@@ -310,7 +312,7 @@ Step by step, with the code that owns each step today:
 
 | Stage | Module | What it does | What it does not do |
 |---|---|---|---|
-| Pre-deploy / pre-commit stack scan | **Dirgha Scan (Arniko)** | Scans workspaces, secrets, dependencies and SBOM/VEX; emits SARIF 2.1.0 / CycloneDX / VEX; control plane ingests scan evidence (`packages/control-plane/src/scans/ingest.ts`); `onAgentOutput`/`onPreCommit` hooks block hardcoded secrets (`src/security/arniko-hooks.ts`) | Does not yet feed findings into Guard decisions automatically (planned) |
+| Pre-deploy / pre-commit stack scan | **Dirgha Scan (Arniko)** | Scans workspaces, secrets, dependencies and SBOM/VEX; emits SARIF 2.1.0 / CycloneDX / VEX; control plane ingests scan evidence (`packages/control-plane/src/scans/ingest.ts`); `onAgentOutput`/`onPreCommit` hooks block hardcoded secrets (`src/security/arniko-hooks.ts`); findings can become approval-gated, receipted Guard rule proposals (`src/security/findings-to-rule.ts`) | Does not yet feed findings into Guard decisions automatically, and `dirgha scan` does not invoke the proposal path (planned) |
 | Pre-action / runtime policy | **Dirgha Guard (Lokahi)** | Evaluates every instrumented proposal before execution: shell commands, paths, secrets in arguments, metadata/risky network targets, robot joint speed limits, S2 approval; records decisions | Pattern-based first pass; checks what an agent asks to do, not what tools return (`docs/safety.md` "Limits") |
 | Computer-use verification | **TwinSight** (external) | Visual-state honesty check: paired counterfactual UI frames and dual-oracle checks establish whether a model/agent reads on-screen state; used as a CI regression gate for UI agents | Not integrated in this repository; not a runtime gate today. Planned as a verification/policy module for computer-use actions alongside the Savvy gate adapter (`createSavvyGuardAdapter` in `src/safety/guard/adapters.ts`) and the dry-run computer-use spike (`docs/computer-use-spike.md`) |
 | Post-action evidence | **Receipts / Approvals / Witness** | Receipt, chain, checkpoint, offline verify, anchor | Signature proves integrity and authorship, not correctness or compliance |
@@ -433,7 +435,9 @@ All items below are **planned**; none is claimed as shipped.
 - **Scan (Arniko) → policy input:** map SARIF/VEX findings and coverage into deterministic
   Guard obligations (e.g. high-severity finding blocks a release action), binding the
   finding fingerprint into the receipt; external `github.com/Dirgha-AI/arniko` and in-repo
-  `crates/arniko-audit` share the same normalized output.
+  `crates/arniko-audit` share the same normalized output. First slice implemented as
+  proposal-only: `src/security/findings-to-rule.ts` (approval-gated, receipted; see
+  `docs/GUARD.md` §7). Automatic decision input and fingerprint binding are still open.
 - **TwinSight → verification/policy module:** consume TwinSight counterfactual/dual-oracle
   results as a verification signal for computer-use actions, alongside the Savvy adapter
   (`createSavvyGuardAdapter`) and the computer-use policy boundary; honesty-check evidence
@@ -453,7 +457,7 @@ All items below are **planned**; none is claimed as shipped.
 | Gate → receipt | TS Guard decisions can embed canonical `guard.decision` receipts in the hash-chained decision log; Ed25519 head pins (`count` + `head`) make prefix truncation detectable; receipts exist for decisions/audit/bundles | WASM/Rust gate decisions do not emit canonical receipts yet; pin distribution/anchoring and one cross-module gate port are **planned** |
 | Approval quorum | `verifyUnifiedApproval` m-of-n verification + presets + step-up hook; canonical record model; control-plane queue | Runtime S2 is single-approver 45 s; k-of-n not wired; default step-up verifier is a placeholder; TS `lokahi.s2.v1` and Rust BLAKE3 approval are not interchangeable; durable `ApprovalWaiter` and mobile adapter wiring open |
 | Receipts | Canonical `dirgha.receipt/v1` TS with vectors, chain, Merkle, checkpoints, trust store; Rust `dirgha.host.receipt/v1` separate | No Rust canonical JCS/verification parity yet; Rust host ledger and TS chain are not interchangeable; no network anchoring |
-| Scan | In-repo normalizer/SARIF/VEX (`crates/arniko-audit`), secret scanner, pre-commit/agent-output hooks, control-plane SARIF/CycloneDX/OpenVEX/CSAF ingest | Scan findings do not yet feed Guard decisions; external Arniko version drift; not every dependency set scanned in CI |
+| Scan | In-repo normalizer/SARIF/VEX (`crates/arniko-audit`), secret scanner, pre-commit/agent-output hooks, control-plane SARIF/CycloneDX/OpenVEX/CSAF ingest, proposal-only findings→Guard rule path with approval gate and receipts (`src/security/findings-to-rule.ts`) | Scan findings do not yet feed Guard decisions automatically and the scan CLI does not invoke the proposal path; external Arniko version drift; not every dependency set scanned in CI |
 | TwinSight | External workspace/repo only; not in this repository; Savvy gate adapter and dry-run computer-use spike exist in-repo | No TwinSight code, path or public URL in this repo; honesty-check integration as a policy/verification module is **planned** |
 | Witness (Hetu) | `AnchorHook`, checkpoint `anchor` field, `verifyLedger` anchorVerifier, Rust `Anchor`/`verify_anchored_run` | External repo, version unknown; no concrete witness/network anchoring; hook only |
 | Sandbox / exec | Linux bwrap tier verified with red-team report; seatbelt; Python Job Object lifetime-only; TS capability matrix; hostd declares `CONTAINMENT_NONE` | No microVM tier; no egress allowlist/proxy; no per-session secret broker; no snapshot/restore; Windows Python sandbox does not fence writes or network; landlock-stub and windows-unavailable report unavailable |

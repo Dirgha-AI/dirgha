@@ -312,3 +312,98 @@ allow/ask/deny decisions verified offline with the trust store, receipt
 payload determinism, fail-closed receipt signing, and head-pin truncation
 detection. The CLI suite covers identity-backed receipts and
 `verify-log --head`.
+
+## 7. Scan findings → Guard rule proposals
+
+A confirmed Scan / AppSec finding can become a proposed Guard rule that
+prevents the weakness from recurring, instead of only re-running the test.
+Implementation: `src/security/findings-to-rule.ts`.
+
+The path is library-only today: `dirgha scan` does not invoke it
+automatically, and nothing changes Guard's decision until a human approves a
+proposal and the rule is written to a rules file.
+
+### Normalized finding
+
+`NormalizedScanFinding` is the scanner-agnostic input:
+`{ scanner, ruleId, message, severity, file?, line?, state?, target?, fingerprint? }`.
+Adapters translate the in-repo shapes: `fromBuiltinSecretFinding`
+(`dirgha-builtin-secrets`), `fromArnikoFinding` (Arniko local scan) and
+`fromAppSecReceipt` (AppSec probes).
+
+### Deterministic mapping
+
+`proposeGuardRule(finding)` is pure and returns either a proposal or a named
+refusal (`invalid_finding`, `not_actionable`, `below_threshold`,
+`unscoped_finding`, `unsafe_target`, `reserved_rule_id`).
+
+| Finding | Proposed rule |
+| --- | --- |
+| `critical` / `error` severity | `deny` |
+| `warning` severity | `ask` |
+| `note` severity | no proposal (`below_threshold`) |
+| Credential finding (`dirgha-builtin-secrets` / `builtin-*` kind) | `deny`, whatever the severity |
+| `unreachable` / `not_applicable` state | no proposal (`not_actionable`) |
+| File-scoped | `action: "write"`, `resource`: the exact glob-escaped workspace path |
+| Non-file (origin / URL / command) | `action: "network"`, `resource`: the exact hostname |
+| No file and no target | no proposal (`unscoped_finding`) |
+
+Proposals never use `allow`, so they cannot weaken a built-in rule: deny-wins
+in the engine is absolute. Rule ids are namespaced `scan.<scanner>.<rule>.<12-hex>`
+and may not collide with frozen Guard or built-in ids. Absolute paths,
+`..` traversal and bracket/brace glob shapes are refused rather than widened;
+`*` and `?` in a real filename are escaped as single-character classes.
+
+Every proposal carries `findingDigest`, `ruleDigest` and `proposalDigest`
+(SHA-256 over RFC 8785 canonical JSON). The id is stable across line moves and
+changes when the file or rule identity changes; the `explain` object lists the
+sorted policy inputs (`basis`) that produced the effect.
+
+### Approval gate
+
+A proposal is a draft until approved. `buildRuleProposalApprovalInput`
+creates a canonical `policy_override` approval whose action is
+`guard/apply-rule` on the proposal id, with the whole proposal as input and
+`proposalDigest` as its `inputDigest`. The existing approvals model/store
+enforces the state machine, deny-wins, idempotent double-decide and TTL.
+
+`applyApprovedRule({ proposal, approvalId, store, rulesFile?, signer?, now? })`
+re-derives the proposal from its finding, then refuses unless the approval is
+`approved`, unexpired and bound to the same tool/action/target/digest. It
+extends the local rules file (`~/.dirgha/permissions.json` by default, or
+`.dirgha/permissions.json`), preserving the file's array/object shape and any
+extra top-level keys, and validates every rule in the merged file. An exact
+rule already present is an idempotent no-op; the same id with different
+content is a `rule_id_conflict`, never a silent replacement. Malformed,
+unreadable or concurrently changed files, write errors and read-back mismatches
+all fail closed (`rules_file_invalid`, `rules_file_changed`, `apply_failed`,
+`apply_verification_failed`).
+
+### Receipts
+
+Approval and application events are canonical `dirgha.receipt/v1` receipts
+signed through the shared receipts path (`signReceipt`), not Guard decision
+receipts:
+
+| Kind | Payload fields (deterministic) |
+| --- | --- |
+| `guard.rule-approved` | `source_schema`, `event: "approved"`, `proposal_id`, `proposal_digest`, `rule_id`, `rule_digest`, `effect`, `approval_id`, `approval_receipt_ref` |
+| `guard.rule-applied` | the same plus `event: "applied"`, `applied`, `rules_file_sha256_before`, `rules_file_sha256_after` |
+
+`issued_at` and `nonce` live on the envelope, outside the hashed payload, so
+the same event always yields the same `payload_sha256`. Verify offline with
+`verifyGuardRuleReceipt(receipt, { keyResolver, proposal, approval, applied? })`;
+the payload is bound to those exact bytes (`expected_mismatch` otherwise).
+When a signer is configured, signing failure aborts the apply before the file
+is written.
+
+### Honest limits
+
+- No CLI command or automatic scan-to-policy wiring yet; callers use the
+  library.
+- A rule scopes one action (`write` for file findings, `network` for origin
+  findings); it is not a content filter for the secret itself.
+- Applying is a last-writer-wins file update with a concurrent-change check,
+  not a cross-process lock.
+- An approved rule is a standing deny/ask for that target until a human
+  removes it; resolving the finding does not retract the rule.
