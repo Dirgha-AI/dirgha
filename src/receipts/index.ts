@@ -55,10 +55,17 @@ export {
   type CryptoKeyInput,
 } from "./canonical.js";
 export {
+  INVALID_CLOCK,
+  INVALID_KEY_TIMESTAMP,
+  KEY_NOT_YET_VALID,
+  KEY_REVOKED,
   TrustStore,
   TrustStoreError,
+  clockMicros,
+  keyClockError,
   keyResolverFromLookup,
   normalizeKeyResolver,
+  parseTimestampMicros,
   type KeyStatus,
   type ReceiptKeyLookup,
   type ReceiptKeyRecord,
