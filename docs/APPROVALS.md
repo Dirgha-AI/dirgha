@@ -40,16 +40,46 @@ The control-plane keeps its historical `status` wire values (`refused`,
   `idempotent: true` and writes no second audit entry. A different key on a
   closed approval is a conflict.
 - **Step-up**: when `stepUp.required` is true, an approve decision must carry
-  `{ method, proof }` accepted by the `StepUpVerifier` hook. The default hook
-  remains the documented presence/shape check: a method listed on the request
-  and a proof string of at least 8 characters. Deployments inject a real
-  verifier (`createApp({ stepUpVerifier })`) for WebAuthn/TOTP/signed tickets;
-  once configured it must return literal `true` for every approval that
-  requires step-up, and a missing proof, rejection, throw or non-boolean
-  refuses with `403 step_up_required` (`reason` names which). Only a SHA-256
-  `proofDigest` is stored, never the proof. Injection composes with, and never
-  replaces, the session requirement below: the session step-up is checked
-  first. The local store additionally requires a persisted grant for the
+  `{ method, proof }` accepted by the `StepUpVerifier` hook. Two verification
+  paths exist:
+  - **`totp` is built in.** With no verifier injected, a proof whose method is
+    `totp` is checked by `packages/control-plane/src/approvals/totp-stepup.ts`
+    against the deciding user's enrolled TOTP secret (sealed under
+    `DIRGHA_MASTER_KEY`), at the request clock, with the same +/-1 step window
+    as login (RFC 6238, 6 digits, 30 s). The proof must be exactly the 6-digit
+    code; the record's own `stepUp.methods` allowlist is enforced first. It
+    works on the record's own `stepUp.required` path, on the configured
+    high-risk step-up path and on quorum votes; the verified proof is persisted
+    on the vote and/or the decision. A missing secret, an unactivated
+    authenticator, a missing master key, an unreadable secret, a malformed,
+    wrong, expired or replayed code is `403 step_up_required` with a named
+    `reason` (`totp_code_invalid`, `totp_not_enrolled`, `totp_not_active`,
+    `totp_code_shape_invalid`, `totp_master_key_missing`,
+    `totp_secret_unreadable`, `totp_code_replayed`,
+    `totp_method_not_allowed`) and writes no decision, vote or audit row. The
+    raw code is never logged or persisted; only its SHA-256 `proofDigest` is
+    stored.
+  - **Replay is enforced with the existing per-user high-water mark.**
+    `user_mfa.last_used_step` is shared with login MFA and the session step-up:
+    a code is accepted only when its matched step is strictly greater than the
+    stored mark, and the mark advances on acceptance. A code spent at login,
+    at session step-up or on an earlier decision cannot be replayed for a
+    decision in the same 30 s step (and vice versa). The mark is monotonic for
+    the lifetime of the secret; re-enrolling resets it with the new secret. A
+    code that verifies but whose decision later fails in the same request is
+    spent: that is the fail-closed direction, and one code never verifies two
+    decisions.
+  - **Every other method keeps the historical presence/shape check**: a method
+    listed on the request and a proof string of at least 8 characters. That is
+    not a second factor. Deployments inject a real verifier
+    (`createApp({ stepUpVerifier })`) for WebAuthn/passkeys or signed tickets
+    (no WebAuthn verifier ships in-tree); an injected verifier owns proof
+    verification for every method, including `totp`, and must return literal
+    `true` for every approval that requires step-up. A missing proof,
+    rejection, throw or non-boolean refuses with `403 step_up_required`
+    (`reason` names which). Only a SHA-256 `proofDigest` is stored, never the
+    proof. Injection composes with, and never replaces, the session requirement
+    below: the session step-up is checked first. The local store additionally requires a persisted grant for the
   high-risk kinds below; see "Local step-up re-authentication". Independently,
   the control-plane refuses an approve decision on a `high`/`critical` record
   unless the deciding browser session re-authenticated within
@@ -130,9 +160,9 @@ an explicit confirmation instead:
   applies. Non-high-risk kinds are unchanged;
 - this binds integrity to the local store and OS operator, not to a second
   person: anyone who can read the key file already has the account that can run
-  `dirgha approvals`. Deployment WebAuthn verifiers stay behind
-  `StepUpVerifier` for the control plane; TOTP is already a session step-up
-  method there.
+  `dirgha approvals`. On the control plane, TOTP is a built-in approval proof
+  verifier and a session step-up method; a deployment WebAuthn verifier still
+  has to be injected through `StepUpVerifier`.
 
 `DIRGHA_APPROVALS_DIR` overrides the local approvals directory (used by tests).
 
@@ -356,8 +386,10 @@ with `<ApprovalPrompt>`) and the readline fallback `createTuiApprovalBus`
   approval center is done (below); the web console still renders the historic
   wire summary.
 - The local step-up grant is explicit local confirmation signed by a per-store
-  key, not user authentication; a deployment WebAuthn/TOTP assertion check
-  still needs to replace the default `StepUpVerifier` proof hook.
+  key, not user authentication. On the control plane, TOTP proof verification
+  is now built in for approval decisions (above); a deployment **WebAuthn**
+  assertion verifier still has to be injected through `StepUpVerifier`, and no
+  WebAuthn/passkey verifier ships in-tree.
 - Enforce step-up grants on the control-plane queue: this change covers the
   TypeScript local store only.
 - Enforce S2 ticket verification on the control-plane HTTP queue: implemented
