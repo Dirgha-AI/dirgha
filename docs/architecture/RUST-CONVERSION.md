@@ -51,7 +51,7 @@ not the same as the desktop runtime using it.
 
 | Rank | Primitive | Existing Rust target(s) | Current owner(s) | Readiness | Leverage |
 |---|---|---|---|---|---|
-| 1 | **Sandbox / exec env** | `dirgha-core` (`crates/dirgha-core/src/exec_env.rs`, shared env policy), `dirgha-hostd` (`scrub-env` JSON CLI), `native-host` (stdio surface), `desktop/src-tauri/src/sidecar.rs` (existing Rust twin). Sandbox backends would later target `dirgha-hostd` / `lokahi-gate`. | Launcher env scrub now has a shared Rust module and CLI, but is still duplicated in Rust (`desktop/src-tauri/src/sidecar.rs` `scrub_launcher_env_with`, with fixture test) and Python (`app_server/env_scrub.py`, fixture test in `app_server/test_env_scrub.py`); neither consumer calls the Rust module yet. Sandboxing lives in TS `src/safety/sandbox/` and Python `app_server/_upstream/core/harness/sandbox.py`; `dirgha-hostd` honestly declares `CONTAINMENT_NONE`. | **Env scrub: mature** (shared fixture across Rust module, Tauri and Python; consumer wiring still pending). **Full sandbox: not mature in Rust** (no Rust bwrap/Seatbelt/Landlock/Windows backend crate). | Medium: runs at every sidecar launch and every child spawn; small code, but creates the Rust↔Python seam. |
+| 1 | **Sandbox / exec env** | `dirgha-core` (`crates/dirgha-core/src/exec_env.rs`, the single Rust env-policy implementation), `dirgha-hostd` (`scrub-env` JSON CLI), `native-host` (stdio surface), `desktop/src-tauri/src/sidecar.rs` (applies the shared delta). Sandbox backends would later target `dirgha-hostd` / `lokahi-gate`. | Launcher env scrub has one Rust implementation (`dirgha_core::exec_env`, delta contract pinned by `fixtures/exec-env/launcher-scrub-v1.json`). The Tauri host depends on `dirgha-core` by path and applies that delta; the Python sidecar checks itself against `dirgha-hostd scrub-env` behind `DIRGHA_RUST_EXEC_ENV` (default off) and keeps `app_server/env_scrub.py` as the fallback (fixture test in `app_server/test_env_scrub.py`). Sandboxing lives in TS `src/safety/sandbox/` and Python `app_server/_upstream/core/harness/sandbox.py`; `dirgha-hostd` honestly declares `CONTAINMENT_NONE`. | **Env scrub: mature** (one Rust implementation, shared fixture across Rust module, Tauri and Python; the Python consumer switch is opt-in). **Full sandbox: not mature in Rust** (no Rust bwrap/Seatbelt/Landlock/Windows backend crate). | Medium: runs at every sidecar launch and every child spawn; small code, but creates the Rust↔Python seam. |
 | 2 | **Policy decision** | `lokahi-gate` (gate + signed audit ledger + WASM C-ABI), `native-host` (`dirgha_gate_check` tool already exists). | Rust gate is consumed by TS via `extensions/firefox-mv3/lokahi_gate.wasm` (`src/safety/policy.ts` `evaluateLokahiGateSync`) and has 39 unit tests in `crates/lokahi-gate/src/lib.rs`. Desktop policy is still Python: `execution_security_policy.py`, `harness/policy.py`, `harness/permissions.py`, `harness/exec_policy.py`, `harness/command_guard.py`; TS rules live in `src/safety/permission-rules.ts`. | **Gate mature; policy decision not unified.** Rust gate and Python permission engine are different rule systems with different inputs. | High: evaluated before every tool call; needed for the "one approval model" goal. |
 | 3 | **Receipt chain / ledger** | `dirgha-core` (receipt chain `dirgha.host.receipt/v1`, segment anchors, RFC 8785 JCS, canonical `dirgha.receipt/v1` verification with kind binding and trust-store ingestion), `dirgha-hostd` (append-only fsynced ledger), `native-host`. | TS `src/receipts/` is mature for `dirgha.receipt/v1` with chain, Merkle checkpoints, trust store and frozen vectors (`src/receipts/vectors/receipts-v1.json`, `src/receipts/__tests__/vectors.test.ts`). Rust verifies its own `dirgha.host.receipt/v1` schema (`crates/dirgha-core/src/host.rs`) and the canonical `dirgha.receipt/v1` envelope — field shapes, JCS digest, Ed25519, kind/payload markers, trust-store parsing and the shared key clock policy — against shared frozen corpora. | **Mature separately, not unified.** Different schemas. Cross-language JCS and kind-binding parity vectors exist; legacy dialects, chain/Merkle/checkpoint and replay guard remain TS-only. | Medium-high: offline verification without Node/Python and one chain across surfaces. |
 | 4 | **Approvals state** | `lokahi-gate` (S2 approval tickets/grants, `GrantStore`), `dirgha-core` types. No Rust runtime approval store. | TS `src/approvals/model.ts` + `src/approvals/store.ts` (JSONL hash-chained queue, statuses `pending/approved/denied/expired/cancelled`). Python upstream `domain/approval.py` + `application/approval_service.py` (SQLite, statuses `pending/approved_once/approved_session/denied/cancelled/expired`; desktop `approval/respond` delegates upstream). | **Not mature.** Two divergent state machines and persistence formats; Rust covers S2 gate tickets, not the runtime queue. | High for the unified-approvals goal, but requires model unification first. |
@@ -221,12 +221,12 @@ protection.
 | Fixture-driven core parity tests | **Implemented** — all seven fixture cases, independent of the host OS | `crates/dirgha-core/tests/exec_env_fixture.rs`, plus module unit tests in `crates/dirgha-core/src/exec_env.rs` |
 | One-shot JSON CLI | **Implemented** as `dirgha-hostd scrub-env` (not `native-host`, see note below) | `crates/dirgha-hostd/src/main.rs` |
 | CLI integration test | **Implemented** — drives the real binary over stdin/stdout, including error exits | `crates/dirgha-hostd/tests/scrub_env.rs` |
-| Tauri fixture test | **Implemented** — existing local Rust twin checked against the same fixture | `desktop/src-tauri/src/sidecar.rs` |
+| Tauri fixture test | **Implemented** — the Tauri `Command` environment is checked against the same fixture through `dirgha_core::exec_env` | `desktop/src-tauri/src/sidecar.rs` |
 | Python fixture test | **Implemented** — local Python twin checked against the same fixture | `app_server/test_env_scrub.py` |
 | Python sidecar calls the Rust CLI | **Implemented behind an opt-in flag** — `app_server/env_scrub.py` calls `dirgha-hostd scrub-env` when `DIRGHA_RUST_EXEC_ENV` is set (binary path, or `1`/`auto` to resolve it); the default remains the local Python implementation | `app_server/env_scrub.py` |
 | `DIRGHA_RUST_EXEC_ENV` flag and fallback | **Implemented** — missing binary, non-zero exit, unparseable/invalid output and native-vs-Python delta disagreement all fall back to Python with one logged reason (never silent, never a wrong delta) | `app_server/env_scrub.py`, `app_server/test_env_scrub.py` |
 | Packaging the CLI binary into the sidecar bundle | **Implemented behind an opt-in build flag** — `desktop/scripts/build-sidecar.py` builds the release `dirgha-hostd` (or copies `DIRGHA_HOSTD_BIN`) and writes it beside the frozen sidecar executable, `<onedir-root>/dirgha-hostd[.exe]`, which is the path `app_server/env_scrub.py` resolves first. `DIRGHA_BUNDLE_HOSTD` selects the behaviour: `off` (default, prints that the bundle has no binary), `auto` (build when cargo exists, otherwise print why and continue), `1`/`required` (build or fail), plus a prebuilt path via `DIRGHA_HOSTD_BIN` (missing/tiny artifact fails the build). `verify_hostd` reports a spawn failure (for example a prebuilt artifact without an execute bit) as a bundling error with a reason instead of leaking a bare `OSError`. Verified at unit level, by `cargo test --workspace -p dirgha-hostd`, and **offline end-to-end** by `HostdBundleEndToEndTest`: it bundles a prebuilt stand-in artifact through the real `bundle_hostd` (no cargo, no network), asserts the copy at `<onedir-root>/dirgha-hostd[.exe]` and that the `scrub-env` smoke check really executed it, covers the 64 KiB floor and every fail-closed branch (`required`/`auto` without cargo, missing, tiny or non-executable artifact, non-zero exit, invalid JSON, non-empty delta for an empty env), and then proves `app_server/env_scrub.py` resolves the bundled copy ahead of `PATH` in a simulated frozen bundle and returns its scrubbed result. **Not yet proven: a packaged-installer end-to-end run** (PyInstaller onedir build + Tauri resource copy + installed launch with `DIRGHA_RUST_EXEC_ENV=1`) | `desktop/scripts/build-sidecar.py`, `desktop/scripts/test_build_sidecar.py`, `app_server/env_scrub.py` |
-| Tauri crate depends on `dirgha-core` | **Deferred** — Tauri keeps its local implementation for phase 1 | `desktop/src-tauri/Cargo.toml` |
+| Tauri crate depends on `dirgha-core` | **Implemented** — `desktop/src-tauri` takes a path dependency on `crates/dirgha-core` and applies `scrub_launcher_env`'s delta; the local copy of the constants and matching rules is gone | `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/src/sidecar.rs` |
 
 **Placement note:** the plan below originally named the `native-host` binary for the
 one-shot subcommand. The implemented slice puts `scrub-env` in `dirgha-hostd` instead
@@ -238,17 +238,19 @@ and the Python/Tauri consumers are still pending wiring to the CLI or module.
 Move the **launcher environment scrub** rules into a single Rust implementation in the
 existing `dirgha-core` crate (`crates/dirgha-core/src/exec_env.rs`, re-exported), and let
 the Python sidecar call that implementation through the one-shot `scrub-env` CLI instead
-of its local `app_server/env_scrub.py` logic. The module and CLI are implemented; the
-Python/Tauri consumer switch is still pending (see the status table above). This is the
-smallest hot-path primitive with a ready-made test corpus and a real latent drift bug.
+of its local `app_server/env_scrub.py` logic. The module and CLI are implemented, the
+Tauri host now depends on the module directly, and the Python sidecar can use the CLI
+behind `DIRGHA_RUST_EXEC_ENV` (see the status table above). This is the smallest
+hot-path primitive with a ready-made test corpus and a real latent drift bug.
 
 Why this slice and not a larger one:
 
-- `desktop/src-tauri/src/sidecar.rs` already states the Rust function "Mirrors
-  `app_server/env_scrub.py` so the host and the service agree on what a clean environment
-  is" — the duplicate is acknowledged in code.
-- Both sides already have tests (`sidecar.rs` tests and `app_server/test_env_scrub.py`),
-  so parity fixtures can be derived from existing cases rather than invented.
+- `desktop/src-tauri/src/sidecar.rs` used to carry its own copy of the rules, with a
+  comment saying it "mirrors `app_server/env_scrub.py`" — the duplicate was acknowledged
+  in code. It now applies the delta from `dirgha_core::exec_env` instead.
+- All consumers already have fixture tests (`sidecar.rs`, `crates/dirgha-core`,
+  `app_server/test_env_scrub.py`), so parity vectors were derived from existing cases
+  rather than invented.
 - The scrub runs on the startup path (`app_server/server.py` `main()` and `sidecar.rs`
   before spawn) and removes interpreter/AppImage variables before child tools inherit them.
 - It is pure and idempotent: no database, no RPC method, no state migration.
@@ -318,8 +320,16 @@ difference remains documented in the fixture's `knownDivergences` block.
 
 ### Consumer wiring
 
-Status: **Python side done behind `DIRGHA_RUST_EXEC_ENV`** (default off); Tauri still uses
-its local Rust implementation.
+Status: **Tauri side implemented** (direct path dependency on `dirgha-core`);
+**Python side done behind `DIRGHA_RUST_EXEC_ENV`** (default off).
+
+- `desktop/src-tauri`: depends on `dirgha-core` by path (the crate keeps its own
+  `[workspace]`; the dependency resolves as a member of the repository root workspace)
+  and applies `dirgha_core::exec_env::scrub_launcher_env`'s `remove`/`set` delta to the
+  sidecar `Command`. The parity test still runs the shared fixture against the applied
+  `Command` environment, skipping only the separator case the host cannot execute
+  (Windows `;` on POSIX and vice versa). The test seam keeps a lookup closure so tests
+  never mutate the process environment.
 
 - `app_server/env_scrub.py`: reads `DIRGHA_RUST_EXEC_ENV`. The value is a path to the
   `dirgha-hostd` binary, or `1`/`auto` to resolve it from the frozen sidecar bundle
