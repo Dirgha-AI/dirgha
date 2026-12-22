@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Runner job leases in the control plane.** `runner_jobs` gives every queued
+  automation run a single claim: `leaseRunnerJob` reclaims expired leases and
+  takes the oldest queued job inside one write transaction, stores only the
+  SHA-256 of a 32-byte random token, and increments an attempt counter. A result
+  is accepted only for the identical lease and status — a replay returns
+  `replayed: true` and writes nothing, and every other caller gets `409
+  lease_conflict` with a stable `details.reason`. The migration is additive and
+  forward-only (`user_version` 48 → 49), rehearsed on a populated database with
+  existing rows intact and no foreign-key violations.
+
 ### Changed
 
 - **README names the product in the first screen and maps the modules.** The opening
