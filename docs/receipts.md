@@ -53,8 +53,8 @@ const result = verifyReceipt(receipt, { keyResolver: trustStore.resolver() });
 with a named reason: `malformed_receipt`, `payload_hash_mismatch`,
 `signature_invalid`, `unknown_key_id`, `key_revoked`, `key_not_yet_valid`,
 `invalid_key_timestamp`, `invalid_clock`, `key_id_mismatch`,
-`unsupported_algorithm`, `trust_store_required`, `expected_mismatch`,
-`replay_detected`, `unsupported_schema`, `unknown_format`.
+`unsupported_algorithm`, `trust_store_required`, `malformed_expected`,
+`expected_mismatch`, `replay_detected`, `unsupported_schema`, `unknown_format`.
 
 ### Malformed-input guarantees
 
@@ -95,6 +95,22 @@ Options: `keyResolver`, `publicKey` (pinned), `keyId` (expected id),
 `profile` (`default` | `ingest`), `expected` (payload field binding),
 `allowUnsigned`, `hmacKey`, `trustEmbeddedKey`, `replayGuard`,
 `signatureVerifier`, `now` (verification clock for key validity).
+
+`expected` binds payload fields by subset: every key in `expected` must exist
+in the verified payload and canonicalize to the same JCS bytes (key order and
+control-character escaping do not matter), extra payload keys are allowed, a
+non-object `expected` is `malformed_expected`, and a missing or different key
+is `expected_mismatch`. `replayGuard` records the receipt token
+(`nonce:<nonce>` for canonical receipts) only after verification and
+`expected` pass; a second sighting is `replay_detected`. A failed verification
+never consumes a token, and `expected` is checked before the guard.
+
+The Rust verifier mirrors the canonical subset in
+`crates/dirgha-core/src/receipt.rs`: `ReceiptReplayGuard`,
+`payload_matches_expected`, `canonical_replay_token` and
+`verify_canonical_receipt_with_options` (with `ReceiptVerifyOptions`), proven
+against the same corpus (`src/receipts/vectors/receipt-replay-expected-v1.json`)
+by `crates/dirgha-core/tests/receipt_replay_expected.rs`.
 
 ### Trust-store / Dirgha ID hook
 
@@ -249,7 +265,9 @@ Rust mirrors this ledger contract in `crates/dirgha-core/src/chain.rs` and
 `crates/dirgha-core/src/merkle.rs`, proven against the same frozen corpus
 (`src/receipts/vectors/receipt-chain-v1.json`). It uses the same error strings,
 the same RFC 6962 shape (no odd-leaf duplication) and the same truncation rule.
-Replay guard and `expected` payload binding remain TS-only options.
+Replay guard and `expected` payload binding are implemented for canonical
+receipts in both engines (see the options section above); the legacy dialects
+keep the TS-only token shapes.
 
 ## Adapters for existing Dirgha records
 
@@ -291,8 +309,22 @@ Replay guard and `expected` payload binding remain TS-only options.
   supplied. Engine rule ids are preserved, a decision with none gets a frozen
   `runtime_permission_allow|ask|deny` id, and a log or signing failure fails
   closed with `guard.audit_unavailable` (allow/ask -> deny, deny stays deny).
-  No default runtime call site has a signing identity, so records appear only
-  when a caller supplies a log.
+  `createToolExecutor` accepts the same `guardLog` option and awaits the engine's
+  `enforce*` path (or bridges a synchronous `PermissionEngine`) so builtin and
+  MCP-bridged tool calls record one decision each. Default product entry
+  points construct one shared log through `createDefaultGuardDecisionLog()`
+  (`DIRGHA_GUARD_LOG` or `~/.dirgha/audit/guard-decisions.jsonl`), signing
+  every record when a local Dirgha ID key exists (`DIRGHA_IDENTITY_DIR` or
+  `~/.dirgha/identity`) and writing unsigned hash-chained records when no key
+  is configured; malformed identity state or an invalid existing log fails
+  closed. Concurrent `append()` calls are serialized per log instance, per
+  resolved path within one process, and across OS processes through a
+  `<resolved log path>.lock` sidecar around the read/verify + chain + write
+  critical section (10 s acquisition timeout, 30 s stale threshold, fail
+  closed with `GuardDecisionLogLockError`; see `docs/GUARD.md` §3). Limits:
+  coordination assumes local filesystem `O_EXCL`/`rename` semantics and a
+  shared wall clock (not NFS or clock-skewed hosts), and symlink aliases to the
+  same file are not canonicalized.
   `dirgha guard pin-head` writes the head pin file atomically and
   `dirgha guard verify-head` verifies it offline (PASS/FAIL) and binds it to a
   log's count + head. `pin-head --anchor` (or `anchor-head`) appends the pin
@@ -368,6 +400,7 @@ The verifier understands every kind the security plane emits in this tree:
 | `heal.applied` | `src/appsec/heal.ts` | same marker, `event: applied` |
 | `redteam.campaign` | `src/redteam/campaign.ts` | `payload.schema: dirgha.redteam.campaign-receipt/1` |
 | `redteam.scope` | `src/redteam/scope.ts` | `payload.schema: dirgha.redteam.scope/1` |
+| `redteam.archive` | `src/redteam/archive.ts` | `payload.schema: dirgha.redteam.archive-entry/1` |
 | `mail.send.decision` | `src/mail/mail-adapter.ts` | `source_schema: dirgha.mail.send-receipt-payload/v1`, no `outcome` |
 | `mail.send.outcome` | `src/mail/mail-adapter.ts` | same marker with `outcome` |
 | `decision`, `audit`, `run-record` | adapters / frozen vectors | free-form (signature-only) |
@@ -388,6 +421,17 @@ add/revoke round-trip, fingerprints, and the shared `unknown_key_id` /
 `src/receipts/vectors/receipt-trust-v1.json` pins that agreement for both
 suites, `receipt-trust-clock-v1.json` pins the key clock matrix, and
 `receipt-freshness-v1.json` pins the receipt `issued_at` freshness policy.
+
+The legacy receipt dialects verify in Rust too:
+`crates/dirgha-core/src/receipt_legacy.rs` mirrors the `labs`, `contextdesk`
+and `core` branches of `verifyReceipt` — embedded-key trust, the labs hash
+binding, Ed25519/HMAC/unsigned core schemes and the strict `ingest` profile —
+with identical reason strings. Both suites consume
+`src/receipts/vectors/legacy-dialects-v1.json`, so no dialect can be
+"implemented" on one side only. The canonical `dirgha.receipt/v1` envelope is
+still verified by `crates/dirgha-core/src/receipt.rs`; the legacy entry point
+reports `unsupported_format` for it rather than keeping a second
+implementation.
 
 ## Conformance vectors
 

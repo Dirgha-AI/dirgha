@@ -179,11 +179,14 @@ reason code is gone, and `packages/control-plane/test/slo.test.ts` asserts it
 is never emitted. `null` still means unknown and is never substituted with
 zero ([`docs/operations/SLO.md`](operations/SLO.md)).
 
-What remains: HTTP request counts, error rate and availability are
-process-wide, not per-workspace; latency quantiles cover the bounded retained
-window, which can be shorter than `windowSeconds`; and no live SLO deployment,
-dashboard or alerting record is in this repository. The endpoint is a
-snapshot, not a tenant SLA report.
+What remains: top-level HTTP request counts, error rate and availability are
+process-wide (and `status` evaluates them); the workspace-scoped response adds
+`workspaceMetrics` for authenticated/authorised requests, but per-workspace
+series are bounded (LRU cap and per-workspace latency cap) and absent for
+unauthenticated or unattributed requests, and they are not exposed on `/metrics`;
+latency quantiles cover the bounded retained window, which can be shorter than
+`windowSeconds`; and no live SLO deployment, dashboard or alerting record is in
+this repository. The endpoint is a snapshot, not a tenant SLA report.
 
 ## Runtime conversion to Rust
 
@@ -292,6 +295,22 @@ when the absolute delta also clears a 25 µs / 100 µs noise floor
 (`--min-p50-delta-us` / `--min-p95-delta-us`, commit `2c6a2109`). It therefore
 catches order-of-magnitude regressions, not small drift
 ([`docs/validation/benchmarks/README.md`](validation/benchmarks/README.md)).
+
+## Persisted memory read gate
+
+Memory notes, ledger digests/tails and persisted session/compaction reads are
+redacted and scanned before they can be replayed into a prompt
+(`src/context/memory-content-guard.ts`, `src/context/session-read-gate.ts`).
+The detector is the shipped heuristic skill scanner: it catches known
+instruction patterns, not every possible injection, and it is not a proof that
+content is safe. The gate runs at API/CLI boundaries, not at the filesystem,
+and explicit `...Trusted` helpers bypass it for internal callers.
+It is a read filter: a withheld entry is never deleted or rewritten, and
+`reconcile()` still mirrors raw JSONL into SQLite. Gated reads return redacted
+content, so a default export is not byte-lossless; `--no-redact` is the
+explicit private-archive opt-out. The full surface list is in
+[`docs/REPLAY-EVALS-MEMORY.md`](REPLAY-EVALS-MEMORY.md); the operator workflow
+is in [`docs/CLI-MEMORY-SKILLS.md`](CLI-MEMORY-SKILLS.md).
 
 ## Desktop accessibility
 

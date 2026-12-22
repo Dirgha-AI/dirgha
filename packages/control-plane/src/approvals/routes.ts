@@ -7,10 +7,10 @@
 
 import { isRecord, optionalString, requireString } from "../http/context.ts";
 import type { AppContext, RequestContext } from "../http/context.ts";
-import { badRequest, gone, notFound } from "../http/errors.ts";
+import { ApiError, badRequest, gone, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
-import { ROLE_RANK, type ApprovalNotify, type ApprovalStatus, type CanonicalApprovalStatus, type Role } from "../types.ts";
+import { ROLE_RANK, type ApprovalNotify, type ApprovalRow, type ApprovalStatus, type CanonicalApprovalStatus, type Role } from "../types.ts";
 import { applyApprovedCaptainAction, type CaptainApplyResult } from "../avatars/captain-apply.ts";
 import { applyApprovedRelayAction, RELAY_APPROVAL_TOOL, type RelayApplyResult } from "../avatars/relay-apply.ts";
 import {
@@ -21,6 +21,12 @@ import {
 } from "../spend/apply.ts";
 import { sendApprovalEmail } from "./notify.ts";
 import { assertApprovalStepUp } from "./step-up.ts";
+import {
+  approvalStepUpLockoutError,
+  createApprovalStepUpLockout,
+  isApprovalStepUpProofFailure,
+  type ApprovalStepUpLockout,
+} from "./stepup-lockout.ts";
 import { parseQuorumPayload } from "./quorum.ts";
 import type { S2ApprovalTicket } from "./ticket.ts";
 import {
@@ -69,6 +75,15 @@ function workspaceIdFromQuery(ctx: RequestContext): string {
   return workspaceId;
 }
 
+/**
+ * One serializer for every route response: a quorum record always carries its
+ * current vote ledger, so its `version` is identical whichever endpoint (or
+ * event) the client observed it through.
+ */
+function approvalDto(request: RequestContext, row: ApprovalRow, now: Date) {
+  return toApprovalDto(row, now, row.quorumM != null ? request.repo.approvalVotes(row.id) : []);
+}
+
 function frame(event: { id: string; type: string; payload: unknown; createdAt: string; workspaceId: string }): string {
   return `event: dirgha\ndata: ${JSON.stringify(event)}\nid: ${event.id}\n\n`;
 }
@@ -90,6 +105,19 @@ function parseVoteTicket(body: Record<string, unknown>): S2ApprovalTicket | null
   return raw as unknown as S2ApprovalTicket;
 }
 
+/**
+ * The optional compare-and-set precondition. Absent/null keeps the historic
+ * decide behaviour; a non-string or blank value is refused, never ignored.
+ */
+function parseBaseVersion(body: Record<string, unknown>): string | undefined {
+  const raw = body.baseVersion;
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "string" || raw.trim().length === 0) {
+    throw badRequest('Field "baseVersion" must be a non-empty string');
+  }
+  return raw;
+}
+
 function parseCreateStepUp(body: Record<string, unknown>): boolean | { required?: boolean; methods?: string[] } {
   const raw = body.stepUp;
   if (typeof raw === "boolean") return raw;
@@ -109,6 +137,25 @@ function parseCreateStepUp(body: Record<string, unknown>): boolean | { required?
 }
 
 export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
+  const stepUpLockout = createApprovalStepUpLockout(ctx.config, ctx.repo);
+
+  /** Set Retry-After and throw the shared 429 lockout error. */
+  const throwLockout = (request: RequestContext, verdict: Parameters<typeof approvalStepUpLockoutError>[0]): never => {
+    request.res.setHeader("retry-after", String(verdict.retryAfterSeconds));
+    throw approvalStepUpLockoutError(verdict);
+  };
+
+  /** Count one genuine proof failure; throws 429 as soon as the limit is crossed. */
+  const recordStepUpFailure = (
+    request: RequestContext,
+    lockout: ApprovalStepUpLockout,
+    userId: string,
+    nowMs: number,
+  ): void => {
+    const verdict = lockout.recordFailure(userId, nowMs);
+    if (verdict.locked) throwLockout(request, verdict);
+  };
+
   router.post("/api/v1/approvals", async (request) => {
     const identity = requireIdentity(request);
     const body = isRecord(request.body) ? request.body : {};
@@ -177,11 +224,7 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
       recorded = request.repo.approvalById(row.id) ?? row;
     }
 
-    const approval = toApprovalDto(
-      recorded,
-      now,
-      recorded.quorumM != null ? request.repo.approvalVotes(recorded.id) : [],
-    );
+    const approval = approvalDto(request, recorded, now);
     publishApprovalEvent(request, "approval.requested", workspaceId, approval);
     return { status: 201, body: { approval } };
   });
@@ -209,9 +252,7 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     );
     return {
       body: {
-        approvals: rows.map((row) =>
-          toApprovalDto(row, now, row.quorumM != null ? request.repo.approvalVotes(row.id) : []),
-        ),
+        approvals: rows.map((row) => approvalDto(request, row, now)),
         serverTime: now.toISOString(),
       },
     };
@@ -235,7 +276,7 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     const row = request.repo.approvalById(approvalId) ?? existing;
     return {
       body: {
-        approval: toApprovalDto(row, now, row.quorumM != null ? request.repo.approvalVotes(row.id) : []),
+        approval: approvalDto(request, row, now),
       },
     };
   });
@@ -249,6 +290,9 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
       throw badRequest('Field "decision" must be "approve" or "deny"');
     }
     const decision: "approve" | "deny" = decisionRaw === "approve" ? "approve" : "deny";
+    // Validated before any approval lookup or step-up work: a malformed
+    // precondition is a 400, never silently ignored.
+    const baseVersion = parseBaseVersion(body);
 
     const approvalId = request.params.id as string;
     const existing = request.repo.approvalById(approvalId);
@@ -257,56 +301,103 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     assertMayDecide(existing, identity, callerRole);
 
     const now = request.now();
+    const nowMs = now.getTime();
     // High-risk approvals require a recent session re-authentication. This is
     // separate from (and composes with) the per-request `stepUp` proof hook:
     // when a verifier is injected it must also accept the proof, and a missing
     // proof or a verifier error refuses the decision.
     const stepUp = parseStepUp(body);
     const ticket = parseVoteTicket(body);
-    const { proofVerified } = await assertApprovalStepUp({
-      config: request.config,
-      repo: request.repo,
-      identity,
-      approval: existing,
-      decision,
-      proof: stepUp,
-      verifier: request.stepUpVerifier,
-      now,
-    });
-    const outcome = await decideApproval(
-      request.repo,
-      request.config,
-      {
-        approvalId,
+
+    // Per-user approval step-up lockout: checked BEFORE any proof is verified
+    // (including the injected verifier below), only for approve decisions. A
+    // locked caller gets 429 even with a correct code; deny stays safe.
+    if (decision === "approve") {
+      const verdict = stepUpLockout.check(identity.userId, nowMs);
+      if (verdict.locked) throwLockout(request, verdict);
+    }
+
+    let proofVerified = false;
+    try {
+      ({ proofVerified } = await assertApprovalStepUp({
+        config: request.config,
+        repo: request.repo,
+        identity,
+        approval: existing,
         decision,
-        note: optionalString(body, "note"),
-        reason: optionalString(body, "reason") ?? optionalString(body, "note"),
-        idempotencyKey: optionalString(body, "idempotencyKey"),
-        stepUp,
-        ticket,
-        decidedBy: identity.userId,
-      },
-      now,
-      { verifyStepUp: request.stepUpVerifier, stepUpAlreadyVerified: proofVerified },
-    );
+        proof: stepUp,
+        verifier: request.stepUpVerifier,
+        now,
+      }));
+    } catch (error) {
+      if (decision === "approve" && isApprovalStepUpProofFailure(error)) {
+        recordStepUpFailure(request, stepUpLockout, identity.userId, nowMs);
+      }
+      throw error;
+    }
+    if (proofVerified) stepUpLockout.clear(identity.userId);
+
+    let outcome: Awaited<ReturnType<typeof decideApproval>>;
+    try {
+      outcome = await decideApproval(
+        request.repo,
+        request.config,
+        {
+          approvalId,
+          decision,
+          note: optionalString(body, "note"),
+          reason: optionalString(body, "reason") ?? optionalString(body, "note"),
+          idempotencyKey: optionalString(body, "idempotencyKey"),
+          stepUp,
+          ticket,
+          baseVersion,
+          decidedBy: identity.userId,
+        },
+        now,
+        {
+          verifyStepUp: request.stepUpVerifier,
+          stepUpAlreadyVerified: proofVerified,
+          stepUpLockout,
+        },
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 429) {
+        const details = error.details as { retryAfterSeconds?: unknown } | undefined;
+        if (typeof details?.retryAfterSeconds === "number") {
+          request.res.setHeader("retry-after", String(details.retryAfterSeconds));
+        }
+      }
+      if (!(error instanceof ApiError) || error.code !== "approval_changed") throw error;
+      // The mobile bridge reads `approval` at the top level of a 409 body, so
+      // hoist the current DTO next to the stable error envelope instead of
+      // leaving it buried in `error.details`.
+      const current = request.repo.approvalById(approvalId);
+      return {
+        status: 409,
+        body: {
+          error: error.toJSON().error,
+          ...(current
+            ? {
+                approval: approvalDto(request, current, now),
+              }
+            : {}),
+        },
+      };
+    }
 
     if (outcome.kind === "expired") {
-      const expired = toApprovalDto(outcome.approval, now);
+      const expired = approvalDto(request, outcome.approval, now);
       publishApprovalEvent(request, "approval.expired", expired.workspaceId, expired);
       throw gone("The approval window has expired", { approvalId, status: "expired" });
     }
 
     if (outcome.kind === "quorum_pending") {
-      const pending = toApprovalDto(outcome.approval, now, request.repo.approvalVotes(approvalId));
+      const pending = approvalDto(request, outcome.approval, now);
       if (!outcome.idempotent) publishApprovalEvent(request, "approval.vote_recorded", pending.workspaceId, pending);
       return { status: 202, body: { approval: pending, quorum: outcome.quorum, idempotent: outcome.idempotent } };
     }
 
-    const approval = toApprovalDto(
-      outcome.approval,
-      now,
-      outcome.approval.quorumM != null ? request.repo.approvalVotes(outcome.approval.id) : [],
-    );
+    const approval = approvalDto(request, outcome.approval, now);
     if (outcome.idempotent) {
       return {
         body: {
@@ -372,11 +463,11 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
       now,
     );
     if (outcome.kind === "expired") {
-      const expired = toApprovalDto(outcome.approval, now);
+      const expired = approvalDto(request, outcome.approval, now);
       publishApprovalEvent(request, "approval.expired", expired.workspaceId, expired);
       throw gone("The approval window has expired", { approvalId, status: "expired" });
     }
-    const approval = toApprovalDto(outcome.approval, now);
+    const approval = approvalDto(request, outcome.approval, now);
     if (!outcome.idempotent) {
       publishApprovalEvent(request, "approval.cancelled", approval.workspaceId, approval);
     }

@@ -78,6 +78,8 @@ export interface HeadlessPolicyOptions {
 }
 
 export interface HeadlessPermissionEngine extends PermissionEngine {
+  /** Decision log this engine was created with, if any. */
+  readonly guardLog?: GuardDecisionLog;
   /**
    * Async receipting variant of `check`: one evaluation, then (when the
    * engine was created with `guardLog`) exactly one canonical decision-log
@@ -262,6 +264,7 @@ export function createHeadlessPermissionEngine(
     });
 
   return {
+    ...(opts.guardLog !== undefined ? { guardLog: opts.guardLog } : {}),
     check(req) {
       return decide(req);
     },

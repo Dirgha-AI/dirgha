@@ -58,7 +58,8 @@ The control-plane keeps its historical `status` wire values (`refused`,
     `totp_secret_unreadable`, `totp_code_replayed`,
     `totp_method_not_allowed`) and writes no decision, vote or audit row. The
     raw code is never logged or persisted; only its SHA-256 `proofDigest` is
-    stored.
+    stored. Failed proofs also feed the durable per-user step-up lockout
+    described in "Approval step-up proof lockout" below.
   - **Replay is enforced with the existing per-user high-water mark.**
     `user_mfa.last_used_step` is shared with login MFA and the session step-up:
     a code is accepted only when its matched step is strictly greater than the
@@ -223,11 +224,9 @@ approval endpoints. It supports an injected `fetchImpl`, clock, `baseUrl`,
 - `idempotencyKey` verbatim and the mobile `baseVersion` before a decision.
   `baseVersion` is the server's `version` field whenever the DTO carries one,
   and only falls back to `action.inputDigest`/`hostDigest` for a server that
-  does not send it. The control-plane decide route has no atomic
-  compare-and-set yet, so the bridge refuses a changed `baseVersion` on a
-  pre-flight read and also sends the value on the wire; the documented race
-  remains (see Remaining UN4 follow-ups). Making `version` authoritative is a
-  server-side CAS change in the control plane, not part of this surface.
+  does not send it. The control-plane decide route also enforces `baseVersion`
+  atomically (see "Control plane baseVersion compare-and-set" below), so the
+  bridge's pre-flight check is not the only guard.
 
 The mobile sheet renders `cancelled` as its own terminal state: the title,
 live message and described hint say the record was withdrawn, both actions stay
@@ -366,6 +365,25 @@ with `<ApprovalPrompt>`) and the readline fallback `createTuiApprovalBus`
   always safe even if the record was approved concurrently); `y`/`a` are
   ignored and the prompt keeps waiting. There is no local approve, and
   `approve_session` never allowlists a tool on this path;
+- **quorum progress is live in the Ink prompt, and display-only.** While the
+  prompt is open it subscribes to `session.subscribe(listener)` in
+  `src/tui/approval-quorum.ts`; the session re-reads the record every
+  `progressIntervalMs` (defaults to `pollIntervalMs` when set, otherwise
+  1000 ms; floored at 10 ms) and republishes `{ required, met, approvers }`
+  only when it changed. Observation starts on the first subscriber, stops
+  when the durable wait settles, on `deny()`, on `abort()`, when the record
+  reaches a terminal state, or when the record no longer binds the same
+  tool/input digest. The session also stops polling when the last subscriber
+  unsubscribes. A transient `store.get` failure keeps the last good snapshot
+  and a listener exception is swallowed, so a timer never rejects or breaks
+  the prompt. None of this can approve: `verifyLatest` still re-reads the
+  persisted record and independently verifies binding and quorum, and the
+  waiter remains authoritative;
+- the readline fallback (`src/tui/approval.ts`) deliberately does **not**
+  refresh progress. It owns stdout/stdin in raw or line mode, so rewriting
+  the pending `> ` line from a timer would interleave with the keypress read
+  and corrupt terminal output; it prints the opening count and still settles
+  from the persisted record. The Ink prompt is the live view;
 - the action proceeds only when the durable waiter (`ApprovalWaiter`) sees the
   persisted record terminal `approved` **and** the prompt re-reads it and
   verifies the tool/digest/S2/quorum binding itself, `m` distinct signed
@@ -398,12 +416,145 @@ with `<ApprovalPrompt>`) and the readline fallback `createTuiApprovalBus`
   approver ticket is verified.
 - Mobile surface adapter wiring is implemented
   (`mobile/src/approvals/control-plane-api.ts`, above), and the sheet renders a
-  terminal `cancelled` record (approve/deny disabled, nothing sent). Remains:
-  the control-plane decide route has no atomic `baseVersion` compare-and-set,
-  so the mobile pre-flight check is advisory and a change between read and
-  decide is still possible; the surface now prefers the DTO's `version` field,
-  but the server-side CAS that makes it authoritative is a separate
-  control-plane change.
+  terminal `cancelled` record (approve/deny disabled, nothing sent). The
+  control-plane decide route enforces an atomic `baseVersion`
+  compare-and-set (below), and the bridge prefers the DTO's `version` field.
+
+## Control plane baseVersion compare-and-set (implemented)
+
+`POST /api/v1/approvals/:id/decide` accepts an optional `baseVersion`
+(`packages/control-plane/src/approvals/service.ts`,
+`packages/control-plane/src/approvals/routes.ts`). Omitted or `null` keeps the
+previous decide behaviour exactly. A non-string or blank value is `400
+invalid_request`. When present it must equal the record's version at decision
+time, otherwise the request is `409 approval_changed` with
+`details.reason = "approval_changed"` and the current approval DTO hoisted to
+the top level of the body (the shape the mobile bridge reads on a 409); the
+refused request changes nothing: no status, vote, audit entry or receipt.
+
+The version is a deterministic SHA-256 hex digest, RFC 8785 canonical JSON:
+
+```
+sha256(JCS({
+  v: 1,
+  record: approvalRecordDigest(row),
+  votes: [{ id, approverId, decision, votedAt, signature, idempotencyKey }],
+}))
+```
+
+`approvalRecordDigest` covers every mutable approval column (status, decision
+fields, cancellation fields, audit/receipt refs, ...), so a decision, deny or
+cancel changes the version; votes are hashed in ledger order, so a quorum vote
+changes it too. `quorum_m`/`quorum_n`, notification delivery status and time
+(`secondsRemaining`) are outside the digest: identical persisted state yields
+an identical version. Every approval DTO carries `version`, and the approvals
+endpoints serialize quorum records with their full vote ledger so the value is
+the same from the list, the record read and every event.
+
+Semantics on both the single-approver and quorum paths:
+
+- the check runs before any write and is repeated as the first statement of
+  the `BEGIN IMMEDIATE` write transaction (no await in between), so two
+  concurrent decides on the same `baseVersion` produce exactly one decision,
+  one audit entry and a 409 for the loser;
+- an idempotent replay (same idempotency key, same decider, same outcome; for
+  quorum, the approver's own recorded vote key) stays idempotent and is not
+  turned into a 409 by the version its own success produced;
+- the same old `baseVersion` with a new idempotency key, after another
+  approver's vote, after a deny or after a cancel is a 409;
+- an expired record still reports `410 gone` (terminal) before the
+  compare-and-set is considered.
+
+Remaining limit: a client that omits `baseVersion` keeps the historic
+behaviour (two concurrent decisions can both append audit entries and run the
+appliers even though only one decision is persisted), and the version covers
+the approval row plus its votes, not the applied side effects
+(Captain/relay/budget appliers) that run after the transaction.
+
+## Approval step-up proof lockout (implemented)
+
+Brute-forcing a 6-digit approval step-up proof is rate-limited durably on
+`POST /api/v1/approvals/:id/decide` (route
+`packages/control-plane/src/approvals/routes.ts`) and in `decideApproval`
+(`packages/control-plane/src/approvals/service.ts`), through
+`packages/control-plane/src/approvals/stepup-lockout.ts`. It reuses
+`LoginLockout` + `repositoryLoginLockoutStore` and the existing SQLite
+`login_lockouts` table.
+
+**Bucket key and isolation.** One bucket per deciding user:
+`approval-stepup:<userId>` (for example `approval-stepup:usr_...`). It is a
+distinct namespace from login's `email:<normalized>` and `ip:<address>`
+buckets, so failed approval proofs never lock out password/TOTP login or
+`POST /api/v1/auth/step-up`, and failed logins do not silently consume the
+approval proof budget. There is deliberately no approval IP bucket: deciding an
+approval already requires an authenticated identity, the user id is available
+before verification, and a shared/NAT address must not let one account's
+failures lock another account out.
+
+**Configuration.** Approval step-up lockout reads the same `config.loginLockout`
+values as login lockout (environment variables in
+`packages/control-plane/src/config.ts`):
+
+| Variable | Default | Use for approval step-up proofs |
+|---|---|---|
+| `DIRGHA_AUTH_LOCKOUT_ENABLED` | `1` | `0` disables both login and approval step-up lockout. |
+| `DIRGHA_AUTH_LOCKOUT_EMAIL_LIMIT` | `5` | Per-user failure limit N for the `approval-stepup:<userId>` bucket (`emailLimit`). |
+| `DIRGHA_AUTH_LOCKOUT_WINDOW_SECONDS` | `900` | Counting window. |
+| `DIRGHA_AUTH_LOCKOUT_LOCKOUT_SECONDS` | `900` | Lockout duration after the Nth failure. |
+| `DIRGHA_AUTH_LOCKOUT_IP_LIMIT` | `20` | Not used by approval step-up (no IP bucket). |
+
+**Order and response.** On an approve decision the route first performs the
+existing identity/CSRF, approval lookup, workspace role and `assertMayDecide`
+checks, then checks the caller's `approval-stepup:<userId>` bucket before any
+step-up proof is verified (including before an injected `StepUpVerifier` is
+called). The service also checks it before verifying a proof for direct callers.
+A locked caller is refused with:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: <seconds>
+
+{"error":{"code":"account_locked","message":"Too many failed approval step-up attempts; try again later","details":{"retryAfterSeconds":<seconds>}}}
+```
+
+This is the same `lockoutError` shape as the login lockout. A locked caller is
+refused even when supplying a correct TOTP code, the injected verifier is not
+called, and no decision, vote, audit row or receipt is written. The Nth failed
+proof itself returns the 429 immediately. Once locked, every approve decision by
+that user (even one that would otherwise need no proof) is refused until the
+lockout expires. Deny decisions are never checked, never blocked, never
+incremented and never clear the bucket.
+
+**What counts as a failure.** Only genuine proof verification failures — `403
+step_up_required` with `details.reason` in:
+
+- `totp_code_invalid`
+- `totp_code_replayed`
+- `totp_code_shape_invalid` (malformed proof)
+- `proof_rejected`
+- `verifier_rejected`
+- `verifier_error`
+
+Configuration and state refusals are **not** counted: `totp_method_not_allowed`,
+`totp_not_enrolled`, `totp_not_active`, `totp_master_key_missing`,
+`totp_secret_unreadable`, `proof_required`, `proof_method_not_allowed`, and the
+session step-up reasons (`session_required`, `session_invalid`, `missing`,
+`expired`). Other refusals (400/403/404/409/410) also do not count.
+
+**Success and durability.** A successfully verified proof clears (deletes) the
+user's approval bucket, including for built-in TOTP, the default proof hook and
+an injected verifier. The state is persisted in `login_lockouts`, so it survives
+a restart and is pruned by the existing retention sweep once the lockout has
+elapsed. If the lockout store cannot be read, the attempt fails closed: `429`
+with `Retry-After: 60` and `error.code = "lockout_unavailable"` (same as login).
+A store write failure still enforces the in-memory lockout.
+
+**What this does not cover.** It does not change the session step-up endpoint
+(`POST /api/v1/auth/step-up`), whose password/TOTP failures stay in the login
+`email:`/`ip:` buckets; it does not rate-limit the local CLI approval store; it
+has no IP, workspace or per-approval bucket; it has no unlock UI; and
+non-TOTP methods without an injected verifier remain the historical
+presence/shape check, not a second factor.
 
 ## Desktop approval center canonical rendering (implemented)
 
@@ -467,3 +618,12 @@ the record (deny wins). Without a ring, the historic server-signed vote path is
 unchanged: the vote is signed with the workspace key and no approver ticket is
 verified. Non-coverage: no in-tree ticket minting UI or client, and
 SAML/WebAuthn/HA/encryption gaps are unchanged.
+
+The two pure `lokahi.s2.v1` verifiers (`verifyS2ApprovalToken` in
+`src/safety/lokahi-conformance.ts` and `verifyVoteTicket` in
+`packages/control-plane/src/approvals/ticket.ts`) also have a Rust mirror in
+`crates/dirgha-core/src/approval.rs`, pinned to the shared corpus
+`src/receipts/vectors/approval-s2-vectors-v1.json`. The approval queue,
+persistence, HTTP paths and durable nonce ledger remain TypeScript/Python; see
+`docs/architecture/RUST-CONVERSION.md` for the mirrored and not-mirrored
+surface.

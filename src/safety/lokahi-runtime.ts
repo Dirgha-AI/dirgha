@@ -34,6 +34,7 @@ import { evaluateToolArgConstraints } from "./lokahi-conformance.js";
 import { checkArnikoToolGuard } from "../security/arniko-hooks.js";
 import { isReadOnlyMode, type Mode } from "../context/mode.js";
 import { isMutatingToolCall } from "../context/mode-enforcement.js";
+import { classifyToolNameAction } from "./tool-classification.js";
 import {
   loadPermissionRules,
   type LoadedPermissionRules,
@@ -230,6 +231,26 @@ export function extractToolIntent(
     };
   }
 
+  // MCP-bridged and plugin tools: classify from the tool name so read-only
+  // tools can follow the read rules while write/exec/network tools stay under
+  // the corresponding policy. Unknown names keep the conservative `exec`
+  // fallback.
+  const classified = classifyToolNameAction(name);
+  if (classified !== "exec") {
+    const target =
+      firstString(
+        input,
+        classified === "read"
+          ? ["path", "filePath", "file", "dir", "directory", "pattern", "query", "url", "target"]
+          : ["command", "path", "filePath", "file", "url", "target"],
+      ) ??
+      (Object.keys(input).length > 0 ? JSON.stringify(input) : cwd);
+    return {
+      check: { tool: name, action: classified, target },
+      isS2Critical: false,
+    };
+  }
+
   const fallbackTarget =
     firstString(input, ["command", "path", "filePath", "url", "target"]) ??
     (Object.keys(input).length > 0 ? JSON.stringify(input) : cwd);
@@ -372,6 +393,8 @@ export interface RuntimeEnforceOptions {
 }
 
 export interface RuntimePermissionEngine extends PermissionEngine {
+  /** Decision log this engine was created with, if any. */
+  readonly guardLog?: GuardDecisionLog;
   checkCall(call: ToolCall): PermissionDecision;
   /**
    * Async receipting variant of `checkCall`: one evaluation, then (when the
@@ -636,6 +659,7 @@ export function createRuntimePermissionEngine(
   };
 
   return {
+    ...(opts.guardLog !== undefined ? { guardLog: opts.guardLog } : {}),
     check(req: PermissionCheck): PermissionDecision {
       return evaluateCheck(req);
     },

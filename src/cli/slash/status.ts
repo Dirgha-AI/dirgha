@@ -19,7 +19,13 @@ export const statusCommand: SlashCommand = {
     let model = ctx.model;
 
     if (session) {
-      for await (const entry of session.replay()) {
+      // Metadata-only read (timestamps, model name, usage totals): raw so a
+      // poisoned message cannot print a drop report from /status. Fall back to
+      // the gated stream for older/structural session objects.
+      const stream = session.replayTrusted
+        ? session.replayTrusted()
+        : session.replay();
+      for await (const entry of stream) {
         const ts = Date.parse(entry.ts);
         if (Number.isFinite(ts) && ts < startedAtMs) startedAtMs = ts;
         if (entry.type === 'model_change') model = entry.to;

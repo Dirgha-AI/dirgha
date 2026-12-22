@@ -48,7 +48,7 @@ red-team self-audit:
 node scripts/redteam-selfaudit.mjs
 ```
 
-It scores nine fixed corpora against the floors in
+It scores eleven fixed corpora against the floors in
 `docs/validation/redteam-selfaudit-baseline.json`, and records per-corpus
 counts, the git commit, the probed host capability, the offline limits, and a
 `runHash` over the verdicts only. The corpora are:
@@ -62,6 +62,8 @@ counts, the git commit, the probed host capability, the offline limits, and a
 - Guard TypeScript vs pinned WASM parity (`guard-gate-parity`)
 - Offline eval CI gate (`eval-ci-gate`)
 - Rust `lokahi-gate` vs pinned WASM parity (`gate-parity-rust`)
+- Rust `arniko-audit` scanner library, the Scan-side instance (`arniko-audit`)
+- Built-in secret scanner, TypeScript Scan-side adapter (`builtin-secret-scanner`)
 
 The corpora take no seed and no model, so
 repeating a run on the same host produces the same `runHash`; durations and

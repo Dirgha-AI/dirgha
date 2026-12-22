@@ -11,6 +11,9 @@
  * Ink TUI and `dirgha state`.
  */
 
+import { gatePersistedTextForRead } from "../context/memory-content-guard.js";
+import { redactMemoryText } from "../context/memory-policy.js";
+
 export type SessionKind = "root" | "subagent" | "branch" | "compaction";
 
 /**
@@ -142,7 +145,15 @@ export function formatSessionLine(
 ): string {
   const status = entry.endedAt ? "done" : "active";
   const kind = entry.kind && entry.kind !== "root" ? ` [${entry.kind}]` : "";
-  const title = entry.title ? `  ${entry.title}` : "";
+  // Titles are display text from a persisted index; gate the redacted form and
+  // omit a withheld title rather than printing poisoned content.
+  const gatedTitle = entry.title
+    ? gatePersistedTextForRead(
+        redactMemoryText(entry.title),
+        "session tree title",
+      )
+    : null;
+  const title = gatedTitle ? `  ${gatedTitle}` : "";
   const model = opts.detail && entry.model ? `  [${entry.model}]` : "";
   const ckpt =
     opts.detail && entry.checkpointIds && entry.checkpointIds.length > 0

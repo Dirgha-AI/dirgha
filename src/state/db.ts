@@ -23,6 +23,12 @@ import {
   ensureIndexStateTable,
   type WatcherHandle,
 } from "./sync-index.js";
+import {
+  filterPersistedMemoryForRead,
+  reportMemoryRetrievalDrop,
+} from "../context/memory-content-guard.js";
+import { filterMessagesForRead } from "../context/session-read-gate.js";
+import { redactMemoryText } from "../context/memory-policy.js";
 
 const _require = createRequire(import.meta.url);
 
@@ -459,7 +465,12 @@ export function dbWriteSnapshot(sessionId: string, ts: string, messages: Message
   }
 }
 
-export function dbReadSnapshot(sessionId: string): SessionSnapshot | null {
+/**
+ * Raw snapshot read: the exact persisted payload, bypassing the content gate.
+ * Internal callers only (`Session.messagesTrusted`, migration/repair); library
+ * consumers use {@link dbReadSnapshot}.
+ */
+export function dbReadSnapshotTrusted(sessionId: string): SessionSnapshot | null {
   try {
     const db = getDb();
     const row = db.prepare(
@@ -476,6 +487,51 @@ export function dbReadSnapshot(sessionId: string): SessionSnapshot | null {
   } catch {
     return null;
   }
+}
+
+/** Snapshot that survived the read gate, plus what was withheld. */
+export interface SnapshotReadFilter {
+  readonly snapshot: SessionSnapshot | null;
+  readonly dropped: number;
+  readonly rules: readonly string[];
+}
+
+/**
+ * Apply the read gate to a snapshot. Exported so the gate itself is testable
+ * without a live SQLite database.
+ */
+export function filterSnapshotForRead(
+  snapshot: SessionSnapshot | null,
+): SnapshotReadFilter {
+  if (!snapshot) return { snapshot: null, dropped: 0, rules: [] };
+  const filtered = filterMessagesForRead(snapshot.messages);
+  return {
+    snapshot: {
+      ts: snapshot.ts,
+      messageCount: filtered.kept.length,
+      messages: filtered.kept,
+    },
+    dropped: filtered.dropped,
+    rules: filtered.rules,
+  };
+}
+
+/**
+ * Gated snapshot read (default). The snapshot is a second persisted copy of
+ * the transcript, so it passes the same read gate as the JSONL tail: poisoned
+ * messages are withheld, kept messages are redacted, and `messageCount`
+ * describes the returned messages. The database is never modified.
+ */
+export function dbReadSnapshot(sessionId: string): SessionSnapshot | null {
+  const filtered = filterSnapshotForRead(dbReadSnapshotTrusted(sessionId));
+  if (filtered.dropped > 0) {
+    reportMemoryRetrievalDrop(
+      "session snapshot",
+      filtered.dropped,
+      filtered.rules,
+    );
+  }
+  return filtered.snapshot;
 }
 
 export function dbDeleteSnapshot(sessionId: string): void {
@@ -495,7 +551,11 @@ export interface ChatResult {
   ts: number;
 }
 
-export function dbSearchChats(query: string, limit = 20): ChatResult[] {
+/**
+ * Raw chat-history search: the exact rows, bypassing the content gate.
+ * Internal callers only; library consumers use {@link dbSearchChats}.
+ */
+export function dbSearchChatsTrusted(query: string, limit = 20): ChatResult[] {
   try {
     const db = getDb();
     return db
@@ -513,6 +573,50 @@ export function dbSearchChats(query: string, limit = 20): ChatResult[] {
   } catch {
     return [];
   }
+}
+
+/** Search rows that survived the read gate, redacted, plus what was dropped. */
+export interface ChatSearchReadFilter {
+  readonly kept: ChatResult[];
+  readonly dropped: number;
+  readonly rules: readonly string[];
+}
+
+/**
+ * Apply the read-time content gate to search rows. Exported so the gate
+ * itself is testable without a live SQLite database.
+ */
+export function filterChatResultsForRead(
+  results: readonly ChatResult[],
+): ChatSearchReadFilter {
+  const filtered = filterPersistedMemoryForRead(results, (row) =>
+    redactMemoryText(`[${row.role}] ${row.content}`),
+  );
+  return {
+    kept: filtered.kept.map(({ item }) => ({
+      ...item,
+      role: redactMemoryText(item.role),
+      content: redactMemoryText(item.content),
+    })),
+    dropped: filtered.dropped,
+    rules: filtered.rules,
+  };
+}
+
+/**
+ * Gated chat-history search (default). Poisoned rows are dropped and kept
+ * rows redacted; the report names rule ids and counts only.
+ */
+export function dbSearchChats(query: string, limit = 20): ChatResult[] {
+  const filtered = filterChatResultsForRead(dbSearchChatsTrusted(query, limit));
+  if (filtered.dropped > 0) {
+    reportMemoryRetrievalDrop(
+      "chat history search",
+      filtered.dropped,
+      filtered.rules,
+    );
+  }
+  return filtered.kept;
 }
 
 export function isSqliteAvailable(): boolean {
