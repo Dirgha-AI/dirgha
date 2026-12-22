@@ -35,6 +35,8 @@ pub const APPSEC_HEAL_PROPOSAL_SCHEMA: &str = "dirgha.appsec.heal-proposal.v1";
 pub const CAMPAIGN_RECEIPT_SCHEMA: &str = "dirgha.redteam.campaign-receipt/1";
 /// `src/redteam/scope.ts` — REDTEAM_SCOPE_SCHEMA.
 pub const REDTEAM_SCOPE_SCHEMA: &str = "dirgha.redteam.scope/1";
+/// `src/redteam/archive.ts` — ARCHIVE_ENTRY_SCHEMA.
+pub const ARCHIVE_ENTRY_SCHEMA: &str = "dirgha.redteam.archive-entry/1";
 /// `src/mail/types.ts` — MAIL_RECEIPT_PAYLOAD_SCHEMA.
 pub const MAIL_RECEIPT_PAYLOAD_SCHEMA: &str = "dirgha.mail.send-receipt-payload/v1";
 
@@ -124,6 +126,10 @@ fn redteam_campaign(payload: &Map<String, Value>) -> bool {
 
 fn redteam_scope(payload: &Map<String, Value>) -> bool {
     string_is(payload, "schema", REDTEAM_SCOPE_SCHEMA)
+}
+
+fn redteam_archive(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "schema", ARCHIVE_ENTRY_SCHEMA)
 }
 
 fn mail_send_decision(payload: &Map<String, Value>) -> bool {
@@ -270,6 +276,26 @@ static KIND_SPECS: &[ReceiptKindSpec] = &[
         counts: &[("target_count", "targets")],
     },
     ReceiptKindSpec {
+        kind: "redteam.archive",
+        title: "Red-team self-modification archive entry",
+        matches: Some(redteam_archive),
+        pick_fields: &[
+            "entryId",
+            "sequence",
+            "event",
+            "kind",
+            "title",
+            "patchSha256",
+            "status",
+            "referenceEntryId",
+            "score",
+            "scoreDelta",
+            "rollbackOf",
+            "recordedAt",
+        ],
+        counts: &[],
+    },
+    ReceiptKindSpec {
         kind: "mail.send.decision",
         title: "Mail send decision (pre-delivery)",
         matches: Some(mail_send_decision),
@@ -396,6 +422,7 @@ mod tests {
                 "heal.applied",
                 "redteam.campaign",
                 "redteam.scope",
+                "redteam.archive",
                 "mail.send.decision",
                 "mail.send.outcome",
                 "guard.decision-log.head",
@@ -442,6 +469,7 @@ mod tests {
                 json!({"schema": CAMPAIGN_RECEIPT_SCHEMA}),
             ),
             ("redteam.scope", json!({"schema": REDTEAM_SCOPE_SCHEMA})),
+            ("redteam.archive", json!({"schema": ARCHIVE_ENTRY_SCHEMA})),
             (
                 "mail.send.decision",
                 json!({"source_schema": MAIL_RECEIPT_PAYLOAD_SCHEMA}),
@@ -469,6 +497,7 @@ mod tests {
             "heal.applied",
             "redteam.campaign",
             "redteam.scope",
+            "redteam.archive",
             "mail.send.decision",
             "mail.send.outcome",
         ] {

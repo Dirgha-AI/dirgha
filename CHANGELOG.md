@@ -123,6 +123,21 @@
   rules that stop a lore claim being quoted as a controlled result. The
   built-in-skills test now asserts all five packs.
 
+- **Persisted session and compaction reads now pass the memory content gate.**
+  `Session.replay`/`replayAll`/`messages`, `SessionStore.listSummaries` titles,
+  the SQLite snapshot (`dbReadSnapshot`) and chat-history search
+  (`dbSearchChats`) redact then scan content before returning it; poisoned
+  messages/titles/rows are withheld whole and reported by rule id and count
+  only, and files/DB are never modified. Compaction entries keep
+  `keptFrom`/trigger/token metadata while summary and anchored ledger are
+  withheld together. `buildResumeContext` gates the rendered summary block,
+  and `maybeCompact`/`manualCompact` gate the summariser output so a poisoned
+  summary falls back instead of being persisted or re-injected. Explicit raw
+  `...Trusted` helpers remain for reconcile (JSONL is the source of truth),
+  fork/clone, checkpoint rewind, metadata-only readers and `--no-redact`
+  archival export. Docs: `docs/REPLAY-EVALS-MEMORY.md`,
+  `docs/CLI-MEMORY-SKILLS.md`.
+
 - **CLI parity: OS sandbox, vim editing mode, MCP event channels (CLI-07/18/36).**
   - **CLI-07** `src/safety/sandbox/`: a **container** containment tier
     (`container.ts`, docker/podman, opt-in via `DIRGHA_SANDBOX=container` and an

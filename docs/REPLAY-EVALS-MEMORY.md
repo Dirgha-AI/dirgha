@@ -173,6 +173,30 @@ Before this change every memory write path (`/memory add`,
   are the only raw path; they exist for internal callers that must see disk
   as-is (write checks such as `remove`/`type`, curation, the memory index
   rebuild, and CLI displays that run the display gate themselves).
+- Persisted session and compaction reads are gated too. `Session.replay`,
+  `replayAll` and `messages` redact then scan every message, title and
+  compaction summary; a poisoned message or title is withheld whole, while a
+  compaction entry keeps its `keptFrom` threshold and token metadata and has
+  its summary and anchored ledger withheld together.
+  `SessionStore.listSummaries` gates the picker title, `dbReadSnapshot` gates
+  the SQLite snapshot (a second persisted copy of the transcript, so it is
+  gated as well as the JSONL tail) and `dbSearchChats` drops poisoned history
+  rows. Reports
+  name rule ids and counts only, and a read never rewrites the JSONL log or
+  the database. Explicit raw helpers are `Session.replayTrusted`,
+  `replayAllTrusted`, `messagesTrusted`, `dbReadSnapshotTrusted` and
+  `dbSearchChatsTrusted`. `reconcile()` reads raw JSONL on purpose (the log is
+  the source of truth for the SQLite mirror); fork/clone, checkpoint rewind,
+  metadata-only readers (usage stats, model switch, `/status`, turn
+  checkpoints) and archival export also use raw reads and are documented at
+  their call sites. Prompt assembly (`/resume`, REPL, Ink TUI, headless run,
+  daemon) loads through the gated `messages()`.
+- `buildResumeContext` gates the rendered summary + ledger block before a
+  resumed agent sees it: a poisoned block is withheld whole, reported by rule
+  id, and replaced with a fixed notice. `maybeCompact`/`manualCompact` gate the
+  summariser output before it is injected or persisted; a poisoned summary is
+  treated like a summariser failure so the deterministic ledger/truncation
+  fallback runs instead of re-injecting it.
 
 The store gate applies to `upsert`, `remove`, `save` and `delete`; reads
 (`list`, `get`, `search`, `load`, keyed `list`) work without opting in, but
@@ -190,6 +214,8 @@ npx vitest run \
   src/context/__tests__/memory-policy.test.ts \
   src/context/__tests__/memory.test.ts \
   src/context/__tests__/memory-library-read-gate.test.ts \
+  src/context/__tests__/session-read-gate.test.ts \
+  src/state/__tests__/db-read-gate.test.ts \
   src/redteam/__tests__/memory-poisoning.test.ts \
   src/redteam/__tests__/memory-retrieval-poisoning.test.ts \
   src/redteam/__tests__/memory-operator-read.test.ts \
@@ -208,15 +234,34 @@ npx tsc --noEmit -p tsconfig.json
 - Memory redaction is pattern-based and best-effort, not a guarantee against
   arbitrary free-form personal data; opting out of redaction is explicit.
 - The read gate covers the automatic assembly paths (auto-memory and the
-  ledger digest/tail), the operator read surfaces listed above, and the
-  exported library read APIs. Explicit `...Trusted` helpers bypass it by
-  design and are for internal callers only. Content that never passes
-  through a gated surface (for example a tool that reads the markdown file
-  directly from disk) is outside its reach; the gate is applied at the API
-  and CLI boundaries, not at the filesystem.
-- Dropping is all-or-nothing per item. A ledger entry, memory note or
-  auto-memory note that trips the scanner is withheld whole; a digest is
-  dropped whole. The gate does not try to salvage a partially poisoned note.
+  ledger digest/tail), the operator read surfaces listed above, the exported
+  library read APIs, and the persisted session/compaction reads
+  (`Session.replay/replayAll/messages`, `SessionStore.listSummaries`,
+  `dbReadSnapshot`, `dbSearchChats`, `buildResumeContext`, and the summariser
+  output in `maybeCompact`). Explicit `...Trusted` helpers bypass it by design
+  and are for internal callers only. The detector is the shipped heuristic
+  skill scanner: it catches known instruction patterns, not every possible
+  injection. Content that never passes through a gated surface (for example a
+  tool or script that reads the JSONL/markdown file directly from disk) is
+  outside its reach; the gate is applied at the API and CLI boundaries, not at
+  the filesystem. The low-level parsers `parseSessionEntries` and
+  `streamJsonl` stay raw; display code using them (session tree titles,
+  export) gates what it prints.
+- Dropping is all-or-nothing per item. A message, title, ledger entry, memory
+  note or auto-memory note that trips the scanner is withheld whole; a digest
+  is dropped whole. A compaction entry keeps its threshold/accounting metadata
+  and has its summary and anchored ledger withheld together. The gate does not
+  try to salvage a partially poisoned item.
+- Gated reads return redacted content, not the on-disk bytes, so a default
+  export is not byte-lossless. `--no-redact` on the export commands is the
+  explicit private-archive opt-out.
+- `reconcile()` mirrors raw JSONL into SQLite, so a poisoned message stays in
+  both stores (gated on read) instead of being deleted. The gate is a read
+  filter, not a quarantine or cleanup tool. Non-content metadata (usage,
+  model changes, branch/checkpoint links, system events) is not scanned; it is
+  not replayed as prompt text. The progress ledger at
+  `~/.dirgha/progress/<id>/progress.json` has its own write path and is outside
+  this gate.
 
 ## Suite gate and evidence
 

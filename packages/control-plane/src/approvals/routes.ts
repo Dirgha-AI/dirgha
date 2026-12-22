@@ -21,6 +21,12 @@ import {
 } from "../spend/apply.ts";
 import { sendApprovalEmail } from "./notify.ts";
 import { assertApprovalStepUp } from "./step-up.ts";
+import {
+  approvalStepUpLockoutError,
+  createApprovalStepUpLockout,
+  isApprovalStepUpProofFailure,
+  type ApprovalStepUpLockout,
+} from "./stepup-lockout.ts";
 import { parseQuorumPayload } from "./quorum.ts";
 import type { S2ApprovalTicket } from "./ticket.ts";
 import {
@@ -131,6 +137,25 @@ function parseCreateStepUp(body: Record<string, unknown>): boolean | { required?
 }
 
 export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
+  const stepUpLockout = createApprovalStepUpLockout(ctx.config, ctx.repo);
+
+  /** Set Retry-After and throw the shared 429 lockout error. */
+  const throwLockout = (request: RequestContext, verdict: Parameters<typeof approvalStepUpLockoutError>[0]): never => {
+    request.res.setHeader("retry-after", String(verdict.retryAfterSeconds));
+    throw approvalStepUpLockoutError(verdict);
+  };
+
+  /** Count one genuine proof failure; throws 429 as soon as the limit is crossed. */
+  const recordStepUpFailure = (
+    request: RequestContext,
+    lockout: ApprovalStepUpLockout,
+    userId: string,
+    nowMs: number,
+  ): void => {
+    const verdict = lockout.recordFailure(userId, nowMs);
+    if (verdict.locked) throwLockout(request, verdict);
+  };
+
   router.post("/api/v1/approvals", async (request) => {
     const identity = requireIdentity(request);
     const body = isRecord(request.body) ? request.body : {};
@@ -276,22 +301,42 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     assertMayDecide(existing, identity, callerRole);
 
     const now = request.now();
+    const nowMs = now.getTime();
     // High-risk approvals require a recent session re-authentication. This is
     // separate from (and composes with) the per-request `stepUp` proof hook:
     // when a verifier is injected it must also accept the proof, and a missing
     // proof or a verifier error refuses the decision.
     const stepUp = parseStepUp(body);
     const ticket = parseVoteTicket(body);
-    const { proofVerified } = await assertApprovalStepUp({
-      config: request.config,
-      repo: request.repo,
-      identity,
-      approval: existing,
-      decision,
-      proof: stepUp,
-      verifier: request.stepUpVerifier,
-      now,
-    });
+
+    // Per-user approval step-up lockout: checked BEFORE any proof is verified
+    // (including the injected verifier below), only for approve decisions. A
+    // locked caller gets 429 even with a correct code; deny stays safe.
+    if (decision === "approve") {
+      const verdict = stepUpLockout.check(identity.userId, nowMs);
+      if (verdict.locked) throwLockout(request, verdict);
+    }
+
+    let proofVerified = false;
+    try {
+      ({ proofVerified } = await assertApprovalStepUp({
+        config: request.config,
+        repo: request.repo,
+        identity,
+        approval: existing,
+        decision,
+        proof: stepUp,
+        verifier: request.stepUpVerifier,
+        now,
+      }));
+    } catch (error) {
+      if (decision === "approve" && isApprovalStepUpProofFailure(error)) {
+        recordStepUpFailure(request, stepUpLockout, identity.userId, nowMs);
+      }
+      throw error;
+    }
+    if (proofVerified) stepUpLockout.clear(identity.userId);
+
     let outcome: Awaited<ReturnType<typeof decideApproval>>;
     try {
       outcome = await decideApproval(
@@ -309,9 +354,19 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
           decidedBy: identity.userId,
         },
         now,
-        { verifyStepUp: request.stepUpVerifier, stepUpAlreadyVerified: proofVerified },
+        {
+          verifyStepUp: request.stepUpVerifier,
+          stepUpAlreadyVerified: proofVerified,
+          stepUpLockout,
+        },
       );
     } catch (error) {
+      if (error instanceof ApiError && error.status === 429) {
+        const details = error.details as { retryAfterSeconds?: unknown } | undefined;
+        if (typeof details?.retryAfterSeconds === "number") {
+          request.res.setHeader("retry-after", String(details.retryAfterSeconds));
+        }
+      }
       if (!(error instanceof ApiError) || error.code !== "approval_changed") throw error;
       // The mobile bridge reads `approval` at the top level of a 409 body, so
       // hoist the current DTO next to the stable error envelope instead of

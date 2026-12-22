@@ -309,8 +309,10 @@ keep the TS-only token shapes.
   supplied. Engine rule ids are preserved, a decision with none gets a frozen
   `runtime_permission_allow|ask|deny` id, and a log or signing failure fails
   closed with `guard.audit_unavailable` (allow/ask -> deny, deny stays deny).
-  No default runtime call site has a signing identity, so records appear only
-  when a caller supplies a log.
+  `createToolExecutor` accepts the same `guardLog` option and awaits the engine's
+  `enforce*` path (or bridges a synchronous `PermissionEngine`) so builtin and
+  MCP-bridged tool calls record one decision each; no default runtime call site
+  has a signing identity, so records appear only when a caller supplies a log.
   `dirgha guard pin-head` writes the head pin file atomically and
   `dirgha guard verify-head` verifies it offline (PASS/FAIL) and binds it to a
   log's count + head. `pin-head --anchor` (or `anchor-head`) appends the pin
@@ -386,6 +388,7 @@ The verifier understands every kind the security plane emits in this tree:
 | `heal.applied` | `src/appsec/heal.ts` | same marker, `event: applied` |
 | `redteam.campaign` | `src/redteam/campaign.ts` | `payload.schema: dirgha.redteam.campaign-receipt/1` |
 | `redteam.scope` | `src/redteam/scope.ts` | `payload.schema: dirgha.redteam.scope/1` |
+| `redteam.archive` | `src/redteam/archive.ts` | `payload.schema: dirgha.redteam.archive-entry/1` |
 | `mail.send.decision` | `src/mail/mail-adapter.ts` | `source_schema: dirgha.mail.send-receipt-payload/v1`, no `outcome` |
 | `mail.send.outcome` | `src/mail/mail-adapter.ts` | same marker with `outcome` |
 | `decision`, `audit`, `run-record` | adapters / frozen vectors | free-form (signature-only) |

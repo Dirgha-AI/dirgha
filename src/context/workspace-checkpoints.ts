@@ -372,7 +372,8 @@ export async function restoreWorkspaceCheckpoint(
 export async function listTurnCheckpoints(
   session: Session,
 ): Promise<TurnCheckpointEntry[]> {
-  const entries = await session.replayAll();
+  // Metadata-only read: checkpoint links carry no prompt content.
+  const entries = await session.replayAllTrusted();
   return entries
     .filter((e): e is TurnCheckpointEntry => e.type === "checkpoint")
     .sort((a, b) => a.turn - b.turn);
@@ -462,7 +463,9 @@ export async function rewindToCheckpoint(
   target: string | number,
   opts: { rootDir?: string; cwd?: string; excludes?: string[] } = {},
 ): Promise<RewindResult> {
-  const entries = await session.replayAll();
+  // Raw on purpose: the kept prefix is computed by index and written back over
+  // the log. A gated view could omit entries and silently delete them.
+  const entries = await session.replayAllTrusted();
   const checkpoints = entries.filter(
     (e): e is TurnCheckpointEntry => e.type === "checkpoint",
   );
