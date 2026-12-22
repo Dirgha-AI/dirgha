@@ -99,6 +99,21 @@ export function reportMemoryRetrievalDrop(
   );
 }
 
+/**
+ * Gate one already-redacted operator-facing string for display. Returns the
+ * text when the read scan allows it, or `null` after reporting the drop.
+ * Callers must redact first, exactly like the automatic assembly paths.
+ */
+export function gatePersistedTextForRead(
+  text: string,
+  surface: string,
+): string | null {
+  const scan = scanPersistedMemoryForRead(text);
+  if (scan.allowed) return text;
+  reportMemoryRetrievalDrop(surface, 1, scan.rules);
+  return null;
+}
+
 /** One persisted item that passed the read gate, with its final text. */
 export interface MemoryRetrievalPass<T> {
   readonly item: T;
