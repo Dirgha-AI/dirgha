@@ -48,12 +48,22 @@ red-team self-audit:
 node scripts/redteam-selfaudit.mjs
 ```
 
-It scores three fixed corpora — the DI9 sandbox red-team suite, the AppSec
-differential probe suite, and the Browser QA unit contracts (no browser is
-launched) — against the floors in
+It scores nine fixed corpora against the floors in
 `docs/validation/redteam-selfaudit-baseline.json`, and records per-corpus
 counts, the git commit, the probed host capability, the offline limits, and a
-`runHash` over the verdicts only. The corpora take no seed and no model, so
+`runHash` over the verdicts only. The corpora are:
+
+- DI9 sandbox red-team (`sandbox-redteam`)
+- AppSec differential probes (`appsec-probes`)
+- Browser QA unit contracts, no browser launch (`browser-qa-contract`)
+- Gateway request-injection corpus (`gateway-injection`)
+- Gateway response-injection corpus (`gateway-response-injection`)
+- Malformed/adversarial receipt corpus (`receipt-malformed`)
+- Guard TypeScript vs pinned WASM parity (`guard-gate-parity`)
+- Offline eval CI gate (`eval-ci-gate`)
+- Rust `lokahi-gate` vs pinned WASM parity (`gate-parity-rust`)
+
+The corpora take no seed and no model, so
 repeating a run on the same host produces the same `runHash`; durations and
 timestamps are excluded.
 

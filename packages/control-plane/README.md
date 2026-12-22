@@ -287,7 +287,7 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | GET | `/api/v1/policies/:id/export` | viewer | Signed manifest + `/etc/dirgha/policy.json` lock. |
 | POST | `/api/v1/approvals` | approver | Intake an ESCALATE from the CLI or gateway. |
 | GET | `/api/v1/approvals?workspaceId=&status=` | viewer | Queue with `secondsRemaining`. |
-| POST | `/api/v1/approvals/:id/decide` | approver | Approve or refuse inside the window; `410` after it. |
+| POST | `/api/v1/approvals/:id/decide` | approver | Approve or refuse inside the window; `410` after it. Quorum approvals accept `stepUp` and an S2 `ticket`. |
 | GET | `/api/v1/events?workspaceId=` | any | Server-Sent Events for the console. |
 | POST | `/api/v1/traces/ingest` | approver | Store a trace bundle, with a real verification result. |
 | POST | `/api/v1/traces/verify` | any | Verify an uploaded bundle offline. |
@@ -435,6 +435,7 @@ verifier ships in this package.
 | `DIRGHA_APPROVAL_STEP_UP_TTL_SECONDS` | `300` | Freshness window |
 | `DIRGHA_APPROVAL_STEP_UP_RISK_LEVELS` | `high,critical` | Risk levels that force step-up |
 | `DIRGHA_APPROVAL_STEP_UP_KINDS` | empty | Extra approval kinds that force step-up |
+| `DIRGHA_APPROVAL_APPROVER_RING` | empty | JSON array of `{ approverId, publicKeyPem }`; when set, quorum approve votes must carry an S2 ticket signed by the voting approver's ring key |
 
 Coverage: password login, the password and TOTP step-up methods, and the
 control-plane approve route (including an injected `StepUpVerifier`). Non-
@@ -942,5 +943,26 @@ Each approve is a signed, append-only row in `approval_votes` keyed by
 votes and malformed quorum are refused; insert+count run in one SQLite
 transaction and progress is read from disk, so restarts keep votes. Records
 without a quorum keep the single-approver behaviour, and step-up still applies
-to every high-risk approve vote. Non-coverage: ticket-signature verification,
-SAML, WebAuthn, HA and encryption-at-rest remain out of scope.
+to every high-risk approve vote.
+
+With `DIRGHA_APPROVAL_APPROVER_RING` set (the local store's registration shape,
+`[{ approverId, publicKeyPem }]`), every approve vote must also carry the
+voting approver's S2 ticket in the decide body's `ticket` field: the canonical
+`lokahi.s2.v1` Ed25519 ticket, verified over its RFC 8785 bytes against only
+that approver's ring key. Ring `approverId` values are control-plane user ids,
+and the ticket's approver must be the identity casting the vote. A missing,
+unsigned, malformed, expired, mismatched,
+unregistered, wrong-key or replayed ticket is refused with `403
+vote_ticket_rejected` and a stable `details.reason` (`ticket_missing`,
+`ticket_malformed`, `ticket_signature_missing`, `ticket_signature_invalid`,
+`ticket_action_mismatch`, `ticket_approval_mismatch`,
+`ticket_approver_not_registered`, `ticket_key_not_in_ring`, `ticket_replayed`,
+...). The verified fingerprint, nonce and ticket version are persisted on the
+vote; the nonce is a durable one-use ledger, so the same ticket cannot count in
+a second approval. Deny stays terminal without a ticket (deny wins). Without a
+ring the historic server-signed vote path is unchanged: the server signs the
+vote with the workspace key and no approver ticket is verified. An approver
+mints a ticket with `dirgha policy approve --tool=<tool> --input='<json>'
+--key=<approver.private.pem> --approver=<approver-id>`. Non-coverage:
+no in-tree ticket minting UI, SAML, WebAuthn, HA and encryption-at-rest remain
+out of scope.

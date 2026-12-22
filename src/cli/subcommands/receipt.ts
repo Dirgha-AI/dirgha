@@ -53,6 +53,13 @@ Options:
   --key <path>           Pinned Ed25519 public key (PEM) for verification.
   --trust-store <path>   Offline trust store JSON (dirgha.trust-store/v1).
   --checkpoint <path>    Signed receipt-ledger checkpoint JSON.
+  --now <rfc3339>        Verification clock for key validity and receipt age
+                         (default: current time).
+  --max-age <seconds>    Reject a canonical receipt whose issued_at is older
+                         than this many seconds (receipt_expired). Off by
+                         default; configuring it enables freshness protection.
+  --future-skew <secs>   Allow issued_at to lead the clock by this many seconds
+                         (default 0; requires --max-age).
   --json                 Print machine-readable JSON (always on).
   --help, -h             Show this help.
 
@@ -113,7 +120,17 @@ interface ParsedArgs {
   trustStore?: string;
   checkpoint?: string;
   format?: InputFormat;
+  now?: string;
+  maxAge?: number;
+  futureSkew?: number;
   errors: string[];
+}
+
+/** Whole non-negative seconds, or `null` when the text is not one. */
+function parseWholeSeconds(text: string | undefined): number | null {
+  if (text === undefined || !/^\d+$/.test(text)) return null;
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : null;
 }
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -149,6 +166,24 @@ function parseArgs(argv: string[]): ParsedArgs {
       else parsed.checkpoint = value;
       continue;
     }
+    if (argument === "--now") {
+      const value = argv[++index];
+      if (!value) parsed.errors.push("--now requires an RFC 3339 timestamp");
+      else parsed.now = value;
+      continue;
+    }
+    if (argument === "--max-age") {
+      const value = parseWholeSeconds(argv[++index]);
+      if (value === null) parsed.errors.push("--max-age requires whole non-negative seconds");
+      else parsed.maxAge = value;
+      continue;
+    }
+    if (argument === "--future-skew") {
+      const value = parseWholeSeconds(argv[++index]);
+      if (value === null) parsed.errors.push("--future-skew requires whole non-negative seconds");
+      else parsed.futureSkew = value;
+      continue;
+    }
     if (argument === "--format") {
       const value = argv[++index];
       if (value === "json" || value === "jsonl") parsed.format = value;
@@ -161,6 +196,9 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
     if (parsed.command === undefined) parsed.command = argument;
     else parsed.errors.push(`unexpected argument: ${argument}`);
+  }
+  if (parsed.futureSkew !== undefined && parsed.maxAge === undefined) {
+    parsed.errors.push("--future-skew requires --max-age");
   }
   return parsed;
 }
@@ -294,6 +332,9 @@ export const receiptSubcommand: Subcommand = {
 
     try {
       const verifyOptions: ReceiptVerifyOptions = {};
+      if (parsed.now !== undefined) verifyOptions.now = parsed.now;
+      if (parsed.maxAge !== undefined) verifyOptions.maxAgeSeconds = parsed.maxAge;
+      if (parsed.futureSkew !== undefined) verifyOptions.futureSkewSeconds = parsed.futureSkew;
       if (parsed.key) {
         verifyOptions.publicKey = await readFile(parsed.key, "utf8");
       }

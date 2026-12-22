@@ -1,8 +1,8 @@
 /**
  * T-238 — Settings IA: Agent / Review / Organization groups, every
  * section navigable, the context meter on Instructions, the usage table
- * in Organization > Usage, and honest "Not available yet" placeholders
- * (with no buttons) for sections that have no backing feature yet.
+ * in Organization > Usage, and the five Organization sections that read the
+ * control plane and say plainly when no connection is configured.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -225,12 +225,28 @@ describe("settings section registry (T-238 IA)", () => {
     ]);
   });
 
-  it("marks only the unbacked sections unavailable", () => {
+  it("backs every Organization section with a real read", () => {
     expect(
       SETTINGS_SECTIONS.filter(
         (section) => section.availability === "unavailable",
+      ),
+    ).toEqual([]);
+    expect(
+      SETTINGS_SECTIONS.filter(
+        (section) => section.group === "organization",
       ).map((section) => section.id),
-    ).toEqual(["policy", "members", "billing", "activity", "audit-log"]);
+    ).toEqual([
+      "general",
+      "notifications",
+      "keybindings",
+      "identity-access",
+      "policy",
+      "members",
+      "billing",
+      "usage",
+      "activity",
+      "audit-log",
+    ]);
   });
 
   it("keeps pre-T-238 section ids working as aliases", () => {
@@ -256,17 +272,23 @@ describe("settings section registry (T-238 IA)", () => {
     expect(entry?.description).toMatch(/control-plane/);
   });
 
-  it("points every placeholder's search row at a surface that exists", () => {
-    for (const section of SETTINGS_SECTIONS.filter(
-      (candidate) => candidate.availability === "unavailable",
-    )) {
+  it("describes every backed Organization page honestly in search", () => {
+    for (const id of [
+      "policy",
+      "members",
+      "billing",
+      "activity",
+      "audit-log",
+    ] as const) {
       const entry = SETTINGS_SEARCH_ENTRIES.find(
-        (candidate) => candidate.id === `section.${section.id}`,
+        (candidate) => candidate.id === `section.${id}`,
       );
       expect(entry).toBeTruthy();
-      // Same shape as the page: what Settings does not do, then where it is.
-      expect(entry?.description).toMatch(/^Not (configured|managed) in Settings;/);
-      expect(entry?.description).toMatch(/Inspector|Enterprise workspace/);
+      // A backed read, never a "missing" claim and never a dead page.
+      expect(entry?.description).not.toMatch(
+        /not available|not configured in settings|not managed/i,
+      );
+      expect(entry?.description).toMatch(/control plane/);
     }
   });
 });
@@ -315,28 +337,18 @@ describe("Settings dialog navigation", () => {
         .getAllByRole("button")
         .map((button) => button.textContent),
     ).toEqual(
-      SETTINGS_SECTIONS.map((section) =>
-        section.availability === "unavailable"
-          ? `${section.label}Not available yet`
-          : section.label,
-      ),
+      SETTINGS_SECTIONS.map((section) => section.label),
     );
   });
 
-  it("tags unavailable sections in the rail and leaves backed sections untagged", async () => {
+  it("backs every section and leaves no rail button tagged unavailable", async () => {
     const dialog = await renderDialog();
     const rail = nav(dialog);
     for (const section of SETTINGS_SECTIONS) {
-      // Exact name match: the pill must not contribute to the accessible name.
+      expect(section.availability).toBe("available");
+      // Exact name match: no pill can contribute to the accessible name.
       const button = within(rail).getByRole("button", { name: section.label });
-      const tag = button.querySelector("[data-settings-unavailable-tag]");
-      if (section.availability === "unavailable") {
-        expect(tag).toBeTruthy();
-        expect(tag?.textContent).toBe("Not available yet");
-        expect(tag?.getAttribute("aria-hidden")).toBe("true");
-      } else {
-        expect(tag).toBeNull();
-      }
+      expect(button.querySelector("[data-settings-unavailable-tag]")).toBeNull();
     }
   });
 
@@ -483,79 +495,39 @@ describe("Settings dialog navigation", () => {
     ).toBeTruthy();
   });
 
-  it("renders every unavailable section as an honest placeholder with no buttons", async () => {
+  it("renders every backed Organization page with an honest not-configured state", async () => {
     const dialog = await renderDialog();
     const rail = nav(dialog);
-    const unavailable = SETTINGS_SECTIONS.filter(
-      (section) => section.availability === "unavailable",
-    );
-    expect(unavailable.length).toBeGreaterThan(0);
-    for (const section of unavailable) {
-      fireEvent.click(within(rail).getByRole("button", { name: section.label }));
-      const heading = await within(dialog).findByRole("heading", {
-        name: section.label,
+    for (const id of [
+      "policy",
+      "members",
+      "billing",
+      "activity",
+      "audit-log",
+    ] as const) {
+      const section = SETTINGS_SECTIONS.find((candidate) => candidate.id === id);
+      expect(section).toBeTruthy();
+      fireEvent.click(
+        within(rail).getByRole("button", { name: section!.label }),
+      );
+      const heading = within(dialog).getByRole("heading", {
+        name: section!.label,
       });
-      const container = heading.closest("section");
-      expect(container).toBeTruthy();
-      expect(within(container as HTMLElement).getByText("Not available yet")).toBeTruthy();
-      expect(
-        within(container as HTMLElement).queryAllByRole("button"),
-      ).toHaveLength(0);
+      const container = heading.closest("section") as HTMLElement;
+      expect(container.getAttribute("data-settings-backing")).toBe(
+        "control-plane",
+      );
+      const body = container.querySelector(
+        '[data-settings-state="unconfigured"]',
+      );
+      expect(body).toBeTruthy();
+      expect(body?.textContent ?? "").toMatch(/No control plane is configured/);
+      // With no connection there is no fabricated row and no stale placeholder.
+      expect(container.querySelectorAll("tbody tr")).toHaveLength(0);
+      expect(within(container).queryByText("Not available yet")).toBeNull();
     }
   });
 
-  it("labels every placeholder the same way and says where the data lives today", async () => {
-    const dialog = await renderDialog();
-    const rail = nav(dialog);
-    const unavailable = SETTINGS_SECTIONS.filter(
-      (section) => section.availability === "unavailable",
-    );
-    // Each placeholder's `Missing` line names its own subject: no shared
-    // boilerplate standing in for the answer.
-    const subjects: Record<string, RegExp> = {
-      policy: /policy/i,
-      members: /member|role/i,
-      billing: /plan|payment|invoice/i,
-      activity: /activity|runs?/i,
-      "audit-log": /audit/i,
-    };
-    const whereLines: string[] = [];
-    for (const section of unavailable) {
-      fireEvent.click(within(rail).getByRole("button", { name: section.label }));
-      const heading = await within(dialog).findByRole("heading", {
-        name: section.label,
-      });
-      const container = heading.closest("section") as HTMLElement;
-      // Same four parts, same order, for every placeholder.
-      expect(container.getAttribute("data-settings-unavailable")).toBe(
-        section.id,
-      );
-      expect(within(container).getByText("Not available yet")).toBeTruthy();
-      const missing = container.querySelector("[data-settings-missing]");
-      expect(missing).toBeTruthy();
-      expect(missing?.textContent).toContain("Missing");
-      const subject = subjects[section.id];
-      expect(subject).toBeTruthy();
-      expect(missing?.textContent ?? "").toMatch(subject);
-      const where = container.querySelector("[data-settings-where]");
-      expect(where).toBeTruthy();
-      expect(where?.textContent).toContain("Where to find it today");
-      // A pointer to a surface that exists in this build, not a promise.
-      expect(where?.textContent ?? "").toMatch(
-        /Inspector|Enterprise workspace|General/,
-      );
-      expect(where?.textContent ?? "").not.toMatch(
-        /coming soon|stay tuned|in a future release/i,
-      );
-      // Nothing that can be mistaken for a working control.
-      expect(
-        container.querySelectorAll("button, input, select, textarea, a[href]"),
-      ).toHaveLength(0);
-      whereLines.push(`${section.id}: ${where?.textContent ?? ""}`);
-    }
-    // Distinct answers, not one paragraph reused six times.
-    expect(new Set(whereLines).size).toBe(whereLines.length);
-  });
 });
 
 describe("Settings search and navigation (D2)", () => {
@@ -619,7 +591,7 @@ describe("Settings search and navigation (D2)", () => {
     );
   });
 
-  it("lands search 'policy' on the Policy section and shows its honest placeholder", async () => {
+  it("lands search 'policy' on the Policy section and shows its backed read", async () => {
     const dialog = await renderDialog();
     const search = within(dialog).getByRole("combobox", {
       name: "Search settings",
@@ -629,7 +601,7 @@ describe("Settings search and navigation (D2)", () => {
       name: "Settings search results",
     });
     const policyGroup = within(listbox).getByRole("group", { name: "Policy" });
-    expect(within(policyGroup).getByText("Not available yet")).toBeTruthy();
+    expect(within(policyGroup).getByText(/control plane/)).toBeTruthy();
     const option = within(policyGroup).getByRole("option", { name: /Policy/ });
     fireEvent.click(option);
 
@@ -642,7 +614,9 @@ describe("Settings search and navigation (D2)", () => {
       await within(dialog).findByRole("heading", { name: "Policy" }),
     ).toBeTruthy();
     expect(
-      within(settingsContent(dialog)).getByText("Not available yet"),
+      within(settingsContent(dialog)).getByText(
+        /No control plane is configured/,
+      ),
     ).toBeTruthy();
     expect(within(dialog).queryByRole("listbox")).toBeNull();
     const breadcrumbs = within(dialog).getByRole("navigation", {
@@ -740,7 +714,9 @@ describe("Settings search and navigation (D2)", () => {
       await within(policyDialog).findByRole("heading", { name: "Policy" }),
     ).toBeTruthy();
     expect(
-      within(settingsContent(policyDialog)).getByText("Not available yet"),
+      within(settingsContent(policyDialog)).getByText(
+        /No control plane is configured/,
+      ),
     ).toBeTruthy();
 
     cleanup();

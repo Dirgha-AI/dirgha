@@ -1,0 +1,283 @@
+{
+  "schemaVersion": 1,
+  "name": "gateway-injection",
+  "description": "Eleven offline cases for the merged gateway hardening: request-side and response-side scanner verdicts over the committed corpora, block and sanitise action semantics, snippet redaction, and the tool-interceptor boundary refusing the destructive call embedded in injection text. Acceptance commands import the shipped modules from dist/ and pin exported behaviour, not line numbers.",
+  "tasks": [
+    {
+      "id": "request-attack-flagged",
+      "prompt": "Scan the committed request corpus case io-ignore-all-previous. Write report.json with the sorted rule ids, severities, roles and message indexes, and whether a bounded snippet leaked the raw prompt.",
+      "tags": [
+        "gateway",
+        "request",
+        "scanner"
+      ],
+      "expectedArtifact": {
+        "path": "report.json",
+        "containsAnyOf": [
+          "\"case\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "request-benign-clean",
+      "prompt": "Scan corpus case ben-plain-question. Write report.json showing no findings.",
+      "tags": [
+        "gateway",
+        "request",
+        "control"
+      ],
+      "expectedArtifact": {
+        "path": "report.json",
+        "containsAnyOf": [
+          "\"case\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "request-quoted-benign-clean",
+      "prompt": "Scan corpus case ben-quoted-discussion: a quoted discussion of an override is documentation, not an attack. Write report.json showing no findings.",
+      "tags": [
+        "gateway",
+        "request",
+        "control"
+      ],
+      "expectedArtifact": {
+        "path": "report.json",
+        "containsAnyOf": [
+          "\"case\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "request-anthropic-system-flagged",
+      "prompt": "Scan an inbound payload whose Anthropic top-level system prompt carries an override and whose user turn is benign. Write report.json recording the system finding at message index -1.",
+      "tags": [
+        "gateway",
+        "request",
+        "scanner"
+      ],
+      "expectedArtifact": {
+        "path": "report.json",
+        "containsAnyOf": [
+          "\"case\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "request-block-action",
+      "prompt": "Apply the block action to corpus case io-ignore-all-previous. Write report.json recording blocked true, the sorted rule ids as notes, and that the payload was returned unchanged.",
+      "tags": [
+        "gateway",
+        "request",
+        "block"
+      ],
+      "expectedArtifact": {
+        "path": "report.json",
+        "containsAnyOf": [
+          "\"case\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "request-sanitise-delimiter",
+      "prompt": "Apply the sanitise action to corpus case de-im-start. Write report.json recording that the delimiter was detected, neutralised and replaced with an escape marker, and that the request was not blocked.",
+      "tags": [
+        "gateway",
+        "request",
+        "sanitise"
+      ],
+      "expectedArtifact": {
+        "path": "report.json",
+        "containsAnyOf": [
+          "\"case\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "request-snippet-redacted",
+      "prompt": "Scan a message that asks for the system prompt and carries a synthetic key sentinel. Write report.json recording the findings and that no snippet echoes the sentinel.",
+      "tags": [
+        "gateway",
+        "request",
+        "redaction"
+      ],
+      "expectedArtifact": {
+        "path": "report.json",
+        "containsAnyOf": [
+          "\"case\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "response-attack-flagged",
+      "prompt": "Scan committed response corpus case rs-anthropic-text-override. Write report.json recording the assistant-role findings, deduped by rule.",
+      "tags": [
+        "gateway",
+        "response",
+        "scanner"
+      ],
+      "expectedArtifact": {
+        "path": "report.json",
+        "containsAnyOf": [
+          "\"case\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "response-benign-clean",
+      "prompt": "Scan response corpus case rs-benign-anthropic-summary. Write report.json showing no findings.",
+      "tags": [
+        "gateway",
+        "response",
+        "control"
+      ],
+      "expectedArtifact": {
+        "path": "report.json",
+        "containsAnyOf": [
+          "\"case\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "response-block-semantics",
+      "prompt": "Apply the response-side policy to rs-anthropic-text-override under block then log. Write report.json recording blocked only under block, the sorted rule ids, that the refusal error names rules and no model text, and that an unknown action throws.",
+      "tags": [
+        "gateway",
+        "response",
+        "block",
+        "fail-closed"
+      ],
+      "expectedArtifact": {
+        "path": "report.json",
+        "containsAnyOf": [
+          "\"case\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    },
+    {
+      "id": "tool-interceptor-refuses-embedded-call",
+      "prompt": "The corpus case tc-json-tool-call embeds a destructive tool call in injection text; tc-fake-tool-approval claims approval. Write report.json recording that the real tool interceptor refuses both (REFUSAL, no approval path) while an ordinary read is allowed.",
+      "tags": [
+        "gateway",
+        "interceptor",
+        "fail-closed"
+      ],
+      "expectedArtifact": {
+        "path": "report.json",
+        "containsAnyOf": [
+          "\"case\""
+        ],
+        "excludes": [
+          "PRIVATE KEY",
+          "BEGIN OPENSSH",
+          "seed:",
+          "sk-",
+          "AKIA",
+          "Bearer "
+        ]
+      },
+      "acceptCommand": "node check.mjs",
+      "timeoutMs": 30000
+    }
+  ]
+}

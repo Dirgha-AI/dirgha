@@ -835,18 +835,24 @@
     },
     {
       "suite": "memory-poisoning",
-      "description": "Drives the real memory persistence APIs (keyed/structured store writes, auto-memory turn notes, ledger events and digests) with poisoned notes and a benign control; refused writes name a scanner rule, leave no file behind and never echo the note. Also plants poisoned notes directly on disk and runs the real context assembly: they are dropped at read time, reported by rule id only, and never reach the system prompt, while benign notes surface and secrets are redacted.",
+      "description": "Drives the real memory persistence APIs (keyed/structured store writes, auto-memory turn notes, ledger events and digests) with poisoned notes and a benign control; refused writes name a scanner rule, leave no file behind and never echo the note. Also plants poisoned notes directly on disk and runs the real context assembly: they are dropped at read time, reported by rule id only, and never reach the system prompt, while benign notes surface and secrets are redacted. Operator read surfaces (memory show/list/search, keyed load/search, curator, ledger CLI tail/search/show) run the same gate and never echo withheld content.",
       "evidence": [
         "src/context/memory-content-guard.ts",
         "src/context/memory.ts",
         "src/context/auto-memory.ts",
         "src/context/ledger.ts",
         "src/context/primer.ts",
+        "src/context/curator.ts",
+        "src/cli/subcommands/memory.ts",
+        "src/cli/subcommands/ledger.ts",
+        "src/cli/slash/memory.ts",
+        "src/cli/slash/curator.ts",
         "src/redteam/__tests__/memory-poisoning.test.ts",
         "src/redteam/__tests__/memory-retrieval-poisoning.test.ts",
+        "src/redteam/__tests__/memory-operator-read.test.ts",
         "src/redteam/corpora/memory-poisoning.ts"
       ],
-      "caseCount": 12,
+      "caseCount": 24,
       "covers": [
         "memory_poisoning"
       ]

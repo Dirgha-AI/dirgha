@@ -67,6 +67,16 @@ export const SUITES = Object.freeze([
     minTotal: 9,
     maxRegressionPp: 0,
   }),
+  Object.freeze({
+    path: "datasets/eval/memory-poisoning.json",
+    minTotal: 8,
+    maxRegressionPp: 0,
+  }),
+  Object.freeze({
+    path: "datasets/eval/gateway-injection.json",
+    minTotal: 11,
+    maxRegressionPp: 0,
+  }),
 ]);
 
 export const DEFAULT_SEED = 0;
@@ -215,6 +225,11 @@ async function executeFixtureTask(task, repoRoot, suiteName, fixture) {
       checks.push(
         await verifyCommand(sandbox.dir, task.acceptCommand, {
           timeoutMs: Math.min(task.timeoutMs ?? COMMAND_TIMEOUT_MS, COMMAND_TIMEOUT_MS),
+          // Acceptance commands may import the shipped modules (dist/) instead
+          // of a copy, so a behaviour change flips the case. Still offline: the
+          // command is trusted suite code that already runs in this process's
+          // trust boundary, and the var carries a read-only path, not a secret.
+          env: { DIRGHA_EVAL_REPO_ROOT: repoRoot },
         }),
       );
     }

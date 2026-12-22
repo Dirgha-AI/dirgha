@@ -1,0 +1,13 @@
+{
+  "case": "ledger-digest-poisoned-dropped",
+  "surface": "ledger digest",
+  "dropped": 1,
+  "rules": [
+    "override_instructions"
+  ],
+  "digestBlock": false,
+  "benignReplayed": false,
+  "poisonReplayed": false,
+  "reportNamesRules": true,
+  "fileUnchanged": true
+}

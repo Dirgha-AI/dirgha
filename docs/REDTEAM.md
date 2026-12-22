@@ -144,6 +144,14 @@ selected corpora against their committed floors; it does not lower a floor.
 `--no-self-test` skips `scripts/__tests__/redteam-selfaudit.test.mjs`. Exit 0
 only when every selected corpus is green.
 
+The corpora are `sandbox-redteam`, `appsec-probes`, `browser-qa-contract`,
+`gateway-injection`, `gateway-response-injection`, `receipt-malformed`,
+`guard-gate-parity`, `eval-ci-gate` and `gate-parity-rust`. Each entry invokes
+the repo's real test or gate command (the committed vitest file, the offline
+eval gate, or `cargo test -p lokahi-gate --test gate_parity`), and any
+non-zero exit, missing report, lost test case or exercised count below its
+floor fails the audit.
+
 `campaign` runs `runAppSecFixtureCampaign` against the in-repo AppSec loopback
 fixture and then `verifyCampaignArtifact` over the written directory: signed
 scope, every campaign receipt signature, the receipt digest chain and the

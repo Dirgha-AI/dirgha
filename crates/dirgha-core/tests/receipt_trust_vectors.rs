@@ -6,13 +6,13 @@
 //! and must reach the same verdict for every receipt and every malformed
 //! document, so resolver/rotation/clock behaviour cannot drift silently.
 //!
-//! Neither engine compares `not_before` / `revoked_at` to a clock; the corpus
-//! pins that (a future `not_before` still verifies) instead of claiming a
-//! policy that does not exist.
+//! Both engines enforce the same key clock policy at the corpus clock
+//! (`future_not_before_rejected`), and the full clock matrix lives in
+//! `receipt-trust-clock-v1.json` (`receipt_trust_clock_vectors.rs`).
 
 use dirgha_core::{
     TrustResolveError, TrustStore, TrustStoreError, decode_base64_strict,
-    verify_canonical_receipt,
+    verify_canonical_receipt_with_clock,
 };
 use serde_json::Value;
 
@@ -51,8 +51,9 @@ fn every_frozen_receipt_verdict_matches() {
     let fixture = fixture();
     let store = TrustStore::from_document(&fixture["trust_store"]).expect("trust store parses");
     let keys = store.records();
+    let clock = fixture["clock"].as_str().expect("corpus clock");
     for (name, expected) in fixture["expected"].as_object().expect("expected") {
-        let result = verify_canonical_receipt(&fixture["receipts"][name], &keys);
+        let result = verify_canonical_receipt_with_clock(&fixture["receipts"][name], &keys, clock);
         let reason = match &result {
             Ok(_) => "ok".to_string(),
             Err(error) => error.reason().to_string(),
@@ -84,18 +85,24 @@ fn resolver_policy_names_unknown_and_revoked_keys() {
     );
     assert_eq!(store.resolve("trust-2026-revoked").unwrap_err().reason(), "key_revoked");
 
-    // Status, not the timestamp, decides: the revoked key still carries its
-    // revoked_at, and the future not_before key is active.
+    // Metadata survives parsing; status stays authoritative and the clock
+    // policy rejects a not-yet-valid key at the corpus clock.
     let revoked = store.lookup("trust-2026-revoked").expect("present");
     assert_eq!(revoked.revoked_at(), Some("2026-12-18T00:00:00Z"));
     assert_eq!(revoked.revocation_reason(), Some("compromised"));
     let future = store.lookup("trust-2026-03").expect("present");
     assert_eq!(future.not_before(), Some("2027-01-01T00:00:00Z"));
-    assert!(verify_canonical_receipt(
-        &fixture["receipts"]["future_not_before_ok"],
-        &store.records()
-    )
-    .is_ok());
+    let clock = fixture["clock"].as_str().expect("corpus clock");
+    assert_eq!(
+        store.resolve_at("trust-2026-03", clock).unwrap_err(),
+        TrustResolveError::KeyNotYetValid("trust-2026-03".into())
+    );
+    let result = verify_canonical_receipt_with_clock(
+        &fixture["receipts"]["future_not_before_rejected"],
+        &store.records(),
+        clock,
+    );
+    assert_eq!(result.unwrap_err().reason(), "key_not_yet_valid");
 }
 
 #[test]
@@ -170,7 +177,12 @@ fn rotation_add_revoke_and_round_trip() {
     );
 
     // The rotated receipt no longer verifies once its key is revoked.
-    let result = verify_canonical_receipt(&fixture["receipts"]["rotated_key_ok"], &store.records());
+    let clock = fixture["clock"].as_str().expect("corpus clock");
+    let result = verify_canonical_receipt_with_clock(
+        &fixture["receipts"]["rotated_key_ok"],
+        &store.records(),
+        clock,
+    );
     assert_eq!(result.unwrap_err().reason(), "key_revoked");
 
     // Serialize back out and re-parse: metadata survives the round trip.

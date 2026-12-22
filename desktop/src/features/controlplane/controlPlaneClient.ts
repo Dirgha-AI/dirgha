@@ -15,7 +15,9 @@ import type {
   ApprovalRecord,
   AutomationDto,
   AutomationList,
+  ActivityLedger,
   AutomationRunDto,
+  BillingStatus,
   CreateAutomationRequest,
   CreateAutomationResult,
   UpdateAutomationRequest,
@@ -71,12 +73,15 @@ import type {
   UpdateAvatarPatch,
   UpdateAvatarTaskPatch,
   UpdateAvatarTeamPatch,
+  WorkspaceMember,
 } from "./controlPlaneContract";
 import {
+  asActivityLedger,
   asApiToken,
   asApproval,
   asAutomationDto,
   asAutomationRunDto,
+  asBillingStatus,
   asAvatarComputerDto,
   asAvatarDto,
   asAvatarMemoryDto,
@@ -94,6 +99,7 @@ import {
   asTeamMessageDto,
   asTeamTaskDto,
   asTraceRecord,
+  asWorkspaceMember,
   asVerification,
   isRecord,
 } from "./controlPlaneContract";
@@ -379,6 +385,48 @@ export class ControlPlaneClient {
       `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/tokens/${encodeURIComponent(tokenId)}`,
       { method: "DELETE", signal },
     );
+  }
+
+  /** Workspace memberships (viewer role or above); read-only. */
+  async members(workspaceId: string, signal?: AbortSignal): Promise<WorkspaceMember[]> {
+    const body = await this.request<unknown>(
+      `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/members`,
+      { signal },
+    );
+    if (!isRecord(body) || !Array.isArray(body.members)) {
+      throw new ControlPlaneError("invalid_response", "The member list has no members array.");
+    }
+    const members = body.members.map(asWorkspaceMember);
+    if (members.some((member) => member === null)) {
+      throw new ControlPlaneError("invalid_response", "The member list has a malformed entry.");
+    }
+    return members as WorkspaceMember[];
+  }
+
+  /** Plan, entitlement and order history (viewer role or above); read-only. */
+  async billingStatus(workspaceId: string, signal?: AbortSignal): Promise<BillingStatus> {
+    const body = await this.request<unknown>(
+      `/api/v1/billing/status?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { signal },
+    );
+    const status = asBillingStatus(body);
+    if (!status) {
+      throw new ControlPlaneError("invalid_response", "The billing status response is unreadable.");
+    }
+    return status;
+  }
+
+  /** Recent run records for a workspace (viewer role or above); read-only. */
+  async runs(workspaceId: string, signal?: AbortSignal): Promise<ActivityLedger> {
+    const body = await this.request<unknown>(
+      `/api/v1/runs?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { signal },
+    );
+    const ledger = asActivityLedger(body);
+    if (!ledger) {
+      throw new ControlPlaneError("invalid_response", "The run ledger response has no runs.");
+    }
+    return ledger;
   }
 
   async chatQuota(workspaceId: string, signal?: AbortSignal): Promise<ChatQuota> {
