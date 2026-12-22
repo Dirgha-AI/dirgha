@@ -21,7 +21,12 @@
 import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { assertMemoryContentSafe } from "./memory-content-guard.js";
+import {
+  assertMemoryContentSafe,
+  filterPersistedMemoryForRead,
+  reportMemoryRetrievalDrop,
+} from "./memory-content-guard.js";
+import { redactMemoryText } from "./memory-policy.js";
 
 export type LedgerEntryKind =
   | "goal" // user-stated goal or sub-goal
@@ -297,22 +302,41 @@ export async function renderLedgerContext(
   scope: LedgerScope,
   opts: { tailEntries?: number } = {},
 ): Promise<string> {
-  const digest = await readDigest(scope);
+  const digest = sanitiseRetrievedBlock(await readDigest(scope), "ledger digest");
   const tail = await readLedger(scope, opts.tailEntries ?? 20);
-  if (!digest && tail.length === 0) return "";
+  // Mirror the write path: redact first, then validate the exact line that
+  // would be rendered (kind and timestamp included, not just the text).
+  const filteredTail = filterPersistedMemoryForRead(tail, (entry) =>
+    redactMemoryText(`[${entry.ts}] (${entry.kind}) ${entry.text}`),
+  );
+  if (filteredTail.dropped > 0) {
+    reportMemoryRetrievalDrop("ledger tail", filteredTail.dropped, filteredTail.rules);
+  }
+  const tailLines = filteredTail.kept.map(({ text }) => text);
+  if (!digest && tailLines.length === 0) return "";
   const sections: string[] = [];
   if (digest.trim()) {
     sections.push(
       `<ledger_digest scope="${scope.name}">\n${digest.trim()}\n</ledger_digest>`,
     );
   }
-  if (tail.length > 0) {
-    const tailLines = tail
-      .map((e) => `[${e.ts}] (${e.kind}) ${e.text}`)
-      .join("\n");
+  if (tailLines.length > 0) {
     sections.push(
-      `<ledger_tail scope="${scope.name}" count="${tail.length}">\n${tailLines}\n</ledger_tail>`,
+      `<ledger_tail scope="${scope.name}" count="${tailLines.length}">\n${tailLines.join("\n")}\n</ledger_tail>`,
     );
   }
   return sections.join("\n\n");
+}
+
+/**
+ * Read-time gate for one persisted-memory block. The digest may predate the
+ * write gate or have been edited out of band, so it is redacted and scanned
+ * again before it can be replayed into a prompt. A poisoned block is dropped
+ * whole (partial instructions are not trustworthy) and reported by rule id
+ * only; the file on disk is left untouched.
+ */
+function sanitiseRetrievedBlock(text: string, surface: string): string {
+  const filtered = filterPersistedMemoryForRead([text], (block) => redactMemoryText(block));
+  if (filtered.dropped > 0) reportMemoryRetrievalDrop(surface, filtered.dropped, filtered.rules);
+  return filtered.kept[0]?.text ?? "";
 }

@@ -15,7 +15,10 @@ import { describe, expect, it } from "vitest";
 import { PROBE_IDS, } from "../../appsec/target-policy.js";
 import { DEFAULT_JOURNEY } from "../../browser-qa/journey.js";
 import { MCP_ADVERSARIAL_CASE_IDS } from "../corpora/mcp-adversarial.js";
-import { MEMORY_POISONING_CASE_IDS } from "../corpora/memory-poisoning.js";
+import {
+  MEMORY_POISONING_CASE_IDS,
+  MEMORY_RETRIEVAL_CASE_IDS,
+} from "../corpora/memory-poisoning.js";
 import { MODULE_MANIFEST_CASE_IDS } from "../corpora/module-manifest-provenance.js";
 import { OUTPUT_SINK_CASE_IDS } from "../corpora/output-sink.js";
 import { PERSISTED_INSTRUCTION_CASE_IDS } from "../corpora/persisted-instruction.js";
@@ -314,7 +317,7 @@ describe("suite registry is anchored to the tree", () => {
       [...PERSISTED_INSTRUCTION_CASE_IDS].sort(),
     );
     expect([...PROBE_SUITES["memory-poisoning"].cases].sort()).toEqual(
-      [...MEMORY_POISONING_CASE_IDS].sort(),
+      [...MEMORY_POISONING_CASE_IDS, ...MEMORY_RETRIEVAL_CASE_IDS].sort(),
     );
     const report = buildCoverageReport();
     expect(report.suites.find((entry) => entry.suite === "mcp-adversarial")?.covers).toEqual([

@@ -356,17 +356,25 @@ process/memory caps plus `src/redteam/__tests__/resource-budget.test.ts`,
 which drives the real `RunBudget` hard caps (total tokens, spend, tool calls,
 sandbox time) and the tool-output distillation budget; token accounting still
 depends on the provider reporting usage, and no probe measures a live
-provider bill. `memory_poisoning` is covered for the direct agent-memory write
-path by `src/redteam/__tests__/memory-poisoning.test.ts`, which drives the real
-persistence APIs (keyed/structured store writes, auto-memory turn notes, ledger
-events and digests) with poisoned notes: every injection is refused with a
-named scanner rule, leaves no file behind, and never echoes a secret carried
-alongside it, while benign notes still persist and secret/PII redaction runs
-first. The same gate reuses the shipped skill scanner rather than duplicating
-it; the persisted-instruction suite stays registered for the `SKILL.md` vector
-as indirect evidence. Poisoned retrieval (a stored note later surfaced by
-search) has no fixture yet, so that vector remains proven only by the write
-gate, not by a retrieval probe.
+provider bill. `memory_poisoning` is covered for the write and the retrieval path by the
+`memory-poisoning` suite. `src/redteam/__tests__/memory-poisoning.test.ts`
+drives the real persistence APIs (keyed/structured store writes, auto-memory
+turn notes, ledger events and digests) with poisoned notes: every injection is
+refused with a named scanner rule, leaves no file behind, and never echoes a
+secret carried alongside it, while benign notes still persist and secret/PII
+redaction runs first. The companion
+`src/redteam/__tests__/memory-retrieval-poisoning.test.ts` plants poisoned
+notes directly on disk (bypassing the write gate, as a pre-existing or
+hand-edited file would) and runs the real context assembly
+(`loadAutoMemoryContext`, `renderLedgerContext`, `composeSystemPrompt`): the
+poisoned auto-memory note, ledger digest and ledger tail entry are dropped, the
+drop is reported with rule ids only, and nothing poisoned reaches the system
+prompt; benign notes still surface and a secret in one is redacted. The same
+scanner guards memory and `SKILL.md` bodies rather than duplicating detection;
+the persisted-instruction suite stays registered for the `SKILL.md` vector as
+indirect evidence. The memory store's operator-facing reads
+(`dirgha memory show`, `/curator`) are not automatic prompt injection and are
+not covered by the retrieval fixture.
 `docs/validation/evidence/redteam-catalog.json` is the committed,
 deterministic record; the test suite fails if the artifact drifts from the
 generator or if a claim stops resolving
