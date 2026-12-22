@@ -189,7 +189,52 @@ export interface AppConfig {
    * module state. Optional so hand-built configs stay valid.
    */
   stackLockPath?: string | null;
+  /**
+   * Persistent failed-login lockout. Defaults are conservative and always on;
+   * `enabled: false` is an explicit operator choice, never an implicit one.
+   */
+  loginLockout?: LoginLockoutConfig;
+  /**
+   * High-risk approval step-up. When enabled, approving a record whose
+   * `riskLevel` or `kind` matches requires a recent session re-authentication.
+   */
+  approvalStepUp?: ApprovalStepUpConfig;
 }
+
+export interface LoginLockoutConfig {
+  enabled: boolean;
+  /** Failures per normalized email inside `windowMs` before that email is locked. */
+  emailLimit: number;
+  /** Failures per client IP inside `windowMs` before that IP is locked. */
+  ipLimit: number;
+  windowMs: number;
+  lockoutMs: number;
+}
+
+export interface ApprovalStepUpConfig {
+  enabled: boolean;
+  /** How long a re-authentication stays fresh. */
+  ttlSeconds: number;
+  /** Risk levels that force step-up on an approve decision. */
+  riskLevels: string[];
+  /** Approval kinds that force step-up on an approve decision. */
+  kinds: string[];
+}
+
+export const DEFAULT_LOGIN_LOCKOUT: LoginLockoutConfig = {
+  enabled: true,
+  emailLimit: 5,
+  ipLimit: 20,
+  windowMs: 15 * 60_000,
+  lockoutMs: 15 * 60_000,
+};
+
+export const DEFAULT_APPROVAL_STEP_UP: ApprovalStepUpConfig = {
+  enabled: true,
+  ttlSeconds: 300,
+  riskLevels: ["high", "critical"],
+  kinds: [],
+};
 
 /**
  * The ACP agent host. Only the operator-configured command, arguments and
@@ -211,6 +256,15 @@ export interface AcpConfig {
 function intFromEnv(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : fallback;
+}
+
+function listFromEnv(value: string | undefined): string[] | null {
+  if (!value) return null;
+  const items = value
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter((item) => item.length > 0);
+  return items.length > 0 ? items : null;
 }
 
 function strFromEnv(value: string | undefined): string | null {
@@ -373,6 +427,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         : intFromEnv(env.DIRGHA_RETENTION_INTERVAL_MS, DEFAULT_RETENTION_INTERVAL_MS),
     },
     rateLimit: { persist: env.DIRGHA_RATE_LIMIT_PERSIST !== "0" },
+    loginLockout: {
+      enabled: env.DIRGHA_AUTH_LOCKOUT_ENABLED !== "0",
+      emailLimit: Math.max(1, intFromEnv(env.DIRGHA_AUTH_LOCKOUT_EMAIL_LIMIT, DEFAULT_LOGIN_LOCKOUT.emailLimit)),
+      ipLimit: Math.max(1, intFromEnv(env.DIRGHA_AUTH_LOCKOUT_IP_LIMIT, DEFAULT_LOGIN_LOCKOUT.ipLimit)),
+      windowMs:
+        Math.max(1, intFromEnv(env.DIRGHA_AUTH_LOCKOUT_WINDOW_SECONDS, 900)) * 1000,
+      lockoutMs:
+        Math.max(1, intFromEnv(env.DIRGHA_AUTH_LOCKOUT_LOCKOUT_SECONDS, 900)) * 1000,
+    },
+    approvalStepUp: {
+      enabled: env.DIRGHA_APPROVAL_STEP_UP_ENABLED !== "0",
+      ttlSeconds: Math.max(1, intFromEnv(env.DIRGHA_APPROVAL_STEP_UP_TTL_SECONDS, DEFAULT_APPROVAL_STEP_UP.ttlSeconds)),
+      riskLevels: listFromEnv(env.DIRGHA_APPROVAL_STEP_UP_RISK_LEVELS) ?? DEFAULT_APPROVAL_STEP_UP.riskLevels,
+      kinds: listFromEnv(env.DIRGHA_APPROVAL_STEP_UP_KINDS) ?? DEFAULT_APPROVAL_STEP_UP.kinds,
+    },
     pilot: {
       workspaceId: strFromEnv(env.DIRGHA_PILOT_WORKSPACE_ID),
       intakeLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_LIMIT, 5),

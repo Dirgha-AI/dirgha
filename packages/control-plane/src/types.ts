@@ -41,6 +41,10 @@ export interface SessionRow {
   expiresAt: string;
   revokedAt: string | null;
   userAgent: string | null;
+  /** Last successful re-authentication for this session; null until stepped up. */
+  stepUpAt: string | null;
+  /** How that re-authentication happened (currently only "password"). */
+  stepUpMethod: string | null;
 }
 
 export interface WorkspaceRow {

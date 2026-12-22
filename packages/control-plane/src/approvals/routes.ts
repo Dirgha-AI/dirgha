@@ -20,6 +20,7 @@ import {
   type BudgetApplyResult,
 } from "../spend/apply.ts";
 import { sendApprovalEmail } from "./notify.ts";
+import { assertFreshStepUp } from "./step-up.ts";
 import {
   APPROVAL_KINDS,
   APPROVAL_RISK_LEVELS,
@@ -233,6 +234,16 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     assertMayDecide(existing, identity, callerRole);
 
     const now = request.now();
+    // High-risk approvals require a recent session re-authentication. This is
+    // separate from (and composes with) the per-request `stepUp` proof hook.
+    assertFreshStepUp({
+      config: request.config,
+      repo: request.repo,
+      identity,
+      approval: existing,
+      decision,
+      now,
+    });
     const outcome = await decideApproval(
       request.repo,
       request.config,

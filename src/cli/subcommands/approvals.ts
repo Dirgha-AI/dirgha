@@ -6,6 +6,7 @@
  *   show <id> [--json]
  *   request --kind=… --tool=… --action=… --target=… --summary=… [--json]
  *   approve <id> [--reason=…] [--idempotency-key=…] [--step-up=<method>:<proof>] [--json]
+ *   step-up [--for=<id>] [--method=local-confirm] [--ttl=<seconds>] [--confirm] [--json]
  *   deny <id> …        (alias: refuse)
  *   cancel <id> [--reason=…] [--idempotency-key=…] [--json]
  *   wait <id> [--timeout=…] [--poll=…] [--json]
@@ -66,6 +67,9 @@ Commands:
           [--step-up=<method>:<proof>] [--ticket=<s2-ticket.json>]
           [--trusted-approvers=<registrations.json>] [--json]
           (--ticket is verified only for approvals requested with --quorum)
+  step-up [--for=<id>] [--method=local-confirm] [--ttl=<seconds>] [--operator=<id>] [--confirm] [--json]
+          (local mode: records an explicit step-up grant; high-risk kinds
+           spend/release/policy_override/data_export require one before approve)
   deny <id> [--reason=<text>] [--decider=<id>] [--idempotency-key=<key>] [--json]
   cancel <id> [--reason=<text>] [--decider=<id>] [--idempotency-key=<key>] [--json]
   wait <id> [--timeout=<ms>] [--poll=<ms>] [--trusted-approvers=<registrations.json>] [--json]
@@ -243,6 +247,52 @@ export const approvalsSubcommand: Subcommand = {
     if (!sub || sub === "help" || flags.help === true || flags.h === true) {
       stdout.write(usage());
       return 0;
+    }
+
+    if (sub === "step-up") {
+      if (flagString(flags, "url") ?? process.env.DIRGHA_CONTROL_PLANE_URL?.trim()) {
+        return fail(
+          "step-up is enforced by the local approval store; remote step-up is managed by the control plane",
+          asJson,
+        );
+      }
+      if (flags.confirm !== true) {
+        return fail(
+          "step-up requires explicit confirmation: pass --confirm (the local CLI has no password to re-enter)",
+          asJson,
+        );
+      }
+      const forId = flagString(flags, "for");
+      const operatorId =
+        flagString(flags, "operator") ??
+        flagString(flags, "decider") ??
+        process.env.USER?.trim() ??
+        "local-user";
+      const method = flagString(flags, "method") ?? "local-confirm";
+      const ttlRaw = flagString(flags, "ttl");
+      const ttlSeconds = ttlRaw === undefined ? undefined : Number.parseInt(ttlRaw, 10);
+      if (ttlSeconds !== undefined && (!Number.isInteger(ttlSeconds) || ttlSeconds < 1)) {
+        return fail("--ttl must be a positive integer number of seconds", asJson);
+      }
+      try {
+        const grant = await createLocalApprovalStore().stepUp({
+          operatorId,
+          method,
+          ...(forId ? { scope: "action" as const, approvalId: forId } : { scope: "session" as const }),
+          ...(ttlSeconds !== undefined ? { ttlSeconds } : {}),
+          confirmation: { source: "flag" as const },
+        });
+        if (asJson) writeJson({ ok: true, stepUp: grant });
+        else {
+          stdout.write(
+            `step-up ${grant.grantId} recorded for ${grant.operatorId} ` +
+              `(${grant.scope}, expires ${grant.expiresAt})\n`,
+          );
+        }
+        return 0;
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : String(error), asJson);
+      }
     }
 
     const resolved = resolveAdapter(flags, ctx.cwd);
