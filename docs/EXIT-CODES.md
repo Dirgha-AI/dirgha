@@ -56,6 +56,8 @@ that a deterministic offline test cannot provide hermetically.
 | `--print` / `--json` with no prompt, empty piped stdin | 1, help on stdout | `src/cli/main.ts:673-677` | executed — `exit-codes.test.ts` |
 | `agent --help` (generic dispatch) | 0, passed through unchanged | `src/cli/main.ts:354-413` (passthrough at `:410`) | executed — `exit-codes.test.ts` |
 | Generic subcommand throws | 1 (code stays at its initial 1; message on stderr) | `src/cli/main.ts:372-379` | source-audited |
+| `guard pin-head` / `guard anchor-head` | 0 written or unchanged / 1 no local key, invalid chain, rollback or fork (nothing written) / 2 missing log | `src/cli/subcommands/guard.ts` | executed — `guard-anchor.test.ts` (in-process) |
+| `guard verify-anchor` | 0 PASS / 1 FAIL (tampered pin or anchor, untrusted key, rollback/fork) / 2 unreadable input | `src/cli/subcommands/guard.ts` | executed — `guard-anchor.test.ts` (in-process) |
 | `demo` | 0 pass / 1 a step failed / 2 usage | `src/demo/offline-demo.mjs:857-901`; launcher passthrough `bin/dirgha.mjs:367-378`; documented in `docs/demo.md:65` | executed — `exit-codes.test.ts` (0, 2); 1 in `src/demo/__tests__/offline-demo.test.mjs:140-152` |
 | `agent inbox --wait` deadline, nothing delivered | 2 (`MAILBOX-TIMEOUT`) | `src/cli/subcommands/agent.ts:54-56`, `:335-341`; `docs/agent-bus.md:76-82` and `:259` | executed — `src/__tests__/agent-mailbox.test.ts:211-222` |
 | Other `agent` verbs | 0 ok / 1 usage, refusal, or storage failure | `src/cli/subcommands/agent.ts:98-108`, `:253-280` | executed in part — `src/__tests__/agent-mailbox.test.ts`; remainder source-audited |

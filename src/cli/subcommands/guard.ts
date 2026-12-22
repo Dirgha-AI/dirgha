@@ -34,8 +34,11 @@ import {
   createGuardDecisionLog,
   enforceWasmGate,
   EXPLAIN_LEVELS,
+  appendGuardHeadAnchor,
+  defaultGuardHeadAnchorPath,
   verifyDecisionLogFile,
   verifyGuardDecisionLogHeadPin,
+  verifyGuardHeadAnchor,
   writeGuardDecisionLogHeadPin,
   type ExplainLevel,
   type GuardCall,
@@ -73,6 +76,22 @@ Commands:
         Verify a pin offline (PASS/FAIL) and, with --log, bind it to the
         log's count + head so truncation fails. Exit 0 PASS, 1 FAIL,
         2 unreadable input.
+  pin-head <log> --anchor [--anchor-path=<registry.jsonl>]
+        Also append the pin to the local anchor registry (default
+        ~/.dirgha/guard/head-anchors.jsonl or DIRGHA_GUARD_ANCHOR). An equal
+        count + head is an idempotent no-op; an older count or a different
+        head at the same count fails closed (exit 1, nothing written).
+  anchor-head <log> [--out=<pin.json>] [--anchor-path=<registry.jsonl>]
+        Sign a fresh head pin and append it to the anchor registry.
+  verify-anchor <log> <pin.json> [--anchor-path=<registry.jsonl>]
+        [--trust-store=<file>] [--json]
+        Verify the pin, the anchor chain and that the log is at or beyond
+        the latest anchor. A log and pin rolled back together still fails
+        when a newer anchor exists. Exit 0 PASS, 1 FAIL, 2 unreadable input.
+
+Anchor scope: the registry is local. It detects rollback of the log and pin
+while the registry survives; an attacker who also deletes or tail-truncates
+the registry is not detectable without an external timestamp.
 
 Explain levels:
   notes   every evaluated rule, compact fields
@@ -168,14 +187,16 @@ export const guardSubcommand: Subcommand = {
       return 0;
     }
 
-    // `pin-head` — verify the chain, sign a head pin, write it atomically.
-    if (sub === "pin-head" || sub === "pin") {
+    // `pin-head` / `anchor-head` — verify the chain, sign a head pin, write
+    // it atomically and, when asked, append it to the local anchor registry.
+    if (sub === "pin-head" || sub === "pin" || sub === "anchor-head") {
+      const anchorRequested = sub === "anchor-head" || flags.anchor === true;
       const target =
         positionals[1] ??
         (typeof flags.log === "string" ? flags.log : undefined);
       if (!target) {
         stderr.write(
-          "Usage: dirgha guard pin-head <log> [--out=<pin.json>] [--identity-dir=<dir>] [--json]\n",
+          `Usage: dirgha guard ${sub === "anchor-head" ? "anchor-head" : "pin-head"} <log> [--out=<pin.json>] [--identity-dir=<dir>]${sub === "anchor-head" ? " [--anchor-path=<registry.jsonl>]" : " [--anchor] [--anchor-path=<registry.jsonl>]"} [--json]\n`,
         );
         return 2;
       }
@@ -199,14 +220,47 @@ export const guardSubcommand: Subcommand = {
           ...(outPath !== undefined ? { outPath } : {}),
           signer,
         });
+        let anchor:
+          | { anchorPath: string; appended: boolean; entries: number; digest: string }
+          | undefined;
+        if (anchorRequested) {
+          const anchorFlag = stringFlag(flags, "anchor-path");
+          const anchored = appendGuardHeadAnchor({
+            logPath,
+            pin: result.pin,
+            ...(anchorFlag !== undefined
+              ? { anchorPath: resolve(ctx.cwd, anchorFlag) }
+              : {}),
+            signer,
+          });
+          anchor = {
+            anchorPath: anchored.anchorPath,
+            appended: anchored.appended,
+            entries: anchored.entries,
+            digest: anchored.entry.digest,
+          };
+        }
         if (asJson) {
           stdout.write(
-            JSON.stringify({ ...result.pin, path: result.outPath }, null, 2) + "\n",
+            JSON.stringify(
+              {
+                ...result.pin,
+                path: result.outPath,
+                ...(anchor !== undefined ? { anchor } : {}),
+              },
+              null,
+              2,
+            ) + "\n",
           );
         } else {
           stdout.write(
             `Guard decision log head pin: WRITTEN ${result.outPath}\n  count: ${result.pin.count}\n  head:  ${result.pin.head}\n  key:   ${result.pin.key_id}\n`,
           );
+          if (anchor !== undefined) {
+            stdout.write(
+              `Guard decision-log anchor: ${anchor.appended ? "APPENDED" : "UNCHANGED"} ${anchor.anchorPath}\n  entries: ${anchor.entries}\n  digest:  ${anchor.digest}\n`,
+            );
+          }
         }
         return 0;
       } catch (err) {
@@ -269,6 +323,80 @@ export const guardSubcommand: Subcommand = {
       } catch (err) {
         stderr.write(
           `Cannot verify guard decision-log head pin: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+        return 2;
+      }
+    }
+
+    // `verify-anchor` — pin + anchor chain + log must agree and extend.
+    if (sub === "verify-anchor") {
+      const logArg =
+        positionals[1] ?? (typeof flags.log === "string" ? flags.log : undefined);
+      const pinArg =
+        positionals[2] ?? (typeof flags.pin === "string" ? flags.pin : undefined);
+      if (!logArg || !pinArg) {
+        stderr.write(
+          "Usage: dirgha guard verify-anchor <log> <pin.json> [--anchor-path=<registry.jsonl>] [--trust-store=<file>] [--json]\n",
+        );
+        return 2;
+      }
+      const logPath = resolve(ctx.cwd, logArg);
+      const pinPath = resolve(ctx.cwd, pinArg);
+      const anchorFlag = stringFlag(flags, "anchor-path");
+      const anchorPath =
+        anchorFlag !== undefined
+          ? resolve(ctx.cwd, anchorFlag)
+          : defaultGuardHeadAnchorPath();
+      for (const [what, path] of [
+        ["decision log", logPath],
+        ["head pin", pinPath],
+        ["anchor registry", anchorPath],
+      ] as const) {
+        if (!existsSync(path)) {
+          stderr.write(`Guard ${what} not found: ${path}\n`);
+          return 2;
+        }
+      }
+      try {
+        let keyResolver: ReceiptKeyResolver | undefined;
+        const trustStorePath = stringFlag(flags, "trust-store");
+        if (trustStorePath !== undefined) {
+          keyResolver = ReceiptTrustStore.fromJSON(
+            readFileSync(resolve(ctx.cwd, trustStorePath), "utf8"),
+          ).resolver();
+        } else {
+          const dir =
+            stringFlag(flags, "identity-dir") ??
+            process.env.DIRGHA_IDENTITY_DIR ??
+            join(homedir(), ".dirgha", "identity");
+          const identityStore = join(dir, "trust-store.json");
+          if (existsSync(identityStore)) {
+            keyResolver = ReceiptTrustStore.fromJSON(
+              readFileSync(identityStore, "utf8"),
+            ).resolver();
+          }
+        }
+        const result = verifyGuardHeadAnchor({
+          logPath,
+          pinPath,
+          anchorPath,
+          ...(keyResolver !== undefined ? { trust: { keyResolver } } : {}),
+        });
+        if (asJson) {
+          stdout.write(JSON.stringify(result, null, 2) + "\n");
+        } else if (result.ok) {
+          stdout.write(
+            `Guard decision-log anchor: PASS (entries ${result.anchor.entries}, anchored count ${result.latest_anchor?.count ?? "?"}, log count ${result.log_count ?? "?"}, head ${result.log_head ?? "?"})\n`,
+          );
+        } else {
+          stdout.write(
+            `Guard decision-log anchor: FAIL (${result.reason}${result.rollback_detected ? ", rollback detected" : ""})\n`,
+          );
+        }
+        return result.ok ? 0 : 1;
+      } catch (err) {
+        stderr.write(
+          `Cannot verify guard decision-log anchor: ${err instanceof Error ? err.message : String(err)}\n`,
         );
         return 2;
       }

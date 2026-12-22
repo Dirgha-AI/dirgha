@@ -246,9 +246,81 @@ expectations, so a truncated log fails `head_mismatch`. Explicit
 `expectedHead`/`expectedCount` that disagree with the pin fail
 `head_pin_conflict`.
 
-Honest limits: without an externally kept pin, rollback of both the log and
-its pin is undetectable. A valid signature proves integrity and authorship of
-the head, not that the decisions were wise.
+### Head anchor registry (local rollback evidence)
+
+A pin kept next to the log can be rolled back together with it. The anchor
+registry is an append-only JSONL file that keeps the previous `{ count, head }`
+states, each entry signed by the local key and chained to the previous entry
+digest:
+
+```json
+{
+  "schema": "dirgha.guard.decision-log.head-anchor.v1",
+  "v": 1,
+  "seq": 0,
+  "pin_digest": "<64-hex SHA-256 of JCS(head pin, signature included)>",
+  "count": 3,
+  "head": "<64-hex record hash or GENESIS>",
+  "prev": "GENESIS",
+  "key_id": "guard-test-2026",
+  "algorithm": "Ed25519",
+  "issued_at": "2026-12-22T00:00:00Z",
+  "signature": "<base64 Ed25519 over JCS(entry without signature and digest)>",
+  "digest": "<64-hex SHA-256 of JCS(entry without digest)>"
+}
+```
+
+The registry lives at `DIRGHA_GUARD_ANCHOR`, else
+`~/.dirgha/guard/head-anchors.jsonl`; entries are appended atomically (0600,
+same-directory temp + rename). The default is a single-writer file: atomic
+rename prevents a torn file, not a lost concurrent update.
+
+`appendGuardHeadAnchor({ logPath, pin, signer })` first verifies the log chain,
+binds the pin to the log, and verifies every existing entry. It then applies:
+
+| Existing latest | Incoming pin | Result |
+|---|---|---|
+| none | any valid pin | append `seq 0`, `prev: "GENESIS"` |
+| count `n`, head `h` | count `n`, head `h` | idempotent no-op (`appended: false`) |
+| count `n`, head `h` | count `< n` | `guard_head_anchor_rollback`, nothing written |
+| count `n`, head `h` | count `n`, different head | `guard_head_anchor_conflict`, nothing written |
+| count `n`, head `h` | count `> n` | append only if the log still contains `h` at index `n-1` |
+
+`verifyGuardHeadAnchor({ logPath, pinPath, anchorPath })` verifies the pin
+signature and its binding to the log, the whole anchor chain (shape,
+signatures, digest links, `seq` continuity, strictly increasing counts), and
+that the log is at or beyond the latest anchor. A log and pin restored
+together fail `anchor_rollback_log_shorter` or `anchor_history_conflict`
+because the anchor is newer. A malformed, reordered or mid-chain-truncated
+entry fails closed (`guard_head_anchor_malformed`, `prev_digest_mismatch_*`,
+`signature_*`).
+
+Three CLI forms own the registry:
+
+```bash
+# Pin and anchor in one step.
+dirgha guard pin-head ~/.dirgha/audit/guard-decisions.jsonl   --out=guard-decision-log.head.json --anchor
+
+# Sign a fresh pin and append it.
+dirgha guard anchor-head ~/.dirgha/audit/guard-decisions.jsonl   --out=guard-decision-log.head.json
+
+# Verify pin + chain + log-extends-anchor.
+dirgha guard verify-anchor ~/.dirgha/audit/guard-decisions.jsonl   guard-decision-log.head.json --trust-store=trust-store.json
+```
+
+`pin-head --anchor` / `anchor-head` exit 0 when written or unchanged, 1 when
+no local key exists or the chain/rollback check fails (nothing is written),
+2 for a missing log. `verify-anchor` exits 0 on PASS, 1 on FAIL (tampered pin
+or anchor, untrusted key, rollback/fork), 2 for unreadable input (missing log,
+pin or registry). Both support `--json`.
+
+Honest limits: the anchor is local. It detects rollback of the log and its pin
+while the registry survives, but an attacker who also deletes or tail-truncates
+the registry is undetectable without an external timestamp or transparency
+log. Deleting whole trailing entries is the registry's own tail-truncation
+problem; removing or reordering an entry in the middle breaks the digest
+chain. A valid signature proves integrity and authorship of the head, not that
+the decisions were wise.
 
 ## 4. Adapter guide
 
