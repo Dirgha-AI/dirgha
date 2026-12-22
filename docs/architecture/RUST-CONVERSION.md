@@ -54,7 +54,7 @@ not the same as the desktop runtime using it.
 | 1 | **Sandbox / exec env** | `dirgha-core` (`crates/dirgha-core/src/exec_env.rs`, the single Rust env-policy implementation), `dirgha-hostd` (`scrub-env` JSON CLI), `native-host` (stdio surface), `desktop/src-tauri/src/sidecar.rs` (applies the shared delta). Sandbox backends would later target `dirgha-hostd` / `lokahi-gate`. | Launcher env scrub has one Rust implementation (`dirgha_core::exec_env`, delta contract pinned by `fixtures/exec-env/launcher-scrub-v1.json`). The Tauri host depends on `dirgha-core` by path and applies that delta; the Python sidecar checks itself against `dirgha-hostd scrub-env` behind `DIRGHA_RUST_EXEC_ENV` (default off) and keeps `app_server/env_scrub.py` as the fallback (fixture test in `app_server/test_env_scrub.py`). Sandboxing lives in TS `src/safety/sandbox/` and Python `app_server/_upstream/core/harness/sandbox.py`; `dirgha-hostd` honestly declares `CONTAINMENT_NONE`. | **Env scrub: mature** (one Rust implementation, shared fixture across Rust module, Tauri and Python; the Python consumer switch is opt-in). **Full sandbox: not mature in Rust** (no Rust bwrap/Seatbelt/Landlock/Windows backend crate). | Medium: runs at every sidecar launch and every child spawn; small code, but creates the Rust↔Python seam. |
 | 2 | **Policy decision** | `lokahi-gate` (gate + signed audit ledger + WASM C-ABI), `native-host` (`dirgha_gate_check` tool already exists). | Rust gate is consumed by TS via `extensions/firefox-mv3/lokahi_gate.wasm` (`src/safety/policy.ts` `evaluateLokahiGateSync`) and has 39 unit tests in `crates/lokahi-gate/src/lib.rs`. Desktop policy is still Python: `execution_security_policy.py`, `harness/policy.py`, `harness/permissions.py`, `harness/exec_policy.py`, `harness/command_guard.py`; TS rules live in `src/safety/permission-rules.ts`. | **Gate mature; policy decision not unified.** Rust gate and Python permission engine are different rule systems with different inputs. | High: evaluated before every tool call; needed for the "one approval model" goal. |
 | 3 | **Receipt chain / ledger** | `dirgha-core` (receipt chain `dirgha.host.receipt/v1`, segment anchors, RFC 8785 JCS, canonical `dirgha.receipt/v1` verification with kind binding and trust-store ingestion), `dirgha-hostd` (append-only fsynced ledger), `native-host`. | TS `src/receipts/` is mature for `dirgha.receipt/v1` with chain, Merkle checkpoints, trust store and frozen vectors (`src/receipts/vectors/receipts-v1.json`, `src/receipts/__tests__/vectors.test.ts`). Rust verifies its own `dirgha.host.receipt/v1` schema (`crates/dirgha-core/src/host.rs`) and the canonical `dirgha.receipt/v1` envelope — field shapes, JCS digest, Ed25519, kind/payload markers, trust-store parsing and the shared key clock policy — against shared frozen corpora. | **Mature separately, not unified.** Different schemas. Cross-language JCS, kind-binding, trust, freshness and legacy-dialect parity vectors exist; chain/Merkle/checkpoint and replay guard remain TS-only. | Medium-high: offline verification without Node/Python and one chain across surfaces. |
-| 4 | **Approvals state** | `lokahi-gate` (S2 approval tickets/grants, `GrantStore`), `dirgha-core` types. No Rust runtime approval store. | TS `src/approvals/model.ts` + `src/approvals/store.ts` (JSONL hash-chained queue, statuses `pending/approved/denied/expired/cancelled`). Python upstream `domain/approval.py` + `application/approval_service.py` (SQLite, statuses `pending/approved_once/approved_session/denied/cancelled/expired`; desktop `approval/respond` delegates upstream). | **Not mature.** Two divergent state machines and persistence formats; Rust covers S2 gate tickets, not the runtime queue. | High for the unified-approvals goal, but requires model unification first. |
+| 4 | **Approvals state** | `lokahi-gate` (S2 approval tickets/grants, `GrantStore`), `dirgha-core` (S2 action digests plus Rust mirrors of `verifyS2ApprovalToken` and `verifyVoteTicket`). No Rust runtime approval store. | TS `src/approvals/model.ts` + `src/approvals/store.ts` (JSONL hash-chained queue, statuses `pending/approved/denied/expired/cancelled`). Python upstream `domain/approval.py` + `application/approval_service.py` (SQLite, statuses `pending/approved_once/approved_session/denied/cancelled/expired`; desktop `approval/respond` delegates upstream). | **Not mature.** Two divergent state machines and persistence formats; Rust covers S2 gate tickets and the two pure S2 ticket verifiers against a shared corpus (first slice below), not the runtime queue. | High for the unified-approvals goal, but requires model unification first. |
 | 5 | **Session / turn store** | `agent-loop` (bounded turn stepper + `SessionEvent` log, only referenced by `crates/native-host/Cargo.toml`), `dirgha-core`. Root `Cargo.toml` declares no SQLite dependency. | Python upstream SQLite single-writer (`persistence/database.py`, `migrations.py`, `execution_repository.py`, `thread_repository.py`) plus JSONL session store (`sessions/store.py`); TS kernel has its own event stream and goal state (`src/kernel/event-stream.ts`, `src/kernel/goal-loop.ts`). | **Not mature.** Rust `agent-loop` is a standalone stepper, not the desktop store; schema/migrations are Python-only. | Very high (hot writes, largest runtime surface) and highest risk. |
 | 6 | **Provider streaming** | `llm-router` (+ `agent-loop`). | TS `src/providers/http.ts` (`streamSSE`) and provider adapters; Python upstream `providers/openai_compat.py`, `providers/anthropic.py` with idle timeout; OAuth/credentials/catalogue also Python/TS. Rust `llm-router` dispatches non-streaming HTTP chat (`"stream": false` in `crates/llm-router/src/lib.rs`) plus PrivacyFlow masking and cascade selection. | **Not mature.** No Rust SSE streaming adapter or provider parity corpus. | High (hot per turn), but the largest surface: catalogues, OAuth, retries, tool-call streaming, compat quirks. |
 
@@ -135,10 +135,10 @@ a claim.
 
 | Piece | Status | Where |
 |---|---|---|
-| Kind registry and payload markers | **Implemented** — the same 15 kinds and marker predicates as `src/receipts/kinds.ts`; registered kinds whose payload lacks the marker fail closed with `kind_payload_mismatch`, summary-only kinds stay signature-only | `crates/dirgha-core/src/receipt_kind.rs`, re-exported as `receipt_kind_binding_error` / `is_known_receipt_kind` / `summarize_receipt_kind` |
+| Kind registry and payload markers | **Implemented** — the same 16 kinds and marker predicates as `src/receipts/kinds.ts`; registered kinds whose payload lacks the marker fail closed with `kind_payload_mismatch`, summary-only kinds stay signature-only | `crates/dirgha-core/src/receipt_kind.rs`, re-exported as `receipt_kind_binding_error` / `is_known_receipt_kind` / `summarize_receipt_kind` |
 | Kind-aware verification | **Implemented** — the binding check runs after the signature, matching TS order; `VerifiedReceipt` now carries `kind` and `kind_known`; unregistered kinds verify signature-only and report `kind_known: false` | `crates/dirgha-core/src/receipt.rs` |
 | Kind-specific summaries | **Implemented** — same titles, picked fields and `rule_count` / `target_count` derivations; no secret material copied | `crates/dirgha-core/src/receipt_kind.rs` |
-| Shared kind-binding corpus | **Implemented** — 17 vectors signed by the TS signer with test-only seed material: every registered kind, a correctly signed kind/payload mismatch and an unregistered kind | `src/receipts/vectors/receipt-kind-binding-v1.json` |
+| Shared kind-binding corpus | **Implemented** — 18 vectors signed by the TS signer with test-only seed material: every registered kind, a correctly signed kind/payload mismatch and an unregistered kind | `src/receipts/vectors/receipt-kind-binding-v1.json` |
 | Rust corpus test | **Implemented** — consumes the corpus through the Rust trust-store parser and matches every frozen verdict, including `kind_known` | `crates/dirgha-core/tests/receipt_kind_vectors.rs` |
 | TS corpus test | **Implemented** — same file, same expected verdicts, plus registry coverage and binding checks | `src/receipts/__tests__/kind-binding-vectors.test.ts` |
 | Trust-store document ingestion | **Implemented (minimal)** — `dirgha.trust-store/v1` parsing with the TS failure rules: document/key field sets, schema, `Ed25519`, `active`/`revoked`, strict base64 → 32 bytes, optional string/null metadata, duplicate `key_id` and duplicate public-key rejection | `crates/dirgha-core/src/trust_store.rs`, re-exported as `parse_trust_store_document` / `parse_trust_store_json` / `TrustStoreError` |
@@ -284,6 +284,44 @@ before the canonical envelope stay verifiable without Node.
 | TS corpus test | **Implemented** — same file and verdicts through `verifyReceipt`, plus deterministic regeneration (`GEN_RECEIPT_LEGACY_VECTORS=1`) | `src/receipts/__tests__/legacy-dialects-vectors.test.ts` |
 | Canonical dialect in this module | **Deliberately not duplicated** — canonical receipts still verify through `crate::receipt`; the legacy entry point reports `unsupported_format` rather than pretending a second implementation | `crates/dirgha-core/src/receipt.rs`, `crates/dirgha-core/src/receipt_legacy.rs` |
 | Replay guard, `expected` binding | **Implemented in the eighth slice above** — opt-in verification options | `crates/dirgha-core/src/receipt.rs` |
+
+### Rank 4 first slice: S2 dual-control approval-ticket verification (22 December 2026)
+
+The approval queue and its state machines stay in TS/Python. This slice ports only the two
+pure `lokahi.s2.v1` ticket verifiers so the same tickets can be checked offline in Rust
+with the same signed bytes, check order and refusal vocabulary.
+
+| Piece | Status | Where |
+| --- | --- | --- |
+| Rust module | **Implemented** — `dirgha-core` approval module with constants `S2_TICKET_VERSION` (`lokahi.s2.v1`) and `TICKET_CLOCK_SKEW_MS` (`5_000`) | `crates/dirgha-core/src/approval.rs`, re-exported from `crates/dirgha-core/src/lib.rs` |
+| Action digests | **Implemented** — `compute_action_hash` (TS `computeActionHash`) and `s2_action_hash` (TS `s2ActionHash`) are SHA-256 hex of JCS `{tool, input}`; absent or JSON `null` input binds `{}` | `crates/dirgha-core/src/approval.rs`, `crates/dirgha-core/src/jcs.rs` |
+| `verifyS2ApprovalToken` mirror | **Implemented** — `verify_s2_approval_token` takes raw `serde_json::Value` and mirrors the TS check order: ticket/version, `alg` dispatch, trusted-key list, expiry/malformed dates, future skew, action hash (including the explicit `actionHash` override), self-approval, nonce replay, signature format, then signature verification against every trusted PEM whose SPKI fingerprint matches; exact reason strings | `crates/dirgha-core/src/approval.rs`, `src/safety/lokahi-conformance.ts` |
+| `verifyVoteTicket` mirror | **Implemented** — `verify_vote_ticket` takes raw ticket JSON and the approver ring, validates the ring before the ticket, mirrors the required-field and date checks, the signed optional `approvalId` extension, registered-key fingerprint check and Node-compatible base64 signature decoding, and carries all 17 `VoteTicketReason` values in an enum | `crates/dirgha-core/src/approval.rs`, `packages/control-plane/src/approvals/ticket.ts` |
+| PEM parser and fingerprint | **Implemented (strict)** — standard `-----BEGIN PUBLIC KEY-----` SPKI only, exact 44-byte Ed25519 DER (`302a300506032b6570032100` plus 32 key bytes), fingerprint = SHA-256 hex of the DER; invalid PEM makes a ring invalid or a trusted key unusable, never trusted | `parse_ed25519_spki_der` / `parse_ed25519_spki_pem` / `spki_fingerprint_sha256` in `crates/dirgha-core/src/approval.rs` |
+| Clock and replay | **Implemented as caller inputs** — epoch milliseconds plus `verify_s2_approval_token_with_system_time` / `verify_vote_ticket_with_system_time`; a successful S2 check inserts its nonce into the caller's `HashSet<String>`, a refusal inserts nothing. The vote verifier is pure because TS leaves replay to the durable `approval_votes` nonce ledger; `VoteTicketReason::TicketReplayed` names that vocabulary entry only | `crates/dirgha-core/src/approval.rs` |
+| Shared corpus | **Implemented** — `dirgha.approval-s2-vectors/v1`: 4 fixed-seed test-only Ed25519 keys, 10 PEM cases, 5 action vectors, 42 S2 cases, 57 vote cases and the 17-string reason vocabulary; every signature is made in TS over JCS bytes | `src/receipts/vectors/approval-s2-vectors-v1.json`, builder `src/receipts/__tests__/support/approval-s2-vectors.ts` |
+| TS corpus test | **Implemented** — consumes the frozen file through `verifyS2ApprovalToken` and `verifyVoteTicket`, checks the action hash helpers, PEM fingerprints, nonce insertion on success only and full reason coverage, and asserts deterministic regeneration | `src/receipts/__tests__/approval-s2-vectors.test.ts` |
+| Rust corpus test | **Implemented** — consumes the same file through `compute_action_hash`, `s2_action_hash`, `parse_ed25519_spki_pem`, `spki_fingerprint_sha256`, `verify_s2_approval_token` and `verify_vote_ticket`; pins nonce effects, replay on second use, verifier purity and vocabulary coverage | `crates/dirgha-core/tests/approval_parity.rs` |
+| Runtime wiring and approval store | **Not mirrored** — no Rust desktop approval queue, JSONL/SQLite store, HTTP routes, durable nonce ledger, ticket minting, CLI or SDK wiring; those remain TS/Python and the Rust verifier is additive | `src/approvals/`, `packages/control-plane/src/approvals/`, `docs/APPROVALS.md` |
+| Exactness caveats | **Documented in module docs** — the PEM parser is stricter than Node (rejects surrounding text, extra blank lines and non-Ed25519 key types); timestamp parsing accepts ISO dates/date-times with `Z` or numeric offsets and treats offset-less date-times as UTC instead of host-local time, rather than implementing every non-ISO `Date.parse` fallback; Ed25519 verification uses `verify_strict`; a truthy non-string S2 `signature` returns `s2_signature_format_invalid` where TS would throw a `TypeError` | `crates/dirgha-core/src/approval.rs` |
+
+**Regeneration** (run from the repository root):
+
+```bash
+GEN_APPROVAL_S2_VECTORS=1 npx vitest run src/receipts/__tests__/approval-s2-vectors.test.ts --config vitest.offline.config.ts --no-file-parallelism --maxWorkers=1
+```
+
+**Verification commands** (run from the repository root):
+
+```bash
+/root/.cargo/bin/cargo test -p dirgha-core --offline
+npx vitest run src/receipts --config vitest.offline.config.ts --no-file-parallelism --maxWorkers=1
+node scripts/docs-truth.mjs && node scripts/check-doc-paths.mjs && node scripts/check-public-docs.mjs && node scripts/evidence-index.mjs --check
+/root/.cargo/bin/cargo clippy -p dirgha-core --offline --all-targets
+```
+
+`dirgha-core` has pre-existing clippy warnings in older modules; `approval.rs` itself is
+warning-free under the command above.
 
 ## 3. Phase-1 concrete slice: exec environment scrub
 
@@ -553,8 +591,9 @@ Only after phase 1's fixture/flag/packaging seam is green:
    scheduling and revocation propagation, receipt `issued_at` freshness,
    chain/Merkle checkpoints and replay/`expected` binding, each with its own
    parity corpus before it can replace TS.
-3. **Approvals and session store** — unify the approval model and persistence contract
-   first; do not start a Rust store while Python and TS state machines disagree on
-   statuses or formats.
+3. **Approvals and session store** — the two pure `lokahi.s2.v1` ticket verifiers now
+   have Rust parity against `src/receipts/vectors/approval-s2-vectors-v1.json`, but
+   unify the approval model and persistence contract first; do not start a Rust store
+   while Python and TS state machines disagree on statuses or formats.
 4. **Provider streaming** — requires a Rust SSE adapter and a provider compatibility
    corpus; `llm-router` is non-streaming today.

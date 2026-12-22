@@ -54,6 +54,10 @@ import {
   signRedTeamScope,
 } from "../../redteam/scope.js";
 import {
+  ARCHIVE_ENTRY_SCHEMA,
+  ARCHIVE_RECEIPT_KIND,
+} from "../../redteam/archive.js";
+import {
   createGuardDecisionLogHead,
   verifyGuardDecisionLogHead,
 } from "../../safety/guard/decision-log.js";
@@ -260,6 +264,19 @@ const make: Record<string, () => unknown> = {
       privateKey,
       { keyId: KEY_ID, nonce: NONCE, issuedAt },
     ).receipt,
+  [ARCHIVE_RECEIPT_KIND]: () =>
+    signCanonical(
+      {
+        schema: ARCHIVE_ENTRY_SCHEMA,
+        entryId: "redteam-archive:test",
+        sequence: 0,
+        event: "accepted_upgrade",
+        kind: "guard_rule",
+        patchSha256: "a".repeat(64),
+        status: "accepted",
+      },
+      ARCHIVE_RECEIPT_KIND,
+    ),
   [MAIL_DECISION_RECEIPT_KIND]: () =>
     signCanonical(
       buildMailReceiptPayload({
