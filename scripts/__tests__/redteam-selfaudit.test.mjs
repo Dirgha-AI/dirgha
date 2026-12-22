@@ -14,6 +14,9 @@ import {
   computeRunHash,
   evaluateAudit,
   loadBaseline,
+  parseCargoTestOutput,
+  runCorpusCommand,
+  summarizeEvalCiReport,
   summarizeReport,
   validateBaseline,
 } from "../redteam-selfaudit.mjs";
@@ -30,12 +33,36 @@ function floors(overrides = {}) {
   return { minTotal: 3, minPassed: 3, minExecuted: 3, maxFailed: 0, ...overrides };
 }
 
-/** A green baseline for the three committed corpora, built from the real shape. */
+/** Green floors for the corpora added after the original three. */
+function extraCorpora() {
+  const entries = {};
+  for (const id of [
+    "gateway-injection",
+    "gateway-response-injection",
+    "receipt-malformed",
+    "guard-gate-parity",
+    "eval-ci-gate",
+    "gate-parity-rust",
+    "arniko-audit",
+    "builtin-secret-scanner",
+  ]) {
+    const corpus = CORPORA.find(entry => entry.id === id);
+    entries[id] = {
+      path: corpus.path,
+      observed: { total: 3, passed: 3, failed: 0, skipped: 0 },
+      floors: floors(),
+    };
+  }
+  return entries;
+}
+
+/** A green baseline for the committed corpora, built from the real shape. */
 function baseline(overrides = {}) {
   return {
     schemaVersion: 1,
     kind: "dirgha.redteam-selfaudit-baseline",
     corpora: {
+      ...extraCorpora(),
       "sandbox-redteam": {
         path: "src/safety/sandbox/__tests__/sandbox-redteam.test.ts",
         capability: "bubblewrap",
@@ -61,11 +88,15 @@ function baseline(overrides = {}) {
 }
 
 function greenResults() {
-  return {
+  const results = {
     "sandbox-redteam": { total: 3, passed: 3, failed: 0, skipped: 0, exitCode: 0 },
     "appsec-probes": { total: 3, passed: 3, failed: 0, skipped: 0, exitCode: 0 },
     "browser-qa-contract": { total: 3, passed: 3, failed: 0, skipped: 0, exitCode: 0 },
   };
+  for (const id of Object.keys(extraCorpora())) {
+    results[id] = { total: 3, passed: 3, failed: 0, skipped: 0, exitCode: 0 };
+  }
+  return results;
 }
 
 const CAPABLE = { bubblewrap: true };
@@ -76,7 +107,7 @@ test("all-pass results pass every corpus", () => {
   assert.deepEqual(audit.failureReasons, []);
   assert.deepEqual(
     audit.corpora.map(entry => entry.gate.pass),
-    [true, true, true],
+    CORPORA.map(() => true),
   );
 });
 
@@ -245,4 +276,133 @@ test("summarizeReport scores only the titles a filtered corpus selects", () => {
 test("summarizeReport fails closed on a report with no test results", () => {
   assert.deepEqual(summarizeReport(CORPORA[0], {}), { total: 0, passed: 0, failed: 0, skipped: 0 });
   assert.deepEqual(summarizeReport(CORPORA[0], null), { total: 0, passed: 0, failed: 0, skipped: 0 });
+});
+
+// --- Corpora added after the original three --------------------------------
+
+for (const id of Object.keys(extraCorpora())) {
+  test(`a planted regression in ${id} fails the audit and names the corpus`, () => {
+    const results = greenResults();
+    results[id] = { total: 3, passed: 2, failed: 1, skipped: 0, exitCode: 1 };
+    const audit = evaluateAudit({ results, baseline: baseline(), capabilities: CAPABLE });
+    assert.equal(audit.pass, false);
+    assert.ok(audit.failureReasons.some(reason => reason.startsWith(`${id}:`)));
+    assert.ok(audit.failureReasons.some(reason => /1 failing test/.test(reason)));
+    assert.equal(audit.corpora.find(entry => entry.id === id).gate.pass, false);
+  });
+}
+
+test("the new corpora are first-class self-audit entries with real commands", () => {
+  const ids = CORPORA.map(corpus => corpus.id);
+  for (const id of [
+    "gateway-injection",
+    "gateway-response-injection",
+    "receipt-malformed",
+    "guard-gate-parity",
+    "eval-ci-gate",
+    "gate-parity-rust",
+    "arniko-audit",
+    "builtin-secret-scanner",
+  ]) {
+    assert.ok(ids.includes(id), id);
+  }
+  const evalCi = CORPORA.find(corpus => corpus.id === "eval-ci-gate");
+  assert.equal(evalCi.runner, "command");
+  assert.deepEqual(evalCi.command.slice(0, 2), ["node", "scripts/run-eval-ci.mjs"]);
+  const rust = CORPORA.find(corpus => corpus.id === "gate-parity-rust");
+  assert.equal(rust.runner, "command");
+  assert.deepEqual(rust.command.slice(0, 3), ["cargo", "test", "-p"]);
+  const arniko = CORPORA.find(corpus => corpus.id === "arniko-audit");
+  assert.equal(arniko.runner, "command");
+  assert.equal(arniko.parser, "cargo-test");
+  assert.equal(arniko.path, "crates/arniko-audit/src/lib.rs");
+  assert.deepEqual(arniko.command, ["cargo", "test", "-p", "arniko-audit", "--lib", "--offline"]);
+  const secretScanner = CORPORA.find(corpus => corpus.id === "builtin-secret-scanner");
+  assert.equal(secretScanner.runner, undefined);
+  assert.equal(secretScanner.filter, null);
+  assert.equal(secretScanner.path, "src/security/__tests__/builtin-secret-scanner.test.ts");
+});
+
+test("summarizeEvalCiReport fails closed on a missing, red or malformed report", () => {
+  assert.ok(summarizeEvalCiReport(null).error);
+  assert.ok(summarizeEvalCiReport({ kind: "wrong" }).error);
+  assert.ok(summarizeEvalCiReport({ kind: "dirgha.eval-gate", suites: [] }).error);
+  const green = summarizeEvalCiReport({
+    kind: "dirgha.eval-gate",
+    pass: true,
+    suites: [{ suite: "a", total: 4, passed: 4, pass: true }, { suite: "b", total: 2, passed: 2, pass: true }],
+  });
+  assert.deepEqual(green, { total: 6, passed: 6, failed: 0, skipped: 0, gateReasons: [] });
+  const red = summarizeEvalCiReport({ kind: "dirgha.eval-gate", pass: false, failureReasons: ["boom"], suites: [{ suite: "a", total: 4, passed: 3, pass: false }] });
+  assert.equal(red.failed, 1);
+  assert.ok(red.gateReasons.length > 0);
+  assert.ok(summarizeEvalCiReport({ kind: "dirgha.eval-gate", pass: true, suites: [{ suite: "a", total: 1, passed: 2 }] }).error);
+});
+
+test("parseCargoTestOutput sums result lines and fails closed on missing output", () => {
+  const ok = parseCargoTestOutput("running 4 tests\ntest result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n");
+  assert.deepEqual(ok, { total: 4, passed: 4, failed: 0, skipped: 0, gateReasons: [] });
+  const red = parseCargoTestOutput("test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n");
+  assert.equal(red.failed, 1);
+  assert.ok(red.gateReasons.length > 0);
+  const ignored = parseCargoTestOutput(
+    "running 28 tests\ntest tests::helper ... ignored, invoked in a child process\ntest result: ok. 27 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 30.50s\n",
+  );
+  assert.deepEqual(ignored, { total: 28, passed: 27, failed: 0, skipped: 1, gateReasons: [] });
+  assert.ok(parseCargoTestOutput("").error);
+  assert.ok(parseCargoTestOutput("error: could not compile").error);
+});
+
+test("runCorpusCommand fails closed on a non-zero exit or missing report", async t => {
+  const dir = tempDir(t);
+  const corpus = CORPORA.find(entry => entry.id === "eval-ci-gate");
+  const failed = await runCorpusCommand(corpus, {
+    repoRoot: REPO_ROOT,
+    reportDir: dir,
+    fileExists: () => true,
+    runProcess: async () => ({ code: 1, timedOut: false, output: "gate FAIL" }),
+  });
+  assert.ok(failed.error);
+  assert.equal(failed.exitCode, 1);
+
+  const noReport = await runCorpusCommand(corpus, {
+    repoRoot: REPO_ROOT,
+    reportDir: dir,
+    fileExists: () => true,
+    runProcess: async () => ({ code: 0, timedOut: false, output: "done" }),
+  });
+  assert.ok(/no eval gate report/.test(noReport.error));
+});
+
+test("runCorpusCommand scores a green eval report and fails a red gate", async t => {
+  const dir = tempDir(t);
+  const corpus = CORPORA.find(entry => entry.id === "eval-ci-gate");
+  writeFileSync(join(dir, "eval-ci-gate.json"), JSON.stringify({
+    kind: "dirgha.eval-gate",
+    pass: true,
+    suites: [{ suite: "a", total: 3, passed: 3, pass: true }],
+  }), "utf8");
+  const green = await runCorpusCommand(corpus, {
+    repoRoot: REPO_ROOT,
+    reportDir: dir,
+    fileExists: () => true,
+    runProcess: async () => ({ code: 0, timedOut: false, output: "PASS" }),
+  });
+  assert.deepEqual({ total: green.total, passed: green.passed, failed: green.failed }, { total: 3, passed: 3, failed: 0 });
+
+  writeFileSync(join(dir, "eval-ci-gate.json"), JSON.stringify({
+    kind: "dirgha.eval-gate",
+    pass: false,
+    failureReasons: ["planted regression"],
+    suites: [{ suite: "a", total: 3, passed: 2, pass: false }],
+  }), "utf8");
+  const red = await runCorpusCommand(corpus, {
+    repoRoot: REPO_ROOT,
+    reportDir: dir,
+    fileExists: () => true,
+    runProcess: async () => ({ code: 0, timedOut: false, output: "FAIL" }),
+  });
+  const audit = evaluateAudit({ results: { ...greenResults(), "eval-ci-gate": red }, baseline: baseline(), capabilities: CAPABLE });
+  assert.equal(audit.pass, false);
+  assert.ok(audit.failureReasons.some(reason => reason.startsWith("eval-ci-gate:")));
 });

@@ -1,0 +1,10 @@
+{
+  "schema": "dirgha.guard.decision-log.head.v1",
+  "v": 1,
+  "count": 2,
+  "head": "f0998e9c4ffb90af21b1f348e1cb72f3d7ab7c34b124c7765bb116410eb19aa3",
+  "key_id": "ed25519-790901b82a89fe50",
+  "algorithm": "Ed25519",
+  "issued_at": "2026-12-01T00:10:00.000Z",
+  "signature": "CURq/B1tb+7Qb8qyLKCwxh24+DRDvPWs7tJdtliKQmc8fMU6h7A9B9gbwGRmv2A8AqUW7bcBaHn5gUOWgKCnCg=="
+}

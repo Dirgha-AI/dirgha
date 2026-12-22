@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "dirgha.guard.decision.v1",
+  "effect": "allow",
+  "allowed": true,
+  "requiresApproval": false,
+  "ruleIds": [
+    "eval.allow.read"
+  ],
+  "reason": "eval.allow.read: read allowed in the eval workspace",
+  "policyVersion": "permission-rules.v1+3310826790d91295",
+  "trace": {
+    "schemaVersion": "dirgha.guard.explain.v1",
+    "level": "fails",
+    "decisiveRuleId": "eval.allow.read",
+    "ruleIds": [
+      "eval.allow.read"
+    ],
+    "inputs": {
+      "action": "read",
+      "actor": "agent:eval",
+      "input": {
+        "path": "docs/usage.md"
+      },
+      "target": "docs/usage.md",
+      "tool": "read_file"
+    },
+    "inputsDigest": "acdbabdb7546db4b4ed341407deebee2801d34582df5407c77c1aa761cbf2618",
+    "masking": {
+      "applied": false,
+      "redactions": 0
+    },
+    "steps": [],
+    "traceHash": "e552132237089bfaaa27233b77e69651875048ca5dea9ad266e0f70309e90d4b",
+    "traceId": "sha256:baede01043c84d126467ddecfc3f5aada69b64edaa2b5443b5d0311ac6560762"
+  }
+}

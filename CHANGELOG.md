@@ -2,7 +2,94 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`dirgha redteam archive` CLI for the self-modification archive.**
+  `archive list <dir>` prints entry metadata only (sequence, ids, event, kind,
+  status, effective status, score, delta, reference/rollback ids, entry hash
+  and patch hash; never titles, summaries, approvals, tickets or key
+  material). `archive verify <dir>` verifies signatures, chain links, head
+  anchor, approval bindings, rollback references and computed scores offline,
+  printing PASS/FAIL with entry/verified counts and named reasons; it accepts
+  `--key=<public-key.pem>` or `--trust-store=<store.json>` (matching
+  `dirgha receipt verify`), optional `--expected-count` / `--expected-head`
+  checkpoints, and fails closed with `trust_store_required` when neither trust
+  source is supplied. `archive record <dir>` and `archive rollback <dir>`
+  append through `recordAcceptedUpgrade` / `recordRollback` from a complete
+  entry spec and signing-key file, require pre-minted approval evidence bound
+  to `patchSha256`, never mint approvals or print key/spec contents, and write
+  nothing on refusal. Every action supports deterministic text and `--json`
+  output and follows the redteam exit-code convention (0 success, 1 failure,
+  2 usage); covered by `src/cli/subcommands/__tests__/redteam-cli.test.ts`.
+
 ### Fixed
+
+- **Concurrent Guard decision-log appends no longer fork the hash chain across
+  processes.** `createGuardDecisionLog()` serializes `append()` calls per log
+  instance and per resolved path within one process, and file-backed appends
+  now also take a cross-process sidecar lock (`<resolved log path>.lock`,
+  created with `O_CREAT | O_EXCL`) around the read/verify + chain + write
+  critical section, re-reading and verifying the log under the lock so
+  separate instances and separate OS processes chain from the latest record
+  without losing records. Acquisition retries with bounded backoff for up to
+  10 s and fails closed with `GuardDecisionLogLockError`
+  (`guard_decision_log_lock_timeout`) rather than writing unlocked; locks whose
+  owner PID is dead or older than 30 s are reclaimed safely, and release only
+  removes the lock carrying its own token. Failed or signing-rejected appends
+  write no partial record, leave in-memory state unchanged and do not poison
+  later appends. Limits: coordination assumes local filesystem
+  `O_EXCL`/`rename` semantics and a shared wall clock (not NFS or clock-skewed
+  hosts); a live process holding a lock longer than 30 s may have it reclaimed;
+  and symlink aliases are not canonicalized. Covered by
+  `src/safety/guard/__tests__/decision-log-concurrency.test.ts` and
+  `src/safety/guard/__tests__/decision-log-cross-process.test.ts`.
+- **Public architecture docs now match shipped Guard, Scan and Rust receipt
+  behaviour.** `docs/architecture/SECURITY-ARCHITECTURE.md` and
+  `docs/architecture/STACK-TAXONOMY.md` now record that default product entry
+  points construct the Guard decision log through
+  `createDefaultGuardDecisionLog` (signing `guard.decision` receipts when a
+  local Dirgha ID key exists and writing unsigned records otherwise), that
+  `dirgha scan propose` / `dirgha scan apply` drive the approval-gated
+  findings-to-rule path manually while `dirgha scan` still does not
+  auto-propose, and that `crates/dirgha-core` verifies canonical
+  `dirgha.receipt/v1` receipts, RFC 8785 JCS, kind binding, trust-store/clock
+  policy, freshness, replay/`expected`, chain/Merkle checkpoints, legacy
+  dialects and the pure S2 ticket verifiers against shared vectors. Honest
+  limits stay stated: the native Rust gate does not emit canonical receipts,
+  Rust host receipts remain a separate `dirgha.host.receipt/v1` schema with no
+  unified schema, schema unification and Rust runtime wiring remain planned,
+  the host ledger is not interchangeable with the TS chain, and rotation
+  scheduling/revocation propagation remain out of scope.
+  `docs/architecture/RUST-CONVERSION.md` slice notes and §5 now agree with the
+  later slices and code instead of listing implemented parity as remaining, and
+  `docs/security/OVERVIEW.md` now names the default Guard log wiring and the
+  WASM bridge receipt path.
+- **Guard default wiring for product entry points.** The CLI (`dirgha`,
+  readline REPL, Ink TUI, `run`, `ask`, `verify`, `resume`), ACP server and
+  daemon now construct and share a default Guard decision log
+  (`createDefaultGuardDecisionLog`) at `DIRGHA_GUARD_LOG` or
+  `~/.dirgha/audit/guard-decisions.jsonl`, signing canonical `guard.decision`
+  receipts when a local Dirgha ID key exists and writing unsigned
+  hash-chained records when none exists. Malformed identity state, an invalid
+  existing log, or a log/signing failure fails closed. `createToolExecutor`
+  also honours an explicit permission engine's own `guardLog` for plan-mode
+  blocks and synchronous engines when the executor was not given one, so the
+  engine remains the single receipt owner.
+- **Public security docs now match the shipped lockout, step-up and scan
+  behaviour.** `docs/security/OVERVIEW.md`, `QUESTIONNAIRE.md`, `SOC2-GAP.md`
+  and `SECURITY-QUESTIONNAIRE.md` no longer say session-level step-up
+  re-authentication or account lockout are unshipped: `POST
+  /api/v1/auth/step-up` (password or TOTP, enforced on high-risk approvals)
+  and persistent `login_lockouts` (login email/IP plus
+  `approval-stepup:<userId>`, including the approval step-up lockout) are
+  implemented, with `packages/control-plane/src/auth/lockout.ts`,
+  `packages/control-plane/src/approvals/step-up.ts` and
+  `stepup-lockout.ts` as evidence; SAML, WebAuthn/passkeys and SOC 2 / ISO
+  27001 remain not implemented. OVERVIEW now states explicitly that `dirgha
+  scan` does not auto-propose, while the manual `dirgha scan propose` command
+  maps findings to draft `deny`/`ask` Guard rules without writing a
+  permissions file. Also fixed the `TS2352` cast in
+  `packages/control-plane/test/auth-lockout.test.ts` (assertion unchanged).
 
 - **arniko-audit process-tree tests sized for a loaded CI runner.** The nested
   test-binary helper had a 10 s ready/runner deadline; on a busy ubuntu runner
@@ -113,6 +200,30 @@
   `node scripts/evidence-index.mjs --write`; no other numbers moved.
 
 ### Added
+
+- **Scan-side (Arniko) corpora in the nightly red-team self-audit.** The
+  offline self-audit now runs two more fixed corpora against committed floors:
+  `arniko-audit`, the Rust scanner library's tests via
+  `cargo test -p arniko-audit --lib --offline` (parsed by the existing
+  `cargo-test` parser, with the harness's ignored child-process helper counted
+  as skipped), and `builtin-secret-scanner`, the TypeScript built-in secret
+  scanner's rules, redaction, suppressions and directory limits. Docs:
+  `docs/REDTEAM.md`, `docs/validation/evidence/README.md`.
+
+- **Persisted session and compaction reads now pass the memory content gate.**
+  `Session.replay`/`replayAll`/`messages`, `SessionStore.listSummaries` titles,
+  the SQLite snapshot (`dbReadSnapshot`) and chat-history search
+  (`dbSearchChats`) redact then scan content before returning it; poisoned
+  messages/titles/rows are withheld whole and reported by rule id and count
+  only, and files/DB are never modified. Compaction entries keep
+  `keptFrom`/trigger/token metadata while summary and anchored ledger are
+  withheld together. `buildResumeContext` gates the rendered summary block,
+  and `maybeCompact`/`manualCompact` gate the summariser output so a poisoned
+  summary falls back instead of being persisted or re-injected. Explicit raw
+  `...Trusted` helpers remain for reconcile (JSONL is the source of truth),
+  fork/clone, checkpoint rewind, metadata-only readers and `--no-redact`
+  archival export. Docs: `docs/REPLAY-EVALS-MEMORY.md`,
+  `docs/CLI-MEMORY-SKILLS.md`.
 
 - **CLI parity: OS sandbox, vim editing mode, MCP event channels (CLI-07/18/36).**
   - **CLI-07** `src/safety/sandbox/`: a **container** containment tier

@@ -24,7 +24,6 @@ import { join, resolve } from "node:path";
 import { stdout, stderr } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
 import { parseFlags } from "../flags.js";
-import { TrustStore as IdentityTrustStore } from "../../identity/trust-store.js";
 import {
   TrustStore as ReceiptTrustStore,
   type ReceiptKeyResolver,
@@ -34,15 +33,24 @@ import {
   createGuardDecisionLog,
   enforceWasmGate,
   EXPLAIN_LEVELS,
+  appendGuardHeadAnchor,
+  defaultGuardHeadAnchorPath,
+  loadGuardSigner,
   verifyDecisionLogFile,
   verifyGuardDecisionLogHeadPin,
+  verifyGuardHeadAnchor,
   writeGuardDecisionLogHeadPin,
   type ExplainLevel,
   type GuardCall,
   type GuardDecision,
-  type GuardReceiptSigner,
 } from "../../safety/guard/index.js";
+
+// Backwards-compatible re-export: `scan.ts` and callers import the signer
+// loader from the guard subcommand module.
+export { loadGuardSigner };
 import { evaluateLokahiGateSync } from "../../safety/policy.js";
+import { createRuntimePermissionEngine } from "../../safety/lokahi-runtime.js";
+import type { PermissionCheck } from "../../tools/permission.js";
 
 function printGuardHelp(): void {
   stdout.write(`Usage: dirgha guard <command> [options]
@@ -53,10 +61,13 @@ and a versioned, hash-chained decision log.
 Commands:
   check --tool=<name> --action=<read|write|edit|delete|exec|network|spend>
         --target=<value> [--input='<json>'] [--explain=notes|fails|full]
-        [--log=<file>] [--json]
+        [--log=<file>] [--json] [--wasm-gate | --runtime]
         Evaluate one call. Exit 0 allow, 1 ask/deny, 2 usage/input error.
         With --log=<file>, append a chained decision-log record and a
         permission_decision audit entry (fails closed if the write fails).
+        --wasm-gate evaluates the bundled lokahi_gate.wasm; --runtime
+        evaluates through the runtime permission engine (Lokahi WASM +
+        manifest + policy rules). Both receipt their verdict through --log.
   explain <same flags>
         Evaluate and print the decision plus its deterministic explain trace.
   verify-log <file> [--expected-head=<hash>] [--expected-count=<n>]
@@ -73,6 +84,22 @@ Commands:
         Verify a pin offline (PASS/FAIL) and, with --log, bind it to the
         log's count + head so truncation fails. Exit 0 PASS, 1 FAIL,
         2 unreadable input.
+  pin-head <log> --anchor [--anchor-path=<registry.jsonl>]
+        Also append the pin to the local anchor registry (default
+        ~/.dirgha/guard/head-anchors.jsonl or DIRGHA_GUARD_ANCHOR). An equal
+        count + head is an idempotent no-op; an older count or a different
+        head at the same count fails closed (exit 1, nothing written).
+  anchor-head <log> [--out=<pin.json>] [--anchor-path=<registry.jsonl>]
+        Sign a fresh head pin and append it to the anchor registry.
+  verify-anchor <log> <pin.json> [--anchor-path=<registry.jsonl>]
+        [--trust-store=<file>] [--json]
+        Verify the pin, the anchor chain and that the log is at or beyond
+        the latest anchor. A log and pin rolled back together still fails
+        when a newer anchor exists. Exit 0 PASS, 1 FAIL, 2 unreadable input.
+
+Anchor scope: the registry is local. It detects rollback of the log and pin
+while the registry survives; an attacker who also deletes or tail-truncates
+the registry is not detectable without an external timestamp.
 
 Explain levels:
   notes   every evaluated rule, compact fields
@@ -81,8 +108,10 @@ Explain levels:
 
 Notes:
   check/explain evaluate the canonical permission-rule engine (built-ins +
-  ~/.dirgha/permissions.json + .dirgha/permissions.json). WASM/manifest gates
-  are enforced by the runtime permission engine when a profile enables them.
+  ~/.dirgha/permissions.json + .dirgha/permissions.json) unless --wasm-gate or
+  --runtime selects another engine: --wasm-gate evaluates the bundled
+  lokahi_gate.wasm, --runtime the runtime permission engine (Lokahi WASM +
+  manifest + policy rules). Both receipt their verdict through --log.
 `);
 }
 
@@ -92,49 +121,6 @@ function stringFlag(
 ): string | undefined {
   const v = flags[name];
   return typeof v === "string" ? v : undefined;
-}
-
-/**
- * Local Dirgha ID signing key for Guard receipts, if one exists. Prefers the
- * trust store's current active key, else the newest stored private key.
- * Malformed identity state throws: the caller's fail-closed path then
- * downgrades allow/ask instead of silently writing unsigned records.
- */
-export function loadGuardSigner(identityDir?: string): GuardReceiptSigner | undefined {
-  const dir =
-    identityDir ??
-    process.env.DIRGHA_IDENTITY_DIR ??
-    join(homedir(), ".dirgha", "identity");
-  const keysPath = join(dir, "private-keys.json");
-  if (!existsSync(keysPath)) return undefined;
-  const raw = JSON.parse(readFileSync(keysPath, "utf8")) as {
-    schema?: string;
-    keys?: Record<string, { private_key?: string; created_at?: string }>;
-  };
-  if (raw.schema !== "dirgha.identity.private-keys/v1" || !raw.keys) {
-    throw new Error("invalid private-keys.json schema");
-  }
-  let keyId: string | undefined;
-  const storePath = join(dir, "trust-store.json");
-  if (existsSync(storePath)) {
-    const store = IdentityTrustStore.fromDict(
-      JSON.parse(readFileSync(storePath, "utf8")),
-    );
-    keyId = store.currentKey()?.keyId;
-  }
-  if (keyId === undefined || raw.keys[keyId] === undefined) {
-    keyId = Object.entries(raw.keys)
-      .filter(([, entry]) => typeof entry.private_key === "string")
-      .sort(
-        ([a, av], [b, bv]) =>
-          (av.created_at ?? "").localeCompare(bv.created_at ?? "") ||
-          a.localeCompare(b),
-      )
-      .at(-1)?.[0];
-  }
-  const entry = keyId !== undefined ? raw.keys[keyId] : undefined;
-  if (keyId === undefined || entry?.private_key === undefined) return undefined;
-  return { keyId, privateKey: Buffer.from(entry.private_key, "base64") };
 }
 
 function renderDecision(decision: GuardDecision, asJson: boolean, includeTrace: boolean): void {
@@ -168,14 +154,16 @@ export const guardSubcommand: Subcommand = {
       return 0;
     }
 
-    // `pin-head` — verify the chain, sign a head pin, write it atomically.
-    if (sub === "pin-head" || sub === "pin") {
+    // `pin-head` / `anchor-head` — verify the chain, sign a head pin, write
+    // it atomically and, when asked, append it to the local anchor registry.
+    if (sub === "pin-head" || sub === "pin" || sub === "anchor-head") {
+      const anchorRequested = sub === "anchor-head" || flags.anchor === true;
       const target =
         positionals[1] ??
         (typeof flags.log === "string" ? flags.log : undefined);
       if (!target) {
         stderr.write(
-          "Usage: dirgha guard pin-head <log> [--out=<pin.json>] [--identity-dir=<dir>] [--json]\n",
+          `Usage: dirgha guard ${sub === "anchor-head" ? "anchor-head" : "pin-head"} <log> [--out=<pin.json>] [--identity-dir=<dir>]${sub === "anchor-head" ? " [--anchor-path=<registry.jsonl>]" : " [--anchor] [--anchor-path=<registry.jsonl>]"} [--json]\n`,
         );
         return 2;
       }
@@ -199,14 +187,47 @@ export const guardSubcommand: Subcommand = {
           ...(outPath !== undefined ? { outPath } : {}),
           signer,
         });
+        let anchor:
+          | { anchorPath: string; appended: boolean; entries: number; digest: string }
+          | undefined;
+        if (anchorRequested) {
+          const anchorFlag = stringFlag(flags, "anchor-path");
+          const anchored = appendGuardHeadAnchor({
+            logPath,
+            pin: result.pin,
+            ...(anchorFlag !== undefined
+              ? { anchorPath: resolve(ctx.cwd, anchorFlag) }
+              : {}),
+            signer,
+          });
+          anchor = {
+            anchorPath: anchored.anchorPath,
+            appended: anchored.appended,
+            entries: anchored.entries,
+            digest: anchored.entry.digest,
+          };
+        }
         if (asJson) {
           stdout.write(
-            JSON.stringify({ ...result.pin, path: result.outPath }, null, 2) + "\n",
+            JSON.stringify(
+              {
+                ...result.pin,
+                path: result.outPath,
+                ...(anchor !== undefined ? { anchor } : {}),
+              },
+              null,
+              2,
+            ) + "\n",
           );
         } else {
           stdout.write(
             `Guard decision log head pin: WRITTEN ${result.outPath}\n  count: ${result.pin.count}\n  head:  ${result.pin.head}\n  key:   ${result.pin.key_id}\n`,
           );
+          if (anchor !== undefined) {
+            stdout.write(
+              `Guard decision-log anchor: ${anchor.appended ? "APPENDED" : "UNCHANGED"} ${anchor.anchorPath}\n  entries: ${anchor.entries}\n  digest:  ${anchor.digest}\n`,
+            );
+          }
         }
         return 0;
       } catch (err) {
@@ -269,6 +290,80 @@ export const guardSubcommand: Subcommand = {
       } catch (err) {
         stderr.write(
           `Cannot verify guard decision-log head pin: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+        return 2;
+      }
+    }
+
+    // `verify-anchor` — pin + anchor chain + log must agree and extend.
+    if (sub === "verify-anchor") {
+      const logArg =
+        positionals[1] ?? (typeof flags.log === "string" ? flags.log : undefined);
+      const pinArg =
+        positionals[2] ?? (typeof flags.pin === "string" ? flags.pin : undefined);
+      if (!logArg || !pinArg) {
+        stderr.write(
+          "Usage: dirgha guard verify-anchor <log> <pin.json> [--anchor-path=<registry.jsonl>] [--trust-store=<file>] [--json]\n",
+        );
+        return 2;
+      }
+      const logPath = resolve(ctx.cwd, logArg);
+      const pinPath = resolve(ctx.cwd, pinArg);
+      const anchorFlag = stringFlag(flags, "anchor-path");
+      const anchorPath =
+        anchorFlag !== undefined
+          ? resolve(ctx.cwd, anchorFlag)
+          : defaultGuardHeadAnchorPath();
+      for (const [what, path] of [
+        ["decision log", logPath],
+        ["head pin", pinPath],
+        ["anchor registry", anchorPath],
+      ] as const) {
+        if (!existsSync(path)) {
+          stderr.write(`Guard ${what} not found: ${path}\n`);
+          return 2;
+        }
+      }
+      try {
+        let keyResolver: ReceiptKeyResolver | undefined;
+        const trustStorePath = stringFlag(flags, "trust-store");
+        if (trustStorePath !== undefined) {
+          keyResolver = ReceiptTrustStore.fromJSON(
+            readFileSync(resolve(ctx.cwd, trustStorePath), "utf8"),
+          ).resolver();
+        } else {
+          const dir =
+            stringFlag(flags, "identity-dir") ??
+            process.env.DIRGHA_IDENTITY_DIR ??
+            join(homedir(), ".dirgha", "identity");
+          const identityStore = join(dir, "trust-store.json");
+          if (existsSync(identityStore)) {
+            keyResolver = ReceiptTrustStore.fromJSON(
+              readFileSync(identityStore, "utf8"),
+            ).resolver();
+          }
+        }
+        const result = verifyGuardHeadAnchor({
+          logPath,
+          pinPath,
+          anchorPath,
+          ...(keyResolver !== undefined ? { trust: { keyResolver } } : {}),
+        });
+        if (asJson) {
+          stdout.write(JSON.stringify(result, null, 2) + "\n");
+        } else if (result.ok) {
+          stdout.write(
+            `Guard decision-log anchor: PASS (entries ${result.anchor.entries}, anchored count ${result.latest_anchor?.count ?? "?"}, log count ${result.log_count ?? "?"}, head ${result.log_head ?? "?"})\n`,
+          );
+        } else {
+          stdout.write(
+            `Guard decision-log anchor: FAIL (${result.reason}${result.rollback_detected ? ", rollback detected" : ""})\n`,
+          );
+        }
+        return result.ok ? 0 : 1;
+      } catch (err) {
+        stderr.write(
+          `Cannot verify guard decision-log anchor: ${err instanceof Error ? err.message : String(err)}\n`,
         );
         return 2;
       }
@@ -392,6 +487,67 @@ export const guardSubcommand: Subcommand = {
 
     const guard = createGuard({ cwd: ctx.cwd });
     let decision = guard.check(call, { explain });
+
+    if (flags["wasm-gate"] === true && flags.runtime === true) {
+      stderr.write("Choose one engine: --wasm-gate or --runtime\n");
+      return 2;
+    }
+
+    // `--runtime`: evaluate through the synchronous runtime permission engine
+    // (Lokahi WASM + manifest + policy rules) and, with --log, receipt the
+    // verdict through the same log + signing path. check/checkCall alone never
+    // receipt; enforceCheck is the single receipt owner.
+    if (flags.runtime === true) {
+      const runtimeActions = ["read", "write", "edit", "exec", "delete", "network"] as const;
+      if (!(runtimeActions as readonly string[]).includes(call.action)) {
+        stderr.write(
+          `--runtime supports actions ${runtimeActions.join("|")} (got ${JSON.stringify(call.action)}); use the rule engine for others\n`,
+        );
+        return 2;
+      }
+      let log;
+      try {
+        if (typeof flags.log === "string") {
+          const signer =
+            flags["no-receipts"] === true ? undefined : loadGuardSigner();
+          log = createGuardDecisionLog({
+            path: resolve(ctx.cwd, flags.log),
+            ...(signer !== undefined ? { receipts: { signer } } : {}),
+          });
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        decision = guard.failClosed(
+          call,
+          "guard.audit_unavailable",
+          `audit_unavailable: ${message}`,
+          { explain },
+        );
+        stderr.write(`Guard decision-log write failed: ${message}\n`);
+        renderDecision(decision, asJson, sub === "explain");
+        return 1;
+      }
+      const engine = createRuntimePermissionEngine({
+        cwd: ctx.cwd,
+        ...(log !== undefined ? { guardLog: log } : {}),
+      });
+      const req: PermissionCheck = {
+        tool,
+        action: call.action as PermissionCheck["action"],
+        target,
+      };
+      const outcome = await engine.enforceCheck(req, {
+        mode: "check",
+        approvalMode: "ask",
+        ...(inputs !== undefined ? { inputs } : {}),
+        ...(typeof flags.id === "string" ? { callId: flags.id } : {}),
+      });
+      if (outcome.auditError !== undefined) {
+        stderr.write(`Guard decision-log write failed: ${outcome.auditError}\n`);
+      }
+      renderDecision(outcome.guardDecision, asJson, sub === "explain");
+      return outcome.guardDecision.effect === "allow" ? 0 : 1;
+    }
 
     // `--wasm-gate`: evaluate the bundled lokahi_gate.wasm and receipt the
     // verdict through the same log + signing path as the TypeScript engine.

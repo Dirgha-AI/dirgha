@@ -52,9 +52,39 @@ describe("CLI startup path stays lazy", () => {
 
     it("reads the version from package.json rather than a built module", () => {
       expect(bin).toContain("package.json");
-      const pkgsVersionBlock = bin.indexOf("const PKG_VERSION");
-      expect(pkgsVersionBlock).toBeGreaterThan(-1);
-      expect(bin.slice(pkgsVersionBlock, pkgsVersionBlock + 400)).toContain("package.json");
+      const versionAccessor = bin.indexOf("function pkgVersion(");
+      expect(versionAccessor).toBeGreaterThan(-1);
+      expect(bin.slice(versionAccessor, versionAccessor + 400)).toContain("package.json");
+    });
+
+    it("reads package.json lazily, inside the accessor, not at module top level", () => {
+      // A top-level read would pay a readFileSync + JSON.parse before `--help`,
+      // `connect`, `demo` and the gateway print anything. Only `--version`,
+      // `doctor` and `--self-test` need the version, so it is memoised on first
+      // use; no package.json read may sit at column 0 of the module.
+      expect(bin).not.toMatch(/^[^/\s].*readFileSync\([^)]*package\.json/m);
+      expect(bin).not.toMatch(/^const PKG_VERSION\b/m);
+      const accessor = bin.slice(bin.indexOf("function pkgVersion("));
+      expect(accessor.slice(0, 400)).toContain("pkgVersionCache");
+    });
+
+    it("does not statically import node:child_process at boot", () => {
+      // spawnSync is reached only by the gateway/native-kernel dispatch; loading
+      // the child-process graph on `--version`/`--help` is pure startup cost.
+      const specs = staticImports(bin).map((entry) => entry.spec);
+      expect(specs).not.toContain("node:child_process");
+      expect(bin).toContain('await import("node:child_process")');
+      expect(bin).not.toMatch(/^import\s+\{[^}]*spawnSync[^}]*\}/m);
+    });
+  });
+
+  describe("src/cli/help-text.ts", () => {
+    const helpText = read("src/cli/help-text.ts");
+
+    it("has no imports, so the --help fast path loads one file and no graph", () => {
+      expect(staticImports(helpText)).toEqual([]);
+      expect(helpText).not.toMatch(/^import\s/m);
+      expect(helpText).toContain("export const CLI_HELP");
     });
   });
 

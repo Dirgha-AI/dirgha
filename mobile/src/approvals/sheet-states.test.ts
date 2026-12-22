@@ -44,7 +44,13 @@ function approval(overrides: Partial<ApprovalSummary> = {}): ApprovalSummary {
 
 function stateFor(phase: ApprovalPhase): ApprovalState {
   const status: ApprovalSummary["status"] =
-    phase === "acked" ? "approved" : phase === "expired" ? "expired" : "pending";
+    phase === "acked"
+      ? "approved"
+      : phase === "expired"
+        ? "expired"
+        : phase === "cancelled"
+          ? "cancelled"
+          : "pending";
   return {
     approval: approval({ status }),
     phase,
@@ -166,6 +172,7 @@ const PHASES: readonly ApprovalPhase[] = [
   "queued",
   "conflict",
   "expired",
+  "cancelled",
   "unauthorized",
   "failed",
 ];
@@ -182,6 +189,7 @@ const EXPECTED: Record<
   queued: { tone: "warning", disabled: false, busy: false },
   conflict: { tone: "warning", disabled: false, busy: false },
   expired: { tone: "error", disabled: true, busy: false },
+  cancelled: { tone: "warning", disabled: true, busy: false },
   unauthorized: { tone: "error", disabled: false, busy: false },
   failed: { tone: "error", disabled: false, busy: false },
 };
@@ -205,7 +213,13 @@ test("every phase renders one complete sheet model", () => {
 
     const expectedApproveLabel = phase === "acked" ? "Approved" : "Approve";
     const expectedTitle =
-      phase === "acked" ? "run approved" : phase === "expired" ? "run expired" : "run needs approval";
+      phase === "acked"
+        ? "run approved"
+        : phase === "expired"
+          ? "run expired"
+          : phase === "cancelled"
+            ? "run cancelled"
+            : "run needs approval";
     assert.equal(model.approve.decision, "approve");
     assert.equal(model.deny.decision, "deny");
     assert.equal(model.approve.label, expectedApproveLabel, `${phase} approve label`);
@@ -409,4 +423,18 @@ test("declared action target meets both iOS 44pt and Android 48dp", () => {
   assert.deepEqual(auditA11y(actions, { minTouchTargetDp: 44 }), []);
   // 48px clears Android's 48dp platform minimum as well as iOS 44pt.
   assert.deepEqual(auditA11y(actions), []);
+});
+
+test("a cancelled record opens terminal and never arms", async () => {
+  const h = createPresenter();
+  await h.presenter.open(approval({ status: "cancelled" }));
+  assert.equal(phaseOf(h.host.html), "cancelled");
+  assert.match(h.host.html, /<h1[^>]*>run cancelled<\/h1>/);
+  assert.match(h.host.html, /data-decision="approve"[^>]*aria-disabled="true"/);
+  assert.match(h.host.html, /data-decision="deny"[^>]*aria-disabled="true"/);
+  assert.equal(h.presenter.press("approve"), "blocked");
+  assert.equal(h.presenter.press("deny"), "blocked");
+  assert.equal(h.requests.length, 0);
+  assert.doesNotMatch(h.host.html, /data-confirm="true"/);
+  assert.match(h.host.html, /<p class="approval-sheet__hint"[^>]*>[^<]*cancelled/);
 });

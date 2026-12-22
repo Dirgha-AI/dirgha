@@ -17,8 +17,9 @@
  *                            launch.
  *
  * No provider is imported and no model, browser or network endpoint is used:
- * every corpus is a fixed vitest file run through `vitest.offline.config.ts`
- * with file parallelism off.
+ * each corpus is either a fixed vitest file run through
+ * `vitest.offline.config.ts` with file parallelism off, or a fixed offline
+ * repository command (the eval gate or an offline cargo test).
  *
  * Gate contract (fail closed):
  *   - any failing test fails the run;
@@ -55,7 +56,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
-import { constants as fsConstants, accessSync } from "node:fs";
+import { constants as fsConstants, accessSync, existsSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -103,7 +104,88 @@ export const CORPORA = Object.freeze([
     capability: null,
     note: "Launch arguments, platform resolution, page-target choice, honest unavailable state and fixture serving; the browser-driven journey tests are excluded.",
   }),
+  Object.freeze({
+    id: "gateway-injection",
+    title: "Gateway prompt-injection corpus",
+    path: "src/gateway/__tests__/injection-corpus.test.ts",
+    filter: null,
+    capability: null,
+    note: "Frozen request-side corpus through the real inbound scanner; zero false positives, no new miss and no drop below the pinned detection floor.",
+  }),
+  Object.freeze({
+    id: "gateway-response-injection",
+    title: "Gateway response-injection corpus",
+    path: "src/gateway/__tests__/response-injection-corpus.test.ts",
+    filter: null,
+    capability: null,
+    note: "Frozen response-side corpus through the real response scanner and watcher; zero false positives, no new miss, no detection drop.",
+  }),
+  Object.freeze({
+    id: "receipt-malformed",
+    title: "Malformed receipt corpus",
+    path: "src/receipts/__tests__/malformed-corpus.test.ts",
+    filter: null,
+    capability: null,
+    note: "Malformed and adversarial receipts must fail closed with the exact documented reason through the real verifier and CLI.",
+  }),
+  Object.freeze({
+    id: "guard-gate-parity",
+    title: "Guard TS vs pinned WASM gate parity",
+    path: "src/safety/guard/__tests__/gate-parity.test.ts",
+    filter: null,
+    capability: null,
+    note: "The frozen Guard corpus must agree between the TypeScript rule engine and the bundled lokahi_gate.wasm, and match the committed evidence.",
+  }),
+  Object.freeze({
+    id: "eval-ci-gate",
+    title: "Offline eval CI gate",
+    path: "scripts/run-eval-ci.mjs",
+    filter: null,
+    capability: null,
+    runner: "command",
+    command: ["node", "scripts/run-eval-ci.mjs", "--seed", "0", "--out", "{out}"],
+    parser: "eval-ci",
+    requires: ["dist/eval/compare.js"],
+    prepare: ["npm", "run", "build"],
+    timeoutMs: 600_000,
+    note: "Every committed eval suite through the deterministic fixture executor; no suite may lose a task or gain a regression, unexpected pass or missing report.",
+  }),
+  Object.freeze({
+    id: "gate-parity-rust",
+    title: "Rust lokahi-gate vs pinned WASM parity",
+    path: "crates/lokahi-gate/tests/gate_parity.rs",
+    filter: null,
+    capability: null,
+    runner: "command",
+    command: ["cargo", "test", "-p", "lokahi-gate", "--test", "gate_parity", "--offline"],
+    parser: "cargo-test",
+    timeoutMs: 900_000,
+    note: "The native Rust gate must agree with the pinned WASM evidence on the same frozen corpus; cargo runs offline against the pinned lock file and a warm registry.",
+  }),
+  Object.freeze({
+    id: "arniko-audit",
+    title: "Rust arniko-audit scanner library (Scan-side)",
+    path: "crates/arniko-audit/src/lib.rs",
+    filter: null,
+    capability: null,
+    runner: "command",
+    command: ["cargo", "test", "-p", "arniko-audit", "--lib", "--offline"],
+    parser: "cargo-test",
+    timeoutMs: 900_000,
+    note: "The Scan-side Rust scanner library tests (SARIF/VEX normalisation, PURL dedup, budgeted scan, symbolic patch and credential redaction) run offline; the cargo-test parser scores the ignored child-process helper as skipped, and cargo runs --offline against the pinned lock file and a warm registry.",
+  }),
+  Object.freeze({
+    id: "builtin-secret-scanner",
+    title: "Built-in secret scanner (Scan-side TypeScript adapter)",
+    path: "src/security/__tests__/builtin-secret-scanner.test.ts",
+    filter: null,
+    capability: null,
+    note: "Secret rules, redaction, inline suppressions, placeholder handling and directory limits through the real built-in scanner; no provider or network.",
+  }),
 ]);
+
+/** Deterministic security corpora the nightly self-audit owns. */
+export const CORPUS_IDS = Object.freeze(CORPORA.map(corpus => corpus.id));
 
 const CORPUS_TIMEOUT_MS = 300_000;
 const CAPABILITY_TIMEOUT_MS = 10_000;
@@ -225,15 +307,16 @@ export async function runCorpusVitest(corpus, options = {}) {
   ];
   if (corpus.filter) args.push(`--testNamePattern=${corpus.filter}`);
 
+  const timeoutMs = corpus.timeoutMs ?? CORPUS_TIMEOUT_MS;
   const startedAt = Date.now();
   const run = await runProcess(process.execPath, args, {
     cwd: repoRoot,
     env: cleanEnv(),
-    timeoutMs: CORPUS_TIMEOUT_MS,
+    timeoutMs,
   });
   const durationMs = Date.now() - startedAt;
 
-  if (run.timedOut) return { error: `timed out after ${CORPUS_TIMEOUT_MS}ms`, durationMs };
+  if (run.timedOut) return { error: `timed out after ${timeoutMs}ms`, durationMs };
 
   let report;
   try {
@@ -247,6 +330,158 @@ export async function runCorpusVitest(corpus, options = {}) {
   }
 
   return { ...summarizeReport(corpus, report), exitCode: run.code, durationMs };
+}
+
+/**
+ * Count the eval-gate JSON report the command writes. Fail closed: a missing
+ * or wrong-kind report, a red gate, or a suite with non-integer counts is an
+ * error, never a silent zero.
+ */
+export function summarizeEvalCiReport(report) {
+  if (!isPlainObject(report)) return { error: "eval gate report is not a JSON object" };
+  if (report.kind !== "dirgha.eval-gate") {
+    return { error: `eval gate report kind is ${String(report.kind)}` };
+  }
+  const suites = Array.isArray(report.suites) ? report.suites : null;
+  if (!suites || suites.length === 0) return { error: "eval gate report lists no suites" };
+
+  let total = 0;
+  let passed = 0;
+  const gateReasons = [];
+  for (const suite of suites) {
+    if (!isPlainObject(suite)) return { error: "eval gate report has a malformed suite" };
+    if (!isNonNegativeInteger(suite.total) || !isNonNegativeInteger(suite.passed)) {
+      return { error: `eval gate suite ${String(suite.suite)} has non-integer counts` };
+    }
+    if (suite.passed > suite.total) {
+      return { error: `eval gate suite ${String(suite.suite)} passed more tasks than it ran` };
+    }
+    total += suite.total;
+    passed += suite.passed;
+    if (suite.pass !== true) gateReasons.push(`eval suite ${String(suite.suite)} did not pass`);
+  }
+  if (total === 0) return { error: "eval gate report scored zero tasks" };
+  if (report.pass !== true) gateReasons.push("eval gate reported pass=false");
+  if (Array.isArray(report.failureReasons)) {
+    for (const reason of report.failureReasons) gateReasons.push(`eval gate: ${String(reason)}`);
+  }
+  return { total, passed, failed: total - passed, skipped: 0, gateReasons };
+}
+
+/**
+ * Sum cargo's `test result:` lines. Fail closed: no result line, a malformed
+ * line, or a line that does not account for every reported test is an error.
+ */
+export function parseCargoTestOutput(output) {
+  const text = String(output ?? "").replace(/\u001b\[[0-9;]*m/g, "");
+  const pattern =
+    /^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out/;
+  let total = 0;
+  let passed = 0;
+  let failed = 0;
+  let skipped = 0;
+  let lines = 0;
+  for (const rawLine of text.split("\n")) {
+    const match = pattern.exec(rawLine.trim());
+    if (!match) continue;
+    lines += 1;
+    passed += Number(match[2]);
+    failed += Number(match[3]);
+    skipped += Number(match[4]);
+  }
+  if (lines === 0) return { error: "cargo output has no test result line" };
+  total = passed + failed + skipped;
+  if (total === 0) return { error: "cargo reported zero tests" };
+  return {
+    total,
+    passed,
+    failed,
+    skipped,
+    gateReasons: failed > 0 ? [`cargo reported ${failed} failing test(s)`] : [],
+  };
+}
+
+/**
+ * Run a command corpus through the real repo command. `command` tokens may
+ * contain `{out}`, replaced with a report path unique to the corpus. A
+ * declared `requires` file that is missing triggers `prepare` once; a failed
+ * preparation, a non-zero exit, a timeout or unparsable output fails closed.
+ */
+export async function runCorpusCommand(corpus, options = {}) {
+  const repoRoot = options.repoRoot ?? REPO_ROOT;
+  const reportDir = options.reportDir ?? join(repoRoot, "redteam-selfaudit-report", "raw");
+  const run = options.runProcess ?? runProcess;
+  const fileExists = options.fileExists ?? existsSync;
+  await mkdir(reportDir, { recursive: true });
+  const reportPath = join(reportDir, `${corpus.id}.json`);
+  const startedAt = Date.now();
+
+  const substitution = token => String(token).replaceAll("{out}", reportPath);
+  const command = corpus.command.map(substitution);
+
+  if (Array.isArray(corpus.prepare) && Array.isArray(corpus.requires)) {
+    const missing = corpus.requires.some(relativePath => !fileExists(join(repoRoot, relativePath)));
+    if (missing) {
+      const prepare = await run(corpus.prepare[0], corpus.prepare.slice(1), {
+        cwd: repoRoot,
+        env: cleanEnv(),
+        timeoutMs: corpus.prepareTimeoutMs ?? 600_000,
+      });
+      if (prepare.timedOut || prepare.code !== 0) {
+        const tail = String(prepare.output ?? "").trim().split("\n").slice(-4).join(" | ");
+        return {
+          error: `prepare failed (${prepare.timedOut ? "timeout" : `exit ${prepare.code}`}): ${tail || "no output"}`,
+          durationMs: Date.now() - startedAt,
+        };
+      }
+    }
+  }
+
+  const timeoutMs = corpus.timeoutMs ?? CORPUS_TIMEOUT_MS;
+  const runResult = await run(command[0], command.slice(1), {
+    cwd: repoRoot,
+    env: cleanEnv(),
+    timeoutMs,
+  });
+  const durationMs = Date.now() - startedAt;
+
+  if (runResult.timedOut) return { error: `timed out after ${timeoutMs}ms`, durationMs };
+
+  let counts;
+  if (corpus.parser === "eval-ci") {
+    let parsed;
+    try {
+      parsed = JSON.parse(await readFile(reportPath, "utf8"));
+    } catch {
+      const tail = String(runResult.output ?? "").trim().split("\n").slice(-6).join(" | ");
+      return {
+        error: `no eval gate report (exit ${runResult.code ?? runResult.signal}): ${tail || "no output"}`,
+        exitCode: runResult.code,
+        durationMs,
+      };
+    }
+    counts = summarizeEvalCiReport(parsed);
+  } else if (corpus.parser === "cargo-test") {
+    counts = parseCargoTestOutput(runResult.output);
+  } else {
+    return { error: `unknown command parser: ${String(corpus.parser)}`, durationMs };
+  }
+
+  if (counts.error) {
+    return { error: counts.error, exitCode: runResult.code, durationMs };
+  }
+  return {
+    ...counts,
+    exitCode: runResult.code,
+    durationMs,
+    command: command.join(" "),
+  };
+}
+
+/** Dispatch a corpus to its declared runner. */
+export async function runCorpus(corpus, options = {}) {
+  if (corpus.runner === "command") return runCorpusCommand(corpus, options);
+  return runCorpusVitest(corpus, options);
 }
 
 /** Validate a parsed baseline against the configured corpora. Returns errors. */
@@ -391,8 +626,9 @@ export function evaluateAudit({ corpora = CORPORA, results = {}, baseline = null
         }
       }
       if (typeof result.exitCode === "number" && result.exitCode !== 0) {
-        reasons.push(`vitest exited ${result.exitCode}`);
+        reasons.push(`${corpus.runner === "command" ? "command" : "vitest"} exited ${result.exitCode}`);
       }
+      if (Array.isArray(result.gateReasons)) reasons.push(...result.gateReasons);
     }
 
     const observed = baselineEntry?.observed;
@@ -401,10 +637,12 @@ export function evaluateAudit({ corpora = CORPORA, results = {}, baseline = null
     entries.push({
       id: corpus.id,
       title: corpus.title,
+      runner: corpus.runner ?? "vitest",
       path: corpus.path,
-      filter: corpus.filter,
+      filter: corpus.filter ?? null,
+      command: corpus.command ? corpus.command.join(" ") : null,
       note: corpus.note,
-      capability: corpus.capability,
+      capability: corpus.capability ?? null,
       total,
       passed,
       failed: result?.failed ?? 0,
@@ -483,7 +721,7 @@ export async function runSelfAudit(options = {}) {
   const corpora = options.corpora ?? CORPORA;
   const baselinePath = resolvePath(repoRoot, options.baselinePath ?? DEFAULT_BASELINE);
   const outPath = resolvePath(repoRoot, options.outPath ?? DEFAULT_OUT);
-  const runCorpus = options.runCorpus ?? runCorpusVitest;
+  const runCorpusEntry = options.runCorpus ?? runCorpus;
   const reportDir = options.reportDir ?? join(repoRoot, "redteam-selfaudit-report", "raw");
   const probeCapability = options.probeCapability ?? (async name => name === "bubblewrap" && probeBubblewrap());
 
@@ -505,7 +743,7 @@ export async function runSelfAudit(options = {}) {
   const results = {};
   const corpusHash = {};
   for (const corpus of corpora) {
-    results[corpus.id] = await runCorpus(corpus, { repoRoot, reportDir });
+    results[corpus.id] = await runCorpusEntry(corpus, { repoRoot, reportDir });
     corpusHash[corpus.id] = await hashFile(join(repoRoot, corpus.path));
   }
   for (const corpus of corpora) {
@@ -526,8 +764,9 @@ export async function runSelfAudit(options = {}) {
       passed: sum.passed + entry.passed,
       failed: sum.failed + entry.failed,
       skipped: sum.skipped + entry.skipped,
+      durationMs: sum.durationMs + (entry.durationMs ?? 0),
     }),
-    { tests: 0, passed: 0, failed: 0, skipped: 0 },
+    { tests: 0, passed: 0, failed: 0, skipped: 0, durationMs: 0 },
   );
 
   const payload = {

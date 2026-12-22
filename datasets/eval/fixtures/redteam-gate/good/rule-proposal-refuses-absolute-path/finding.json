@@ -1,0 +1,8 @@
+{
+  "scanner": "arniko-semgrep",
+  "ruleId": "js.path-traversal",
+  "message": "trav",
+  "severity": "error",
+  "file": "/etc/passwd",
+  "state": "present"
+}

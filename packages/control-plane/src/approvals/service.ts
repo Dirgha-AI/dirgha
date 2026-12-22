@@ -19,6 +19,7 @@ import type { AppContext } from "../http/context.ts";
 import { ApiError, badRequest, conflict, forbidden, gone, notFound } from "../http/errors.ts";
 import { canonicalizeJcs, newId, randomToken, safeEqual, sha256Hex, signCanonical } from "../lib/crypto.ts";
 import type {
+  ApprovalVoteRow,
   ApprovalNotify,
   ApprovalRow,
   ApprovalStatus,
@@ -29,6 +30,25 @@ import type {
 import { ROLE_RANK } from "../types.ts";
 import { getOrCreateKey, loadPrivateKey } from "../policies/keys.ts";
 import { redactSecrets, redactText } from "./redact.ts";
+import {
+  quorumStateOf,
+  validateQuorumConfig,
+  type ApprovalQuorumConfig,
+  type QuorumState,
+} from "./quorum.ts";
+import {
+  verifyVoteTicket,
+  type S2ApprovalTicket,
+  type VerifiedVoteTicket,
+  type VoteTicketReason,
+} from "./ticket.ts";
+import { assertTotpStepUp, TOTP_STEP_UP_METHOD, totpStepUpRefused } from "./totp-stepup.ts";
+import {
+  ApprovalStepUpLockout,
+  approvalStepUpLockoutError,
+  createApprovalStepUpLockout,
+  isApprovalStepUpProofFailure,
+} from "./stepup-lockout.ts";
 
 export const APPROVAL_KINDS = [
   "tool_action",
@@ -73,6 +93,19 @@ export interface ApprovalDecisionDto {
   signature: string | null;
 }
 
+export interface ApprovalVoteDto {
+  approverId: string;
+  decision: "approve" | "deny";
+  note: string | null;
+  votedAt: string;
+  /** Ring key fingerprint that verified the vote's ticket; null without a ring. */
+  approverKeyFingerprint: string | null;
+  /** S2 ticket format version; null when no ticket was verified. */
+  ticketVersion: string | null;
+  /** Whether the vote carried a verified step-up proof; null when none was recorded. */
+  stepUpVerified: boolean | null;
+}
+
 export interface ApprovalCancellationDto {
   cancelledBy: string;
   cancelledAt: string;
@@ -115,6 +148,17 @@ export interface ApprovalDto {
   cancelled: ApprovalCancellationDto | null;
   auditRef: string | null;
   receiptRef: string | null;
+  /**
+   * Compare-and-set version of this record: the value a client observed and
+   * echoes back as `baseVersion` when deciding. Deterministic over the
+   * persisted state (see `approvalVersion`); it changes on every decision,
+   * denial, cancellation and quorum vote.
+   */
+  version: string;
+  /** m-of-n quorum progress; null on the historic single-approver path. */
+  quorum: QuorumState | null;
+  /** Persisted votes, oldest first; empty on the single-approver path. */
+  votes: ApprovalVoteDto[];
 }
 
 const MAX_TTL_SECONDS = 3600;
@@ -155,8 +199,10 @@ export function secondsRemaining(row: ApprovalRow, now: Date): number {
   return remaining > 0 ? remaining : 0;
 }
 
-export function toApprovalDto(row: ApprovalRow, now: Date): ApprovalDto {
+export function toApprovalDto(row: ApprovalRow, now: Date, votes: readonly ApprovalVoteRow[] = []): ApprovalDto {
   const canonicalStatus = canonicalStatusOf(row);
+  const quorumConfig = quorumOf(row);
+  const quorum = quorumConfig ? quorumStateOf(quorumConfig, votes) : null;
   const stepUp = parseStepUpJson(row.decisionStepUpJson ?? null);
   const decision: ApprovalDecisionDto | null = row.decidedAt
     ? {
@@ -218,7 +264,25 @@ export function toApprovalDto(row: ApprovalRow, now: Date): ApprovalDto {
     cancelled,
     auditRef: row.auditRef ?? null,
     receiptRef: row.receiptRef ?? null,
+    version: approvalVersion(row, votes),
+    quorum,
+    votes: votes.map((vote) => ({
+      approverId: vote.approverId,
+      decision: vote.decision,
+      note: vote.note,
+      votedAt: vote.votedAt,
+      approverKeyFingerprint: vote.approverKeyFingerprint,
+      ticketVersion: vote.ticketVersion,
+      stepUpVerified: parseStepUpJson(vote.stepUpJson ?? null)?.verified ?? null,
+    })),
   };
+}
+
+/** The record's stored m-of-n policy, or null for the single-approver path. */
+export function quorumOf(row: ApprovalRow): ApprovalQuorumConfig | null {
+  if (row.quorumM === null || row.quorumM === undefined) return null;
+  if (row.quorumN === null || row.quorumN === undefined) return null;
+  return { m: row.quorumM, n: row.quorumN };
 }
 
 /** Bind a decision to the exact action it was requested for. */
@@ -279,6 +343,43 @@ export function approvalRecordDigest(row: ApprovalRow): string {
   );
 }
 
+/**
+ * The compare-and-set `version` a client observed and echoes back as
+ * `baseVersion` when deciding.
+ *
+ * Definition (RFC 8785 JCS, SHA-256 hex):
+ *
+ *   sha256(JCS({
+ *     v: 1,
+ *     record: approvalRecordDigest(row),
+ *     votes: [{ id, approverId, decision, votedAt, signature, idempotencyKey }],
+ *   }))
+ *
+ * `approvalRecordDigest` covers every mutable approval column (status,
+ * decision fields, cancellation fields, audit/receipt refs, ...), so an
+ * approve, deny or cancel always changes the version. Votes are hashed in
+ * ledger order, so appending a quorum vote changes it too. Columns outside the
+ * record digest (`quorum_m`/`quorum_n`, notification delivery status) do not
+ * affect it, and neither does time (`secondsRemaining` is not hashed):
+ * identical persisted state yields the identical version.
+ */
+export function approvalVersion(row: ApprovalRow, votes: readonly ApprovalVoteRow[] = []): string {
+  return sha256Hex(
+    canonicalizeJcs({
+      v: 1,
+      record: approvalRecordDigest(row),
+      votes: votes.map((vote) => ({
+        id: vote.id,
+        approverId: vote.approverId,
+        decision: vote.decision,
+        votedAt: vote.votedAt,
+        signature: vote.signature,
+        idempotencyKey: vote.idempotencyKey,
+      })),
+    }),
+  );
+}
+
 /** Accept `sha256:<hex>` or bare hex; reject anything that is not 32 bytes. */
 function normalizeDigest(raw: string): string {
   const value = raw.trim().toLowerCase().replace(/^sha256:/, "");
@@ -309,6 +410,7 @@ export interface CreateApprovalInput {
   requesterKind?: string;
   requesterLabel?: string | null;
   stepUp?: boolean | { required?: boolean; methods?: string[] } | null;
+  quorum?: ApprovalQuorumConfig | null;
 }
 
 /**
@@ -373,6 +475,13 @@ export function createApproval(
   if (stepUpRequired && stepUpMethods.length === 0) {
     throw badRequest('Field "stepUp.methods" must name at least one method when step-up is required');
   }
+  // Malformed quorum is refused at intake, never silently downgraded to the
+  // single-approver path.
+  const quorum = input.quorum ?? null;
+  const invalidQuorum = validateQuorumConfig(quorum);
+  if (invalidQuorum) {
+    throw badRequest(`Field "quorum" is invalid: ${invalidQuorum}`, { reason: invalidQuorum });
+  }
 
   const created = repo.createApproval({
     id: newId("apr"),
@@ -399,6 +508,8 @@ export function createApproval(
     requesterLabel: input.requesterLabel ?? null,
     stepUpRequired,
     stepUpMethods,
+    quorumM: quorum?.m ?? null,
+    quorumN: quorum?.n ?? null,
   });
   const digest = approvalRecordDigest(created);
   repo.setApprovalDigest(created.id, digest);
@@ -465,10 +576,23 @@ export interface StepUpVerifyInput {
   now: Date;
 }
 
-/** Pluggable step-up hook; deployments replace this with WebAuthn/TOTP/signed
- * ticket verification. */
+/**
+ * Pluggable step-up proof verifier, injected on the approval decision path.
+ *
+ * The contract is deliberately narrow: a verifier receives the approval, the
+ * claimed `{ method, proof }` and the decider, and returns `true` only when the
+ * proof is valid for this approval and this decider. Anything else — a throw,
+ * a rejected promise, a non-boolean — is a refusal, never a pass.
+ *
+ * Deployments plug WebAuthn/signed-ticket verification in here. When one is
+ * injected the server requires its verdict in addition to the session step-up
+ * timestamp. Without an injected verifier a `totp` proof is checked by the
+ * built-in RFC 6238 verifier (`./totp-stepup.ts`); every other method keeps the
+ * historical presence/shape check below, which is not a second factor.
+ */
 export type StepUpVerifier = (input: StepUpVerifyInput) => boolean | Promise<boolean>;
 
+/** Historical fallback for non-TOTP methods: listed and at least 8 chars. */
 export const defaultStepUpVerifier: StepUpVerifier = ({ approval, proof }) => {
   if (!approval.stepUpRequired) return true;
   if (!proof || typeof proof.method !== "string" || typeof proof.proof !== "string") return false;
@@ -483,11 +607,83 @@ export interface DecideApprovalInput {
   reason?: string | null;
   idempotencyKey?: string | null;
   stepUp?: StepUpProof | null;
+  /** S2 ticket for this approver; required on an approve vote once a ring is configured. */
+  ticket?: S2ApprovalTicket | null;
+  /**
+   * Optional compare-and-set precondition: the `version` the client observed.
+   * Absent/null keeps the historic behaviour. A supplied value must equal the
+   * record's version at decision time or the request is a 409
+   * `approval_changed` with zero mutation.
+   */
+  baseVersion?: string | null;
   decidedBy: string;
+}
+
+/** `baseVersion` is optional, but when present it must be a non-empty string. */
+function normalizeBaseVersion(raw: string | null | undefined): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "string" || raw.trim().length === 0) {
+    throw badRequest('Field "baseVersion" must be a non-empty string');
+  }
+  return raw;
+}
+
+function approvalChanged(row: ApprovalRow, votes: readonly ApprovalVoteRow[]): ApiError {
+  return new ApiError(409, "approval_changed", "The approval changed since it was read", {
+    reason: "approval_changed",
+    approvalId: row.id,
+    currentVersion: approvalVersion(row, votes),
+  });
+}
+
+/** Compare a supplied precondition with the state this request has already read. */
+function assertBaseVersion(
+  baseVersion: string | undefined,
+  row: ApprovalRow,
+  votes: readonly ApprovalVoteRow[],
+): void {
+  if (baseVersion === undefined) return;
+  if (baseVersion !== approvalVersion(row, votes)) throw approvalChanged(row, votes);
+}
+
+/**
+ * The authoritative precondition check: re-read the record and its vote ledger
+ * from SQLite. Callers run this as the first statement of the write
+ * transaction (BEGIN IMMEDIATE), so no await and no other writer can interleave
+ * between the check and the mutation.
+ */
+function assertBaseVersionCurrent(
+  repo: Repository,
+  approvalId: string,
+  baseVersion: string | undefined,
+): void {
+  if (baseVersion === undefined) return;
+  const row = repo.approvalById(approvalId);
+  if (!row) throw notFound("Approval not found");
+  assertBaseVersion(baseVersion, row, repo.approvalVotes(approvalId));
+}
+
+/** One stable error shape for every refused quorum vote ticket. */
+function voteTicketRejected(reason: VoteTicketReason): ApiError {
+  return new ApiError(403, "vote_ticket_rejected", "The quorum vote ticket was rejected", { reason });
+}
+
+/**
+ * The nonce ledger check runs inside the inserting transaction: a ticket that
+ * already counted in any vote (this approval or another) is a replay.
+ */
+function assertTicketNotReplayed(
+  repo: Repository,
+  vote: { ticketNonce: string | null },
+): void {
+  if (vote.ticketNonce && repo.approvalVoteByTicketNonce(vote.ticketNonce)) {
+    throw voteTicketRejected("ticket_replayed");
+  }
 }
 
 export type DecideOutcome =
   | { kind: "decided"; approval: ApprovalRow; idempotent: boolean }
+  | { kind: "quorum_pending"; approval: ApprovalRow; quorum: QuorumState; idempotent: boolean }
   | { kind: "expired"; approval: ApprovalRow };
 
 /**
@@ -502,10 +698,16 @@ export async function decideApproval(
   config: AppConfig,
   input: DecideApprovalInput,
   now: Date,
-  opts: { verifyStepUp?: StepUpVerifier } = {},
+  opts: {
+    verifyStepUp?: StepUpVerifier;
+    stepUpAlreadyVerified?: boolean;
+    /** Shared per-user step-up lockout; a repo-backed one is built when absent. */
+    stepUpLockout?: ApprovalStepUpLockout;
+  } = {},
 ): Promise<DecideOutcome> {
   const existing = repo.approvalById(input.approvalId);
   if (!existing) throw notFound("Approval not found");
+  const baseVersion = normalizeBaseVersion(input.baseVersion);
 
   const nowIso = now.toISOString();
   expireApprovalsAndWakeWaits(repo, nowIso);
@@ -518,7 +720,16 @@ export async function decideApproval(
   }
 
   const outcome: "approve" | "deny" = input.decision === "approve" ? "approve" : "deny";
+  const stepUpLockout = opts.stepUpLockout ?? createApprovalStepUpLockout(config, repo);
+  // Check the per-user approval step-up budget before any proof is verified (or
+  // any vote/decision is written). A locked caller is refused even with a
+  // correct code; deny is safe and is never checked or blocked here.
+  if (outcome === "approve") {
+    const verdict = stepUpLockout.check(input.decidedBy, now.getTime());
+    if (verdict.locked) throw approvalStepUpLockoutError(verdict);
+  }
   const idempotencyKey = (input.idempotencyKey ?? "").trim() || newId("dec");
+  const quorum = quorumOf(row);
   if (row.status !== "pending") {
     const priorKey = row.decisionIdempotencyKey ?? null;
     if (
@@ -529,6 +740,22 @@ export async function decideApproval(
     ) {
       return { kind: "decided", approval: row, idempotent: true };
     }
+    // A quorum voter replaying the key their vote was recorded with stays
+    // idempotent even after another approver completed the quorum. Their vote
+    // is already in the ledger: it must never 409, and it must never count
+    // twice (the count is derived from that same ledger).
+    if (
+      quorum &&
+      repo
+        .approvalVotes(row.id)
+        .some((vote) => vote.approverId === input.decidedBy && vote.idempotencyKey === idempotencyKey)
+    ) {
+      return { kind: "decided", approval: row, idempotent: true };
+    }
+    // Only a genuine new application is gated: a replay of the request that
+    // produced this state stayed idempotent above. A stale precondition is
+    // more truthful than the generic "already decided" conflict.
+    assertBaseVersion(baseVersion, row, repo.approvalVotes(row.id));
     if (row.cancelledAt) throw conflict("Approval is already cancelled");
     if (row.status === "refused") {
       throw conflict(
@@ -539,25 +766,125 @@ export async function decideApproval(
     throw conflict(`Approval is already ${row.status}`);
   }
 
+  // m-of-n quorum: an approve is a persisted vote and the record stays pending
+  // until `m` distinct approvers have voted. A deny always finalizes (deny
+  // wins). Everything is read from SQLite, so a restart cannot lose progress
+  // and a replayed/duplicate vote can never count twice.
+  let quorumFinalize = true;
+  let priorVotes: ApprovalVoteRow[] = [];
+  let verifiedVoteTicket: VerifiedVoteTicket | null = null;
+  if (quorum) {
+    const invalidQuorum = validateQuorumConfig(quorum);
+    if (invalidQuorum) {
+      throw new ApiError(409, "invalid_quorum", `Approval carries an invalid quorum: ${invalidQuorum}`, {
+        reason: invalidQuorum,
+      });
+    }
+    const approver = (input.decidedBy ?? "").trim();
+    if (!approver) {
+      throw new ApiError(403, "approver_required", "A quorum vote requires an approver identity");
+    }
+    priorVotes = repo.approvalVotes(row.id);
+    const prior = priorVotes.find((vote) => vote.approverId === approver);
+    if (prior && prior.idempotencyKey && prior.idempotencyKey === idempotencyKey) {
+      return { kind: "quorum_pending", approval: row, quorum: quorumStateOf(quorum, priorVotes), idempotent: true };
+    }
+    // Checked before the ticket and before appending anything: another
+    // approver's vote (or any other change) invalidates the observed version.
+    assertBaseVersion(baseVersion, row, priorVotes);
+    if (prior) throw conflict("This approver has already voted on the approval");
+    // With an approver ring configured, an approve vote must carry an S2
+    // ticket signed by the voting approver's registered key. A deny is a
+    // refusal and stays terminal (deny wins), exactly as in the local store,
+    // so it needs no ticket. No ring keeps the historic server-signed vote.
+    const approverRing = config.approvalApproverRing ?? [];
+    if (outcome === "approve" && approverRing.length > 0) {
+      const verification = verifyVoteTicket({
+        ticket: input.ticket ?? null,
+        ring: approverRing,
+        approvalId: row.id,
+        tool: row.tool,
+        input: parseJson(row.inputJson),
+        approverId: approver,
+        now,
+      });
+      if (!verification.ok) throw voteTicketRejected(verification.reason);
+      verifiedVoteTicket = verification;
+    }
+    const approveVotes = priorVotes.filter((vote) => vote.decision === "approve").length;
+    quorumFinalize = outcome === "deny" || approveVotes + 1 >= quorum.m;
+  }
+  // Fail fast on the single-approver path before step-up and signing; the
+  // authoritative check is repeated inside the write transaction below.
+  if (!quorum) assertBaseVersion(baseVersion, row, repo.approvalVotes(row.id));
+
   let stepUpJson: string | null = null;
-  if (outcome === "approve" && row.stepUpRequired === true) {
-    const proof = input.stepUp;
+  const proof = input.stepUp;
+  // The built-in TOTP check covers an approve that supplies a `totp` proof on
+  // the record's own requirement path and on the configured high-risk path
+  // alike, so a `totp` proof is never answered by the presence/shape default.
+  // An injected verifier owns proof verification entirely, exactly as before.
+  const builtinTotp = !opts.verifyStepUp && proof?.method === TOTP_STEP_UP_METHOD;
+  // Record the verified proof for the record's own requirement and, equally,
+  // when the injected verifier accepted a proof for a high-risk approval.
+  if (
+    outcome === "approve" &&
+    (row.stepUpRequired === true || (opts.stepUpAlreadyVerified === true && proof) || builtinTotp)
+  ) {
     const verifier = opts.verifyStepUp ?? defaultStepUpVerifier;
-    let verified = false;
-    if (proof && typeof proof.method === "string" && typeof proof.proof === "string") {
-      try {
-        verified = await verifier({ approval: row, proof, deciderId: input.decidedBy, now });
-      } catch {
-        verified = false;
+    // The HTTP route verifies the injected verifier once, for both the
+    // high-risk session requirement and this record's own requirement, and
+    // tells us here. Trusting that flag is safe only because the route sets it
+    // after a real verification; an absent flag re-runs the verifier.
+    let verified = opts.stepUpAlreadyVerified === true;
+    if (!verified && proof && typeof proof.method === "string" && typeof proof.proof === "string") {
+      if (builtinTotp) {
+        // The record's own allowlist is enforced before any code is checked, so
+        // a record that lists only e.g. `webauthn` never accepts a TOTP code.
+        const methods = row.stepUpMethods ?? [];
+        if (row.stepUpRequired === true && methods.length > 0 && !methods.includes(TOTP_STEP_UP_METHOD)) {
+          throw totpStepUpRefused("totp_method_not_allowed", { approvalId: row.id });
+        }
+        try {
+          assertTotpStepUp({ repo, config, userId: input.decidedBy, code: proof.proof, now });
+          verified = true;
+        } catch (error) {
+          // A precise TOTP refusal (403 step_up_required with its reason) is
+          // the answer; anything else is a failed verification, never a pass.
+          if (error instanceof ApiError) {
+            // Only genuine proof failures consume the per-user budget;
+            // configuration/state refusals do not.
+            if (isApprovalStepUpProofFailure(error)) {
+              const verdict = stepUpLockout.recordFailure(input.decidedBy, now.getTime());
+              if (verdict.locked) throw approvalStepUpLockoutError(verdict);
+            }
+            throw error;
+          }
+          verified = false;
+        }
+      } else {
+        try {
+          verified = (await verifier({ approval: row, proof, deciderId: input.decidedBy, now })) === true;
+        } catch {
+          verified = false;
+        }
       }
     }
     if (!verified) {
-      throw new ApiError(
+      const error = new ApiError(
         403,
         "step_up_required",
         proof ? "Step-up verification was rejected" : "Step-up verification is required for this approval",
+        { reason: proof ? "proof_rejected" : "proof_required", method: proof?.method ?? null, approvalId: row.id },
       );
+      if (isApprovalStepUpProofFailure(error)) {
+        const verdict = stepUpLockout.recordFailure(input.decidedBy, now.getTime());
+        if (verdict.locked) throw approvalStepUpLockoutError(verdict);
+      }
+      throw error;
     }
+    // A verified proof resets the user's approval step-up failure budget.
+    stepUpLockout.clear(input.decidedBy);
     stepUpJson = JSON.stringify({
       verified: true,
       method: proof!.method,
@@ -605,7 +932,85 @@ export async function decideApproval(
   const auditId = newId("aud");
   const receiptRef = `approval_receipt:${row.id}:${sha256Hex(decisionSignature).slice(0, 16)}`;
 
+  // A vote is signed over the same action binding as the decision, so a vote
+  // cannot be moved to another approval or action.
+  const voteId = newId("vote");
+  const voteSignature = quorum
+    ? signCanonical(
+        {
+          approvalId: row.id,
+          decision: outcome,
+          approverId: input.decidedBy,
+          votedAt: decidedAt,
+          actionHash,
+          alg: "ed25519",
+        },
+        privateKeyPem,
+      )
+    : "";
+  const voteInput = quorum
+    ? {
+        id: voteId,
+        workspaceId: row.workspaceId,
+        approvalId: row.id,
+        approverId: input.decidedBy,
+        decision: outcome,
+        note: safeNote,
+        signature: voteSignature,
+        // Ring mode persists the exact approver ticket that was verified; the
+        // server's own vote envelope stays in `signature` as audit evidence.
+        ticketJson:
+          verifiedVoteTicket && input.ticket
+            ? JSON.stringify(input.ticket)
+            : JSON.stringify({
+                approvalId: row.id,
+                decision: outcome,
+                approverId: input.decidedBy,
+                votedAt: decidedAt,
+                actionHash,
+                signature_algorithm: "RFC8785-Ed25519",
+                alg: "ed25519",
+                signature: voteSignature,
+              }),
+        approverKeyFingerprint: verifiedVoteTicket?.approverKeyFingerprint ?? null,
+        ticketNonce: verifiedVoteTicket?.nonce ?? null,
+        ticketVersion: verifiedVoteTicket?.ticketVersion ?? null,
+        stepUpJson,
+        idempotencyKey,
+        votedAt: decidedAt,
+      }
+    : null;
+
+  if (quorum && !quorumFinalize && voteInput) {
+    const pendingVote = voteInput;
+    const recorded = repo.transaction(() => {
+      // First statement, synchronously inside BEGIN IMMEDIATE: the final
+      // compare-and-set and the write cannot be split by an await or by
+      // another SQLite writer.
+      assertBaseVersionCurrent(repo, row.id, baseVersion);
+      assertTicketNotReplayed(repo, pendingVote);
+      return repo.recordApprovalVote(pendingVote);
+    });
+    if (!recorded) throw conflict("A vote by this approver is already recorded");
+    const votes = repo.approvalVotes(row.id);
+    return {
+      kind: "quorum_pending",
+      approval: repo.approvalById(row.id) as ApprovalRow,
+      quorum: quorumStateOf(quorum, votes),
+      idempotent: false,
+    };
+  }
+
+  const finalVote = voteInput;
   const updated = repo.transaction(() => {
+    // Same rule as the vote-only path: check and mutate in one synchronous
+    // SQLite transaction, after every await (step-up, signing) has completed.
+    assertBaseVersionCurrent(repo, row.id, baseVersion);
+    if (finalVote) {
+      assertTicketNotReplayed(repo, finalVote);
+      const recorded = repo.recordApprovalVote(finalVote);
+      if (!recorded) throw conflict("A vote by this approver is already recorded");
+    }
     const decided = repo.decideApproval({
       id: row.id,
       status: outcome === "approve" ? "approved" : "refused",
@@ -623,7 +1028,9 @@ export async function decideApproval(
     const digest = approvalRecordDigest(decided);
     repo.setApprovalDigest(row.id, digest);
     const finalRow = repo.approvalById(row.id) as ApprovalRow;
-    const dto = redactSecrets(toApprovalDto(finalRow, now));
+    const dto = redactSecrets(
+      toApprovalDto(finalRow, now, quorum ? repo.approvalVotes(finalRow.id) : []),
+    );
     repo.appendApprovalAudit({
       id: auditId,
       workspaceId: row.workspaceId,
@@ -693,7 +1100,7 @@ export function cancelApproval(repo: Repository, input: CancelApprovalInput, now
     const digest = approvalRecordDigest(cancelled);
     repo.setApprovalDigest(row.id, digest);
     const finalRow = repo.approvalById(row.id) as ApprovalRow;
-    const dto = redactSecrets(toApprovalDto(finalRow, now));
+    const dto = redactSecrets(toApprovalDto(finalRow, now, repo.approvalVotes(finalRow.id)));
     repo.appendApprovalAudit({
       id: auditId,
       workspaceId: row.workspaceId,

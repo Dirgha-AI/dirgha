@@ -110,19 +110,29 @@ restore drill is documented in
 [`docs/operations/BACKUP-RESTORE-DRILL.md`](operations/BACKUP-RESTORE-DRILL.md)
 (day-to-day procedure: `deploy/compose/BACKUP-RESTORE.md`).
 `scripts/backup-restore-drill.mjs` (`npm run backup:drill`) automates steps
-1-4: seed or stage a database, take a real bundle with
+1-5: seed or stage a database, take a real bundle with
 `scripts/backup-control-plane.mjs`, restore it with
-`scripts/restore-control-plane.mjs` into a scratch directory, then re-check
-integrity, schema version, row counts and SHA256 against the manifest; both
-scratch directories are deleted.
+`scripts/restore-control-plane.mjs` into a scratch directory, re-check
+integrity, schema version, row counts and SHA256 against the manifest, then
+start the real control-plane server against the restored database on an
+ephemeral localhost port, require `/api/v1/health` to answer 200 with a valid
+JSON body, and verify a restored signed evidence bundle through
+`POST /api/v1/evidence/bundles/verify` using the restored workspace key. The
+seeded mode creates a real Ed25519 keypair encrypted under a per-run test
+master key and rejects a tampered copy of the same bundle, so the pass is
+cryptographic rather than row equality. It reports measured durations and an
+RTO (restore start to healthy), and deletes every scratch process and directory
+on success and on failure.
 
-The script stops after the restore. Starting the service, the health check,
-evidence verification and an end-to-end RTO remain manual, and there is no
-scheduled drill automation; a measured drill duration (not an RTO) is recorded
-in the drill page (2026-12-21). Workspace files and the
-master key are not in the bundle, off-host copies and retention are operator
-duties, and the bundle is plaintext SQLite that must be protected like the
-database. A restore is not a failover path.
+What stays with an operator: the real master key and its custody (the drill's
+key is a per-run test key), signing/decryption smoke tests against production
+data, off-host copy and retention, workspace files, and a production-VM RTO
+(the in-repo measurement is a lower bound on a scratch database). The drill is
+scheduled weekly in `.github/workflows/backup-drill.yml` and can be dispatched
+manually, but that schedule proves the scripts, not the production host.
+Workspace files and the master key are not in the bundle, off-host copies and
+retention are operator duties, and the bundle is plaintext SQLite that must be
+protected like the database. A restore is not a failover path.
 
 ## Durable runs and crash recovery
 
@@ -135,11 +145,29 @@ as `test:runner`, and the `.github/workflows/ci.yml` `control-plane-runner-tests
 job runs `npm run test:runner` plus `test/slo.test.ts` and
 `test/observability.test.ts` (commits `a56b6fcd`, `6d69af8d`).
 
-The full `npm run test:control-plane` glob (~100 test files) is still not run
-by any CI workflow, so most of the control-plane suite is committed but not
-gated. There is no chaos or fault-injection test against a real process kill,
-and no multi-host failover: recovery is lease expiry on one host with one
-SQLite writer.
+`packages/control-plane/package.json` also exposes `test:security`, and the
+`.github/workflows/ci.yml` `control-plane-security-tests` job runs it: approval
+quorum and approver tickets (`approval-quorum.test.ts`,
+`approval-quorum-ticket.test.ts`), session step-up and the injected step-up
+verifier (`approval-step-up.test.ts`, `approval-stepup-verifier.test.ts`),
+failed-login lockout (`auth-lockout.test.ts`), persisted rate limits
+(`rate-limit-retention.test.ts`) and retention coverage
+(`retention-coverage.test.ts`). Between the two jobs ten security-critical
+files are gated, and `scripts/__tests__/ci-control-plane-security-gate.test.mjs`
+fails if any of them stops being run by a workflow.
+
+The full `npm run test:control-plane` glob (112 `*.test.ts` files at the time
+of writing) now runs in CI: the `.github/workflows/ci.yml`
+`control-plane-full-suite` job is an 8-shard matrix driven by
+`packages/control-plane/scripts/run-test-shards.mjs`, which enumerates
+`test/**/*.test.ts`, sorts it stably and deals it round-robin, and
+`scripts/__tests__/ci-control-plane-full-suite.test.mjs` fails if any file is
+not covered by exactly one shard. Two limits remain. A shard whose checkout
+has no built CLI (`dist/` plus the root dependencies) still makes the ACP,
+demo and e2e slices skip with the machine-readable `needs_built_cli` reason,
+which `test/skip-allowlist.test.ts` permits; and there is no chaos or
+fault-injection test against a real process kill, and no multi-host failover:
+recovery is lease expiry on one host with one SQLite writer.
 
 ## Observability and the SLO window
 
@@ -151,11 +179,14 @@ reason code is gone, and `packages/control-plane/test/slo.test.ts` asserts it
 is never emitted. `null` still means unknown and is never substituted with
 zero ([`docs/operations/SLO.md`](operations/SLO.md)).
 
-What remains: HTTP request counts, error rate and availability are
-process-wide, not per-workspace; latency quantiles cover the bounded retained
-window, which can be shorter than `windowSeconds`; and no live SLO deployment,
-dashboard or alerting record is in this repository. The endpoint is a
-snapshot, not a tenant SLA report.
+What remains: top-level HTTP request counts, error rate and availability are
+process-wide (and `status` evaluates them); the workspace-scoped response adds
+`workspaceMetrics` for authenticated/authorised requests, but per-workspace
+series are bounded (LRU cap and per-workspace latency cap) and absent for
+unauthenticated or unattributed requests, and they are not exposed on `/metrics`;
+latency quantiles cover the bounded retained window, which can be shorter than
+`windowSeconds`; and no live SLO deployment, dashboard or alerting record is in
+this repository. The endpoint is a snapshot, not a tenant SLA report.
 
 ## Runtime conversion to Rust
 
@@ -255,15 +286,31 @@ executor, harness modules fetch no datasets and open no sockets, and no
 benchmark numbers are claimed ([`docs/eval-harness.md`](eval-harness.md)).
 [`docs/eval-ci.md`](eval-ci.md) gates regressions with a deterministic fixture
 executor, not a model, so it proves the comparison and gate logic, not model
-quality; the governed-workflows suite (`datasets/eval/governed-workflows.json`)
-is part of that deterministic gating. Safety-path micro-benchmarks are
-single-host snapshots: the committed baseline was measured on a different
-Linux host from CI, and the regression gate
+quality; the seven committed suites under `datasets/eval/` (including
+`governed-workflows.json`) are part of that deterministic gating. Safety-path
+micro-benchmarks are single-host snapshots: the committed baseline was
+measured on a different Linux host from CI, and the regression gate
 (`scripts/check-bench-regression.mjs`) only fails above 2.0× p50 / 3.0× p95
 when the absolute delta also clears a 25 µs / 100 µs noise floor
 (`--min-p50-delta-us` / `--min-p95-delta-us`, commit `2c6a2109`). It therefore
 catches order-of-magnitude regressions, not small drift
 ([`docs/validation/benchmarks/README.md`](validation/benchmarks/README.md)).
+
+## Persisted memory read gate
+
+Memory notes, ledger digests/tails and persisted session/compaction reads are
+redacted and scanned before they can be replayed into a prompt
+(`src/context/memory-content-guard.ts`, `src/context/session-read-gate.ts`).
+The detector is the shipped heuristic skill scanner: it catches known
+instruction patterns, not every possible injection, and it is not a proof that
+content is safe. The gate runs at API/CLI boundaries, not at the filesystem,
+and explicit `...Trusted` helpers bypass it for internal callers.
+It is a read filter: a withheld entry is never deleted or rewritten, and
+`reconcile()` still mirrors raw JSONL into SQLite. Gated reads return redacted
+content, so a default export is not byte-lossless; `--no-redact` is the
+explicit private-archive opt-out. The full surface list is in
+[`docs/REPLAY-EVALS-MEMORY.md`](REPLAY-EVALS-MEMORY.md); the operator workflow
+is in [`docs/CLI-MEMORY-SKILLS.md`](CLI-MEMORY-SKILLS.md).
 
 ## Desktop accessibility
 

@@ -26,6 +26,12 @@ import {
   verifyEd25519,
   type CryptoKeyInput,
 } from "./canonical.js";
+import { receiptKindBindingError } from "./kinds.js";
+import {
+  receiptFreshnessError,
+  normalizeFreshnessPolicy,
+  type ReceiptFreshnessPolicy,
+} from "./freshness.js";
 import {
   ALGORITHM_ED25519,
   BASE64_SIGNATURE_RE,
@@ -40,6 +46,12 @@ import {
   type VerificationState,
 } from "./schema.js";
 import {
+  INVALID_CLOCK,
+  INVALID_KEY_TIMESTAMP,
+  KEY_NOT_YET_VALID,
+  KEY_REVOKED,
+  clockMicros,
+  keyClockError,
   normalizeKeyResolver,
   type ReceiptKeyRecord,
   type ReceiptKeyResolverInput,
@@ -89,6 +101,23 @@ export interface ReceiptVerifyOptions {
   trustEmbeddedKey?: boolean;
   replayGuard?: ReplayGuard;
   signatureVerifier?: SignatureVerifier;
+  /**
+   * Verification clock for key validity and receipt freshness (`Date`, or an
+   * RFC 3339 string). Defaults to the current time; tests inject a fixed clock.
+   */
+  now?: Date | string;
+  /**
+   * Maximum accepted age of a canonical receipt's `issued_at`, in whole
+   * seconds. Unset (the default) keeps the historical behaviour: no age check.
+   * Configuring it is required for replay / freshness protection. When set,
+   * an older receipt fails closed with `receipt_expired` and a receipt more
+   * than `futureSkewSeconds` ahead of the clock fails with
+   * `receipt_not_yet_valid`. Non-canonical formats fail closed with
+   * `freshness_not_supported` rather than silently skipping the check.
+   */
+  maxAgeSeconds?: number;
+  /** Allowed lead of `issued_at` over the clock, in whole seconds (default `0`). */
+  futureSkewSeconds?: number;
 }
 
 export interface SignatureTrustOptions {
@@ -96,6 +125,8 @@ export interface SignatureTrustOptions {
   publicKey?: CryptoKeyInput;
   keyId?: string;
   signatureVerifier?: SignatureVerifier;
+  /** Verification clock for key validity; see {@link ReceiptVerifyOptions.now}. */
+  now?: Date | string;
 }
 
 export interface SignatureTrustResult {
@@ -125,6 +156,7 @@ function fail(
 function okResult(
   format: ReceiptFormat | string,
   fields: {
+    kind?: string;
     keyId?: string;
     algorithm?: string;
     trust?: TrustLevel;
@@ -142,6 +174,7 @@ function okResult(
     trust: fields.trust ?? "ed25519-verified",
     state: fields.state ?? "verified",
   };
+  if (fields.kind !== undefined) result.kind = fields.kind;
   if (fields.keyId !== undefined) result.key_id = fields.keyId;
   if (fields.algorithm !== undefined) result.algorithm = fields.algorithm;
   if (fields.payload !== undefined) result.payload = fields.payload;
@@ -250,6 +283,23 @@ function keyRecordPublicKey(entry: ReceiptKeyRecord): CryptoKeyInput {
   return entry.publicKey;
 }
 
+/** Injected clock in microseconds, or `null` when the caller supplied garbage. */
+function clockFor(options: { now?: Date | string }): number | null {
+  return clockMicros(options.now ?? new Date());
+}
+
+/**
+ * Key clock policy shared by every resolver path: status is authoritative,
+ * then `revoked_at`, then `not_before`. Returns a named reason or `null`.
+ */
+function keyClockFailure(
+  entry: ReceiptKeyRecord,
+  nowMicros: number,
+): { reason: string; keyId: string } | null {
+  const reason = keyClockError(entry, nowMicros);
+  return reason === null ? null : { reason, keyId: entry.keyId };
+}
+
 /**
  * Resolve a key id and verify an Ed25519 signature. Shared by receipts and
  * checkpoints so both enforce the same key-id, revocation and callback rules.
@@ -299,8 +349,26 @@ export function verifyEd25519WithTrust(
     if (recordKeyStatus(entry) === "revoked") {
       return {
         ok: false,
-        reason: "key_revoked",
+        reason: KEY_REVOKED,
         keyId: entry.keyId,
+        trust: "untrusted",
+      };
+    }
+    const nowMicros = clockFor(options);
+    if (nowMicros === null) {
+      return {
+        ok: false,
+        reason: INVALID_CLOCK,
+        keyId: entry.keyId,
+        trust: "untrusted",
+      };
+    }
+    const clockFailure = keyClockFailure(entry, nowMicros);
+    if (clockFailure !== null) {
+      return {
+        ok: false,
+        reason: clockFailure.reason,
+        keyId: clockFailure.keyId,
         trust: "untrusted",
       };
     }
@@ -399,6 +467,7 @@ export function verifyEd25519WithTrust(
 function verifyCanonical(
   receipt: Record<string, unknown>,
   options: ReceiptVerifyOptions,
+  freshness: ReceiptFreshnessPolicy | null,
 ): ReceiptVerification {
   const keys = Object.keys(receipt);
   if (
@@ -414,6 +483,13 @@ function verifyCanonical(
     if (typeof receipt[field] !== "string" || (receipt[field] as string).length === 0) {
       return fail(FORMAT_CANONICAL, "malformed_receipt");
     }
+  }
+  // `kind` is open by design, but the envelope still bounds its syntax
+  // (`^[a-z][a-z0-9._-]*$`). Without this check a hand-built receipt whose
+  // kind violates the documented pattern would verify as `ok`, which is a
+  // fail-open relative to `dirgha.receipt/v1`.
+  if (!KIND_RE.test(receipt.kind as string)) {
+    return fail(FORMAT_CANONICAL, "malformed_receipt");
   }
   if (!isRecord(receipt.payload)) {
     return fail(FORMAT_CANONICAL, "malformed_receipt");
@@ -452,6 +528,7 @@ function verifyCanonical(
       ...(options.signatureVerifier !== undefined
         ? { signatureVerifier: options.signatureVerifier }
         : {}),
+      ...(options.now !== undefined ? { now: options.now } : {}),
     },
   );
   if (!trust.ok) {
@@ -462,7 +539,38 @@ function verifyCanonical(
         : {}),
     });
   }
+  const kind = receipt.kind as string;
+  const kindError = receiptKindBindingError(kind, payload);
+  if (kindError !== null) {
+    return fail(FORMAT_CANONICAL, kindError, {
+      kind,
+      key_id: trust.keyId ?? receiptKeyId,
+      algorithm: ALGORITHM_ED25519,
+    });
+  }
+  if (freshness !== null) {
+    const nowMicros = clockFor(options);
+    if (nowMicros === null) {
+      return fail(FORMAT_CANONICAL, INVALID_CLOCK, {
+        kind,
+        key_id: trust.keyId ?? receiptKeyId,
+      });
+    }
+    const freshnessReason = receiptFreshnessError(
+      receipt.issued_at as string,
+      nowMicros,
+      freshness,
+    );
+    if (freshnessReason !== null) {
+      return fail(FORMAT_CANONICAL, freshnessReason, {
+        kind,
+        key_id: trust.keyId ?? receiptKeyId,
+        algorithm: ALGORITHM_ED25519,
+      });
+    }
+  }
   return okResult(FORMAT_CANONICAL, {
+    kind,
     keyId: trust.keyId ?? receiptKeyId,
     algorithm: ALGORITHM_ED25519,
     trust: trust.trust,
@@ -496,7 +604,18 @@ function resolveEmbeddedKeyTrust(
     if (recordKeyStatus(entry) === "revoked") {
       return {
         key: null,
-        failure: fail(format, "key_revoked", { key_id: entry.keyId }),
+        failure: fail(format, KEY_REVOKED, { key_id: entry.keyId }),
+      };
+    }
+    const nowMicros = clockFor(options);
+    if (nowMicros === null) {
+      return { key: null, failure: fail(format, INVALID_CLOCK, { key_id: entry.keyId }) };
+    }
+    const clockFailure = keyClockFailure(entry, nowMicros);
+    if (clockFailure !== null) {
+      return {
+        key: null,
+        failure: fail(format, clockFailure.reason, { key_id: clockFailure.keyId }),
       };
     }
     if (options.keyId !== undefined && options.keyId !== entry.keyId) {
@@ -636,11 +755,17 @@ function verifyCoreEd25519(
   };
 
   if (resolver) {
+    const nowMicros = clockFor(options);
+    if (nowMicros === null) return fail(FORMAT_CORE, INVALID_CLOCK);
     if (options.keyId !== undefined) {
       const entry = resolver(options.keyId);
       if (!entry) return fail(FORMAT_CORE, "unknown_key_id");
       if (recordKeyStatus(entry) === "revoked") {
-        return fail(FORMAT_CORE, "key_revoked", { key_id: entry.keyId });
+        return fail(FORMAT_CORE, KEY_REVOKED, { key_id: entry.keyId });
+      }
+      const clockFailure = keyClockFailure(entry, nowMicros);
+      if (clockFailure !== null) {
+        return fail(FORMAT_CORE, clockFailure.reason, { key_id: clockFailure.keyId });
       }
       if (!verifyWithEntry(entry)) return fail(FORMAT_CORE, "core_signature_invalid");
       return okResult(FORMAT_CORE, {
@@ -672,8 +797,18 @@ function verifyCoreEd25519(
       return fail(FORMAT_CORE, "core_signature_invalid");
     }
     const entries = resolver.list();
+    const clockClass = (
+      entry: ReceiptKeyRecord,
+    ): "active" | "revoked" | "not_yet_valid" | "invalid_timestamp" => {
+      if (recordKeyStatus(entry) === "revoked") return "revoked";
+      const reason = keyClockError(entry, nowMicros);
+      if (reason === KEY_REVOKED) return "revoked";
+      if (reason === KEY_NOT_YET_VALID) return "not_yet_valid";
+      if (reason === INVALID_KEY_TIMESTAMP) return "invalid_timestamp";
+      return "active";
+    };
     for (const entry of entries) {
-      if (recordKeyStatus(entry) !== "active") continue;
+      if (clockClass(entry) !== "active") continue;
       if (verifyWithEntry(entry)) {
         return okResult(FORMAT_CORE, {
           keyId: entry.keyId,
@@ -685,9 +820,17 @@ function verifyCoreEd25519(
       }
     }
     for (const entry of entries) {
-      if (recordKeyStatus(entry) !== "revoked") continue;
+      if (clockClass(entry) !== "revoked") continue;
       if (verifyWithEntry(entry)) {
-        return fail(FORMAT_CORE, "key_revoked", { key_id: entry.keyId });
+        return fail(FORMAT_CORE, KEY_REVOKED, { key_id: entry.keyId });
+      }
+    }
+    for (const entry of entries) {
+      const state = clockClass(entry);
+      if (state !== "not_yet_valid" && state !== "invalid_timestamp") continue;
+      if (verifyWithEntry(entry)) {
+        const reason = state === "not_yet_valid" ? KEY_NOT_YET_VALID : INVALID_KEY_TIMESTAMP;
+        return fail(FORMAT_CORE, reason, { key_id: entry.keyId });
       }
     }
     return fail(FORMAT_CORE, "core_signature_invalid");
@@ -825,9 +968,21 @@ export function verifyReceipt(
       ...(options.keyId !== undefined ? { keyId: options.keyId } : {}),
       ...(options.expected !== undefined ? { expected: options.expected } : {}),
       ...(options.replayGuard !== undefined ? { replayGuard: options.replayGuard } : {}),
+      ...(options.now !== undefined ? { now: options.now } : {}),
+      ...(options.maxAgeSeconds !== undefined ? { maxAgeSeconds: options.maxAgeSeconds } : {}),
+      ...(options.futureSkewSeconds !== undefined
+        ? { futureSkewSeconds: options.futureSkewSeconds }
+        : {}),
     };
   }
+  const freshnessPolicy = normalizeFreshnessPolicy(options);
+  if (!freshnessPolicy.ok) {
+    return fail(detectFormat(receipt), freshnessPolicy.reason);
+  }
   const format = detectFormat(receipt);
+  if (freshnessPolicy.policy !== null && format !== FORMAT_CANONICAL) {
+    return fail(format, "freshness_not_supported");
+  }
   if (format === FORMAT_UNKNOWN) {
     if (isRecord(receipt) && "schema" in receipt && receipt.schema !== RECEIPT_SCHEMA) {
       return fail(FORMAT_UNKNOWN, "unsupported_schema");
@@ -839,7 +994,7 @@ export function verifyReceipt(
   let result: ReceiptVerification;
   try {
     if (format === FORMAT_CANONICAL) {
-      result = verifyCanonical(receipt, options);
+      result = verifyCanonical(receipt, options, freshnessPolicy.policy);
     } else if (format === FORMAT_LABS) {
       result = verifyLabsLike(receipt, "labs", options);
     } else if (format === FORMAT_CONTEXTDESK) {

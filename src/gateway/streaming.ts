@@ -8,6 +8,11 @@ import type * as http from "node:http";
 import { StringDecoder } from "node:string_decoder";
 import { evaluateInterceptedToolCall } from "./interceptor.js";
 import { redactSecrets } from "./redaction.js";
+import {
+  createResponseInjectionErrorEvent,
+  extractStreamEventTexts,
+  ResponseInjectionBlockedError,
+} from "./hardening/response-injection.js";
 
 const MAX_BUFFERED_SSE_BYTES = 10 * 1024 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES = 1024 * 1024;
@@ -41,9 +46,20 @@ interface OpenAIChunkMetadata {
 type ToolCheck = { allowed: boolean; reason: string; target: string };
 type ToolEvaluation = { args: Record<string, unknown>; check: ToolCheck };
 
-/** Optional observer for parsed SSE data events (used for usage capture). */
+/** Honest notification when `block` stops a response stream. */
+export interface ResponseInjectionStreamBlockInfo {
+  ruleIds: readonly string[];
+  /** True when at least one earlier model-content event was already forwarded. */
+  partialDelivered: boolean;
+}
+
+/** Optional observer for parsed SSE data events (used for usage and response scanning). */
 export interface StreamObserver {
   onParsedEvent?(parsed: unknown): void;
+  /** Called at message_stop / [DONE] / end-of-stream to flush pending scans. */
+  onStreamFinish?(): void;
+  /** Called when a response-side `block` decision terminates the stream. */
+  onResponseInjectionBlocked?(info: ResponseInjectionStreamBlockInfo): void;
 }
 
 function serializeAnthropicEvent(eventType: string, data: unknown): string {
@@ -420,6 +436,53 @@ function parseAnthropicEvent(rawEvent: string): { eventType: string; data: unkno
   return { eventType: dataType, data, hasData: true };
 }
 
+/**
+ * Delivers one parsed event to the observer. A response-side `block` decision
+ * arrives as `ResponseInjectionBlockedError`; that terminates the stream
+ * through the wire's honest block handler (a documented SSE error event and
+ * `partial_delivered` record) rather than being mislabelled as malformed SSE.
+ * Any other observer error keeps its existing handling.
+ */
+function notifyObserver(
+  observer: StreamObserver | undefined,
+  parsed: unknown,
+  onResponseInjectionBlocked: (error: ResponseInjectionBlockedError) => void,
+): boolean {
+  if (!observer?.onParsedEvent) return true;
+  try {
+    observer.onParsedEvent(parsed);
+    return true;
+  } catch (error) {
+    if (error instanceof ResponseInjectionBlockedError) {
+      onResponseInjectionBlocked(error);
+      return false;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Flushes pending scans at a terminal point (message_stop, [DONE], EOF). A
+ * response-side `block` decision here refuses the stream the same way a
+ * mid-stream detection does.
+ */
+function notifyStreamFinish(
+  observer: StreamObserver | undefined,
+  onResponseInjectionBlocked: (error: ResponseInjectionBlockedError) => void,
+): boolean {
+  if (!observer?.onStreamFinish) return true;
+  try {
+    observer.onStreamFinish();
+    return true;
+  } catch (error) {
+    if (error instanceof ResponseInjectionBlockedError) {
+      onResponseInjectionBlocked(error);
+      return false;
+    }
+    throw error;
+  }
+}
+
 /** Intercepts Anthropic `/v1/messages` SSE streams. */
 export function handleAnthropicSSEStream(
   upstreamRes: http.IncomingMessage,
@@ -433,6 +496,7 @@ export function handleAnthropicSSEStream(
   let leadingBomPending = true;
   let failed = false;
   let upstreamEnded = false;
+  let modelContentForwarded = false;
   let writer: OrderedStreamWriter;
   const anthropicToolsMap = new Map<number, ActiveAnthropicToolBlock>();
   const completedTools = new Set<number>();
@@ -455,6 +519,27 @@ export function handleAnthropicSSEStream(
     failed = true;
     writer.abort();
     failClosedStream(upstreamRes, clientRes, context, error);
+  }
+
+  function blockResponse(error: ResponseInjectionBlockedError): void {
+    if (failed) return;
+    const partialDelivered = modelContentForwarded;
+    failed = true;
+    if (!upstreamRes.destroyed) upstreamRes.destroy();
+    console.warn(
+      `[DIRGHA GATEWAY] Response-side injection blocked anthropic stream (rules: ${error.ruleIds.join(", ")}; partial content delivered: ${partialDelivered ? "yes" : "no"}).`,
+    );
+    try {
+      observer?.onResponseInjectionBlocked?.({ ruleIds: error.ruleIds, partialDelivered });
+    } catch (callbackError) {
+      const detail = redactSecrets(callbackError instanceof Error ? callbackError.message : String(callbackError));
+      console.error(`[GATEWAY STREAM REFUSED] Response-side injection callback failed: ${detail}`);
+    }
+    // The flagged event was never written; emit a documented error event and
+    // end the stream cleanly so the client learns the remainder was refused
+    // and whether earlier model content had already been delivered.
+    writer.write(createResponseInjectionErrorEvent("anthropic", error.ruleIds, partialDelivered));
+    writer.end();
   }
 
   writer = createOrderedStreamWriter(upstreamRes, clientRes, budget, failClosed);
@@ -509,6 +594,7 @@ export function handleAnthropicSSEStream(
     for (const { tool, evaluation } of evaluations) {
       budget.release(tool.bufferedBytes);
       tool.bufferedBytes = 0;
+      modelContentForwarded = true;
       emitAnthropicToolDecision(
         tool,
         serializeAnthropicEvent("content_block_stop", { type: "content_block_stop", index: tool.index }),
@@ -559,6 +645,7 @@ export function handleAnthropicSSEStream(
         processAnthropicEvent(trailing);
       }
       flushTools();
+      if (!notifyStreamFinish(observer, blockResponse)) return;
       if (!failed) writer.end();
     } catch (error) {
       failClosed("Anthropic stream completion", error);
@@ -590,7 +677,7 @@ export function handleAnthropicSSEStream(
       writer.write(rawEvent + "\n\n");
       return;
     }
-    observer?.onParsedEvent?.(parsed);
+    if (!notifyObserver(observer, parsed, blockResponse)) return;
 
     try {
       if (terminalPhaseStarted && ["content_block_start", "content_block_delta", "content_block_stop"].includes(eventType)) {
@@ -663,12 +750,14 @@ export function handleAnthropicSSEStream(
         messageStopSeen = true;
         terminalPhaseStarted = true;
         flushTools();
+        if (!notifyStreamFinish(observer, blockResponse)) return;
         if (failed || clientRes.destroyed || clientRes.writableEnded) return;
         writer.write(serializeAnthropicEvent(eventType, parsed));
         return;
       }
 
       if (failed || clientRes.destroyed || clientRes.writableEnded) return;
+      if (extractStreamEventTexts("anthropic", parsed).some((text) => text.length > 0)) modelContentForwarded = true;
       writer.write(serializeAnthropicEvent(eventType, parsed));
     } catch (error) {
       failClosed("Invalid Anthropic tool stream", error);
@@ -689,6 +778,7 @@ export function handleOpenAISSEStream(
   let leadingBomPending = true;
   let failed = false;
   let upstreamEnded = false;
+  let modelContentForwarded = false;
   let writer: OrderedStreamWriter;
   const toolCallsMap = new Map<number, ActiveOpenAIToolCall>();
   let metadata: OpenAIChunkMetadata = {};
@@ -708,6 +798,24 @@ export function handleOpenAISSEStream(
     failed = true;
     writer.abort();
     failClosedStream(upstreamRes, clientRes, context, error);
+  }
+
+  function blockResponse(error: ResponseInjectionBlockedError): void {
+    if (failed) return;
+    const partialDelivered = modelContentForwarded;
+    failed = true;
+    if (!upstreamRes.destroyed) upstreamRes.destroy();
+    console.warn(
+      `[DIRGHA GATEWAY] Response-side injection blocked openai stream (rules: ${error.ruleIds.join(", ")}; partial content delivered: ${partialDelivered ? "yes" : "no"}).`,
+    );
+    try {
+      observer?.onResponseInjectionBlocked?.({ ruleIds: error.ruleIds, partialDelivered });
+    } catch (callbackError) {
+      const detail = redactSecrets(callbackError instanceof Error ? callbackError.message : String(callbackError));
+      console.error(`[GATEWAY STREAM REFUSED] Response-side injection callback failed: ${detail}`);
+    }
+    writer.write(createResponseInjectionErrorEvent("openai", error.ruleIds, partialDelivered));
+    writer.end();
   }
 
   writer = createOrderedStreamWriter(upstreamRes, clientRes, budget, failClosed);
@@ -764,6 +872,7 @@ export function handleOpenAISSEStream(
         processOpenAIEvent(trailing);
       }
       flushIncompleteTools();
+      if (!notifyStreamFinish(observer, blockResponse)) return;
       if (!failed) writer.end();
     } catch (error) {
       failClosed("OpenAI stream completion", error);
@@ -784,6 +893,7 @@ export function handleOpenAISSEStream(
     if (failed || clientRes.destroyed || clientRes.writableEnded) return;
     if (rawEvent.trim() === "data: [DONE]") {
       flushIncompleteTools();
+      if (!notifyStreamFinish(observer, blockResponse)) return;
       if (!failed && !clientRes.destroyed && !clientRes.writableEnded) writer.write("data: [DONE]\n\n");
       return;
     }
@@ -819,7 +929,7 @@ export function handleOpenAISSEStream(
       budget.add(nextMetadataBytes - metadataBytes);
       metadataBytes = nextMetadataBytes;
       metadata = nextMetadata;
-      observer?.onParsedEvent?.(parsed);
+      if (!notifyObserver(observer, parsed, blockResponse)) return;
       if (parsed.choices !== undefined && !Array.isArray(parsed.choices)) {
         throw new Error("OpenAI choices must be an array.");
       }
@@ -914,6 +1024,7 @@ export function handleOpenAISSEStream(
         for (const { tool, evaluation } of evaluations) {
           budget.release(tool.bufferedBytes);
           tool.bufferedBytes = 0;
+          modelContentForwarded = true;
           emitOpenAIToolDecision(tool, metadata, writer, failClosed, cwd, true, evaluation);
           if (failed) return;
         }
@@ -924,7 +1035,9 @@ export function handleOpenAISSEStream(
       }
 
       if (toolCallsMap.size > 0 && choice?.finish_reason) flushIncompleteTools();
+      if (choice?.finish_reason && !notifyStreamFinish(observer, blockResponse)) return;
       if (failed || clientRes.destroyed || clientRes.writableEnded) return;
+      if (extractStreamEventTexts("openai", parsed).some((text) => text.length > 0)) modelContentForwarded = true;
       writer.write(`data: ${JSON.stringify(parsed)}\n\n`);
     } catch (error) {
       failClosed("Malformed OpenAI SSE event", error);

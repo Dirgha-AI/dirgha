@@ -134,10 +134,74 @@ Before this change every memory write path (`/memory add`,
   assignments such as `password=...`, PEM private keys) and then PII
   patterns (email, SSN, card-like numbers, grouped 12-digit national ids,
   phone numbers), replacing matches with `[REDACTED]`.
+- After redaction, every persisted note is content-validated by
+  `src/context/memory-content-guard.ts`, which reuses the shipped skill
+  scanner. Auto-memory notes, ledger events and ledger digests are gated
+  too. Any non-`allow` verdict refuses the write with
+  `MemoryContentRefusedError` naming the rule ids only — the note text and
+  any secret it carried are never echoed. There is no env bypass: the gate
+  is enforced whenever writes are enabled.
+- Reads of persisted memory are gated again. A note already on disk may
+  predate the write gate or have been edited out of band, so the automatic
+  context-assembly paths (`loadAutoMemoryContext` for auto-memory,
+  `renderLedgerContext` for the ledger digest and replayed tail) redact the
+  content and run the same scanner on the exact line that would be rendered
+  (timestamp and ledger kind included) before it can reach a system prompt. A
+  note that trips it is dropped (a ledger digest is dropped whole), the drop
+  is reported on stderr with rule ids and counts only, and the file on disk
+  is left untouched for the operator to inspect. Notes that pass are
+  surfaced only in their redacted form.
+- Operator reads run the same gate. `dirgha memory show|list|search`,
+  `/memory show|list|search`, the keyed `load`/`search` API, `/curator`
+  (store and auto-memory), and `dirgha ledger tail|search|show` all redact
+  the content they are about to display and scan it first. A poisoned entry
+  is withheld, the report names rule ids and counts only, and the file is
+  never rewritten: `memory show` exits non-zero, list/search omit the entry,
+  keyed `load` returns `null`, and the curator leaves withheld entries out of
+  its plan (an auto-memory apply is skipped entirely while withheld entries
+  remain on disk).
+- The exported library read APIs are gated by default, not just the CLI.
+  `readLedger`, `searchLedger`, `searchLedgerRanked`, `readDigest`,
+  `createLedgerStore().read/search`, `readAutoMemoryEntries` (and its
+  synchronous form), `createMemoryStore()`/`FileMemoryStore`
+  `list`/`get`/`search`/`searchHits`, and the keyed `list` all redact then
+  scan the fields they return. Poisoned entries are dropped (a digest whole),
+  the report names rule ids and counts only, and the file is untouched.
+  Explicit `...Trusted` helpers (`readLedgerTrusted`, `searchLedgerTrusted`,
+  `searchLedgerRankedTrusted`, `readDigestTrusted`,
+  `readAutoMemoryEntriesTrusted`, `listTrusted`/`getTrusted`/`searchTrusted`)
+  are the only raw path; they exist for internal callers that must see disk
+  as-is (write checks such as `remove`/`type`, curation, the memory index
+  rebuild, and CLI displays that run the display gate themselves).
+- Persisted session and compaction reads are gated too. `Session.replay`,
+  `replayAll` and `messages` redact then scan every message, title and
+  compaction summary; a poisoned message or title is withheld whole, while a
+  compaction entry keeps its `keptFrom` threshold and token metadata and has
+  its summary and anchored ledger withheld together.
+  `SessionStore.listSummaries` gates the picker title, `dbReadSnapshot` gates
+  the SQLite snapshot (a second persisted copy of the transcript, so it is
+  gated as well as the JSONL tail) and `dbSearchChats` drops poisoned history
+  rows. Reports
+  name rule ids and counts only, and a read never rewrites the JSONL log or
+  the database. Explicit raw helpers are `Session.replayTrusted`,
+  `replayAllTrusted`, `messagesTrusted`, `dbReadSnapshotTrusted` and
+  `dbSearchChatsTrusted`. `reconcile()` reads raw JSONL on purpose (the log is
+  the source of truth for the SQLite mirror); fork/clone, checkpoint rewind,
+  metadata-only readers (usage stats, model switch, `/status`, turn
+  checkpoints) and archival export also use raw reads and are documented at
+  their call sites. Prompt assembly (`/resume`, REPL, Ink TUI, headless run,
+  daemon) loads through the gated `messages()`.
+- `buildResumeContext` gates the rendered summary + ledger block before a
+  resumed agent sees it: a poisoned block is withheld whole, reported by rule
+  id, and replaced with a fixed notice. `maybeCompact`/`manualCompact` gate the
+  summariser output before it is injected or persisted; a poisoned summary is
+  treated like a summariser failure so the deterministic ledger/truncation
+  fallback runs instead of re-injecting it.
 
 The store gate applies to `upsert`, `remove`, `save` and `delete`; reads
-(`list`, `get`, `search`, `load`) still work without opting in. The CLI and
-slash command load config and resolve the policy before creating the store.
+(`list`, `get`, `search`, `load`, keyed `list`) work without opting in, but
+they now pass through the content gate described above. The CLI and slash
+command load config and resolve the policy before creating the store.
 
 ## Tests and verification
 
@@ -149,6 +213,12 @@ npx vitest run \
   src/eval/__tests__/fixture-suite.test.ts \
   src/context/__tests__/memory-policy.test.ts \
   src/context/__tests__/memory.test.ts \
+  src/context/__tests__/memory-library-read-gate.test.ts \
+  src/context/__tests__/session-read-gate.test.ts \
+  src/state/__tests__/db-read-gate.test.ts \
+  src/redteam/__tests__/memory-poisoning.test.ts \
+  src/redteam/__tests__/memory-retrieval-poisoning.test.ts \
+  src/redteam/__tests__/memory-operator-read.test.ts \
   src/cli/subcommands/__tests__/eval-fixtures.test.ts \
   src/cli/subcommands/__tests__/memory-policy.test.ts
 npx tsc --noEmit -p tsconfig.json
@@ -163,14 +233,47 @@ npx tsc --noEmit -p tsconfig.json
   or rebase a drifted fixture. Re-record the fixture intentionally.
 - Memory redaction is pattern-based and best-effort, not a guarantee against
   arbitrary free-form personal data; opting out of redaction is explicit.
+- The read gate covers the automatic assembly paths (auto-memory and the
+  ledger digest/tail), the operator read surfaces listed above, the exported
+  library read APIs, and the persisted session/compaction reads
+  (`Session.replay/replayAll/messages`, `SessionStore.listSummaries`,
+  `dbReadSnapshot`, `dbSearchChats`, `buildResumeContext`, and the summariser
+  output in `maybeCompact`). Explicit `...Trusted` helpers bypass it by design
+  and are for internal callers only. The detector is the shipped heuristic
+  skill scanner: it catches known instruction patterns, not every possible
+  injection. Content that never passes through a gated surface (for example a
+  tool or script that reads the JSONL/markdown file directly from disk) is
+  outside its reach; the gate is applied at the API and CLI boundaries, not at
+  the filesystem. The low-level parsers `parseSessionEntries` and
+  `streamJsonl` stay raw; display code using them (session tree titles,
+  export) gates what it prints.
+- Dropping is all-or-nothing per item. A message, title, ledger entry, memory
+  note or auto-memory note that trips the scanner is withheld whole; a digest
+  is dropped whole. A compaction entry keeps its threshold/accounting metadata
+  and has its summary and anchored ledger withheld together. The gate does not
+  try to salvage a partially poisoned item.
+- Gated reads return redacted content, not the on-disk bytes, so a default
+  export is not byte-lossless. `--no-redact` on the export commands is the
+  explicit private-archive opt-out.
+- `reconcile()` mirrors raw JSONL into SQLite, so a poisoned message stays in
+  both stores (gated on read) instead of being deleted. The gate is a read
+  filter, not a quarantine or cleanup tool. Non-content metadata (usage,
+  model changes, branch/checkpoint links, system events) is not scanned; it is
+  not replayed as prompt text. The progress ledger at
+  `~/.dirgha/progress/<id>/progress.json` has its own write path and is outside
+  this gate.
 
 ## Suite gate and evidence
 
-`datasets/eval/` now carries three suites (`regression-smoke`,
-`governed-workflows`, `skill-learn`) with deterministic fixture trees under
-`datasets/eval/fixtures/`. `node scripts/run-eval-ci.mjs` scores each suite
-against pinned thresholds, writes `eval-ci-report/report.json`, and with
-`--evidence` records the same artifact under `docs/validation/evidence/`.
+`datasets/eval/` now carries seven suites (`regression-smoke`,
+`governed-workflows`, `skill-learn`, `security-plane`, `redteam-gate`,
+`memory-poisoning`, `gateway-injection`) with deterministic fixture trees under
+`datasets/eval/fixtures/`. The two newest suites re-derive the memory read gate
+and the gateway scanners from the shipped `dist/` modules, so they fail when the
+code under test drifts.
+`node scripts/run-eval-ci.mjs` scores each suite against pinned thresholds,
+writes `eval-ci-report/report.json`, and with `--evidence` records the same
+artifact under `docs/validation/evidence/`.
 The artifact names the git commit, the seed and a verdict-only `runHash`, so
 two runs with the same seed are byte-identical. CI runs the same command with
 `--seed 0` and uploads the artifact; a planted `--fixture regressed` run must

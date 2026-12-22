@@ -1,6 +1,6 @@
 # Security architecture — one Dirgha security plane, modules as adapters
 
-**Status:** architecture (public-safe) · **Date:** 21 December 2026
+**Status:** architecture (public-safe) · **Date:** 22 December 2026
 **Scope:** as-built design grounded in this repository. Every existing path cited below was
 checked in this worktree; proposed interfaces and planned work are marked **proposed** or
 **planned** and are not shipped behaviour. This document is not a certification, audit
@@ -43,8 +43,10 @@ implemented today and which are design.
    `dirgha.receipt/v1` (`src/receipts/receipt.ts`), hash-chained ledgers and RFC 6962 Merkle
    checkpoints (`src/receipts/chain.ts`, `src/receipts/merkle.ts`), and a trust store keyed by
    `key_id` (`src/receipts/trust-store.ts`). The Rust host has a parallel
-   `dirgha.host.receipt/v1` chain (`crates/dirgha-core/src/host.rs`); unifying the two is
-   planned, not done.
+   `dirgha.host.receipt/v1` chain (`crates/dirgha-core/src/host.rs`) and also verifies
+   canonical `dirgha.receipt/v1` receipts offline (`crates/dirgha-core/src/receipt.rs`);
+   the two schemas still have no single unified format, and unifying them is planned,
+   not done.
 4. **Local-first, no telemetry by default.** CLI/TUI and desktop need no account or server;
    state stays under `~/.dirgha` and the workspace. Telemetry is off unless opted in, with
    `DIRGHA_TELEMETRY=0` as a hard kill switch (`docs/privacy/CLI-TELEMETRY.md`,
@@ -79,11 +81,11 @@ design only. "Trust boundary" is where the module's code executes relative to th
 | **Dirgha Scan (Arniko)** | Scanner/SARIF/VEX: normalize scanner findings into SARIF v2.1.0, budget-bounded workspace scan, pre-commit and agent-output secret hooks, control-plane scan-evidence ingest | In-repo `crates/arniko-audit/src/lib.rs`, `src/security/builtin-secret-scanner.ts`, `src/security/arniko-hooks.ts`, `packages/control-plane/src/scans/ingest.ts`; external repo `github.com/Dirgha-AI/arniko` (separate module) | Scans untrusted repository content offline; SARIF/VEX ingest crosses the control-plane HTTP boundary | **verified** in-repo adapters; external module **external** (separate, version drift recorded in `docs/MODULES.md`) |
 | **Dirgha Witness (Hetu)** | Checkpoints, witness quorum, deterministic adjudication, settlement anchors | External repo `github.com/Dirgha-AI/Hetu` (separate, version unknown); in-repo hook points: `AnchorHook` / `publishCheckpointAnchor` in `src/receipts/chain.ts`, `Anchor` / `verify_anchored_run` in `crates/dirgha-core/src/segment.rs` | External trust domain; anchor verification is a callback at the receipt boundary | Hook **verified** in-repo; external module **external**; concrete witness wiring **planned** |
 | **TwinSight** | Visual-state honesty verification for computer-use: counterfactual UI pairs and dual-oracle checks that test whether an agent reads interface state rather than guessing | Not present in this repository; an external workspace/repository holds the benchmark and CI gate. No in-repo path or public URL is recorded here | External evaluation harness; its results are untrusted input until verified and receipted | **external**; policy/verification module integration **planned** |
-| **Receipts** | Canonical `dirgha.receipt/v1` envelope, Ed25519 signature, hash-chained ledger entries, RFC 6962 Merkle inclusion/consistency proofs, signed epoch checkpoints, trust store, frozen conformance vectors | TS kernel `src/receipts/` (`receipt.ts`, `chain.ts`, `merkle.ts`, `trust-store.ts`, `adapters.ts`, `schema/`, `vectors/`); Rust host chain `crates/dirgha-core/src/host.rs`; host ledger `crates/dirgha-hostd/src/lib.rs` | Local process; offline verification needs only the trust store and public key | **verified** TS canonical path; Rust host path is a separate schema, parity **planned** |
-| **Approvals** | Canonical `dirgha.approval/v1` record model, digest-bound decisions, expiry, idempotent double-decide, step-up hook, m-of-n quorum verification, S2 ticket path, local JSONL queue and control-plane SQLite queue | TS `src/approvals/` (`model.ts`, `store.ts`, `quorum.ts`, `adapters.ts`, `wait.ts`); quorum/ticket contract `src/safety/approval-contract.ts`; control plane `packages/control-plane/src/approvals/`; desktop Python `app_server/_upstream/core/application/approval_service.py` | Local store on disk; control-plane queue behind authenticated HTTP; Python upstream queue separate | **verified** canonical model + quorum verifier; quorum votes enforced by the local approval store and the durable `ApprovalWaiter`; interactive TUI prompt remains single-approver 45 s; control-plane quorum **planned** |
-| **Sandbox / exec** | OS process confinement for shell/git tools and the durable runner, with honest per-tier capability reporting | TS `src/safety/sandbox/` (`bwrap.ts`, `seatbelt.ts`, `windows.ts`, `landlock.ts`, `noop.ts`, `capabilities.ts`, `iface.ts`); Python sidecar `app_server/_upstream/core/harness/sandbox.py` + `windows_sandbox.py`; control-plane runner `packages/control-plane/src/runner/sandbox.ts`; Rust hostd `crates/dirgha-hostd/src/lib.rs` (`CONTAINMENT_NONE`) | OS process boundary sharing the host kernel; same-user boundary not crossed | **verified** Linux bwrap tier with red-team report `docs/security/sandbox-redteam-report.json`; seatbelt partial; Windows Job Object lifetime-only; egress allowlist policy/reporting layer implemented (`egress.ts`, default-deny, honest `not-enforced`); no microVM tier |
-| **Pay (Abundance)** | Spend authority: budgeted wallets, caps, dual-signature escrow, payment rails | External repo `github.com/Dirgha-AI/abundance` (separate, 0.1.1). In-repo touch points: Guard action `spend` in `src/safety/guard/types.ts`, approval kind `spend` in `src/approvals/model.ts`, billing routes `packages/control-plane/src/billing/routes.ts` (mock rail is server configuration only, [ADR-0003](../adr/0003-billing-mock-isolation.md)) | External module; any payment action should enter through the same gate/approval boundary | **external** module; in-repo spend adapter wired in `src/pay` (`createSpendAdapter`, injected `PayRailClient`, fake for tests); live settlement and keys stay external |
-| **Mail (Machine Mail / MIMP)** | Sovereign mail for agents, robots, phones and machines | External repo `github.com/Dirgha-AI/machine-mail` (separate). In-repo: `mailSendApprovalInput` in `src/approvals/adapters.ts`; Guard adapter contract documented in `docs/GUARD.md` §4 (`module: "machine-mail"`) | External module; mail send/read/delete intents cross into Dirgha via adapter | **external**; adapter contract documented, wiring lives in the Mail module |
+| **Receipts** | Canonical `dirgha.receipt/v1` envelope, Ed25519 signature, hash-chained ledger entries, RFC 6962 Merkle inclusion/consistency proofs, signed epoch checkpoints, trust store, frozen conformance vectors | TS kernel `src/receipts/` (`receipt.ts`, `chain.ts`, `merkle.ts`, `trust-store.ts`, `adapters.ts`, `schema/`, `vectors/`); Rust canonical verification parity `crates/dirgha-core/src/receipt.rs` (plus `jcs.rs`, `receipt_kind.rs`, `trust_store.rs`, `chain.rs`, `merkle.rs`, `receipt_legacy.rs`, `approval.rs`; tests in `crates/dirgha-core/tests/`); Rust host chain `crates/dirgha-core/src/host.rs`; host ledger `crates/dirgha-hostd/src/lib.rs` | Local process; offline verification needs only the trust store and public key | **verified** TS canonical path and Rust canonical verification parity against shared vectors; Rust host path is a separate schema, schema unification **planned** |
+| **Approvals** | Canonical `dirgha.approval/v1` record model, digest-bound decisions, expiry, idempotent double-decide, persisted local step-up grants for high-risk kinds, m-of-n quorum verification, S2 ticket path, local JSONL queue and control-plane SQLite queue | TS `src/approvals/` (`model.ts`, `store.ts`, `quorum.ts`, `adapters.ts`, `wait.ts`); quorum/ticket contract `src/safety/approval-contract.ts`; TUI prompt `src/tui/approval-quorum.ts` + `src/tui/ink/ink-approval-bus.ts`; control plane `packages/control-plane/src/approvals/`; desktop Python `app_server/_upstream/core/application/approval_service.py` | Local store on disk; control-plane queue behind authenticated HTTP; Python upstream queue separate | **verified** canonical model + quorum verifier; quorum votes enforced by the local approval store and the durable `ApprovalWaiter`; interactive TUI prompt is quorum-backed when configured (record-bound, keypress denies only, votes re-verified) and otherwise keeps the single-approver 45 s keypress path; local step-up grants **verified** (kind policy, digest binding, TTL, restart); control-plane step-up **verified**, m-of-n quorum counted from persisted votes **verified**, and S2 ticket verification for quorum votes **verified when an approver ring is configured** (without a ring votes are server-signed only) |
+| **Sandbox / exec** | OS process confinement for shell/git tools and the durable runner, with honest per-tier capability reporting | TS `src/safety/sandbox/` (`bwrap.ts`, `seatbelt.ts`, `windows.ts`, `landlock.ts`, `noop.ts`, `capabilities.ts`, `iface.ts`); Python sidecar `app_server/_upstream/core/harness/sandbox.py` + `windows_sandbox.py`; control-plane runner `packages/control-plane/src/runner/sandbox.ts`; Rust hostd `crates/dirgha-hostd/src/lib.rs` (`CONTAINMENT_NONE`) | OS process boundary sharing the host kernel; same-user boundary not crossed | **verified** Linux bwrap tier with red-team report `docs/security/sandbox-redteam-report.json`; seatbelt partial; Windows Job Object lifetime-only; egress allowlist policy/reporting layer implemented (`egress.ts`, default-deny, honest `not-enforced`); per-session secret broker implemented in-process (`secrets.ts`: session-scoped registration, per-invocation grants with TTL, fail-closed resolution, no disk/vault/keyring), wired into the shell sandbox and durable-runner env (`RunnerSubmitRequest.secretEnvKeys`; journal stores names with `[redacted]` values, resume fails closed without a resolver); no microVM tier |
+| **Pay (Abundance)** | Spend authority: budgeted wallets, caps, dual-signature escrow, payment rails | External repo `github.com/Dirgha-AI/abundance` (separate, 0.1.1). In-repo touch points: Guard action `spend` in `src/safety/guard/types.ts`, approval kind `spend` in `src/approvals/model.ts`, billing routes `packages/control-plane/src/billing/routes.ts` (mock rail is server configuration only, [ADR-0003](../adr/0003-billing-mock-isolation.md)) | External module; any payment action should enter through the same gate/approval boundary | **external** module; in-repo spend adapter wired in `src/pay` (`createSpendAdapter`, injected `PayRailClient`, fake for tests) and approval request creation wired in-repo (`requestPayApproval` in `src/pay/approval-request.ts` builds the exact `spend` record the adapter verifies); live settlement and keys stay external |
+| **Mail (Machine Mail / MIMP)** | Sovereign mail for agents, robots, phones and machines | External repo `github.com/Dirgha-AI/machine-mail` (separate). In-repo: `src/mail` send boundary (`createMailAdapter`: Guard `network` action under `tool: "mail_send"`, `mail_send` approval kind, deterministic `mail.send.*` receipts, injected `MailClient`); `requestMailApproval` in `src/mail/approval-request.ts`; `mailSendApprovalInput` in `src/approvals/adapters.ts`; Guard adapter contract documented in `docs/GUARD.md` §4 (`module: "machine-mail"`) | External module; mail send/read/delete intents cross into Dirgha via adapter | **external** module; in-repo send adapter wired in `src/mail` (`MailClient` injected, fake for offline tests) and approval request creation wired in-repo (`requestMailApproval` binds the exact recipient and message digest); live delivery and credentials stay external |
 | **Health (Sancho)** | Offline-first clinical platform: intake, safety screen, signed records, FHIR export | External repo `github.com/Dirgha-AI/sancho` (separate). In-repo: `sanchoTwoStepApprovalInput` in `src/approvals/adapters.ts`; Guard adapter contract documented in `docs/GUARD.md` §4 (`module: "sancho"`) | External module; patient-data safety intents must be masked before entering traces | **external**; adapter contract documented, wiring lives in the Sancho module |
 
 Adjacent in-repo primitives that are not separate modules: `src/safety/sandbox/` (above),
@@ -130,9 +132,15 @@ and the WASM gate and emits a receipt for every allow/ask/deny. A single proposa
 (`dirgha.security.proposal/v1`, **proposed**) shared by TS, Python and Rust, with `ask`
 mapped to the approval contract in §3.3 and `deny` mapped to a receipt with no side effect.
 The TS Guard decision log is still separate from the receipt chain, but it can now embed a
-canonical `guard.decision` receipt per record and be pinned by a signed Ed25519 head
-(`count` + `head`), so prefix truncation is detectable; the WASM/Rust gate emitting the
-same receipt is **planned** (§7 phase 1).
+canonical `guard.decision` receipt per record when a signer is configured and be pinned by
+a signed Ed25519 head (`count` + `head`), so prefix truncation is detectable. Default
+product entry points construct that log through `createDefaultGuardDecisionLog`
+(`src/safety/guard/default-log.ts`), signing every record when a local Dirgha ID key exists
+and writing unsigned hash-chained records when none exists; malformed identity state or an
+invalid existing log fails closed. The bundled WASM verdict is wrapped into the same
+canonical Guard decision by `enforceWasmGate` (`src/safety/guard/wasm-gate.ts`) when it is
+given a log, while the native Rust gate still does not emit canonical receipts and one
+cross-module gate port remains **planned** (§7 phase 1).
 
 ### 3.2 Evidence / receipt interface — `dirgha.receipt/v1`
 
@@ -159,12 +167,25 @@ exposes `verify_ledger_file`; `crates/dirgha-core/src/segment.rs` defines `Segme
 `Anchor` (`dirgha.host.segment-head/v1`, `dirgha.host.anchor/v1`). These are not the same
 wire format as `dirgha.receipt/v1`.
 
+**Implemented (Rust canonical verification parity).** `crates/dirgha-core/src/jcs.rs`
+mirrors RFC 8785 canonicalization, and `crates/dirgha-core/src/receipt.rs` verifies the
+canonical `dirgha.receipt/v1` envelope (exact field set, payload digest, Ed25519 signature,
+kind/payload binding, trust-store and key clock policy, opt-in `issued_at` freshness, replay
+guard and `expected` binding). `crates/dirgha-core/src/chain.rs` and
+`crates/dirgha-core/src/merkle.rs` cover the canonical chain, Merkle checkpoints and
+inclusion/consistency proofs; `crates/dirgha-core/src/receipt_legacy.rs` covers the `labs`,
+`contextdesk` and `core` dialects; `crates/dirgha-core/src/approval.rs` covers the two pure
+`lokahi.s2.v1` ticket verifiers. Both languages consume the same frozen corpora
+(`src/receipts/vectors/` and `fixtures/receipts/jcs-parity-v1.json`); the Rust parity
+suites live in `crates/dirgha-core/tests/`. This does not unify the two receipt schemas:
+`dirgha.host.receipt/v1` remains a separate format; the async anchor-publishing hook,
+legacy audit/decision chain adapters and legacy replay token shapes remain TS-only, and
+rotation scheduling and revocation propagation remain out of scope.
+
 **Proposed.** A module-facing evidence port: `emit(kind, payload, keyRef) → receipt` and
 `verify(receipt, resolver) → result`, backed by `src/receipts/` as the single emitter. A
 module never invents its own receipt schema; existing dialects are accepted only through
-`src/receipts/adapters.ts`. Porting canonical `dirgha.receipt/v1` verification (including
-RFC 8785 canonicalization) to `crates/dirgha-core` against the frozen vectors is **planned**
-(see [`RUST-CONVERSION.md`](RUST-CONVERSION.md) §5 item 2).
+`src/receipts/adapters.ts`.
 
 ### 3.3 Approval quorum interface — m-of-n, expiry, step-up
 
@@ -172,11 +193,14 @@ RFC 8785 canonicalization) to `crates/dirgha-core` against the frozen vectors is
 `ApprovalRecord` carries `action.inputDigest`, `riskLevel`, `stepUp`, `ttlSeconds`,
 `expiresAt` (max 3600 s), `status`, `decision`, `auditRef`, `receiptRef`; `applyDecision`
 implements expiry, deny-wins, idempotent double-decide and step-up via the
-`StepUpVerifier` hook; `defaultStepUpVerifier` is a placeholder check (listed method and a
-proof string of at least 8 characters), not a real WebAuthn/TOTP verifier. Adapters:
+`StepUpVerifier` hook; `defaultStepUpVerifier` is a presence/shape check (listed method and
+a proof string of at least 8 characters) used for non-TOTP methods, while the control
+plane's `packages/control-plane/src/approvals/totp-stepup.ts` verifies a `totp` proof
+against the decider's enrolled secret. No WebAuthn verifier ships in-tree; WebAuthn is
+injected. Adapters:
 `ApprovalQueueAdapter` with `list`, `get`, `request`, `decide`, `cancel`, `verify`;
 `createLocalApprovalAdapter`, `createHttpApprovalAdapter`, `createSurfaceAdapters`
-(`desktop`, `web`, `cli`, `mail`, `sancho`), `mailSendApprovalInput`,
+(`desktop`, `web`, `cli`, `mail`, `sancho`, `mobile`), `mailSendApprovalInput`,
 `sanchoTwoStepApprovalInput` in `src/approvals/adapters.ts`. Local store
 `LocalApprovalStore` (`src/approvals/store.ts`, hash-chained JSONL); waiter
 `ApprovalWaiter` / `createPollingApprovalWaiter` (`src/approvals/wait.ts`); control-plane
@@ -194,22 +218,46 @@ closed with a named reason. The TypeScript ticket is `lokahi.s2.v1`
 and is a separate wire contract (`docs/safety.md` "S2 approvals"). Per-surface approval
 state machines are fixed by [ADR-0002](../adr/0002-approval-state-machines.md).
 
+**Local step-up enforcement.** `src/approvals/stepup.ts` requires a persisted
+grant before approve for `spend`, `release`, `policy_override` and
+`data_export`: an action-bound grant covers the approval id plus its action
+digest, a session grant covers one operator for a 300s TTL, and grants live in
+a signed append-only log next to the queue. A missing, expired, tampered or
+wrong-operator/wrong-approval grant fails closed with `step_up_required`; deny
+and non-high-risk kinds are unchanged. This is explicit local confirmation
+bound to the local store and OS operator, not password or WebAuthn
+authentication; the control-plane requires a recent session step-up for
+high-risk approve decisions and accepts the account password or an enrolled
+TOTP code as that step-up. Independently, an approval `{ method: "totp" }`
+proof is verified in-tree: RFC 6238, 6 digits, 30 s, +/-1 step, the decider's
+sealed secret, the shared per-user replay high-water mark, and only the
+SHA-256 `proofDigest` persisted.
+
 **Implemented (runtime quorum).** `LocalApprovalStore` (`src/approvals/store.ts`) accepts a
 `quorumVerifier` and `applyDecision` (`src/approvals/model.ts`) collects signed votes for
 records requested with `quorum: { m, n }`: deny-wins, one vote per approver, idempotent
 replay, expiry and restart-safe replay from the JSONL log. `createS2QuorumVerifier`
 (`src/approvals/quorum.ts`) bridges record + votes to `verifyUnifiedApproval`, binding
 tickets to the record's stored `s2ActionHash` and using the record TTL as the approval
-window. The durable waiter `createDurableApprovalWaiter` (`src/approvals/wait.ts`, CLI
-`dirgha approvals wait`) re-reads persisted state, honours expiry, never treats a
-pending/partial quorum as approved, re-verifies before reporting approval, and returns
-`unverified` on store errors (ADR-0002). `docs/APPROVALS.md` documents the flow.
+window. A counted vote persists the exact verified ticket in the hash-chained decision
+event, so the log is also the durable S2 ticket-nonce ledger: before appending another
+vote the store rebuilds the spent-nonce set (`src/approvals/nonce-ledger.ts`) and refuses
+a ticket replayed on the same or another approval with `ticket_replayed`, across restarts
+(the control plane gets the same guarantee from a unique index on
+`approval_votes.ticket_nonce`). No secret key material is stored. The durable waiter
+`createDurableApprovalWaiter` (`src/approvals/wait.ts`, CLI `dirgha approvals wait`)
+re-reads persisted state, honours expiry, never treats a pending/partial quorum as
+approved, re-verifies before reporting approval, and returns `unverified` on store errors
+(ADR-0002). `docs/APPROVALS.md` documents the flow.
 
-**Proposed / gap.** The interactive TUI approval prompt stays single-approver (45 s
-default): one human at one terminal cannot form a quorum. The control-plane HTTP queue does
-not yet count votes or verify tickets (the CLI refuses `--quorum` in remote mode). Real
-WebAuthn/TOTP verifiers behind `StepUpVerifier`, cross-approval durable nonce storage, and
-a cross-language approval adapter are **planned**.
+**Implemented.** The interactive TUI approval prompt can be quorum-backed
+(`approvalQuorum` + `approvalApprovers`): it creates a canonical
+digest-bound approval record, the local keypress can only deny, and the action
+proceeds only after the persisted record is approved and its m-of-n votes are
+re-verified by the prompt itself. **Proposed / gap.** The TUI still defaults to
+the single-approver 45 s keypress prompt when no quorum is configured; a
+WebAuthn verifier behind `StepUpVerifier` (TOTP is built in on the control
+plane) and a cross-language approval adapter are **planned**.
 
 ### 3.4 Scanner interface — findings → SARIF/VEX → policy input
 
@@ -233,8 +281,11 @@ library-only slice of that mapping exists: `src/security/findings-to-rule.ts`
 turns a normalized finding into a proposed Guard deny/ask rule with a stable id
 and canonical digests, gated by a digest-bound approvals TTL and receipted
 through the shared receipt path (`docs/GUARD.md` §7). It does not change Guard's
-decision automatically, and `dirgha scan` does not invoke it yet. Binding a
-finding fingerprint into a runtime Guard decision remains **planned** (§7 phase 3).
+decision automatically. `dirgha scan` still does not invoke it automatically, but
+`dirgha scan propose` explicitly maps findings to draft `deny`/`ask` rules without writing
+a permissions file, and `dirgha scan apply` writes one rule only after an approval is
+verified (`src/cli/subcommands/scan.ts`; `docs/GUARD.md` §7). Binding a finding fingerprint
+into a runtime Guard decision remains **planned** (§7 phase 3).
 
 ### 3.5 Witness / anchor interface — checkpoint / Merkle
 
@@ -322,7 +373,7 @@ Step by step, with the code that owns each step today:
 
 | Stage | Module | What it does | What it does not do |
 |---|---|---|---|
-| Pre-deploy / pre-commit stack scan | **Dirgha Scan (Arniko)** | Scans workspaces, secrets, dependencies and SBOM/VEX; emits SARIF 2.1.0 / CycloneDX / VEX; control plane ingests scan evidence (`packages/control-plane/src/scans/ingest.ts`); `onAgentOutput`/`onPreCommit` hooks block hardcoded secrets (`src/security/arniko-hooks.ts`); findings can become approval-gated, receipted Guard rule proposals (`src/security/findings-to-rule.ts`) | Does not yet feed findings into Guard decisions automatically, and `dirgha scan` does not invoke the proposal path (planned) |
+| Pre-deploy / pre-commit stack scan | **Dirgha Scan (Arniko)** | Scans workspaces, secrets, dependencies and SBOM/VEX; emits SARIF 2.1.0 / CycloneDX / VEX; control plane ingests scan evidence (`packages/control-plane/src/scans/ingest.ts`); `onAgentOutput`/`onPreCommit` hooks block hardcoded secrets (`src/security/arniko-hooks.ts`); findings can become approval-gated, receipted Guard rule proposals (`src/security/findings-to-rule.ts`) | Does not yet feed findings into Guard decisions automatically; `dirgha scan` does not auto-propose, though `dirgha scan propose` / `dirgha scan apply` drive the approval-gated proposal path manually |
 | Pre-action / runtime policy | **Dirgha Guard (Lokahi)** | Evaluates every instrumented proposal before execution: shell commands, paths, secrets in arguments, metadata/risky network targets, robot joint speed limits, S2 approval; records decisions | Pattern-based first pass; checks what an agent asks to do, not what tools return (`docs/safety.md` "Limits") |
 | Computer-use verification | **TwinSight** (external) | Visual-state honesty check: paired counterfactual UI frames and dual-oracle checks establish whether a model/agent reads on-screen state; used as a CI regression gate for UI agents | Not integrated in this repository; not a runtime gate today. Planned as a verification/policy module for computer-use actions alongside the Savvy gate adapter (`createSavvyGuardAdapter` in `src/safety/guard/adapters.ts`) and the dry-run computer-use spike (`docs/computer-use-spike.md`) |
 | Post-action evidence | **Receipts / Approvals / Witness** | Receipt, chain, checkpoint, offline verify, anchor | Signature proves integrity and authorship, not correctness or compliance |
@@ -335,7 +386,7 @@ Step by step, with the code that owns each step today:
 | **Desktop sidecar (Python, stdio JSON-RPC)** | Tauri `RpcBridge` scrubs launcher env before spawning the sidecar (`desktop/src-tauri/src/sidecar.rs`), mirrored by `app_server/env_scrub.py`; the sidecar owns SQLite state and session files; `app_server/_upstream/core/harness/sandbox.py` selects seatbelt/bwrap/Job Object, returning `"none"` and degrading to approval-first when unavailable (`docs/KNOWN-LIMITS.md` "Command sandbox"). | The desktop Python policy engine is a second policy implementation (`execution_security_policy.py`); policy, approval and receipt semantics are not yet unified with TS/Rust (see [`RUST-CONVERSION.md`](RUST-CONVERSION.md) §1). Windows Job Object tier gives process-tree lifetime only — no write fence and no network gate. No real `bwrap` test in `app_server/test_sandbox_probe.py` (mocks only). |
 | **hostd loopback** | `dirgha-hostd` binds `127.0.0.1` only (`LOOPBACK`, `bind`, `serve` in `crates/dirgha-hostd/src/lib.rs`); verifies signed `ActionEnvelope` against registered keys, executes one action at a time, appends a BLAKE3 hash-chained receipt and declares `CONTAINMENT_NONE` (`crates/dirgha-core/src/host.rs`, `docs/host-exec.md`). `lokahi-gate` host policy/grant store refuses unnamed hosts, requires a single-use grant nonce and binds S2 approval to the host domain (`HostPolicy`, `GrantStore`, `authorize_host_action` in `crates/lokahi-gate/src/lib.rs`). | No remote transport, relay deployment, reconnect/queueing, key rotation/revocation in this slice; a dropped connection exits the daemon. No OS containment (`CONTAINMENT_NONE`). Off-machine transport is not deployed. |
 | **Extension / WASM gate** | `extensions/firefox-mv3/lokahi_gate.wasm` is pinned by hash and built reproducibly in the release workflow (`docs/security/OVERVIEW.md` §7); `evaluateLokahiGateSync` fails closed on missing/invalid gate; Firefox non-GET session fetches require a complete native Rust approval object and remain denied when native verification is unavailable; the browser approval ribbon is a demo decision and does not authorize S2 (`docs/safety.md`). | WASM gate is a pattern-based first pass (`SECURITY-001` etc.); it does not see tool results. Browser-only approval is not a signature. |
-| **Control plane** | Self-hostable API (`packages/control-plane/src/server.ts`, default `127.0.0.1:4100`). Auth: scrypt passwords, HttpOnly session cookie + double-submit CSRF, hashed bearer tokens, OAuth PKCE, OIDC discovery/JWKS with role mapping, inbound SCIM, optional TOTP MFA sealed under `DIRGHA_MASTER_KEY`; roles enforced per endpoint (`packages/control-plane/src/auth/`, `docs/security/OVERVIEW.md` §2). Approval queue defaults to 45 s, late decision `410`, signed decisions, append-only audit. Policy packs `packages/control-plane/src/policies/packs.ts`; workspace keys sealed AES-256-GCM (`packages/control-plane/src/policies/keys.ts`). Org policy lock `/etc/dirgha/policy.json` / `DIRGHA_ORG_POLICY` fails closed and cannot be weakened by flags (`docs/ENTERPRISE_STACK.md` §3). | Single SQLite writer, no HA/failover ([ADR-0001](../adr/0001-single-writer-sqlite.md)); no SAML, WebAuthn/passkeys, session-level step-up, account lockout; rate limiter is in-process/in-memory only; DB/volume/backups are not encrypted by the application; no automatic retention for most tables. Pre-audit: no SOC 2 / ISO 27001 certification or third-party penetration test. |
+| **Control plane** | Self-hostable API (`packages/control-plane/src/server.ts`, default `127.0.0.1:4100`). Auth: scrypt passwords, HttpOnly session cookie + double-submit CSRF, hashed bearer tokens, OAuth PKCE, OIDC discovery/JWKS with role mapping, inbound SCIM, optional TOTP MFA sealed under `DIRGHA_MASTER_KEY`; roles enforced per endpoint (`packages/control-plane/src/auth/`, `docs/security/OVERVIEW.md` §2). Approval queue defaults to 45 s, late decision `410`, signed decisions, append-only audit, built-in TOTP approval step-up proof verification (WebAuthn is injected). Policy packs `packages/control-plane/src/policies/packs.ts`; workspace keys sealed AES-256-GCM (`packages/control-plane/src/policies/keys.ts`). Org policy lock `/etc/dirgha/policy.json` / `DIRGHA_ORG_POLICY` fails closed and cannot be weakened by flags (`docs/ENTERPRISE_STACK.md` §3). | Single SQLite writer, no HA/failover ([ADR-0001](../adr/0001-single-writer-sqlite.md)); no SAML or WebAuthn/passkeys (step-up accepts password or TOTP; TOTP approval proofs are verified in-tree, the per-approval WebAuthn verifier is injected, with no in-tree WebAuthn verifier); rate limiter is in-process with persisted counters; automatic retention covers expired approvals, dead sessions/invites/shares, expired single-use states and idempotency keys, closed rate-limit and lockout windows, fired timers, delivered provider-event and billing-webhook dedupe rows, terminal contact submissions, the event replay stream and the cost ledger, all journaled; traces, evidence bundles, run records, audit chains, billing orders and pilot records are retained by design; DB/volume/backups are not encrypted by the application. Pre-audit: no SOC 2 / ISO 27001 certification or third-party penetration test. |
 | **External modules** (Hetu, Arniko, TwinSight, Abundance, Machine Mail, Sancho) | Separate repositories/processes, installed independently; Dirgha does not auto-install or start them (`docs/MODULES.md`). They interact only through documented adapter contracts (Guard adapter contract in `docs/GUARD.md` §4; approval inputs in `src/approvals/adapters.ts`; receipt/trust-store hooks; `AnchorHook`). Module rules merge under deny-wins and cannot weaken built-in denies. | Dirgha cannot enforce what an external module does outside the adapter boundary; no cross-repo ticket portability (Lokahi Python digest differs from Dirgha S2 digest; TS `lokahi.s2.v1` and Rust approval are not interchangeable); TwinSight is not in this tree at all; Arniko/Hetu versions drift (see `docs/MODULES.md`). |
 
 **Accepted ADRs and their status in this tree.** [`001-dependency-pinning.md`](001-dependency-pinning.md)
@@ -355,7 +406,7 @@ tree), [`../adr/0001-single-writer-sqlite.md`](../adr/0001-single-writer-sqlite.
 | Out-of-scope file read/write | Built-in path rules (`read-outside-cwd`, `write-outside-cwd`, etc.), canonical path checks, bwrap read-only root | Same-user parent-directory replacement races; reparse-point checks reduce but do not eliminate |
 | Secret exfiltration | Secret-in-argument rules, `privacy_mask_text` (limited pattern masker), built-in secret scanner, env scrub | Masker is not a comprehensive PII detector; ambient secrets in same-user processes remain reachable |
 | SSRF / cloud metadata | Gate screens metadata addresses and risky network targets; bwrap denies network by default; SSRF-safe fetch for integration clients | No egress domain allowlist/proxy |
-| Unapproved or replayed critical (S2) action | Ed25519 signature over exact action + timestamp + nonce; trusted approver key config; replay nonce ledger; expiry; quorum verifier available (`verifyUnifiedApproval`) and enforced on the local approval center (m-of-n votes, durable waiter) | Interactive S2 prompt is single-approver; control-plane queue does not enforce quorum; cross-approval nonce durability and TS/Rust wire formats differ |
+| Unapproved or replayed critical (S2) action | Ed25519 signature over exact action + timestamp + nonce; trusted approver key config; replay nonce ledger; expiry; quorum verifier available (`verifyUnifiedApproval`) and enforced on the local approval center (m-of-n votes, durable nonce ledger, durable waiter) and on the control-plane queue (m-of-n votes from SQLite, S2 ticket verification against a configured approver ring with a durable nonce ledger) | Interactive S2 prompt is single-approver; without an approver ring control-plane votes are server-signed only; TS/Rust wire formats differ |
 | Tampered or truncated evidence | Signed receipts, hash chain, Merkle checkpoints, signed checkpoint chain, trust store, offline verify; Guard decision log can embed per-record receipts and a signed head pin (`count` + `head`) | Local TOFU can be defeated by same-user rollback; Guard receipts/pin exist only when a signing identity is configured; parallel ledgers not interchangeable |
 | Supply-chain compromise | Lockfiles, pinned WASM hash, provenance/SBOM/cosign in release workflow, secret/skill scanners, SARIF ingest | Open advisories in `SECURITY.md` §4; `npm ignore-scripts` off; Rust crate SBOMs not generated; signed desktop installers unproven |
 | Cross-tenant access | Role checks per endpoint, workspace-scoped tokens, membership demotion revocation, SCIM deprovision | One database/volume per deployment; no complete tenant-isolation proof; single writer |
@@ -394,8 +445,12 @@ tree), [`../adr/0001-single-writer-sqlite.md`](../adr/0001-single-writer-sqlite.
    [`RUST-CONVERSION.md`](RUST-CONVERSION.md): two policy/approval implementations (TS/Python
    upstream), three copies of env scrub during phase 1 (with a real prefix-boundary
    divergence), two approval state machines and persistence formats, two receipt schemas
-   (`dirgha.receipt/v1` vs `dirgha.host.receipt/v1`) with no cross-language parity vectors and
-   no RFC 8785 JCS module in the Rust workspace, `desktop/src-tauri` being a separate Cargo
+   (`dirgha.receipt/v1` vs `dirgha.host.receipt/v1`) with no single unified schema or
+   cross-schema adapter despite the Rust workspace now having an RFC 8785 JCS module
+   (`crates/dirgha-core/src/jcs.rs`) and shared parity vectors for canonical receipt
+   verification, kind binding, trust store/clock, freshness, replay/`expected`,
+   chain/Merkle/checkpoints, legacy dialects and S2 tickets (`src/receipts/vectors/`,
+   `fixtures/receipts/jcs-parity-v1.json`), `desktop/src-tauri` being a separate Cargo
    workspace, and version drift for bundled/external modules (`docs/MODULES.md`). Mitigation
    for each is one shared fixture/schema tag, fail-closed input validation, a flag with
    fallback, and a parity test in CI before behaviour moves.
@@ -410,19 +465,34 @@ tree), [`../adr/0001-single-writer-sqlite.md`](../adr/0001-single-writer-sqlite.
 
 ## 7. Roadmap
 
-All items below are **planned**; none is claimed as shipped.
+The remaining work is **planned** and is not claimed as shipped; Phase 1 slices that have
+shipped are marked **implemented** with the remaining gap named.
 
 ### Phase 1 — unify existing primitives under one contract
 
 - Define the cross-module gate port and evidence port (§3.1, §3.2): every allow/ask/deny
   emits a `dirgha.receipt/v1` receipt; the Guard decision log either becomes signed or is
   folded into the receipt chain; `dirgha.guard.decision-log.v1` stays readable and verified.
+  **Partly implemented:** the TS Guard decision log embeds canonical `guard.decision`
+  receipts when a signer is configured, supports a signed head pin, and is constructed by
+  default product entry points through `createDefaultGuardDecisionLog` (signed when a local
+  Dirgha ID key exists, unsigned otherwise); the cross-module gate port, native Rust gate
+  receipts and folding the Guard log into the receipt chain remain planned.
 - Make `verifyUnifiedApproval` the runtime quorum path for `effect: "ask"` and S2, with
   configurable `{m, n, ttlSeconds}` presets and real step-up verifiers behind
   `StepUpVerifier`; keep the 45 s single-approver preset as configuration.
+  **Partly implemented:** `verifyUnifiedApproval` is the runtime verifier in the local
+  approval store, durable waiter, TUI quorum prompt, SDK gate and control-plane quorum
+  votes (§3.3); the TUI still defaults to the 45 s single-approver preset when no quorum is
+  configured, and the in-tree step-up verifier remains a presence check for non-TOTP methods
+  with TOTP verified on the control plane.
 - Port canonical `dirgha.receipt/v1` verification (including RFC 8785 canonicalization) to
   `crates/dirgha-core` and run it against `src/receipts/vectors/receipts-v1.json` before any
   Rust surface signs or verifies canonical receipts.
+  **Implemented (verification):** Rust now verifies canonical receipts, kind binding,
+  trust-store/clock policy, freshness, replay/`expected`, chain/Merkle checkpoints, legacy
+  dialects and the pure S2 ticket verifiers against the shared corpora (§3.2); schema
+  unification with `dirgha.host.receipt/v1` and Rust runtime wiring remain planned.
 - Add a single parity corpus for the Python desktop policy engine against the TS/Rust gate;
   keep one authoritative enforcer per path, the other advisory until parity is green.
 - Gate: parity tests green, no surface emits a second receipt/approval schema, offline verify
@@ -446,8 +516,9 @@ All items below are **planned**; none is claimed as shipped.
   Guard obligations (e.g. high-severity finding blocks a release action), binding the
   finding fingerprint into the receipt; external `github.com/Dirgha-AI/arniko` and in-repo
   `crates/arniko-audit` share the same normalized output. First slice implemented as
-  proposal-only: `src/security/findings-to-rule.ts` (approval-gated, receipted; see
-  `docs/GUARD.md` §7). Automatic decision input and fingerprint binding are still open.
+  proposal-only: `src/security/findings-to-rule.ts`, exposed through `dirgha scan propose` /
+  `dirgha scan apply` (approval-gated, receipted; see `docs/GUARD.md` §7). Automatic
+  decision input and fingerprint binding are still open.
 - **TwinSight → verification/policy module:** consume TwinSight counterfactual/dual-oracle
   results as a verification signal for computer-use actions, alongside the Savvy adapter
   (`createSavvyGuardAdapter`) and the computer-use policy boundary; honesty-check evidence
@@ -455,25 +526,27 @@ All items below are **planned**; none is claimed as shipped.
 - **Witness (Hetu) → checkpoints:** implement `AnchorHook` / `anchorVerifier` against Hetu
   checkpoints and witness quorum; anchor references stay bound in signed checkpoints and
   verify offline.
-- **Pay, Mail, Health:** wire the documented adapters (`mailSendApprovalInput`,
-  `sanchoTwoStepApprovalInput`, `spend` action/approval kind) through the unified ports so
-  every module action produces the same decision, approval and receipt trail.
+- **Pay, Mail, Health:** wire the documented adapters (`createSpendAdapter`,
+  `createMailAdapter`, `mailSendApprovalInput`, `sanchoTwoStepApprovalInput`)
+  through the unified ports so every module action produces the same decision,
+  approval and receipt trail.
 
 ## 8. Honest gaps — design vs implemented today
 
 | Area | Implemented today | Design / planned / not covered |
 |---|---|---|
 | One security plane | Separate verified primitives: Guard TS engine + WASM gate, receipts TS, approvals TS, sandbox tiers, Rust gate/ledger/hostd | No single runtime contract yet; TS kernel, Python sidecar and Rust crates still run parallel policy, approval and ledger implementations (`RUST-CONVERSION.md` §1; `src/evidence/SURFACES.md`) |
-| Gate → receipt | TS Guard decisions can embed canonical `guard.decision` receipts in the hash-chained decision log; Ed25519 head pins (`count` + `head`) make prefix truncation detectable; receipts exist for decisions/audit/bundles | WASM/Rust gate decisions do not emit canonical receipts yet; pin distribution/anchoring and one cross-module gate port are **planned** |
-| Approval quorum | `verifyUnifiedApproval` m-of-n verification + presets + step-up hook; canonical record model; quorum votes in the local approval store (deny-wins, distinct approver, expiry, restart replay) verified on every vote; durable `ApprovalWaiter` re-verifies before proceeding; control-plane queue | Interactive TUI prompt stays single-approver 45 s; the control-plane queue does not enforce quorum; default step-up verifier is a placeholder; cross-approval nonce durability, TS `lokahi.s2.v1` vs Rust BLAKE3 approval interchange and mobile adapter wiring open |
-| Receipts | Canonical `dirgha.receipt/v1` TS with vectors, chain, Merkle, checkpoints, trust store; Rust `dirgha.host.receipt/v1` separate | No Rust canonical JCS/verification parity yet; Rust host ledger and TS chain are not interchangeable; no network anchoring |
-| Scan | In-repo normalizer/SARIF/VEX (`crates/arniko-audit`), secret scanner, pre-commit/agent-output hooks, control-plane SARIF/CycloneDX/OpenVEX/CSAF ingest, proposal-only findings→Guard rule path with approval gate and receipts (`src/security/findings-to-rule.ts`) | Scan findings do not yet feed Guard decisions automatically and the scan CLI does not invoke the proposal path; external Arniko version drift; not every dependency set scanned in CI |
-| Red team (self-audit) | `src/redteam/`: signed scope gate (owned paths, loopback origins, sandbox fixtures; expiry and iteration/spend caps; hash-chained scope ledger), campaign orchestrator with persisted state, budget halts and one chained canonical campaign receipt per stage transition; the v1 AppSec fixture campaign runs find→prove and its artifact verifies offline | Attack-class probe catalog, mutation engine, heal proposal, re-attack gate and self-modification archive are **planned**; gate/attack/heal/re-attack/learn stages report `not_attempted`; no attack-success-rate claim yet |
+| Guard ↔ WASM gate parity | Frozen 87-case cross-engine corpus (`fixtures/guard/gate-parity-v1.json`) run through the TS Guard and the pinned `lokahi_gate.wasm`; `docs/validation/evidence/gate-parity.json` records both verdicts and classifies every divergence (v1: 17 agreements, 70 named divergences, 0 real bugs, 0 gate failures) | The engines implement different policies: the WASM gate has no workspace-boundary, audit-key or default-deny rules; the C ABI carries no approval material, so every S2-critical payload denies; `SEC-007` is lexical (`.ssh/x/../id_rsa` evades it). The Guard has no content-scanning rules (injection, SSRF, exfiltration, raw secrets) |
+| Gate → receipt | TS Guard decisions can embed canonical `guard.decision` receipts in the hash-chained decision log, and default product entry points construct that log through `createDefaultGuardDecisionLog` (signed when a local Dirgha ID key exists, unsigned otherwise); Ed25519 head pins (`count` + `head`) make prefix truncation detectable; the bundled WASM verdict is receipted by `enforceWasmGate` when a log is supplied; receipts exist for decisions/audit/bundles | Native Rust gate decisions do not emit canonical receipts yet; pin distribution/anchoring and one cross-module gate port are **planned** |
+| Approval quorum | `verifyUnifiedApproval` m-of-n verification + presets + step-up hook; canonical record model; quorum votes in the local approval store (deny-wins, distinct approver, expiry, restart replay, durable S2 ticket-nonce ledger projected from the hash-chained log) verified on every vote; durable `ApprovalWaiter` re-verifies before proceeding; the SDK gate creates a digest-bound canonical record and re-verifies m-of-n votes before allowing an irreversible action; the interactive TUI prompt (Ink bus and readline fallback) creates the same digest-bound record when configured, lets the keypress deny only, and re-verifies before approving; control-plane queue enforces m-of-n from persisted votes and verifies S2 tickets against a configured approver ring (durable nonce ledger, ticket metadata persisted) | Without an approver ring the control-plane vote is server-signed only; the control-plane per-approval proof verifier is an injected contract (built-in TOTP approval proof verification; no in-tree WebAuthn/passkey verifier; the default hook remains a presence check for other methods); high-risk control-plane approve decisions require a fresh session step-up (password or TOTP); TS `lokahi.s2.v1` vs Rust BLAKE3 approval interchange open; control-plane decide enforces an atomic `baseVersion` compare-and-set (409 `approval_changed`, no mutation); mobile control-plane bridge implemented (prefers DTO `version`, renders `cancelled`) |
+| Receipts | Canonical `dirgha.receipt/v1` TS with vectors, chain, Merkle, checkpoints, trust store; Rust canonical verification parity (JCS, receipt/kind binding, trust store/clock, freshness, replay/`expected`, chain/Merkle, legacy dialects, pure S2 ticket verifiers) against the same shared vectors; Rust `dirgha.host.receipt/v1` separate | Two receipt schemas remain (Rust host ledger and TS chain are not interchangeable; schema unification planned); Rust runtime wiring and approval store remain TS/Python; async anchor publishing and legacy audit/decision chain adapters remain TS-only; no network anchoring |
+| Scan | In-repo normalizer/SARIF/VEX (`crates/arniko-audit`), secret scanner, pre-commit/agent-output hooks, control-plane SARIF/CycloneDX/OpenVEX/CSAF ingest, proposal-only findings→Guard rule path with approval gate and receipts (`src/security/findings-to-rule.ts`), exposed through `dirgha scan propose` / `dirgha scan apply` | Scan findings do not yet feed Guard decisions automatically and `dirgha scan` does not auto-propose; external Arniko version drift; not every dependency set scanned in CI |
+| Red team (self-audit) | `src/redteam/`: signed scope gate (owned paths, loopback origins, sandbox fixtures; expiry and iteration/spend caps; hash-chained scope ledger), campaign orchestrator with persisted state, budget halts and one chained canonical campaign receipt per stage transition; the v1 AppSec fixture campaign runs find→prove→gate→attack→heal→re-attack→learn and its artifact verifies offline; the append-only self-modification archive records accepted upgrades and rollbacks as signed, approval-bound hash-chained receipts and verifies offline, exposed through `dirgha redteam archive list|verify|record|rollback` | No mutation engine yet; the archive records self-modifications but does not apply patches; no attack-success-rate claim yet |
 | TwinSight | External workspace/repo only; not in this repository; Savvy gate adapter and dry-run computer-use spike exist in-repo | No TwinSight code, path or public URL in this repo; honesty-check integration as a policy/verification module is **planned** |
 | Witness (Hetu) | `AnchorHook`, checkpoint `anchor` field, `verifyLedger` anchorVerifier, Rust `Anchor`/`verify_anchored_run` | External repo, version unknown; no concrete witness/network anchoring; hook only |
-| Sandbox / exec | Linux bwrap tier verified with red-team report; seatbelt; Python Job Object lifetime-only; TS capability matrix; egress allowlist policy layer (default-deny parse/validate, per-tier `enforced`/`not-enforced`/`unavailable` reporting, matrix serialization); hostd declares `CONTAINMENT_NONE`; the Python sidecar can call `dirgha-hostd scrub-env` behind the opt-in `DIRGHA_RUST_EXEC_ENV` flag, with every failure falling back to Python and logging one reason (`app_server/env_scrub.py`); the frozen sidecar build can copy the release `dirgha-hostd` beside the sidecar executable (`DIRGHA_BUNDLE_HOSTD=1`/`auto` or a prebuilt `DIRGHA_HOSTD_BIN`, fail-closed on a missing/truncated artifact) and runtime resolution prefers that bundled copy over `PATH` — unit-tested, not yet proven end-to-end in a packaged installer (`desktop/scripts/build-sidecar.py`) | No microVM tier; no OS-level per-destination egress filtering (policy layer narrows to full deny and reports `not-enforced`; enforcement planned per tier); no egress proxy; no per-session secret broker; no snapshot/restore; Windows Python sandbox does not fence writes or network; landlock-stub and windows-unavailable report unavailable |
-| Control plane | Auth (password/session/bearer/OAuth/OIDC/SCIM/TOTP), RBAC, approvals, audit export, policy packs, org lock | No HA (single SQLite writer), no SAML/WebAuthn/passkeys/session step-up/lockout, rate limits persisted to SQLite with a write-through in-memory fast path (single-writer; fail-closed to the in-memory limit plus a logged error on store failure), automatic batched and journaled retention for expired approvals, rotated audit exports and closed rate-limit windows only, no app-level encryption of DB/volume/backups, no retention for traces/users/policies or the retention journal |
-| External modules | Manifest records presence/versions honestly; adapters/contracts documented for Mail and Sancho; Pay spend adapter wired in-repo (`src/pay`: Guard `spend` action + `spend` approval kind + canonical receipts, injected `PayRailClient`, fake client for offline tests) | Modules are installed and run independently; Dirgha cannot enforce their internals; Pay live settlement is external, no real rail in this tree; adapter wiring for Mail/Health is **planned** |
+| Sandbox / exec | Linux bwrap tier verified with red-team report; seatbelt; Python Job Object lifetime-only; TS capability matrix; egress allowlist policy layer (default-deny parse/validate, per-tier `enforced`/`not-enforced`/`unavailable` reporting, matrix serialization); hostd declares `CONTAINMENT_NONE`; the Python sidecar can call `dirgha-hostd scrub-env` behind the opt-in `DIRGHA_RUST_EXEC_ENV` flag, with every failure falling back to Python and logging one reason (`app_server/env_scrub.py`); the frozen sidecar build can copy the release `dirgha-hostd` beside the sidecar executable (`DIRGHA_BUNDLE_HOSTD=1`/`auto` or a prebuilt `DIRGHA_HOSTD_BIN`, fail-closed on a missing/truncated artifact) and runtime resolution prefers that bundled copy over `PATH` — unit-tested, not yet proven end-to-end in a packaged installer (`desktop/scripts/build-sidecar.py`) | No microVM tier; no OS-level per-destination egress filtering (policy layer narrows to full deny and reports `not-enforced`; enforcement planned per tier); no egress proxy; per-session secret broker is in-process only (no external vault/KMS, no OS keyring, no rotation; durable-runner and Python sidecar paths not wired); no snapshot/restore; Windows Python sandbox does not fence writes or network; landlock-stub and windows-unavailable report unavailable |
+| Control plane | Auth (password/session/bearer/OAuth/OIDC/SCIM/TOTP), RBAC, approvals (m-of-n quorum from persisted votes; S2 ticket verification for quorum votes when an approver ring is configured, with a durable nonce ledger), audit export, policy packs, org lock, persistent failed-login lockout (SQLite, fail-closed), session step-up enforced for high-risk approvals | No HA (single SQLite writer), no SAML/WebAuthn/passkeys, rate limits persisted to SQLite with a write-through in-memory fast path (single-writer; fail-closed to the in-memory limit plus a logged error on store failure), automatic batched and journaled retention for expired approvals, rotated audit exports and closed rate-limit windows only, no app-level encryption of DB/volume/backups, no retention for traces/users/policies or the retention journal |
+| External modules | Manifest records presence/versions honestly; adapters/contracts documented for Mail and Sancho; Pay spend adapter wired in-repo (`src/pay`: Guard `spend` action + `spend` approval kind + canonical receipts, injected `PayRailClient`, fake client for offline tests); Mail send adapter wired in-repo (`src/mail`: Guard `network` action under `tool: "mail_send"` + `mail_send` approval kind + canonical receipts, injected `MailClient`, fake client for offline tests); approval request creation wired in-repo for both (`requestPayApproval` / `requestMailApproval`, digest-bound to the record each adapter verifies) | Modules are installed and run independently; Dirgha cannot enforce their internals; Pay live settlement and Mail live delivery are external, no real rail or mail client in this tree; adapter wiring for Health is **planned** |
 | Trust model | Fail-closed defaults, TOFU audit anchors, trusted-key override, org lock | Same-OS-user attacker is inside the boundary; local TOFU can be defeated by rollback of workspace + external metadata; ADR-004 trust levels have no implementation path in this tree; ADR-002 mesh module absent |
 | Compliance | Evidence an auditor can check offline; pre-audit status stated | No SOC 2 / ISO 27001 certification, no third-party penetration test, no legal-adequacy or compliance guarantee; a valid receipt proves integrity and authorship, not that a decision was wise |
 

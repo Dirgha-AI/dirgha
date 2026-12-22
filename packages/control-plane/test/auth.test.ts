@@ -108,17 +108,23 @@ test("a wrong password and an unknown email both return 401 invalid_credentials"
   assert.equal(wrongBody.error.message, ghostBody.error.message);
 });
 
-test("login is rate limited to 10 failed attempts per email per minute", async () => {
+test("login locks an email after 5 failed attempts and answers 429 with Retry-After", async () => {
   const email = "bruteforce@example.com";
   await registerUser(server, email);
 
-  for (let attempt = 0; attempt < 10; attempt += 1) {
+  // The default durable email lockout allows 5 failures; the crossing attempt is
+  // refused immediately with 429 + Retry-After.
+  for (let attempt = 0; attempt < 4; attempt += 1) {
     const result = await loginUser(server, email, `wrong-password-${attempt}`);
     assert.equal(result.status, 401);
   }
-  const limited = await loginUser(server, email);
-  assert.equal(limited.status, 429);
-  assert.equal((limited.body as unknown as { error: { code: string } }).error.code, "rate_limited");
+  const locked = await loginUser(server, email, "wrong-password-5");
+  assert.equal(locked.status, 429);
+  assert.equal((locked.body as unknown as { error: { code: string } }).error.code, "account_locked");
+  const retryAfter = Number(locked.headers.get("retry-after"));
+  assert.ok(retryAfter > 0, `expected Retry-After, got ${locked.headers.get("retry-after")}`);
+  const stillLocked = await loginUser(server, email);
+  assert.equal(stillLocked.status, 429);
 });
 
 test("auth/me requires a credential and lists the caller's workspaces", async () => {

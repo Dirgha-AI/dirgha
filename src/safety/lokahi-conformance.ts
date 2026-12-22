@@ -166,6 +166,12 @@ export function computeActionHash(tool: string, input: unknown): string {
 export function createS2ApprovalToken(opts: {
   tool: string;
   input: unknown;
+  /**
+   * Optional precomputed action digest to bind instead of
+   * `computeActionHash(tool, input)`, for approvers whose contract is defined
+   * over a digest directly (e.g. a patch SHA-256 in the RedTeam archive).
+   */
+  actionHash?: string;
   approverId: string;
   approverPrivateKeyPem: string;
   ttlSeconds?: number;
@@ -176,12 +182,16 @@ export function createS2ApprovalToken(opts: {
   const privKey = createPrivateKey(opts.approverPrivateKeyPem);
   const pubDer = createPublicKey(privKey).export({ type: "spki", format: "der" });
   const fingerprint = sha256Hex(pubDer);
+  const actionHash = opts.actionHash ?? computeActionHash(opts.tool, opts.input);
+  if (typeof actionHash !== "string" || !/^[0-9a-f]{64}$/.test(actionHash)) {
+    throw new Error("actionHash must be 64 lowercase hex characters");
+  }
 
   const unsigned = {
     ticketVersion: "lokahi.s2.v1" as const,
     nonce: randomBytes(16).toString("hex"),
     tool: opts.tool,
-    actionHash: computeActionHash(opts.tool, opts.input),
+    actionHash,
     approverId: opts.approverId,
     approverKeyFingerprint: fingerprint,
     issuedAt: now.toISOString(),

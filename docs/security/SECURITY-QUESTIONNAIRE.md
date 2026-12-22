@@ -25,7 +25,7 @@ Companion pages: `docs/security/OVERVIEW.md`, `docs/security/QUESTIONNAIRE.md`,
 | 4 | Policy enforcement and approvals | Verified-with-file core; Partial limits |
 | 5 | Sandboxing | Partial (Linux bwrap verified; other tiers limited or unavailable) |
 | 6 | Receipts, audit evidence and offline verification | Verified-with-file core; Partial retention/anchoring limits |
-| 7 | Access control, authentication, MFA, SSO | Partial (RBAC/OIDC/SCIM/TOTP verified; no SAML/passkeys/lockout) |
+| 7 | Access control, authentication, MFA, SSO | Partial (RBAC/OIDC/SCIM/TOTP, session step-up and lockout verified; no SAML/passkeys) |
 | 8 | Tenancy and high availability | Partial tenancy; Gap HA |
 | 9 | Dependency and supply-chain security | Partial |
 | 10 | Vulnerability disclosure | Verified-with-file (targets published; no support window) |
@@ -591,28 +591,46 @@ the same OS user is inside the trust boundary.
 | Generic OIDC SSO | Discovery document, JWKS signature check, `iss`/`aud`/`azp`/`exp`/`iat`/`nbf`/`nonce`, 60 s skew; boolean-true `email_verified` required (claim name configurable, e.g. Entra ID `xms_edov`); group claims map to roles (`OIDC_ROLE_MAP`), `owner` refused from claims, default role `viewer`/`approver` never escalates; back-channel logout served only when the provider advertises support, otherwise 404 and the session ends by logout or expiry | Verified-with-file |
 | Inbound SCIM 2.0 | `/scim/v2/…` Users and Groups scoped to one configured workspace (`DIRGHA_SCIM_WORKSPACE_ID` + `DIRGHA_SCIM_BEARER_TOKEN`; `503` until both set); can never grant `owner`; deprovision (`active=false`) removes membership, drops SSO grant and revokes live sessions; no outbound SCIM client | Verified-with-file |
 | TOTP MFA | Optional per-user RFC 6238 TOTP (`/api/v1/auth/mfa/enroll|activate|status|disable`, `/api/v1/auth/login/mfa`); secret sealed AES-256-GCM with `DIRGHA_MASTER_KEY`; recovery codes SHA-256 hashed; single-use 5-minute challenge, 5 attempts; `503 master_key_unconfigured` without master key; login unchanged for users without MFA | Verified-with-file |
+| Session step-up | `POST /api/v1/auth/step-up` accepts exactly one of the account password or a fresh TOTP code (`totpCode`, or `method=totp` + `code`), persists `sessions.step_up_at`, and high-risk approval approves (`high`/`critical` default, 300 s TTL) fail closed with `403 step_up_required` without fresh browser-session re-authentication; deny decisions are never blocked; failed password/TOTP attempts count toward the login lockout buckets | Verified-with-file |
+| Failed-login and approval step-up lockout | Persistent SQLite `login_lockouts`: per normalized email and per client IP buckets (`DIRGHA_AUTH_LOCKOUT_*`; default enabled, 5 per email, 20 per IP, 900 s window and lockout) plus a separate per-user `approval-stepup:<userId>` bucket; the Nth failure is `429 account_locked` with `Retry-After`; a store read failure fails closed (`429 lockout_unavailable`); not covered: OAuth/OIDC/SCIM logins, local CLI approvals, account-unlock UI | Verified-with-file |
 
 **Status:** Verified-with-file (for the methods listed)
 
 **Evidence:** `packages/control-plane/src/auth/passwords.ts`,
 `sessions.ts`, `oauth.ts`, `oidc-routes.ts`, `oidc-discovery.ts`,
-`oidc-tokens.ts`, `oidc-roles.ts`, `scim.ts`, `scim-routes.ts`, `mfa.ts`;
-`packages/control-plane/test/mfa.test.ts`; `docs/deploy/env.md`;
-`docs/security/OVERVIEW.md` §2.1; `docs/AGENT-INTEGRATION.md` §3.3.
+`oidc-tokens.ts`, `oidc-roles.ts`, `scim.ts`, `scim-routes.ts`, `mfa.ts`,
+`routes.ts`, `lockout.ts`; `packages/control-plane/src/approvals/step-up.ts`,
+`stepup-lockout.ts`, `totp-stepup.ts`;
+`packages/control-plane/test/mfa.test.ts`,
+`packages/control-plane/test/auth-lockout.test.ts`,
+`packages/control-plane/test/approval-step-up.test.ts`; `docs/deploy/env.md`;
+`docs/security/OVERVIEW.md` §2.1; `docs/AGENT-INTEGRATION.md` §3.3;
+`docs/APPROVALS.md`.
 
 ### Q7.3 — Which identity features are absent?
-**Answer.** SAML 2.0, WebAuthn/passkeys, session-level step-up
-re-authentication, SSO-enforced MFA, account lockout and session-anomaly or
-privileged-action re-authentication are not implemented. The approval
-`stepUp` default verifier is a placeholder hook (method + ≥8-character proof),
-not a real WebAuthn/TOTP verifier. Password policy is length-only; formal
-complexity/reuse/expiry must be enforced at the IdP if required.
+**Answer.** The remaining identity gaps are SAML 2.0, WebAuthn/passkeys,
+SSO-enforced MFA, session-anomaly detection, an account-unlock UI, and a
+generic privileged-action re-authentication beyond the approval step-up.
+Session-level step-up re-authentication is implemented for high-risk
+control-plane approvals (`packages/control-plane/src/approvals/step-up.ts`;
+`POST /api/v1/auth/step-up` accepts the account password or TOTP), and
+persistent failed-login and approval step-up lockout is implemented
+(`packages/control-plane/src/auth/lockout.ts`,
+`packages/control-plane/src/approvals/stepup-lockout.ts`; SQLite
+`login_lockouts`; defaults 5 per email / 20 per IP, 900 s window and
+lockout). For approval `stepUp` methods other than the built-in TOTP verifier
+(`packages/control-plane/src/approvals/totp-stepup.ts`), the default hook is
+a presence/shape check (method + ≥8-character proof), not a real WebAuthn
+verifier; no WebAuthn/passkey verifier ships in-tree. Password policy is
+length-only; formal complexity/reuse/expiry must be enforced at the IdP if
+required.
 
 **Status:** Gap
 
 **Evidence:** `docs/security/OVERVIEW.md` §2.1;
-`docs/security/SOC2-GAP.md` §1; `docs/APPROVALS.md` "Remaining UN4
-follow-ups"; `docs/security/QUESTIONNAIRE.md` rows 2, 7.
+`docs/security/SOC2-GAP.md` §1; `docs/APPROVALS.md` "Approval step-up proof
+lockout"; `packages/control-plane/README.md` "Failed-login lockout and
+approval step-up"; `docs/security/QUESTIONNAIRE.md` rows 2, 7.
 
 ### Q7.4 — What is the RBAC model and how is tenant authorization enforced?
 **Answer.** Four ordered roles — `owner` > `admin` > `approver` > `viewer` —
@@ -638,16 +656,29 @@ never deletes open requests and deletes at most 500 rows per call.
 gated"; `docs/security/TENANCY.md`; `docs/security/OVERVIEW.md` §2.2, §3.
 
 ### Q7.5 — What rate limiting and abuse controls exist?
-**Answer.** An in-process, in-memory sliding-window limiter per client address
-or email on public routes (pilot intake, leads, shares, contact, IdP auth
-attempts; e.g. intake defaults 5 per address and 3 per contact email per 10
-minutes). Counters reset on restart and are not shared across processes. There
-is no WAF, bot management or edge abuse control in-tree; treat the limiter as
-defense-in-depth, not a boundary. There is no account lockout.
+**Answer.** A sliding-window limiter per client address or email on public
+routes (pilot intake, leads, shares, contact, IdP auth attempts; e.g. intake
+defaults 5 per address and 3 per contact email per 10 minutes), persisted
+write-through to SQLite (`rate_limit_hits`) with an in-memory fast path so a
+restart does not hand out a fresh budget (`DIRGHA_RATE_LIMIT_PERSIST=0` keeps
+counters in-process only). Separately, failed-login and approval step-up
+lockout is persisted in SQLite (`login_lockouts`;
+`packages/control-plane/src/auth/lockout.ts`,
+`packages/control-plane/src/approvals/stepup-lockout.ts`): defaults are
+enabled, 5 failures per normalized email, 20 per client IP, 900 s window and
+900 s lockout, with `429 account_locked` + `Retry-After`; a store read failure
+fails closed (`429 lockout_unavailable`). OAuth/OIDC/SCIM logins and the local
+CLI approval store are not covered by lockout. There is no WAF, bot management
+or edge abuse control in-tree; treat the limiter as defense-in-depth, not a
+boundary.
 
 **Status:** Partial
 
 **Evidence:** `packages/control-plane/src/http/rate-limit.ts`;
+`packages/control-plane/src/auth/lockout.ts`;
+`packages/control-plane/src/approvals/stepup-lockout.ts`;
+`packages/control-plane/README.md` "Persisted rate limits and automatic
+retention", "Failed-login lockout and approval step-up";
 `docs/deploy/env.md` (`DIRGHA_PILOT_INTAKE_LIMIT`,
 `DIRGHA_PILOT_INTAKE_EMAIL_LIMIT`); `docs/security/QUESTIONNAIRE.md` row 25;
 `docs/pilot-operations.md` §1; `docs/security/SOC2-GAP.md` §1.
@@ -712,10 +743,12 @@ repository. Host loss is downtime until the volume is restored elsewhere.
 **Answer.** `DurableRunner` journals state, resumes from the last durable
 checkpoint and reclaims abandoned leases. The lease-expiry crash-recovery test
 (`packages/control-plane/test/runner-crash-recovery.test.ts`) is committed with
-an injected fake clock, but no CI workflow runs `npm run test:control-plane`
-yet, so it is not gated. There is no chaos/fault-injection test against a real
-process kill and no multi-host failover: recovery is lease expiry on one host
-with one SQLite writer.
+an injected fake clock and runs in CI (`control-plane-runner-tests`), but no CI
+workflow runs the full `npm run test:control-plane` glob (~100 files); the
+security-critical approval, lockout and retention suites are gated separately
+by `control-plane-security-tests` (`npm run test:security`). There is no
+chaos/fault-injection test against a real process kill and no multi-host
+failover: recovery is lease expiry on one host with one SQLite writer.
 
 **Status:** Partial
 
@@ -884,15 +917,17 @@ wording"; `docs/security/SOC2-GAP.md`; `docs/safety.md` "Limits";
 (Security CC1–CC7, Availability A1, Confidentiality C1, Processing Integrity
 PI1, Privacy P1–P8). Documented evidence includes pinned release change
 control, OIDC/OAuth/SCIM/RBAC, hashed credential storage, digest-bound
-approvals, the fail-closed WASM gate, offline-verifiable signed receipts, scan
-evidence ingest and an advisory register. Documented gaps include missing
-WebAuthn/SAML/step-up/lockout, in-process-only rate limiting, pattern-based
-gate without an independent assessment, no HA, application-level encryption
-absent for DB/volume/backups, limited secret masking, no per-tenant keys or
-cryptographic erasure, no automatic retention for most tables, no workspace
-delete endpoint, no DPA/sub-processor list for a hosted service in-tree, no
-privacy notice beyond telemetry, no data-subject request workflow, and no legal
-hold or deletion audit log.
+approvals, the fail-closed WASM gate, offline-verifiable signed receipts,
+persistent failed-login and approval step-up lockout, high-risk approval
+session step-up, scan evidence ingest and an advisory register. Documented
+gaps include missing WebAuthn/SAML, SSO-enforced MFA, session-anomaly
+detection and an account-unlock UI, pattern-based gate without an independent
+assessment, no HA, application-level encryption absent for DB/volume/backups,
+limited secret masking, no per-tenant keys or cryptographic erasure, no
+automatic retention for most tables, no workspace delete endpoint, no
+DPA/sub-processor list for a hosted service in-tree, no privacy notice beyond
+telemetry, no data-subject request workflow, and no legal hold or deletion
+audit log.
 
 **Status:** Partial
 
@@ -960,13 +995,17 @@ files and scheduling are operator duties)
 
 ### Q12.3 — Is the restore drill tested, and what remains manual?
 **Answer.** `scripts/backup-restore-drill.mjs` (`npm run backup:drill`)
-automates steps 1–4 of the runbook: seed or stage a database, take a real
-bundle, restore it into a scratch directory, then re-check `PRAGMA
-integrity_check`, schema version, row counts and database SHA256 against
-`manifest.json`, deleting both scratch directories afterwards. It stops after
-restore: starting the service, the health check, evidence verification and a
-recorded RTO remain manual. There is no scheduled drill automation and no
-recorded measured RTO in the repository. Without `--db` the script needs
+automates steps 1–5 of the runbook: seed or stage a database, take a real
+bundle, restore it into a scratch directory, re-check `PRAGMA integrity_check`,
+schema version, row counts and database SHA256 against `manifest.json`, then
+start the control-plane server against the restored database on an ephemeral
+localhost port, require `GET /api/v1/health` to answer 200 with a valid JSON
+body, and read a restored workspace and evidence row back through the API. It
+stops the service and deletes every scratch directory afterwards (on success
+and failure) and reports measured durations plus an RTO from restore start to
+healthy. Still manual: cryptographic evidence verification with a trusted key,
+master-key custody and signing smoke tests, off-host copy/retention and a
+production-VM RTO; nothing schedules the drill. Without `--db` the script needs
 `node:sqlite`; when that module is missing it prints an explicit SKIP with the
 reason instead of pretending to pass. The drill is intended quarterly and after
 every schema migration or key-custody change; backups hold personal data and
@@ -1006,9 +1045,15 @@ NDJSON/JSON and never mutates the log.
 including `dirgha_http_requests_total`, `dirgha_http_errors_total` and
 `dirgha_http_request_duration_seconds`. `GET /api/v1/observability/slo?workspaceId=…`
 requires a viewer or higher in that workspace; without `workspaceId` it
-returns a public aggregate without workspace quota/billing data. HTTP request
-counts, error rate and availability are process-wide, not per-workspace;
-latency quantiles cover only a bounded retained window that can be shorter than
+returns a public aggregate without workspace quota/billing data. Top-level HTTP
+request counts, error rate and availability are process-wide (and `status`
+evaluates them); the workspace-scoped response also carries `workspaceMetrics`
+for that workspace's authenticated/authorised HTTP traffic, attributed only
+through the request guards (API token binding or verified workspace membership,
+never raw paths/query/body). Per-workspace series are bounded (LRU workspace
+cap and per-workspace latency window) and are not exposed on `/metrics`;
+unauthenticated or unattributed requests are counted only in process totals.
+Latency quantiles cover only a bounded retained window that can be shorter than
 `windowSeconds`; `null` means unknown and is never substituted with zero. No
 live SLO deployment, dashboard or alerting record is in this repository; the
 endpoint is a snapshot, not a tenant SLA report.

@@ -1,0 +1,10 @@
+{
+  "approved": true,
+  "reason": "quorum_met",
+  "quorumRequired": 2,
+  "quorumMet": 2,
+  "approvers": [
+    "approver:alice",
+    "approver:bob"
+  ]
+}

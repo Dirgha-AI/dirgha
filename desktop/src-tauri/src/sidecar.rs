@@ -1,6 +1,10 @@
+use dirgha_core::exec_env::{
+    scrub_launcher_env as core_scrub_launcher_env, ScrubDelta, APPIMAGE_SCOPED_VARS,
+    INTERPRETER_VARS, PATH_LIST_VARS,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::fmt;
 use std::io::{BufRead, BufReader, Write};
@@ -661,15 +665,15 @@ fn response_result(message: &Value) -> PendingResult {
 }
 
 fn resolve_launch_spec(app: &AppHandle) -> Result<LaunchSpec, BridgeError> {
-    if let Some(configured) = env::var_os("DEEPCODE_APP_SERVER_PATH") {
+    if let Some(configured) = env::var_os("DIRGHA_APP_SERVER_PATH") {
         let path = PathBuf::from(configured);
         if path.is_file() {
-            return Ok(binary_launch(path, "DEEPCODE_APP_SERVER_PATH"));
+            return Ok(binary_launch(path, "DIRGHA_APP_SERVER_PATH"));
         }
         return Err(BridgeError::new(
             "SIDECAR_NOT_FOUND",
             format!(
-                "DEEPCODE_APP_SERVER_PATH does not point to a file: {}",
+                "DIRGHA_APP_SERVER_PATH does not point to a file: {}",
                 path.display()
             ),
             false,
@@ -749,7 +753,7 @@ fn binary_launch(program: PathBuf, source: &str) -> LaunchSpec {
 }
 
 fn database_args() -> Vec<String> {
-    env::var_os("DEEPCODE_DATABASE_PATH")
+    env::var_os("DIRGHA_DATABASE_PATH")
         .filter(|value| !value.is_empty())
         .map(|value| {
             vec![
@@ -760,86 +764,55 @@ fn database_args() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Launcher-scoped variables the Linux AppImage `AppRun` exports. They point
-/// into the mounted `squashfs-root` and break host tools the sidecar spawns.
-const INTERPRETER_VARS: [&str; 3] = ["PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP"];
-const PATH_LIST_VARS: [&str; 3] = ["PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS"];
-const APPIMAGE_SCOPED_VARS: [&str; 8] = [
-    "GTK_DATA_PREFIX",
-    "GTK_EXE_PREFIX",
-    "GTK_PATH",
-    "GTK_IM_MODULE_FILE",
-    "GDK_PIXBUF_MODULE_FILE",
-    "GSETTINGS_SCHEMA_DIR",
-    "GI_TYPELIB_PATH",
-    "GIO_MODULE_DIR",
-];
-
 #[cfg(windows)]
 const PATH_LIST_SEPARATOR: &str = ";";
 #[cfg(not(windows))]
 const PATH_LIST_SEPARATOR: &str = ":";
 
 /// Strip the AppImage launcher environment from the sidecar command before
-/// it is spawned. Mirrors `app_server/env_scrub.py` so the host and the
-/// service agree on what a clean environment is.
+/// it is spawned.
+///
+/// The rules are owned by `dirgha_core::exec_env` — the same module
+/// `dirgha-hostd scrub-env` exposes and the Python sidecar checks itself
+/// against — so the host and the service cannot drift. This function only
+/// applies the delta the shared module returns.
 pub(crate) fn scrub_launcher_env(command: &mut Command) {
     let appdir = env::var("APPDIR").unwrap_or_default();
     scrub_launcher_env_with(command, &appdir, |name| env::var(name).ok());
 }
 
+/// Test seam: the same rules, but reading from `lookup` instead of the
+/// process environment, so tests never mutate the process.
 fn scrub_launcher_env_with(
     command: &mut Command,
     appdir: &str,
     lookup: impl Fn(&str) -> Option<String>,
 ) {
-    for name in INTERPRETER_VARS {
+    let delta = scrub_delta(appdir, &lookup);
+    for name in delta.remove {
         command.env_remove(name);
     }
-    for name in PATH_LIST_VARS {
-        let Some(raw) = lookup(name) else {
-            continue;
-        };
-        if raw.is_empty() {
-            continue;
-        }
-        let kept: Vec<&str> = raw
-            .split(PATH_LIST_SEPARATOR)
-            .filter(|part| !part.is_empty() && !is_appimage_path(part, appdir))
-            .collect();
-        if kept.is_empty() {
-            command.env_remove(name);
-        } else {
-            let filtered = kept.join(PATH_LIST_SEPARATOR);
-            if filtered != raw {
-                command.env(name, filtered);
-            }
-        }
-    }
-    for name in APPIMAGE_SCOPED_VARS {
-        if let Some(value) = lookup(name) {
-            if !value.is_empty() && is_appimage_path(&value, appdir) {
-                command.env_remove(name);
-            }
-        }
+    for (name, value) in delta.set {
+        command.env(name, value);
     }
 }
 
-fn is_appimage_path(value: &str, appdir: &str) -> bool {
-    if value.is_empty() {
-        return false;
-    }
-    if value.contains("squashfs-root") || value.contains("/.mount_") {
-        return true;
-    }
-    let appdir = appdir.trim_end_matches('/');
-    if appdir.is_empty() {
-        return false;
-    }
-    value == appdir
-        || value
-            .strip_prefix(appdir)
-            .is_some_and(|rest| rest.starts_with('/'))
+/// Compute the shared scrub delta for the environment names the rules cover.
+fn scrub_delta(appdir: &str, lookup: &impl Fn(&str) -> Option<String>) -> ScrubDelta {
+    let env: BTreeMap<String, String> = INTERPRETER_VARS
+        .iter()
+        .chain(PATH_LIST_VARS.iter())
+        .chain(APPIMAGE_SCOPED_VARS.iter())
+        .filter_map(|name| lookup(name).map(|value| ((*name).to_owned(), value)))
+        .collect();
+    core_scrub_launcher_env(
+        &env,
+        if appdir.is_empty() { None } else { Some(appdir) },
+        PATH_LIST_SEPARATOR
+            .chars()
+            .next()
+            .expect("the path-list separator is a single character"),
+    )
 }
 
 /// How long to wait for `method`, from the budgets the service sent in its

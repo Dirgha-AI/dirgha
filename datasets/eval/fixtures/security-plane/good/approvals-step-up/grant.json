@@ -1,0 +1,16 @@
+{
+  "grantId": "sug_409a4e9dee164b54a740e122796e29e3",
+  "operatorId": "operator:op-1",
+  "method": "local-confirm",
+  "scope": "action",
+  "approvalId": "apr_3337ba01046d4a269214c0870dbd6f14",
+  "actionDigest": "42375f6ad2466f7b9adf803afda77dbaebe3b1d186ba83a4c5230451b7bb3e75",
+  "workspaceId": "ws_eval",
+  "obtainedAt": "2026-12-01T00:03:00.000Z",
+  "expiresAt": "2026-12-01T00:08:00.000Z",
+  "confirmation": {
+    "explicit": true,
+    "source": "flag",
+    "hostname": "srv1215542"
+  }
+}

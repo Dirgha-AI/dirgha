@@ -21,7 +21,6 @@ import { dirname, join, resolve } from "node:path";
 import { stdout } from "node:process";
 import { constants } from "node:fs";
 import { createRequire } from "node:module";
-import { style, defaultTheme } from "../../tui/theme.js";
 import { fail, isJsonFlag, emitJson, ok } from "../json.js";
 import type { Subcommand } from "./index.js";
 import { getDbTelemetry } from "../../state/db-telemetry.js";
@@ -373,7 +372,7 @@ async function checkMemoryStore(): Promise<CheckResult> {
     // stale entries (id starts with "doctor-probe-" and is followed by
     // digits). Best-effort — failures are silent.
     try {
-      const all = await store.list();
+      const all = await store.listTrusted();
       for (const m of all) {
         if (/^doctor-probe-\d+/.test(m.id)) {
           await store.remove(m.id).catch(() => {});
@@ -642,18 +641,200 @@ async function checkStackStrict(cwd: string): Promise<CheckResult[]> {
   }));
 }
 
-function printTable(results: CheckResult[]): void {
-  stdout.write(style(defaultTheme.accent, "\nDirgha doctor\n\n"));
-  for (const r of results) {
-    const icon =
-      r.status === "pass"
-        ? style(defaultTheme.success, "✓")
-        : r.status === "warn"
-          ? style(defaultTheme.warning, "⚠")
-          : style(defaultTheme.danger, "✗");
-    stdout.write(`  ${icon} ${r.name.padEnd(16)} ${r.detail}\n`);
+// ---------------------------------------------------------------------------
+// Human-readable summary (same contract as `bin/dirgha.mjs`: STATUS,
+// DIAGNOSIS, CHECKS with `fix:` lines, NEXT STEPS).
+//
+// This path is reached with `--v1` and with `--strict` in a stack directory,
+// i.e. exactly the invocations where the launcher hands off to the TypeScript
+// subcommand. `--json` is untouched: the envelope keeps one check object per
+// check with exactly `{name,status,detail}`.
+// ---------------------------------------------------------------------------
+
+/** Minimal ANSI palette — no dependency, opt-in via `color`. */
+const DOCTOR_ANSI = {
+  green: [32, 39],
+  red: [31, 39],
+  yellow: [33, 39],
+} as const;
+
+type DoctorColor = keyof typeof DOCTOR_ANSI;
+
+function paint(color: boolean, name: DoctorColor, text: string): string {
+  if (!color) return text;
+  const [open, close] = DOCTOR_ANSI[name];
+  return `\u001b[${open}m${text}\u001b[${close}m`;
+}
+
+/** Terminal status token: the raw check status in upper case. */
+function humanStatus(status: CheckStatus): "PASS" | "FAIL" | "WARN" {
+  return status === "pass" ? "PASS" : status === "fail" ? "FAIL" : "WARN";
+}
+
+function humanStatusColor(token: string): DoctorColor {
+  if (token === "PASS") return "green";
+  if (token === "FAIL") return "red";
+  return "yellow";
+}
+
+/**
+ * The exact command that clears a non-passing check. Human output only —
+ * never part of the `--json` payload, so the envelope stays byte-compatible.
+ */
+const CHECK_REMEDIATION: Record<string, string> = {
+  node: "Install Node ≥ 20 (https://nodejs.org), then: dirgha doctor",
+  git: "Run inside a git repository, or `git init` first (informational, never gating)",
+  "dirgha-home": "Fix ownership/permissions on ~/.dirgha, then: dirgha doctor",
+  terminal: "Use Windows Terminal or the VS Code terminal, or set DIRGHA_NO_INK=1 for the readline fallback",
+  playwright: "Run: npm install playwright && npx playwright install chromium",
+  lsp: "Install a language server for your language, or ignore — LSP is optional",
+  "disk-space": "Free at least 100 MB under ~/.dirgha, then: dirgha doctor",
+  "session-store": "Check write access under ~/.dirgha/sessions, then: dirgha setup --features",
+  "memory-store": "Check write access under ~/.dirgha/memory, then: dirgha setup --features",
+  "api.dirgha.ai": "Check your network or proxy settings (remote probe, advisory unless --strict)",
+  "db-errors": "Run: dirgha setup --features (repairs the SQLite store), then: dirgha doctor",
+  "sqlite-vec": "Optional: vector search stays disabled until the extension loads",
+  kb_chunks: "Add markdown to ~/.dirgha/memory or ~/.dirgha/knowledge, then re-run: dirgha doctor",
+  cron: "Check that ~/.dirgha/cron/jobs.json is valid JSON, then re-run: dirgha doctor",
+  Ollama: "Start the local server, or ignore — local models are optional",
+  "llama.cpp": "Start the local server, or ignore — local models are optional",
+  stack: "Fix the stack manifest/artifact issue above, then: dirgha doctor --strict",
+};
+
+/** Provider probes have one remediation shape: set the key, then re-check. */
+for (const probe of PROVIDER_PROBES) {
+  CHECK_REMEDIATION[probe.label] =
+    `Run: dirgha keys set ${probe.env} <key>, then: dirgha doctor --strict`;
+}
+
+/** The `fix:` line for a check, or undefined when it already passes. */
+export function checkRemediation(result: CheckResult): string | undefined {
+  if (result.status === "pass") return undefined;
+  if (result.name.startsWith("stack.")) return CHECK_REMEDIATION.stack;
+  return CHECK_REMEDIATION[result.name];
+}
+
+/** True when this check's failure changes the exit code. */
+function isGatingFailure(result: CheckResult, strict: boolean): boolean {
+  if (result.status !== "fail") return false;
+  return (
+    strict ||
+    LOCAL_CHECK_NAMES.has(result.name) ||
+    result.name === "stack" ||
+    result.name.startsWith("stack.")
+  );
+}
+
+export interface DoctorVerdict {
+  status: "HEALTHY" | "READY" | "DEGRADED";
+  diagnosis: string;
+  /** 0 healthy/ready, 1 degraded — the same value `run()` returns. */
+  exitCode: 0 | 1;
+}
+
+/**
+ * One verdict for the exit code and the printed summary, so a reader never
+ * sees `STATUS DEGRADED` next to exit 0 (or the reverse).
+ */
+export function doctorVerdict(
+  results: CheckResult[],
+  options: { strict?: boolean } = {},
+): DoctorVerdict {
+  const strict = options.strict === true;
+  const gating = results.filter((r) => isGatingFailure(r, strict));
+  const advisory = results.filter(
+    (r) => r.status === "fail" && !isGatingFailure(r, strict),
+  );
+  const warned = results.filter((r) => r.status === "warn");
+  if (gating.length > 0) {
+    const names = gating.map((r) => r.name).join(", ");
+    return {
+      status: "DEGRADED",
+      diagnosis: `Failed check(s): ${names}. Fix each FAIL below, then re-run: dirgha doctor${strict ? " --strict" : ""}`,
+      exitCode: 1,
+    };
   }
-  stdout.write("\n");
+  if (advisory.length > 0) {
+    return {
+      status: "READY",
+      diagnosis: `No gating check failed; ${advisory.length} remote check(s) failed and stay advisory without --strict`,
+      exitCode: 0,
+    };
+  }
+  if (warned.length > 0) {
+    return {
+      status: "READY",
+      diagnosis: `All gating checks passed; ${warned.length} optional check(s) did not pass (advisory, never gating)`,
+      exitCode: 0,
+    };
+  }
+  return {
+    status: "HEALTHY",
+    diagnosis: `All ${results.length} check(s) passed`,
+    exitCode: 0,
+  };
+}
+
+/**
+ * Render the diagnostic for a person reading a terminal, in the same shape
+ * the launcher uses: verdict, diagnosis, one line per check with a `fix:`
+ * line when something needs doing, then the next commands.
+ *
+ * Deterministic: no timing, no host name, no colour unless `color` is true.
+ */
+export function renderDoctorHumanReport(
+  results: CheckResult[],
+  options: { color?: boolean; strict?: boolean } = {},
+): string {
+  const color = options.color === true;
+  const verdict = doctorVerdict(results, { strict: options.strict === true });
+  const nameWidth = results.reduce((w, r) => Math.max(w, r.name.length), 0);
+  const tokenWidth = results.reduce((w, r) => Math.max(w, humanStatus(r.status).length), 0);
+
+  const lines: string[] = [];
+  lines.push("Dirgha doctor");
+  lines.push("");
+  lines.push(`  STATUS     ${paint(color, humanStatusColor(verdict.status === "DEGRADED" ? "FAIL" : "PASS"), verdict.status)}`);
+  lines.push(`  DIAGNOSIS  ${verdict.diagnosis}`);
+  lines.push("");
+  lines.push("  CHECKS");
+  for (const result of results) {
+    const token = humanStatus(result.status);
+    lines.push(
+      `    ${paint(color, humanStatusColor(token), token.padEnd(tokenWidth))}  ${result.name.padEnd(nameWidth)}  ${result.detail}`,
+    );
+    const remediation = checkRemediation(result);
+    if (remediation) {
+      lines.push(
+        `    ${" ".repeat(tokenWidth)}  ${" ".repeat(nameWidth)}  fix: ${remediation}`,
+      );
+    }
+  }
+  lines.push("");
+  lines.push("  NEXT STEPS");
+  const nextSteps =
+    verdict.status === "DEGRADED"
+      ? [
+          `Fix the FAIL check above, then re-run: dirgha doctor${options.strict === true ? " --strict" : ""}`,
+          "Run the offline proof with no build step: dirgha demo",
+        ]
+      : verdict.status === "READY"
+        ? [
+            "Run the offline proof with no build step: dirgha demo",
+            options.strict === true
+              ? "Start a session: dirgha"
+              : "Re-run with the strict gate: dirgha doctor --strict",
+          ]
+        : [
+            "Run the offline proof with no build step: dirgha demo",
+            "Add a provider key, then start a session: dirgha keys set OPENROUTER_API_KEY <key> && dirgha",
+          ];
+  nextSteps.forEach((step, index) => {
+    lines.push(`    ${index + 1}. ${step}`);
+  });
+  lines.push("");
+  lines.push("  Machine-readable report: dirgha doctor --json");
+  return lines.join("\n") + "\n";
 }
 
 
@@ -739,17 +920,18 @@ export const doctorSubcommand: Subcommand = {
       return 1;
     }
 
-    if (json) emitJson(ok({ checks: results }));
-    else printTable(results);
-
     const strict = argv.includes("--strict");
-    const failedLocal = results.some(
-      (r) => r.status === "fail" && LOCAL_CHECK_NAMES.has(r.name),
-    );
-    const failedAny = results.some((r) => r.status === "fail");
-    const failedStack = results.some(
-      (r) => r.status === "fail" && (r.name === "stack" || r.name.startsWith("stack.")),
-    );
-    return (strict ? failedAny : failedLocal || failedStack) ? 1 : 0;
+    // One verdict drives both the printed STATUS and the exit code, so a
+    // reader never sees `STATUS DEGRADED` next to exit 0.
+    const verdict = doctorVerdict(results, { strict });
+    if (json) emitJson(ok({ checks: results }));
+    else
+      stdout.write(
+        renderDoctorHumanReport(results, {
+          strict,
+          color: process.stdout.isTTY === true && !process.env.NO_COLOR,
+        }),
+      );
+    return verdict.exitCode;
   },
 };

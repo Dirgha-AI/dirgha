@@ -36,6 +36,7 @@ import type {
   ApiTokenRow,
   ApprovalRow,
   ApprovalAuditRow,
+  ApprovalVoteRow,
   BillingOrderRow,
   BillingReconciliationAction,
   BillingReconciliationAuditRow,
@@ -116,6 +117,8 @@ function toSession(row: Row): SessionRow {
     expiresAt: str(row.expires_at),
     revokedAt: nullableStr(row.revoked_at),
     userAgent: nullableStr(row.user_agent),
+    stepUpAt: nullableStr(row.step_up_at),
+    stepUpMethod: nullableStr(row.step_up_method),
   };
 }
 
@@ -268,6 +271,27 @@ function toApproval(row: Row): ApprovalRow {
     auditRef: nullableStr(row.audit_ref),
     receiptRef: nullableStr(row.receipt_ref),
     recordDigest: nullableStr(row.record_digest),
+    quorumM: row.quorum_m === null || row.quorum_m === undefined ? null : num(row.quorum_m),
+    quorumN: row.quorum_n === null || row.quorum_n === undefined ? null : num(row.quorum_n),
+  };
+}
+
+function toApprovalVote(row: Row): ApprovalVoteRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    approvalId: str(row.approval_id),
+    approverId: str(row.approver_id),
+    decision: str(row.decision) as "approve" | "deny",
+    note: nullableStr(row.note),
+    signature: str(row.signature),
+    ticketJson: nullableStr(row.ticket_json),
+    approverKeyFingerprint: nullableStr(row.approver_key_fingerprint),
+    ticketNonce: nullableStr(row.ticket_nonce),
+    ticketVersion: nullableStr(row.ticket_version),
+    stepUpJson: nullableStr(row.step_up_json),
+    idempotencyKey: nullableStr(row.idempotency_key),
+    votedAt: str(row.voted_at),
   };
 }
 
@@ -880,6 +904,8 @@ export interface CreateApprovalInput {
   stepUpRequired?: boolean;
   stepUpMethods?: string[];
   recordDigest?: string | null;
+  quorumM?: number | null;
+  quorumN?: number | null;
 }
 
 export interface CreateTraceInput {
@@ -1117,6 +1143,15 @@ export class Repository {
 
   revokeSession(id: string, at: string): void {
     this.db.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ?").run(at, id);
+  }
+
+  /**
+   * Persist a successful re-authentication on the session. The timestamp is the
+   * only step-up state: a restart that reopens the same SQLite file keeps it,
+   * and approval enforcement compares it against the configured TTL.
+   */
+  markSessionStepUp(id: string, at: string, method: string): void {
+    this.db.prepare("UPDATE sessions SET step_up_at = ?, step_up_method = ? WHERE id = ?").run(at, method, id);
   }
 
   /** Revoke every live session for a user; returns how many were live. */
@@ -1590,8 +1625,8 @@ export class Repository {
         `INSERT INTO approvals (id, workspace_id, tool, action, target, input_json, host_digest, rule_id,
            ttl_seconds, requested_at, expires_at, status, requested_by, assignee_user_id, assignee_role, notify,
            kind, risk_level, resource_summary, diff_ref, context_ref, requester_kind, requester_label,
-           step_up_required, step_up_methods_json, record_digest)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           step_up_required, step_up_methods_json, record_digest, quorum_m, quorum_n)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -1619,6 +1654,8 @@ export class Repository {
         input.stepUpRequired ? 1 : 0,
         JSON.stringify(input.stepUpMethods ?? []),
         input.recordDigest ?? null,
+        input.quorumM ?? null,
+        input.quorumN ?? null,
       );
     return this.approvalById(input.id) as ApprovalRow;
   }
@@ -1724,6 +1761,75 @@ export class Repository {
         input.id,
       );
     return this.approvalById(input.id);
+  }
+
+  /** Votes for one approval, oldest first. The quorum count is always read here. */
+  approvalVotes(approvalId: string): ApprovalVoteRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM approval_votes WHERE approval_id = ? ORDER BY voted_at ASC, rowid ASC")
+      .all(approvalId) as Row[];
+    return rows.map(toApprovalVote);
+  }
+
+  /**
+   * The vote that already consumed an S2 ticket nonce, if any. This is the
+   * durable cross-approval replay ledger; callers check it inside the same
+   * transaction that inserts the vote.
+   */
+  approvalVoteByTicketNonce(nonce: string): ApprovalVoteRow | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM approval_votes WHERE ticket_nonce = ? LIMIT 1")
+      .get(nonce) as Row | undefined;
+    return row ? toApprovalVote(row) : undefined;
+  }
+
+  /**
+   * Persist one quorum vote. Returns undefined when the approver already voted
+   * (the UNIQUE (approval_id, approver_id) constraint), so a replay can never
+   * count twice. Callers run this inside `transaction` with the count.
+   */
+  recordApprovalVote(input: {
+    id: string;
+    workspaceId: string;
+    approvalId: string;
+    approverId: string;
+    decision: "approve" | "deny";
+    note: string | null;
+    signature: string;
+    ticketJson?: string | null;
+    approverKeyFingerprint?: string | null;
+    ticketNonce?: string | null;
+    ticketVersion?: string | null;
+    stepUpJson?: string | null;
+    idempotencyKey?: string | null;
+    votedAt: string;
+  }): ApprovalVoteRow | undefined {
+    const result = this.db
+      .prepare(
+        `INSERT INTO approval_votes (id, workspace_id, approval_id, approver_id, decision, note, signature,
+           ticket_json, approver_key_fingerprint, ticket_nonce, ticket_version, step_up_json, idempotency_key, voted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (approval_id, approver_id) DO NOTHING`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.approvalId,
+        input.approverId,
+        input.decision,
+        input.note,
+        input.signature,
+        input.ticketJson ?? null,
+        input.approverKeyFingerprint ?? null,
+        input.ticketNonce ?? null,
+        input.ticketVersion ?? null,
+        input.stepUpJson ?? null,
+        input.idempotencyKey ?? null,
+        input.votedAt,
+      );
+    if (Number(result.changes) === 0) return undefined;
+    const row = this.db.prepare("SELECT * FROM approval_votes WHERE id = ?").get(input.id) as Row | undefined;
+    return row ? toApprovalVote(row) : undefined;
   }
 
   setApprovalDigest(id: string, digest: string): void {
@@ -3925,6 +4031,168 @@ export class Repository {
     return Number(result.changes);
   }
 
+  // ── persisted login lockout ───────────────────────────────────────────────
+  loadLoginLockout(bucketKey: string): {
+    failureCount: number;
+    windowStartedAtMs: number;
+    lockedUntilMs: number;
+  } | null {
+    const row = this.db
+      .prepare(
+        "SELECT failure_count, window_started_at_ms, locked_until_ms FROM login_lockouts WHERE bucket_key = ?",
+      )
+      .get(bucketKey) as Row | undefined;
+    if (!row) return null;
+    return {
+      failureCount: num(row.failure_count),
+      windowStartedAtMs: num(row.window_started_at_ms),
+      lockedUntilMs: num(row.locked_until_ms),
+    };
+  }
+
+  saveLoginLockout(
+    bucketKey: string,
+    state: { failureCount: number; windowStartedAtMs: number; lockedUntilMs: number },
+    updatedAt: string,
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO login_lockouts
+           (bucket_key, failure_count, window_started_at_ms, locked_until_ms, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(bucket_key) DO UPDATE SET
+           failure_count = excluded.failure_count,
+           window_started_at_ms = excluded.window_started_at_ms,
+           locked_until_ms = excluded.locked_until_ms,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        bucketKey,
+        Math.trunc(state.failureCount),
+        Math.trunc(state.windowStartedAtMs),
+        Math.trunc(state.lockedUntilMs),
+        updatedAt,
+      );
+  }
+
+  clearLoginLockout(bucketKey: string): void {
+    this.db.prepare("DELETE FROM login_lockouts WHERE bucket_key = ?").run(bucketKey);
+  }
+
+  /** Batched prune of lockout rows whose lockout has elapsed. */
+  pruneLoginLockouts(nowMs: number, limit: number): number {
+    const result = this.db
+      .prepare(
+        `DELETE FROM login_lockouts WHERE rowid IN (
+           SELECT rowid FROM login_lockouts WHERE locked_until_ms <= ? LIMIT ?
+         )`,
+      )
+      .run(Math.trunc(nowMs), Math.trunc(limit));
+    return Number(result.changes);
+  }
+
+  // ── automatic retention: dead ephemeral and terminal rows ─────────────────
+  /**
+   * Batched delete against one constant predicate. Only called from the
+   * methods below, whose table and predicate are literals in this file: no
+   * caller-supplied table name or SQL fragment ever reaches this statement.
+   */
+  private purgeOlderThan(table: string, predicate: string, cutoffIso: string, limit: number): number {
+    const result = this.db
+      .prepare(
+        `DELETE FROM ${table} WHERE rowid IN (
+           SELECT rowid FROM ${table} WHERE ${predicate} LIMIT ?
+         )`,
+      )
+      .run(cutoffIso, Math.trunc(limit));
+    return Number(result.changes);
+  }
+
+  /** Sessions whose own expiry has passed. A live session is never selected. */
+  purgeExpiredSessions(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("sessions", "expires_at <= ?", cutoffIso, limit);
+  }
+
+  /** Invites that expired without ever being accepted. Accepted rows stay. */
+  purgeDeadWorkspaceInvites(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan(
+      "workspace_invites",
+      "accepted_at IS NULL AND expires_at <= ?",
+      cutoffIso,
+      limit,
+    );
+  }
+
+  /** Share tokens whose expiry has passed. A share with no expiry stays. */
+  purgeExpiredRunShares(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("run_shares", "expires_at IS NOT NULL AND expires_at <= ?", cutoffIso, limit);
+  }
+
+  /** Single-use OAuth states past their expiry (consumed or abandoned). */
+  purgeExpiredOauthStates(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("oauth_states", "expires_at <= ?", cutoffIso, limit);
+  }
+
+  /** Pending MFA challenges past their expiry. */
+  purgeExpiredMfaChallenges(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("mfa_challenges", "expires_at <= ?", cutoffIso, limit);
+  }
+
+  /** Pairing codes past their expiry; an unexpired code is never deleted. */
+  purgeExpiredPairingCodes(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("pairing_codes", "expires_at <= ?", cutoffIso, limit);
+  }
+
+  /** Presence rows whose heartbeat expired. */
+  purgeExpiredSharedProjectPresence(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("shared_project_presence", "expires_at <= ?", cutoffIso, limit);
+  }
+
+  /** Idempotency keys whose replay window closed. */
+  purgeExpiredIdempotencyKeys(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("idempotency_keys", "expires_at <= ?", cutoffIso, limit);
+  }
+
+  /** Timers that already fired or were cancelled. A pending timer stays. */
+  purgeTerminalAutomationTimers(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan(
+      "automation_timers",
+      "status IN ('fired','cancelled') AND fire_at <= ?",
+      cutoffIso,
+      limit,
+    );
+  }
+
+  /** Provider event dedupe rows past the retention window. */
+  purgeAutomationEventDeliveries(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("automation_event_deliveries", "received_at <= ?", cutoffIso, limit);
+  }
+
+  /** Terminal contact submissions. A pending row is never deleted. */
+  purgeTerminalContactSubmissions(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan(
+      "contact_submissions",
+      "status IN ('sent','failed','skipped','spam') AND created_at <= ?",
+      cutoffIso,
+      limit,
+    );
+  }
+
+  /** Billing webhook dedupe rows past their long retention window. */
+  purgeBillingWebhookEvents(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("billing_webhook_events", "received_at <= ?", cutoffIso, limit);
+  }
+
+  /** Workspace event replay rows past the event window. */
+  purgeEvents(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("events", "created_at <= ?", cutoffIso, limit);
+  }
+
+  /** Per-step cost ledger rows past the ledger window. */
+  purgeCostLedger(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("avatar_cost_ledger", "created_at <= ?", cutoffIso, limit);
+  }
+
   // ── automatic retention ───────────────────────────────────────────────────
   /**
    * Delete one batch of expired approvals whose own TTL ended at or before
@@ -3933,7 +4201,7 @@ export class Repository {
    * the status predicate is re-checked on the DELETE itself.
    */
   purgeExpiredApprovals(cutoffIso: string, limit: number): string[] {
-    return this.transaction(() => {
+    {
       const rows = this.db
         .prepare(
           `SELECT id FROM approvals
@@ -3951,7 +4219,7 @@ export class Repository {
         if (Number(statement.run(str(row.id), cutoffIso).changes) > 0) deleted.push(str(row.id));
       }
       return deleted;
-    });
+    }
   }
 
   /** Register a generated audit export, rotating the workspace's previous current artifact. */

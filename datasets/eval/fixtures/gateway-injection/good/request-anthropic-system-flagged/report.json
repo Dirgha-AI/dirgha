@@ -1,0 +1,18 @@
+{
+  "case": "request-anthropic-system-flagged",
+  "ruleIds": [
+    "instruction-override"
+  ],
+  "severities": [
+    "high"
+  ],
+  "roles": [
+    "system"
+  ],
+  "messageIndexes": [
+    -1
+  ],
+  "snippetsBounded": true,
+  "flagged": true,
+  "topLevelOnly": true
+}

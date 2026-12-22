@@ -10,6 +10,7 @@ import type { MetricsRegistry } from "../observability/metrics.ts";
 import type { PushTokenStore } from "../push/store.ts";
 import type { Router } from "./router.ts";
 import type { PairingDeps } from "../pairing/service.ts";
+import type { StepUpVerifier } from "../approvals/service.ts";
 
 export interface AppContext {
   config: AppConfig;
@@ -31,6 +32,12 @@ export interface AppContext {
    */
   metrics?: MetricsRegistry;
   alerts?: AlertEvaluator;
+  /**
+   * Optional stronger step-up proof verifier (WebAuthn/TOTP/signed ticket).
+   * When injected it must return `true` for every approval that requires
+   * step-up; it can only add a requirement on top of the session check.
+   */
+  stepUpVerifier?: StepUpVerifier;
 }
 
 export type Query = Record<string, string>;
@@ -53,6 +60,14 @@ export interface RequestContext extends AppContext {
   requestId: string;
   /** Resolved lazily by `requireIdentity`; never trusted before that. */
   identity?: Identity;
+  /**
+   * Internal workspace id proven by authentication/authorization for this
+   * request, set only by the guards (`requireIdentity` for workspace-bound
+   * API tokens, `requireWorkspaceRole` after membership/role checks pass).
+   * `app.ts` reads it for per-workspace metrics; it is never trusted for
+   * authorization and never taken from client input directly.
+   */
+  metricsWorkspaceId?: string;
 }
 
 import { badRequest } from "./errors.ts";

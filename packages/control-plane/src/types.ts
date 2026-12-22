@@ -41,6 +41,10 @@ export interface SessionRow {
   expiresAt: string;
   revokedAt: string | null;
   userAgent: string | null;
+  /** Last successful re-authentication for this session; null until stepped up. */
+  stepUpAt: string | null;
+  /** How that re-authentication happened (currently only "password"). */
+  stepUpMethod: string | null;
 }
 
 export interface WorkspaceRow {
@@ -154,6 +158,29 @@ export interface ApprovalRow {
   auditRef?: string | null;
   receiptRef?: string | null;
   recordDigest?: string | null;
+  /** m-of-n quorum threshold; both null keeps the single-approver path. */
+  quorumM?: number | null;
+  quorumN?: number | null;
+}
+
+export interface ApprovalVoteRow {
+  id: string;
+  workspaceId: string;
+  approvalId: string;
+  approverId: string;
+  decision: "approve" | "deny";
+  note: string | null;
+  signature: string;
+  ticketJson: string | null;
+  /** Ring key fingerprint that verified `ticketJson`; null without a ring. */
+  approverKeyFingerprint: string | null;
+  /** S2 ticket nonce; the durable replay ledger. Null without a ring. */
+  ticketNonce: string | null;
+  /** Ticket format version (e.g. `lokahi.s2.v1`); null without a ring. */
+  ticketVersion: string | null;
+  stepUpJson: string | null;
+  idempotencyKey: string | null;
+  votedAt: string;
 }
 
 export interface ApprovalAuditRow {

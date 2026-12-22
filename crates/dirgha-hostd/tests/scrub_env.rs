@@ -7,6 +7,7 @@
 //! nothing on stdout (so callers apply either a complete delta or none).
 
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
@@ -70,6 +71,83 @@ fn scrub_env_matches_every_fixture_case() {
         assert_eq!(object.len(), 2, "{name}: delta carries only remove/set");
         assert_eq!(delta["remove"], case["expected"]["remove"], "{name}: remove differs");
         assert_eq!(delta["set"], case["expected"]["set"], "{name}: set differs");
+    }
+}
+
+/// The shared fixture always passes an explicit `pathSeparator`, so the CLI's
+/// default-separator branch (`None` -> the platform separator) is only pinned
+/// here: for the same env, appdir and platform separator the binary must emit
+/// exactly the shared library's delta. This keeps the CLI a pure transport of
+/// `dirgha_core::scrub_launcher_env`, not a second rule set.
+#[test]
+fn scrub_env_cli_matches_the_shared_library_with_the_default_separator() {
+    let separator = if cfg!(windows) { ';' } else { ':' };
+    let appdir = "/tmp/app.AppDir";
+    let sep = separator.to_string();
+    let bundled = [
+        format!("{appdir}/usr/bin"),
+        format!("{appdir}/usr/local/bin"),
+        "/usr/bin".to_string(),
+    ]
+    .join(&sep);
+
+    let cases: Vec<(BTreeMap<String, String>, Option<&str>)> = vec![
+        (BTreeMap::new(), None),
+        (
+            BTreeMap::from([
+                ("PATH".to_string(), bundled),
+                ("PYTHONHOME".to_string(), "/opt/python".to_string()),
+                ("PYTHONPATH".to_string(), String::new()),
+            ]),
+            Some(appdir),
+        ),
+        (
+            BTreeMap::from([(
+                "PATH".to_string(),
+                format!("/tmp/app.AppDir2/bin{sep}{appdir}/usr/bin"),
+            )]),
+            Some(appdir),
+        ),
+        (
+            BTreeMap::from([
+                ("PATH".to_string(), format!("{appdir}/bin")),
+                (
+                    "GSETTINGS_SCHEMA_DIR".to_string(),
+                    format!("{appdir}/share/glib-2.0/schemas"),
+                ),
+                (
+                    "GI_TYPELIB_PATH".to_string(),
+                    "/usr/lib/girepository-1.0".to_string(),
+                ),
+            ]),
+            Some(appdir),
+        ),
+    ];
+
+    for (index, (env, appdir_option)) in cases.iter().enumerate() {
+        let mut request = json!({ "env": env });
+        if let Some(appdir) = appdir_option {
+            request["appdir"] = json!(appdir);
+        }
+        let output = run_scrub(&request.to_string());
+        assert!(
+            output.status.success(),
+            "case {index}: scrub-env failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            output.stderr.is_empty(),
+            "case {index}: unexpected stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual: Value =
+            serde_json::from_slice(&output.stdout).expect("scrub-env must write a JSON delta");
+        let expected = dirgha_core::scrub_launcher_env(env, *appdir_option, separator);
+        assert_eq!(
+            actual,
+            serde_json::to_value(&expected).expect("the library delta must serialise"),
+            "case {index}: CLI delta differs from the shared library"
+        );
     }
 }
 

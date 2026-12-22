@@ -277,9 +277,24 @@ class BuildVerifierTest(unittest.TestCase):
             else:
                 candidate.write_text("", encoding="utf-8")
             with mock.patch.dict(
-                build.os.environ, {"DEEPCODE_SIDECAR_PYTHON": str(candidate)}
+                build.os.environ, {"DIRGHA_SIDECAR_PYTHON": str(candidate)}
             ), mock.patch.object(build, "_invalid_builder_reason", return_value=None):
                 self.assertEqual(build.builder_python(), candidate.absolute())
+
+    def test_harness_env_reads_current_names_only(self) -> None:
+        self.assertEqual(
+            build.read_harness_env(
+                "DIRGHA_SIDECAR_PYTHON", {"DIRGHA_SIDECAR_PYTHON": " /venv/py "}
+            ),
+            "/venv/py",
+        )
+        self.assertIsNone(
+            build.read_harness_env(
+                "DIRGHA_SIDECAR_PYTHON", {"DEEPCODE_SIDECAR_PYTHON": "/venv/py"}
+            )
+        )
+        with self.assertRaises(KeyError):
+            build.read_harness_env("DEEPCODE_SIDECAR_PYTHON", {})
 
     def test_build_rejects_a_probe_without_vendored_checks(self) -> None:
         result = {
@@ -450,6 +465,251 @@ class HostdBundlingTest(unittest.TestCase):
         )
         with mock.patch.object(build.subprocess, "run", return_value=completed):
             build.verify_hostd(Path("dirgha-hostd"))
+
+
+class HostdBundleEndToEndTest(unittest.TestCase):
+    """Offline end-to-end proof of the frozen-bundle `dirgha-hostd` copy.
+
+    No cargo and no network: a real, executable stand-in for `dirgha-hostd`
+    (a script that answers `scrub-env` with the Python twin's delta) is copied
+    through the real `bundle_hostd` exactly as a prebuilt release artifact would
+    be. The only patched symbol is `APP_SERVER_ROOT`, so the placement assertion
+    runs the real `hostd_bundle_path`. Then `app_server/env_scrub.py` resolves
+    the bundled copy in a simulated frozen bundle and returns its scrubbed
+    result, which proves the build-side write and the runtime-side read agree.
+
+    `main()` itself is not run here: the PyInstaller step needs the full
+    sidecar build. Placement, the `scrub-env` smoke check and failure modes are
+    proven against real subprocesses.
+    """
+
+    TARGET = "x86_64-unknown-linux-gnu"
+
+    #: `scrub-env` answered by the Python parity twin, so the delta the build's
+    #: smoke check compares against is exactly what a correct Rust CLI returns.
+    VALID_TAIL = """
+request = json.loads(raw)
+delta = _launcher_delta(
+    request.get("env") or {},
+    request.get("appdir") or "",
+    request.get("pathSeparator") or ":",
+)
+print(json.dumps({"remove": delta[0], "set": delta[1]}))
+"""
+
+    def setUp(self) -> None:
+        if os.name != "posix":
+            self.skipTest("the hostd stand-in is a POSIX shebang script")
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        # A minimal fake sidecar input: the onedir root with the sidecar
+        # executable already in place, as `main()` leaves it before bundling.
+        self.bundle = self.root / "dist" / "deepcode-app-server"
+        self.bundle.mkdir(parents=True)
+        self.sidecar = self.bundle / "deepcode-app-server"
+        self._write(self.sidecar, "#!/bin/sh\nexit 0")
+        self.destination = self.bundle / "dirgha-hostd"
+        self.marker = self.root / "hostd-invocations.log"
+        self._saved = {
+            name: os.environ.pop(name, None)
+            for name in (build.BUNDLE_HOSTD_ENV, build.HOSTD_PREBUILT_ENV)
+        }
+        self.addCleanup(self._restore_env)
+        patcher = mock.patch.object(build, "APP_SERVER_ROOT", self.bundle)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.scrub = self._load_env_scrub()
+
+    def _restore_env(self) -> None:
+        for name, value in self._saved.items():
+            if value is not None:
+                os.environ[name] = value
+
+    @staticmethod
+    def _write(path: Path, body: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body if body.endswith("\n") else f"{body}\n", encoding="utf-8")
+        path.chmod(0o755)
+
+    @staticmethod
+    def _load_env_scrub():
+        """Import `app_server/env_scrub.py` by path, registered for dataclasses."""
+        name = "env_scrub_hostd_bundle_e2e"
+        spec = importlib.util.spec_from_file_location(
+            name, REPOSITORY_ROOT / "app_server" / "env_scrub.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
+        return module
+
+    def _hostd(self, tail: str, size: int = build.HOSTD_MIN_BYTES + 4096) -> Path:
+        """Write an executable `dirgha-hostd` stand-in of at least ``size`` bytes.
+
+        Every invocation appends its subcommand to a marker file, so a test can
+        prove the real binary ran instead of a mocked `verify_hostd`. The size
+        floor mirrors a real release artifact; the body is padded with comments.
+        """
+        lines = [
+            f"#!{sys.executable}",
+            "import json, sys",
+            f"sys.path.insert(0, {str(REPOSITORY_ROOT)!r})",
+            "from app_server.env_scrub import _launcher_delta",
+            f"MARKER = {str(self.marker)!r}",
+            "with open(MARKER, 'a', encoding='utf-8') as log:",
+            "    log.write(' '.join(sys.argv[1:]) + chr(10))",
+            "raw = sys.stdin.read()",
+            *tail.strip("\n").splitlines(),
+        ]
+        body = "\n".join(lines) + "\n"
+        while len(body.encode("utf-8")) < size:
+            body += "#" * 95 + "\n"
+        binary = self.root / "prebuilt" / "dirgha-hostd"
+        self._write(binary, body)
+        return binary
+
+    def _invocations(self) -> list[str]:
+        return self.marker.read_text(encoding="utf-8").split() if self.marker.exists() else []
+
+    def test_prebuilt_artifact_lands_beside_the_sidecar_executable(self) -> None:
+        binary = self._hostd(self.VALID_TAIL)
+        self.assertGreaterEqual(binary.stat().st_size, build.HOSTD_MIN_BYTES)
+        os.environ[build.HOSTD_PREBUILT_ENV] = str(binary)
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            bundled = build.bundle_hostd(self.TARGET)
+        self.assertEqual(bundled, self.destination)
+        # The real (unpatched) path function still points at the onedir root.
+        self.assertEqual(bundled, build.hostd_bundle_path(self.TARGET))
+        self.assertEqual(bundled.read_bytes(), binary.read_bytes())
+        self.assertEqual(bundled.stat().st_mode & 0o777, 0o755)
+        self.assertIn("[hostd] bundled DIRGHA_HOSTD_BIN=", stdout.getvalue())
+        # Proof the frozen-bundle smoke check executed the artifact for real.
+        self.assertIn("scrub-env", self._invocations())
+
+    def test_windows_target_uses_the_exe_suffix(self) -> None:
+        self.assertEqual(
+            build.hostd_bundle_path("x86_64-pc-windows-msvc"),
+            self.bundle / "dirgha-hostd.exe",
+        )
+
+    def test_env_scrub_resolves_the_bundled_copy_first(self) -> None:
+        os.environ[build.HOSTD_PREBUILT_ENV] = str(self._hostd(self.VALID_TAIL))
+        with redirect_stdout(io.StringIO()):
+            bundled = build.bundle_hostd(self.TARGET)
+        self.assertTrue(bundled.is_file())
+
+        # A PATH copy that always fails: if `PATH` won, the outcome could not be
+        # `rust` without a fallback reason.
+        poison = self.root / "path-bin"
+        self._write(poison / "dirgha-hostd", "#!/bin/sh\necho poisoned >&2\nexit 3")
+
+        initial = {
+            "APPDIR": "/tmp/.mount_dirghaXYZ",
+            "PATH": "/usr/bin:/bin",
+            "PYTHONHOME": "/opt/python",
+            "KEEP": "1",
+        }
+        # What the local Python implementation produces for the same input: the
+        # Rust path may only be reported as `rust` when the deltas agree.
+        expected = dict(initial)
+        remove, updated = self.scrub._launcher_delta(
+            expected, expected["APPDIR"], os.pathsep
+        )
+        self.scrub._apply_delta(expected, remove, updated)
+        self.assertTrue(remove, "fixture must exercise a non-trivial delta")
+
+        env = dict(initial)
+        with mock.patch.multiple(
+            sys, frozen=True, executable=str(self.sidecar), create=True
+        ), mock.patch.dict(
+            os.environ,
+            {
+                self.scrub.RUST_EXEC_ENV_FLAG: "1",
+                "PATH": str(poison) + os.pathsep + os.environ.get("PATH", ""),
+            },
+        ):
+            self.assertEqual(
+                self.scrub._resolve_hostd("1"), str(self.destination.resolve())
+            )
+            outcome = self.scrub.scrub_launcher_env(env)
+
+        self.assertEqual(outcome.source, "rust")
+        self.assertIsNone(outcome.fallback_reason)
+        self.assertEqual(env, expected)
+        self.assertNotIn("PYTHONHOME", env)
+        # One invocation for the build-time smoke check, one for the launch.
+        self.assertGreaterEqual(self._invocations().count("scrub-env"), 2)
+
+    def test_required_without_cargo_fails_closed(self) -> None:
+        os.environ[build.BUNDLE_HOSTD_ENV] = "required"
+        with mock.patch.object(build.shutil, "which", return_value=None):
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_hostd(self.TARGET)
+        self.assertIn("cargo is not on PATH", str(caught.exception))
+        self.assertFalse(self.destination.exists())
+
+    def test_auto_without_cargo_continues_with_an_explicit_reason(self) -> None:
+        os.environ[build.BUNDLE_HOSTD_ENV] = "auto"
+        stdout = io.StringIO()
+        with mock.patch.object(
+            build.shutil, "which", return_value=None
+        ), redirect_stdout(stdout):
+            self.assertIsNone(build.bundle_hostd(self.TARGET))
+        self.assertIn("[hostd] not bundled:", stdout.getvalue())
+        self.assertIn("cargo is not on PATH", stdout.getvalue())
+        self.assertFalse(self.destination.exists())
+
+    def test_tiny_prebuilt_artifact_is_rejected_before_copying(self) -> None:
+        binary = self.root / "prebuilt" / "dirgha-hostd"
+        self._write(binary, "#!/bin/sh\nexit 0")
+        self.assertLess(binary.stat().st_size, build.HOSTD_MIN_BYTES)
+        os.environ[build.HOSTD_PREBUILT_ENV] = str(binary)
+        with self.assertRaises(RuntimeError) as caught:
+            build.bundle_hostd(self.TARGET)
+        self.assertIn(f"{build.HOSTD_MIN_BYTES}-byte floor", str(caught.exception))
+        self.assertFalse(self.destination.exists())
+        # Rejected on size alone, before the artifact is ever executed.
+        self.assertEqual(self._invocations(), [])
+
+    def test_nonzero_scrub_env_exit_fails_closed(self) -> None:
+        binary = self._hostd("sys.stderr.write('boom: no state')\nsys.exit(3)")
+        os.environ[build.HOSTD_PREBUILT_ENV] = str(binary)
+        with self.assertRaises(RuntimeError) as caught:
+            build.bundle_hostd(self.TARGET)
+        self.assertIn("scrub-env exited 3", str(caught.exception))
+        self.assertIn("boom: no state", str(caught.exception))
+        self.assertFalse(self.destination.exists())
+
+    def test_unparseable_scrub_env_output_fails_closed(self) -> None:
+        os.environ[build.HOSTD_PREBUILT_ENV] = str(self._hostd("print('not json')"))
+        with self.assertRaises(RuntimeError) as caught:
+            build.bundle_hostd(self.TARGET)
+        self.assertIn("wrote invalid JSON", str(caught.exception))
+        self.assertFalse(self.destination.exists())
+
+    def test_nonempty_delta_for_an_empty_env_fails_closed(self) -> None:
+        tail = 'print(json.dumps({"remove": ["PATH"], "set": {}}))'
+        os.environ[build.HOSTD_PREBUILT_ENV] = str(self._hostd(tail))
+        with self.assertRaises(RuntimeError) as caught:
+            build.bundle_hostd(self.TARGET)
+        self.assertIn("empty delta", str(caught.exception))
+        self.assertFalse(self.destination.exists())
+
+    def test_non_executable_prebuilt_artifact_fails_with_a_reason(self) -> None:
+        binary = self._hostd(self.VALID_TAIL)
+        binary.chmod(0o644)
+        os.environ[build.HOSTD_PREBUILT_ENV] = str(binary)
+        with self.assertRaises(RuntimeError) as caught:
+            build.bundle_hostd(self.TARGET)
+        self.assertIn("cannot run", str(caught.exception))
+        self.assertIn(str(binary), str(caught.exception))
+        self.assertFalse(self.destination.exists())
 
 
 if __name__ == "__main__":
