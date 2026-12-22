@@ -249,9 +249,9 @@ durable-runner adapter can implement the same interface.
   still needs to replace the default `StepUpVerifier` proof hook.
 - Enforce step-up grants on the control-plane queue: this change covers the
   TypeScript local store only.
-- Enforce quorum on the control-plane HTTP queue: the canonical DTO carries
-  `quorum`/`votes` when present, but the SQLite queue does not yet count votes
-  or verify tickets, so the CLI refuses `--quorum` in remote mode.
+- Enforce S2 ticket verification on the control-plane HTTP queue: quorum is
+  now counted from persisted SQLite votes (below), but ticket signature
+  verification against a registered approver ring stays in the local store.
 - Wire the interactive TUI prompt and the SDK gate (`src/sdk/gate.ts`, a
   boolean approval callback with its own non-S2 digest) to the quorum
   collector; both remain single-approver.
@@ -259,3 +259,21 @@ durable-runner adapter can implement the same interface.
   second approval record is refused (within one approval, duplicates and
   replays are already refused).
 - Add mobile surface adapter wiring.
+
+## Control plane quorum (implemented)
+
+`packages/control-plane/src/approvals/quorum.ts` and the SQLite queue enforce
+m-of-n on the HTTP approval flow. A record created with `quorum: { m, n }` (or
+`"2-of-3"` over the wire) stores `quorum_m`/`quorum_n`; each approve is a signed
+row in the append-only `approval_votes` table keyed by `(approval_id,
+approver_id)`, and the record stays `pending` until `m` distinct approvers have
+voted approve (HTTP 202 with `quorum.met`). Deny wins and closes the record
+immediately. A duplicate approver vote is refused (409) unless the same
+idempotency key is replayed; a replayed vote never advances the count. Quorum
+insert and count run in one SQLite transaction, and progress is read from disk,
+so a restart keeps votes and completion. Malformed quorum (`m < 1`, `n < m`,
+non-integers) is rejected at intake (400); a malformed stored quorum is refused
+at decision time. Records without a quorum keep the single-approver behaviour
+unchanged, and the high-risk step-up gate still applies to every approve vote.
+Non-coverage: quorum has no ticket-signature verifier on this surface, and
+SAML/WebAuthn/HA/encryption gaps are unchanged.

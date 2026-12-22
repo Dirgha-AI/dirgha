@@ -73,10 +73,43 @@ export function normalizeKeyResolver(
   );
 }
 
+/**
+ * Message prefixes -> stable machine-readable codes. The Rust
+ * `TrustStoreError::code` uses the same strings, so one vector corpus can
+ * assert that both engines reject a document for the same reason.
+ */
+const ERROR_CODES: readonly [string, string][] = [
+  ["public_key must be base64 text", "public_key_not_text"],
+  ["public_key is not valid base64", "public_key_not_base64"],
+  ["Ed25519 public_key must decode to exactly 32 bytes", "public_key_wrong_length"],
+  ["trusted key entry must be an object", "entry_not_an_object"],
+  ["unknown trusted key fields", "unknown_key_fields"],
+  ["missing trusted key field", "missing_key_field"],
+  ["key_id must be a non-empty string", "invalid_key_id"],
+  ["unsupported key algorithm", "unsupported_algorithm"],
+  ["unsupported key status", "unsupported_status"],
+  ["not_before must be a string or null", "optional_field_not_string"],
+  ["revoked_at must be a string or null", "optional_field_not_string"],
+  ["revocation_reason must be a string or null", "optional_field_not_string"],
+  ["duplicate key_id", "duplicate_key_id"],
+  ["duplicate public key material", "duplicate_public_key"],
+  ["unknown key_id", "unknown_key_id"],
+  ["cannot parse trust store", "invalid_json"],
+  ["trust store must be an object", "not_an_object"],
+  ["unknown trust store fields", "unknown_document_fields"],
+  ["unsupported trust store schema", "unsupported_schema"],
+  ["trust store keys must be a list", "keys_not_a_list"],
+];
+
 export class TrustStoreError extends Error {
+  /** Stable code shared with the Rust `TrustStoreError::code`. */
+  readonly code: string;
+
   constructor(message: string) {
     super(message);
     this.name = "TrustStoreError";
+    this.code =
+      ERROR_CODES.find(([prefix]) => message.startsWith(prefix))?.[1] ?? "trust_store_error";
   }
 }
 

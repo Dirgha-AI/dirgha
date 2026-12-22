@@ -141,10 +141,33 @@ a claim.
 | Rust corpus test | **Implemented** — consumes the corpus through the Rust trust-store parser and matches every frozen verdict, including `kind_known` | `crates/dirgha-core/tests/receipt_kind_vectors.rs` |
 | TS corpus test | **Implemented** — same file, same expected verdicts, plus registry coverage and binding checks | `src/receipts/__tests__/kind-binding-vectors.test.ts` |
 | Trust-store document ingestion | **Implemented (minimal)** — `dirgha.trust-store/v1` parsing with the TS failure rules: document/key field sets, schema, `Ed25519`, `active`/`revoked`, strict base64 → 32 bytes, optional string/null metadata, duplicate `key_id` and duplicate public-key rejection | `crates/dirgha-core/src/trust_store.rs`, re-exported as `parse_trust_store_document` / `parse_trust_store_json` / `TrustStoreError` |
-| Trust-store resolver surface and policy | **Remains TS-only** — no in-memory `TrustStore` class, rotation helpers, or clock/`not_before` policy; Rust returns the verified key slice and leaves trust policy to the caller | `src/receipts/trust-store.ts` |
+| Trust-store resolver surface and policy | **Implemented in the fourth slice below** — in-memory `TrustStore`, lookup by id and public key, active/revoked listing, add/revoke round-trip, fingerprints and the `unknown_key_id` / `key_revoked` resolver policy | `crates/dirgha-core/src/trust_store.rs` |
 | Legacy dialects (`labs`, `contextdesk`, `core`) | **Remains TS-only** — different envelope shapes and trust rules | `src/receipts/receipt.ts` |
 | Chain, Merkle checkpoints, replay guard, `expected` binding | **Remains TS-only** | `src/receipts/chain.ts`, `src/receipts/merkle.ts`, `src/receipts/receipt.ts` |
 
+
+### Rank 3 fourth slice: trust-store resolver, rotation and clock policy (22 December 2026)
+
+The fourth slice closes the resolver gap the third slice named. The honest
+finding first: **TS has no clock policy.** `TrustStore` parses `not_before` /
+`revoked_at` and carries them on the record, but `verifyEd25519WithTrust` never
+compares them to a clock — `status: "revoked"` alone rejects a key, and a future
+`not_before` does not block one. Rust matches that behaviour exactly instead of
+inventing a stricter rule that would make the two engines disagree.
+
+| Piece | Status | Where |
+|---|---|---|
+| In-memory `TrustStore` | **Implemented** — `from_document` / `from_json`, `lookup`, `find_by_public_key`, `keys`, `active_keys`, `revoked_keys`, `records` | `crates/dirgha-core/src/trust_store.rs` |
+| Resolver policy | **Implemented** — `resolve(key_id)` returns the record or a named `unknown_key_id` / `key_revoked`; the parser only admits Ed25519, so no algorithm branch can be reached | `crates/dirgha-core/src/trust_store.rs`, re-exported as `TrustStore` / `TrustResolveError` |
+| Rotation helpers | **Implemented (pure)** — `add_key` and `revoke` with the same duplicate rejection as the parser; `to_document` round-trips, `fingerprint` returns `key:sha256:<hex>` of the raw 32 bytes | `crates/dirgha-core/src/trust_store.rs` |
+| Clock / `not_before` policy | **Not implemented in either engine** — metadata is carried and exposed (`not_before`, `revoked_at`, `revocation_reason`) and never enforced; the shared corpus pins a future `not_before` still verifying, and callers that want a wall-clock policy own it | `src/receipts/trust-store.ts`, `crates/dirgha-core/src/trust_store.rs` |
+| Rotation *scheduling*, key discovery, network resolvers | **Remains out of scope** — no scheduler, no remote fetch, no auto-rotation in either engine; TS `revoke` defaults `revoked_at` to the wall clock while Rust takes the timestamp as a parameter so the function stays pure | `src/receipts/trust-store.ts` |
+| Stable error codes | **Implemented on both sides** — `TrustStoreError.code` (TS, derived from the message) and `TrustStoreError::code()` (Rust) share 18 strings so one corpus asserts identical rejections | `src/receipts/trust-store.ts`, `crates/dirgha-core/src/trust_store.rs` |
+| Shared trust corpus | **Implemented** — 6 signed receipts (active, rotated, revoked, unknown id, future `not_before`, tampered signature), 17 malformed stores and a rotation block, signed with test-only seeds | `src/receipts/vectors/receipt-trust-v1.json` |
+| Rust corpus test | **Implemented** — parses the store, matches every verdict, exercises the resolver policy, all error codes and the rotation round trip | `crates/dirgha-core/tests/receipt_trust_vectors.rs` |
+| TS corpus test | **Implemented** — same file and verdicts through `verifyReceipt` and `verifyForIngest`, plus codes, rotation and a deterministic regeneration check (`GEN_RECEIPT_TRUST_VECTORS=1`) | `src/receipts/__tests__/trust-vectors.test.ts` |
+| Key-id padding parity fix | **Implemented** — Rust validated a trimmed `key_id` but stored the trimmed value; TS stores it verbatim. Rust now validates on the trimmed form and stores the raw string, so a padded id can never shadow the canonical one | `crates/dirgha-core/src/trust_store.rs` |
+| Legacy dialects, chain, Merkle, replay guard, `expected` binding | **Remains TS-only** | `src/receipts/receipt.ts`, `chain.ts`, `merkle.ts` |
 
 ## 3. Phase-1 concrete slice: exec environment scrub
 

@@ -21,6 +21,7 @@ import {
 } from "../spend/apply.ts";
 import { sendApprovalEmail } from "./notify.ts";
 import { assertApprovalStepUp } from "./step-up.ts";
+import { parseQuorumPayload } from "./quorum.ts";
 import {
   APPROVAL_KINDS,
   APPROVAL_RISK_LEVELS,
@@ -118,6 +119,8 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     if (kind && !(APPROVAL_KINDS as readonly string[]).includes(kind)) {
       throw badRequest(`Field "kind" must be one of ${APPROVAL_KINDS.join(", ")}`);
     }
+    const quorumParsed = parseQuorumPayload(body.quorum);
+    if (!quorumParsed.ok) throw badRequest(quorumParsed.error);
     const riskLevel = optionalString(body, "riskLevel");
     if (riskLevel && !(APPROVAL_RISK_LEVELS as readonly string[]).includes(riskLevel)) {
       throw badRequest(`Field "riskLevel" must be one of ${APPROVAL_RISK_LEVELS.join(", ")}`);
@@ -147,6 +150,7 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
         requesterKind: optionalString(requester, "kind") ?? optionalString(body, "requesterKind") ?? "user",
         requesterLabel: optionalString(requester, "label") ?? optionalString(body, "requesterLabel"),
         stepUp: parseCreateStepUp(body),
+        quorum: quorumParsed.quorum,
       },
       now,
     );
@@ -164,7 +168,11 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
       recorded = request.repo.approvalById(row.id) ?? row;
     }
 
-    const approval = toApprovalDto(recorded, now);
+    const approval = toApprovalDto(
+      recorded,
+      now,
+      recorded.quorumM != null ? request.repo.approvalVotes(recorded.id) : [],
+    );
     publishApprovalEvent(request, "approval.requested", workspaceId, approval);
     return { status: 201, body: { approval } };
   });
@@ -192,7 +200,9 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     );
     return {
       body: {
-        approvals: rows.map((row) => toApprovalDto(row, now)),
+        approvals: rows.map((row) =>
+          toApprovalDto(row, now, row.quorumM != null ? request.repo.approvalVotes(row.id) : []),
+        ),
         serverTime: now.toISOString(),
       },
     };
@@ -214,7 +224,11 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
     const now = request.now();
     request.repo.expireApprovals(now.toISOString());
     const row = request.repo.approvalById(approvalId) ?? existing;
-    return { body: { approval: toApprovalDto(row, now) } };
+    return {
+      body: {
+        approval: toApprovalDto(row, now, row.quorumM != null ? request.repo.approvalVotes(row.id) : []),
+      },
+    };
   });
 
   router.post("/api/v1/approvals/:id/decide", async (request) => {
@@ -271,7 +285,17 @@ export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
       throw gone("The approval window has expired", { approvalId, status: "expired" });
     }
 
-    const approval = toApprovalDto(outcome.approval, now);
+    if (outcome.kind === "quorum_pending") {
+      const pending = toApprovalDto(outcome.approval, now, request.repo.approvalVotes(approvalId));
+      if (!outcome.idempotent) publishApprovalEvent(request, "approval.vote_recorded", pending.workspaceId, pending);
+      return { status: 202, body: { approval: pending, quorum: outcome.quorum, idempotent: outcome.idempotent } };
+    }
+
+    const approval = toApprovalDto(
+      outcome.approval,
+      now,
+      outcome.approval.quorumM != null ? request.repo.approvalVotes(outcome.approval.id) : [],
+    );
     if (outcome.idempotent) {
       return {
         body: {

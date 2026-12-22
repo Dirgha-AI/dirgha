@@ -903,3 +903,15 @@ get **with empty arguments** — labelled `defaultVerdict` so nobody reads it as
 `…/tools/:tool/call` never reaches the server when the gate refuses. `ALLOW` returns the tool result, `ESCALATE`
 opens a real 45-second approval and returns its id instead of a result, and `REFUSE` returns the rule id and reason.
 Every decision is written as a signed trace entry, so what the gate stopped is offline-verifiable afterwards.
+
+### Approval quorum (m-of-n)
+
+Approvals accept an optional `quorum: { m, n }` (or `"2-of-3"`) at intake.
+Each approve is a signed, append-only row in `approval_votes` keyed by
+`(approval_id, approver_id)`; the record stays `pending` (202 with
+`quorum.met`) until `m` distinct approvers approve. Deny wins. Duplicate
+votes and malformed quorum are refused; insert+count run in one SQLite
+transaction and progress is read from disk, so restarts keep votes. Records
+without a quorum keep the single-approver behaviour, and step-up still applies
+to every high-risk approve vote. Non-coverage: ticket-signature verification,
+SAML, WebAuthn, HA and encryption-at-rest remain out of scope.

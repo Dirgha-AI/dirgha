@@ -14,15 +14,26 @@
 //!   string or `null`;
 //! * `key_id` and raw public-key material must be unique across the store.
 //!
-//! Not ported: the in-memory resolver surface (`lookup`, `findByPublicKey`,
-//! `list`, `addKey`, `revoke`, rotation helpers). Callers get the verified key
-//! slice and resolve ids themselves, which is the same caller-input model the
-//! envelope verifier already uses. Trust *policy* (which store to trust, clock
-//! checks against `not_before`/`revoked_at`) also remains a caller decision.
+//! [`TrustStore`] mirrors the TS class surface the verifier actually uses:
+//! `lookup`, `findByPublicKey`, `list`, `activeKeys`, `revokedKeys`, `addKey`,
+//! `revoke`, `toDict`, `fingerprint` and the resolver policy
+//! (`unknown_key_id` / `key_revoked`, always Ed25519 by construction).
+//!
+//! # No clock policy in either engine
+//!
+//! TS parses `not_before` / `revoked_at` and carries them on the record, but
+//! `verifyEd25519WithTrust` never compares them to a clock: a future
+//! `not_before` does not block a key, and `revoked_at` is never consulted —
+//! `status: "revoked"` alone decides. Rust matches that exactly, so the two
+//! engines agree on every vector. The metadata is exposed here
+//! ([`TrustedKey::not_before`], [`TrustedKey::revoked_at`]) so a caller that
+//! wants a wall-clock or rotation policy can enforce it without the verifier
+//! silently inventing one. Rotation *scheduling*, key discovery and network
+//! lookups are not implemented in either engine.
 
 use crate::receipt::{ReceiptKeyRecord, ReceiptKeyStatus, decode_base64_strict};
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 /// Canonical trust-store schema identifier.
@@ -75,16 +86,287 @@ pub enum TrustStoreError {
     DuplicateKeyId(String),
     #[error("duplicate public key material under {0} and {1}")]
     DuplicatePublicKey(String, String),
+    #[error("unknown key_id: {0}")]
+    UnknownKeyId(String),
     #[error("cannot parse trust store: {0}")]
     InvalidJson(String),
 }
 
+/// Stable machine-readable code shared with the TS `TrustStoreError.code`, so
+/// one vector corpus can assert the same rejection in both engines.
+impl TrustStoreError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotAnObject => "not_an_object",
+            Self::UnknownDocumentFields(_) => "unknown_document_fields",
+            Self::UnsupportedSchema(_) => "unsupported_schema",
+            Self::KeysNotAList => "keys_not_a_list",
+            Self::EntryNotAnObject => "entry_not_an_object",
+            Self::UnknownKeyFields(_) => "unknown_key_fields",
+            Self::MissingKeyField(_) => "missing_key_field",
+            Self::InvalidKeyId => "invalid_key_id",
+            Self::UnsupportedAlgorithm(_) => "unsupported_algorithm",
+            Self::PublicKeyNotText => "public_key_not_text",
+            Self::PublicKeyNotBase64 => "public_key_not_base64",
+            Self::PublicKeyWrongLength => "public_key_wrong_length",
+            Self::UnsupportedStatus(_) => "unsupported_status",
+            Self::OptionalFieldNotString(_) => "optional_field_not_string",
+            Self::DuplicateKeyId(_) => "duplicate_key_id",
+            Self::DuplicatePublicKey(_, _) => "duplicate_public_key",
+            Self::UnknownKeyId(_) => "unknown_key_id",
+            Self::InvalidJson(_) => "invalid_json",
+        }
+    }
+}
+
+/// One parsed trust-store entry: the verifier's [`ReceiptKeyRecord`] plus the
+/// optional `not_before` / `revoked_at` / `revocation_reason` metadata TS keeps
+/// on its `StoredKey`. None of it is enforced by either verifier — see the
+/// module docs on clock policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustedKey {
+    record: ReceiptKeyRecord,
+    not_before: Option<String>,
+    revoked_at: Option<String>,
+    revocation_reason: Option<String>,
+}
+
+impl TrustedKey {
+    pub fn key_id(&self) -> &str {
+        &self.record.key_id
+    }
+
+    pub fn public_key(&self) -> &[u8; 32] {
+        &self.record.public_key
+    }
+
+    pub fn status(&self) -> ReceiptKeyStatus {
+        self.record.status
+    }
+
+    pub fn not_before(&self) -> Option<&str> {
+        self.not_before.as_deref()
+    }
+
+    pub fn revoked_at(&self) -> Option<&str> {
+        self.revoked_at.as_deref()
+    }
+
+    pub fn revocation_reason(&self) -> Option<&str> {
+        self.revocation_reason.as_deref()
+    }
+
+    pub fn record(&self) -> &ReceiptKeyRecord {
+        &self.record
+    }
+}
+
+/// The resolver policy in one call: a known, active key or a named failure.
+/// Mirrors the resolver branch of TS `verifyEd25519WithTrust` — lookup first,
+/// then status; the algorithm is Ed25519 by construction because the parser
+/// admits nothing else.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum TrustResolveError {
+    #[error("unknown_key_id: '{0}' is not in the trust store")]
+    UnknownKeyId(String),
+    #[error("key_revoked: '{0}' is revoked")]
+    KeyRevoked(String),
+}
+
+impl TrustResolveError {
+    /// The TS-compatible failure reason (stable, machine-readable).
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Self::UnknownKeyId(_) => "unknown_key_id",
+            Self::KeyRevoked(_) => "key_revoked",
+        }
+    }
+}
+
+/// In-memory `dirgha.trust-store/v1` store: the Rust mirror of the TS
+/// `TrustStore` class minus wall-clock behaviour. Insertion keeps the store
+/// self-consistent (unique ids, unique key material) so a resolver can never be
+/// tricked by a shadowed id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrustStore {
+    keys: Vec<TrustedKey>,
+}
+
+impl TrustStore {
+    /// Parse a `dirgha.trust-store/v1` document. Fails closed on any structural
+    /// or encoding defect; never panics on hostile input.
+    pub fn from_document(document: &Value) -> Result<Self, TrustStoreError> {
+        Ok(Self { keys: parse_trust_store_keys(document)? })
+    }
+
+    /// Parse trust-store JSON text (see [`parse_trust_store_json`]).
+    pub fn from_json(text: &str) -> Result<Self, TrustStoreError> {
+        let document: Value = serde_json::from_str(text)
+            .map_err(|error| TrustStoreError::InvalidJson(error.to_string()))?;
+        Self::from_document(&document)
+    }
+
+    pub fn keys(&self) -> &[TrustedKey] {
+        &self.keys
+    }
+
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// TS `lookup`: the entry for this id, whatever its status.
+    pub fn lookup(&self, key_id: &str) -> Option<&TrustedKey> {
+        self.keys.iter().find(|key| key.key_id() == key_id)
+    }
+
+    /// TS `findByPublicKey`: trusted material for a legacy embedded-key record.
+    pub fn find_by_public_key(&self, public_key: &[u8; 32]) -> Option<&TrustedKey> {
+        self.keys.iter().find(|key| key.public_key() == public_key)
+    }
+
+    /// TS `activeKeys`.
+    pub fn active_keys(&self) -> impl Iterator<Item = &TrustedKey> {
+        self.keys.iter().filter(|key| key.status() == ReceiptKeyStatus::Active)
+    }
+
+    /// TS `revokedKeys`.
+    pub fn revoked_keys(&self) -> impl Iterator<Item = &TrustedKey> {
+        self.keys.iter().filter(|key| key.status() == ReceiptKeyStatus::Revoked)
+    }
+
+    /// Resolve an id for verification: unknown ids and revoked keys are named
+    /// failures, never a fallback to other trusted material.
+    pub fn resolve(&self, key_id: &str) -> Result<&ReceiptKeyRecord, TrustResolveError> {
+        let key = self
+            .lookup(key_id)
+            .ok_or_else(|| TrustResolveError::UnknownKeyId(key_id.to_owned()))?;
+        match key.status() {
+            ReceiptKeyStatus::Active => Ok(key.record()),
+            ReceiptKeyStatus::Revoked => Err(TrustResolveError::KeyRevoked(key.key_id().to_owned())),
+        }
+    }
+
+    /// TS `addKey`: insert a new active key, optionally with a `not_before`
+    /// stamp (carried, not enforced). Duplicate ids and duplicate material are
+    /// rejected, exactly like the constructor.
+    pub fn add_key(
+        &mut self,
+        key_id: &str,
+        public_key: [u8; 32],
+        not_before: Option<&str>,
+    ) -> Result<&TrustedKey, TrustStoreError> {
+        if key_id.trim().is_empty() {
+            return Err(TrustStoreError::InvalidKeyId);
+        }
+        let key = TrustedKey {
+            record: ReceiptKeyRecord::active(key_id, public_key),
+            not_before: not_before.map(str::to_owned),
+            revoked_at: None,
+            revocation_reason: None,
+        };
+        self.insert(key)?;
+        Ok(self.keys.last().expect("insert pushed the key"))
+    }
+
+    /// TS `revoke`: mark a key revoked. TS defaults `at` to the wall clock;
+    /// this stays pure and takes the timestamp, so callers that want a clock
+    /// policy own it.
+    pub fn revoke(
+        &mut self,
+        key_id: &str,
+        at: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<&TrustedKey, TrustStoreError> {
+        let index = self
+            .keys
+            .iter()
+            .position(|key| key.key_id() == key_id)
+            .ok_or_else(|| TrustStoreError::UnknownKeyId(key_id.to_owned()))?;
+        let key = &mut self.keys[index];
+        key.record.status = ReceiptKeyStatus::Revoked;
+        if let Some(at) = at {
+            key.revoked_at = Some(at.to_owned());
+        }
+        key.revocation_reason = reason.map(str::to_owned);
+        Ok(&self.keys[index])
+    }
+
+    /// TS `toDict`: the canonical document, omitting absent metadata.
+    pub fn to_document(&self) -> Value {
+        let entries: Vec<Value> = self
+            .keys
+            .iter()
+            .map(|key| {
+                let mut entry = Map::new();
+                entry.insert("algorithm".into(), Value::from(crate::receipt::RECEIPT_ALGORITHM_ED25519));
+                entry.insert("key_id".into(), Value::from(key.key_id().to_owned()));
+                entry.insert("public_key".into(), Value::from(base64_encode(key.public_key())));
+                entry.insert(
+                    "status".into(),
+                    Value::from(match key.status() {
+                        ReceiptKeyStatus::Active => "active",
+                        ReceiptKeyStatus::Revoked => "revoked",
+                    }),
+                );
+                for (field, value) in [
+                    ("not_before", key.not_before()),
+                    ("revoked_at", key.revoked_at()),
+                    ("revocation_reason", key.revocation_reason()),
+                ] {
+                    if let Some(value) = value {
+                        entry.insert(field.into(), Value::from(value.to_owned()));
+                    }
+                }
+                Value::Object(entry)
+            })
+            .collect();
+        let mut document = Map::new();
+        document.insert("schema".into(), Value::from(TRUST_STORE_SCHEMA));
+        document.insert("keys".into(), Value::Array(entries));
+        Value::Object(document)
+    }
+
+    /// TS `fingerprint`: `key:sha256:<hex of the raw 32 bytes>`.
+    pub fn fingerprint(&self, key_id: &str) -> Option<String> {
+        let key = self.lookup(key_id)?;
+        let digest = Sha256::digest(key.public_key());
+        Some(format!("key:sha256:{}", hex::encode(digest)))
+    }
+
+    /// The key slice [`crate::receipt::verify_canonical_receipt`] consumes.
+    pub fn records(&self) -> Vec<ReceiptKeyRecord> {
+        self.keys.iter().map(|key| key.record.clone()).collect()
+    }
+
+    fn insert(&mut self, key: TrustedKey) -> Result<(), TrustStoreError> {
+        if self.lookup(key.key_id()).is_some() {
+            return Err(TrustStoreError::DuplicateKeyId(key.key_id().to_owned()));
+        }
+        if let Some(existing) = self.find_by_public_key(key.public_key()) {
+            return Err(TrustStoreError::DuplicatePublicKey(
+                existing.key_id().to_owned(),
+                key.key_id().to_owned(),
+            ));
+        }
+        self.keys.push(key);
+        Ok(())
+    }
+}
+
 /// Parse a `dirgha.trust-store/v1` document into the key slice the receipt
-/// verifier consumes. Fails closed on any structural or encoding defect; never
-/// panics on hostile input.
+/// verifier consumes. Thin wrapper over [`TrustStore::from_document`] for
+/// callers that only need records; never panics on hostile input.
 pub fn parse_trust_store_document(
     document: &Value,
 ) -> Result<Vec<ReceiptKeyRecord>, TrustStoreError> {
+    Ok(TrustStore::from_document(document)?.records())
+}
+
+fn parse_trust_store_keys(document: &Value) -> Result<Vec<TrustedKey>, TrustStoreError> {
     let object = document.as_object().ok_or(TrustStoreError::NotAnObject)?;
     let unknown: Vec<&str> = object
         .keys()
@@ -107,27 +389,11 @@ pub fn parse_trust_store_document(
         .and_then(Value::as_array)
         .ok_or(TrustStoreError::KeysNotAList)?;
 
-    let mut records = Vec::with_capacity(entries.len());
-    let mut key_ids = BTreeSet::new();
-    let mut public_keys: Vec<([u8; 32], String)> = Vec::with_capacity(entries.len());
+    let mut store = TrustStore::default();
     for entry in entries {
-        let record = parse_trusted_key(entry)?;
-        if !key_ids.insert(record.key_id.clone()) {
-            return Err(TrustStoreError::DuplicateKeyId(record.key_id));
-        }
-        if let Some((_, existing_id)) = public_keys
-            .iter()
-            .find(|(material, _)| *material == record.public_key)
-        {
-            return Err(TrustStoreError::DuplicatePublicKey(
-                existing_id.clone(),
-                record.key_id,
-            ));
-        }
-        public_keys.push((record.public_key, record.key_id.clone()));
-        records.push(record);
+        store.insert(parse_trusted_key(entry)?)?;
     }
-    Ok(records)
+    Ok(store.keys)
 }
 
 /// Parse trust-store JSON text. Invalid JSON (including `NaN`/`Infinity`) fails
@@ -138,7 +404,11 @@ pub fn parse_trust_store_json(text: &str) -> Result<Vec<ReceiptKeyRecord>, Trust
     parse_trust_store_document(&document)
 }
 
-fn parse_trusted_key(entry: &Value) -> Result<ReceiptKeyRecord, TrustStoreError> {
+fn optional_string(object: &Map<String, Value>, field: &str) -> Option<String> {
+    object.get(field).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn parse_trusted_key(entry: &Value) -> Result<TrustedKey, TrustStoreError> {
     let object = entry.as_object().ok_or(TrustStoreError::EntryNotAnObject)?;
     let unknown: Vec<&str> = object
         .keys()
@@ -153,10 +423,11 @@ fn parse_trusted_key(entry: &Value) -> Result<ReceiptKeyRecord, TrustStoreError>
             return Err(TrustStoreError::MissingKeyField(required));
         }
     }
+    // Validated on the trimmed value but stored verbatim, exactly like TS: a
+    // padded id stays padded, so it can never shadow the unpadded one.
     let key_id = object["key_id"]
         .as_str()
-        .map(str::trim)
-        .filter(|key_id| !key_id.is_empty())
+        .filter(|key_id| !key_id.trim().is_empty())
         .ok_or(TrustStoreError::InvalidKeyId)?
         .to_owned();
     match object["algorithm"].as_str() {
@@ -189,10 +460,11 @@ fn parse_trusted_key(entry: &Value) -> Result<ReceiptKeyRecord, TrustStoreError>
     let public_key: [u8; 32] = raw
         .try_into()
         .map_err(|_| TrustStoreError::PublicKeyWrongLength)?;
-    Ok(ReceiptKeyRecord {
-        key_id,
-        public_key,
-        status,
+    Ok(TrustedKey {
+        record: ReceiptKeyRecord { key_id, public_key, status },
+        not_before: optional_string(object, "not_before"),
+        revoked_at: optional_string(object, "revoked_at"),
+        revocation_reason: optional_string(object, "revocation_reason"),
     })
 }
 
