@@ -42,6 +42,7 @@ import {
   type VerifiedVoteTicket,
   type VoteTicketReason,
 } from "./ticket.ts";
+import { assertTotpStepUp, TOTP_STEP_UP_METHOD, totpStepUpRefused } from "./totp-stepup.ts";
 
 export const APPROVAL_KINDS = [
   "tool_action",
@@ -532,15 +533,15 @@ export interface StepUpVerifyInput {
  * proof is valid for this approval and this decider. Anything else — a throw,
  * a rejected promise, a non-boolean — is a refusal, never a pass.
  *
- * Deployments plug WebAuthn/TOTP/signed-ticket verification in here. When one
- * is injected the server requires its verdict in addition to the session
- * step-up timestamp; the default hook below is only the historical
- * presence/shape check for an approval's own `stepUp.required`, not a
- * substitute for a real second factor.
+ * Deployments plug WebAuthn/signed-ticket verification in here. When one is
+ * injected the server requires its verdict in addition to the session step-up
+ * timestamp. Without an injected verifier a `totp` proof is checked by the
+ * built-in RFC 6238 verifier (`./totp-stepup.ts`); every other method keeps the
+ * historical presence/shape check below, which is not a second factor.
  */
 export type StepUpVerifier = (input: StepUpVerifyInput) => boolean | Promise<boolean>;
 
-/** Historical placeholder: method must be listed and proof at least 8 chars. */
+/** Historical fallback for non-TOTP methods: listed and at least 8 chars. */
 export const defaultStepUpVerifier: StepUpVerifier = ({ approval, proof }) => {
   if (!approval.stepUpRequired) return true;
   if (!proof || typeof proof.method !== "string" || typeof proof.proof !== "string") return false;
@@ -694,10 +695,18 @@ export async function decideApproval(
   }
 
   let stepUpJson: string | null = null;
+  const proof = input.stepUp;
+  // The built-in TOTP check covers an approve that supplies a `totp` proof on
+  // the record's own requirement path and on the configured high-risk path
+  // alike, so a `totp` proof is never answered by the presence/shape default.
+  // An injected verifier owns proof verification entirely, exactly as before.
+  const builtinTotp = !opts.verifyStepUp && proof?.method === TOTP_STEP_UP_METHOD;
   // Record the verified proof for the record's own requirement and, equally,
   // when the injected verifier accepted a proof for a high-risk approval.
-  if (outcome === "approve" && (row.stepUpRequired === true || (opts.stepUpAlreadyVerified === true && input.stepUp))) {
-    const proof = input.stepUp;
+  if (
+    outcome === "approve" &&
+    (row.stepUpRequired === true || (opts.stepUpAlreadyVerified === true && proof) || builtinTotp)
+  ) {
     const verifier = opts.verifyStepUp ?? defaultStepUpVerifier;
     // The HTTP route verifies the injected verifier once, for both the
     // high-risk session requirement and this record's own requirement, and
@@ -705,10 +714,28 @@ export async function decideApproval(
     // after a real verification; an absent flag re-runs the verifier.
     let verified = opts.stepUpAlreadyVerified === true;
     if (!verified && proof && typeof proof.method === "string" && typeof proof.proof === "string") {
-      try {
-        verified = (await verifier({ approval: row, proof, deciderId: input.decidedBy, now })) === true;
-      } catch {
-        verified = false;
+      if (builtinTotp) {
+        // The record's own allowlist is enforced before any code is checked, so
+        // a record that lists only e.g. `webauthn` never accepts a TOTP code.
+        const methods = row.stepUpMethods ?? [];
+        if (row.stepUpRequired === true && methods.length > 0 && !methods.includes(TOTP_STEP_UP_METHOD)) {
+          throw totpStepUpRefused("totp_method_not_allowed", { approvalId: row.id });
+        }
+        try {
+          assertTotpStepUp({ repo, config, userId: input.decidedBy, code: proof.proof, now });
+          verified = true;
+        } catch (error) {
+          // A precise TOTP refusal (403 step_up_required with its reason) is
+          // the answer; anything else is a failed verification, never a pass.
+          if (error instanceof ApiError) throw error;
+          verified = false;
+        }
+      } else {
+        try {
+          verified = (await verifier({ approval: row, proof, deciderId: input.decidedBy, now })) === true;
+        } catch {
+          verified = false;
+        }
       }
     }
     if (!verified) {
@@ -716,6 +743,7 @@ export async function decideApproval(
         403,
         "step_up_required",
         proof ? "Step-up verification was rejected" : "Step-up verification is required for this approval",
+        { reason: proof ? "proof_rejected" : "proof_required", method: proof?.method ?? null, approvalId: row.id },
       );
     }
     stepUpJson = JSON.stringify({
