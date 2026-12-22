@@ -12,4 +12,5 @@ export * from "./decision-receipt.js";
 export * from "./head-pin.js";
 export * from "./head-anchor.js";
 export * from "./wasm-gate.js";
+export * from "./runtime-receipts.js";
 export * from "./adapters.js";
