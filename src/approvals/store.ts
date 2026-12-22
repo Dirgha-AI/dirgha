@@ -18,6 +18,7 @@ import { appendAuditStrict } from "../audit/writer.js";
 import {
   applyCancellation,
   applyDecision,
+  approvalStepUpRequirementFor,
   buildApprovalRecord,
   canonicalJson,
   redactSecrets,
@@ -26,6 +27,7 @@ import {
   type ApprovalKind,
   type ApprovalRecord,
   type ApprovalStatus,
+  type ApprovalStepUpPolicy,
   type CancelApprovalInput,
   type CancelResult,
   type DecideApprovalInput,
@@ -34,6 +36,15 @@ import {
   type RequestApprovalInput,
   type StepUpVerifier,
 } from "./model.js";
+import {
+  DEFAULT_STEP_UP_TTL_SECONDS,
+  StepUpGrantStore,
+  stepUpActionDigest,
+  stepUpPolicyFromEnv,
+  type RecordStepUpInput,
+  type StepUpGrant,
+  type StepUpVerifyResult,
+} from "./stepup.js";
 
 export interface ApprovalAuditWriter {
   (entry: { kind: string; actor?: string; summary?: string; [key: string]: unknown }): Promise<void>;
@@ -52,6 +63,16 @@ export interface ApprovalStoreOptions {
   quorumVerifier?: QuorumVerifier;
   /** Override for tests; defaults to the CLI append-only audit writer. */
   auditWriter?: ApprovalAuditWriter;
+  /**
+   * Kind-based step-up policy; defaults to the conservative environment policy
+   * (`spend`, `release`, `policy_override`, `data_export`). Pass an empty
+   * `highRiskKinds` list to disable kind-based enforcement for this store.
+   */
+  stepUpPolicy?: ApprovalStepUpPolicy;
+  /** Default TTL for a recorded step-up grant; defaults to 300s. */
+  stepUpTtlSeconds?: number;
+  /** Override for tests; defaults to `<dir>/step-up.jsonl`. */
+  stepUpGrants?: StepUpGrantStore;
 }
 
 export interface ListApprovalsFilter {
@@ -78,7 +99,8 @@ interface StoreEvent {
 }
 
 export function defaultApprovalsDir(): string {
-  return join(homedir(), ".dirgha", "approvals");
+  const override = process.env.DIRGHA_APPROVALS_DIR?.trim();
+  return override ? override : join(homedir(), ".dirgha", "approvals");
 }
 
 function eventHash(prevHash: string, event: Omit<StoreEvent, "hash">): string {
@@ -100,6 +122,9 @@ export class LocalApprovalStore {
   private readonly verifyStepUp?: StepUpVerifier;
   private readonly quorumVerifier?: QuorumVerifier;
   private readonly auditWriter: ApprovalAuditWriter;
+  private readonly stepUpGrants: StepUpGrantStore;
+  private readonly stepUpPolicy: ApprovalStepUpPolicy;
+  private readonly stepUpTtlSeconds: number;
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(opts: ApprovalStoreOptions = {}) {
@@ -109,6 +134,13 @@ export class LocalApprovalStore {
     this.verifyStepUp = opts.verifyStepUp;
     this.quorumVerifier = opts.quorumVerifier;
     this.auditWriter = opts.auditWriter ?? (appendAuditStrict as ApprovalAuditWriter);
+    const envPolicy = stepUpPolicyFromEnv();
+    this.stepUpPolicy = opts.stepUpPolicy ?? {
+      highRiskKinds: envPolicy.highRiskKinds,
+      methods: envPolicy.methods,
+    };
+    this.stepUpTtlSeconds = opts.stepUpTtlSeconds ?? envPolicy.ttlSeconds ?? DEFAULT_STEP_UP_TTL_SECONDS;
+    this.stepUpGrants = opts.stepUpGrants ?? new StepUpGrantStore({ dir: this.dir, now: this.now });
   }
 
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -229,6 +261,42 @@ export class LocalApprovalStore {
     return `aud_${sha256Hex(canonicalJson({ approvalId: record.id, action, status: record.status, key })).slice(0, 24)}`;
   }
 
+  /**
+   * Record an explicit local step-up. `scope: "action"` (when `approvalId` is
+   * given) binds the grant to that approval's exact action digest; otherwise a
+   * short session grant is recorded. Only the local CLI calls this directly.
+   */
+  async stepUp(input: Omit<RecordStepUpInput, "approval">): Promise<StepUpGrant> {
+    let approval: ApprovalRecord | null = null;
+    if (input.scope === "action" || input.approvalId) {
+      if (!input.approvalId) throw new Error("action-bound step-up requires an approval id");
+      const existing = await this.get(input.approvalId);
+      if (!existing) throw new Error(`approval ${input.approvalId} not found`);
+      approval = existing;
+    }
+    const method = (input.method ?? this.stepUpPolicy.methods[0] ?? "local-confirm").trim();
+    const allowed = new Set<string>([
+      ...this.stepUpPolicy.methods,
+      ...(approval?.stepUp.methods ?? []),
+    ]);
+    if (!allowed.has(method)) {
+      throw new Error(
+        `step-up method "${method}" is not allowed here (allowed: ${[...allowed].join(", ") || "none"})`,
+      );
+    }
+    return this.stepUpGrants.record({
+      ...input,
+      ...(approval ? { approval } : {}),
+      approvalId: input.approvalId ?? null,
+      ttlSeconds: input.ttlSeconds ?? this.stepUpTtlSeconds,
+    });
+  }
+
+  /** Verify the persisted step-up grant log offline. */
+  async verifyStepUpLog(): Promise<StepUpVerifyResult> {
+    return this.stepUpGrants.verify();
+  }
+
   async decide(id: string, input: DecideApprovalInput): Promise<DecisionResult> {
     return this.enqueue(async () => {
       const events = await this.readEvents();
@@ -261,10 +329,46 @@ export class LocalApprovalStore {
         };
       }
       const now = input.now ?? this.now();
-      const result = await applyDecision(existing, input, {
+      const requirement = approvalStepUpRequirementFor(existing, this.stepUpPolicy);
+      let effectiveInput = input;
+      let verifyStepUp = this.verifyStepUp;
+      if (
+        input.decision === "approve" &&
+        requirement.required &&
+        withExpiry(existing, now).status === "pending"
+      ) {
+        const grant = await this.stepUpGrants.findForApproval(existing, {
+          deciderId: input.decidedBy,
+          now,
+        });
+        if (grant) {
+          effectiveInput = { ...input, stepUp: { method: grant.method, proof: grant.grantId } };
+          verifyStepUp = (args) =>
+            args.proof.proof === grant.grantId &&
+            args.proof.method === grant.method &&
+            args.deciderId === grant.operatorId &&
+            (grant.workspaceId === null || grant.workspaceId === existing.workspaceId) &&
+            (grant.scope === "session" ||
+              (grant.approvalId === existing.id &&
+                grant.actionDigest === stepUpActionDigest(existing))) &&
+            Date.parse(grant.expiresAt) > args.now.getTime() &&
+            Date.parse(grant.obtainedAt) <= args.now.getTime();
+        } else if (requirement.source === "kind") {
+          return {
+            ok: false,
+            code: "step_up_required",
+            message:
+              `Fresh step-up re-authentication is required for ${existing.kind} approvals ` +
+              `(run: dirgha approvals step-up --for=${existing.id} --confirm)`,
+            record: existing,
+          };
+        }
+      }
+      const result = await applyDecision(existing, effectiveInput, {
         now,
-        verifyStepUp: this.verifyStepUp,
+        verifyStepUp,
         verifyQuorum: this.quorumVerifier,
+        stepUpPolicy: this.stepUpPolicy,
       });
       if (result.ok && !result.idempotent) {
         // A quorum vote may leave the record pending; the audit action follows
