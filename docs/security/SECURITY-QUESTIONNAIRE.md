@@ -1012,9 +1012,15 @@ NDJSON/JSON and never mutates the log.
 including `dirgha_http_requests_total`, `dirgha_http_errors_total` and
 `dirgha_http_request_duration_seconds`. `GET /api/v1/observability/slo?workspaceId=…`
 requires a viewer or higher in that workspace; without `workspaceId` it
-returns a public aggregate without workspace quota/billing data. HTTP request
-counts, error rate and availability are process-wide, not per-workspace;
-latency quantiles cover only a bounded retained window that can be shorter than
+returns a public aggregate without workspace quota/billing data. Top-level HTTP
+request counts, error rate and availability are process-wide (and `status`
+evaluates them); the workspace-scoped response also carries `workspaceMetrics`
+for that workspace's authenticated/authorised HTTP traffic, attributed only
+through the request guards (API token binding or verified workspace membership,
+never raw paths/query/body). Per-workspace series are bounded (LRU workspace
+cap and per-workspace latency window) and are not exposed on `/metrics`;
+unauthenticated or unattributed requests are counted only in process totals.
+Latency quantiles cover only a bounded retained window that can be shorter than
 `windowSeconds`; `null` means unknown and is never substituted with zero. No
 live SLO deployment, dashboard or alerting record is in this repository; the
 endpoint is a snapshot, not a tenant SLA report.

@@ -13,7 +13,7 @@
  * `insufficient_data`, never to a fabricated pass.
  */
 
-import type { MetricsSnapshot } from "./metrics.ts";
+import type { MetricsSnapshot, WorkspaceRequestMetricsSnapshot } from "./metrics.ts";
 import type { QuotaView } from "../chat/quota.ts";
 import type { BillingOrderRow } from "../types.ts";
 
@@ -233,6 +233,7 @@ export type OperatorSloStatus = "healthy" | "degraded" | "unknown";
 export interface SloSnapshotReason {
   code:
     | "metrics_process_scope"
+    | "workspace_metrics_unavailable"
     | "requests_unavailable"
     | "availability_unavailable"
     | "latency_unavailable"
@@ -282,6 +283,14 @@ export interface OperatorSloSnapshot extends OperatorSloMeasurements {
    */
   windowSeconds: number;
   p50LatencyMs: number | null;
+  /**
+   * HTTP request counts and latency for this workspace only (authenticated
+   * and authorised requests attributed through the request guards), or
+   * `null` when no per-workspace series is retained (no attributable traffic,
+   * or the bounded series map evicted it). The top-level measurements remain
+   * process-wide.
+   */
+  workspaceMetrics: WorkspaceRequestMetricsSnapshot | null;
   quota: QuotaView;
   spend: OperatorSloSpend;
   targets: OperatorSloTargets;
@@ -432,6 +441,8 @@ function spendForPeriod(
  */
 export function buildOperatorSloSnapshot(input: {
   metrics: MetricsSnapshot;
+  /** Workspace-scoped HTTP metrics, when a series is retained for the workspace. */
+  workspaceMetrics?: WorkspaceRequestMetricsSnapshot | null;
   quota: QuotaView;
   orders: readonly BillingOrderRow[];
   now: Date;
@@ -444,11 +455,22 @@ export function buildOperatorSloSnapshot(input: {
   };
   const evaluation = evaluateOperatorSlo(measurements);
   const spend = spendForPeriod(input.orders, utcMonthPeriod(input.now));
+  const workspaceMetrics = input.workspaceMetrics ?? null;
   const reasons: SloSnapshotReason[] = [
     {
       code: "metrics_process_scope",
-      message: "HTTP metrics are process-wide, not scoped to this workspace.",
+      message:
+        "Top-level HTTP metrics are process-wide; workspaceMetrics holds this workspace's own attributed HTTP requests.",
     },
+    ...(workspaceMetrics === null
+      ? [
+          {
+            code: "workspace_metrics_unavailable" as const,
+            message:
+              "No per-workspace HTTP request series is retained for this workspace in this process window.",
+          },
+        ]
+      : []),
     ...evaluation.reasons,
     ...spend.reasons,
   ];
@@ -462,6 +484,7 @@ export function buildOperatorSloSnapshot(input: {
     windowSeconds: input.metrics.windowSeconds,
     ...measurements,
     p50LatencyMs: secondsToMs(input.metrics.latency.p50Seconds),
+    workspaceMetrics,
     quota: { ...input.quota },
     spend: spend.spend,
     targets: { ...OPERATOR_SLO_TARGETS },
