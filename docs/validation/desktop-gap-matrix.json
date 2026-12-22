@@ -11,10 +11,10 @@
   "crossCuttingLegend": "Same three statuses, applied to cross-surface items that are not one of the 34 feature rows. `verified` needs a test or rendered artifact cited in the entry; a landed CSS/code change with no test or capture stays `unverified` and names the outstanding check.",
   "summary": {
     "total": 34,
-    "verified": 17,
-    "unverified": 17,
+    "verified": 18,
+    "unverified": 16,
     "notStarted": 0,
-    "percentVerified": 50,
+    "percentVerified": 53,
     "crossCutting": {
       "total": 16,
       "verified": 10,
@@ -669,15 +669,19 @@
     {
       "id": "DESK-34",
       "title": "e2e harness env names (DEEPCODE_*) cleanup",
-      "status": "unverified",
+      "status": "verified",
       "evidence": [
+        "desktop/src/harnessEnv.test.ts",
+        "desktop/scripts/test_build_sidecar.py",
         "desktop/e2e/harnessEnv.ts",
         "desktop/scripts/harness-env.mjs",
         "desktop/scripts/harness_env.py",
         "desktop/scripts/measure-sidecar-start.mjs",
-        "desktop/src/harnessEnv.test.ts"
+        "desktop/scripts/run-native-e2e.mjs",
+        "desktop/src-tauri/src/sidecar.rs",
+        "docs/release/desktop-task-manager.md"
       ],
-      "note": "S17 (`b2d55fbc`) clarified the precedence consistently across the shim and scripts: harness-owned variables read `DIRGHA_*` first and fall back to the deprecated legacy `DEEPCODE_*` spelling; new scripts must set `DIRGHA_*` only (`harnessEnv.ts:2-12`, `harness-env.mjs:1-8`, `harness_env.py:1-8`, `measure-sidecar-start.mjs:4-9,65-72`). `desktop/src/harnessEnv.test.ts` has direct tests for current-over-legacy precedence, required-variable errors, TS/MJS/Python alias-table parity, and a static audit that no harness file still uses a legacy name except the app runtime contract (`DEEPCODE_HOME`, `DEEPCODE_SESSIONS_DIR`, `DEEPCODE_DATABASE_PATH`, `DEEPCODE_APP_SERVER_PATH`, deliberately kept). Status stays `unverified` per the legend because the cutover is not complete: a repo-wide grep after the S17-S22 commits still finds deprecated `DEEPCODE_*` in `desktop/scripts/build-sidecar.py:334-335`, `desktop/scripts/run-native-e2e.mjs:425-428` and the fallback paths/help text of `desktop/scripts/measure-sidecar-start.mjs:7-13,63-71,158-231,621,641`, and the runtime-contract names still use `DEEPCODE_*`. Named outstanding check: full removal of the legacy aliases. The cross-language exec-env scrub parity that landed in `6082d745` (#302) / `28f68dd4` is a different surface (Rust hostd scrub-env) and does not close this row."
+      "note": "Legacy `DEEPCODE_*` harness aliases removed outright: the three shims (`e2e/harnessEnv.ts`, `scripts/harness-env.mjs`, `scripts/harness_env.py`) now carry a current-name list only, and a legacy name has no effect. `measure-sidecar-start.mjs`, `run-native-e2e.mjs` and `src-tauri/src/sidecar.rs` read `DIRGHA_APP_SERVER_PATH`, `DIRGHA_DATABASE_PATH`, `DIRGHA_SIDECAR_PYTHON` and `DIRGHA_SIDECAR_BOOTSTRAP_PYTHON` only. Proof: `desktop/src/harnessEnv.test.ts` (current-name reads, legacy rejection, TS/MJS/Python name-list parity, and a static audit over 14 desktop tooling files that rejects every `DEEPCODE_*` name except the two runtime-contract names) plus `desktop/scripts/test_build_sidecar.py::test_harness_env_reads_current_names_only` (legacy-only env is ignored, unknown name raises). Only `DEEPCODE_HOME` and `DEEPCODE_SESSIONS_DIR` survive in launch tooling by necessity: the vendored upstream app-server reads them directly (`app_server/_upstream/core/config.py`, `app_server/_upstream/core/sessions/store.py`) and renaming them would silently move the runtime home; they are allowlisted and documented in the shim and `docs/release/desktop-task-manager.md`. A repo-wide grep still finds `DEEPCODE_*` only in the vendored `app_server/_upstream/**` tree, the two allowlisted launch names, and historical CHANGELOG text."
     }
   ]
 }
