@@ -167,12 +167,39 @@ HTTP endpoints:
 - `createLocalApprovalAdapter(store, surface)` — CLI/local queue.
 - `createHttpApprovalAdapter({ baseUrl, token, workspaceId, surface })` —
   control-plane queue.
-- `createSurfaceAdapters(base)` — binds `desktop`, `web`, `cli`, `mail` and
-  `sancho` surfaces to one backing queue so all of them read and decide the
-  same records.
+- `createSurfaceAdapters(base)` — binds `desktop`, `web`, `cli`, `mail`,
+  `sancho` and `mobile` surfaces to one backing queue so all of them read and
+  decide the same records.
 - `mailSendApprovalInput(...)` and `sanchoTwoStepApprovalInput(...)` map module
   requests into the canonical record shape (resource `contextRef` carries the
   Mail message id or Health brief ref; Health defaults to step-up required).
+
+### Mobile surface
+
+`mobile/src/approvals/control-plane-api.ts` is the concrete bridge between the
+mobile round-trip's injectable `ApprovalApi` and the canonical control-plane
+approval endpoints. It supports an injected `fetchImpl`, clock, `baseUrl`,
+`workspaceId` and bearer token, and maps:
+
+- canonical record fields (`id`, `workspaceId`, `action.tool/action/target`,
+  `resource.summary`, `requestedAt`/`createdAt`, `expiresAt`,
+  `action.inputDigest`/`hostDigest`, `decision.decidedAt/decidedBy`,
+  `quorum`, `votes`) onto the mobile `ApprovalSummary`; absent fields stay
+  absent and a pending record past `expiresAt` is reported `expired`;
+- HTTP outcomes: `200` (and quorum `202`) → `ok`, `401` → `unauthorized`,
+  `404` → `not_found`, `409` → `conflict` with a refreshed approval, `410` →
+  `expired`, transport failure → `offline`, anything else → `error` with a
+  retryable flag (`408`/`425`/`429`/`5xx` retryable);
+- `idempotencyKey` verbatim and the mobile `baseVersion` before a decision.
+  The control-plane decide route has no atomic compare-and-set yet, so the
+  bridge refuses a changed `baseVersion` on a pre-flight read and also sends
+  the value on the wire; the documented race remains (see Remaining UN4
+  follow-ups).
+
+The mobile sheet has no `cancelled` presentation, so a record whose canonical
+status is `cancelled` fails closed with `unsupported_approval_record` instead
+of being relabelled denied or expired. The bearer token is only placed in the
+request header and is never logged or included in an error message.
 
 ### Adapter approval-request wiring
 
@@ -320,9 +347,9 @@ with `<ApprovalPrompt>`) and the readline fallback `createTuiApprovalBus`
 
 ## Remaining UN4 follow-ups
 
-- Wire the desktop/web approval center UI to render canonical fields
-  (`kind`, `riskLevel`, `resource.diffRef/contextRef`, `canonicalStatus`,
-  `stepUp`, `auditRef`/`receiptRef`, `quorum`/`votes`).
+- Wire the **web** approval center UI to render canonical fields. The desktop
+  approval center is done (below); the web console still renders the historic
+  wire summary.
 - The local step-up grant is explicit local confirmation signed by a per-store
   key, not user authentication; a deployment WebAuthn/TOTP assertion check
   still needs to replace the default `StepUpVerifier` proof hook.
@@ -332,7 +359,31 @@ with `<ApprovalPrompt>`) and the readline fallback `createTuiApprovalBus`
   for quorum approve votes when an approver ring is configured (below);
   without a ring the vote is server-signed by the workspace key and no
   approver ticket is verified.
-- Add mobile surface adapter wiring.
+- Mobile surface adapter wiring is implemented
+  (`mobile/src/approvals/control-plane-api.ts`, above). Remains: the
+  control-plane decide route has no atomic `baseVersion` compare-and-set, so
+  the mobile pre-flight check is advisory and a change between read and decide
+  is still possible; and the mobile sheet does not yet render a `cancelled`
+  record, so those fail closed instead of showing a state.
+
+## Desktop approval center canonical rendering (implemented)
+
+`desktop/src/features/controlplane/controlPlaneContract.ts` parses the
+canonical fields strictly when present and leaves them absent for a legacy
+response (an unknown `riskLevel`/`canonicalStatus`, a malformed `resource`,
+`stepUp`, `quorum` or `votes` shape is refused at the boundary).
+`ApprovalDrawer.tsx` renders `kind`, `riskLevel`, `canonicalStatus`,
+`requester`, `resource.summary`, `resource.diffRef`/`contextRef`,
+`stepUp.required`/`methods`, `auditRef`, `receiptRef`, the m-of-n `quorum`
+progress with its approver ids, and each persisted `vote` (approver, decision,
+note, time, ticket version). Refs are shown short, expand on click and have a
+copy button; an absent field reads "not recorded", never an invented value.
+The control-plane `toApprovalDto` now serializes `votes` additively from the
+same `approval_votes` rows that produce `quorum`, so a count and the votes
+behind it always agree. Covered by `ApprovalDrawer.test.tsx`,
+`controlPlaneContract.test.ts` and `packages/control-plane/test/
+approval-votes-dto.test.ts`; every rendered key is translated in
+`desktop/src/app/i18n.zh-CN.ts`.
 
 ## Control plane quorum (implemented)
 

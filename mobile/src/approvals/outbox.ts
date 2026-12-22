@@ -190,6 +190,10 @@ export class ApprovalOutbox {
           report.expired += 1;
           await this.store.remove(item.id);
           break;
+        case "not_found":
+          report.failed += 1;
+          await this.store.remove(item.id);
+          break;
         case "unauthorized":
           // Needs a fresh sign-in: keep the item and stop this pass.
           report.skipped += 1;

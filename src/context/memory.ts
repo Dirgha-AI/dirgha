@@ -62,11 +62,23 @@ export interface MemoryEntry {
 // ---------------------------------------------------------------------------
 
 export interface MemoryStore {
+  /** Gated read (default): poisoned entries are dropped and secrets redacted. */
   list(): Promise<MemoryEntry[]>;
+  /** Gated read (default). */
   get(id: string): Promise<MemoryEntry | undefined>;
   upsert(entry: MemoryEntry): Promise<void>;
   remove(id: string): Promise<void>;
+  /** Gated read (default). */
   search(query: string): Promise<MemoryEntry[]>;
+  /**
+   * Explicit raw reads. Bypass the read-time content gate and are reserved for
+   * internal callers: write checks (remove/type), curation, index rebuild and
+   * CLI display paths that run the display gate themselves. Library consumers
+   * use `list`/`get`/`search`.
+   */
+  listTrusted(): Promise<MemoryEntry[]>;
+  getTrusted(id: string): Promise<MemoryEntry | undefined>;
+  searchTrusted(query: string): Promise<MemoryEntry[]>;
 }
 
 // ---------------------------------------------------------------------------
@@ -152,26 +164,63 @@ export class FileMemoryStore implements MemoryStore {
     readonly policy: MemoryPolicy = resolveMemoryPolicy(),
   ) {}
 
-  async list(): Promise<MemoryEntry[]> {
+  /** Raw entry listing; internal callers only (see {@link MemoryStore.listTrusted}). */
+  async listTrusted(): Promise<MemoryEntry[]> {
     await this.ensure();
     const names = await readdir(this.dir).catch(() => [] as string[]);
     const entries: MemoryEntry[] = [];
     for (const name of names) {
       if (!name.endsWith(".md") || name === "MEMORY.md") continue;
       const id = name.replace(/\.md$/, "");
-      const entry = await this.get(id);
+      const entry = await this.readEntry(id);
       if (entry) entries.push(entry);
     }
     entries.sort((a, b) => (a.updatedAt > b.updatedAt ? -1 : 1));
     return entries;
   }
 
+  /** Raw entry read; internal callers only (see {@link MemoryStore.getTrusted}). */
+  async getTrusted(id: string): Promise<MemoryEntry | undefined> {
+    return this.readEntry(id);
+  }
+
+  async list(): Promise<MemoryEntry[]> {
+    const filtered = filterPersistedMemoryForRead(
+      await this.listTrusted(),
+      memoryEntryReadText,
+    );
+    if (filtered.dropped > 0) {
+      reportMemoryRetrievalDrop("memory list", filtered.dropped, filtered.rules);
+    }
+    return filtered.kept.map(({ item }) => this.redactEntry(item));
+  }
+
   async get(id: string): Promise<MemoryEntry | undefined> {
+    const entry = await this.readEntry(id);
+    if (!entry) return undefined;
+    const gated = gateMemoryEntryForRead(entry, "memory show");
+    return gated ? this.redactEntry(gated) : undefined;
+  }
+
+  private async readEntry(id: string): Promise<MemoryEntry | undefined> {
     assertValidKey(id);
     const abs = this.pathFor(id);
     const text = await readFile(abs, "utf8").catch(() => undefined);
     if (!text) return undefined;
     return parseEntry(id, text);
+  }
+
+  private redactEntry(entry: MemoryEntry): MemoryEntry {
+    if (!this.policy.redact) return entry;
+    return {
+      id: redactMemoryText(entry.id),
+      type: redactMemoryText(entry.type) as MemoryType,
+      name: redactMemoryText(entry.name),
+      description: redactMemoryText(entry.description),
+      body: redactMemoryText(entry.body),
+      createdAt: redactMemoryText(entry.createdAt),
+      updatedAt: redactMemoryText(entry.updatedAt),
+    };
   }
 
   async upsert(entry: MemoryEntry): Promise<void> {
@@ -207,9 +256,10 @@ export class FileMemoryStore implements MemoryStore {
     fts?.remove(id);
   }
 
-  async search(query: string): Promise<MemoryEntry[]> {
+  /** Raw substring search; internal callers only (see {@link MemoryStore.searchTrusted}). */
+  async searchTrusted(query: string): Promise<MemoryEntry[]> {
     const needle = query.toLowerCase();
-    const all = await this.list();
+    const all = await this.listTrusted();
     return all.filter(
       (e) =>
         e.name.toLowerCase().includes(needle) ||
@@ -218,8 +268,39 @@ export class FileMemoryStore implements MemoryStore {
     );
   }
 
-  /** Ranked hit search used by `KeyedMemoryStore.search`. */
+  async search(query: string): Promise<MemoryEntry[]> {
+    const filtered = filterPersistedMemoryForRead(
+      await this.searchTrusted(query),
+      memoryEntryReadText,
+    );
+    if (filtered.dropped > 0) {
+      reportMemoryRetrievalDrop("memory search", filtered.dropped, filtered.rules);
+    }
+    return filtered.kept.map(({ item }) => this.redactEntry(item));
+  }
+
+  /** Gated ranked hit search used by the public search surface. */
   async searchHits(query: string, limit: number): Promise<MemoryHit[]> {
+    const hits = await this.searchHitsTrusted(query, limit);
+    const filtered = filterPersistedMemoryForRead(hits, (hit) =>
+      redactMemoryText(`${hit.key}\n${hit.title}\n${hit.snippet}`),
+    );
+    if (filtered.dropped > 0) {
+      reportMemoryRetrievalDrop("memory search", filtered.dropped, filtered.rules);
+    }
+    const redact = this.policy.redact
+      ? redactMemoryText
+      : (value: string): string => value;
+    return filtered.kept.map(({ item }) => ({
+      key: redact(item.key),
+      title: redact(item.title),
+      snippet: redact(item.snippet),
+      score: item.score,
+    }));
+  }
+
+  /** Raw ranked hit search; internal callers only (keyed search re-gates each hit). */
+  async searchHitsTrusted(query: string, limit: number): Promise<MemoryHit[]> {
     const fts = await this.fts();
     if (fts) {
       const hits = fts.search(query, limit);
@@ -232,7 +313,7 @@ export class FileMemoryStore implements MemoryStore {
         }));
       }
     }
-    const entries = await this.list();
+    const entries = await this.listTrusted();
     const docs = entries.map((e) => ({
       id: e.id,
       title: e.name,
@@ -257,7 +338,8 @@ export class FileMemoryStore implements MemoryStore {
   }
 
   private async writeIndex(): Promise<void> {
-    const entries = await this.list();
+    // The index mirrors the files on disk: raw reads, never the gated view.
+    const entries = await this.listTrusted();
     const lines = ["# Memory Index", ""];
     for (const e of entries) {
       lines.push(`- [${e.name}](${e.id}.md) — ${e.description}`);
@@ -313,7 +395,7 @@ class KeyedAdapter implements KeyedMemoryStore {
     const resolvedTags =
       typeof value === "string" ? tags : (value.tags ?? tags);
     const resolvedTitle = typeof value === "string" ? undefined : value.title;
-    const existing = await this.inner.get(key);
+    const existing = await this.inner.getTrusted(key);
     const title = resolvedTitle ?? firstHeading(resolvedValue) ?? key;
     await this.inner.upsert({
       id: key,
@@ -327,7 +409,7 @@ class KeyedAdapter implements KeyedMemoryStore {
   }
 
   async load(key: string): Promise<string | null> {
-    const entry = await this.inner.get(key);
+    const entry = await this.inner.getTrusted(key);
     if (!entry) return null;
     // Read-time gate: the file may predate the write gate or have been edited
     // out of band. Withheld content is reported by rule id only. The explicit
@@ -339,14 +421,14 @@ class KeyedAdapter implements KeyedMemoryStore {
   }
 
   async search(query: string, limit: number = 10): Promise<MemoryHit[]> {
-    const hits = await this.inner.searchHits(query, Math.max(1, limit));
+    const hits = await this.inner.searchHitsTrusted(query, Math.max(1, limit));
     const kept: MemoryHit[] = [];
     const rules: string[] = [];
     let dropped = 0;
     for (const hit of hits) {
       // Scan the whole stored entry, not just the snippet, so an injection
       // outside the matched window cannot ride along.
-      const entry = await this.inner.get(hit.key);
+      const entry = await this.inner.getTrusted(hit.key);
       const text = entry
         ? memoryEntryReadText(entry)
         : redactMemoryText(`${hit.title}\n${hit.snippet}`);

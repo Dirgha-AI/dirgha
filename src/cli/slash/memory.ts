@@ -71,7 +71,7 @@ export const memoryCommand: SlashCommand = {
     const store = createMemoryStore({ policy });
 
     if (op === 'list') {
-      const all = await store.list();
+      const all = await store.listTrusted();
       if (all.length === 0) return '(no memories yet — add one with `/memory add <id> <desc>`)';
       const readable = filterMemoryEntriesForRead(all, 'memory list');
       if (readable.length === 0) return '(all memories withheld by content gate)';
@@ -86,7 +86,7 @@ export const memoryCommand: SlashCommand = {
     if (op === 'show') {
       const id = args[1];
       if (!id) return `Missing id.\n${usage()}`;
-      const entry = await store.get(id);
+      const entry = await store.getTrusted(id);
       if (!entry) return `Memory "${id}" not found.`;
       const gated = gateMemoryEntryForRead(entry, 'memory show');
       if (!gated) return `Memory "${id}" withheld by content gate (rule ids reported on stderr).`;
@@ -104,7 +104,7 @@ export const memoryCommand: SlashCommand = {
     if (op === 'search') {
       const q = args.slice(1).join(' ');
       if (!q) return `Missing query.\n${usage()}`;
-      const hits = await store.search(q);
+      const hits = await store.searchTrusted(q);
       if (hits.length === 0) return `No memories match "${q}".`;
       const readable = filterMemoryEntriesForRead(hits, 'memory search');
       if (readable.length === 0) return '(all matching memories withheld by content gate)';
@@ -137,7 +137,7 @@ export const memoryCommand: SlashCommand = {
     if (op === 'remove' || op === 'rm') {
       const id = args[1];
       if (!id) return `Missing id.\n${usage()}`;
-      const existing = await store.get(id);
+      const existing = await store.getTrusted(id);
       if (!existing) return `Memory "${id}" not found.`;
       try {
         await store.remove(id);
@@ -154,7 +154,7 @@ export const memoryCommand: SlashCommand = {
       if (!VALID_TYPES.includes(typeArg as MemoryType)) {
         return `Type must be one of: ${VALID_TYPES.join(', ')}`;
       }
-      const entry = await store.get(id);
+      const entry = await store.getTrusted(id);
       if (!entry) return `Memory "${id}" not found.`;
       try {
         await store.upsert({ ...entry, type: typeArg as MemoryType });

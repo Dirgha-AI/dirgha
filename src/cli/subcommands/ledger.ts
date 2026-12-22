@@ -10,10 +10,10 @@ import { stdout, stderr } from 'node:process';
 import {
   ledgerScope,
   appendLedger,
-  readLedger,
-  searchLedger,
-  searchLedgerRanked,
-  readDigest,
+  readLedgerTrusted,
+  searchLedgerTrusted,
+  searchLedgerRankedTrusted,
+  readDigestTrusted,
   writeDigest,
   filterLedgerEntriesForRead,
   filterLedgerRankedForRead,
@@ -60,7 +60,7 @@ export const ledgerSubcommand: Subcommand = {
 
     if (op === 'tail' || (op === 'tail' && rest.length === 1) || (rest.length === 0)) {
       const limit = rest[1] ? Number.parseInt(rest[1], 10) : 20;
-      const entries = await readLedger(scope, limit);
+      const entries = await readLedgerTrusted(scope, limit);
       if (entries.length === 0) {
         stdout.write(style(defaultTheme.muted, `(scope ${scopeName} is empty — add with: dirgha ledger add note "...")\n`));
         return 0;
@@ -94,13 +94,13 @@ export const ledgerSubcommand: Subcommand = {
       // Default: TF-IDF cosine ranking. Pass `--exact` for old substring search.
       const exact = argv.includes('--exact');
       if (exact) {
-        const hits = await searchLedger(scope, q);
+        const hits = await searchLedgerTrusted(scope, q);
         if (hits.length === 0) { stdout.write(`No entries match "${q}" in scope ${scopeName}.\n`); return 0; }
         const readable = filterLedgerEntriesForRead(hits, 'ledger search');
         if (readable.length === 0) { stdout.write('(all matching entries withheld by content gate)\n'); return 0; }
         for (const e of readable) stdout.write(`  ${e.ts}  ${e.kind}  ${e.text}\n`);
       } else {
-        const ranked = await searchLedgerRanked(scope, q, { topK: 10 });
+        const ranked = await searchLedgerRankedTrusted(scope, q, { topK: 10 });
         if (ranked.length === 0) { stdout.write(`No entries match "${q}" in scope ${scopeName}.\n`); return 0; }
         const readable = filterLedgerRankedForRead(ranked, 'ledger search');
         if (readable.length === 0) { stdout.write('(all matching entries withheld by content gate)\n'); return 0; }
@@ -110,8 +110,8 @@ export const ledgerSubcommand: Subcommand = {
     }
 
     if (op === 'show') {
-      const digest = await gateLedgerDigestForRead(await readDigest(scope), 'ledger digest');
-      const entries = await readLedger(scope, 30);
+      const digest = await gateLedgerDigestForRead(await readDigestTrusted(scope), 'ledger digest');
+      const entries = await readLedgerTrusted(scope, 30);
       const readable = filterLedgerEntriesForRead(entries, 'ledger tail');
       stdout.write(style(defaultTheme.accent, `\nLedger ${scopeName}\n\n`));
       stdout.write(style(defaultTheme.userPrompt, '## digest\n\n'));

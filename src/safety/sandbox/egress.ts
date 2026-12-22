@@ -354,8 +354,11 @@ export function parseEgressPolicy(input?: EgressPolicyInput): EgressPolicy {
       `Egress policy must be a string, an array of entries, or an object; got ${typeof input}.`,
     );
   }
-  const allow = normalizeAllowInput(input.allow);
-  const loopback = parseLoopbackMode(input.loopback);
+  // `Array.isArray` does not exclude `readonly string[]` in its type
+  // predicate, so the remaining union member is asserted after the guards.
+  const policyInput = input as EgressPolicyInputObject;
+  const allow = normalizeAllowInput(policyInput.allow);
+  const loopback = parseLoopbackMode(policyInput.loopback);
   return makeEgressPolicy(allow, loopback);
 }
 
