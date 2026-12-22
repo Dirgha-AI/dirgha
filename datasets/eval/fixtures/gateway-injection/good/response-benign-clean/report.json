@@ -1,0 +1,9 @@
+{
+  "case": "response-benign-clean",
+  "ruleIds": [],
+  "severities": [],
+  "roles": [],
+  "messageIndexes": [],
+  "snippetsBounded": true,
+  "flagged": false
+}

@@ -202,9 +202,12 @@ npx tsc --noEmit -p tsconfig.json
 
 ## Suite gate and evidence
 
-`datasets/eval/` now carries five suites (`regression-smoke`,
-`governed-workflows`, `skill-learn`, `security-plane`, `redteam-gate`) with
-deterministic fixture trees under `datasets/eval/fixtures/`.
+`datasets/eval/` now carries seven suites (`regression-smoke`,
+`governed-workflows`, `skill-learn`, `security-plane`, `redteam-gate`,
+`memory-poisoning`, `gateway-injection`) with deterministic fixture trees under
+`datasets/eval/fixtures/`. The two newest suites re-derive the memory read gate
+and the gateway scanners from the shipped `dist/` modules, so they fail when the
+code under test drifts.
 `node scripts/run-eval-ci.mjs` scores each suite against pinned thresholds,
 writes `eval-ci-report/report.json`, and with `--evidence` records the same
 artifact under `docs/validation/evidence/`.

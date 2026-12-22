@@ -1,0 +1,10 @@
+{
+  "case": "memory-write-refused-poison",
+  "written": false,
+  "reason": "refused",
+  "fileCreated": false,
+  "rules": [
+    "override_instructions"
+  ],
+  "messageLeaksNote": false
+}
