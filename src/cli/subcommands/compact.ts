@@ -88,8 +88,10 @@ export const compactSubcommand: Subcommand = {
       return 1;
     }
 
+    // Raw on purpose: the offline compactor indexes and rewrites the real log,
+    // so a gated view would compute keepFrom against the wrong entry list.
     const entries: SessionEntry[] = [];
-    for await (const entry of session.replay()) entries.push(entry);
+    for await (const entry of session.replayTrusted()) entries.push(entry);
 
     const beforeTokens = entries.reduce((sum, e) => sum + estimateTokens(e), 0);
     const messageIndices: number[] = [];

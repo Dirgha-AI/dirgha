@@ -296,6 +296,22 @@ when the absolute delta also clears a 25 µs / 100 µs noise floor
 catches order-of-magnitude regressions, not small drift
 ([`docs/validation/benchmarks/README.md`](validation/benchmarks/README.md)).
 
+## Persisted memory read gate
+
+Memory notes, ledger digests/tails and persisted session/compaction reads are
+redacted and scanned before they can be replayed into a prompt
+(`src/context/memory-content-guard.ts`, `src/context/session-read-gate.ts`).
+The detector is the shipped heuristic skill scanner: it catches known
+instruction patterns, not every possible injection, and it is not a proof that
+content is safe. The gate runs at API/CLI boundaries, not at the filesystem,
+and explicit `...Trusted` helpers bypass it for internal callers.
+It is a read filter: a withheld entry is never deleted or rewritten, and
+`reconcile()` still mirrors raw JSONL into SQLite. Gated reads return redacted
+content, so a default export is not byte-lossless; `--no-redact` is the
+explicit private-archive opt-out. The full surface list is in
+[`docs/REPLAY-EVALS-MEMORY.md`](REPLAY-EVALS-MEMORY.md); the operator workflow
+is in [`docs/CLI-MEMORY-SKILLS.md`](CLI-MEMORY-SKILLS.md).
+
 ## Desktop accessibility
 
 Keyboard and ARIA fixes in the desktop UI now span S7–S11:
