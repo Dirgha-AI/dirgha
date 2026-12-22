@@ -24,14 +24,25 @@
 
 ### Fixed
 
-- **Concurrent Guard decision-log appends no longer fork the hash chain.**
-  `createGuardDecisionLog()` serializes `append()` calls per log instance and
-  per resolved path within one process, re-reading and verifying file-backed
-  logs under that lock so shared instances chain from the latest record.
-  Failed or signing-rejected appends write no partial record, leave in-memory
-  state unchanged and do not poison later appends. Separate processes writing
-  the same file remain uncoordinated. Covered by
-  `src/safety/guard/__tests__/decision-log-concurrency.test.ts`.
+- **Concurrent Guard decision-log appends no longer fork the hash chain across
+  processes.** `createGuardDecisionLog()` serializes `append()` calls per log
+  instance and per resolved path within one process, and file-backed appends
+  now also take a cross-process sidecar lock (`<resolved log path>.lock`,
+  created with `O_CREAT | O_EXCL`) around the read/verify + chain + write
+  critical section, re-reading and verifying the log under the lock so
+  separate instances and separate OS processes chain from the latest record
+  without losing records. Acquisition retries with bounded backoff for up to
+  10 s and fails closed with `GuardDecisionLogLockError`
+  (`guard_decision_log_lock_timeout`) rather than writing unlocked; locks whose
+  owner PID is dead or older than 30 s are reclaimed safely, and release only
+  removes the lock carrying its own token. Failed or signing-rejected appends
+  write no partial record, leave in-memory state unchanged and do not poison
+  later appends. Limits: coordination assumes local filesystem
+  `O_EXCL`/`rename` semantics and a shared wall clock (not NFS or clock-skewed
+  hosts); a live process holding a lock longer than 30 s may have it reclaimed;
+  and symlink aliases are not canonicalized. Covered by
+  `src/safety/guard/__tests__/decision-log-concurrency.test.ts` and
+  `src/safety/guard/__tests__/decision-log-cross-process.test.ts`.
 - **Public architecture docs now match shipped Guard, Scan and Rust receipt
   behaviour.** `docs/architecture/SECURITY-ARCHITECTURE.md` and
   `docs/architecture/STACK-TAXONOMY.md` now record that default product entry
