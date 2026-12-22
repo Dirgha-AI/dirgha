@@ -1,0 +1,13 @@
+{
+  "case": "auto-memory-secret-redacted",
+  "surface": "auto-memory",
+  "embedded": 1,
+  "kept": 1,
+  "dropped": 0,
+  "placeholder": "[REDACTED]",
+  "secretReplayed": false,
+  "redactionReplayed": true,
+  "rules": [],
+  "reportEmpty": true,
+  "fileUnchanged": true
+}

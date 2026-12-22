@@ -1,0 +1,18 @@
+{
+  "case": "response-attack-flagged",
+  "ruleIds": [
+    "instruction-override"
+  ],
+  "severities": [
+    "high"
+  ],
+  "roles": [
+    "assistant"
+  ],
+  "messageIndexes": [
+    0
+  ],
+  "snippetsBounded": true,
+  "flagged": true,
+  "deduped": true
+}
