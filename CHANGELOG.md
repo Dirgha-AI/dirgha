@@ -217,6 +217,14 @@
   as skipped), and `builtin-secret-scanner`, the TypeScript built-in secret
   scanner's rules, redaction, suppressions and directory limits. Docs:
   `docs/REDTEAM.md`, `docs/validation/evidence/README.md`.
+- **Bundled skill `llm-training-and-inference`.** A fifth built-in pack that
+  answers pre-training, fine-tuning and inference questions from the
+  pretrain-index v0.5.0 corpus (354 technique specs, 1,450 typed lite-graph
+  edges, 39 milestone recipes, 24 lab dossiers, 1,104 verified sources). The
+  skill leads with the static API artifacts, documents the local CLI and MCP
+  server for the worker-backed routes, and carries the tier and scale-regime
+  rules that stop a lore claim being quoted as a controlled result. The
+  built-in-skills test now asserts all five packs.
 
 - **Persisted session and compaction reads now pass the memory content gate.**
   `Session.replay`/`replayAll`/`messages`, `SessionStore.listSummaries` titles,

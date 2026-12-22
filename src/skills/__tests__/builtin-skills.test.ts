@@ -7,6 +7,7 @@ import { scanSkillBody } from '../../security/skill-scanner.js';
 
 const BUILTIN_NAMES = [
   'deepseek-worker-briefing',
+  'llm-training-and-inference',
   'multi-agent-coordinator',
   'strict-diff-reviewer',
   'ui-ux-polish-audit',
@@ -32,7 +33,7 @@ async function loadBuiltins(): Promise<Awaited<ReturnType<typeof loadSkills>>> {
 }
 
 describe('built-in skills', () => {
-  it('loads all four bundled packs from the package root', async () => {
+  it('loads all bundled packs from the package root', async () => {
     const skills = await loadBuiltins();
     const builtins = skills.filter(skill => skill.source === 'builtin');
 
