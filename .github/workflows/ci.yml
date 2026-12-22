@@ -282,3 +282,21 @@ jobs:
         run: npm run test:runner
       - name: SLO and observability
         run: node --test --test-reporter=spec test/slo.test.ts test/observability.test.ts
+
+  control-plane-security-tests:
+    name: Control-plane security tests (approvals, lockout, retention)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/control-plane
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # lockfileVersion 3; Node 24 bundles npm 11, so no npm upgrade step needed.
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Security-critical suites (approvals, lockout, retention)
+        run: npm run test:security
