@@ -57,6 +57,7 @@ import {
 } from "./ink-approval-bus.js";
 import { createModeAwareApprovalBus } from "../../safety/permission-modes.js";
 import { createNotificationSound } from "../notification-sound.js";
+import { tuiApprovalsFromConfig } from "../approval-quorum-config.js";
 import {
   ApprovalPrompt,
   type ApprovalDecision,
@@ -348,8 +349,10 @@ export function App(props: AppProps): React.JSX.Element {
   if (!approvalBusRef.current) {
     const autoApproveSet = new Set(props.config.autoApproveTools);
     autoApproveSet.add("rtk"); // RTK is a safe shell wrapper, never needs approval
+    const approvals = tuiApprovalsFromConfig(props.config, props.cwd);
     approvalBusRef.current = createInkApprovalBus(autoApproveSet, {
       sound: createNotificationSound({ enabled: props.config.soundAlerts === true }),
+      ...(approvals ? { approvals } : {}),
     });
   }
   // Permission posture layered over the prompt bus. The getMode closure reads

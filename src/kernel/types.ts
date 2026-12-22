@@ -401,6 +401,14 @@ export interface ApprovalBus {
     tool: string;
     summary: string;
     diff?: string;
+    /**
+     * Exact tool input. A quorum-backed prompt binds its approval record to
+     * this payload (RFC 8785 JCS digest), so it must be the input the tool
+     * will actually run with.
+     */
+    input?: unknown;
+    /** Aborts the pending approval when the calling turn is aborted. */
+    signal?: AbortSignal;
   }): Promise<ApprovalDecision>;
   requiresApproval(toolName: string, input: unknown): boolean;
 }
