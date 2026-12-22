@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`hero-demo` runs on Windows under Node 24.** The register hook is loaded through
+  `pathToFileURL()` instead of a bare path, so `node --import` accepts it where a drive
+  letter would otherwise be read as a URL scheme; the Node 24 reporter's `ℹ` prefix is
+  accepted by the test's assertion and its timeout is 300 s. The demo runbook now counts
+  ten audit entries.
+
 ### Added
 
 - **`dirgha redteam archive` CLI for the self-modification archive.**
