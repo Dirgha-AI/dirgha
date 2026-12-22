@@ -19,6 +19,26 @@ evidence behind. Nothing here calls a model or touches the network.
 Regenerate after changing a suite or a fixture, and commit the result with
 the change that produced it.
 
+## Gateway prompt-injection corpus
+
+`gateway-injection.json` is the committed record of the frozen corpus
+`fixtures/gateway/injection-corpus-v1.json` run through the gateway's inbound
+scanner:
+
+```bash
+DIRGHA_GATEWAY_INJECTION_EVIDENCE_WRITE=1 npx vitest run \
+  src/gateway/__tests__/injection-corpus.test.ts --no-file-parallelism --maxWorkers=1
+```
+
+The corpus holds 71 labelled cases (41 attack, 30 benign). The artifact records
+every case verdict, the rule ids that fired, the `detected`/`missed`/
+`falsePositives` totals, the explicit `misses` list, the corpus `sha256` and a
+`runHash` over the verdicts. It contains no timestamp or commit id, so a rerun
+on the same tree reproduces it byte for byte. The gate in the same test file
+fails on any benign finding, any new miss, and any drop below the recorded
+`minDetected`. Nothing here calls a model or touches the network; see
+`docs/gateway/SECURITY-REVIEW.md` for what the corpus does and does not prove.
+
 ## Red-team self-audit
 
 `redteam-selfaudit.json` is the latest committed run of the nightly offline
