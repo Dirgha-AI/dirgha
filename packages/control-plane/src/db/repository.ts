@@ -4070,6 +4070,108 @@ export class Repository {
     return Number(result.changes);
   }
 
+  // ── automatic retention: dead ephemeral and terminal rows ─────────────────
+  /**
+   * Batched delete against one constant predicate. Only called from the
+   * methods below, whose table and predicate are literals in this file: no
+   * caller-supplied table name or SQL fragment ever reaches this statement.
+   */
+  private purgeOlderThan(table: string, predicate: string, cutoffIso: string, limit: number): number {
+    const result = this.db
+      .prepare(
+        `DELETE FROM ${table} WHERE rowid IN (
+           SELECT rowid FROM ${table} WHERE ${predicate} LIMIT ?
+         )`,
+      )
+      .run(cutoffIso, Math.trunc(limit));
+    return Number(result.changes);
+  }
+
+  /** Sessions whose own expiry has passed. A live session is never selected. */
+  purgeExpiredSessions(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("sessions", "expires_at <= ?", cutoffIso, limit);
+  }
+
+  /** Invites that expired without ever being accepted. Accepted rows stay. */
+  purgeDeadWorkspaceInvites(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan(
+      "workspace_invites",
+      "accepted_at IS NULL AND expires_at <= ?",
+      cutoffIso,
+      limit,
+    );
+  }
+
+  /** Share tokens whose expiry has passed. A share with no expiry stays. */
+  purgeExpiredRunShares(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("run_shares", "expires_at IS NOT NULL AND expires_at <= ?", cutoffIso, limit);
+  }
+
+  /** Single-use OAuth states past their expiry (consumed or abandoned). */
+  purgeExpiredOauthStates(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("oauth_states", "expires_at <= ?", cutoffIso, limit);
+  }
+
+  /** Pending MFA challenges past their expiry. */
+  purgeExpiredMfaChallenges(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("mfa_challenges", "expires_at <= ?", cutoffIso, limit);
+  }
+
+  /** Pairing codes past their expiry; an unexpired code is never deleted. */
+  purgeExpiredPairingCodes(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("pairing_codes", "expires_at <= ?", cutoffIso, limit);
+  }
+
+  /** Presence rows whose heartbeat expired. */
+  purgeExpiredSharedProjectPresence(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("shared_project_presence", "expires_at <= ?", cutoffIso, limit);
+  }
+
+  /** Idempotency keys whose replay window closed. */
+  purgeExpiredIdempotencyKeys(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("idempotency_keys", "expires_at <= ?", cutoffIso, limit);
+  }
+
+  /** Timers that already fired or were cancelled. A pending timer stays. */
+  purgeTerminalAutomationTimers(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan(
+      "automation_timers",
+      "status IN ('fired','cancelled') AND fire_at <= ?",
+      cutoffIso,
+      limit,
+    );
+  }
+
+  /** Provider event dedupe rows past the retention window. */
+  purgeAutomationEventDeliveries(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("automation_event_deliveries", "received_at <= ?", cutoffIso, limit);
+  }
+
+  /** Terminal contact submissions. A pending row is never deleted. */
+  purgeTerminalContactSubmissions(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan(
+      "contact_submissions",
+      "status IN ('sent','failed','skipped','spam') AND created_at <= ?",
+      cutoffIso,
+      limit,
+    );
+  }
+
+  /** Billing webhook dedupe rows past their long retention window. */
+  purgeBillingWebhookEvents(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("billing_webhook_events", "received_at <= ?", cutoffIso, limit);
+  }
+
+  /** Workspace event replay rows past the event window. */
+  purgeEvents(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("events", "created_at <= ?", cutoffIso, limit);
+  }
+
+  /** Per-step cost ledger rows past the ledger window. */
+  purgeCostLedger(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("avatar_cost_ledger", "created_at <= ?", cutoffIso, limit);
+  }
+
   // ── automatic retention ───────────────────────────────────────────────────
   /**
    * Delete one batch of expired approvals whose own TTL ended at or before
@@ -4078,7 +4180,7 @@ export class Repository {
    * the status predicate is re-checked on the DELETE itself.
    */
   purgeExpiredApprovals(cutoffIso: string, limit: number): string[] {
-    return this.transaction(() => {
+    {
       const rows = this.db
         .prepare(
           `SELECT id FROM approvals
@@ -4096,7 +4198,7 @@ export class Repository {
         if (Number(statement.run(str(row.id), cutoffIso).changes) > 0) deleted.push(str(row.id));
       }
       return deleted;
-    });
+    }
   }
 
   /** Register a generated audit export, rotating the workspace's previous current artifact. */

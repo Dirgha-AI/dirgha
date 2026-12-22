@@ -2068,6 +2068,28 @@ export const MIGRATIONS: string[] = [
     SELECT RAISE(ABORT, 'approval votes are append-only');
   END;
   `,
+  `
+  -- Retention coverage (P3): indexes for the sweeps that remove dead
+  -- ephemeral rows and terminal operational records. Additive and idempotent;
+  -- no row is rewritten or removed by this migration. Each index matches the
+  -- exact predicate the sweep uses, so a batched delete never scans a table.
+  CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at);
+  CREATE INDEX IF NOT EXISTS workspace_invites_expires_idx
+    ON workspace_invites(expires_at) WHERE accepted_at IS NULL;
+  CREATE INDEX IF NOT EXISTS run_shares_expires_idx ON run_shares(expires_at);
+  CREATE INDEX IF NOT EXISTS mfa_challenges_expires_idx ON mfa_challenges(expires_at);
+  CREATE INDEX IF NOT EXISTS pairing_codes_expires_idx ON pairing_codes(expires_at);
+  CREATE INDEX IF NOT EXISTS automation_timers_terminal_idx
+    ON automation_timers(status, fire_at) WHERE status IN ('fired','cancelled');
+  CREATE INDEX IF NOT EXISTS automation_event_deliveries_received_idx
+    ON automation_event_deliveries(received_at);
+  CREATE INDEX IF NOT EXISTS billing_webhook_events_received_idx
+    ON billing_webhook_events(received_at);
+  CREATE INDEX IF NOT EXISTS events_created_idx ON events(created_at);
+  CREATE INDEX IF NOT EXISTS avatar_cost_ledger_created_idx ON avatar_cost_ledger(created_at);
+  CREATE INDEX IF NOT EXISTS contact_submissions_retention_idx
+    ON contact_submissions(created_at) WHERE status <> 'pending';
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

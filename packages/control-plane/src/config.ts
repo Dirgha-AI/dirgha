@@ -6,10 +6,17 @@
 import { loadOidcConfig, type OidcConfig } from "./auth/oidc-config.ts";
 import { RETENTION_MAX_DAYS } from "./pilot/retention.ts";
 import {
+  DEFAULT_ACCESS_RETENTION_DAYS,
   DEFAULT_APPROVAL_RETENTION_GRACE_SECONDS,
   DEFAULT_AUDIT_EXPORT_RETENTION_DAYS,
+  DEFAULT_BILLING_WEBHOOK_RETENTION_DAYS,
+  DEFAULT_CONTACT_SUBMISSION_RETENTION_DAYS,
+  DEFAULT_COST_LEDGER_RETENTION_DAYS,
+  DEFAULT_EPHEMERAL_GRACE_SECONDS,
+  DEFAULT_EVENT_RETENTION_DAYS,
   DEFAULT_RETENTION_BATCH_LIMIT,
   DEFAULT_RETENTION_INTERVAL_MS,
+  DEFAULT_TERMINAL_RECORD_RETENTION_DAYS,
   RETENTION_MAX_DAYS as APP_RETENTION_MAX_DAYS,
   type RetentionConfig,
 } from "./retention/config.ts";
@@ -258,6 +265,32 @@ function intFromEnv(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : fallback;
 }
 
+/**
+ * Parse a retention knob. Unlike `intFromEnv`, a malformed or out-of-range
+ * value throws: retention configuration fails closed at startup instead of
+ * silently becoming a different policy. An absent/empty value keeps the
+ * documented default.
+ */
+function strictIntFromEnv(
+  name: string,
+  value: string | undefined,
+  fallback: number,
+  bounds: { min?: number; max?: number } = {},
+): number {
+  if (value === undefined || value.trim() === "") return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed)) {
+    throw new Error(`${name} must be an integer, got ${JSON.stringify(value)}`);
+  }
+  if (bounds.min !== undefined && parsed < bounds.min) {
+    throw new Error(`${name} must be >= ${bounds.min}, got ${parsed}`);
+  }
+  if (bounds.max !== undefined && parsed > bounds.max) {
+    throw new Error(`${name} must be <= ${bounds.max}, got ${parsed}`);
+  }
+  return parsed;
+}
+
 function listFromEnv(value: string | undefined): string[] | null {
   if (!value) return null;
   const items = value
@@ -410,21 +443,76 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     },
     mcp: { allowedServers: allowedMcpServers(env.DIRGHA_MCP_ALLOWED_SERVERS) },
     retention: {
-      approvalGraceSeconds: Math.min(
-        intFromEnv(env.DIRGHA_APPROVAL_RETENTION_GRACE_SECONDS, DEFAULT_APPROVAL_RETENTION_GRACE_SECONDS),
-        31_536_000,
+      // Every retention window is parsed strictly. A malformed value is a
+      // named startup refusal (EXIT_CONFIG), never a silent fall back to a
+      // default that keeps rows forever or, worse, deletes too early.
+      approvalGraceSeconds: strictIntFromEnv(
+        "DIRGHA_APPROVAL_RETENTION_GRACE_SECONDS",
+        env.DIRGHA_APPROVAL_RETENTION_GRACE_SECONDS,
+        DEFAULT_APPROVAL_RETENTION_GRACE_SECONDS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS * 86_400 },
       ),
-      auditExportRetentionDays: Math.min(
-        intFromEnv(env.DIRGHA_AUDIT_EXPORT_RETENTION_DAYS, DEFAULT_AUDIT_EXPORT_RETENTION_DAYS),
-        APP_RETENTION_MAX_DAYS,
+      auditExportRetentionDays: strictIntFromEnv(
+        "DIRGHA_AUDIT_EXPORT_RETENTION_DAYS",
+        env.DIRGHA_AUDIT_EXPORT_RETENTION_DAYS,
+        DEFAULT_AUDIT_EXPORT_RETENTION_DAYS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS },
       ),
-      batchLimit: Math.min(
-        intFromEnv(env.DIRGHA_RETENTION_BATCH_LIMIT, DEFAULT_RETENTION_BATCH_LIMIT),
-        5_000,
+      ephemeralGraceSeconds: strictIntFromEnv(
+        "DIRGHA_RETENTION_EPHEMERAL_GRACE_SECONDS",
+        env.DIRGHA_RETENTION_EPHEMERAL_GRACE_SECONDS,
+        DEFAULT_EPHEMERAL_GRACE_SECONDS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS * 86_400 },
       ),
-      intervalMs: env.DIRGHA_RETENTION_INTERVAL_MS === "0"
-        ? 0
-        : intFromEnv(env.DIRGHA_RETENTION_INTERVAL_MS, DEFAULT_RETENTION_INTERVAL_MS),
+      terminalRecordRetentionDays: strictIntFromEnv(
+        "DIRGHA_RETENTION_TERMINAL_RECORD_DAYS",
+        env.DIRGHA_RETENTION_TERMINAL_RECORD_DAYS,
+        DEFAULT_TERMINAL_RECORD_RETENTION_DAYS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS },
+      ),
+      accessRetentionDays: strictIntFromEnv(
+        "DIRGHA_RETENTION_ACCESS_DAYS",
+        env.DIRGHA_RETENTION_ACCESS_DAYS,
+        DEFAULT_ACCESS_RETENTION_DAYS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS },
+      ),
+      contactSubmissionRetentionDays: strictIntFromEnv(
+        "DIRGHA_RETENTION_CONTACT_DAYS",
+        env.DIRGHA_RETENTION_CONTACT_DAYS,
+        DEFAULT_CONTACT_SUBMISSION_RETENTION_DAYS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS },
+      ),
+      billingWebhookRetentionDays: strictIntFromEnv(
+        "DIRGHA_RETENTION_BILLING_WEBHOOK_DAYS",
+        env.DIRGHA_RETENTION_BILLING_WEBHOOK_DAYS,
+        DEFAULT_BILLING_WEBHOOK_RETENTION_DAYS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS },
+      ),
+      costLedgerRetentionDays: strictIntFromEnv(
+        "DIRGHA_RETENTION_COST_LEDGER_DAYS",
+        env.DIRGHA_RETENTION_COST_LEDGER_DAYS,
+        DEFAULT_COST_LEDGER_RETENTION_DAYS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS },
+      ),
+      eventRetentionDays: strictIntFromEnv(
+        "DIRGHA_RETENTION_EVENT_DAYS",
+        env.DIRGHA_RETENTION_EVENT_DAYS,
+        DEFAULT_EVENT_RETENTION_DAYS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS },
+      ),
+      batchLimit: strictIntFromEnv(
+        "DIRGHA_RETENTION_BATCH_LIMIT",
+        env.DIRGHA_RETENTION_BATCH_LIMIT,
+        DEFAULT_RETENTION_BATCH_LIMIT,
+        { min: 1, max: 5_000 },
+      ),
+      // `0` is the documented off switch and must survive parsing.
+      intervalMs: strictIntFromEnv(
+        "DIRGHA_RETENTION_INTERVAL_MS",
+        env.DIRGHA_RETENTION_INTERVAL_MS,
+        DEFAULT_RETENTION_INTERVAL_MS,
+        { min: 0 },
+      ),
     },
     rateLimit: { persist: env.DIRGHA_RATE_LIMIT_PERSIST !== "0" },
     loginLockout: {
