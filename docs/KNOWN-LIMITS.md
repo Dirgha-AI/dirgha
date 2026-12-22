@@ -255,10 +255,10 @@ executor, harness modules fetch no datasets and open no sockets, and no
 benchmark numbers are claimed ([`docs/eval-harness.md`](eval-harness.md)).
 [`docs/eval-ci.md`](eval-ci.md) gates regressions with a deterministic fixture
 executor, not a model, so it proves the comparison and gate logic, not model
-quality; the governed-workflows suite (`datasets/eval/governed-workflows.json`)
-is part of that deterministic gating. Safety-path micro-benchmarks are
-single-host snapshots: the committed baseline was measured on a different
-Linux host from CI, and the regression gate
+quality; the seven committed suites under `datasets/eval/` (including
+`governed-workflows.json`) are part of that deterministic gating. Safety-path
+micro-benchmarks are single-host snapshots: the committed baseline was
+measured on a different Linux host from CI, and the regression gate
 (`scripts/check-bench-regression.mjs`) only fails above 2.0× p50 / 3.0× p95
 when the absolute delta also clears a 25 µs / 100 µs noise floor
 (`--min-p50-delta-us` / `--min-p95-delta-us`, commit `2c6a2109`). It therefore

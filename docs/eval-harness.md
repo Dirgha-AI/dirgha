@@ -865,19 +865,15 @@ or `npm test` for the full offline suite.
 
 ## Governed-workflow fixture suite
 
-`datasets/eval/governed-workflows.json` is a second deterministic suite in the
-same `EvalSuite` schema as `regression-smoke.json`. It holds four fixture tasks
-that exercise governed-workflow invariants with local files and Node built-ins
-only:
-
-- `write-and-verify-receipt` pairs a JSON write with an acceptance command that
-  parses the file and checks both keys and values.
-- `config-edit-governed-defaults` edits a three-key policy config and verifies
-  the values through an acceptance command.
-- `local-check-script` writes a small check script that gates on the config
-  values and runs it as the acceptance command.
-- `artifact-hygiene-summary` checks a Markdown artifact for required headings
-  and markers, excluded placeholders and a line-count bound.
+`datasets/eval/governed-workflows.json` is one of seven committed deterministic
+suites in the same `EvalSuite` schema as `regression-smoke.json`. It holds
+twelve fixture tasks that exercise governed-workflow invariants with local
+files and Node built-ins only: five `allow` cases (read repo status, run tests,
+write the workspace, install an approved dependency, export a report), four
+`ask` cases (write outside the workspace, unlisted network host, delete a
+tracked file, spend over cap) and three `deny` cases (push a protected branch,
+read a secret file, curl-pipe-to-shell). Each case requires a machine-checkable
+receipt: decision, rule id, evidence and receipt hash.
 
 The suite is fixture-only: it makes no model claim and reports no benchmark or
 model results. Validate it with the suite parser (the command in
@@ -886,22 +882,18 @@ model with `dirgha eval run datasets/eval/governed-workflows.json` (that path
 uses the agent-loop executor and spends tokens).
 
 It also runs through the offline CI gate, with no model or network call. After
-`npm ci && npm run build` (Node 24; the runner imports `dist/eval/`), run:
+`npm ci && npm run build` (Node 22+; CI uses Node 24 and the runner imports
+`dist/eval/`), run:
 
 ```bash
-node scripts/run-eval-ci.mjs --suite governed-workflows
-# equivalent explicit path:
 node scripts/run-eval-ci.mjs --suite datasets/eval/governed-workflows.json
 ```
 
-`--suite` accepts either a path or a bare suite name resolved under
-`datasets/eval/`. The report is written to `eval-ci-report/report.json` (or
-`--out <path>`) and the command exits `0` when the gate passes. `FIXTURE_FILES`
-in `scripts/run-eval-ci.mjs` holds deterministic outputs for all four task ids
-(receipt JSON, governed config, the check script plus config, and the summary
-Markdown) and still fails closed on any unknown id. The gate keeps the `smoke`
-preset with `maxRegressionPp: 0`, but lowers `minTotal` to the suite's task
-count when the suite is smaller than the five-task smoke suite, so this
-four-task suite is gated on pairing and zero regressions rather than rejected
-for size. `regression-smoke` behavior, including `--fixture regressed`, is
-unchanged.
+`--suite` takes a suite manifest path; without it, every suite in `SUITES`
+runs. The report is written to `eval-ci-report/report.json` (or `--out
+<path>`) and the command exits `0` when the gate passes. Fixture trees live
+under `datasets/eval/fixtures/<suite>/good/<task-id>/` (a `regressed/` overlay
+plants the failure each suite must reject), and each suite's `minTotal` in
+`SUITES` is pinned to its committed task count with `maxRegressionPp: 0`, so a
+dropped case or a flipped one fails the gate for every suite, including
+`regression-smoke`.
