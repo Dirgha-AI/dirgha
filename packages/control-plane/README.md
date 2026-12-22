@@ -21,7 +21,9 @@ npm run dev                   # node --env-file-if-exists=.env src/server.ts
 ```
 
 ```bash
-npm test                      # node --test test/*.test.ts
+npm test                      # node --test "test/**/*.test.ts"
+npm run test:shard -- --shard=1/8 --list   # one deterministic CI shard (or run it)
+npm run test:shard -- --verify             # partition invariants (no gaps/dupes)
 npm run test:security         # security-critical suites gated by CI
 npm run typecheck             # tsc --noEmit
 ```
@@ -37,9 +39,13 @@ failed-login lockout (`auth-lockout.test.ts`), persisted rate limits
 (`rate-limit-retention.test.ts`) and retention coverage
 (`retention-coverage.test.ts`). The `control-plane-runner-tests` job gates
 `runner-crash-recovery.test.ts` (`test:runner`), `slo.test.ts` and
-`observability.test.ts`. The full `npm test` glob (~100 files) is not run by
-CI; `scripts/__tests__/ci-control-plane-security-gate.test.mjs` pins the ten
-gated files.
+`observability.test.ts`. The full `npm test` glob also runs in CI: the
+`control-plane-full-suite` job runs 8 deterministic shards via
+`scripts/run-test-shards.mjs`, and
+`scripts/__tests__/ci-control-plane-full-suite.test.mjs` fails if any
+`test/**/*.test.ts` file is not covered by exactly one shard.
+`scripts/__tests__/ci-control-plane-security-gate.test.mjs` pins the ten
+security-critical files to their dedicated jobs.
 
 Three slices — ACP (`acp.test.ts`), the zero-key demo (`demo.test.ts`) and the
 full chain (`e2e.test.ts`) — run the real CLI engine from the repository's

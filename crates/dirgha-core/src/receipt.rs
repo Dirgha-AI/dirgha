@@ -51,6 +51,7 @@ use crate::receipt_kind::{
 };
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 use thiserror::Error;
 
 /// Canonical receipt schema identifier.
@@ -381,6 +382,55 @@ pub struct VerifiedReceipt {
     pub receipt_sha256: String,
 }
 
+/// In-memory replay guard keyed by receipt token: the Rust mirror of the TS
+/// `ReplayGuard` in `src/receipts/receipt.ts`.
+///
+/// A token is recorded only after a receipt has passed every other check, so a
+/// failed verification never consumes a token. For `dirgha.receipt/v1` the
+/// token is exactly `nonce:<nonce>` (see [`canonical_replay_token`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReceiptReplayGuard {
+    seen: HashSet<String>,
+}
+
+impl ReceiptReplayGuard {
+    /// An empty guard.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A guard preloaded with tokens (the TS constructor takes an iterable).
+    pub fn from_tokens<I, S>(tokens: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            seen: tokens.into_iter().map(Into::into).collect(),
+        }
+    }
+
+    /// Whether the token was already recorded.
+    pub fn has_seen(&self, token: &str) -> bool {
+        self.seen.contains(token)
+    }
+
+    /// Record a token; returns `false` when it was already seen.
+    pub fn record(&mut self, token: &str) -> bool {
+        self.seen.insert(token.to_owned())
+    }
+
+    /// Number of recorded tokens (the TS `size` getter).
+    pub fn len(&self) -> usize {
+        self.seen.len()
+    }
+
+    /// Whether no token has been recorded.
+    pub fn is_empty(&self) -> bool {
+        self.seen.is_empty()
+    }
+}
+
 /// Fail-closed verification errors, named like the TS `reason` strings.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ReceiptError {
@@ -416,6 +466,12 @@ pub enum ReceiptError {
     InvalidFreshnessPolicy(&'static str),
     #[error("kind_payload_mismatch: '{0}' payload does not carry this kind's marker")]
     KindPayloadMismatch(String),
+    #[error("malformed_expected: expected payload binding must be a JSON object")]
+    MalformedExpected,
+    #[error("expected_mismatch: payload does not carry every expected field with an equal JCS value")]
+    ExpectedMismatch,
+    #[error("replay_detected: the receipt token was already recorded by the replay guard")]
+    ReplayDetected,
     #[error("malformed_receipt: canonicalization failed: {0}")]
     Canonicalization(#[from] JcsError),
 }
@@ -441,6 +497,9 @@ impl ReceiptError {
             Self::InvalidIssuedAt(_) => "invalid_issued_at",
             Self::InvalidFreshnessPolicy(_) => "invalid_freshness_policy",
             Self::KindPayloadMismatch(_) => KIND_PAYLOAD_MISMATCH,
+            Self::MalformedExpected => "malformed_expected",
+            Self::ExpectedMismatch => "expected_mismatch",
+            Self::ReplayDetected => "replay_detected",
         }
     }
 }
@@ -523,6 +582,41 @@ fn non_empty_string(object: &Map<String, Value>, field: &str) -> Result<String, 
         Some(value) if !value.is_empty() => Ok(value.to_owned()),
         _ => Err(ReceiptError::MalformedReceipt("canonical string fields must be non-empty strings")),
     }
+}
+
+/// Subset payload binding, mirroring TS `payloadMatches`.
+///
+/// Every key in `expected` must exist in `payload` and its value must be
+/// JCS-equal (`canonicalize`); extra payload keys are allowed and an empty
+/// expected object matches anything. Canonicalization failures count as a
+/// mismatch, never a panic.
+pub fn payload_matches_expected(payload: &Value, expected: &Value) -> bool {
+    let Some(expected_object) = expected.as_object() else {
+        return false;
+    };
+    let payload_object = payload.as_object();
+    for (name, expected_value) in expected_object {
+        let Some(payload_value) = payload_object.and_then(|object| object.get(name)) else {
+            return false;
+        };
+        match (canonicalize(payload_value), canonicalize(expected_value)) {
+            (Ok(left), Ok(right)) if left == right => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Replay token for a `dirgha.receipt/v1` receipt: exactly `nonce:<nonce>`.
+///
+/// Mirrors the canonical branch of the TS `replayToken`; the legacy dialects
+/// use different token shapes and stay TS-only.
+pub fn canonical_replay_token(receipt: &Value) -> Result<String, ReceiptError> {
+    receipt
+        .get("nonce")
+        .and_then(Value::as_str)
+        .map(|nonce| format!("nonce:{nonce}"))
+        .ok_or(ReceiptError::MalformedReceipt("nonce must be a string"))
 }
 
 /// Verify a parsed `dirgha.receipt/v1` document against a trusted key set at
@@ -699,6 +793,59 @@ pub(crate) fn verify_canonical_receipt_at(
         payload: payload.clone(),
         receipt_sha256: canonical_sha256_hex(receipt)?,
     })
+}
+
+/// Additive verification options for [`verify_canonical_receipt_with_options`]:
+/// the canonical-receipt subset of the TS `ReceiptVerifyOptions`.
+///
+/// The existing `verify_canonical_receipt*` functions are unchanged and apply
+/// none of these options. Ordering matches TS `verifyReceipt`: the receipt is
+/// fully verified first, then `expected` is bound, then the replay token is
+/// recorded.
+#[derive(Default)]
+pub struct ReceiptVerifyOptions<'a> {
+    /// Injected verification clock in microseconds; the wall clock by default.
+    pub clock_micros: Option<i64>,
+    /// Opt-in `issued_at` freshness policy (see [`ReceiptFreshnessPolicy`]).
+    pub freshness: Option<&'a ReceiptFreshnessPolicy>,
+    /// Expected payload fields; a non-object value is `malformed_expected`.
+    pub expected: Option<&'a Value>,
+    /// Replay guard; a token is recorded only after every other check passes.
+    pub replay_guard: Option<&'a mut ReceiptReplayGuard>,
+}
+
+/// Verify a canonical receipt with the additive options TS exposes: an injected
+/// clock, freshness policy, `expected` payload binding and a replay guard.
+///
+/// Ordering is the TS contract: full verification first (including freshness),
+/// then `expected` (`malformed_expected` for a non-object, `expected_mismatch`
+/// when a field is missing or differs), then the replay token
+/// (`replay_detected` on a second sighting). A failure at any step returns
+/// before the token is recorded, so a rejected receipt never consumes its
+/// nonce. The existing `verify_canonical_receipt*` functions keep their
+/// behaviour.
+pub fn verify_canonical_receipt_with_options(
+    receipt: &Value,
+    keys: &[ReceiptKeyRecord],
+    options: ReceiptVerifyOptions<'_>,
+) -> Result<VerifiedReceipt, ReceiptError> {
+    let clock_micros = options.clock_micros.unwrap_or_else(system_timestamp_micros);
+    let verified = verify_canonical_receipt_at(receipt, keys, clock_micros, options.freshness)?;
+    if let Some(expected) = options.expected {
+        if !expected.is_object() {
+            return Err(ReceiptError::MalformedExpected);
+        }
+        if !payload_matches_expected(&verified.payload, expected) {
+            return Err(ReceiptError::ExpectedMismatch);
+        }
+    }
+    if let Some(guard) = options.replay_guard {
+        let token = canonical_replay_token(receipt)?;
+        if !guard.record(&token) {
+            return Err(ReceiptError::ReplayDetected);
+        }
+    }
+    Ok(verified)
 }
 
 /// Parse and verify one JSON document. Invalid JSON fails closed as
@@ -884,5 +1031,64 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn replay_guard_records_each_token_once() {
+        let mut guard = ReceiptReplayGuard::new();
+        assert!(guard.is_empty());
+        assert!(!guard.has_seen("nonce:abc"));
+        assert!(guard.record("nonce:abc"));
+        assert!(guard.has_seen("nonce:abc"));
+        assert!(!guard.record("nonce:abc"));
+        assert_eq!(guard.len(), 1);
+        let preloaded = ReceiptReplayGuard::from_tokens(["nonce:abc", "nonce:def"]);
+        assert!(preloaded.has_seen("nonce:abc"));
+        assert_eq!(preloaded.len(), 2);
+    }
+
+    #[test]
+    fn expected_binding_is_subset_and_jcs_equal() {
+        let payload = json!({
+            "count": 3,
+            "nested": {"b": 2, "a": "line\nbreak\u{1}end"},
+            "ctrl\u{1}key": "quote\"backslash\\",
+        });
+        // Exact and subset matches.
+        assert!(payload_matches_expected(&payload, &json!({"count": 3})));
+        assert!(payload_matches_expected(&payload, &json!({})));
+        // Nested object: key order is irrelevant, control chars are escaped the same way.
+        assert!(payload_matches_expected(
+            &payload,
+            &json!({"nested": {"a": "line\nbreak\u{1}end", "b": 2}})
+        ));
+        assert!(payload_matches_expected(
+            &payload,
+            &json!({"ctrl\u{1}key": "quote\"backslash\\"})
+        ));
+        // Value mismatch, missing key, non-object expected.
+        assert!(!payload_matches_expected(&payload, &json!({"count": 4})));
+        assert!(!payload_matches_expected(&payload, &json!({"absent": true})));
+        assert!(!payload_matches_expected(&payload, &json!(42)));
+        // Extra payload keys are allowed, but every expected key must exist.
+        assert!(payload_matches_expected(&payload, &json!({"count": 3})));
+        assert!(!payload_matches_expected(&payload, &json!({"count": 3, "extra": null})));
+    }
+
+    #[test]
+    fn canonical_replay_token_is_the_nonce() {
+        assert_eq!(
+            canonical_replay_token(&json!({"nonce": "0011223344556677"})).unwrap(),
+            "nonce:0011223344556677"
+        );
+        assert!(canonical_replay_token(&json!({"nonce": 7})).is_err());
+        assert!(canonical_replay_token(&json!({})).is_err());
+    }
+
+    #[test]
+    fn replay_and_expected_errors_keep_their_ts_reason_strings() {
+        assert_eq!(ReceiptError::MalformedExpected.reason(), "malformed_expected");
+        assert_eq!(ReceiptError::ExpectedMismatch.reason(), "expected_mismatch");
+        assert_eq!(ReceiptError::ReplayDetected.reason(), "replay_detected");
     }
 }
