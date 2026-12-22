@@ -176,9 +176,16 @@ primitives in `src/receipts/merkle.ts`.
   receipt write failure fails closed with `guard.audit_unavailable`.
   `dirgha guard pin-head` writes the head pin file atomically and
   `dirgha guard verify-head` verifies it offline (PASS/FAIL) and binds it to a
-  log's count + head. Not covered: external anchoring or timestamping of the
-  pin, and no Rust host gate emits `guard.decision` in this tree
-  (`crates/lokahi-gate` uses its own `GateVerdict`/`AuditLedger`).
+  log's count + head. `pin-head --anchor` (or `anchor-head`) appends the pin
+  to an append-only, hash-chained local anchor registry
+  (`dirgha.guard.decision-log.head-anchor.v1`, default
+  `~/.dirgha/guard/head-anchors.jsonl`); `dirgha guard verify-anchor` verifies
+  the pin, the chain, and that the log extends the latest anchor, so a log and
+  pin rolled back together still fails while the registry survives. Not
+  covered: external anchoring or timestamping — the registry is local, so
+  deleting or tail-truncating it is undetectable — and no Rust host gate emits
+  `guard.decision` in this tree (`crates/lokahi-gate` uses its own
+  `GateVerdict`/`AuditLedger`).
 * **Guard rule proposals** (`src/security/findings-to-rule.ts`): a scan
   finding maps to a `deny`/`ask` rule proposal bound to a `policy_override`
   approval by digest. Approval emits `guard.rule-approved` and application
