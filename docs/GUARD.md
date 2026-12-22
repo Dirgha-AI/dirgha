@@ -411,7 +411,9 @@ write fails, the gate verdict fails closed with `guard.audit_unavailable`,
 exactly like the TypeScript path. The synchronous runtime permission engine
 (`src/safety/lokahi-runtime.ts`, `src/safety/headless-policy.ts`) still
 returns a plain `PermissionDecision` and does not receipt; only this bridge
-emits canonical decisions for WASM verdicts.
+emits canonical decisions for WASM verdicts. The WASM verdict is reported on
+its own and is not merged with the rule-engine decision; §6 measures where
+the two engines agree and where their policies differ.
 
 ## 6. Verification
 
@@ -430,6 +432,54 @@ allow/ask/deny decisions verified offline with the trust store, receipt
 payload determinism, fail-closed receipt signing, and head-pin truncation
 detection. The CLI suite covers identity-backed receipts and
 `verify-log --head`.
+
+### Guard ↔ pinned WASM gate parity
+
+The two decision surfaces in this repository are not the same policy. The
+Guard rule engine decides `allow | ask | deny` over `(tool, action, target)`;
+the bundled `lokahi_gate.wasm` is a content and S2 scanner over the target
+string (`SEC-001` injection, `SEC-004/005` URL/DNS exfiltration, `SEC-006`
+SSRF, `SEC-007` credential stores, `SEC-008/009` destructive or obfuscated
+commands, `SEC-012` raw secrets, `RULE-14/18` S2 approval) and returns only
+allow/deny.
+
+`fixtures/guard/gate-parity-v1.json` freezes 87 deterministic calls across
+reads, writes, edits/deletes, dangerous commands, path escapes,
+network/egress, MCP tool calls and boundary shapes. Each case declares only
+which engine implements that policy (`shared`, `composed`, `ts`, `wasm`) with
+its justification; no expected verdict is stored. `src/safety/guard/gate-parity.ts`
+runs every case through both engines (the WASM side through
+`evaluateLokahiGateSync` and the `wasm-gate.ts` bridge) and renders
+[gate-parity.json](validation/evidence/gate-parity.json). The
+`gate-parity.test.ts` suite fails closed if the gate cannot load, fails if the
+artifact is stale, and fails on any unclassified `real_bug` divergence.
+
+What v1 records: 87 cases, 17 agreements, 70 classified divergences, 0 real
+bugs, 0 gate failures.
+
+| Class | Count | Meaning |
+| --- | --- | --- |
+| `agree_allow` / `agree_deny` | 11 / 6 | Both permit or both block - the overlap where the engines implement the same policy. |
+| `defense_in_depth` | 35 | Guard asks, WASM hard-blocks (dangerous shells, SSRF, exfiltration, credential stores, S2-critical writes/execs). |
+| `ts_approval_only` | 23 | Guard asks, WASM permits (ordinary execution, in-workspace writes/edits/deletes, benign egress). |
+| `ts_policy_block` | 9 | Guard hard-denies, WASM permits: workspace-boundary writes/edits, `data/keys/**`, and default-deny actions (`spend`). |
+| `wasm_content_block` | 3 | Guard permits, WASM blocks: prompt-injection text, `~/.ssh/id_*`, an S2-critical read. |
+
+Honest limits the corpus records instead of hiding:
+
+- The C ABI (`lokahi_c_abi_evaluate_utf8`) maps the S2 flag onto
+  `S2HardwareOrCritical` with no approval material, so every S2-critical
+  payload denies. Those agreements mean "WASM fails closed", not "approved".
+- `SEC-007` is a lexical substring check: `.ssh/x/../id_rsa` and
+  `.ss"h"/id_rsa` are not blocked. The Guard has no OS credential-store rule
+  for those targets, so the composed path is only as strong as the WASM check
+  there.
+- `check --wasm-gate` reports the WASM verdict and does not merge it with the
+  rule-engine verdict (§5). For `data/keys/**` or outside-cwd writes the WASM
+  gate can permit what plain `check` denies, so run both when you need the
+  union.
+- The corpus compares the pinned shipped bytes, not a rebuild of
+  `crates/lokahi-gate/src/lib.rs`.
 
 ## 7. Scan findings → Guard rule proposals
 
