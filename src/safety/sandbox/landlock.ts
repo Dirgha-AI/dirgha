@@ -12,6 +12,7 @@
 
 import type { SandboxAdapter, SandboxCapabilities, SandboxDescriptor, SandboxExecOptions, SandboxResult } from './iface.js';
 import { BwrapSandbox } from './bwrap.js';
+import { egressReportForTier } from './egress.js';
 
 const LANDLOCK_STUB_CAPABILITIES: SandboxCapabilities = {
   fsIsolation: false,
@@ -37,6 +38,7 @@ export class LandlockSandbox implements SandboxAdapter {
       reason:
         'native Landlock helper not shipped; stub only delegates exec to bwrap and refuses when bwrap is absent',
       capabilities: this.capabilities(),
+      egress: egressReportForTier('landlock-stub'),
     };
   }
 

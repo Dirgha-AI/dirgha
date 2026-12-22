@@ -1964,6 +1964,53 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS paired_devices_user_idx ON paired_devices(user_id, created_at DESC);
   CREATE UNIQUE INDEX IF NOT EXISTS paired_devices_session_idx ON paired_devices(session_id);
   `,
+  `
+  -- Persistent rate-limit buckets. One row per recorded attempt, so the
+  -- sliding-window semantics are unchanged: a hit only counts while
+  -- hit_at_ms + window is in the future. expires_at_ms is stored at write time
+  -- because different buckets carry different windows, and it makes pruning a
+  -- single indexed range delete. Rows are addressed by a namespaced bucket key
+  -- ("slice.endpoint:client") and never by user content.
+  CREATE TABLE IF NOT EXISTS rate_limit_hits (
+    bucket_key    TEXT NOT NULL,
+    hit_at_ms     INTEGER NOT NULL,
+    expires_at_ms INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS rate_limit_hits_bucket_idx ON rate_limit_hits(bucket_key, hit_at_ms);
+  CREATE INDEX IF NOT EXISTS rate_limit_hits_expiry_idx ON rate_limit_hits(expires_at_ms);
+
+  -- One row per retention batch that actually deleted something, so an
+  -- operator can reconstruct what an automatic sweep removed and under which
+  -- cutoff. The journal itself is never pruned by the sweep.
+  CREATE TABLE IF NOT EXISTS retention_journal (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    table_name  TEXT NOT NULL,
+    cutoff_iso  TEXT NOT NULL,
+    deleted     INTEGER NOT NULL,
+    ran_at      TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS retention_journal_ran_idx ON retention_journal(ran_at);
+
+  -- Generated audit-export artifacts. A newer export for the same workspace
+  -- rotates the previous artifact (rotated_at set); only rotated artifacts are
+  -- ever retention-eligible. The payload is the exact bytes handed to the
+  -- caller so an operator can prove what was exported after the row is gone
+  -- from the live API surface. Rows without a rotation and unexpired rows are
+  -- never deleted.
+  CREATE TABLE IF NOT EXISTS audit_export_artifacts (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    format       TEXT NOT NULL CHECK (format IN ('json','ndjson')),
+    body_digest  TEXT NOT NULL,
+    generated_at TEXT NOT NULL,
+    rotated_at   TEXT,
+    payload      TEXT
+  );
+  CREATE INDEX IF NOT EXISTS audit_export_artifacts_ws_idx
+    ON audit_export_artifacts(workspace_id, generated_at);
+  CREATE INDEX IF NOT EXISTS audit_export_artifacts_rotated_idx
+    ON audit_export_artifacts(rotated_at, generated_at);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

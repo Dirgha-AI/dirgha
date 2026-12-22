@@ -10,7 +10,7 @@ import type { AppContext, RequestContext } from "../http/context.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
 import { ApiError, badRequest, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
-import { SlidingWindowLimiter } from "../http/rate-limit.ts";
+import { limiterFor } from "../http/rate-limit.ts";
 import type { Router } from "../http/router.ts";
 import { canonicalizeJcs, newId, randomBase62, sha256Hex } from "../lib/crypto.ts";
 import type { RunArtifact, RunRecordRow, RunShareRow, RunVerdict, RunVerdictStatus } from "../types.ts";
@@ -132,7 +132,7 @@ function shareUnavailable(): ApiError {
 }
 
 export function registerRunRoutes(router: Router, ctx: AppContext): void {
-  const shareReadLimiter = new SlidingWindowLimiter(SHARE_READ_LIMIT, SHARE_READ_WINDOW_MS);
+  const shareReadLimiter = limiterFor(ctx, "runs.share-read", SHARE_READ_LIMIT, SHARE_READ_WINDOW_MS);
 
   router.post("/api/v1/runs", async (request) => {
     const identity = requireIdentity(request);

@@ -57,6 +57,10 @@ import {
   type SandboxResourceLimits,
 } from './cgroup.js';
 import { buildSeccompFilter, seccompSupported } from './seccomp.js';
+import {
+  egressReportForTier,
+  effectiveNetworkAllowed,
+} from './egress.js';
 
 export const BWRAP_BINARY = '/usr/bin/bwrap';
 
@@ -147,6 +151,7 @@ export class BwrapSandbox implements SandboxAdapter {
 
   async describe(): Promise<SandboxDescriptor> {
     const capabilities = this.capabilities();
+    const egress = egressReportForTier('bwrap');
     let binaryOk = false;
     try {
       accessSync(BWRAP_BINARY, constants.X_OK);
@@ -160,6 +165,7 @@ export class BwrapSandbox implements SandboxAdapter {
         available: false,
         reason: `bubblewrap binary not found or not executable at ${BWRAP_BINARY}`,
         capabilities,
+        egress,
       };
     }
     const probe = (this.probe ?? probeBwrapNamespaces)();
@@ -169,6 +175,7 @@ export class BwrapSandbox implements SandboxAdapter {
         available: false,
         reason: probe.reason ?? 'bubblewrap namespace probe failed (namespaces may be disabled)',
         capabilities,
+        egress,
       };
     }
     const extras: string[] = [];
@@ -179,6 +186,7 @@ export class BwrapSandbox implements SandboxAdapter {
       available: true,
       reason: `bubblewrap namespaces available${extras.length > 0 ? ` (${extras.join(', ')})` : ''}`,
       capabilities,
+      egress,
     };
   }
 
@@ -370,6 +378,14 @@ export function buildBwrapArgs(
   opts: SandboxExecOptions,
   hardening: BwrapArgHardening = {},
 ): string[] {
+  // bwrap cannot filter egress destinations, so an allowlist request is
+  // narrowed to the existing --unshare-net deny instead of being widened to
+  // unrestricted network. Without a policy the flag is unchanged.
+  const networkAllowed = effectiveNetworkAllowed(
+    'bwrap',
+    opts.networkAllowed,
+    opts.egressPolicy,
+  );
   const writable = opts.writablePaths ?? [];
   const readOnly = opts.readOnlyPaths ?? [];
   const cwdWritable = writable.includes(opts.cwd);
@@ -389,7 +405,7 @@ export function buildBwrapArgs(
     '--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache',
     '--ro-bind-try', '/etc/alternatives', '/etc/alternatives',
   ];
-  if (opts.networkAllowed) {
+  if (networkAllowed) {
     // Only expose the name-service/CA files needed when network use was
     // explicitly opted in; the default deny path never sees them.
     args.push(
@@ -425,7 +441,7 @@ export function buildBwrapArgs(
   // Freeze the root mount read-only after creating bind destinations so the
   // ephemeral root directories (e.g. /etc) cannot be written either.
   args.push('--remount-ro', '/');
-  if (!opts.networkAllowed) args.push('--unshare-net');
+  if (!networkAllowed) args.push('--unshare-net');
   args.push('--unshare-ipc', '--unshare-pid', '--unshare-uts', '--unshare-cgroup-try');
   if (hardening.seccompFd !== undefined) {
     args.push('--seccomp', String(hardening.seccompFd));

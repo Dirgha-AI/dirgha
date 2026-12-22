@@ -6,6 +6,7 @@
 
 import { spawn } from "node:child_process";
 import { closeSync } from "node:fs";
+import { EgressPolicyError, egressReportForTier, planEgress } from "./egress.js";
 import type {
   SandboxAdapter,
   SandboxCapabilities,
@@ -50,10 +51,23 @@ export class NoopSandbox implements SandboxAdapter {
       available: true,
       reason: "no containment: explicit pass-through adapter (never accepted for auto/strict)",
       capabilities: this.capabilities(),
+      egress: egressReportForTier("off"),
     };
   }
 
   async exec(opts: SandboxExecOptions): Promise<SandboxResult> {
+    // A pass-through adapter cannot narrow anything, so an allowlist request
+    // that would need narrowing is refused rather than run with open network.
+    const plan = planEgress({
+      tier: "off",
+      networkAllowed: opts.networkAllowed,
+      policy: opts.egressPolicy,
+    });
+    if (plan.narrowed) {
+      throw new EgressPolicyError(
+        "NoopSandbox cannot enforce an egress policy: it runs with no containment. Refusing rather than running with unrestricted network.",
+      );
+    }
     return runDirect(opts, "noop");
   }
 }

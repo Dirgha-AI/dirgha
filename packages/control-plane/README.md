@@ -325,6 +325,44 @@ policy, not an in-product trace-retention setting; the pilot retention purge
 does not delete trace rows. For legal hold, export and preserve the bundle and
 its digest before decommissioning the workspace or its storage.
 
+### Persisted rate limits and automatic retention
+
+Rate-limit counters are write-through to SQLite (`rate_limit_hits`), keyed by a
+namespaced bucket, so a restart does not hand out a fresh budget. The in-memory
+map still answers the hot path; the first touch of a bucket hydrates its window
+from the store. If the store cannot be read or written, the in-memory limit
+stays armed and the failure is logged: a store outage never turns a limited
+endpoint into an unlimited one. `DIRGHA_RATE_LIMIT_PERSIST=0` keeps counters
+in-process only.
+
+A retention sweep runs once at startup and then on a timer:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DIRGHA_RETENTION_INTERVAL_MS` | `21600000` (6 h) | Sweep period; `0` disables the timer (manual runs still work) |
+| `DIRGHA_APPROVAL_RETENTION_GRACE_SECONDS` | `86400` | Grace after an approval's own TTL before the expired row is deleted |
+| `DIRGHA_AUDIT_EXPORT_RETENTION_DAYS` | `90` | Days a rotated audit-export artifact is kept (max 3650) |
+| `DIRGHA_RETENTION_BATCH_LIMIT` | `500` | Rows per `DELETE`; the sweep repeats until drained |
+
+What the sweep covers, and only this:
+
+- `approvals` rows in a terminal `expired` / `expired_unowned` state whose
+  `expires_at` is older than the grace window. Pending, approved and refused
+  rows are never selected, and the status predicate is re-checked on the delete.
+- `audit_export_artifacts` that a newer export for the same workspace rotated
+  (`rotated_at IS NOT NULL`) and that are older than the retention window. A
+  current (unrotated) export survives any age.
+- `rate_limit_hits` whose window has closed.
+
+Every batch that deletes rows writes a `retention_journal` row under the exact
+cutoff used, so a sweep can be reconstructed afterwards. Deletion is batched and
+bounded per statement.
+
+What it does **not** cover: traces, users, sessions, policies, evidence bundles,
+published artifacts, SCIM/OIDC grants, or the retention journal itself. There is
+no legal hold and no operator preview; trace retention remains the deployment's
+backup policy, as described above.
+
 ## Pilot OS
 
 A paid pilot is a fixed forward chain:

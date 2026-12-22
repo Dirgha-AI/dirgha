@@ -11,7 +11,7 @@ import type { AppContext, RequestContext } from "../http/context.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
 import { ApiError, badRequest, conflict, forbidden, notFound, tooManyRequests } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
-import { SlidingWindowLimiter } from "../http/rate-limit.ts";
+import { limiterFor } from "../http/rate-limit.ts";
 import type { Router } from "../http/router.ts";
 import { newId, randomBase62, sha256Hex } from "../lib/crypto.ts";
 import { ROLE_RANK, type Role, type WorkspaceInviteRow } from "../types.ts";
@@ -64,7 +64,7 @@ function inviteUnavailable(): ApiError {
 }
 
 export function registerInviteRoutes(router: Router, ctx: AppContext): void {
-  const acceptLimiter = new SlidingWindowLimiter(ACCEPT_ATTEMPT_LIMIT, ACCEPT_ATTEMPT_WINDOW_MS);
+  const acceptLimiter = limiterFor(ctx, "invites.accept", ACCEPT_ATTEMPT_LIMIT, ACCEPT_ATTEMPT_WINDOW_MS);
 
   router.post("/api/v1/workspaces/:workspaceId/invites", async (request) => {
     const identity = requireIdentity(request);
