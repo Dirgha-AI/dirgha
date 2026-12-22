@@ -202,6 +202,12 @@ export function createS2ApprovalToken(opts: {
 export interface S2ApprovalVerifyOptions {
   tool: string;
   input: unknown;
+  /**
+   * Exact action digest recorded when the approval was requested. When set,
+   * tickets are verified against it instead of recomputing from tool+input:
+   * a durable approval record keeps the digest, not the original payload.
+   */
+  actionHash?: string;
   trustedApproverPublicKeysPem: string[];
   /** Optional fingerprint of the agent's own key to enforce separation of duties (no self-approval) */
   agentKeyFingerprint?: string;
@@ -252,7 +258,7 @@ export function verifyS2ApprovalToken(
     return { approved: false, reason: "s2_approval_future_timestamp" };
   }
 
-  const expectedHash = computeActionHash(opts.tool, opts.input);
+  const expectedHash = opts.actionHash ?? computeActionHash(opts.tool, opts.input);
   if (ticket.tool !== opts.tool || ticket.actionHash !== expectedHash) {
     return { approved: false, reason: "s2_action_hash_mismatch" };
   }

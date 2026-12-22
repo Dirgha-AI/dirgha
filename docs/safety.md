@@ -28,7 +28,7 @@ If the gate file is missing, fails to load, throws, or returns anything other th
 
 ### S2 approvals
 
-An S2 action is allowed only with an Ed25519 signature over the exact tool and canonical input, including its timestamp and nonce, from one configured trusted approver listed in `DIRGHA_APPROVER_PUBLIC_KEYS`. The request's own `human_signature_verified` flag is ignored. When an agent fingerprint is supplied, the approver must be a different key; the default approval expiry is 45 seconds. Multi-steward routing and k-of-n approvals are not implemented in this runtime.
+An S2 action is allowed only with an Ed25519 signature over the exact tool and canonical input, including its timestamp and nonce, from one configured trusted approver listed in `DIRGHA_APPROVER_PUBLIC_KEYS`. The request's own `human_signature_verified` flag is ignored. When an agent fingerprint is supplied, the approver must be a different key; the default approval expiry is 45 seconds. This ticket path verifies one ticket at a time; m-of-n quorum is enforced separately by the approval center (`verifyUnifiedApproval`, `dirgha approvals --quorum=2-of-3`, `docs/APPROVALS.md`), not by the interactive prompt.
 
 The TypeScript `lokahi.s2.v1` ticket and the native Rust approval are separate wire contracts, not interchangeable formats. TypeScript signs an RFC-8785 ticket containing a SHA-256 action hash. Rust signs a BLAKE3 action digest containing the tool, payload, safety class, kinematics, issuance timestamp, nonce, and stable audit workspace identity. Rust approval tooling must obtain that identity from the target ledger before signing. Neither contract is a cross-language approval adapter.
 

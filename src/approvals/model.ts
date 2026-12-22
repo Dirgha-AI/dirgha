@@ -11,6 +11,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { computeActionHash, type S2ApprovalTicket } from "../safety/lokahi-conformance.js";
 
 export const APPROVAL_SCHEMA = "dirgha.approval/v1" as const;
 
@@ -40,6 +41,59 @@ export type ApprovalRiskLevel = (typeof APPROVAL_RISK_LEVELS)[number];
 export const APPROVAL_REQUESTER_KINDS = ["agent", "avatar", "user", "module"] as const;
 export type ApprovalRequesterKind = (typeof APPROVAL_REQUESTER_KINDS)[number];
 
+/**
+ * m-of-n approval quorum configuration. `null`/absent on a record is the
+ * historic single-approver path; `{ m: 1, n: 1 }` is the same policy stated
+ * explicitly. The record's own `ttlSeconds` is the quorum window.
+ */
+export interface ApprovalQuorumConfig {
+  /** Distinct approvers required before the approval is granted. */
+  m: number;
+  /** Size of the approver set the threshold is defined over. */
+  n: number;
+}
+
+/** Historic behaviour as configuration: one approver. */
+export const APPROVAL_QUORUM_SINGLE: ApprovalQuorumConfig = { m: 1, n: 1 };
+
+/** Quorum preset mirroring the Lokahi Python consent defaults (Threshold 2-of-3). */
+export const APPROVAL_QUORUM_TWO_OF_THREE: ApprovalQuorumConfig = { m: 2, n: 3 };
+
+/** Derived, never persisted: how far a pending quorum has come. */
+export interface ApprovalQuorumState {
+  required: number;
+  met: number;
+  approvers: string[];
+}
+
+/** A vote verifier: counts signed votes for one record and decides the quorum. */
+export interface QuorumVerifyInput {
+  record: ApprovalRecord;
+  votes: ApprovalDecision[];
+  now: Date;
+}
+
+export interface QuorumVerifyResult {
+  approved: boolean;
+  reason: string;
+  quorumRequired: number;
+  quorumMet: number;
+  approvers?: string[];
+}
+
+export type QuorumVerifier = (input: QuorumVerifyInput) => QuorumVerifyResult | Promise<QuorumVerifyResult>;
+
+export function validateQuorumConfig(config: ApprovalQuorumConfig | null | undefined): string | null {
+  if (config === null || config === undefined) return null;
+  if (!Number.isInteger(config.m) || config.m < 1) {
+    return "invalid_quorum:m_must_be_integer>=1";
+  }
+  if (!Number.isInteger(config.n) || config.n < config.m) {
+    return "invalid_quorum:n_must_be_integer>=m";
+  }
+  return null;
+}
+
 export type ApprovalDecisionOutcome = "approve" | "deny";
 
 export interface ApprovalRequester {
@@ -54,6 +108,12 @@ export interface ApprovalAction {
   target: string;
   /** SHA-256 over RFC-8785-style canonical JSON of the exact action input. */
   inputDigest: string;
+  /**
+   * Exact S2 action digest (`computeActionHash(tool, input)`) recorded at
+   * request time so signed tickets can be verified later without keeping the
+   * payload. Absent on records written before quorum support.
+   */
+  s2ActionHash?: string | null;
 }
 
 export interface ApprovalResource {
@@ -87,6 +147,11 @@ export interface ApprovalDecision {
   idempotencyKey: string;
   stepUp: ApprovalStepUpDecision | null;
   signature: string | null;
+  /**
+   * Optional S2 approval ticket that binds this vote to the exact action.
+   * Quorum decisions are only counted when the configured verifier accepts it.
+   */
+  ticket?: S2ApprovalTicket | null;
 }
 
 export interface ApprovalCancellation {
@@ -110,7 +175,16 @@ export interface ApprovalRecord {
   createdAt: string;
   expiresAt: string;
   status: ApprovalStatus;
+  /** Final decision. In quorum mode this is set only when the quorum is verified. */
   decision: ApprovalDecision | null;
+  /**
+   * m-of-n configuration for this record. Absent/null keeps the historic
+   * single-approver path. When set, `decision` stays null until `m` distinct
+   * approvers are collected and the quorum verifier accepts them.
+   */
+  quorum?: ApprovalQuorumConfig | null;
+  /** Collected quorum votes, oldest first (empty on the single-approver path). */
+  votes?: ApprovalDecision[];
   cancelled: ApprovalCancellation | null;
   auditRef: string | null;
   receiptRef: string | null;
@@ -127,6 +201,8 @@ export interface RequestApprovalInput {
     target: string;
     input?: unknown;
     inputDigest?: string;
+    /** Precomputed S2 action digest; derived from `input` when omitted. */
+    s2ActionHash?: string;
   };
   resource: {
     summary: string;
@@ -136,6 +212,8 @@ export interface RequestApprovalInput {
   riskLevel?: ApprovalRiskLevel;
   stepUp?: boolean | { required?: boolean; methods?: string[] };
   ttlSeconds?: number;
+  /** m-of-n quorum; absent/null keeps the single-approver path. */
+  quorum?: ApprovalQuorumConfig | null;
   now?: Date;
 }
 
@@ -145,6 +223,8 @@ export interface DecideApprovalInput {
   reason?: string | null;
   idempotencyKey?: string;
   stepUp?: ApprovalStepUpProof | null;
+  /** Signed S2 ticket for this approver, verified when the record has a quorum. */
+  ticket?: S2ApprovalTicket | null;
   now?: Date;
 }
 
@@ -174,10 +254,12 @@ export type DecisionErrorCode =
   | "already_decided"
   | "denied_wins"
   | "step_up_required"
-  | "idempotency_conflict";
+  | "idempotency_conflict"
+  | "duplicate_approver"
+  | "quorum_not_met";
 
 export type DecisionResult =
-  | { ok: true; idempotent: boolean; record: ApprovalRecord }
+  | { ok: true; idempotent: boolean; record: ApprovalRecord; quorum?: ApprovalQuorumState }
   | { ok: false; code: DecisionErrorCode; message: string; record: ApprovalRecord };
 
 /** Canonical JSON with sorted object keys; used for action digests and hashes. */
@@ -271,6 +353,16 @@ export function buildApprovalRecord(input: RequestApprovalInput, now: Date): App
       ? input.action.inputDigest
       : actionInputDigest(input.action.input);
 
+  const invalidQuorum = validateQuorumConfig(input.quorum);
+  if (invalidQuorum) throw new Error(invalidQuorum);
+
+  let s2ActionHash: string | null = null;
+  if (typeof input.action.s2ActionHash === "string" && /^[0-9a-f]{64}$/.test(input.action.s2ActionHash)) {
+    s2ActionHash = input.action.s2ActionHash;
+  } else if (input.action.input !== undefined) {
+    s2ActionHash = computeActionHash(tool, input.action.input);
+  }
+
   const createdAt = now.toISOString();
   return {
     schema: APPROVAL_SCHEMA,
@@ -284,7 +376,7 @@ export function buildApprovalRecord(input: RequestApprovalInput, now: Date): App
         ? { label: input.requester.label.trim() }
         : {}),
     },
-    action: { tool, action, target, inputDigest },
+    action: { tool, action, target, inputDigest, s2ActionHash },
     resource: {
       summary,
       diffRef: input.resource.diffRef ?? null,
@@ -297,6 +389,8 @@ export function buildApprovalRecord(input: RequestApprovalInput, now: Date): App
     expiresAt: new Date(now.getTime() + ttlSeconds * 1000).toISOString(),
     status: "pending",
     decision: null,
+    quorum: input.quorum ?? null,
+    votes: [],
     cancelled: null,
     auditRef: null,
     receiptRef: null,
@@ -329,16 +423,95 @@ function decisionMatches(record: ApprovalRecord, input: DecideApprovalInput, key
  *  - a repeated decision with the same idempotency key + outcome + decider
  *    returns the prior record with `idempotent: true`;
  *  - any other decision on a closed record fails with a named code;
- *  - approve on a step-up approval requires a proof accepted by the verifier.
+ *  - approve on a step-up approval requires a proof accepted by the verifier;
+ *  - on a record with an m-of-n quorum, an approve is a vote: it is recorded
+ *    (status stays pending, nothing proceeds) until the configured verifier
+ *    accepts m distinct signed votes; a duplicate approver cannot vote twice;
+ *    a deny is still terminal and wins immediately.
  */
+export interface ApplyDecisionOptions {
+  now: Date;
+  verifyStepUp?: StepUpVerifier;
+  /** Required for records configured with an m-of-n quorum. */
+  verifyQuorum?: QuorumVerifier;
+}
+
+function voteMatches(vote: ApprovalDecision, input: DecideApprovalInput, key: string): boolean {
+  return (
+    vote.idempotencyKey === key &&
+    vote.outcome === input.decision &&
+    vote.decidedBy === input.decidedBy
+  );
+}
+
+export function approvalQuorumState(
+  quorum: ApprovalQuorumConfig,
+  votes: ApprovalDecision[],
+): ApprovalQuorumState {
+  const approvers = [
+    ...new Set(
+      votes.filter((vote) => vote.outcome === "approve").map((vote) => vote.decidedBy),
+    ),
+  ].sort();
+  return { required: quorum.m, met: approvers.length, approvers };
+}
+
+async function verifyQuorumVotes(
+  opts: ApplyDecisionOptions,
+  record: ApprovalRecord,
+  votes: ApprovalDecision[],
+  now: Date,
+): Promise<{ ok: true; approved: boolean; state: ApprovalQuorumState } | { ok: false; message: string }> {
+  if (!opts.verifyQuorum) {
+    return { ok: false, message: "quorum_verifier_not_configured" };
+  }
+  let result: QuorumVerifyResult;
+  try {
+    result = await opts.verifyQuorum({ record, votes, now });
+  } catch (error) {
+    return {
+      ok: false,
+      message: `quorum_verification_error: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  if (
+    !result ||
+    !Number.isInteger(result.quorumMet) ||
+    !Number.isInteger(result.quorumRequired) ||
+    result.quorumMet < 0 ||
+    result.quorumMet > votes.length
+  ) {
+    return { ok: false, message: "quorum_verification_malformed" };
+  }
+  if (result.quorumMet !== votes.length) {
+    // At least one collected vote did not count (bad ticket, duplicate key,
+    // replay, ...). Refuse the new vote instead of silently keeping it.
+    return {
+      ok: false,
+      message: `quorum_vote_not_counted: ${result.reason || `${result.quorumMet}/${votes.length}`}`,
+    };
+  }
+  return {
+    ok: true,
+    approved: result.approved === true,
+    state: {
+      required: result.quorumRequired,
+      met: result.quorumMet,
+      approvers: Array.isArray(result.approvers) ? [...result.approvers] : [],
+    },
+  };
+}
+
 export async function applyDecision(
   original: ApprovalRecord,
   input: DecideApprovalInput,
-  opts: { now: Date; verifyStepUp?: StepUpVerifier },
+  opts: ApplyDecisionOptions,
 ): Promise<DecisionResult> {
   const now = input.now ?? opts.now;
   const record = withExpiryForDecision(original, now);
   const key = (input.idempotencyKey ?? "").trim() || newDecisionKey();
+  const quorum = record.quorum ?? null;
+  const votes = record.votes ?? [];
 
   if (record.status === "expired") {
     return { ok: false, code: "expired", message: "The approval window has expired", record };
@@ -350,7 +523,9 @@ export async function applyDecision(
     return { ok: false, code: "already_decided", message: "Approval is already cancelled", record };
   }
   if (record.status === "denied") {
-    if (decisionMatches(record, input, key)) return { ok: true, idempotent: true, record };
+    if (decisionMatches(record, input, key) || votes.some((vote) => voteMatches(vote, input, key))) {
+      return { ok: true, idempotent: true, record };
+    }
     return {
       ok: false,
       code: input.decision === "approve" ? "denied_wins" : "already_decided",
@@ -362,11 +537,27 @@ export async function applyDecision(
     };
   }
   if (record.status === "approved") {
-    if (decisionMatches(record, input, key)) return { ok: true, idempotent: true, record };
+    if (decisionMatches(record, input, key) || votes.some((vote) => voteMatches(vote, input, key))) {
+      return { ok: true, idempotent: true, record };
+    }
     return { ok: false, code: "already_decided", message: "Approval is already approved", record };
   }
   if (record.status !== "pending") {
     return { ok: false, code: "already_decided", message: `Approval is ${record.status}`, record };
+  }
+
+  if (quorum) {
+    if (votes.some((vote) => voteMatches(vote, input, key))) {
+      return { ok: true, idempotent: true, record };
+    }
+    if (input.decision === "approve" && votes.some((vote) => vote.decidedBy === input.decidedBy)) {
+      return {
+        ok: false,
+        code: "duplicate_approver",
+        message: `Approver ${input.decidedBy} has already voted on this approval`,
+        record,
+      };
+    }
   }
 
   let stepUpDecision: ApprovalStepUpDecision | null = null;
@@ -403,7 +594,6 @@ export async function applyDecision(
   }
 
   const decidedAt = now.toISOString();
-  const status: ApprovalStatus = input.decision === "approve" ? "approved" : "denied";
   const decision: ApprovalDecision = {
     outcome: input.decision,
     decidedBy: input.decidedBy,
@@ -412,12 +602,48 @@ export async function applyDecision(
     idempotencyKey: key,
     stepUp: stepUpDecision,
     signature: null,
+    ...(input.ticket !== undefined ? { ticket: input.ticket } : {}),
   };
+
+  if (quorum && input.decision === "approve") {
+    const nextVotes = [...votes, decision];
+    const verification = await verifyQuorumVotes(opts, record, nextVotes, now);
+    if (!verification.ok) {
+      return { ok: false, code: "quorum_not_met", message: verification.message, record };
+    }
+    if (!verification.approved) {
+      // Honest partial state: the vote is recorded for the next approver, but
+      // nothing proceeds until the quorum verifies.
+      return {
+        ok: true,
+        idempotent: false,
+        quorum: verification.state,
+        record: { ...record, votes: nextVotes },
+      };
+    }
+    const receiptRef = `approval_receipt:${record.id}:${sha256Hex(
+      canonicalJson({ id: record.id, status: "approved", decision, quorum: verification.state }),
+    ).slice(0, 16)}`;
+    return {
+      ok: true,
+      idempotent: false,
+      quorum: verification.state,
+      record: { ...record, status: "approved", decision, votes: nextVotes, receiptRef },
+    };
+  }
+
+  const status: ApprovalStatus = input.decision === "approve" ? "approved" : "denied";
   const receiptRef = `approval_receipt:${record.id}:${sha256Hex(canonicalJson({ id: record.id, status, decision })).slice(0, 16)}`;
   return {
     ok: true,
     idempotent: false,
-    record: { ...record, status, decision, receiptRef },
+    record: {
+      ...record,
+      status,
+      decision,
+      receiptRef,
+      ...(quorum ? { votes: [...votes, decision] } : {}),
+    },
   };
 }
 

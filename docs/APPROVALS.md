@@ -13,13 +13,15 @@ Mail and Health (Sancho) adapters; every decision is audited and tamper-evident.
 | `id`, `workspaceId` | approval id and workspace/tenant |
 | `kind` | `tool_action`, `spend`, `mail_send`, `release`, `policy_override`, `data_export`, `other` |
 | `requester` | `{ id, kind: agent\|avatar\|user\|module, label? }` |
-| `action` | `{ tool, action, target, inputDigest }` — digest binds the exact input |
+| `action` | `{ tool, action, target, inputDigest, s2ActionHash? }` — `inputDigest` binds the exact input; `s2ActionHash` is the exact S2 ticket digest recorded at request time so signed votes verify without retaining the payload |
 | `resource` | `{ summary, diffRef, contextRef }` — what is being touched and where the diff/context lives |
 | `riskLevel` | `low`, `medium`, `high`, `critical` |
 | `stepUp` | `{ required, methods[] }` — e.g. `webauthn`, `totp`, signed ticket |
-| `ttlSeconds`, `createdAt`, `expiresAt` | bounded decision window (max 3600s) |
+| `ttlSeconds`, `createdAt`, `expiresAt` | bounded decision window (max 3600s); also the quorum window |
 | `status` | `pending`, `approved`, `denied`, `expired`, `cancelled` |
-| `decision` | `{ outcome: approve\|deny, decidedBy, decidedAt, reason, idempotencyKey, stepUp: {verified, method, proofDigest}, signature }` |
+| `decision` | `{ outcome: approve\|deny, decidedBy, decidedAt, reason, idempotencyKey, stepUp: {verified, method, proofDigest}, signature, ticket? }` — set only when the record is terminal |
+| `quorum` | `{ m, n }` or `null` — m-of-n policy for this record; absent/`null` is the historic single-approver path |
+| `votes` | collected quorum votes, oldest first (empty on the single-approver path) |
 | `cancelled` | `{ cancelledBy, cancelledAt, reason, idempotencyKey }` |
 | `auditRef`, `receiptRef` | pointers to the append-only audit entry and decision receipt |
 
@@ -44,6 +46,36 @@ The control-plane keeps its historical `status` wire values (`refused`,
   the same interface. Only a SHA-256 `proofDigest` is stored, never the proof.
 - **Cancellation**: only a pending approval can be cancelled; cancellation is
   idempotent by key and terminal.
+
+### m-of-n quorum
+
+A record requested with `quorum: { m, n }` (CLI: `--quorum=2-of-3`) collects
+votes instead of closing on the first approve:
+
+- an approve is a **vote**: it is appended to `votes`, the record stays
+  `pending`, and nothing proceeds until the quorum verifier accepts `m`
+  distinct signed votes;
+- the verifier is `verifyUnifiedApproval` (`src/safety/approval-contract.ts`)
+  bridged by `createS2QuorumVerifier` (`src/approvals/quorum.ts`): each vote
+  carries an S2 ticket, tickets must bind the record's `s2ActionHash`, approver
+  ids and keys must be distinct and registered, the requester and the agent's
+  own key are excluded, and the record's TTL is the approval window;
+- **deny wins**: a deny is terminal immediately, even after other votes;
+- **one approver, one vote**: a second approve from the same approver is
+  refused (`duplicate_approver`); replaying the same idempotency key is
+  idempotent;
+- **expired/cancelled clears**: once the window closes or the record is
+  cancelled no vote can complete it;
+- a vote that does not count (unregistered approver, wrong digest, duplicate
+  key, replay, window closed) is refused and not persisted;
+- without a configured verifier a quorum record stays pending (fail closed).
+
+`dirgha approvals approve <id> --ticket=<s2-ticket.json>
+--trusted-approvers=<registrations.json>` casts a signed vote; the
+registrations file is a JSON array of `{ approverId, publicKeyPem }`. The
+interactive TUI prompt remains single-approver (one human at one terminal);
+quorum decisions belong to the approval center, where distinct approvers act
+from their own sessions.
 
 ## Store and API
 
@@ -87,10 +119,12 @@ HTTP endpoints:
 dirgha approvals list [--status=pending] [--kind=spend] [--json]
 dirgha approvals show <id> [--json]
 dirgha approvals request --kind=spend --tool=pay --action=charge \
-  --target=card --summary="Spend $20" [--json]
-dirgha approvals approve <id> --reason="ok" --idempotency-key=k1 [--step-up=webauthn:<proof>] [--json]
+  --target=card --summary="Spend $20" [--quorum=2-of-3] [--json]
+dirgha approvals approve <id> --reason="ok" --idempotency-key=k1 [--step-up=webauthn:<proof>] \
+  [--ticket=<s2-ticket.json>] [--trusted-approvers=<registrations.json>] [--json]
 dirgha approvals deny <id> --reason="no" [--json]       # alias: refuse
 dirgha approvals cancel <id> --reason="withdrawn" [--json]
+dirgha approvals wait <id> [--timeout=<ms>] [--poll=<ms>] [--json]
 dirgha approvals verify [--json]
 ```
 
@@ -111,17 +145,38 @@ before the entry is stored. Idempotent replays do not duplicate audit entries.
 ## Wait/signal boundary
 
 `src/approvals/wait.ts` defines a clean `ApprovalWaiter` interface
-(`wait(approvalId, { timeoutMs, pollIntervalMs, signal })`) plus a polling
-implementation over any `ApprovalReader`. It does not depend on the durable
-runner wait/signal primitive; a durable adapter can implement the same
-interface later.
+(`wait(approvalId, { timeoutMs, pollIntervalMs, signal })`) plus two
+implementations over any `ApprovalReader`:
+
+- `createPollingApprovalWaiter` — plain polling until a terminal status.
+- `createDurableApprovalWaiter` — restart-safe: state lives in the persisted
+  record (the JSONL store), not in the waiting process, so votes cast before a
+  restart still count. It honours expiry even when the reader forgets to apply
+  it, never treats a pending/partial quorum as approved, re-verifies an
+  `approved` quorum record before reporting it, and fails closed
+  (`unverified`) on a store read error (ADR-0002: unknown is not pending).
+  `dirgha approvals wait <id>` exposes it on the CLI; only a trusted terminal
+  approval exits 0.
+
+Neither waiter depends on the durable runner wait/signal primitive (DI1); a
+durable-runner adapter can implement the same interface.
 
 ## Remaining UN4 follow-ups
 
 - Wire the desktop/web approval center UI to render canonical fields
   (`kind`, `riskLevel`, `resource.diffRef/contextRef`, `canonicalStatus`,
-  `stepUp`, `auditRef`/`receiptRef`).
+  `stepUp`, `auditRef`/`receiptRef`, `quorum`/`votes`).
 - Replace the default step-up proof check with deployment WebAuthn/TOTP
-  verifiers behind the existing `StepUpVerifier` hook.
-- Add a durable-runner-backed `ApprovalWaiter` once the durable wait/signal
-  branch lands, and mobile surface adapter wiring.
+  verifiers behind the existing `StepUpVerifier` hook. The default remains a
+  documented placeholder (method allowlist + minimum proof length), not an
+  assertion check.
+- Enforce quorum on the control-plane HTTP queue: the canonical DTO carries
+  `quorum`/`votes` when present, but the SQLite queue does not yet count votes
+  or verify tickets, so the CLI refuses `--quorum` in remote mode.
+- Wire the interactive TUI prompt and the SDK gate (`src/sdk/gate.ts`, a
+  boolean approval callback with its own non-S2 digest) to the quorum
+  collector; both remain single-approver.
+- Add cross-approval durable nonce storage so an S2 ticket replayed into a
+  second approval record is refused (within one approval, duplicates and
+  replays are already refused).
+- Add mobile surface adapter wiring.

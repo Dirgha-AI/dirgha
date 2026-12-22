@@ -88,6 +88,13 @@ export interface ApproverKeyRegistration {
 export interface UnifiedApprovalVerifyInput {
   tool: string;
   input: unknown;
+  /**
+   * Exact S2 action digest recorded when the approval was requested
+   * (`computeActionHash(tool, input)`). Durable approval records keep the
+   * digest, not the payload; when supplied it is the binding every ticket is
+   * compared against instead of recomputing from `tool` + `input`.
+   */
+  actionDigest?: string;
   tickets: Array<S2ApprovalTicket | null | undefined>;
   config: UnifiedApprovalConfig;
   trustedApprovers: ApproverKeyRegistration[];
@@ -188,7 +195,10 @@ export function createUnifiedApprovalTicket(opts: {
  */
 export function verifyUnifiedApproval(input: UnifiedApprovalVerifyInput): UnifiedApprovalVerifyResult {
   const now = input.now ?? new Date();
-  const actionDigest = computeActionHash(input.tool, input.input);
+  const actionDigest =
+    typeof input.actionDigest === "string" && input.actionDigest.length > 0
+      ? input.actionDigest
+      : computeActionHash(input.tool, input.input);
   const base = {
     quorumRequired: Number.isInteger(input.config?.m) ? input.config.m : 0,
     quorumMet: 0,
@@ -318,6 +328,7 @@ export function verifyUnifiedApproval(input: UnifiedApprovalVerifyInput): Unifie
     const res = verifyS2ApprovalToken(ticket, {
       tool: input.tool,
       input: input.input,
+      actionHash: actionDigest,
       trustedApproverPublicKeysPem: [reg.publicKeyPem],
       agentKeyFingerprint: input.agentKeyFingerprint,
       usedNonces: input.usedNonces,

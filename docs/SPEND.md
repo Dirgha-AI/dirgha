@@ -189,8 +189,10 @@ The control plane wires its module budgets to the same shared ledger:
 
 - No live payment rails, wallets, escrow, or custody; internal usage credits
   only. External settlement adapters arrive in a later slice.
-- Approval raises are single-approver decisions using the existing S2
-  approval flow, not multi-party quorum or dual-signature escrow.
+- Approval raises default to single-approver decisions using the existing S2
+  approval flow. The approval center can be configured for m-of-n quorum
+  (`docs/APPROVALS.md`), but spend does not yet use multi-party quorum or
+  dual-signature escrow.
 - SQLite is local single-node storage; multi-node deployment needs a shared
   database backend.
 - A valid signature proves integrity and authorship, not that metered work
