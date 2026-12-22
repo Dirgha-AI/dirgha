@@ -712,10 +712,12 @@ repository. Host loss is downtime until the volume is restored elsewhere.
 **Answer.** `DurableRunner` journals state, resumes from the last durable
 checkpoint and reclaims abandoned leases. The lease-expiry crash-recovery test
 (`packages/control-plane/test/runner-crash-recovery.test.ts`) is committed with
-an injected fake clock, but no CI workflow runs `npm run test:control-plane`
-yet, so it is not gated. There is no chaos/fault-injection test against a real
-process kill and no multi-host failover: recovery is lease expiry on one host
-with one SQLite writer.
+an injected fake clock and runs in CI (`control-plane-runner-tests`), but no CI
+workflow runs the full `npm run test:control-plane` glob (~100 files); the
+security-critical approval, lockout and retention suites are gated separately
+by `control-plane-security-tests` (`npm run test:security`). There is no
+chaos/fault-injection test against a real process kill and no multi-host
+failover: recovery is lease expiry on one host with one SQLite writer.
 
 **Status:** Partial
 
