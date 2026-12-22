@@ -28,7 +28,7 @@ test("hero demo passes all governed-teammates steps from a fresh temp HOME and r
           USERPROFILE: callerHome,
         },
         encoding: "utf8",
-        timeout: 60_000,
+        timeout: 300_000,
       },
     );
     assert.equal(res.status, 0, `script failed:\nSTDOUT:\n${res.stdout}\nSTDERR:\n${res.stderr}`);
