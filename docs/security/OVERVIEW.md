@@ -152,6 +152,23 @@ Roles: `owner` > `admin` > `approver` > `viewer`, enforced per endpoint
   a comprehensive PII detector and does not guarantee all sensitive data
   is removed before a model request. (`SECURITY.md` §2;
   `docs/safety.md`.)
+- **Per-decision receipts.** TS Guard decisions can embed a canonical
+  `guard.decision` receipt in the hash-chained decision log, and the log
+  head is pinned with a signed `dirgha.guard.decision-log.head.v1` record
+  (`count` + `head`) so prefix truncation is detectable.
+  (`src/safety/guard/decision-receipt.ts`; `src/safety/guard/decision-log.ts`;
+  `docs/GUARD.md` §3.) WASM/Rust gate decisions do not emit canonical
+  receipts yet.
+- **Findings become rules, with a human in the loop.** A confirmed scan
+  finding maps to a proposed `deny`/`ask` Guard rule; applying it requires a
+  digest-bound approval and emits approval/application receipts.
+  (`src/security/findings-to-rule.ts`; `docs/GUARD.md` §7.) The scan CLI
+  does not invoke the proposal path automatically.
+- **Spend is a guarded action.** The Pay adapter runs Guard with
+  `action: "spend"`, requires a `spend` approval bound to the exact intent,
+  writes a `pay.spend.decision` receipt before the rail runs, and receipts
+  the outcome. Settlement stays in the external rail behind `PayRailClient`.
+  (`src/pay/spend-adapter.ts`.)
 
 ## 5. Evidence and auditability
 

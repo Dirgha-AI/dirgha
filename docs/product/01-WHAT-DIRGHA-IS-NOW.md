@@ -75,7 +75,7 @@ dirgha doctor   # exits 0 when CLI + WASM gate are healthy
 | Desktop shell ready (web bundle, headless Chromium) | 854 ms median (n=5) | `desktop/evidence/benchmarks/desktop-bench-2026-12-20T13-25-35-159Z.md` |
 | Desktop bundle (gzip total) | 1.48 MB | `desktop/bundle-budget.json` |
 | Design conformance | 7 palettes, 518 contrast pairs, 604 files, 6 documented exceptions | `scripts/design-conformance.mjs --check` |
-| Desktop gap matrix | 34 rows: 16 verified / 18 unverified / 0 not started | `docs/validation/desktop-gap-matrix.json` (21 Dec 2026) |
+| Desktop gap matrix | 34 rows: 17 verified / 17 unverified / 0 not started | `docs/validation/desktop-gap-matrix.json` (22 Dec 2026) |
 | Desktop rendered screenshots | 27 PNGs (9 scenes × 3 widths) | `docs/validation/screenshots/desktop/INDEX.md` |
 | Desktop responsive captures | 54 PNGs (9 scenes × 3 widths × 2 themes) | `desktop/evidence/responsive-matrix/INDEX.md` |
 | Desktop DOM journeys | 29/29 scenarios | `desktop/evidence/workflows/REPORT.md` |
