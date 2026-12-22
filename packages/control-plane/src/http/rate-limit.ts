@@ -43,9 +43,27 @@ export interface SlidingWindowLimiterOptions {
   logger?: RateLimitLogger;
 }
 
+/**
+ * Merge two hit lists without losing multiplicity: two attempts made in the
+ * same millisecond are two hits, and a `Set` would collapse them into one and
+ * hand the caller a free attempt after a restart. Each timestamp keeps the
+ * larger count of either side, so a hit that is both local and persisted is
+ * still counted once.
+ */
 function mergeHits(a: number[], b: number[]): number[] {
   if (b.length === 0) return a;
-  return Array.from(new Set([...a, ...b])).sort((left, right) => left - right);
+  const remaining = new Map<number, number>();
+  for (const at of b) remaining.set(at, (remaining.get(at) ?? 0) + 1);
+  const merged: number[] = [];
+  for (const at of a) {
+    const left = remaining.get(at) ?? 0;
+    if (left > 0) remaining.set(at, left - 1);
+    merged.push(at);
+  }
+  for (const [at, count] of remaining) {
+    for (let index = 0; index < count; index += 1) merged.push(at);
+  }
+  return merged.sort((left, right) => left - right);
 }
 
 export class SlidingWindowLimiter {

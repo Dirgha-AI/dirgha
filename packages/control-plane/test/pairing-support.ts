@@ -32,14 +32,18 @@ export interface PairingTestServer {
 }
 
 export async function startPairingServer(
-  options: { pairing?: PairingDeps; startAt?: string } = {},
+  options: { pairing?: PairingDeps; startAt?: string; dbPath?: string } = {},
 ): Promise<PairingTestServer> {
-  const dir = mkdtempSync(join(tmpdir(), "dirgha-pairing-test-"));
+  // A caller that supplies `dbPath` owns the directory: the file survives
+  // `close()` so a second server can reopen it (restart-persistence tests).
+  const ownsDir = options.dbPath === undefined;
+  const dir = ownsDir ? mkdtempSync(join(tmpdir(), "dirgha-pairing-test-")) : undefined;
+  const dbPath = options.dbPath ?? join(dir as string, "test.sqlite");
   const config: AppConfig = {
     ...loadConfig({
       DIRGHA_MASTER_KEY: "test-master-key-not-a-secret-0123456789abcdef",
     } as NodeJS.ProcessEnv),
-    dbPath: join(dir, "test.sqlite"),
+    dbPath,
     secureCookies: false,
   };
   const repo = new Repository(config.dbPath);
@@ -74,7 +78,7 @@ export async function startPairingServer(
     async close() {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       repo.close();
-      rmSync(dir, { recursive: true, force: true });
+      if (ownsDir) rmSync(dir as string, { recursive: true, force: true });
     },
   };
 }
