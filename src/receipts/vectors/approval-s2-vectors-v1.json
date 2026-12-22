@@ -1,0 +1,4241 @@
+{
+  "schema": "dirgha.approval-s2-vectors/v1",
+  "clock": "2026-12-22T00:00:00.000Z",
+  "tool": "shell",
+  "input": {
+    "command": "deploy",
+    "target": "prod",
+    "flags": [
+      "--force",
+      "--audit"
+    ],
+    "dryRun": false
+  },
+  "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+  "ticketVersion": "lokahi.s2.v1",
+  "ticketClockSkewMs": 5000,
+  "keys": {
+    "approverA": {
+      "approverId": "approver-a",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n",
+      "fingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655"
+    },
+    "approverB": {
+      "approverId": "approver-b",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n",
+      "fingerprint": "67e828f7bc112276537282b88b9669e6de98f7399e611e91e848d17c2755891c"
+    },
+    "agent": {
+      "approverId": "agent-self",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAp/bfr484uJuozmSbWU+R5NAf3Ff5yUk99DteUKmYc2c=\n-----END PUBLIC KEY-----\n",
+      "fingerprint": "1f23412c5e99e601b9d191cbe992c6e408693b8f2ebabc6199aa026edabb1bb0"
+    },
+    "untrusted": {
+      "approverId": "untrusted",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAK8KACzMW4Akgn/11fasZzPCuhLx66QZU4egXEtJw9lM=\n-----END PUBLIC KEY-----\n",
+      "fingerprint": "388c2c3d36281df10058e1ae630c3fd833a9f33375b7a8a266c448c369a79791"
+    }
+  },
+  "pem_cases": [
+    {
+      "name": "valid_approver_a",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n",
+      "fingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655"
+    },
+    {
+      "name": "valid_approver_b",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n",
+      "fingerprint": "67e828f7bc112276537282b88b9669e6de98f7399e611e91e848d17c2755891c"
+    },
+    {
+      "name": "valid_crlf_no_trailing_newline",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\r\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\r\n-----END PUBLIC KEY-----",
+      "fingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655"
+    },
+    {
+      "name": "valid_wrapped_body",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2\nVwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n",
+      "fingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655"
+    },
+    {
+      "name": "malformed_empty",
+      "publicKeyPem": "",
+      "fingerprint": null
+    },
+    {
+      "name": "malformed_not_pem",
+      "publicKeyPem": "not a pem",
+      "fingerprint": null
+    },
+    {
+      "name": "malformed_wrong_label",
+      "publicKeyPem": "-----BEGIN PRIVATE KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n",
+      "fingerprint": null
+    },
+    {
+      "name": "malformed_bad_base64",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\n!!!!\n-----END PUBLIC KEY-----\n",
+      "fingerprint": null
+    },
+    {
+      "name": "malformed_wrong_der",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n-----END PUBLIC KEY-----\n",
+      "fingerprint": null
+    },
+    {
+      "name": "malformed_truncated_der",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj\n-----END PUBLIC KEY-----\n",
+      "fingerprint": null
+    }
+  ],
+  "action_vectors": [
+    {
+      "name": "default_action",
+      "tool": "shell",
+      "input": {
+        "command": "deploy",
+        "target": "prod",
+        "flags": [
+          "--force",
+          "--audit"
+        ],
+        "dryRun": false
+      },
+      "expected": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171"
+    },
+    {
+      "name": "key_order_insensitive",
+      "tool": "shell",
+      "input": {
+        "dryRun": false,
+        "flags": [
+          "--force",
+          "--audit"
+        ],
+        "target": "prod",
+        "command": "deploy"
+      },
+      "expected": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171"
+    },
+    {
+      "name": "missing_input_binds_empty_object",
+      "tool": "shell",
+      "expected": "be2003158cea58c6b54e33bacb09f9b4f4de8c84165b85b22d5b4eb3f29846af"
+    },
+    {
+      "name": "null_input_binds_empty_object",
+      "tool": "shell",
+      "input": null,
+      "expected": "be2003158cea58c6b54e33bacb09f9b4f4de8c84165b85b22d5b4eb3f29846af"
+    },
+    {
+      "name": "nested_unicode_and_numbers",
+      "tool": "gpu_compute",
+      "input": {
+        "action": "provision",
+        "gpuType": "H100",
+        "jurisdiction": "EU",
+        "units": 2,
+        "ratio": 0.25,
+        "note": "euro € / emoji 😀 / quote \" slash \\"
+      },
+      "expected": "12ee50ee51ac68936bf85bd773dd7199eb2d9d18a290f7305a648a412da04942"
+    }
+  ],
+  "s2_cases": [
+    {
+      "name": "valid_modern_ticket",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "usedNonces": [],
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": true,
+        "approverId": "approver-a"
+      },
+      "note": "alg=ed25519 is inside the signed bytes"
+    },
+    {
+      "name": "valid_legacy_ticket_without_alg",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "a20d7fda55c97a34ae5534323f9c9d6c",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "signature": "ed25519:HxG+jwy8eEfRhcqZXI8HYma/S+l9F1HxQTKs7C10wrRv/2U8UhGlFvnwyW4xNjSjJQWGCYvfszHhqbfrR+b5Cw=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "usedNonces": [],
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": true,
+        "approverId": "approver-a"
+      },
+      "note": "absent alg resolves to legacy Ed25519 over the signed bytes without alg"
+    },
+    {
+      "name": "valid_typed_optional_approval_id",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "c6092a49344b844004208fa147d8982b",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "signature": "ed25519:okKCj2dpHOP/8YyG11hrGc7h9YcOwfBJPKSPVn0sRtcuh+KT7t+0mIF4oWLPNmAuL+dcrLPu1fKR4wvsedhXCg=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "usedNonces": [],
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": true,
+        "approverId": "approver-a"
+      },
+      "note": "approvalId is optional and signature-covered"
+    },
+    {
+      "name": "valid_unknown_extra_fields_signed",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "c062e5d641d5f69d16a19da89badf9c4",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "customField": {
+          "nested": [
+            1,
+            "two",
+            null
+          ]
+        },
+        "x_note": "signed extra field",
+        "signature": "ed25519:AyP/RLfULII6lYzWC4rcP7XsGGGYCHUQhjjpjqQCb1bm88BSZjQJst5pWb/5bFJYe5q6FXTixqO1o1GXW06TDQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "usedNonces": [],
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": true,
+        "approverId": "approver-a"
+      },
+      "note": "unknown extra fields stay in the signed JCS bytes"
+    },
+    {
+      "name": "tampered_extra_field_breaks_signature",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "c062e5d641d5f69d16a19da89badf9c4",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "customField": {
+          "nested": [
+            1,
+            "two",
+            null
+          ]
+        },
+        "x_note": "mutated after signing",
+        "signature": "ed25519:AyP/RLfULII6lYzWC4rcP7XsGGGYCHUQhjjpjqQCb1bm88BSZjQJst5pWb/5bFJYe5q6FXTixqO1o1GXW06TDQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_signature_untrusted_or_invalid"
+      }
+    },
+    {
+      "name": "removed_signed_approval_id_breaks_signature",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "c6092a49344b844004208fa147d8982b",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:okKCj2dpHOP/8YyG11hrGc7h9YcOwfBJPKSPVn0sRtcuh+KT7t+0mIF4oWLPNmAuL+dcrLPu1fKR4wvsedhXCg=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_signature_untrusted_or_invalid"
+      }
+    },
+    {
+      "name": "stripped_alg_breaks_signature",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_signature_untrusted_or_invalid"
+      },
+      "note": "alg is inside the signed bytes on modern tickets"
+    },
+    {
+      "name": "expired_exact_boundary",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "3a43e917c7cf425d8551d7da49254469",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:00:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:XVevHaXb9PJd0QcRCpmWDgXORjZdX5eQvqTk8nrP1rZFAKwoBciDahG8dL66Yl0CZquwx3ZU9IshMkSnc/rFBg=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_approval_expired_silence_refusal"
+      },
+      "note": "expiresAt <= now is expired"
+    },
+    {
+      "name": "expired_before",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "b19db197dea43ba5f676a1ea2a63f954",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-21T23:58:00.000Z",
+        "expiresAt": "2026-12-21T23:59:59.999Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:O5Rn96Wj1T/IiaBoVE9FXC7MIaMAKoRRVuyaDpjpJn+f4f8wi/GeRUOVRQcL/LVa3fEOxsk4M0IgV3U80sCxCQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_approval_expired_silence_refusal"
+      }
+    },
+    {
+      "name": "malformed_expires_at",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "1f7da4e9cbe4e909e1dbe941fcfc053a",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "not-a-date",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:Iq8k1x5NtHXNcwjrv74mmU5hhvdGnYFfoD3sPkm8eIjnMkpL8mqO8T1I8ooNELGkcsf7zMBtxyPdeJeSR75aCw=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_approval_expired_silence_refusal"
+      }
+    },
+    {
+      "name": "future_timestamp_over_skew",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "379431fcabd01de3a115ea7fe1375fbd",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:05.001Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:s/ta3WNpNvfxjMwbXvzNBYgNnz/G6IU5xK+wnjAZvbZmkUtrBAwc4MFNTG7aJZ7rS9oplQlq4xKrCtnAoTNoBw=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_approval_future_timestamp"
+      },
+      "note": "5001ms in the future exceeds the 5000ms clock skew"
+    },
+    {
+      "name": "future_timestamp_at_skew_boundary_allowed",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f0650d77d88f3efc2396b7287b7ef8ad",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:05.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:QYu0ty4HPi2ILKXU12FLYGVZ9EpzR2kYYB84FYAWYTLlUX/UnGhVby6tWHzzTGXs0GvyIGfeTtLJqBuxuU+RAw=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "usedNonces": [],
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": true,
+        "approverId": "approver-a"
+      },
+      "note": "5000ms in the future is tolerated (strict > check)"
+    },
+    {
+      "name": "missing_ticket_null",
+      "ticket": null,
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_approval_missing"
+      }
+    },
+    {
+      "name": "wrong_ticket_version_is_missing",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v2",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_approval_missing"
+      }
+    },
+    {
+      "name": "alg_empty_string",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "unsupported_signature_alg:"
+      }
+    },
+    {
+      "name": "alg_unknown",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "rsa-2048",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "unsupported_signature_alg:rsa-2048"
+      }
+    },
+    {
+      "name": "alg_null",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": null,
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "unsupported_signature_alg:null"
+      }
+    },
+    {
+      "name": "alg_ml_dsa_44_unimplemented",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ml-dsa-44",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "signature_alg_unimplemented:ml-dsa-44"
+      }
+    },
+    {
+      "name": "alg_ml_dsa_65_unimplemented",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ml-dsa-65",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "signature_alg_unimplemented:ml-dsa-65"
+      }
+    },
+    {
+      "name": "alg_before_trusted_and_expiry",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-21T23:59:59.999Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ml-dsa-44",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": []
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "signature_alg_unimplemented:ml-dsa-44"
+      },
+      "note": "alg dispatch precedes trusted-key and expiry checks"
+    },
+    {
+      "name": "no_trusted_approvers",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": []
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "no_trusted_approvers_configured"
+      }
+    },
+    {
+      "name": "expired_before_action_hash_mismatch",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "1f3eda21f64f99ff77518e090492896e",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-21T23:59:59.999Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:+MUKBun+e97PC7pHC2dV2B40680NCfNwTW5TqTCi8M4Dv3gFrgntkAMF1Y4kNJXdyUCGdMtviKRDZm5BDgjCBg=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "other"
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_approval_expired_silence_refusal"
+      },
+      "note": "expiry precedes action-hash comparison"
+    },
+    {
+      "name": "future_before_action_hash_mismatch",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "421e3e5dc8746e5f1cf2350cd4dc865a",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:05.001Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:LzPYf7hXgVGIvxSC3cJo06v76Aynven3hRFbt7lGwMrZ1V419IFU7O+jpU4tM42Nu4WlTg8BwNix4wxjEhz0DQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "other"
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_approval_future_timestamp"
+      }
+    },
+    {
+      "name": "wrong_tool",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "fs_write",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_action_hash_mismatch"
+      }
+    },
+    {
+      "name": "wrong_input_payload",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "staging",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_action_hash_mismatch"
+      }
+    },
+    {
+      "name": "explicit_action_hash_overrides_input_recompute",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "different-input"
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ],
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171"
+      },
+      "usedNonces": [],
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": true,
+        "approverId": "approver-a"
+      },
+      "note": "opts.actionHash is used instead of recomputing tool+input; ticket.tool still compared"
+    },
+    {
+      "name": "explicit_action_hash_mismatch",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ],
+        "actionHash": "c6084203b358ecfac1cd1bee086a4c508e51efe6cc06f3b9875a937390bae386"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_action_hash_mismatch"
+      }
+    },
+    {
+      "name": "self_approval_forbidden",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "be3283ebdef2075469845f28caa8583c",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "agent-self",
+        "approverKeyFingerprint": "1f23412c5e99e601b9d191cbe992c6e408693b8f2ebabc6199aa026edabb1bb0",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:kIHw8veLXWwLC+IkIR8EDcc2YJmX58kex8nMo6MtdK+/G5KW00YaIrGbcqxoz5UG9fquhF+lDFFWSmO60ZQZAg=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAp/bfr484uJuozmSbWU+R5NAf3Ff5yUk99DteUKmYc2c=\n-----END PUBLIC KEY-----\n"
+        ],
+        "agentKeyFingerprint": "1f23412c5e99e601b9d191cbe992c6e408693b8f2ebabc6199aa026edabb1bb0"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_self_approval_forbidden"
+      }
+    },
+    {
+      "name": "self_approval_before_replay_and_signature_format",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "25b187fa2001ca2a2d7699b2f60326be",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "agent-self",
+        "approverKeyFingerprint": "1f23412c5e99e601b9d191cbe992c6e408693b8f2ebabc6199aa026edabb1bb0",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "rsa:not-ed25519"
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAp/bfr484uJuozmSbWU+R5NAf3Ff5yUk99DteUKmYc2c=\n-----END PUBLIC KEY-----\n"
+        ],
+        "agentKeyFingerprint": "1f23412c5e99e601b9d191cbe992c6e408693b8f2ebabc6199aa026edabb1bb0"
+      },
+      "usedNonces": [
+        "25b187fa2001ca2a2d7699b2f60326be"
+      ],
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_self_approval_forbidden"
+      }
+    },
+    {
+      "name": "replay_detected",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "usedNonces": [
+        "f114f88e4a9396db7afd612af2d0d634"
+      ],
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_approval_replay_detected"
+      }
+    },
+    {
+      "name": "replay_before_signature_format",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "ead5303ff01784f62e2078963484f570",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "rsa:not-ed25519"
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "usedNonces": [
+        "ead5303ff01784f62e2078963484f570"
+      ],
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_approval_replay_detected"
+      }
+    },
+    {
+      "name": "signature_missing",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "136f75053e7005912c05b0f621e1b92e",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519"
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_signature_format_invalid"
+      }
+    },
+    {
+      "name": "signature_empty_string",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": ""
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_signature_format_invalid"
+      }
+    },
+    {
+      "name": "signature_wrong_prefix",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "rsa:QUJD"
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_signature_format_invalid"
+      }
+    },
+    {
+      "name": "signature_prefix_without_colon",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519"
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_signature_format_invalid"
+      }
+    },
+    {
+      "name": "signature_empty_base64_body",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:"
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_signature_untrusted_or_invalid"
+      },
+      "note": "format passes; zero decoded bytes fail verification"
+    },
+    {
+      "name": "signature_only_punctuation_decodes_empty",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:!!!!"
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_signature_untrusted_or_invalid"
+      }
+    },
+    {
+      "name": "signature_invalid_bytes",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:Ad8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_signature_untrusted_or_invalid"
+      }
+    },
+    {
+      "name": "untrusted_key",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "4277f0a9d658eb7b9a1aacea4ae4393e",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "untrusted",
+        "approverKeyFingerprint": "388c2c3d36281df10058e1ae630c3fd833a9f33375b7a8a266c448c369a79791",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:kdDRrBfFE8mecGi/uZFLBT0KUUuofyqDzVzMprWku3T8kw7GTucAs4ZDXISMgaHcJHpVkjogux2VDZC+s/Y6BA=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_signature_untrusted_or_invalid"
+      }
+    },
+    {
+      "name": "malformed_trusted_pem_only",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "not a pem"
+        ]
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": false,
+        "reason": "s2_signature_untrusted_or_invalid"
+      }
+    },
+    {
+      "name": "malformed_then_valid_trusted_pem_still_verifies",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "f114f88e4a9396db7afd612af2d0d634",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:9d8eOALhJUaWarVuc5NJLXL76KobTMDEZuIY0WOZ5V0bVyKf1NlOkp96hTSaXrQqQeHZcPGeDuaqQ73l6pD5AQ=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "not a pem",
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "usedNonces": [],
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": true,
+        "approverId": "approver-a"
+      }
+    },
+    {
+      "name": "valid_ticket_signature_with_ignored_whitespace",
+      "ticket": {
+        "ticketVersion": "lokahi.s2.v1",
+        "nonce": "3d471462a13d94de53dc331b4594225d",
+        "tool": "shell",
+        "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "issuedAt": "2026-12-22T00:00:00.000Z",
+        "expiresAt": "2026-12-22T00:01:00.000Z",
+        "signature_algorithm": "RFC8785-Ed25519",
+        "alg": "ed25519",
+        "signature": "ed25519:UBTJ81KcWTZL \n ! 2x7/uzDz6gbyDc95OILd6XXV06wmaP4VyQvPMIG8n5zEWlgh2NA3PYUZmJsqL2PejwXrGmwfAg=="
+      },
+      "options": {
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "trustedApproverPublicKeysPem": [
+          "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+        ]
+      },
+      "usedNonces": [],
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "approved": true,
+        "approverId": "approver-a"
+      },
+      "note": "Node Buffer.from(base64) ignores whitespace and non-alphabet bytes"
+    }
+  ],
+  "vote_cases": [
+    {
+      "name": "valid_modern_ticket_with_approval_id",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": true,
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "nonce": "b382b08cba4929478f2f133eb6d7311a",
+        "ticketVersion": "lokahi.s2.v1"
+      }
+    },
+    {
+      "name": "valid_legacy_ticket_without_alg",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "d1bc5671ead0adb14334487288eb2eee",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "signature": "ed25519:9bQpPn26C53L6CAFHfxHrrfykS9OtFqXgiLHmbKlbglBSxn/yYvv/wPW2k9+VR1ZagsgHGIH7UOR0sFmcE8ECg=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": true,
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "nonce": "d1bc5671ead0adb14334487288eb2eee",
+        "ticketVersion": "lokahi.s2.v1"
+      }
+    },
+    {
+      "name": "valid_ticket_without_optional_approval_id",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "d12cd07e464e5cc09805f0d9e8b1dd85",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "signature": "ed25519:AAN5REU08VsYeAO1FUETM7gkfOgki7lhMQMrKRK1i2KX30niTYPIPPSWrbFbaaekv6aqx2UDRCpcnGIaSGDiBw=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": true,
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "nonce": "d12cd07e464e5cc09805f0d9e8b1dd85",
+        "ticketVersion": "lokahi.s2.v1"
+      },
+      "note": "approvalId is optional for tickets minted by the local S2 issuer"
+    },
+    {
+      "name": "valid_unknown_extra_fields_signed",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "c12d987973c890eaadc14cd0b452d4fe",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "customField": {
+            "nested": [
+              1,
+              "two",
+              null
+            ]
+          },
+          "x_note": "signed extra field",
+          "signature": "ed25519:/mC38CaHOAXSxfwSkX07QRKB2vuSp9hA8fclRh+J1SZCgyTXU4gpBjtXfg2PJYOGdTD6S8k0Ww1HtIeVkaO5Bg=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": true,
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "nonce": "c12d987973c890eaadc14cd0b452d4fe",
+        "ticketVersion": "lokahi.s2.v1"
+      }
+    },
+    {
+      "name": "tampered_extra_field_breaks_signature",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "c12d987973c890eaadc14cd0b452d4fe",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "customField": {
+            "nested": [
+              1,
+              "two",
+              null
+            ]
+          },
+          "x_note": "mutated after signing",
+          "signature": "ed25519:/mC38CaHOAXSxfwSkX07QRKB2vuSp9hA8fclRh+J1SZCgyTXU4gpBjtXfg2PJYOGdTD6S8k0Ww1HtIeVkaO5Bg=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_signature_invalid"
+      }
+    },
+    {
+      "name": "valid_signature_with_ignored_whitespace",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "3d471462a13d94de53dc331b4594225d",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "signature": "ed25519:UBTJ81KcWTZL \n ! 2x7/uzDz6gbyDc95OILd6XXV06wmaP4VyQvPMIG8n5zEWlgh2NA3PYUZmJsqL2PejwXrGmwfAg=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": true,
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "nonce": "3d471462a13d94de53dc331b4594225d",
+        "ticketVersion": "lokahi.s2.v1"
+      }
+    },
+    {
+      "name": "ring_not_configured_null",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": null,
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "approver_ring_not_configured"
+      }
+    },
+    {
+      "name": "ring_not_configured_empty",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "approver_ring_not_configured"
+      }
+    },
+    {
+      "name": "ring_invalid_before_ticket_missing",
+      "input": {
+        "ticket": null,
+        "ring": [
+          {
+            "approverId": "",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "approver_ring_invalid"
+      },
+      "note": "ring validation precedes the ticket check"
+    },
+    {
+      "name": "ring_invalid_empty_approver_id",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "approver_ring_invalid"
+      }
+    },
+    {
+      "name": "ring_invalid_whitespace_approver_id",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "   ",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "approver_ring_invalid"
+      }
+    },
+    {
+      "name": "ring_invalid_empty_pem",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": ""
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "approver_ring_invalid"
+      }
+    },
+    {
+      "name": "ring_invalid_malformed_pem",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "not a pem"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "approver_ring_invalid"
+      }
+    },
+    {
+      "name": "ring_invalid_wrong_label_pem",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PRIVATE KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "approver_ring_invalid"
+      }
+    },
+    {
+      "name": "ring_invalid_wrong_der_pem",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "approver_ring_invalid"
+      }
+    },
+    {
+      "name": "ring_invalid_duplicate_id",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "approver_ring_invalid"
+      }
+    },
+    {
+      "name": "ring_invalid_non_object_entry",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          "not-an-entry"
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "approver_ring_invalid"
+      }
+    },
+    {
+      "name": "ticket_missing_null",
+      "input": {
+        "ticket": null,
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_missing"
+      }
+    },
+    {
+      "name": "ticket_missing_primitive",
+      "input": {
+        "ticket": "not-an-object",
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_missing"
+      }
+    },
+    {
+      "name": "ticket_missing_array",
+      "input": {
+        "ticket": [
+          1,
+          2,
+          3
+        ],
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_malformed"
+      },
+      "note": "arrays are typeof object in JS, then lack ticketVersion"
+    },
+    {
+      "name": "ticket_malformed_wrong_version",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v2",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_malformed"
+      }
+    },
+    {
+      "name": "ticket_malformed_missing_nonce",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_malformed"
+      }
+    },
+    {
+      "name": "ticket_malformed_whitespace_tool",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "   ",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_malformed"
+      }
+    },
+    {
+      "name": "ticket_malformed_missing_fingerprint",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_malformed"
+      }
+    },
+    {
+      "name": "ticket_malformed_non_string_signature",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": 12345
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_malformed"
+      },
+      "note": "a missing/non-string signature is malformed, not signature_missing"
+    },
+    {
+      "name": "ticket_malformed_unparseable_issued_at",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "not-a-date",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_malformed"
+      }
+    },
+    {
+      "name": "ticket_malformed_version_before_alg",
+      "input": {
+        "ticket": {
+          "ticketVersion": "nope",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "rsa-2048",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_malformed"
+      }
+    },
+    {
+      "name": "ticket_algorithm_unimplemented_ml_dsa_44",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ml-dsa-44",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_algorithm_unimplemented"
+      }
+    },
+    {
+      "name": "ticket_algorithm_unimplemented_ml_dsa_65",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ml-dsa-65",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_algorithm_unimplemented"
+      }
+    },
+    {
+      "name": "ticket_algorithm_unsupported_unknown",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "rsa-2048",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_algorithm_unsupported"
+      }
+    },
+    {
+      "name": "ticket_algorithm_unsupported_empty",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_algorithm_unsupported"
+      }
+    },
+    {
+      "name": "ticket_algorithm_unsupported_null",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": null,
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_algorithm_unsupported"
+      }
+    },
+    {
+      "name": "ticket_algorithm_before_malformed_fields",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "rsa-2048",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_algorithm_unsupported"
+      },
+      "note": "alg dispatch precedes required-field validation"
+    },
+    {
+      "name": "ticket_malformed_before_expired",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "not-a-date",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_malformed"
+      }
+    },
+    {
+      "name": "ticket_expired_exact_boundary",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "de578055036be1c1d98ff63427c9aa17",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:00:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:IuP9zGgj/2tYhUfDI3HTVJifFs3ijfAkOgZL4qJXvNpeFJlqPWO3LuM7xm1VP8QvTAfcrqnLaIsnX1YL33BiDQ=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_expired"
+      },
+      "note": "expiresAt <= now is expired"
+    },
+    {
+      "name": "ticket_future_timestamp_over_skew",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "a9ff3528f3af7ef0bb35f91866faadcd",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:05.001Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:NN9OFXQk4S2tWLwYBX9LD79GBDwuEHLclyEIxNpDPGlHq2j0SgSNMO36vPRLHIDLt6XNcygNtXjmnRKYhx0aCg=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_future_timestamp"
+      }
+    },
+    {
+      "name": "ticket_future_timestamp_at_skew_boundary_allowed",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "f0650d77d88f3efc2396b7287b7ef8ad",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:05.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "signature": "ed25519:QYu0ty4HPi2ILKXU12FLYGVZ9EpzR2kYYB84FYAWYTLlUX/UnGhVby6tWHzzTGXs0GvyIGfeTtLJqBuxuU+RAw=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": true,
+        "approverId": "approver-a",
+        "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+        "nonce": "f0650d77d88f3efc2396b7287b7ef8ad",
+        "ticketVersion": "lokahi.s2.v1"
+      },
+      "note": "5000ms in the future is tolerated (strict > check)"
+    },
+    {
+      "name": "ticket_expired_before_action_mismatch",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "f3f3494e0f114e6c4d71691cda3d475d",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-21T23:59:59.999Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:/OV9KRePKPCwddx0dQQrHhTqOz0dsqK51MG6rBMkh/wZ7lczndQlsVEqFVRNyAgOW4oX3e5uROHxatU3wQV3Dw=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "other"
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_expired"
+      }
+    },
+    {
+      "name": "ticket_action_mismatch_tool",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "fs_write",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_action_mismatch"
+      }
+    },
+    {
+      "name": "ticket_action_mismatch_input",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "other"
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_action_mismatch"
+      }
+    },
+    {
+      "name": "ticket_action_mismatch_before_approval_id",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_other",
+        "tool": "fs_write",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_action_mismatch"
+      }
+    },
+    {
+      "name": "ticket_approval_mismatch",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_other",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_approval_mismatch"
+      }
+    },
+    {
+      "name": "ticket_approval_mismatch_null_extension",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": null,
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_approval_mismatch"
+      }
+    },
+    {
+      "name": "ticket_approval_before_approver_mismatch",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_other",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-b"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_approval_mismatch"
+      }
+    },
+    {
+      "name": "ticket_approver_mismatch",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-b"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_approver_mismatch"
+      }
+    },
+    {
+      "name": "ticket_approver_mismatch_before_registration",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "not-in-ring"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_approver_mismatch"
+      }
+    },
+    {
+      "name": "ticket_approver_not_registered",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "af6acca1e9880cda962d9a6469cc2ae4",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-b",
+          "approverKeyFingerprint": "67e828f7bc112276537282b88b9669e6de98f7399e611e91e848d17c2755891c",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:5mM5LwCDKoEAQD7WSTDdEr3TUSQYp+fZoH9G+gw8MLppG36Nbg8bhnjUZMJU+oiam/xKgESCgEs+7q5y6/ZyCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-b"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_approver_not_registered"
+      }
+    },
+    {
+      "name": "ticket_key_not_in_ring",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "57a19d25d2e14ba2ce177d024b5ae4ff",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "67e828f7bc112276537282b88b9669e6de98f7399e611e91e848d17c2755891c",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:yP0IBx/CniHHUNlApYszSfrW3+sUfPyitzGFnm0tDy+b3br/rInaCITaanknfuTz1I3Vy8LB4cSu4hVcaF0oBA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_key_not_in_ring"
+      }
+    },
+    {
+      "name": "ticket_key_not_in_ring_before_signature_missing",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "67e828f7bc112276537282b88b9669e6de98f7399e611e91e848d17c2755891c",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": ""
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_key_not_in_ring"
+      },
+      "note": "ring fingerprint check precedes signature presence/shape"
+    },
+    {
+      "name": "ticket_signature_missing",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": ""
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_signature_missing"
+      },
+      "note": "empty string reaches the dedicated missing reason"
+    },
+    {
+      "name": "ticket_signature_malformed_prefix",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "rsa:QUJD"
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_signature_malformed"
+      }
+    },
+    {
+      "name": "ticket_signature_malformed_empty_body",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:"
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_signature_malformed"
+      }
+    },
+    {
+      "name": "ticket_signature_malformed_ignored_chars_only",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:!!!!"
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_signature_malformed"
+      },
+      "note": "Node base64 decoding yields zero bytes for punctuation-only bodies"
+    },
+    {
+      "name": "ticket_signature_malformed_prefix_without_colon",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519"
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_signature_malformed"
+      }
+    },
+    {
+      "name": "ticket_signature_invalid_short_decodable",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "b382b08cba4929478f2f133eb6d7311a",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:AAAA"
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_signature_invalid"
+      },
+      "note": "non-empty decodable signature of wrong length is invalid, not malformed"
+    },
+    {
+      "name": "ticket_signature_invalid_wrong_key",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "9100c3b76586b7d0021955fbfd8c9203",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:pf91bZXbvb3PMIFf92Rea1l2sPlISnftdYS68BXFfZbF2wtdQ9ZC3jO+H3Q6ChaEi8rLE9HpxMPpWfBjJrXFBQ=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_signature_invalid"
+      },
+      "note": "claimed approver/fingerprint match, but the signature is from another key"
+    },
+    {
+      "name": "ticket_signature_invalid_tampered_nonce",
+      "input": {
+        "ticket": {
+          "ticketVersion": "lokahi.s2.v1",
+          "nonce": "7f7946d9718be275e856e89805880de0",
+          "tool": "shell",
+          "actionHash": "638c86faa6717f1760dfd8abe07ac3b4c10a840100f9e47b48c680142e3bd171",
+          "approverId": "approver-a",
+          "approverKeyFingerprint": "af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655",
+          "issuedAt": "2026-12-22T00:00:00.000Z",
+          "expiresAt": "2026-12-22T00:01:00.000Z",
+          "signature_algorithm": "RFC8785-Ed25519",
+          "alg": "ed25519",
+          "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+          "signature": "ed25519:3c5fpJeBNq2NrKcnDgfARepURchPcfQuBn2z0xOyAiPAWQj8rShZvvYHZq54y0X1KijYybTKHAkw+fjpmeBKCA=="
+        },
+        "ring": [
+          {
+            "approverId": "approver-a",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEArwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=\n-----END PUBLIC KEY-----\n"
+          },
+          {
+            "approverId": "approver-b",
+            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n"
+          }
+        ],
+        "approvalId": "appr_01J9Z6K3M8Q2V7W4T5X6Y7Z8A9",
+        "tool": "shell",
+        "input": {
+          "command": "deploy",
+          "target": "prod",
+          "flags": [
+            "--force",
+            "--audit"
+          ],
+          "dryRun": false
+        },
+        "approverId": "approver-a"
+      },
+      "now": "2026-12-22T00:00:00.000Z",
+      "expected": {
+        "ok": false,
+        "reason": "ticket_signature_invalid"
+      }
+    }
+  ],
+  "vote_reason_vocabulary": [
+    "approver_ring_not_configured",
+    "approver_ring_invalid",
+    "ticket_missing",
+    "ticket_malformed",
+    "ticket_algorithm_unsupported",
+    "ticket_algorithm_unimplemented",
+    "ticket_expired",
+    "ticket_future_timestamp",
+    "ticket_action_mismatch",
+    "ticket_approval_mismatch",
+    "ticket_approver_mismatch",
+    "ticket_approver_not_registered",
+    "ticket_signature_missing",
+    "ticket_signature_malformed",
+    "ticket_key_not_in_ring",
+    "ticket_signature_invalid",
+    "ticket_replayed"
+  ]
+}

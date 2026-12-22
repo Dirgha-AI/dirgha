@@ -179,11 +179,14 @@ reason code is gone, and `packages/control-plane/test/slo.test.ts` asserts it
 is never emitted. `null` still means unknown and is never substituted with
 zero ([`docs/operations/SLO.md`](operations/SLO.md)).
 
-What remains: HTTP request counts, error rate and availability are
-process-wide, not per-workspace; latency quantiles cover the bounded retained
-window, which can be shorter than `windowSeconds`; and no live SLO deployment,
-dashboard or alerting record is in this repository. The endpoint is a
-snapshot, not a tenant SLA report.
+What remains: top-level HTTP request counts, error rate and availability are
+process-wide (and `status` evaluates them); the workspace-scoped response adds
+`workspaceMetrics` for authenticated/authorised requests, but per-workspace
+series are bounded (LRU cap and per-workspace latency cap) and absent for
+unauthenticated or unattributed requests, and they are not exposed on `/metrics`;
+latency quantiles cover the bounded retained window, which can be shorter than
+`windowSeconds`; and no live SLO deployment, dashboard or alerting record is in
+this repository. The endpoint is a snapshot, not a tenant SLA report.
 
 ## Runtime conversion to Rust
 
