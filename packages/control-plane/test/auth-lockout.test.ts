@@ -53,7 +53,7 @@ test("locks a normalized email after N failures and answers 429 + Retry-After", 
 
     const locked = await loginUser(server, email, TEST_PASSWORD);
     assert.equal(locked.status, 429);
-    assert.equal((locked.body as { error: { code: string } }).error.code, "account_locked");
+    assert.equal((locked.body as unknown as { error: { code: string } }).error.code, "account_locked");
     const retryAfter = Number(locked.headers.get("retry-after"));
     assert.ok(retryAfter > 0 && retryAfter <= 120, `retry-after was ${retryAfter}`);
   } finally {

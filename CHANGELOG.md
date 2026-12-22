@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`dirgha redteam archive` CLI for the self-modification archive.**
+  `archive list <dir>` prints entry metadata only (sequence, ids, event, kind,
+  status, effective status, score, delta, reference/rollback ids, entry hash
+  and patch hash; never titles, summaries, approvals, tickets or key
+  material). `archive verify <dir>` verifies signatures, chain links, head
+  anchor, approval bindings, rollback references and computed scores offline,
+  printing PASS/FAIL with entry/verified counts and named reasons; it accepts
+  `--key=<public-key.pem>` or `--trust-store=<store.json>` (matching
+  `dirgha receipt verify`), optional `--expected-count` / `--expected-head`
+  checkpoints, and fails closed with `trust_store_required` when neither trust
+  source is supplied. `archive record <dir>` and `archive rollback <dir>`
+  append through `recordAcceptedUpgrade` / `recordRollback` from a complete
+  entry spec and signing-key file, require pre-minted approval evidence bound
+  to `patchSha256`, never mint approvals or print key/spec contents, and write
+  nothing on refusal. Every action supports deterministic text and `--json`
+  output and follows the redteam exit-code convention (0 success, 1 failure,
+  2 usage); covered by `src/cli/subcommands/__tests__/redteam-cli.test.ts`.
+
 ### Fixed
 
 - **Guard default wiring for product entry points.** The CLI (`dirgha`,
@@ -15,6 +35,21 @@
   also honours an explicit permission engine's own `guardLog` for plan-mode
   blocks and synchronous engines when the executor was not given one, so the
   engine remains the single receipt owner.
+- **Public security docs now match the shipped lockout, step-up and scan
+  behaviour.** `docs/security/OVERVIEW.md`, `QUESTIONNAIRE.md`, `SOC2-GAP.md`
+  and `SECURITY-QUESTIONNAIRE.md` no longer say session-level step-up
+  re-authentication or account lockout are unshipped: `POST
+  /api/v1/auth/step-up` (password or TOTP, enforced on high-risk approvals)
+  and persistent `login_lockouts` (login email/IP plus
+  `approval-stepup:<userId>`, including the approval step-up lockout) are
+  implemented, with `packages/control-plane/src/auth/lockout.ts`,
+  `packages/control-plane/src/approvals/step-up.ts` and
+  `stepup-lockout.ts` as evidence; SAML, WebAuthn/passkeys and SOC 2 / ISO
+  27001 remain not implemented. OVERVIEW now states explicitly that `dirgha
+  scan` does not auto-propose, while the manual `dirgha scan propose` command
+  maps findings to draft `deny`/`ask` Guard rules without writing a
+  permissions file. Also fixed the `TS2352` cast in
+  `packages/control-plane/test/auth-lockout.test.ts` (assertion unchanged).
 
 - **arniko-audit process-tree tests sized for a loaded CI runner.** The nested
   test-binary helper had a 10 s ready/runner deadline; on a busy ubuntu runner
@@ -125,6 +160,15 @@
   `node scripts/evidence-index.mjs --write`; no other numbers moved.
 
 ### Added
+
+- **Scan-side (Arniko) corpora in the nightly red-team self-audit.** The
+  offline self-audit now runs two more fixed corpora against committed floors:
+  `arniko-audit`, the Rust scanner library's tests via
+  `cargo test -p arniko-audit --lib --offline` (parsed by the existing
+  `cargo-test` parser, with the harness's ignored child-process helper counted
+  as skipped), and `builtin-secret-scanner`, the TypeScript built-in secret
+  scanner's rules, redaction, suppressions and directory limits. Docs:
+  `docs/REDTEAM.md`, `docs/validation/evidence/README.md`.
 
 - **Persisted session and compaction reads now pass the memory content gate.**
   `Session.replay`/`replayAll`/`messages`, `SessionStore.listSummaries` titles,
