@@ -311,8 +311,20 @@ keep the TS-only token shapes.
   closed with `guard.audit_unavailable` (allow/ask -> deny, deny stays deny).
   `createToolExecutor` accepts the same `guardLog` option and awaits the engine's
   `enforce*` path (or bridges a synchronous `PermissionEngine`) so builtin and
-  MCP-bridged tool calls record one decision each; no default runtime call site
-  has a signing identity, so records appear only when a caller supplies a log.
+  MCP-bridged tool calls record one decision each. Default product entry
+  points construct one shared log through `createDefaultGuardDecisionLog()`
+  (`DIRGHA_GUARD_LOG` or `~/.dirgha/audit/guard-decisions.jsonl`), signing
+  every record when a local Dirgha ID key exists (`DIRGHA_IDENTITY_DIR` or
+  `~/.dirgha/identity`) and writing unsigned hash-chained records when no key
+  is configured; malformed identity state or an invalid existing log fails
+  closed. Concurrent `append()` calls are serialized per log instance, per
+  resolved path within one process, and across OS processes through a
+  `<resolved log path>.lock` sidecar around the read/verify + chain + write
+  critical section (10 s acquisition timeout, 30 s stale threshold, fail
+  closed with `GuardDecisionLogLockError`; see `docs/GUARD.md` §3). Limits:
+  coordination assumes local filesystem `O_EXCL`/`rename` semantics and a
+  shared wall clock (not NFS or clock-skewed hosts), and symlink aliases to the
+  same file are not canonicalized.
   `dirgha guard pin-head` writes the head pin file atomically and
   `dirgha guard verify-head` verifies it offline (PASS/FAIL) and binds it to a
   log's count + head. `pin-head --anchor` (or `anchor-head`) appends the pin

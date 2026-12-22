@@ -24,7 +24,6 @@ import { join, resolve } from "node:path";
 import { stdout, stderr } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
 import { parseFlags } from "../flags.js";
-import { TrustStore as IdentityTrustStore } from "../../identity/trust-store.js";
 import {
   TrustStore as ReceiptTrustStore,
   type ReceiptKeyResolver,
@@ -36,6 +35,7 @@ import {
   EXPLAIN_LEVELS,
   appendGuardHeadAnchor,
   defaultGuardHeadAnchorPath,
+  loadGuardSigner,
   verifyDecisionLogFile,
   verifyGuardDecisionLogHeadPin,
   verifyGuardHeadAnchor,
@@ -43,8 +43,11 @@ import {
   type ExplainLevel,
   type GuardCall,
   type GuardDecision,
-  type GuardReceiptSigner,
 } from "../../safety/guard/index.js";
+
+// Backwards-compatible re-export: `scan.ts` and callers import the signer
+// loader from the guard subcommand module.
+export { loadGuardSigner };
 import { evaluateLokahiGateSync } from "../../safety/policy.js";
 import { createRuntimePermissionEngine } from "../../safety/lokahi-runtime.js";
 import type { PermissionCheck } from "../../tools/permission.js";
@@ -118,49 +121,6 @@ function stringFlag(
 ): string | undefined {
   const v = flags[name];
   return typeof v === "string" ? v : undefined;
-}
-
-/**
- * Local Dirgha ID signing key for Guard receipts, if one exists. Prefers the
- * trust store's current active key, else the newest stored private key.
- * Malformed identity state throws: the caller's fail-closed path then
- * downgrades allow/ask instead of silently writing unsigned records.
- */
-export function loadGuardSigner(identityDir?: string): GuardReceiptSigner | undefined {
-  const dir =
-    identityDir ??
-    process.env.DIRGHA_IDENTITY_DIR ??
-    join(homedir(), ".dirgha", "identity");
-  const keysPath = join(dir, "private-keys.json");
-  if (!existsSync(keysPath)) return undefined;
-  const raw = JSON.parse(readFileSync(keysPath, "utf8")) as {
-    schema?: string;
-    keys?: Record<string, { private_key?: string; created_at?: string }>;
-  };
-  if (raw.schema !== "dirgha.identity.private-keys/v1" || !raw.keys) {
-    throw new Error("invalid private-keys.json schema");
-  }
-  let keyId: string | undefined;
-  const storePath = join(dir, "trust-store.json");
-  if (existsSync(storePath)) {
-    const store = IdentityTrustStore.fromDict(
-      JSON.parse(readFileSync(storePath, "utf8")),
-    );
-    keyId = store.currentKey()?.keyId;
-  }
-  if (keyId === undefined || raw.keys[keyId] === undefined) {
-    keyId = Object.entries(raw.keys)
-      .filter(([, entry]) => typeof entry.private_key === "string")
-      .sort(
-        ([a, av], [b, bv]) =>
-          (av.created_at ?? "").localeCompare(bv.created_at ?? "") ||
-          a.localeCompare(b),
-      )
-      .at(-1)?.[0];
-  }
-  const entry = keyId !== undefined ? raw.keys[keyId] : undefined;
-  if (keyId === undefined || entry?.private_key === undefined) return undefined;
-  return { keyId, privateKey: Buffer.from(entry.private_key, "base64") };
 }
 
 function renderDecision(decision: GuardDecision, asJson: boolean, includeTrace: boolean): void {

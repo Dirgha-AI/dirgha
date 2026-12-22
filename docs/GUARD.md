@@ -160,9 +160,43 @@ Behaviour (`createGuardDecisionLog`):
 
 - Default file: `DIRGHA_GUARD_LOG` or
   `~/.dirgha/audit/guard-decisions.jsonl`.
+- Product entry points construct their log with
+  `createDefaultGuardDecisionLog()` (`src/safety/guard/default-log.ts`). It
+  uses the default file above and signs every record when a local Dirgha ID key
+  exists (`DIRGHA_IDENTITY_DIR` or `~/.dirgha/identity/private-keys.json`,
+  preferring the trust store's current key and otherwise the newest key). No
+  key means unsigned records (no `guard.decision` receipt); malformed identity
+  state throws `invalid private-keys.json schema` and an invalid existing log
+  throws `guard_decision_log_invalid` instead of silently downgrading.
 - Opening an existing file validates the whole chain first; a malformed or
   tampered log throws `guard_decision_log_invalid` instead of being extended.
   A valid log resumes at `last.seq + 1` and `prevHash = last.hash`.
+- `append()` calls are serialized in call order. One log instance (including a
+  custom `writer` log) runs its appends one at a time; file-backed logs also
+  serialize per resolved path within the process and then take a cross-process
+  sidecar lock (`<resolved log path>.lock`, created atomically with
+  `O_CREAT | O_EXCL`) around the read/verify + chain + write critical section,
+  re-reading/verifying the file under that lock. Separate instances and
+  separate OS processes on the same resolved path therefore chain from the
+  latest record instead of forking or losing records. The lock file records
+  the owner PID, acquisition timestamp and a random token. Acquisition retries
+  with bounded backoff (10 ms doubling to 100 ms) for up to 10 s
+  (`GUARD_LOG_LOCK_TIMEOUT_MS`) and fails closed with
+  `GuardDecisionLogLockError` (`guard_decision_log_lock_timeout`) rather than
+  writing unlocked. A lock whose owner PID is no longer alive is stale
+  immediately; any lock older than 30 s (`GUARD_LOG_LOCK_STALE_MS`) is stale
+  too (covering crashed owners and PID reuse). Stale recovery atomically moves
+  the lock out of the acquisition path and only deletes it when its bytes
+  still match the stale snapshot; release only removes a lock whose token
+  matches the one this append acquired, and runs on both success and failure.
+  The per-path queue is cleaned up when its last append settles (no `close()`
+  is required). A failing append does not advance in-memory state, write a
+  partial record, or poison later appends. Limits: the lock assumes local
+  filesystem `O_EXCL`/`rename` semantics and a shared wall clock, so NFS or
+  clock-skewed hosts are not coordinated; a live process holding a lock longer
+  than the 30 s stale threshold can have it reclaimed (PID reuse is handled
+  only by that age threshold); and paths are canonicalized with `path.resolve`,
+  not `realpath`, so symlink aliases to the same file use different locks.
 - Each append also writes one `permission_decision` entry through the existing
   decision-audit writer (`src/safety/decision-audit.ts`), carrying a `guard`
   link (`schema`, `seq`, `hash`, `prevHash`, `traceId`, `traceHash`,
@@ -469,12 +503,30 @@ and `execute` awaits the engine's `enforceCall`/`enforceCheck` so builtin and
 MCP-bridged tools produce exactly one Guard record per executed call. Engines
 that only implement the synchronous `PermissionEngine` contract are receipted
 by the executor through the same `enforceRuntimePermissionDecision` bridge,
-and executor-level plan-mode blocks are receipted directly. `checkPermission`
-stays synchronous and never appends. No default product entry point (daemon,
-ACP, `verify`/`ask`, interactive main) currently constructs or passes a
-`guardLog`; callers must supply one (with a signer on the log for receipts),
-and the guard CLI with `--runtime --log` remains the wired CLI path when a
-local Dirgha ID key exists.
+and executor-level plan-mode blocks are receipted directly. When the executor
+is not handed a `guardLog` but its explicit `permission` engine was
+constructed with one, the executor uses the engine's log for those plan-mode
+blocks and synchronous-engine receipts, so the engine remains the single
+receipt owner. `checkPermission` stays synchronous and never appends.
+
+Default product entry points now wire this by default through
+`createDefaultGuardDecisionLog()` and share one log instance per process:
+interactive/one-shot `dirgha` (`src/cli/main.ts`), the Ink TUI
+(`src/tui/ink/`), the readline REPL (`src/cli/interactive.ts`), `dirgha run`
+(`src/cli/headless-run.ts`), `dirgha ask`, `dirgha verify`, `dirgha resume`,
+the ACP server (`src/acp/server.ts`) and the daemon server
+(`src/daemon/server.ts`). Every product tool decision is therefore appended to
+`DIRGHA_GUARD_LOG` or `~/.dirgha/audit/guard-decisions.jsonl`, and signed as a
+`guard.decision` receipt whenever a local Dirgha ID key exists. Without a
+signing key the log still records hash-chained unsigned decisions; malformed
+identity state, an invalid existing log, or a log/signing failure fails closed
+(`createDefaultGuardDecisionLog` throws when the entry point constructs the
+log, before any tool runs, or the runtime decision becomes deny with
+`guard.audit_unavailable`). The lower-level fleet runner,
+subagent delegator/isolated runtime and eval agent-loop executor do not
+install a default `guardLog`: they currently run without a permission engine,
+so wiring one by default would also change their approval behavior and remains
+an explicit owner decision.
 
 ## 6. Verification
 
@@ -508,8 +560,19 @@ covers read-only allow, write/exec-like deny, builtin/MCP parity under one
 policy, approval refusal and one-shot approval, signed Guard receipts plus
 decision-audit entries for allow and deny, absent-engine defaults and
 `guardLog` auto-wiring, plan-mode blocking of write/exec/unknown MCP tools,
+explicit-engine receipt ownership when only the engine carries a `guardLog`,
 fail-closed log/signing failures, and the fact that the bridge itself ignores
-`_ctx` and does not enforce permissions.
+`_ctx` and does not enforce permissions. `src/safety/guard/__tests__/default-log.test.ts`
+covers the default entry-point log: signed offline-verifiable records with a
+local key, trust-store key preference, unsigned records with no key, the
+`noReceipts` opt-out, and fail-closed malformed identity/invalid existing log;
+`src/cli/__tests__/run-headless.test.ts` verifies the default `dirgha run` path
+end to end: signed offline-verifiable receipts with a local key, unsigned
+records when no key exists, and fail-closed malformed identity (exit 3, error
+reason `guard`). `src/safety/guard/__tests__/decision-log-concurrency.test.ts`
+covers concurrent `Promise.all` appends on one instance (file-backed with signed
+receipts and custom writer), writer failure and signing rejection inside a
+concurrent batch, and separate instances on the same path sharing one queue.
 
 ### Guard ↔ pinned WASM gate parity
 

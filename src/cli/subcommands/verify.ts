@@ -33,6 +33,7 @@ import {
   createHeadlessPermissionEngine,
   HEADLESS_ALLOWED_TOOLS,
 } from "../../safety/headless-policy.js";
+import { createDefaultGuardDecisionLog } from "../../safety/guard/default-log.js";
 import { renderStreamingEvents } from "../../tui/renderer.js";
 import { loadConfig } from "../config.js";
 import { parseFlags } from "../flags.js";
@@ -173,8 +174,10 @@ export const verifySubcommand: Subcommand = {
     // Fail-closed headless policy: allowed workspace reads/writes/safe exec,
     // refused secrets, path escapes and destructive shell. Subcommands run
     // before main.ts's interactive engine, so without this there was none.
+    const guardLog = createDefaultGuardDecisionLog();
     const permission = createHeadlessPermissionEngine(cwd, {
       onAdvisory: (msg) => stderr.write(`${msg}\n`),
+      guardLog,
     });
     // Only advertise the tools the headless policy can actually execute.
     const sanitized = registry.sanitize({
@@ -216,6 +219,7 @@ export const verifySubcommand: Subcommand = {
         cwd,
         sessionId,
         permission,
+        guardLog,
         executionMode: config.mode ?? "act",
       });
 

@@ -1,8 +1,18 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  GUARD_DECISION_RECEIPT_KIND,
+  verifyDecisionLogText,
+} from "../../safety/guard/index.js";
+import {
+  TrustStore,
+  publicKeyRawBytes,
+  toPrivateKeyObject,
+  toPublicKeyObject,
+} from "../../receipts/index.js";
 import { DEFAULT_CONFIG, type DirghaConfig } from "../config.js";
 import {
   RUN_EXIT_FAILURE,
@@ -141,6 +151,154 @@ describe("run stream schema", () => {
 });
 
 describe("dirgha run headless contract", () => {
+  it("records and signs Guard decisions through the default product guard log", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, "notes.txt"), "hello\n", "utf8");
+    const identityDir = tempDir();
+    const guardLogPath = join(tempDir(), "guard-decisions.jsonl");
+    const keyId = "run-headless-guard-test";
+    const seed = Buffer.alloc(32, 0x5c);
+    const publicKey = toPublicKeyObject(toPrivateKeyObject(seed));
+    writeFileSync(
+      join(identityDir, "private-keys.json"),
+      JSON.stringify({
+        schema: "dirgha.identity.private-keys/v1",
+        keys: {
+          [keyId]: {
+            private_key: seed.toString("base64"),
+            created_at: "2026-12-19T00:00:00Z",
+          },
+        },
+      }),
+      "utf8",
+    );
+    const prevIdentity = process.env.DIRGHA_IDENTITY_DIR;
+    const prevGuardLog = process.env.DIRGHA_GUARD_LOG;
+    process.env.DIRGHA_IDENTITY_DIR = identityDir;
+    process.env.DIRGHA_GUARD_LOG = guardLogPath;
+    try {
+      const { code, err } = await runAndCapture({
+        cwd,
+        provider: new MockProvider([
+          { type: "tool_use", name: "fs_read", input: { path: "notes.txt" } },
+          { type: "text", content: "read it" },
+        ]),
+        outputFormat: "json",
+      });
+      expect(code).toBe(RUN_EXIT_OK);
+      expect(err).toBe("");
+      expect(existsSync(guardLogPath)).toBe(true);
+      const lines = readFileSync(guardLogPath, "utf8").trim().split("\n");
+      expect(lines).toHaveLength(1);
+      const record = JSON.parse(lines[0]!);
+      expect(record).toMatchObject({
+        tool: "fs_read",
+        action: "read",
+        effect: "allow",
+        receipt: { kind: GUARD_DECISION_RECEIPT_KIND, key_id: keyId },
+      });
+      const store = new TrustStore();
+      store.addKey(keyId, publicKeyRawBytes(publicKey));
+      expect(
+        verifyDecisionLogText(readFileSync(guardLogPath, "utf8"), {
+          keyResolver: store.resolver(),
+        }),
+      ).toMatchObject({ valid: true, count: 1 });
+    } finally {
+      if (prevIdentity === undefined) delete process.env.DIRGHA_IDENTITY_DIR;
+      else process.env.DIRGHA_IDENTITY_DIR = prevIdentity;
+      if (prevGuardLog === undefined) delete process.env.DIRGHA_GUARD_LOG;
+      else process.env.DIRGHA_GUARD_LOG = prevGuardLog;
+    }
+  });
+
+  it("writes unsigned default Guard records when no signing identity exists", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, "notes.txt"), "hello\n", "utf8");
+    const identityDir = tempDir();
+    const guardLogPath = join(tempDir(), "guard-decisions.jsonl");
+    const prevIdentity = process.env.DIRGHA_IDENTITY_DIR;
+    const prevGuardLog = process.env.DIRGHA_GUARD_LOG;
+    process.env.DIRGHA_IDENTITY_DIR = identityDir;
+    process.env.DIRGHA_GUARD_LOG = guardLogPath;
+    try {
+      const { code, err } = await runAndCapture({
+        cwd,
+        provider: new MockProvider([
+          { type: "tool_use", name: "fs_read", input: { path: "notes.txt" } },
+          { type: "text", content: "read it" },
+        ]),
+        outputFormat: "json",
+      });
+      expect(code).toBe(RUN_EXIT_OK);
+      expect(err).toBe("");
+      const lines = readFileSync(guardLogPath, "utf8").trim().split("\n");
+      expect(lines).toHaveLength(1);
+      const record = JSON.parse(lines[0]!);
+      expect(record).toMatchObject({
+        tool: "fs_read",
+        action: "read",
+        effect: "allow",
+      });
+      expect(record.receipt).toBeUndefined();
+    } finally {
+      if (prevIdentity === undefined) delete process.env.DIRGHA_IDENTITY_DIR;
+      else process.env.DIRGHA_IDENTITY_DIR = prevIdentity;
+      if (prevGuardLog === undefined) delete process.env.DIRGHA_GUARD_LOG;
+      else process.env.DIRGHA_GUARD_LOG = prevGuardLog;
+    }
+  });
+
+  it("fails closed when the default signing identity is malformed", async () => {
+    const identityDir = tempDir();
+    writeFileSync(
+      join(identityDir, "private-keys.json"),
+      JSON.stringify({ schema: "wrong", keys: {} }),
+      "utf8",
+    );
+    const guardLogPath = join(tempDir(), "guard-decisions.jsonl");
+    const prevIdentity = process.env.DIRGHA_IDENTITY_DIR;
+    const prevGuardLog = process.env.DIRGHA_GUARD_LOG;
+    process.env.DIRGHA_IDENTITY_DIR = identityDir;
+    process.env.DIRGHA_GUARD_LOG = guardLogPath;
+    try {
+      const { code, out, err } = await runAndCapture({
+        cwd: tempDir(),
+        provider: new MockProvider([{ type: "text", content: "never" }]),
+        outputFormat: "stream-json",
+      });
+      expect(code).toBe(RUN_EXIT_FAILURE);
+      expect(err).toBe("");
+      const events = parseJsonl(out);
+      expect(events.map((e) => e.type)).toEqual([
+        "run_start",
+        "error",
+        "run_end",
+      ]);
+      const errorEvent = events[1];
+      if (errorEvent.type === "error") {
+        expect(errorEvent.data).toMatchObject({
+          reason: "guard",
+          message: expect.stringContaining("invalid private-keys.json schema"),
+        });
+      }
+      const end = events[2];
+      if (end.type === "run_end") {
+        expect(end.data).toMatchObject({
+          status: "error",
+          stopReason: "error",
+          exitCode: RUN_EXIT_FAILURE,
+        });
+      }
+      expect(existsSync(guardLogPath)).toBe(false);
+    } finally {
+      if (prevIdentity === undefined) delete process.env.DIRGHA_IDENTITY_DIR;
+      else process.env.DIRGHA_IDENTITY_DIR = prevIdentity;
+      if (prevGuardLog === undefined) delete process.env.DIRGHA_GUARD_LOG;
+      else process.env.DIRGHA_GUARD_LOG = prevGuardLog;
+    }
+  });
+
   it("stream-json emits a schema-valid JSONL smoke stream", async () => {
     const { code, out, err } = await runAndCapture({
       provider: new MockProvider([{ type: "text", content: "hello" }]),

@@ -393,6 +393,8 @@ export interface RuntimeEnforceOptions {
 }
 
 export interface RuntimePermissionEngine extends PermissionEngine {
+  /** Decision log this engine was created with, if any. */
+  readonly guardLog?: GuardDecisionLog;
   checkCall(call: ToolCall): PermissionDecision;
   /**
    * Async receipting variant of `checkCall`: one evaluation, then (when the
@@ -657,6 +659,7 @@ export function createRuntimePermissionEngine(
   };
 
   return {
+    ...(opts.guardLog !== undefined ? { guardLog: opts.guardLog } : {}),
     check(req: PermissionCheck): PermissionDecision {
       return evaluateCheck(req);
     },

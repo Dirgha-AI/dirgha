@@ -17,8 +17,9 @@
  *                            launch.
  *
  * No provider is imported and no model, browser or network endpoint is used:
- * every corpus is a fixed vitest file run through `vitest.offline.config.ts`
- * with file parallelism off.
+ * each corpus is either a fixed vitest file run through
+ * `vitest.offline.config.ts` with file parallelism off, or a fixed offline
+ * repository command (the eval gate or an offline cargo test).
  *
  * Gate contract (fail closed):
  *   - any failing test fails the run;
@@ -160,6 +161,26 @@ export const CORPORA = Object.freeze([
     parser: "cargo-test",
     timeoutMs: 900_000,
     note: "The native Rust gate must agree with the pinned WASM evidence on the same frozen corpus; cargo runs offline against the pinned lock file and a warm registry.",
+  }),
+  Object.freeze({
+    id: "arniko-audit",
+    title: "Rust arniko-audit scanner library (Scan-side)",
+    path: "crates/arniko-audit/src/lib.rs",
+    filter: null,
+    capability: null,
+    runner: "command",
+    command: ["cargo", "test", "-p", "arniko-audit", "--lib", "--offline"],
+    parser: "cargo-test",
+    timeoutMs: 900_000,
+    note: "The Scan-side Rust scanner library tests (SARIF/VEX normalisation, PURL dedup, budgeted scan, symbolic patch and credential redaction) run offline; the cargo-test parser scores the ignored child-process helper as skipped, and cargo runs --offline against the pinned lock file and a warm registry.",
+  }),
+  Object.freeze({
+    id: "builtin-secret-scanner",
+    title: "Built-in secret scanner (Scan-side TypeScript adapter)",
+    path: "src/security/__tests__/builtin-secret-scanner.test.ts",
+    filter: null,
+    capability: null,
+    note: "Secret rules, redaction, inline suppressions, placeholder handling and directory limits through the real built-in scanner; no provider or network.",
   }),
 ]);
 

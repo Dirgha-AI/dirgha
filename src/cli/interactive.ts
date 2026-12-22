@@ -17,6 +17,8 @@ import type { ProviderRegistry } from "../providers/index.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import { createToolExecutor } from "../tools/exec.js";
 import { createRuntimePermissionEngine } from "../safety/lokahi-runtime.js";
+import { createDefaultGuardDecisionLog } from "../safety/guard/default-log.js";
+import type { GuardDecisionLog } from "../safety/guard/decision-log.js";
 import { resolveSandboxPolicy } from "../safety/sandbox/policy.js";
 import { renderStreamingEvents } from "../tui/renderer.js";
 import { createPlainRenderer, isPlainMode, PLAIN_KEYBOARD_HINTS } from "../tui/plain.js";
@@ -90,9 +92,12 @@ export interface InteractiveOptions {
   systemPrompt?: string;
   initialMessages?: Message[];
   taskDelegatorRef?: { current: InstanceType<typeof SubagentDelegator> | null };
+  /** Shared Guard decision log; defaults to the product entry-point log. */
+  guardLog?: GuardDecisionLog;
 }
 
 export async function runInteractive(opts: InteractiveOptions): Promise<void> {
+  const guardLog = opts.guardLog ?? createDefaultGuardDecisionLog();
   const sessionId = randomUUID();
 let activeSessionId: string = sessionId;
   let activeSession: Session = await opts.sessions.create(sessionId);
@@ -575,6 +580,7 @@ let activeSessionId: string = sessionId;
         cwd: opts.cwd,
         modules: opts.config.modules,
         executionMode: currentMode,
+        guardLog,
         onAdvisory: (msg) => {
           process.stderr.write(`${msg}\n`);
         },
@@ -584,6 +590,7 @@ let activeSessionId: string = sessionId;
         cwd: opts.cwd,
         sessionId: activeSessionId,
         permission,
+        guardLog,
         executionMode: currentMode,
         approvalMode: isAutoApprove(currentMode) ? "yolo" : "ask",
         // Mode may have been toggled live via /sandbox; the network

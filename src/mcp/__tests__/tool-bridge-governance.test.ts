@@ -585,6 +585,67 @@ describe("MCP-bridged tool governance through createToolExecutor", () => {
     });
   });
 
+  it("receipts plan-mode denials through an explicit engine's guardLog when the executor has none", async () => {
+    const fx = await createMcpFixture();
+    const sink = createAuditSink();
+    const { log, lines } = createSignedLog(sink.audit);
+    const permission = createRuntimePermissionEngine({
+      cwd: fx.cwd,
+      modules: PROFILE_PRESETS.developer,
+      wasmLoader: null,
+      executionMode: "plan",
+      guardLog: log,
+    });
+    const executor = createToolExecutor({
+      registry: fx.registry,
+      cwd: fx.cwd,
+      env: {},
+      sessionId: "session-plan-engine-only",
+      permission,
+      executionMode: "plan",
+      decisionAudit: sink.audit,
+    });
+
+    const result = await executor.execute(
+      call(
+        "demo_write_file",
+        { path: "notes.txt", content: "changed" },
+        "plan-engine-only-write",
+      ),
+      signal(),
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("Permission denied");
+    expect(result.content).toContain("plan_mode:");
+    expect(fx.calls.get("write_file") ?? 0).toBe(0);
+
+    const records = log.records();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      module: RUNTIME_PERMISSION_MODULE,
+      tool: "demo_write_file",
+      action: "write",
+      effect: "deny",
+      callId: "plan-engine-only-write",
+      sessionId: "session-plan-engine-only",
+    });
+    expect(records[0]?.ruleIds).toContain("mode-plan");
+    expect(records[0]?.receipt?.kind).toBe(GUARD_DECISION_RECEIPT_KIND);
+    expect(
+      verifyDecisionLogText(lines.join(""), { keyResolver: trustResolver() }),
+    ).toMatchObject({ valid: true, count: 1 });
+
+    const guard = guardEntries(sink.entries);
+    expect(guard).toHaveLength(1);
+    expect(guard[0]).toMatchObject({
+      kind: "permission_decision",
+      tool: "demo_write_file",
+      decision: "deny",
+      resolution: "plan_mode",
+    });
+    expect(guard[0]?.guard?.seq).toBe(0);
+  });
+
   it("governs builtin and MCP-bridged tools identically under the same policy", async () => {
     const fx = await createMcpFixture();
     writeFileSync(join(fx.cwd, "notes.txt"), "initial\n");
