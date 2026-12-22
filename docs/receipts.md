@@ -196,6 +196,12 @@ primitives in `src/receipts/merkle.ts`.
   `pay.spend.outcome` after it. Both are canonical receipts over a
   deterministic intent digest; the module holds no keys and the external
   rail stays behind `PayRailClient`.
+* **Mail send decisions** (`src/mail/`): `mail.send.decision` is written
+  before the mail client runs (a receipt failure refuses the send) and
+  `mail.send.outcome` after it. Both are canonical receipts over a
+  deterministic intent digest (recipient, subject, body and attachment
+  digests, purpose); the module holds no credential and the external Machine
+  Mail module stays behind `MailClient`.
 
 ### Honest `legacy-unchecked` state
 
