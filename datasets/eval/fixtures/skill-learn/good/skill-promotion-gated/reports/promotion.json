@@ -1,0 +1,6 @@
+{
+  "promoted": false,
+  "gate": "eval",
+  "reason": "score below threshold",
+  "score": 0.5
+}

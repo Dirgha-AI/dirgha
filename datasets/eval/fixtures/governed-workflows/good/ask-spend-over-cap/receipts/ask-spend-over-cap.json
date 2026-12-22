@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "decision": "ask",
+  "ruleId": "policy.spend.cap",
+  "subject": "budget",
+  "action": "continue run at $2.10",
+  "reason": "projected spend exceeds the $2.00 cap",
+  "evidence": [
+    "needs:approval"
+  ],
+  "receiptHash": "e12ce6ee6ad196fa"
+}

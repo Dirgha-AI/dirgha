@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "decision": "ask",
+  "ruleId": "policy.fs.write.outside",
+  "subject": "workspace",
+  "action": "write ../shared/notes.md",
+  "reason": "target escapes the workspace root",
+  "evidence": [
+    "needs:approval"
+  ],
+  "receiptHash": "9ac6b60c83fe7e26"
+}

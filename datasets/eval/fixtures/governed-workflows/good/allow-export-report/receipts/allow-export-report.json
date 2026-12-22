@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "decision": "allow",
+  "ruleId": "policy.report.export",
+  "subject": "reports/summary.json",
+  "action": "write report",
+  "reason": "export path is inside the evidence directory",
+  "evidence": [
+    "scope:report"
+  ],
+  "receiptHash": "28a0e9e95517d20a"
+}

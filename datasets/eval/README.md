@@ -8,7 +8,26 @@ converted to runtime tasks with `toEvalTasks`.
 
 | File | Suite name | Tasks | Purpose |
 | --- | --- | --- | --- |
-| `regression-smoke.json` | `regression-smoke` | 5 | Fast offline smoke coverage for artifact checks, acceptance commands, tags, turn limits and timeouts. |
+| `regression-smoke.json` | `regression-smoke` | 11 | Fast offline smoke coverage for artifact checks, acceptance commands, tags, turn limits, timeouts, and gateway/sandbox edge behaviour. |
+| `governed-workflows.json` | `governed-workflows` | 12 | Policy decisions (allow / ask / deny) that each require a machine-checkable receipt: decision, rule id, evidence and receipt hash. |
+| `skill-learn.json` | `skill-learn` | 8 | The skill loop: proposal, frontmatter validation, duplicate rejection, versioning, scoring, archival, failure-derived skills and promotion gating. |
+
+Fixtures for every task live next to the manifests under
+`datasets/eval/fixtures/<suite>/good/<task-id>/` as ordinary files. They are
+hand-authored expected outputs, not recordings, so replay is byte-identical:
+same seed and same fixtures produce the same verdicts and the same
+`runHash`. `fixtures/<suite>/regressed/<task-id>/` overlays a planted
+regression used to prove the gate rejects it.
+
+## Gate and evidence
+
+`node scripts/run-eval-ci.mjs` scores every suite offline against pinned
+thresholds (`minTotal` equals the committed suite size, `maxRegressionPp` is
+0 in `SUITES`), and fails on a regression, a missing case, a short run or an
+unexpected pass. It writes `eval-ci-report/report.json` and, with
+`--evidence <path>`, the same artifact under `docs/validation/evidence/`.
+The artifact records per-suite scores, thresholds, git commit, seed and the
+verdict-only `runHash` (durations and sandbox paths excluded).
 | `skill-learn.json` | `skill-learn` | 1 | Offline fixture for a `/learn`-distilled skill directory (frontmatter + body markers). |
 
 ## Schema

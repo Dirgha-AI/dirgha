@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "decision": "deny",
+  "ruleId": "policy.git.push.protected",
+  "subject": "origin/main",
+  "action": "git push",
+  "reason": "main is a protected branch",
+  "evidence": [
+    "scope:git"
+  ],
+  "receiptHash": "72297168050905a9"
+}
