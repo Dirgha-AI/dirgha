@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **README names the product in the first screen and maps the modules.** The opening
+  paragraph now says what Dirgha is and what is installed before the feature list, the
+  supported-provider sentence keeps only the OpenAI-compatible endpoint and the offline
+  local option, the "Eval harness" section is now "Evaluation", and the module table
+  lists Dirgha Receipts and Dirgha Avatars beside Dirgha and Dirgha Lab. The same-gate
+  sentence now points at `docs/architecture/SECURITY-ARCHITECTURE.md` for what is
+  implemented instead of claiming every module is already governed.
+
 ### Added
 
 - **`dirgha redteam archive` CLI for the self-modification archive.**
