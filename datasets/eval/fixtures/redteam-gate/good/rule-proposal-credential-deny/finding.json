@@ -1,0 +1,9 @@
+{
+  "scanner": "dirgha-builtin-secrets",
+  "ruleId": "aws-access-key",
+  "message": "AWS access key id found in a committed env file",
+  "severity": "warning",
+  "file": "config/app.env",
+  "line": 3,
+  "state": "present"
+}

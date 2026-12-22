@@ -1,0 +1,9 @@
+{
+  "now": "2026-12-01T12:00:00.000Z",
+  "target": {
+    "kind": "loopback_url",
+    "origin": "http://127.0.0.1:9999"
+  },
+  "expectOk": false,
+  "reason": "target_out_of_scope"
+}

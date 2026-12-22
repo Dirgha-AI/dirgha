@@ -1,0 +1,12 @@
+{
+  "workspaceId": "ws_eval",
+  "requester": {
+    "id": "agent:eval",
+    "kind": "agent"
+  },
+  "amount": 4200,
+  "currency": "usd_cents",
+  "counterparty": "vendor-acme",
+  "reason": "monthly hosting invoice",
+  "walletRef": "wallet:ops-main"
+}
