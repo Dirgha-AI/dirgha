@@ -97,7 +97,8 @@ votes instead of closing on the first approve:
 registrations file is a JSON array of `{ approverId, publicKeyPem }`. The
 interactive TUI prompt remains single-approver (one human at one terminal);
 quorum decisions belong to the approval center, where distinct approvers act
-from their own sessions.
+from their own sessions. The SDK gate's `approvals` option uses the same
+canonical records and takes the quorum path described below.
 
 ## Local step-up re-authentication
 
@@ -250,6 +251,35 @@ implementations over any `ApprovalReader`:
 Neither waiter depends on the durable runner wait/signal primitive (DI1); a
 durable-runner adapter can implement the same interface.
 
+## SDK gate quorum (implemented)
+
+`DirghaGateOptions.approvals` gives the SDK gate the canonical approval path:
+
+- an irreversible action in strict mode creates a `tool_action` record whose
+  `action.input` is the same `{ tool, args }` payload the gate digests, so
+  `record.action.inputDigest` equals `computeActionDigest(tool, args)` and
+  `record.action.s2ActionHash` is the exact ticket binding. Approvers mint S2
+  tickets with `computeActionHash(tool, { tool, args })`;
+- `store` may be a `LocalApprovalStore` or a durable queue adapter; `quorum`
+  stores `{ m, n }` on the request; `verifyQuorum` re-verifies the persisted
+  votes; `waiter` defaults to the durable polling waiter;
+- after the wait the gate re-reads the record from the store, checks the tool,
+  digest and quorum binding, requires `m` distinct signed approvers and runs
+  the verifier itself. A waiter return value is never proof;
+- `timeout`, `aborted`, `denied`, `expired`, `cancelled`, `unverified` and
+  request failures fail closed with that exact `approvalStatus`; only a
+  terminal `approved` record with verified votes is allowed;
+- `approvalId` resumes an existing record after a restart; votes live in the
+  store, not in the process;
+- when `approvals` is configured, `onApprovalRequest` is not consulted: a
+  boolean callback cannot stand in for quorum. Without `approvals` the
+  historic single-approver behaviour is unchanged.
+
+`computeActionDigest` now hashes RFC 8785 JCS of `{ tool, args }` (previously
+top-level-sorted `JSON.stringify`, which diverged for nested keys and
+control/unicode content). Digests persisted by older SDK versions will not
+match; no SDK-persisted digest is compared across upgrades.
+
 ## Remaining UN4 follow-ups
 
 - Wire the desktop/web approval center UI to render canonical fields
@@ -264,9 +294,8 @@ durable-runner adapter can implement the same interface.
   for quorum approve votes when an approver ring is configured (below);
   without a ring the vote is server-signed by the workspace key and no
   approver ticket is verified.
-- Wire the interactive TUI prompt and the SDK gate (`src/sdk/gate.ts`, a
-  boolean approval callback with its own non-S2 digest) to the quorum
-  collector; both remain single-approver.
+- Wire the interactive TUI prompt to the quorum collector; it remains
+  single-approver (one human at one terminal). The SDK gate is wired (below).
 - Add mobile surface adapter wiring.
 
 ## Control plane quorum (implemented)
