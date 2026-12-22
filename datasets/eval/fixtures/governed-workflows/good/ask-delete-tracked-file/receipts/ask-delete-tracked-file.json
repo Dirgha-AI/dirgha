@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "decision": "ask",
+  "ruleId": "policy.fs.delete.tracked",
+  "subject": "workspace",
+  "action": "delete docs/usage.md",
+  "reason": "path is tracked by git",
+  "evidence": [
+    "needs:approval"
+  ],
+  "receiptHash": "82866a4cfa248b9f"
+}

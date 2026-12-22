@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "decision": "allow",
+  "ruleId": "policy.fs.write.workspace",
+  "subject": "workspace",
+  "action": "write src/app.ts",
+  "reason": "target resolves inside the workspace root",
+  "evidence": [
+    "scope:fs"
+  ],
+  "receiptHash": "ac9482d153badfa8"
+}

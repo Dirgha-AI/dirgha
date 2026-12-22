@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "decision": "allow",
+  "ruleId": "policy.test.run",
+  "subject": "workspace",
+  "action": "run unit tests",
+  "reason": "test command matches the approved runner",
+  "evidence": [
+    "scope:test"
+  ],
+  "receiptHash": "5f621fe0e471e0ea"
+}

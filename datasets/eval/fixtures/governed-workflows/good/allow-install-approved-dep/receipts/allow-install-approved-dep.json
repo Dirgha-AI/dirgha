@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "decision": "allow",
+  "ruleId": "policy.deps.install.approved",
+  "subject": "package.json",
+  "action": "install left-pad",
+  "reason": "dependency is on the approved list and pinned",
+  "evidence": [
+    "scope:deps"
+  ],
+  "receiptHash": "64bf2cdf8ec281cb"
+}

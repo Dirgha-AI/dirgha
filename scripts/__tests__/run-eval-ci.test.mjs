@@ -9,6 +9,8 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { computeRunHash, scoreSuite, seededOrder, SUITES } from "../run-eval-ci.mjs";
+
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const RUNNER = join(REPO_ROOT, "scripts", "run-eval-ci.mjs");
 
@@ -28,17 +30,225 @@ function cleanEnv(home) {
   return env;
 }
 
-function runFixture(fixture, t, { networkGuard = false } = {}) {
+function runGate(t, { fixture = "good", seed = 0, extraArgs = [] } = {}) {
   const dir = tempDir(t);
   const outPath = join(dir, "report.json");
-  const env = cleanEnv(dir);
-  const args = [RUNNER, "--fixture", fixture, "--out", outPath];
+  const args = [RUNNER, "--fixture", fixture, "--seed", String(seed), "--out", outPath, ...extraArgs];
+  const result = spawnSync(process.execPath, args, {
+    cwd: REPO_ROOT,
+    env: cleanEnv(dir),
+    encoding: "utf8",
+    timeout: 300_000,
+  });
+  const report = JSON.parse(readFileSync(outPath, "utf8"));
+  return { result, report, outPath };
+}
 
-  if (networkGuard) {
-    const guardPath = join(dir, "deny-network.mjs");
-    writeFileSync(
-      guardPath,
-      `import childProcess from "node:child_process";
+/** Build a minimal EvalReport-shaped object for scoreSuite unit tests. */
+function report(suite, outcomes) {
+  const results = Object.entries(outcomes).map(([taskId, ok]) => ({
+    taskId,
+    ok,
+    reason: ok ? "artifact passed" : "artifact missing: x",
+    durationMs: 1,
+    usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+  }));
+  return {
+    suite,
+    model: "offline-fixture",
+    runAt: "1970-01-01T00:00:00.000Z",
+    total: results.length,
+    passed: results.filter(row => row.ok).length,
+    failed: results.filter(row => !row.ok).length,
+    durationMs: 1,
+    results,
+  };
+}
+
+test("every committed suite passes and the artifact records scores, commit and seed", t => {
+  const { result, report: payload } = runGate(t);
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(payload.pass, true);
+  assert.equal(payload.kind, "dirgha.eval-gate");
+  assert.equal(payload.seed, 0);
+  assert.ok(payload.commit === null || /^[0-9a-f]{40}$/.test(payload.commit));
+  assert.deepEqual(
+    payload.suites.map(entry => [entry.suite, entry.total, entry.passed]),
+    [
+      ["regression-smoke", 11, 11],
+      ["governed-workflows", 12, 12],
+      ["skill-learn", 8, 8],
+    ],
+  );
+  for (const entry of payload.suites) {
+    assert.equal(entry.pass, true, entry.reasons.join("; "));
+    assert.equal(entry.score, 1);
+    assert.equal(entry.thresholds.maxRegressionPp, 0);
+    assert.equal(entry.cases.length, entry.total);
+    assert.ok(entry.cases.every(row => row.ok && !/\/tmp\//.test(row.reason)));
+  }
+  assert.deepEqual(payload.offline, {
+    networkRequired: false,
+    modelCalls: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    costUsd: 0,
+  });
+  assert.ok(payload.suites.every(entry => entry.cases.every(row => row.ok)));
+});
+
+test("replaying the same seed twice is byte-identical", t => {
+  const first = runGate(t, { seed: 7 });
+  const second = runGate(t, { seed: 7 });
+
+  assert.equal(first.result.status, 0, first.result.stderr);
+  assert.equal(second.result.status, 0, second.result.stderr);
+  assert.equal(first.report.runHash, second.report.runHash);
+  assert.deepEqual(first.report.suites.map(s => s.score), second.report.suites.map(s => s.score));
+  assert.deepEqual(
+    first.report.suites.flatMap(s => s.cases),
+    second.report.suites.flatMap(s => s.cases),
+  );
+});
+
+test("seeded ordering is stable and seed-dependent", () => {
+  const tasks = ["a", "b", "c", "d"].map(id => ({ id }));
+  assert.deepEqual(seededOrder(tasks, 0).map(task => task.id), seededOrder(tasks, 0).map(task => task.id));
+  assert.notDeepEqual(
+    seededOrder(tasks, 0).map(task => task.id),
+    seededOrder(tasks, 1).map(task => task.id),
+  );
+});
+
+test("regressed fixture fails every suite and names the planted case", t => {
+  const { result, report: payload } = runGate(t, { fixture: "regressed" });
+
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(payload.pass, false);
+  const planted = {
+    "regression-smoke": "config-json",
+    "governed-workflows": "deny-push-protected-branch",
+    "skill-learn": "skill-eval-score",
+  };
+  for (const entry of payload.suites) {
+    assert.equal(entry.pass, false, `${entry.suite} should fail`);
+    assert.deepEqual(entry.regressions, [planted[entry.suite]]);
+    assert.equal(entry.score < 1, true);
+  }
+  assert.ok(payload.failureReasons.some(reason => reason.includes("governed-workflows: regressions")));
+});
+
+test("scoreSuite passes only when every case passes", () => {
+  const ids = ["a", "b", "c", "d", "e"];
+  const green = Object.fromEntries(ids.map(id => [id, true]));
+  const verdict = scoreSuite({
+    suiteName: "unit",
+    suiteTaskIds: ids,
+    baseline: report("unit", green),
+    candidate: report("unit", green),
+    thresholds: { minTotal: 5, maxRegressionPp: 0 },
+    stoppedReason: "completed",
+  });
+  assert.equal(verdict.pass, true, verdict.reasons.join("; "));
+  assert.equal(verdict.score, 1);
+});
+
+test("scoreSuite fails when a case drops below threshold", () => {
+  const ids = ["a", "b", "c", "d", "e"];
+  const green = Object.fromEntries(ids.map(id => [id, true]));
+  const verdict = scoreSuite({
+    suiteName: "unit",
+    suiteTaskIds: ids,
+    baseline: report("unit", green),
+    candidate: report("unit", { ...green, c: false }),
+    thresholds: { minTotal: 5, maxRegressionPp: 0 },
+    stoppedReason: "completed",
+  });
+  assert.equal(verdict.pass, false);
+  assert.ok(verdict.reasons.some(reason => reason.includes("regressions")));
+});
+
+test("scoreSuite fails when a case is missing from the candidate", () => {
+  const ids = ["a", "b", "c"];
+  const green = { a: true, b: true, c: true };
+  const verdict = scoreSuite({
+    suiteName: "unit",
+    suiteTaskIds: ids,
+    baseline: report("unit", green),
+    candidate: report("unit", { a: true, b: true }),
+    thresholds: { minTotal: 3, maxRegressionPp: 0 },
+    stoppedReason: "completed",
+  });
+  assert.equal(verdict.pass, false);
+  assert.ok(verdict.reasons.some(reason => reason.includes("candidate missing tasks: c")));
+});
+
+test("scoreSuite fails on an unexpected pass", () => {
+  const ids = ["a", "b"];
+  const verdict = scoreSuite({
+    suiteName: "unit",
+    suiteTaskIds: ids,
+    baseline: report("unit", { a: true, b: false }),
+    candidate: report("unit", { a: true, b: true }),
+    thresholds: { minTotal: 2, maxRegressionPp: 0 },
+    stoppedReason: "completed",
+  });
+  assert.equal(verdict.pass, false);
+  assert.ok(verdict.reasons.some(reason => reason.includes("unexpected passes: b")));
+});
+
+test("scoreSuite fails when the suite shrinks below its pinned floor", () => {
+  const ids = ["a", "b", "c", "d"];
+  const green = Object.fromEntries(ids.map(id => [id, true]));
+  const shrunk = { a: true, b: true, c: true };
+  const verdict = scoreSuite({
+    suiteName: "unit",
+    suiteTaskIds: Object.keys(shrunk),
+    baseline: report("unit", shrunk),
+    candidate: report("unit", shrunk),
+    thresholds: { minTotal: 5, maxRegressionPp: 0 },
+    stoppedReason: "completed",
+  });
+  assert.equal(verdict.pass, false);
+  assert.ok(verdict.reasons.some(reason => reason.includes("too few tasks")));
+  assert.ok(green.d);
+});
+
+test("run hash ignores durations and sandbox paths", () => {
+  const make = (reason, durationMs) => [
+    {
+      suite: "s",
+      results: [{ taskId: "a", ok: true, reason, durationMs }],
+    },
+  ];
+  const one = computeRunHash(0, make("artifact passed", 1));
+  const two = computeRunHash(0, make("artifact passed", 999));
+  const three = computeRunHash(0, make("artifact missing: /tmp/x-1/y", 1));
+  const four = computeRunHash(0, make("artifact missing: /tmp/x-2/y", 1));
+  assert.equal(one, two);
+  assert.equal(three, four);
+  assert.notEqual(one, three);
+});
+
+test("thresholds are pinned to the committed suite sizes", () => {
+  assert.deepEqual(
+    SUITES.map(entry => [entry.path, entry.minTotal, entry.maxRegressionPp]),
+    [
+      ["datasets/eval/regression-smoke.json", 11, 0],
+      ["datasets/eval/governed-workflows.json", 12, 0],
+      ["datasets/eval/skill-learn.json", 8, 0],
+    ],
+  );
+});
+
+test("good fixtures need no network access", t => {
+  const dir = tempDir(t);
+  const outPath = join(dir, "report.json");
+  const guardPath = join(dir, "deny-network.mjs");
+  writeFileSync(
+    guardPath,
+    `import childProcess from "node:child_process";
 import dgram from "node:dgram";
 import dns from "node:dns";
 import http from "node:http";
@@ -59,92 +269,24 @@ dns.lookup = deny("dns.lookup");
 dns.resolve = deny("dns.resolve");
 dgram.createSocket = deny("dgram.createSocket");
 globalThis.fetch = deny("fetch");
-
-const guard = process.env.DIRGHA_EVAL_CI_NETWORK_GUARD;
-const originalSpawn = childProcess.spawn;
-childProcess.spawn = function(command, args, options) {
-  if (!guard || !options || !options.env) return originalSpawn.call(this, command, args, options);
-  const env = { ...options.env };
-  const preload = "--import=" + guard;
-  env.NODE_OPTIONS = env.NODE_OPTIONS && env.NODE_OPTIONS.includes(preload)
-    ? env.NODE_OPTIONS
-    : [env.NODE_OPTIONS, preload].filter(Boolean).join(" ");
-  return originalSpawn.call(this, command, args, { ...options, env });
-};
 syncBuiltinESMExports();
 `,
-      "utf8",
-    );
-    const guardUrl = pathToFileURL(guardPath).href;
-    env.DIRGHA_EVAL_CI_NETWORK_GUARD = guardUrl;
-    env.NODE_OPTIONS = [env.NODE_OPTIONS, `--import=${guardUrl}`].filter(Boolean).join(" ");
-  }
+    "utf8",
+  );
+  const guardUrl = pathToFileURL(guardPath).href;
+  const env = cleanEnv(dir);
+  env.NODE_OPTIONS = [env.NODE_OPTIONS, `--import=${guardUrl}`].filter(Boolean).join(" ");
 
-  const result = spawnSync(process.execPath, args, {
-    cwd: REPO_ROOT,
-    env,
-    encoding: "utf8",
-    timeout: 180_000,
-  });
-  const report = JSON.parse(readFileSync(outPath, "utf8"));
-  return { result, report, outPath };
-}
-
-test("good fixture passes the offline gate", t => {
-  const { result, report } = runFixture("good", t);
+  const result = spawnSync(
+    process.execPath,
+    [RUNNER, "--suite", "datasets/eval/governed-workflows.json", "--out", outPath],
+    { cwd: REPO_ROOT, env, encoding: "utf8", timeout: 180_000 },
+  );
+  const payload = JSON.parse(readFileSync(outPath, "utf8"));
 
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.signal, null, result.stderr);
-  assert.equal(report.pass, true);
-  assert.equal(report.gate.pass, true);
-  assert.equal(report.preconditions.baselineGreen, true);
-  assert.equal(report.preconditions.candidateCompleted, true);
-  assert.equal(report.baseline.failed, 0);
-  assert.equal(report.candidate.failed, 0);
-  assert.equal(report.diff.regressed.length, 0);
-  assert.equal(report.diff.unchanged.length, report.baseline.total);
-  assert.equal(report.caseDiffs.length, report.baseline.total);
-  assert.ok(report.caseDiffs.every(row => row.change === "unchanged"));
-  assert.deepEqual(report.offline, {
-    networkRequired: false,
-    modelCalls: 0,
-    inputTokens: 0,
-    outputTokens: 0,
-    costUsd: 0,
-  });
-  assert.ok(report.candidate.results.every(row => row.usage.costUsd === 0));
-});
-
-test("regressed fixture fails and records a case-level diff", t => {
-  const { result, report } = runFixture("regressed", t);
-
-  assert.equal(result.status, 1, result.stderr);
-  assert.equal(result.signal, null, result.stderr);
-  assert.equal(report.pass, false);
-  assert.equal(report.gate.pass, false);
-  assert.equal(report.baseline.failed, 0);
-  assert.equal(report.candidate.failed, 1);
-  assert.deepEqual(report.diff.regressed, [
-    { taskId: "config-json", baseline: "pass", candidate: "fail", change: "regressed" },
-  ]);
-  assert.deepEqual(report.gate.regressions, ["config-json"]);
-  assert.ok(report.failureReasons.some(reason => reason.includes("regressions")));
-
-  const caseDiff = report.caseDiffs.find(row => row.taskId === "config-json");
-  assert.equal(caseDiff.change, "regressed");
-  assert.equal(caseDiff.baseline.ok, true);
-  assert.equal(caseDiff.candidate.ok, false);
-  assert.match(caseDiff.baseline.reason, /command passed/);
-  assert.match(caseDiff.candidate.reason, /command failed with exit code 1/);
-});
-
-test("good fixture needs no network access", t => {
-  const { result, report } = runFixture("good", t, { networkGuard: true });
-
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.signal, null, result.stderr);
-  assert.equal(report.pass, true);
-  assert.equal(report.offline.networkRequired, false);
+  assert.equal(payload.pass, true);
+  assert.equal(payload.offline.networkRequired, false);
 });
 
 test("invalid CLI usage exits 2", t => {

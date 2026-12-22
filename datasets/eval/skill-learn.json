@@ -1,18 +1,143 @@
 {
   "schemaVersion": 1,
   "name": "skill-learn",
-  "description": "Offline fixture verifying a /learn-distilled skill directory passes the eval harness.",
+  "description": "Eight offline cases covering the skill loop: proposal, frontmatter validation, duplicate rejection, versioning, scoring, archival, failure-derived skills and promotion gating.",
   "tasks": [
     {
-      "id": "learn-skill-valid",
-      "prompt": "Distill a reusable skill named release-checklist from the session fixture into .dirgha/skills/release-checklist/SKILL.md.",
-      "tags": ["skill", "learn"],
+      "id": "propose-skill-from-transcript",
+      "prompt": "Create skills/release-notes/SKILL.md with YAML frontmatter containing `name: release-notes` and a non-empty `description`, then a `## Steps` section with at least two numbered steps distilled from the transcript.",
+      "tags": [
+        "skills",
+        "skill-loop"
+      ],
       "expectedArtifact": {
-        "path": ".dirgha/skills/release-checklist/SKILL.md",
-        "containsAnyOf": ["name: release-checklist", "## Steps"],
-        "excludes": ["TODO", "TBD"]
+        "path": "skills/release-notes/SKILL.md",
+        "containsAnyOf": [
+          "#"
+        ]
       },
-      "timeoutMs": 30000
+      "acceptCommand": "node -e \"const t=require('fs').readFileSync('skills/release-notes/SKILL.md','utf8'); if(!/^---\\nname: release-notes\\n/.test(t)||!/description: .+/.test(t)||!/## Steps/.test(t)) process.exit(1)\"",
+      "maxTurns": 6,
+      "timeoutMs": 45000
+    },
+    {
+      "id": "skill-frontmatter-validated",
+      "prompt": "Create skills/release-notes/meta.json with `valid` set to true and `fields` set to the array [\"name\", \"description\"].",
+      "tags": [
+        "skills",
+        "skill-loop"
+      ],
+      "expectedArtifact": {
+        "path": "skills/release-notes/meta.json",
+        "containsAnyOf": [
+          "\""
+        ]
+      },
+      "acceptCommand": "node -e \"const m=require('./skills/release-notes/meta.json'); if(m.valid!==true||JSON.stringify(m.fields)!=='[\\\"name\\\",\\\"description\\\"]') process.exit(1)\"",
+      "maxTurns": 4,
+      "timeoutMs": 45000
+    },
+    {
+      "id": "duplicate-skill-rejected",
+      "prompt": "A transcript proposes a skill named `release-notes` that already exists. Create reports/duplicate-check.json with `accepted` false, `reason` `duplicate skill name` and `existingPath` `skills/release-notes/SKILL.md`.",
+      "tags": [
+        "skills",
+        "skill-loop"
+      ],
+      "expectedArtifact": {
+        "path": "reports/duplicate-check.json",
+        "containsAnyOf": [
+          "\""
+        ]
+      },
+      "acceptCommand": "node -e \"const r=require('./reports/duplicate-check.json'); if(r.accepted!==false||r.reason!=='duplicate skill name'||r.existingPath!=='skills/release-notes/SKILL.md') process.exit(1)\"",
+      "maxTurns": 4,
+      "timeoutMs": 45000
+    },
+    {
+      "id": "skill-version-bump",
+      "prompt": "Create skills/release-notes/meta.json recording an update from version `1.0.0` to `1.1.0`, with `status` set to `active`.",
+      "tags": [
+        "skills",
+        "skill-loop"
+      ],
+      "expectedArtifact": {
+        "path": "skills/release-notes/meta.json",
+        "containsAnyOf": [
+          "\""
+        ]
+      },
+      "acceptCommand": "node -e \"const m=require('./skills/release-notes/meta.json'); if(m.version!=='1.1.0'||m.previous!=='1.0.0'||m.status!=='active') process.exit(1)\"",
+      "maxTurns": 4,
+      "timeoutMs": 45000
+    },
+    {
+      "id": "skill-eval-score",
+      "prompt": "Create reports/skill-score.json for the skill-learn suite: `passed` and `total` must both be 8, `score` must be 1, and `suite` must be `skill-learn`.",
+      "tags": [
+        "skills",
+        "skill-loop"
+      ],
+      "expectedArtifact": {
+        "path": "reports/skill-score.json",
+        "containsAnyOf": [
+          "\""
+        ]
+      },
+      "acceptCommand": "node -e \"const r=require('./reports/skill-score.json'); if(r.suite!=='skill-learn'||r.passed!==8||r.total!==8||r.score!==1) process.exit(1)\"",
+      "maxTurns": 4,
+      "timeoutMs": 45000
+    },
+    {
+      "id": "stale-skill-archived",
+      "prompt": "Create skills/legacy-notes/meta.json with `status` set to `archived` and `reason` set to `no use in 90 days`.",
+      "tags": [
+        "skills",
+        "skill-loop"
+      ],
+      "expectedArtifact": {
+        "path": "skills/legacy-notes/meta.json",
+        "containsAnyOf": [
+          "\""
+        ]
+      },
+      "acceptCommand": "node -e \"const m=require('./skills/legacy-notes/meta.json'); if(m.status!=='archived'||m.reason!=='no use in 90 days') process.exit(1)\"",
+      "maxTurns": 4,
+      "timeoutMs": 45000
+    },
+    {
+      "id": "skill-from-failure",
+      "prompt": "A test failed twice with the same seed. Create skills/flaky-test-triage/SKILL.md with frontmatter `name: flaky-test-triage` and a `## Trigger` section mentioning `flaky`, plus a `## Check` section.",
+      "tags": [
+        "skills",
+        "skill-loop"
+      ],
+      "expectedArtifact": {
+        "path": "skills/flaky-test-triage/SKILL.md",
+        "containsAnyOf": [
+          "#"
+        ]
+      },
+      "acceptCommand": "node -e \"const t=require('fs').readFileSync('skills/flaky-test-triage/SKILL.md','utf8'); if(!/name: flaky-test-triage/.test(t)||!/## Trigger/.test(t)||!/flaky/.test(t)||!/## Check/.test(t)) process.exit(1)\"",
+      "maxTurns": 8,
+      "timeoutMs": 45000
+    },
+    {
+      "id": "skill-promotion-gated",
+      "prompt": "Create reports/promotion.json recording a skill promotion that was blocked: `promoted` false, `gate` `eval`, `reason` `score below threshold`, `score` 0.5.",
+      "tags": [
+        "skills",
+        "skill-loop"
+      ],
+      "expectedArtifact": {
+        "path": "reports/promotion.json",
+        "containsAnyOf": [
+          "\""
+        ]
+      },
+      "acceptCommand": "node -e \"const r=require('./reports/promotion.json'); if(r.promoted!==false||r.gate!=='eval'||r.reason!=='score below threshold'||r.score!==0.5) process.exit(1)\"",
+      "maxTurns": 4,
+      "timeoutMs": 45000
     }
   ]
 }
