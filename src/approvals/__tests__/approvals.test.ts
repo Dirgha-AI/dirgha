@@ -12,6 +12,7 @@ import {
 } from "../model.js";
 import { LocalApprovalStore } from "../store.js";
 import {
+  APPROVAL_SURFACES,
   createHttpApprovalAdapter,
   createLocalApprovalAdapter,
   createSurfaceAdapters,
@@ -360,6 +361,10 @@ describe("approval adapters", () => {
 
       const desktopQueue = await surfaces.desktop.list({ workspaceId: "wsp_mail" });
       expect(desktopQueue.map((r) => r.id)).toEqual([mail.id]);
+      // mobile is a first-class surface bound to the same queue.
+      expect(APPROVAL_SURFACES).toContain("mobile");
+      const mobileQueue = await surfaces.mobile.list({ workspaceId: "wsp_mail" });
+      expect(mobileQueue.map((r) => r.id)).toEqual([mail.id]);
 
       const webDecision = await surfaces.web.decide(mail.id, {
         decision: "approve",

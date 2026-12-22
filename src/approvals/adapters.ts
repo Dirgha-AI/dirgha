@@ -1,7 +1,7 @@
 /**
  * Approval adapters — one queue, many surfaces (UN4).
  *
- * Every surface (desktop, web, CLI, Mail, Sancho) consumes the same
+ * Every surface (desktop, web, CLI, Mail, Sancho, mobile) consumes the same
  * `ApprovalQueueAdapter` contract. A surface adapter can be backed by the
  * local hash-chained store or by the control-plane HTTP API; `createSurfaceAdapters`
  * binds all surface names to one backing adapter so every UI reads and decides
@@ -31,7 +31,7 @@ import {
 } from "./model.js";
 import type { ListApprovalsFilter, LocalApprovalStore } from "./store.js";
 
-export const APPROVAL_SURFACES = ["desktop", "web", "cli", "mail", "sancho"] as const;
+export const APPROVAL_SURFACES = ["desktop", "web", "cli", "mail", "sancho", "mobile"] as const;
 export type ApprovalSurface = (typeof APPROVAL_SURFACES)[number];
 
 export interface ApprovalVerification {
