@@ -20,7 +20,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   createDecisionAudit,
@@ -190,6 +190,30 @@ export interface GuardDecisionLog {
   /** Signed head pin with the configured receipt signer; null without one. */
   headPin(opts?: { issuedAt?: string }): GuardDecisionLogHead | null;
   verify(opts?: GuardLogVerifyOptions): Promise<GuardLogVerifyResult>;
+}
+
+/**
+ * Per-key append queues. Keys are resolved file paths so separate log
+ * instances (and the default log shared by product entry points) serialize
+ * their read-modify-write appends within this process; custom `writer` logs
+ * use a per-instance symbol. Entries are removed once the tail settles, so
+ * there is no `close()` to call or leak to clean up.
+ */
+const appendQueues = new Map<unknown, Promise<void>>();
+
+function runSerialized<T>(key: unknown, task: () => Promise<T>): Promise<T> {
+  const previous = appendQueues.get(key) ?? Promise.resolve();
+  const result = previous.then(task);
+  // The queue tail never rejects: a failed append must not poison later ones.
+  const tail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  appendQueues.set(key, tail);
+  void tail.then(() => {
+    if (appendQueues.get(key) === tail) appendQueues.delete(key);
+  });
+  return result;
 }
 
 export function defaultGuardLogPath(): string {
@@ -567,114 +591,143 @@ export function createGuardDecisionLog(
       ? GENESIS_HASH
       : (records[records.length - 1] as GuardDecisionLogRecord).hash;
 
-  const append = async (
+  const appendQueueKey: unknown = filePath
+    ? resolve(filePath)
+    : Symbol("guard-decision-log-writer");
+
+  const append = (
     input: GuardLogAppendInput,
-  ): Promise<GuardDecisionLogRecord> => {
-    const decision = input.decision;
-    const call = input.call;
-    const toolMask = maskGuardString(call.tool ?? "", maskOptions);
-    const actionMask = maskGuardString(String(call.action ?? ""), maskOptions);
-    const resourceMask = maskGuardString(call.target ?? "", maskOptions);
-    const reasonMask = maskGuardString(decision.reason ?? "", maskOptions);
-    const actorMask =
-      call.actor !== undefined
-        ? maskGuardString(call.actor, maskOptions)
+  ): Promise<GuardDecisionLogRecord> =>
+    runSerialized(appendQueueKey, async () => {
+      // File-backed logs re-read under the queue lock so a second instance on
+      // the same resolved path in this process chains from the latest record
+      // instead of forking the chain from its construction-time snapshot.
+      if (filePath) {
+        let text = "";
+        try {
+          text = await readFile(filePath, "utf8");
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+        }
+        const parsed = parseDecisionLogText(text);
+        if (parsed.error) {
+          throw new Error(`guard_decision_log_invalid: ${parsed.error}`);
+        }
+        const verification = verifyDecisionLogRecords(parsed.records);
+        if (!verification.valid) {
+          throw new Error(
+            `guard_decision_log_invalid: ${verification.reason ?? "invalid_chain"}`,
+          );
+        }
+        records.length = 0;
+        records.push(...parsed.records);
+      }
+
+      const decision = input.decision;
+      const call = input.call;
+      const toolMask = maskGuardString(call.tool ?? "", maskOptions);
+      const actionMask = maskGuardString(String(call.action ?? ""), maskOptions);
+      const resourceMask = maskGuardString(call.target ?? "", maskOptions);
+      const reasonMask = maskGuardString(decision.reason ?? "", maskOptions);
+      const actorMask =
+        call.actor !== undefined
+          ? maskGuardString(call.actor, maskOptions)
+          : undefined;
+      const inputsMask = maskGuardRecord(decision.trace.inputs ?? {}, maskOptions);
+
+      const totalRedactions =
+        decision.trace.masking.redactions +
+        inputsMask.redactions +
+        toolMask.redactions +
+        actionMask.redactions +
+        resourceMask.redactions +
+        reasonMask.redactions +
+        (actorMask?.redactions ?? 0);
+      const masking: GuardMaskingSummary = {
+        applied: totalRedactions > 0,
+        redactions: totalRedactions,
+      };
+
+      const seq = records.length;
+      const prevHash = currentHead();
+      const ts = now().toISOString();
+      // Built before anything is written: a signing failure rejects the append
+      // and the adapter then downgrades allow/ask to deny (fail closed).
+      const receipt = receiptsEnabled
+        ? emitGuardDecisionReceipt({
+            decision,
+            module: input.module,
+            signer: receiptConfig!.signer!,
+            issuedAt: receiptConfig!.issuedAt?.() ?? ts,
+            nonce: receiptNonce(),
+          })
         : undefined;
-    const inputsMask = maskGuardRecord(decision.trace.inputs ?? {}, maskOptions);
-
-    const totalRedactions =
-      decision.trace.masking.redactions +
-      inputsMask.redactions +
-      toolMask.redactions +
-      actionMask.redactions +
-      resourceMask.redactions +
-      reasonMask.redactions +
-      (actorMask?.redactions ?? 0);
-    const masking: GuardMaskingSummary = {
-      applied: totalRedactions > 0,
-      redactions: totalRedactions,
-    };
-
-    const seq = records.length;
-    const prevHash = currentHead();
-    const ts = now().toISOString();
-    // Built before anything is written: a signing failure rejects the append
-    // and the adapter then downgrades allow/ask to deny (fail closed).
-    const receipt = receiptsEnabled
-      ? emitGuardDecisionReceipt({
-          decision,
-          module: input.module,
-          signer: receiptConfig!.signer!,
-          issuedAt: receiptConfig!.issuedAt?.() ?? ts,
-          nonce: receiptNonce(),
-        })
-      : undefined;
-    const base: Omit<GuardDecisionLogRecord, "hash"> = {
-      schema: GUARD_DECISION_LOG_SCHEMA,
-      v: GUARD_DECISION_LOG_VERSION,
-      seq,
-      prevHash,
-      ts,
-      decisionId: input.decisionId ?? newId(),
-      policyVersion: decision.policyVersion,
-      module: input.module,
-      tool: toolMask.value,
-      action: actionMask.value,
-      resource: resourceMask.value,
-      effect: decision.effect,
-      ruleIds: [...decision.ruleIds].sort(),
-      reason: reasonMask.value,
-      inputs: inputsMask.value,
-      traceId: decision.trace.traceId,
-      traceHash: decision.trace.traceHash,
-      masking,
-      ...(receipt !== undefined ? { receipt } : {}),
-      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
-      ...(input.callId !== undefined
-        ? { callId: input.callId }
-        : call.id !== undefined
-          ? { callId: call.id }
-          : {}),
-      ...(actorMask !== undefined ? { actor: actorMask.value } : {}),
-    };
-    const hash = computeDecisionLogRecordHash(base);
-    const record: GuardDecisionLogRecord = { ...base, hash };
-
-    await writeLine(`${JSON.stringify(record)}\n`);
-    records.push(record);
-
-    await audit.record({
-      ts: record.ts,
-      kind: "permission_decision",
-      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
-      ...(record.callId !== undefined ? { callId: record.callId } : {}),
-      tool: toolMask.value,
-      action: actionMask.value,
-      resource: resourceMask.value,
-      decision: decision.effect,
-      resolution:
-        input.resolution ??
-        (decision.effect === "deny" ? "hard_deny" : "policy"),
-      ruleIds: [...decision.ruleIds].sort(),
-      mode: input.mode ?? "act",
-      approvalMode: input.approvalMode ?? "ask",
-      sandbox: input.sandbox ?? { mode: "off", networkAllowed: false },
-      writableRoots: input.writableRoots ?? [],
-      latencyMs: input.latencyMs ?? 0,
-      reason: reasonMask.value,
-      guard: {
+      const base: Omit<GuardDecisionLogRecord, "hash"> = {
         schema: GUARD_DECISION_LOG_SCHEMA,
-        seq: record.seq,
-        hash: record.hash,
-        prevHash: record.prevHash,
-        traceId: record.traceId,
-        traceHash: record.traceHash,
-        masking: record.masking,
-      },
-    });
+        v: GUARD_DECISION_LOG_VERSION,
+        seq,
+        prevHash,
+        ts,
+        decisionId: input.decisionId ?? newId(),
+        policyVersion: decision.policyVersion,
+        module: input.module,
+        tool: toolMask.value,
+        action: actionMask.value,
+        resource: resourceMask.value,
+        effect: decision.effect,
+        ruleIds: [...decision.ruleIds].sort(),
+        reason: reasonMask.value,
+        inputs: inputsMask.value,
+        traceId: decision.trace.traceId,
+        traceHash: decision.trace.traceHash,
+        masking,
+        ...(receipt !== undefined ? { receipt } : {}),
+        ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+        ...(input.callId !== undefined
+          ? { callId: input.callId }
+          : call.id !== undefined
+            ? { callId: call.id }
+            : {}),
+        ...(actorMask !== undefined ? { actor: actorMask.value } : {}),
+      };
+      const hash = computeDecisionLogRecordHash(base);
+      const record: GuardDecisionLogRecord = { ...base, hash };
 
-    return record;
-  };
+      await writeLine(`${JSON.stringify(record)}\n`);
+      records.push(record);
+
+      await audit.record({
+        ts: record.ts,
+        kind: "permission_decision",
+        ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+        ...(record.callId !== undefined ? { callId: record.callId } : {}),
+        tool: toolMask.value,
+        action: actionMask.value,
+        resource: resourceMask.value,
+        decision: decision.effect,
+        resolution:
+          input.resolution ??
+          (decision.effect === "deny" ? "hard_deny" : "policy"),
+        ruleIds: [...decision.ruleIds].sort(),
+        mode: input.mode ?? "act",
+        approvalMode: input.approvalMode ?? "ask",
+        sandbox: input.sandbox ?? { mode: "off", networkAllowed: false },
+        writableRoots: input.writableRoots ?? [],
+        latencyMs: input.latencyMs ?? 0,
+        reason: reasonMask.value,
+        guard: {
+          schema: GUARD_DECISION_LOG_SCHEMA,
+          seq: record.seq,
+          hash: record.hash,
+          prevHash: record.prevHash,
+          traceId: record.traceId,
+          traceHash: record.traceHash,
+          masking: record.masking,
+        },
+      });
+
+      return record;
+    });
 
   const verify = async (
     verifyOpts: GuardLogVerifyOptions = {},

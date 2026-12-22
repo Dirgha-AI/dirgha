@@ -24,6 +24,14 @@
 
 ### Fixed
 
+- **Concurrent Guard decision-log appends no longer fork the hash chain.**
+  `createGuardDecisionLog()` serializes `append()` calls per log instance and
+  per resolved path within one process, re-reading and verifying file-backed
+  logs under that lock so shared instances chain from the latest record.
+  Failed or signing-rejected appends write no partial record, leave in-memory
+  state unchanged and do not poison later appends. Separate processes writing
+  the same file remain uncoordinated. Covered by
+  `src/safety/guard/__tests__/decision-log-concurrency.test.ts`.
 - **Guard default wiring for product entry points.** The CLI (`dirgha`,
   readline REPL, Ink TUI, `run`, `ask`, `verify`, `resume`), ACP server and
   daemon now construct and share a default Guard decision log
