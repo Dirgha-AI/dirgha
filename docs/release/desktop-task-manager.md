@@ -90,10 +90,14 @@ drift from the root version.
 
 ## DESK-34 — E2E harness environment cleanup
 
-Harness-owned environment variables now use the current `DIRGHA_*` prefix with
-a compatibility shim that still accepts the legacy `DEEPCODE_*` spelling.
+Harness-owned environment variables use the current `DIRGHA_*` prefix only.
+The deprecated `DEEPCODE_*` harness spellings were removed outright: the
+`harnessEnv.ts` / `harness-env.mjs` / `harness_env.py` shims no longer carry an
+alias table, so setting a legacy name has no effect.
 
-| Current name | Legacy fallback |
+Renamed in this cutover (host tooling now reads only the current name):
+
+| Current name | Removed legacy name |
 |---|---|
 | `DIRGHA_TEST_PYTHON` | `DEEPCODE_TEST_PYTHON` |
 | `DIRGHA_WEB_LIVE` | `DEEPCODE_WEB_LIVE` |
@@ -112,22 +116,32 @@ a compatibility shim that still accepts the legacy `DEEPCODE_*` spelling.
 | `DIRGHA_SIDECAR_BOOTSTRAP_PYTHON` | `DEEPCODE_SIDECAR_BOOTSTRAP_PYTHON` |
 | `DIRGHA_SIDECAR_PYTHON` | `DEEPCODE_SIDECAR_PYTHON` |
 | `DIRGHA_TARGET_TRIPLE` | `DEEPCODE_TARGET_TRIPLE` |
+| `DIRGHA_APP_SERVER_PATH` | `DEEPCODE_APP_SERVER_PATH` |
+| `DIRGHA_DATABASE_PATH` | `DEEPCODE_DATABASE_PATH` |
 
 - `desktop/e2e/harnessEnv.ts` is the TypeScript shim used by Playwright specs
   and config; `desktop/scripts/harness-env.mjs` is its Node-script twin;
-  `desktop/scripts/harness_env.py` is the Python twin. All three alias tables
-  are kept identical by test.
-- `run-native-e2e.mjs` now emits `DIRGHA_NATIVE_*` names to Playwright and its
-  stub; `run-python.mjs`, `prepare-sidecar.mjs`, `build-sidecar.py` and
-  `setup-sidecar-env.py` read the current names through the shim.
-- **Not renamed on purpose:** `DEEPCODE_HOME`, `DEEPCODE_SESSIONS_DIR`,
-  `DEEPCODE_DATABASE_PATH` and `DEEPCODE_APP_SERVER_PATH` are the upstream
-  app-server runtime contract handed to the app under test, not harness
-  configuration. They remain unchanged and are documented in the shim.
-- `desktop/src/harnessEnv.test.ts` covers current-over-legacy precedence,
-  required-variable errors, alias-table parity across TS/MJS/Python, and a
-  static audit that no harness file still uses a legacy name except the
-  runtime contract.
+  `desktop/scripts/harness_env.py` is the Python twin. All three list the same
+  current names and are kept identical by test.
+- `run-native-e2e.mjs` now emits `DIRGHA_NATIVE_*`, `DIRGHA_APP_SERVER_PATH`
+  and `DIRGHA_DATABASE_PATH` to Playwright and its stub; `run-python.mjs`,
+  `prepare-sidecar.mjs`, `build-sidecar.py`, `setup-sidecar-env.py` and
+  `measure-sidecar-start.mjs` read the current names only.
+- `desktop/src-tauri/src/sidecar.rs` resolves the production launch override
+  from `DIRGHA_APP_SERVER_PATH` and passes `DIRGHA_DATABASE_PATH` through as
+  `--database`; the old names now fall through to normal discovery.
+- **Not renamed on purpose:** `DEEPCODE_HOME` and `DEEPCODE_SESSIONS_DIR` are
+  read directly by the vendored upstream app-server
+  (`app_server/_upstream/core/config.py`,
+  `app_server/_upstream/core/sessions/store.py`). Renaming them would silently
+  move the runtime home and its sessions, so the launch tooling still hands
+  them to the child and they are documented in the shim.
+- `desktop/src/harnessEnv.test.ts` covers current-name reads, legacy-name
+  rejection, required-variable errors, name-list parity across TS/MJS/Python,
+  and a static audit that no desktop tooling file still uses a removed legacy
+  name (the two runtime-contract names are the only allowed exception).
+- `desktop/scripts/test_build_sidecar.py` proves `read_harness_env` ignores a
+  legacy-only environment and raises on an unknown name.
 
 ## Verification commands
 

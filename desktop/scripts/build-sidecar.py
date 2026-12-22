@@ -304,14 +304,20 @@ def build_hostd(target: str) -> Path:
 def verify_hostd(binary: Path) -> None:
     """Prove the artifact is the real ``dirgha-hostd`` CLI before copying it."""
     request = json.dumps({"schema": "dirgha.exec-env/v1", "env": {}})
-    completed = subprocess.run(
-        [str(binary), "scrub-env"],
-        input=request,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
+    try:
+        completed = subprocess.run(
+            [str(binary), "scrub-env"],
+            input=request,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        # A prebuilt artifact without an execute bit (or the wrong architecture)
+        # fails at spawn time. Report it as a bundling failure with the reason
+        # instead of leaking a bare OSError out of the build.
+        raise RuntimeError(f"cannot run {binary} scrub-env: {error}") from error
     if completed.returncode != 0:
         raise RuntimeError(
             f"{binary} scrub-env exited {completed.returncode}: "

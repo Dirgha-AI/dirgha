@@ -5,10 +5,19 @@
  * router. Everything shared (db, http, guards, events) comes from the scaffold.
  */
 
+import { DEFAULT_LOGIN_LOCKOUT } from "../config.ts";
 import type { AppContext, RequestContext } from "../http/context.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
-import { ApiError, badRequest, conflict, tooManyRequests, unauthorized } from "../http/errors.ts";
+import { ApiError, badRequest, conflict, forbidden, unauthorized } from "../http/errors.ts";
+import { approvalStepUpConfig, stepUpStatus } from "../approvals/step-up.ts";
+import {
+  LoginLockout,
+  emailLockoutKey,
+  ipLockoutKey,
+  repositoryLoginLockoutStore,
+  type LockoutVerdict,
+} from "./lockout.ts";
 import { requireCsrf, requireIdentity } from "../http/guards.ts";
 import { newId } from "../lib/crypto.ts";
 import type { Identity, PublicUser, UserRow, WorkspaceMembershipView } from "../types.ts";
@@ -24,8 +33,6 @@ import {
 } from "./sessions.ts";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
-const LOGIN_ATTEMPT_LIMIT = 10;
-const LOGIN_ATTEMPT_WINDOW_MS = 60_000;
 
 function normalizeEmail(raw: string): string {
   const email = raw.trim().toLowerCase();
@@ -69,9 +76,25 @@ function visibleWorkspaces(ctx: RequestContext, identity: Identity): WorkspaceMe
   return [{ ...workspace, role: identity.role }];
 }
 
+/** A 429 with `Retry-After`; the header is set before the error is thrown. */
+function lockoutError(request: RequestContext, verdict: LockoutVerdict): ApiError {
+  request.res.setHeader("retry-after", String(verdict.retryAfterSeconds));
+  const unavailable = verdict.reason === "store_unavailable";
+  return new ApiError(
+    429,
+    unavailable ? "lockout_unavailable" : "account_locked",
+    unavailable
+      ? "Login lockout state is unavailable; refusing the attempt"
+      : "Too many failed login attempts; try again later",
+    { retryAfterSeconds: verdict.retryAfterSeconds },
+  );
+}
+
 export function registerAuthRoutes(router: Router, ctx: AppContext): void {
-  /** Failed login timestamps per email+IP, scoped to this app instance. */
-  const loginFailures = new Map<string, number[]>();
+  const lockoutConfig = ctx.config.loginLockout ?? DEFAULT_LOGIN_LOCKOUT;
+  const loginLockout = new LoginLockout(lockoutConfig, {
+    store: repositoryLoginLockoutStore(ctx.repo),
+  });
 
   router.post("/api/v1/auth/register", async (request) => {
     const email = normalizeEmail(requireString(request.body, "email", { maxLength: 254 }));
@@ -129,22 +152,31 @@ export function registerAuthRoutes(router: Router, ctx: AppContext): void {
     const password = rawPassword(request.body, "password");
 
     const now = request.now();
-    const limitKey = `${email}|${clientIp(request)}`;
-    const recent = (loginFailures.get(limitKey) ?? []).filter(
-      (at) => now.getTime() - at < LOGIN_ATTEMPT_WINDOW_MS,
-    );
-    if (recent.length >= LOGIN_ATTEMPT_LIMIT) {
-      loginFailures.set(limitKey, recent);
-      throw tooManyRequests("Too many failed login attempts; try again in a minute");
+    const nowMs = now.getTime();
+    const emailKey = emailLockoutKey(email);
+    const ipKey = ipLockoutKey(clientIp(request));
+
+    if (lockoutConfig.enabled) {
+      const verdicts = [loginLockout.check(emailKey, nowMs), loginLockout.check(ipKey, nowMs)];
+      const locked = verdicts
+        .filter((verdict) => verdict.locked)
+        .sort((left, right) => right.retryAfterSeconds - left.retryAfterSeconds)[0];
+      if (locked) throw lockoutError(request, locked);
     }
 
     const found = request.repo.userByEmail(email);
     if (!found || !verifyPassword(password, found.passwordHash)) {
-      recent.push(now.getTime());
-      loginFailures.set(limitKey, recent);
+      if (lockoutConfig.enabled) {
+        const emailVerdict = loginLockout.recordFailure(emailKey, lockoutConfig.emailLimit, nowMs);
+        const ipVerdict = loginLockout.recordFailure(ipKey, lockoutConfig.ipLimit, nowMs);
+        const locked = emailVerdict.locked ? emailVerdict : ipVerdict;
+        if (locked.locked) throw lockoutError(request, locked);
+      }
       throw invalidCredentials();
     }
-    loginFailures.delete(limitKey);
+    // A success clears the email bucket only: a known-good account must not be
+    // able to reset an IP bucket an attacker is filling.
+    if (lockoutConfig.enabled) loginLockout.clear(emailKey);
 
     // A second factor is required before any session exists. The challenge is
     // single use and short lived; the password step itself sets no cookie.
@@ -194,6 +226,61 @@ export function registerAuthRoutes(router: Router, ctx: AppContext): void {
       body: {
         user: toPublicUser(user),
         workspaces: visibleWorkspaces(request, identity),
+        stepUp:
+          identity.kind === "session" && identity.sessionId
+            ? stepUpStatus(request.repo, identity.sessionId, request.config, request.now())
+            : { active: false, verifiedAt: null, expiresAt: null, method: null },
+      },
+    };
+  });
+
+  /**
+   * Re-authenticate the current browser session. The timestamp is persisted on
+   * `sessions`, so high-risk approvals can require it to be recent. API tokens
+   * cannot step up: a token is not a human re-authentication.
+   */
+  router.post("/api/v1/auth/step-up", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    if (identity.kind !== "session" || !identity.sessionId) {
+      throw forbidden("Step-up requires a browser session, not an API token");
+    }
+    const password = rawPassword(request.body, "password");
+    const user = request.repo.userById(identity.userId);
+    if (!user) throw unauthorized();
+
+    const now = request.now();
+    const nowMs = now.getTime();
+    const emailKey = emailLockoutKey(user.email);
+    const ipKey = ipLockoutKey(clientIp(request));
+    if (lockoutConfig.enabled) {
+      const verdicts = [loginLockout.check(emailKey, nowMs), loginLockout.check(ipKey, nowMs)];
+      const locked = verdicts
+        .filter((verdict) => verdict.locked)
+        .sort((left, right) => right.retryAfterSeconds - left.retryAfterSeconds)[0];
+      if (locked) throw lockoutError(request, locked);
+    }
+    if (!verifyPassword(password, user.passwordHash)) {
+      if (lockoutConfig.enabled) {
+        const emailVerdict = loginLockout.recordFailure(emailKey, lockoutConfig.emailLimit, nowMs);
+        const ipVerdict = loginLockout.recordFailure(ipKey, lockoutConfig.ipLimit, nowMs);
+        const locked = emailVerdict.locked ? emailVerdict : ipVerdict;
+        if (locked.locked) throw lockoutError(request, locked);
+      }
+      throw invalidCredentials();
+    }
+    if (lockoutConfig.enabled) loginLockout.clear(emailKey);
+    request.repo.markSessionStepUp(identity.sessionId, now.toISOString(), "password");
+    const ttlSeconds = approvalStepUpConfig(request.config).ttlSeconds;
+    return {
+      body: {
+        stepUp: {
+          active: true,
+          verifiedAt: now.toISOString(),
+          expiresAt: new Date(nowMs + ttlSeconds * 1000).toISOString(),
+          method: "password",
+          ttlSeconds,
+        },
       },
     };
   });

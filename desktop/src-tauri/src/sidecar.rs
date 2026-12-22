@@ -661,15 +661,15 @@ fn response_result(message: &Value) -> PendingResult {
 }
 
 fn resolve_launch_spec(app: &AppHandle) -> Result<LaunchSpec, BridgeError> {
-    if let Some(configured) = env::var_os("DEEPCODE_APP_SERVER_PATH") {
+    if let Some(configured) = env::var_os("DIRGHA_APP_SERVER_PATH") {
         let path = PathBuf::from(configured);
         if path.is_file() {
-            return Ok(binary_launch(path, "DEEPCODE_APP_SERVER_PATH"));
+            return Ok(binary_launch(path, "DIRGHA_APP_SERVER_PATH"));
         }
         return Err(BridgeError::new(
             "SIDECAR_NOT_FOUND",
             format!(
-                "DEEPCODE_APP_SERVER_PATH does not point to a file: {}",
+                "DIRGHA_APP_SERVER_PATH does not point to a file: {}",
                 path.display()
             ),
             false,
@@ -749,7 +749,7 @@ fn binary_launch(program: PathBuf, source: &str) -> LaunchSpec {
 }
 
 fn database_args() -> Vec<String> {
-    env::var_os("DEEPCODE_DATABASE_PATH")
+    env::var_os("DIRGHA_DATABASE_PATH")
         .filter(|value| !value.is_empty())
         .map(|value| {
             vec![
