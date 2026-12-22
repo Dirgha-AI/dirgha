@@ -5,13 +5,44 @@ get", not "what does my dev branch do".
 
 ## Why this exists
 
-`dirgha --version` on the author's host took 10.4 s (first call) and 9.8 s (warm) against a stale
-global install of `1.33.24`, while the release under test was `2.1.9`. Two consequences:
+`dirgha --version` on the author's host once took 10.4 s (first call) and 9.8 s (warm). That number
+was **not** the release under test: it came from a stale global install of `1.33.24` while the
+release under test was `2.1.9`. Two consequences, both still worth keeping:
 
 1. Any run through a bare `dirgha` on `PATH` may be measuring a different binary than the release
    under test. Always pass `-CliPath` explicitly.
-2. "Fast CLI" is currently false by an order of magnitude, and the cause is visible in source: eager
-   imports in `src/cli/main.ts` and `src/subcommands/index.ts`.
+2. The startup cost that did exist was eager imports in `src/cli/main.ts` and
+   `src/cli/subcommands/index.ts`. That cause is **fixed**: the subcommand barrel is now a
+   manifest-only module (`SUBCOMMAND_MANIFEST` + `loadSubcommand()`, no static subcommand
+   imports), `main.ts` stages the agent loop, tools, providers, MCP, gateway and TUI behind
+   `await import()`, and `bin/dirgha.mjs` answers `--version` from `package.json` before any
+   `dist/` module is imported. `src/cli/__tests__/startup-lazy.test.ts` guards that shape
+   statically so it cannot regress silently.
+
+Re-measure before quoting a number. Do not carry the 10.4 s / 9.8 s figures forward — they describe a
+different binary and a pre-fix source tree.
+
+## Measured on this host, with its caveats
+
+Measured on `2.2.8`, Linux x86_64, Node v22.23.5, **2 vCPU**, load average **11.9 / 7.7** during the
+run (the host runs other agents). Interleaved samples, 5-7 runs:
+
+| Workload | Wall samples (s) | Median wall (s) |
+|---|---|---|
+| bare `node -e ""` (control) | 0.40, 0.49, 1.01, 1.01, 1.12, 1.12 | ~1.01 |
+| `node bin/dirgha.mjs --version` | 0.38, 0.77, 0.91, 1.40, 1.61 | 0.91 |
+
+Read this the only way it can be read: **bare Node with no user code is already ~1 s here**, so the
+CLI is within noise of "start Node and print a line". Wall-clock latency on a 2-vCPU box at load 14
+cannot certify anything about the CLI — it certifies the neighbours. Two defensible methods:
+
+- **CPU time minus the bare-Node control**: `/usr/bin/time -f "%e %U %S"`, subtract `user+sys` of
+  `node -e ""` from `user+sys` of the CLI. This is what `bench/cli-startup-probe.sh` reports as
+  `overheadCpuS`.
+- **A quiet host** (or a clean VM) for wall-clock and p95 claims. A single good run proves nothing.
+
+Use `bench/cli-startup-probe.sh` on Linux/macOS; it mirrors the fields below, records the load
+average, and always prints the bare-Node control next to the CLI so the two cannot be confused.
 
 ## Usage
 
