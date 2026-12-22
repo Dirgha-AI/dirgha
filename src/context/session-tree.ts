@@ -20,6 +20,8 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { UsageTotal } from "../kernel/types.js";
 import { streamJsonl, type SessionStore } from "./session.js";
+import { gatePersistedTextForRead } from "./memory-content-guard.js";
+import { redactMemoryText } from "./memory-policy.js";
 
 export interface SessionTreeMeta {
   id: string;
@@ -56,6 +58,12 @@ const IDLE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 function emptyUsage(): UsageTotal {
   return { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 };
+}
+
+/** Gate a display-only session label; `null` means "withheld or absent". */
+function gateSessionLabel(label: string | null, surface: string): string | null {
+  if (label === null) return null;
+  return gatePersistedTextForRead(redactMemoryText(label), surface);
 }
 
 /** Load every session in the store and build the lineage forest. */
@@ -109,9 +117,11 @@ export async function loadSessionForest(store: SessionStore): Promise<SessionFor
     const fallback = info?.mtime.toISOString() ?? new Date(0).toISOString();
     metas.push({
       id,
-      title,
+      // Titles/branch names are display text; the raw JSONL stream is a
+      // low-level parser, so the display gate runs here.
+      title: gateSessionLabel(title, "session tree title"),
       parentId,
-      branchName,
+      branchName: gateSessionLabel(branchName, "session tree branch"),
       createdAt: createdAt ?? fallback,
       updatedAt: updatedAt ?? fallback,
       entryCount,
