@@ -1,5 +1,6 @@
 {
   "schema": "dirgha.receipt-trust-vectors/v1",
+  "clock": "2026-12-22T00:00:00Z",
   "trust_store": {
     "schema": "dirgha.trust-store/v1",
     "keys": [
@@ -85,7 +86,7 @@
       "nonce": "566973de4ff01b7c17867bea7bb3eb75",
       "signature": "p5oQ7miFLqp9kHvneN7QwpUnlws7BUqMKmKPw+5HAMr+JiZgSg2su41s9+SPgy81qSrnOehqB/qOaqAL6JbPAw=="
     },
-    "future_not_before_ok": {
+    "future_not_before_rejected": {
       "schema": "dirgha.receipt/v1",
       "kind": "run-record",
       "key_id": "trust-2026-03",
@@ -95,8 +96,8 @@
       },
       "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
       "issued_at": "2026-12-22T00:00:00Z",
-      "nonce": "fe66f68382a9937f0e7a3ddfe54b769c",
-      "signature": "cl7akk3iFGVSRzsljH/DZFYG+1CzL8Mg6XecErX3JOiedVivHjEcKIy1DxJxsR4d6XdADnFMzae6Gmu5Ab/uAA=="
+      "nonce": "d01f18af5ab2cb216dc0008484aed7d0",
+      "signature": "tM1FfIbOBlAe7MK9mPQ+Rlg9GHqIgKNDPrdbEm6oTdKmsod8IqeC4fYtj4Y6MNSL0Cq8eb7LnYb/DOMsFBzqAQ=="
     },
     "tampered_signature": {
       "schema": "dirgha.receipt/v1",
@@ -133,11 +134,11 @@
       "reason": "unknown_key_id",
       "key_id": "trust-2099-absent"
     },
-    "future_not_before_ok": {
-      "ok": true,
-      "reason": "ok",
+    "future_not_before_rejected": {
+      "ok": false,
+      "reason": "key_not_yet_valid",
       "key_id": "trust-2026-03",
-      "note": "neither engine compares not_before to a clock; callers own that policy"
+      "note": "the corpus clock (2026-12-22) precedes not_before (2027-01-01)"
     },
     "tampered_signature": {
       "ok": false,

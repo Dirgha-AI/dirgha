@@ -39,7 +39,12 @@ import {
   verifyReceipt,
   type ReceiptVerifyOptions,
 } from "./receipt.js";
-import { normalizeKeyResolver } from "./trust-store.js";
+import {
+  clockMicros,
+  keyClockError,
+  normalizeKeyResolver,
+  INVALID_CLOCK,
+} from "./trust-store.js";
 
 export const AUDIT_ENTRY_SOURCE_SCHEMA = "dirgha.audit-entry/1" as const;
 
@@ -231,6 +236,14 @@ export function verifyLegacyDecisionReceipt(
       if (!entry) return legacyFail("legacy-decision", "unknown_key_id");
       if (entry.status === "revoked") {
         return legacyFail("legacy-decision", "key_revoked", { key_id: entry.keyId });
+      }
+      const nowMicros = clockMicros(options.now ?? new Date());
+      if (nowMicros === null) {
+        return legacyFail("legacy-decision", INVALID_CLOCK, { key_id: entry.keyId });
+      }
+      const clockError = keyClockError(entry, nowMicros);
+      if (clockError !== null) {
+        return legacyFail("legacy-decision", clockError, { key_id: entry.keyId });
       }
       if (options.keyId !== undefined && options.keyId !== entry.keyId) {
         return legacyFail("legacy-decision", "key_id_mismatch", { key_id: entry.keyId });

@@ -14,6 +14,16 @@
 //! [`ReceiptError::UnknownKeyId`] rather than falling back to any key carried
 //! by the receipt.
 //!
+//! # Receipt freshness is opt-in
+//!
+//! Key validity answers "was the key usable at verification time?". A separate
+//! [`ReceiptFreshnessPolicy`] answers "is the receipt itself recent enough?".
+//! Without a policy `issued_at` is only shape-checked, exactly like TS; with
+//! one, an age greater than `max_age_micros` is [`ReceiptError::ReceiptExpired`]
+//! and an `issued_at` more than `future_skew_micros` ahead of the clock is
+//! [`ReceiptError::ReceiptNotYetValid`]. Equality is a boundary on both sides.
+//! The TS `maxAgeSeconds` / `futureSkewSeconds` options are the same contract.
+//!
 //! # Stricter than the TS verifier, never looser
 //!
 //! * `nonce` must be at least 16 characters, the documented schema minimum
@@ -70,22 +80,291 @@ pub enum ReceiptKeyStatus {
 }
 
 /// One trusted receipt key: the `dirgha.trust-store/v1` record shape the
-/// verifier needs (id, raw Ed25519 public key, status).
+/// verifier needs (id, raw Ed25519 public key, status) plus the optional
+/// `not_before` / `revoked_at` metadata the clock policy reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiptKeyRecord {
     pub key_id: String,
     pub public_key: [u8; 32],
     pub status: ReceiptKeyStatus,
+    pub not_before: Option<String>,
+    pub revoked_at: Option<String>,
 }
 
 impl ReceiptKeyRecord {
     pub fn active(key_id: impl Into<String>, public_key: [u8; 32]) -> Self {
-        Self { key_id: key_id.into(), public_key, status: ReceiptKeyStatus::Active }
+        Self {
+            key_id: key_id.into(),
+            public_key,
+            status: ReceiptKeyStatus::Active,
+            not_before: None,
+            revoked_at: None,
+        }
     }
 
     pub fn revoked(key_id: impl Into<String>, public_key: [u8; 32]) -> Self {
-        Self { key_id: key_id.into(), public_key, status: ReceiptKeyStatus::Revoked }
+        Self {
+            key_id: key_id.into(),
+            public_key,
+            status: ReceiptKeyStatus::Revoked,
+            not_before: None,
+            revoked_at: None,
+        }
     }
+
+    /// Attach a `not_before` stamp (the clock policy then enforces it).
+    pub fn with_not_before(mut self, value: impl Into<String>) -> Self {
+        self.not_before = Some(value.into());
+        self
+    }
+
+    /// Attach a `revoked_at` stamp (the clock policy then enforces it).
+    pub fn with_revoked_at(mut self, value: impl Into<String>) -> Self {
+        self.revoked_at = Some(value.into());
+        self
+    }
+}
+
+/// The first clock-policy failure for a resolved key, if any.
+///
+/// Precedence is fixed and shared with TS: malformed metadata, then
+/// `revoked_at`, then `not_before`. Status (`revoked`) is checked by the caller
+/// before this and stays authoritative.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyClockError {
+    InvalidTimestamp,
+    Revoked,
+    NotYetValid,
+}
+
+/// Parse an RFC 3339 timestamp to integer microseconds since the Unix epoch.
+///
+/// Accepted form: `YYYY-MM-DDTHH:MM:SS[.frac](Z|+HH:MM|-HH:MM)`. The fraction
+/// is truncated to six digits; leap seconds (`:60`) and out-of-range dates are
+/// rejected. `None` means malformed, so callers fail closed instead of
+/// guessing. Mirrors `parseTimestampMicros` in `src/receipts/trust-store.ts`.
+pub fn parse_timestamp_micros(value: &str) -> Option<i64> {
+    let bytes = value.as_bytes();
+    // Shortest accepted form: YYYY-MM-DDTHH:MM:SSZ (20 bytes).
+    if bytes.len() < 20 {
+        return None;
+    }
+    let year = parse_fixed_digits(bytes, 0, 4)?;
+    if bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' {
+        return None;
+    }
+    let month = parse_fixed_digits(bytes, 5, 2)?;
+    let day = parse_fixed_digits(bytes, 8, 2)?;
+    if bytes[13] != b':' || bytes[16] != b':' {
+        return None;
+    }
+    let hour = parse_fixed_digits(bytes, 11, 2)?;
+    let minute = parse_fixed_digits(bytes, 14, 2)?;
+    let second = parse_fixed_digits(bytes, 17, 2)?;
+    if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
+        return None;
+    }
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let mut index = 19;
+    let mut fraction_micros = 0i64;
+    if bytes.get(index) == Some(&b'.') {
+        index += 1;
+        let start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index == start {
+            return None;
+        }
+        for (slot, digit) in bytes[start..index].iter().take(6).enumerate() {
+            fraction_micros += i64::from(digit - b'0') * 10i64.pow(5 - slot as u32);
+        }
+    }
+    let offset_seconds = match bytes.get(index) {
+        Some(b'Z') => {
+            index += 1;
+            0
+        }
+        Some(sign @ (b'+' | b'-')) => {
+            let sign = if *sign == b'-' { -1 } else { 1 };
+            let offset_hours = parse_fixed_digits(bytes, index + 1, 2)?;
+            if bytes.get(index + 3) != Some(&b':') {
+                return None;
+            }
+            let offset_minutes = parse_fixed_digits(bytes, index + 4, 2)?;
+            if offset_hours > 23 || offset_minutes > 59 {
+                return None;
+            }
+            index += 6;
+            sign * (offset_hours * 3600 + offset_minutes * 60)
+        }
+        _ => return None,
+    };
+    if index != bytes.len() {
+        return None;
+    }
+    let seconds = days_from_civil(year, month, day) * 86_400
+        + hour * 3600
+        + minute * 60
+        + second
+        - offset_seconds;
+    Some(seconds * 1_000_000 + fraction_micros)
+}
+
+fn parse_fixed_digits(bytes: &[u8], start: usize, length: usize) -> Option<i64> {
+    let mut value = 0i64;
+    for byte in bytes.get(start..start + length)? {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        value = value * 10 + i64::from(byte - b'0');
+    }
+    Some(value)
+}
+
+fn is_leap_year(year: i64) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    const LENGTHS: [i64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if month == 2 && is_leap_year(year) {
+        29
+    } else {
+        LENGTHS[(month - 1) as usize]
+    }
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date (Hinnant's algorithm).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = year - if month <= 2 { 1 } else { 0 };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let day_of_era =
+        year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// Explicit `issued_at` freshness policy, mirrored by the TS
+/// `ReceiptFreshnessPolicy`.
+///
+/// `max_age_micros` is opt-in: without a policy the verifier never compares
+/// `issued_at` to the clock (backward compatible). `future_skew_micros` bounds
+/// how far `issued_at` may lead the clock; the default is zero, so any future
+/// stamp fails closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReceiptFreshnessPolicy {
+    pub max_age_micros: i64,
+    pub future_skew_micros: i64,
+}
+
+impl ReceiptFreshnessPolicy {
+    /// Build a policy from whole seconds, failing closed on overflow instead of
+    /// silently wrapping (TS rejects any non-safe-integer microsecond value).
+    pub fn new(max_age_seconds: u64, future_skew_seconds: u64) -> Result<Self, ReceiptError> {
+        fn to_micros(seconds: u64) -> Option<i64> {
+            seconds
+                .checked_mul(1_000_000)
+                .and_then(|value| i64::try_from(value).ok())
+        }
+        let max_age_micros = to_micros(max_age_seconds).ok_or(
+            ReceiptError::InvalidFreshnessPolicy(
+                "max_age_seconds exceeds the microsecond range",
+            ),
+        )?;
+        let future_skew_micros = to_micros(future_skew_seconds).ok_or(
+            ReceiptError::InvalidFreshnessPolicy(
+                "future_skew_seconds exceeds the microsecond range",
+            ),
+        )?;
+        Ok(Self {
+            max_age_micros,
+            future_skew_micros,
+        })
+    }
+}
+
+/// First freshness failure for a canonical receipt's `issued_at`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiptFreshnessError {
+    InvalidIssuedAt,
+    NotYetValid,
+    Expired,
+}
+
+/// First freshness failure for `issued_at` at `clock_micros`, or `None`.
+///
+/// A malformed stamp is [`ReceiptFreshnessError::InvalidIssuedAt`]. An instant
+/// ahead of the clock by more than `future_skew_micros` is
+/// [`ReceiptFreshnessError::NotYetValid`]; an age greater than
+/// `max_age_micros` is [`ReceiptFreshnessError::Expired`]. Equality is a
+/// boundary: exactly `max_age` old is fresh, exactly `future_skew` ahead is
+/// valid. Mirrors `receiptFreshnessError` in `src/receipts/freshness.ts`.
+pub fn receipt_freshness_error(
+    issued_at: &str,
+    clock_micros: i64,
+    policy: &ReceiptFreshnessPolicy,
+) -> Option<ReceiptFreshnessError> {
+    let issued_micros = match parse_timestamp_micros(issued_at) {
+        Some(value) => value,
+        None => return Some(ReceiptFreshnessError::InvalidIssuedAt),
+    };
+    let age_micros = clock_micros - issued_micros;
+    if age_micros < 0 {
+        let ahead_micros = issued_micros.saturating_sub(clock_micros);
+        return (ahead_micros > policy.future_skew_micros)
+            .then_some(ReceiptFreshnessError::NotYetValid);
+    }
+    (age_micros > policy.max_age_micros).then_some(ReceiptFreshnessError::Expired)
+}
+
+/// Current wall clock in microseconds; only the default (non-injected) path
+/// uses it, so tests and the vector corpus stay deterministic.
+pub fn system_timestamp_micros() -> i64 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(elapsed) => {
+            elapsed.as_secs() as i64 * 1_000_000 + i64::from(elapsed.subsec_micros())
+        }
+        Err(error) => {
+            let elapsed = error.duration();
+            -(elapsed.as_secs() as i64 * 1_000_000 + i64::from(elapsed.subsec_micros()))
+        }
+    }
+}
+
+/// First clock-policy failure for a resolved key at `clock_micros`, or `None`.
+///
+/// A key is valid exactly at its `not_before` and already revoked exactly at
+/// its `revoked_at`; a malformed stamp fails closed before either comparison.
+pub fn key_clock_error(
+    record: &ReceiptKeyRecord,
+    clock_micros: i64,
+) -> Option<KeyClockError> {
+    let not_before = match record.not_before.as_deref() {
+        Some(value) => Some(parse_timestamp_micros(value)),
+        None => None,
+    };
+    let revoked_at = match record.revoked_at.as_deref() {
+        Some(value) => Some(parse_timestamp_micros(value)),
+        None => None,
+    };
+    if matches!(not_before, Some(None)) || matches!(revoked_at, Some(None)) {
+        return Some(KeyClockError::InvalidTimestamp);
+    }
+    if let Some(Some(at)) = revoked_at {
+        if clock_micros >= at {
+            return Some(KeyClockError::Revoked);
+        }
+    }
+    if let Some(Some(from)) = not_before {
+        if clock_micros < from {
+            return Some(KeyClockError::NotYetValid);
+        }
+    }
+    None
 }
 
 /// What a successful verification proves about the receipt.
@@ -121,6 +400,20 @@ pub enum ReceiptError {
     UnknownKeyId(String),
     #[error("key_revoked: '{0}' is revoked")]
     KeyRevoked(String),
+    #[error("key_not_yet_valid: '{0}' is before its not_before")]
+    KeyNotYetValid(String),
+    #[error("invalid_key_timestamp: '{0}' has an unparseable not_before/revoked_at")]
+    InvalidKeyTimestamp(String),
+    #[error("invalid_clock: '{0}' is not an RFC 3339 timestamp")]
+    InvalidClock(String),
+    #[error("receipt_expired: issued_at is older than the configured maximum age")]
+    ReceiptExpired,
+    #[error("receipt_not_yet_valid: issued_at is ahead of the verification clock")]
+    ReceiptNotYetValid,
+    #[error("invalid_issued_at: '{0}' is not an RFC 3339 timestamp")]
+    InvalidIssuedAt(String),
+    #[error("invalid_freshness_policy: {0}")]
+    InvalidFreshnessPolicy(&'static str),
     #[error("kind_payload_mismatch: '{0}' payload does not carry this kind's marker")]
     KindPayloadMismatch(String),
     #[error("malformed_receipt: canonicalization failed: {0}")]
@@ -140,6 +433,13 @@ impl ReceiptError {
             Self::SignatureInvalid => "signature_invalid",
             Self::UnknownKeyId(_) => "unknown_key_id",
             Self::KeyRevoked(_) => "key_revoked",
+            Self::KeyNotYetValid(_) => "key_not_yet_valid",
+            Self::InvalidKeyTimestamp(_) => "invalid_key_timestamp",
+            Self::InvalidClock(_) => "invalid_clock",
+            Self::ReceiptExpired => "receipt_expired",
+            Self::ReceiptNotYetValid => "receipt_not_yet_valid",
+            Self::InvalidIssuedAt(_) => "invalid_issued_at",
+            Self::InvalidFreshnessPolicy(_) => "invalid_freshness_policy",
             Self::KindPayloadMismatch(_) => KIND_PAYLOAD_MISMATCH,
         }
     }
@@ -225,15 +525,63 @@ fn non_empty_string(object: &Map<String, Value>, field: &str) -> Result<String, 
     }
 }
 
-/// Verify a parsed `dirgha.receipt/v1` document against a trusted key set.
+/// Verify a parsed `dirgha.receipt/v1` document against a trusted key set at
+/// the current wall clock.
 ///
 /// Checks the exact field set, the documented field shapes, the
-/// `payload_sha256` binding and the Ed25519 signature over the JCS bytes of
-/// every member except `signature`. Fails closed with a named
-/// [`ReceiptError`]; never panics on malformed input.
+/// `payload_sha256` binding, the key clock policy and the Ed25519 signature
+/// over the JCS bytes of every member except `signature`. Fails closed with a
+/// named [`ReceiptError`]; never panics on malformed input.
 pub fn verify_canonical_receipt(
     receipt: &Value,
     keys: &[ReceiptKeyRecord],
+) -> Result<VerifiedReceipt, ReceiptError> {
+    verify_canonical_receipt_at(receipt, keys, system_timestamp_micros(), None)
+}
+
+/// Verify at the current wall clock under an explicit freshness policy.
+///
+/// The policy is opt-in; [`verify_canonical_receipt`] never checks
+/// `issued_at` against the clock.
+pub fn verify_canonical_receipt_with_policy(
+    receipt: &Value,
+    keys: &[ReceiptKeyRecord],
+    policy: &ReceiptFreshnessPolicy,
+) -> Result<VerifiedReceipt, ReceiptError> {
+    verify_canonical_receipt_at(receipt, keys, system_timestamp_micros(), Some(policy))
+}
+
+/// Verify at an injected RFC 3339 clock. The clock is parsed by
+/// [`parse_timestamp_micros`]; a malformed clock fails closed as
+/// [`ReceiptError::InvalidClock`] instead of falling back to wall time.
+pub fn verify_canonical_receipt_with_clock(
+    receipt: &Value,
+    keys: &[ReceiptKeyRecord],
+    clock: &str,
+) -> Result<VerifiedReceipt, ReceiptError> {
+    let clock_micros = parse_timestamp_micros(clock)
+        .ok_or_else(|| ReceiptError::InvalidClock(clock.to_owned()))?;
+    verify_canonical_receipt_at(receipt, keys, clock_micros, None)
+}
+
+/// Verify at an injected RFC 3339 clock under an explicit freshness policy.
+/// A malformed clock fails closed before any comparison.
+pub fn verify_canonical_receipt_with_clock_and_policy(
+    receipt: &Value,
+    keys: &[ReceiptKeyRecord],
+    clock: &str,
+    policy: &ReceiptFreshnessPolicy,
+) -> Result<VerifiedReceipt, ReceiptError> {
+    let clock_micros = parse_timestamp_micros(clock)
+        .ok_or_else(|| ReceiptError::InvalidClock(clock.to_owned()))?;
+    verify_canonical_receipt_at(receipt, keys, clock_micros, Some(policy))
+}
+
+fn verify_canonical_receipt_at(
+    receipt: &Value,
+    keys: &[ReceiptKeyRecord],
+    clock_micros: i64,
+    freshness: Option<&ReceiptFreshnessPolicy>,
 ) -> Result<VerifiedReceipt, ReceiptError> {
     let object = receipt
         .as_object()
@@ -261,7 +609,7 @@ pub fn verify_canonical_receipt(
         return Err(ReceiptError::MalformedReceipt("kind must match ^[a-z][a-z0-9._-]*$"));
     }
     let key_id = non_empty_string(object, "key_id")?;
-    let _issued_at = non_empty_string(object, "issued_at")?;
+    let issued_at = non_empty_string(object, "issued_at")?;
     let nonce = non_empty_string(object, "nonce")?;
     if nonce.chars().count() < 16 {
         return Err(ReceiptError::MalformedReceipt("nonce must be at least 16 characters"));
@@ -297,6 +645,18 @@ pub fn verify_canonical_receipt(
     if record.status == ReceiptKeyStatus::Revoked {
         return Err(ReceiptError::KeyRevoked(record.key_id.clone()));
     }
+    match key_clock_error(record, clock_micros) {
+        Some(KeyClockError::InvalidTimestamp) => {
+            return Err(ReceiptError::InvalidKeyTimestamp(record.key_id.clone()));
+        }
+        Some(KeyClockError::Revoked) => {
+            return Err(ReceiptError::KeyRevoked(record.key_id.clone()));
+        }
+        Some(KeyClockError::NotYetValid) => {
+            return Err(ReceiptError::KeyNotYetValid(record.key_id.clone()));
+        }
+        None => {}
+    }
     let verifying_key = VerifyingKey::from_bytes(&record.public_key)
         .map_err(|_| ReceiptError::SignatureInvalid)?;
 
@@ -314,6 +674,21 @@ pub fn verify_canonical_receipt(
     if let Some(reason) = receipt_kind_binding_error(&kind, payload) {
         debug_assert_eq!(reason, KIND_PAYLOAD_MISMATCH);
         return Err(ReceiptError::KindPayloadMismatch(kind));
+    }
+
+    // 6. Freshness runs only after the receipt is authentic and well-formed, so
+    //    a time-based reason is never reported for an unverified receipt.
+    if let Some(policy) = freshness {
+        match receipt_freshness_error(&issued_at, clock_micros, policy) {
+            Some(ReceiptFreshnessError::InvalidIssuedAt) => {
+                return Err(ReceiptError::InvalidIssuedAt(issued_at));
+            }
+            Some(ReceiptFreshnessError::NotYetValid) => {
+                return Err(ReceiptError::ReceiptNotYetValid);
+            }
+            Some(ReceiptFreshnessError::Expired) => return Err(ReceiptError::ReceiptExpired),
+            None => {}
+        }
     }
 
     Ok(VerifiedReceipt {
@@ -336,6 +711,18 @@ pub fn verify_canonical_receipt_json(
     let receipt: Value = serde_json::from_str(text)
         .map_err(|error| ReceiptError::InvalidJson(error.to_string()))?;
     verify_canonical_receipt(&receipt, keys)
+}
+
+/// Parse and verify at an injected RFC 3339 clock (see
+/// [`verify_canonical_receipt_with_clock`]).
+pub fn verify_canonical_receipt_json_with_clock(
+    text: &str,
+    keys: &[ReceiptKeyRecord],
+    clock: &str,
+) -> Result<VerifiedReceipt, ReceiptError> {
+    let receipt: Value = serde_json::from_str(text)
+        .map_err(|error| ReceiptError::InvalidJson(error.to_string()))?;
+    verify_canonical_receipt_with_clock(&receipt, keys, clock)
 }
 
 #[cfg(test)]
@@ -457,6 +844,29 @@ mod tests {
             verify_canonical_receipt(&base, &revoked).unwrap_err(),
             ReceiptError::KeyRevoked("k".to_string())
         );
+    }
+
+    #[test]
+    fn key_clock_policy_is_ordered_and_boundary_exact() {
+        let clock = parse_timestamp_micros("2026-12-22T00:00:00Z").unwrap();
+        let active = ReceiptKeyRecord::active("k", [7; 32]);
+        assert_eq!(key_clock_error(&active, clock), None);
+        let equal = active.clone().with_not_before("2026-12-22T00:00:00Z");
+        assert_eq!(key_clock_error(&equal, clock), None);
+        let future = active.clone().with_not_before("2026-12-22T00:00:01Z");
+        assert_eq!(key_clock_error(&future, clock), Some(KeyClockError::NotYetValid));
+        let revoked_at = active.clone().with_revoked_at("2026-12-22T00:00:00Z");
+        assert_eq!(key_clock_error(&revoked_at, clock), Some(KeyClockError::Revoked));
+        let not_yet_revoked = active.clone().with_revoked_at("2026-12-22T00:00:01Z");
+        assert_eq!(key_clock_error(&not_yet_revoked, clock), None);
+        // Revocation wins over a future not_before; a malformed stamp wins over both.
+        let both = active
+            .clone()
+            .with_not_before("2026-12-23T00:00:00Z")
+            .with_revoked_at("2026-12-21T00:00:00Z");
+        assert_eq!(key_clock_error(&both, clock), Some(KeyClockError::Revoked));
+        let malformed = active.clone().with_not_before("nope");
+        assert_eq!(key_clock_error(&malformed, clock), Some(KeyClockError::InvalidTimestamp));
     }
 
     #[test]

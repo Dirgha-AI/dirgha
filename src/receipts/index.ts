@@ -55,10 +55,17 @@ export {
   type CryptoKeyInput,
 } from "./canonical.js";
 export {
+  INVALID_CLOCK,
+  INVALID_KEY_TIMESTAMP,
+  KEY_NOT_YET_VALID,
+  KEY_REVOKED,
   TrustStore,
   TrustStoreError,
+  clockMicros,
+  keyClockError,
   keyResolverFromLookup,
   normalizeKeyResolver,
+  parseTimestampMicros,
   type KeyStatus,
   type ReceiptKeyLookup,
   type ReceiptKeyRecord,
@@ -92,6 +99,17 @@ export {
   type SignReceiptOptions,
   type VerifyProfile,
 } from "./receipt.js";
+export {
+  INVALID_FRESHNESS_POLICY,
+  INVALID_ISSUED_AT,
+  RECEIPT_EXPIRED,
+  RECEIPT_NOT_YET_VALID,
+  normalizeFreshnessPolicy,
+  receiptFreshnessError,
+  type FreshnessPolicyResult,
+  type ReceiptFreshnessOptions,
+  type ReceiptFreshnessPolicy,
+} from "./freshness.js";
 export {
   EMPTY_ROOT,
   LEAF_PREFIX,
