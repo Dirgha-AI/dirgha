@@ -294,6 +294,9 @@ export class ApprovalRoundTrip {
         this.keys.delete(mapKey(approval.id, decision));
         return { kind: "expired", approval: expired };
       }
+      case "not_found":
+        this.setState({ phase: "failed", error: "not_found", message: "This approval no longer exists." });
+        return { kind: "failed", retryable: false, message: "not_found" };
       case "offline":
         return this.queue(approval, decision, idempotencyKey);
       case "error": {

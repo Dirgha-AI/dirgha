@@ -13,6 +13,17 @@ export type ApprovalStatus = "pending" | "approved" | "refused" | "expired";
 /** What the person chooses. The API's wire word for deny is "refuse". */
 export type ApprovalDecision = "approve" | "deny";
 
+/**
+ * One recorded quorum vote, as the canonical record exposes it. Only fields
+ * the server actually sent are populated; nothing is derived.
+ */
+export interface ApprovalVoteSummary {
+  approverId?: string;
+  decision: ApprovalDecision;
+  decidedAt?: string;
+  reason?: string | null;
+}
+
 export interface ApprovalSummary {
   id: string;
   runId?: string;
@@ -29,6 +40,10 @@ export interface ApprovalSummary {
   version?: string;
   decidedAt?: string | null;
   decidedBy?: string | null;
+  /** m-of-n policy when the record carries one; absent on the single path. */
+  quorum?: { m: number; n: number } | null;
+  /** Recorded votes, oldest first; absent when the server did not send them. */
+  votes?: readonly ApprovalVoteSummary[];
 }
 
 export function decidedStatus(decision: ApprovalDecision): ApprovalStatus {
@@ -57,6 +72,7 @@ export type DecideApiResult =
   | { kind: "unauthorized"; message?: string }
   | { kind: "conflict"; approval?: ApprovalSummary; message?: string }
   | { kind: "expired"; approval?: ApprovalSummary; message?: string }
+  | { kind: "not_found"; message?: string }
   | { kind: "offline"; message?: string }
   | { kind: "error"; status: number; retryable: boolean; message?: string };
 

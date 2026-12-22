@@ -7,6 +7,7 @@
  */
 
 export * from "./types.ts";
+export * from "./control-plane-api.ts";
 export * from "./deep-link.ts";
 export * from "./biometrics.ts";
 export * from "./sse.ts";
