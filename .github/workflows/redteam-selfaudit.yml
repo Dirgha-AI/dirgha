@@ -1,0 +1,78 @@
+# Red-team self-audit: the offline security corpora score against themselves.
+#
+# Runs the DI9 sandbox red-team suite, the AppSec differential probe suite and
+# the Browser QA unit contracts on the current checkout, scores each corpus,
+# and compares it with the floors committed in
+# docs/validation/redteam-selfaudit-baseline.json. No provider, model, browser
+# or network endpoint is used: every corpus is a fixed vitest file through
+# vitest.offline.config.ts with file parallelism off.
+#
+# A regression (any failing test, a lost test case, a corpus that no longer
+# runs, or an invalid baseline) fails the job and still uploads the trend
+# artifact, so the failure has evidence attached. The run is nightly rather
+# than per-PR because it is a trend series; PR CI stays lean.
+
+name: Red-team self-audit
+
+on:
+  schedule:
+    - cron: "45 3 * * *" # 03:45 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: redteam-selfaudit-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  self-audit:
+    name: Offline red-team self-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Use npm 11 (the lock file is written by npm 11)
+        run: npm install -g npm@11
+      - run: npm ci
+      - name: Scoring and baseline self-tests
+        # Planted regression, all-pass, missing corpus, lost tests, malformed
+        # baseline, capability fallback and hash determinism.
+        run: node --test scripts/__tests__/redteam-selfaudit.test.mjs
+      - name: Run offline red-team self-audit
+        # Offline: no provider, no model, no browser. Exit 1 on any regression
+        # against the committed baseline.
+        run: node scripts/redteam-selfaudit.mjs --out redteam-selfaudit-report/redteam-selfaudit.json
+      - name: Summarise the trend artifact
+        if: always()
+        run: |
+          if [ -f redteam-selfaudit-report/redteam-selfaudit.json ]; then
+            node -e '
+              const report = require("./redteam-selfaudit-report/redteam-selfaudit.json");
+              if (process.env.GITHUB_STEP_SUMMARY) {
+                const rows = report.corpora.map(entry =>
+                  `| ${entry.id} | ${entry.passed}/${entry.total} | ${entry.failed} | ${entry.skipped} | ${entry.gate.pass ? "pass" : "fail"} |`,
+                );
+                require("node:fs").appendFileSync(
+                  process.env.GITHUB_STEP_SUMMARY,
+                  ["## Red-team self-audit", "", "| Corpus | Passed/selected | Failed | Skipped | Gate |", "| --- | --- | --- | --- | --- |", ...rows, "", `runHash: ${report.runHash}`].join("\n") + "\n",
+                );
+              }
+              for (const reason of report.failureReasons) console.error(reason);
+            '
+          else
+            echo "No trend artifact was written; the run failed before scoring." >&2
+          fi
+      - name: Upload self-audit trend artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: redteam-selfaudit
+          path: redteam-selfaudit-report/
+          if-no-files-found: warn
+          retention-days: 30
