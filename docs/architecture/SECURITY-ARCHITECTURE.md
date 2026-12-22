@@ -108,8 +108,10 @@ and `GuardDecision` (`schemaVersion: "dirgha.guard.decision.v1"`, `effect: "allo
 `createToolCallGuardAdapter`, `createMcpGuardAdapter` and `createSavvyGuardAdapter` are the
 concrete adapters. `createGuard` (`src/safety/guard/engine.ts`) evaluates the rule set;
 `createGuardDecisionLog` (`src/safety/guard/decision-log.ts`) appends
-`dirgha.guard.decision-log.v1` records and writes a `permission_decision` audit entry via
-`src/safety/decision-audit.ts`. Module-specific rules are ordinary canonical rules passed to
+`dirgha.guard.decision-log.v1` records (optionally embedding a canonical `guard.decision`
+receipt from `src/safety/guard/decision-receipt.ts`) and writes a `permission_decision`
+audit entry via `src/safety/decision-audit.ts`; `createGuardDecisionLogHead` signs the
+record count + chain head. Module-specific rules are ordinary canonical rules passed to
 `createGuard({ rules })` and merge under deny-wins; built-in denies cannot be weakened.
 
 **Implemented (WASM / Rust).** `evaluateLokahiGateSync` in `src/safety/policy.ts` loads
@@ -127,8 +129,10 @@ C-ABI outcomes against `crates/lokahi-gate/tests/fixtures/parity-vectors.json`.
 and the WASM gate and emits a receipt for every allow/ask/deny. A single proposal schema
 (`dirgha.security.proposal/v1`, **proposed**) shared by TS, Python and Rust, with `ask`
 mapped to the approval contract in §3.3 and `deny` mapped to a receipt with no side effect.
-Today the TS decision log is unsigned and separate from the receipt chain; emitting a
-canonical receipt from the gate is **planned** (§7 phase 1).
+The TS Guard decision log is still separate from the receipt chain, but it can now embed a
+canonical `guard.decision` receipt per record and be pinned by a signed Ed25519 head
+(`count` + `head`), so prefix truncation is detectable; the WASM/Rust gate emitting the
+same receipt is **planned** (§7 phase 1).
 
 ### 3.2 Evidence / receipt interface — `dirgha.receipt/v1`
 
@@ -340,7 +344,7 @@ tree), [`../adr/0001-single-writer-sqlite.md`](../adr/0001-single-writer-sqlite.
 | Secret exfiltration | Secret-in-argument rules, `privacy_mask_text` (limited pattern masker), built-in secret scanner, env scrub | Masker is not a comprehensive PII detector; ambient secrets in same-user processes remain reachable |
 | SSRF / cloud metadata | Gate screens metadata addresses and risky network targets; bwrap denies network by default; SSRF-safe fetch for integration clients | No egress domain allowlist/proxy |
 | Unapproved or replayed critical (S2) action | Ed25519 signature over exact action + timestamp + nonce; trusted approver key config; replay nonce ledger; expiry; quorum verifier available (`verifyUnifiedApproval`) | Runtime S2 path is single-approver; k-of-n not wired; TS/Rust wire formats differ |
-| Tampered or truncated evidence | Signed receipts, hash chain, Merkle checkpoints, signed checkpoint chain, trust store, offline verify | Local TOFU can be defeated by same-user rollback; Guard decision log is unsigned; parallel ledgers not interchangeable |
+| Tampered or truncated evidence | Signed receipts, hash chain, Merkle checkpoints, signed checkpoint chain, trust store, offline verify; Guard decision log can embed per-record receipts and a signed head pin (`count` + `head`) | Local TOFU can be defeated by same-user rollback; Guard receipts/pin exist only when a signing identity is configured; parallel ledgers not interchangeable |
 | Supply-chain compromise | Lockfiles, pinned WASM hash, provenance/SBOM/cosign in release workflow, secret/skill scanners, SARIF ingest | Open advisories in `SECURITY.md` §4; `npm ignore-scripts` off; Rust crate SBOMs not generated; signed desktop installers unproven |
 | Cross-tenant access | Role checks per endpoint, workspace-scoped tokens, membership demotion revocation, SCIM deprovision | One database/volume per deployment; no complete tenant-isolation proof; single writer |
 
@@ -446,7 +450,7 @@ All items below are **planned**; none is claimed as shipped.
 | Area | Implemented today | Design / planned / not covered |
 |---|---|---|
 | One security plane | Separate verified primitives: Guard TS engine + WASM gate, receipts TS, approvals TS, sandbox tiers, Rust gate/ledger/hostd | No single runtime contract yet; TS kernel, Python sidecar and Rust crates still run parallel policy, approval and ledger implementations (`RUST-CONVERSION.md` §1; `src/evidence/SURFACES.md`) |
-| Gate → receipt | Gate returns decision/explain trace; decision log hash-chained; receipts exist for decisions/audit/bundles | Every gate decision emitting a canonical `dirgha.receipt/v1` receipt is **planned**; Guard decision log is unsigned (prefix truncation needs `expectedHead`/`expectedCount` pinning) |
+| Gate → receipt | TS Guard decisions can embed canonical `guard.decision` receipts in the hash-chained decision log; Ed25519 head pins (`count` + `head`) make prefix truncation detectable; receipts exist for decisions/audit/bundles | WASM/Rust gate decisions do not emit canonical receipts yet; pin distribution/anchoring and one cross-module gate port are **planned** |
 | Approval quorum | `verifyUnifiedApproval` m-of-n verification + presets + step-up hook; canonical record model; control-plane queue | Runtime S2 is single-approver 45 s; k-of-n not wired; default step-up verifier is a placeholder; TS `lokahi.s2.v1` and Rust BLAKE3 approval are not interchangeable; durable `ApprovalWaiter` and mobile adapter wiring open |
 | Receipts | Canonical `dirgha.receipt/v1` TS with vectors, chain, Merkle, checkpoints, trust store; Rust `dirgha.host.receipt/v1` separate | No Rust canonical JCS/verification parity yet; Rust host ledger and TS chain are not interchangeable; no network anchoring |
 | Scan | In-repo normalizer/SARIF/VEX (`crates/arniko-audit`), secret scanner, pre-commit/agent-output hooks, control-plane SARIF/CycloneDX/OpenVEX/CSAF ingest | Scan findings do not yet feed Guard decisions; external Arniko version drift; not every dependency set scanned in CI |

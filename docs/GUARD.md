@@ -4,10 +4,13 @@ Dirgha Guard (Lokahi) is the one policy-engine surface every Dirgha module
 calls. It evaluates the canonical deny-wins permission rule model, returns a
 deterministic decision with a hashed explain trace, and records decisions in
 a versioned, append-only, hash-chained decision log that is forwarded to the
-existing permission-decision audit writer.
+existing permission-decision audit writer. Logged decisions can carry a
+canonical `dirgha.receipt/v1` receipt, and the log head can be signed with
+Ed25519 so a truncated prefix is detectable.
 
 Implementation: `src/safety/guard/` (types, masking, explain, engine,
-decision-log, adapters). CLI: `dirgha guard <check|explain|verify-log>`.
+decision-log, decision-receipt, adapters). CLI:
+`dirgha guard <check|explain|verify-log>`.
 
 ## 1. Canonical decision model
 
@@ -147,6 +150,7 @@ Schema `dirgha.guard.decision-log.v1`, one JSON object per line, append-only.
 | `inputs` | Masked canonical trace inputs |
 | `traceId`, `traceHash` | Link to the explain trace |
 | `masking` | `{ applied, redactions }` — counts only |
+| `receipt?` | Canonical `dirgha.receipt/v1` receipt for this decision |
 | `sessionId?`, `callId?`, `actor?` | Optional context (actor masked) |
 
 Behaviour (`createGuardDecisionLog`):
@@ -167,10 +171,61 @@ Behaviour (`createGuardDecisionLog`):
   `prevHash` linkage, `hash` recomputation, and optional `expectedHead` /
   `expectedCount`.
 
-Honest limits: the chain is unsigned. A bare hash chain detects edits,
-deletions in the middle, reordering and malformed lines, but any prefix is
-itself a valid chain — pin `expectedHead`/`expectedCount` (or later sign the
-head with the existing Ed25519 trace primitives) to detect tail truncation.
+### Decision receipts
+
+`createGuardDecisionLog({ receipts: { signer: { keyId, privateKey } } })`
+emits a canonical receipt for every record (allow, ask and deny). Receipts are
+on by default once a signer is configured; `receipts.enabled: false` opts out,
+and `enabled: true` without a signer throws `guard_receipts_requires_signer`.
+`issuedAt`/`nonce` overrides exist for replay and golden tests.
+
+The receipt payload is deterministic (`buildGuardDecisionReceiptPayload`):
+`source_schema` (`dirgha.guard.decision-log.v1`), `module`, `verdict`,
+`requires_approval`, sorted `rule_ids`, `decisive_rule_id`, `policy_version`,
+`action_digest` (`sha256:` over JCS of masked tool/action/target + inputs
+digest), `inputs_digest`, `trace_hash` and `trace_id`. No timestamp or random
+id is inside the hashed body — `issued_at` and `nonce` are envelope fields, so
+the same decision always yields the same `payload_sha256`.
+
+Verify offline with `verifyGuardDecisionReceipt(receipt, { keyResolver,
+decision, module })`; supplying `decision` binds the payload to that verdict
+and rule set (`expected_mismatch` otherwise). The receipt `kind` is
+`guard.decision`. When a `keyResolver`, pinned `publicKey` or
+`signatureVerifier` is supplied, `verifyDecisionLogRecords/Text/File` also
+verifies every embedded receipt and binds it to its record's verdict, rule
+ids, trace and module (`receipt_binding_mismatch` on replay).
+
+### Signed head pin
+
+A hash chain alone cannot detect tail truncation: any prefix verifies. The
+head pin commits to both the record count and the head hash:
+
+```json
+{
+  "schema": "dirgha.guard.decision-log.head.v1",
+  "v": 1,
+  "count": 3,
+  "head": "<64-hex record hash or GENESIS>",
+  "key_id": "guard-test-2026",
+  "algorithm": "Ed25519",
+  "issued_at": "2026-12-19T01:00:00Z",
+  "signature": "<base64 Ed25519 over JCS(head without signature)>"
+}
+```
+
+`createGuardDecisionLogHead(records, privateKey, { keyId, issuedAt })` signs
+one; `log.headPin()` does the same with the log's configured signer.
+`verifyGuardDecisionLogHead(pin, { keyResolver })` checks shape and signature
+through the same trust-store path as receipts. Pass the pin as `head` to
+`verifyDecisionLogRecords/Text/File` (or to `log.verify()` / the log
+constructor's `pin` option): its `count` and `head` become the pinned
+expectations, so a truncated log fails `head_mismatch`. Explicit
+`expectedHead`/`expectedCount` that disagree with the pin fail
+`head_pin_conflict`.
+
+Honest limits: without an externally kept pin, rollback of both the log and
+its pin is undetectable. A valid signature proves integrity and authorship of
+the head, not that the decisions were wise.
 
 ## 4. Adapter guide
 
@@ -214,8 +269,9 @@ pure, deterministic evaluation.
 dirgha guard check --tool=fs_read --action=read --target=src/index.ts --json
 dirgha guard explain --tool=shell --action=exec --target="rm -rf build" \
   --input='{"command":"rm -rf build"}' --explain=full --json
-dirgha guard check ... --log=guard-decisions.jsonl
-dirgha guard verify-log guard-decisions.jsonl [--expected-head=<hash>] [--json]
+dirgha guard check ... --log=guard-decisions.jsonl [--no-receipts]
+dirgha guard verify-log guard-decisions.jsonl [--expected-head=<hash>]
+  [--expected-count=<n>] [--head=<pin.json>] [--trust-store=<store.json>] [--json]
 ```
 
 Exit codes:
@@ -232,6 +288,13 @@ With `--log=<file>`, the record is appended to that file and a
 `permission_decision` audit entry is written through the existing audit
 writer; a write failure fails closed.
 
+When a local Dirgha ID key exists (`DIRGHA_IDENTITY_DIR` or
+`~/.dirgha/identity`), `--log` also emits the canonical receipt for each
+record; `--no-receipts` opts out. A malformed identity file or a signing
+failure fails closed exactly like a log write failure. `verify-log --head`
+takes a signed head pin and `--trust-store` a `dirgha.trust-store/v1` file to
+resolve its key.
+
 ## 6. Verification
 
 ```bash
@@ -243,5 +306,9 @@ npx tsc --noEmit -p tsconfig.json
 Covered: deny-wins matrix (including order/source independence, built-in
 denies, invalid rules, malformed calls, default-deny), explain golden vector
 and tamper rejection, masking idempotence/cycle safety, decision-log chain
-resume/tamper rejection, audit handoff, and adapter round-trips (Dirgha CLI,
-MCP, Savvy, module rule contract, fail-closed log/audit failure).
+resume/tamper rejection, audit handoff, adapter round-trips (Dirgha CLI,
+MCP, Savvy, module rule contract, fail-closed log/audit failure), receipted
+allow/ask/deny decisions verified offline with the trust store, receipt
+payload determinism, fail-closed receipt signing, and head-pin truncation
+detection. The CLI suite covers identity-backed receipts and
+`verify-log --head`.

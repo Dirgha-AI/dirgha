@@ -16,10 +16,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { guardSubcommand } from "../guard.js";
 import {
+  createGuardDecisionLogHead,
   GUARD_DECISION_LOG_SCHEMA,
   verifyDecisionLogFile,
+  verifyGuardDecisionReceipt,
   verifyGuardTrace,
 } from "../../../safety/guard/index.js";
+import {
+  TrustStore,
+  publicKeyRawBytes,
+  toPrivateKeyObject,
+  toPublicKeyObject,
+} from "../../../receipts/index.js";
 
 const tempDirs: string[] = [];
 
@@ -406,6 +414,160 @@ describe("dirgha guard CLI", () => {
 
     // Sanity: the valid head is the stored record hash.
     expect(head).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("check --log emits a verifiable receipt when an identity key exists", async () => {
+    const cwd = makeTempDir();
+    const auditDir = makeTempDir("dirgha-guard-audit-");
+    process.env.DIRGHA_AUDIT_DIR = auditDir;
+    const identityDir = makeTempDir("dirgha-guard-identity-");
+    const originalIdentityDir = process.env.DIRGHA_IDENTITY_DIR;
+    process.env.DIRGHA_IDENTITY_DIR = identityDir;
+    const seed = Buffer.alloc(32, 0x33);
+    const privateKey = toPrivateKeyObject(seed);
+    const publicKey = toPublicKeyObject(privateKey);
+    writeFileSync(
+      join(identityDir, "private-keys.json"),
+      JSON.stringify({
+        schema: "dirgha.identity.private-keys/v1",
+        keys: {
+          "guard-test": {
+            private_key: seed.toString("base64"),
+            created_at: "2026-12-19T00:00:00Z",
+          },
+        },
+      }),
+      "utf8",
+    );
+    writeFileSync(
+      join(identityDir, "trust-store.json"),
+      JSON.stringify({
+        schema: "dirgha.trust-store/v1",
+        keys: [
+          {
+            key_id: "guard-test",
+            algorithm: "Ed25519",
+            public_key: publicKeyRawBytes(publicKey).toString("base64"),
+            status: "active",
+          },
+        ],
+      }),
+      "utf8",
+    );
+    try {
+      const cap = capture();
+      let code: number;
+      try {
+        code = await guardSubcommand.run(
+          [
+            "check",
+            "--tool=fs_read",
+            "--action=read",
+            "--target=src/index.ts",
+            "--log=guard-decisions.jsonl",
+            "--json",
+          ],
+          { cwd },
+        );
+      } finally {
+        cap.restore();
+      }
+      expect(code).toBe(0);
+      const record = JSON.parse(
+        readFileSync(join(cwd, "guard-decisions.jsonl"), "utf8").trim(),
+      );
+      expect(record.receipt).toBeDefined();
+      expect(record.receipt.kind).toBe("guard.decision");
+      const store = new TrustStore();
+      store.addKey("guard-test", publicKeyRawBytes(publicKey));
+      expect(
+        verifyGuardDecisionReceipt(record.receipt, {
+          keyResolver: store.resolver(),
+          module: "dirgha-cli",
+        }),
+      ).toMatchObject({ ok: true, trust: "ed25519-verified", key_id: "guard-test" });
+    } finally {
+      if (originalIdentityDir === undefined) delete process.env.DIRGHA_IDENTITY_DIR;
+      else process.env.DIRGHA_IDENTITY_DIR = originalIdentityDir;
+    }
+  });
+
+  it("verify-log --head detects a truncated decision log", async () => {
+    const cwd = makeTempDir();
+    const auditDir = makeTempDir("dirgha-guard-audit-");
+    process.env.DIRGHA_AUDIT_DIR = auditDir;
+    const run = async (args: string[]) => {
+      const cap = capture();
+      try {
+        const code = await guardSubcommand.run(args, { cwd });
+        return { code, out: cap.text(), err: cap.errText() };
+      } finally {
+        cap.restore();
+      }
+    };
+    for (const target of ["src/a.ts", "src/b.ts"]) {
+      const result = await run([
+        "check",
+        "--tool=fs_read",
+        "--action=read",
+        `--target=${target}`,
+        "--log=log.jsonl",
+      ]);
+      expect(result.code).toBe(0);
+    }
+    const logPath = join(cwd, "log.jsonl");
+    const records = readFileSync(logPath, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const seed = Buffer.alloc(32, 0x44);
+    const pinKey = toPrivateKeyObject(seed);
+    const pinPublic = toPublicKeyObject(pinKey);
+    const pin = createGuardDecisionLogHead(records, pinKey, {
+      keyId: "pin-key",
+      issuedAt: "2026-12-19T00:00:00Z",
+    });
+    writeFileSync(join(cwd, "head.json"), JSON.stringify(pin), "utf8");
+    writeFileSync(
+      join(cwd, "trust-store.json"),
+      JSON.stringify({
+        schema: "dirgha.trust-store/v1",
+        keys: [
+          {
+            key_id: "pin-key",
+            algorithm: "Ed25519",
+            public_key: publicKeyRawBytes(pinPublic).toString("base64"),
+            status: "active",
+          },
+        ],
+      }),
+      "utf8",
+    );
+
+    const pinned = await run([
+      "verify-log",
+      "log.jsonl",
+      "--head=head.json",
+      "--trust-store=trust-store.json",
+      "--json",
+    ]);
+    expect(pinned.code).toBe(0);
+    expect(JSON.parse(pinned.out)).toMatchObject({ valid: true, count: 2 });
+
+    writeFileSync(logPath, readFileSync(logPath, "utf8").trim().split("\n")[0] + "\n", "utf8");
+    const truncated = await run([
+      "verify-log",
+      "log.jsonl",
+      "--head=head.json",
+      "--trust-store=trust-store.json",
+      "--json",
+    ]);
+    expect(truncated.code).toBe(1);
+    expect(JSON.parse(truncated.out)).toMatchObject({
+      valid: false,
+      reason: "head_mismatch",
+      count: 1,
+    });
   });
 
   it("rejects unknown guard subcommands with exit 2", async () => {
