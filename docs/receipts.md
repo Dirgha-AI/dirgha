@@ -174,6 +174,16 @@ primitives in `src/receipts/merkle.ts`.
   `src/safety/guard/wasm-gate.ts` (`enforceWasmGate`), so a `lokahi_gate.wasm`
   allow/deny is receipted by the same signer path and verifies offline; a
   receipt write failure fails closed with `guard.audit_unavailable`.
+  The synchronous runtime permission engines
+  (`src/safety/lokahi-runtime.ts`, `src/safety/headless-policy.ts`) are
+  bridged by `src/safety/guard/runtime-receipts.ts`: their `check`/`checkCall`
+  contract stays plain, and `enforceCheck`/`enforceCall` append one canonical
+  decision (and `guard.decision` receipt) per evaluation when a `guardLog` is
+  supplied. Engine rule ids are preserved, a decision with none gets a frozen
+  `runtime_permission_allow|ask|deny` id, and a log or signing failure fails
+  closed with `guard.audit_unavailable` (allow/ask -> deny, deny stays deny).
+  No default runtime call site has a signing identity, so records appear only
+  when a caller supplies a log.
   `dirgha guard pin-head` writes the head pin file atomically and
   `dirgha guard verify-head` verifies it offline (PASS/FAIL) and binds it to a
   log's count + head. `pin-head --anchor` (or `anchor-head`) appends the pin

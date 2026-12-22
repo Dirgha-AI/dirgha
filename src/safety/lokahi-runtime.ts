@@ -38,6 +38,14 @@ import {
   loadPermissionRules,
   type LoadedPermissionRules,
 } from "./permission-rules.js";
+import type { GuardDecisionLog } from "./guard/decision-log.js";
+import {
+  enforceRuntimePermissionDecision,
+  RUNTIME_PERMISSION_MODULE,
+  type RuntimeDecisionEnforceResult,
+} from "./guard/runtime-receipts.js";
+import type { ExplainLevel, GuardCall } from "./guard/types.js";
+import type { DecisionAuditResolution } from "./decision-audit.js";
 
 export interface ExtractedToolIntent {
   check: PermissionCheck;
@@ -335,10 +343,52 @@ export interface RuntimePermissionEngineOptions {
   rules?: unknown[];
   /** Pre-loaded canonical rule set (tests / controller). */
   loadedRules?: LoadedPermissionRules;
+  /**
+   * Optional canonical Guard decision log. When set, the async `enforce*`
+   * methods append one decision record (and `guard.decision` receipt when the
+   * log has a signer) per evaluation. `check` / `checkCall` never receipt.
+   */
+  guardLog?: GuardDecisionLog;
+  /** Module name recorded on runtime decision receipts. Default "lokahi-runtime". */
+  guardModule?: string;
+  /** Explain level for receipted decisions. Default "fails". */
+  guardExplain?: ExplainLevel;
+  /** Extra masking keys applied to receipted decisions. */
+  guardMaskKeys?: Array<string | RegExp>;
+}
+
+/** Context forwarded to the decision log by the async `enforce*` methods. */
+export interface RuntimeEnforceOptions {
+  sessionId?: string;
+  callId?: string;
+  latencyMs?: number;
+  mode?: string;
+  approvalMode?: string;
+  resolution?: DecisionAuditResolution;
+  /** Explain level override for this receipted decision. */
+  explain?: ExplainLevel;
+  /** Extra masked call material attached to a bare `enforceCheck` receipt. */
+  inputs?: Record<string, unknown>;
 }
 
 export interface RuntimePermissionEngine extends PermissionEngine {
   checkCall(call: ToolCall): PermissionDecision;
+  /**
+   * Async receipting variant of `checkCall`: one evaluation, then (when the
+   * engine was created with `guardLog`) exactly one canonical decision-log
+   * record and `guard.decision` receipt. A log/signing failure fails closed:
+   * allow/ask become deny (`guard.audit_unavailable`), deny stays deny.
+   * Without a `guardLog` the decision is returned unchanged, `logged: false`.
+   */
+  enforceCall(
+    call: ToolCall,
+    opts?: RuntimeEnforceOptions,
+  ): Promise<RuntimeDecisionEnforceResult>;
+  /** Same receipting contract for a bare `PermissionCheck`. */
+  enforceCheck(
+    req: PermissionCheck,
+    opts?: RuntimeEnforceOptions,
+  ): Promise<RuntimeDecisionEnforceResult>;
 }
 
 /**
@@ -501,23 +551,120 @@ export function createRuntimePermissionEngine(
     };
   };
 
-  return {
-    check(req: PermissionCheck): PermissionDecision {
-      return evaluateCheck(req);
-    },
-    checkCall(call: ToolCall): PermissionDecision {
-      const arnikoDecision = checkArnikoToolGuard(call, modules, opts.cwd);
-      if (!arnikoDecision.allowed) {
-        return arnikoDecision;
-      }
-      const intent = extractToolIntent(call, opts.cwd);
-      return evaluateCheck(intent.check, {
+  const guardModule = opts.guardModule ?? RUNTIME_PERMISSION_MODULE;
+
+  const enforceDecision = (
+    decision: PermissionDecision,
+    call: GuardCall,
+    isS2Critical: boolean | undefined,
+    enforceOpts?: RuntimeEnforceOptions,
+  ): Promise<RuntimeDecisionEnforceResult> =>
+    enforceRuntimePermissionDecision({
+      decision,
+      call,
+      module: guardModule,
+      ...(opts.guardLog !== undefined ? { log: opts.guardLog } : {}),
+      ...(isS2Critical !== undefined ? { isS2Critical } : {}),
+      explain: enforceOpts?.explain ?? opts.guardExplain ?? "fails",
+      ...(opts.guardMaskKeys !== undefined ? { maskKeys: opts.guardMaskKeys } : {}),
+      ...(enforceOpts?.sessionId !== undefined
+        ? { sessionId: enforceOpts.sessionId }
+        : {}),
+      ...(enforceOpts?.callId !== undefined ? { callId: enforceOpts.callId } : {}),
+      ...(enforceOpts?.latencyMs !== undefined
+        ? { latencyMs: enforceOpts.latencyMs }
+        : {}),
+      ...(enforceOpts?.mode !== undefined ? { mode: enforceOpts.mode } : {}),
+      ...(enforceOpts?.approvalMode !== undefined
+        ? { approvalMode: enforceOpts.approvalMode }
+        : {}),
+      ...(enforceOpts?.resolution !== undefined
+        ? { resolution: enforceOpts.resolution }
+        : {}),
+    });
+
+  const guardCallForIntent = (
+    call: ToolCall,
+    intent: ExtractedToolIntent | undefined,
+  ): GuardCall => {
+    if (intent === undefined) {
+      // The engine refused before extracting intent (Arniko guard): record
+      // the tool and workspace without inspecting the payload.
+      return {
+        ...(call.id !== undefined ? { id: call.id } : {}),
+        tool: call.name,
+        action: "exec",
+        target: opts.cwd,
+        ...(call.input !== undefined ? { inputs: asRecord(call.input) } : {}),
+      };
+    }
+    const metadata: Record<string, unknown> = {};
+    if (intent.isS2Critical) metadata.critical = true;
+    if (intent.jurisdiction !== undefined) metadata.jurisdiction = intent.jurisdiction;
+    if (intent.estimatedSpendUsd !== undefined) {
+      metadata.estimatedSpendUsd = intent.estimatedSpendUsd;
+    }
+    return {
+      ...(call.id !== undefined ? { id: call.id } : {}),
+      tool: intent.check.tool,
+      action: intent.check.action,
+      target: intent.check.target,
+      ...(call.input !== undefined ? { inputs: asRecord(call.input) } : {}),
+      ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+    };
+  };
+
+  /** One evaluation plus the intent it evaluated, shared by check and enforce. */
+  const evaluateCall = (
+    call: ToolCall,
+  ): { decision: PermissionDecision; intent: ExtractedToolIntent | undefined } => {
+    const arnikoDecision = checkArnikoToolGuard(call, modules, opts.cwd);
+    if (!arnikoDecision.allowed) {
+      return { decision: arnikoDecision, intent: undefined };
+    }
+    const intent = extractToolIntent(call, opts.cwd);
+    return {
+      decision: evaluateCheck(intent.check, {
         isS2Critical: intent.isS2Critical,
         jurisdiction: intent.jurisdiction,
         estimatedSpendUsd: intent.estimatedSpendUsd,
         toolInput: call.input,
         call,
-      });
+      }),
+      intent,
+    };
+  };
+
+  return {
+    check(req: PermissionCheck): PermissionDecision {
+      return evaluateCheck(req);
+    },
+    checkCall(call: ToolCall): PermissionDecision {
+      return evaluateCall(call).decision;
+    },
+    async enforceCheck(req, enforceOpts) {
+      return enforceDecision(
+        evaluateCheck(req),
+        {
+          tool: req.tool,
+          action: req.action,
+          target: req.target,
+          ...(enforceOpts?.inputs !== undefined
+            ? { inputs: enforceOpts.inputs }
+            : {}),
+        },
+        undefined,
+        enforceOpts,
+      );
+    },
+    async enforceCall(call, enforceOpts) {
+      const { decision, intent } = evaluateCall(call);
+      return enforceDecision(
+        decision,
+        guardCallForIntent(call, intent),
+        intent?.isS2Critical,
+        enforceOpts,
+      );
     },
   };
 }

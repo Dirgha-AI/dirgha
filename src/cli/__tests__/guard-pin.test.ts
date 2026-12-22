@@ -234,3 +234,61 @@ describe("guard check --wasm-gate", () => {
     expect(record.ruleIds).toEqual(["lokahi_gate_denied"]);
   });
 });
+
+describe("guard check --runtime", () => {
+  it("receipts the runtime permission verdict and the receipt verifies offline", async () => {
+    const dir = makeTempDir();
+    const logPath = join(dir, "guard-decisions.jsonl");
+    process.env.DIRGHA_IDENTITY_DIR = identityDir(true);
+    const code = await guardSubcommand.run(
+      ["check", "--tool=fs_read", "--action=read", "--target=src/a.ts", `--log=${logPath}`, "--runtime"],
+      { cwd: dir },
+    );
+    expect(code).toBe(0);
+    const record = JSON.parse(readFileSync(logPath, "utf8").trim()) as Record<string, unknown>;
+    expect(record.effect).toBe("allow");
+    expect(record.module).toBe("lokahi-runtime");
+    const receipt = record.receipt as Record<string, unknown>;
+    expect(receipt.kind).toBe("guard.decision");
+    const trust = receiptsTrustStore(dir);
+    const store = TrustStore.fromJSON(readFileSync(trust.path, "utf8"));
+    expect(
+      verifyDecisionLogFile(logPath, { keyResolver: store.resolver() }),
+    ).toMatchObject({ valid: true, count: 1 });
+  });
+
+  it("exits 1 with a receipted ask for an approval-requiring write", async () => {
+    const dir = makeTempDir();
+    const logPath = join(dir, "guard-decisions.jsonl");
+    process.env.DIRGHA_IDENTITY_DIR = identityDir(true);
+    const code = await guardSubcommand.run(
+      ["check", "--tool=fs_write", "--action=write", "--target=src/a.ts", `--log=${logPath}`, "--runtime"],
+      { cwd: dir },
+    );
+    expect(code).toBe(1);
+    const record = JSON.parse(readFileSync(logPath, "utf8").trim()) as Record<string, unknown>;
+    expect(record.effect).toBe("ask");
+    expect(record.module).toBe("lokahi-runtime");
+    expect((record.receipt as Record<string, unknown>).kind).toBe("guard.decision");
+  });
+
+  it("refuses to combine --runtime with --wasm-gate", async () => {
+    const dir = makeTempDir();
+    const code = await guardSubcommand.run(
+      ["check", "--tool=fs_read", "--action=read", "--target=src/a.ts", "--runtime", "--wasm-gate"],
+      { cwd: dir },
+    );
+    expect(code).toBe(2);
+    expect(err.join("")).toContain("Choose one engine");
+  });
+
+  it("refuses an action the runtime permission seam cannot represent", async () => {
+    const dir = makeTempDir();
+    const code = await guardSubcommand.run(
+      ["check", "--tool=pay", "--action=spend", "--target=acme", "--runtime"],
+      { cwd: dir },
+    );
+    expect(code).toBe(2);
+    expect(err.join("")).toContain("--runtime supports actions");
+  });
+});
