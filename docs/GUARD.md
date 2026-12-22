@@ -711,8 +711,23 @@ command that needed a credential had no sanctioned path to one.
 variable name and a stable code, `redact()` strips known values from text, and
 the shell sandbox error path runs through `redact()` when a broker is present.
 
+Durable runner (`ctx.runner`, `DIRGHA_DURABLE_RUNNER=1`): the runner branch in
+`shell.ts` builds its env with the same `buildSandboxEnv()` call (base env +
+this call's grants) and passes the granted names as
+`RunnerSubmitRequest.secretEnvKeys` — names only. `DurableRunner` journals those
+keys as `[redacted]` (in addition to its key-name heuristic) and keeps the live
+value in `ActiveRun.liveEnv` for this process only, so the journal never holds a
+brokered value. Resolution stays per invocation: no grant, an expired or revoked
+grant, a different session or a different call id all yield the scrubbed base
+env. A run resumed after a restart has no live value and no resolver, so it fails
+closed with `missing secret environment on resume and no resolver supplied`
+rather than running unauthenticated. Runner errors are passed through
+`redact()` too.
+
 Honest limits: no external vault/KMS, no OS keyring, no encryption at rest
-beyond process memory, no rotation, no cross-process grants; the direct-spawn
-path (sandbox policy `off`) never consults the broker; the durable-runner path
-(`ctx.runner`) and the Python sidecar have their own env handling and are not
-wired to this broker.
+beyond process memory, no rotation, no cross-process grants and no CLI/config
+surface yet (callers construct the broker in-process); the direct-spawn path
+(sandbox policy `off`) never consults the broker, so a credential is available
+only inside the sandbox or the durable runner; the Python sidecar
+(`app_server/_upstream/core/harness/sandbox.py`) has its own env handling and is
+not wired to this broker.
