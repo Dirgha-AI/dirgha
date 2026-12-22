@@ -247,9 +247,89 @@ export function formatGatewayListenError(error, { port, host }) {
   return `Cannot start gateway on ${host}:${port}: ${message} (choose another port with --port=<n>)`;
 }
 
+/** Minimal ANSI palette for the human doctor summary (no dependency). */
+const DOCTOR_ANSI = {
+  green: [32, 39],
+  red: [31, 39],
+  yellow: [33, 39],
+};
+
+function doctorPaint(color, name, text) {
+  if (!color) return text;
+  const [open, close] = DOCTOR_ANSI[name] ?? [];
+  return open ? `\u001b[${open}m${text}\u001b[${close}m` : text;
+}
+
+/** Colour token for one check status (PASS/FAIL/OPTIONAL) or overall status. */
+function doctorStatusColor(status) {
+  if (status === "PASS" || status === "HEALTHY" || status === "READY") return "green";
+  if (status === "FAIL" || status === "DEGRADED" || status === "BROKEN") return "red";
+  return "yellow";
+}
+
+/**
+ * Render a doctor report for a person reading a terminal.
+ *
+ * `dirgha doctor` used to print the JSON report even on a TTY, so a newcomer's
+ * first diagnostic was JSON. This renderer prints the verdict, the diagnosis,
+ * one line per check (with `fix:` only when there is something to fix) and the
+ * next commands. It is used only when stdout is a TTY and `--json` was not
+ * passed, so the JSON contract is unchanged for scripts and agents.
+ *
+ * Deterministic: no timing, no host name, no colour unless `color` is true.
+ */
+export function renderDoctorReport(report, options = {}) {
+  const color = options.color === true;
+  const paint = (name, text) => doctorPaint(color, name, text);
+  const status = String(report.status ?? "UNKNOWN");
+  const checks = Array.isArray(report.checks) ? report.checks : [];
+  const nextSteps = Array.isArray(report.next_steps) ? report.next_steps : [];
+  const idWidth = checks.reduce((width, check) => Math.max(width, String(check.id).length), 0);
+  const statusWidth = checks.reduce((width, check) => Math.max(width, String(check.status).length), 0);
+
+  const lines = [];
+  lines.push("Dirgha doctor");
+  lines.push("");
+  lines.push(`  STATUS     ${paint(doctorStatusColor(status), status)}`);
+  lines.push(`  DIAGNOSIS  ${report.diagnosis ?? ""}`);
+  lines.push("");
+  lines.push("  CHECKS");
+  for (const check of checks) {
+    const id = String(check.id).padEnd(idWidth);
+    const checkStatus = String(check.status);
+    lines.push(
+      `    ${paint(doctorStatusColor(checkStatus), checkStatus.padEnd(statusWidth))}  ${id}  ${check.detail ?? ""}`,
+    );
+    if (check.remediation) {
+      lines.push(`    ${" ".repeat(statusWidth)}  ${" ".repeat(idWidth)}  fix: ${check.remediation}`);
+    }
+  }
+  lines.push("");
+  lines.push("  NEXT STEPS");
+  nextSteps.forEach((step, index) => {
+    lines.push(`    ${index + 1}. ${step}`);
+  });
+  lines.push("");
+  lines.push("  Machine-readable report: dirgha doctor --json");
+  return lines.join("\n") + "\n";
+}
+
+/**
+ * True when `dirgha doctor` should print the human summary. `--json` always
+ * wins, and a piped stdout (CI, scripts, agents) always gets JSON — the same
+ * rule `status`, `lsp` and `computer` use.
+ */
+export function doctorWantsHumanOutput({ argv = [], isTTY = false } = {}) {
+  return isTTY === true && !argv.includes("--json");
+}
+
 /**
  * Execute `dirgha doctor` combining v2.0 Sovereign Kernel + WASM + provider diagnostics
  * and TypeScript coding CLI status.
+ *
+ * `options.format` is `"json"` (default) or `"human"`; `options.envelope`
+ * wraps the JSON report in `{ok,data}`; `options.color` enables the ANSI
+ * status tokens in the human summary.
  */
 export async function runDoctor(options = {}) {
   const wasmCheck = await runWasmSelfCheck();
@@ -347,7 +427,15 @@ export async function runDoctor(options = {}) {
   };
 
   const healthy = status !== "DEGRADED" && status !== "BROKEN";
-  console.log(JSON.stringify(options.envelope ? { ok: healthy, data: report } : report, null, 2));
+  if (options.print === false) {
+    // Callers that only need the report (tests, embeddings) can opt out.
+  } else if (options.format === "human") {
+    process.stdout.write(renderDoctorReport(report, { color: options.color === true }));
+  } else {
+    // JSON stays byte-identical: same payload, same two-space indent, one
+    // trailing newline — the contract scripts and agents already parse.
+    console.log(JSON.stringify(options.envelope ? { ok: healthy, data: report } : report, null, 2));
+  }
   return report;
 }
 
@@ -435,17 +523,28 @@ async function main() {
     if (args.includes("--help") || args.includes("-h")) {
       console.log(
         "usage: dirgha doctor [--json] [--strict] [--v1]\n" +
-          "  Prints environment diagnostics (kernel, WASM gate, providers) as JSON.\n" +
-          "  --json     Emit {ok,data} around the diagnostic report.\n" +
+          "  Prints environment diagnostics (kernel, WASM gate, providers).\n" +
+          "  On a TTY it prints a human-readable summary; a piped stdout prints JSON.\n" +
+          "  --json     Emit JSON (with {ok,data} around the report) even on a TTY.\n" +
           "  --strict   With a stack manifest present, gate on stack checks instead.\n" +
           "  --v1       Run the extended v1 diagnostic suite instead.",
       );
       return;
     }
-    const rep = await runDoctor({ envelope: args.includes("--json") });
+    // Human summary for a person at a terminal; JSON for scripts and agents.
+    // `--json` always wins, and a non-TTY stdout always gets JSON.
+    const human = doctorWantsHumanOutput({
+      argv: args,
+      isTTY: process.stdout.isTTY === true,
+    });
+    const rep = await runDoctor({
+      envelope: args.includes("--json"),
+      format: human ? "human" : "json",
+      color: human && !process.env.NO_COLOR,
+    });
     // READY (core healthy, optional native host absent) and HEALTHY exit 0;
     // only a failed core check (DEGRADED) exits 1.
-    if (rep.status === "DEGRADED" || rep.status === "BROKEN") process.exit(1);
+    if (rep.status === "DEGRADED" || rep.status === "BROKEN") process.exitCode = 1;
     return;
   }
 
