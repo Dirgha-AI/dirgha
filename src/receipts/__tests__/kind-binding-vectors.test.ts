@@ -9,7 +9,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -20,6 +20,11 @@ import {
   verifyReceipt,
   type CanonicalReceipt,
 } from "../index.js";
+import {
+  KIND_BINDING_VECTORS_PATH,
+  buildKindBindingCorpus,
+  serializeKindBindingCorpus,
+} from "./support/kind-binding-corpus.js";
 
 interface KindVectors {
   schema: string;
@@ -31,16 +36,26 @@ interface KindVectors {
   >;
 }
 
-const vectors = JSON.parse(
-  readFileSync(
-    resolve(process.cwd(), "src/receipts/vectors/receipt-kind-binding-v1.json"),
-    "utf8",
-  ),
-) as KindVectors;
-const resolver = TrustStore.fromDict(vectors.trust_store).resolver();
+const vectorsPath = resolve(process.cwd(), KIND_BINDING_VECTORS_PATH);
+
+function loadVectors(): KindVectors {
+  return JSON.parse(readFileSync(vectorsPath, "utf8")) as KindVectors;
+}
 
 describe("receipt kind-binding conformance vectors", () => {
+  it("is the deterministic builder output, byte for byte", () => {
+    const built = buildKindBindingCorpus();
+    const serialized = serializeKindBindingCorpus(built);
+    if (process.env.DIRGHA_UPDATE_KIND_BINDING_VECTORS === "1") {
+      writeFileSync(vectorsPath, serialized, "utf8");
+    }
+    const committed = readFileSync(vectorsPath, "utf8");
+    expect(committed).toBe(serialized);
+    expect(JSON.parse(committed)).toEqual(built);
+  });
+
   it("covers every registered kind plus an unregistered one", () => {
+    const vectors = loadVectors();
     expect(vectors.schema).toBe("dirgha.receipt-kind-binding-vectors/v1");
     const kinds = new Set(Object.values(vectors.receipts).map((receipt) => receipt.kind));
     for (const kind of CANONICAL_RECEIPT_KINDS) expect(kinds).toContain(kind);
@@ -49,6 +64,8 @@ describe("receipt kind-binding conformance vectors", () => {
   });
 
   it("matches the frozen verdict for every vector", () => {
+    const vectors = loadVectors();
+    const resolver = TrustStore.fromDict(vectors.trust_store).resolver();
     for (const [name, expected] of Object.entries(vectors.expected)) {
       const result = verifyReceipt(vectors.receipts[name], { keyResolver: resolver });
       expect(result.ok, `${name}: ${result.reason}`).toBe(expected.ok);
@@ -60,6 +77,7 @@ describe("receipt kind-binding conformance vectors", () => {
   });
 
   it("binds every registered kind to its payload marker", () => {
+    const vectors = loadVectors();
     for (const [name, expected] of Object.entries(vectors.expected)) {
       if (name === "mismatched_kind") continue;
       const receipt = vectors.receipts[name];
@@ -72,6 +90,8 @@ describe("receipt kind-binding conformance vectors", () => {
   });
 
   it("rejects a registered kind signed over another kind's payload", () => {
+    const vectors = loadVectors();
+    const resolver = TrustStore.fromDict(vectors.trust_store).resolver();
     const result = verifyReceipt(vectors.receipts.mismatched_kind!, { keyResolver: resolver });
     expect(result).toMatchObject({
       ok: false,
@@ -83,6 +103,8 @@ describe("receipt kind-binding conformance vectors", () => {
   });
 
   it("verifies an unregistered kind signature-only", () => {
+    const vectors = loadVectors();
+    const resolver = TrustStore.fromDict(vectors.trust_store).resolver();
     const result = verifyReceipt(vectors.receipts.unknown_kind!, { keyResolver: resolver });
     expect(result).toMatchObject({
       ok: true,

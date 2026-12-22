@@ -35,6 +35,8 @@ pub const APPSEC_HEAL_PROPOSAL_SCHEMA: &str = "dirgha.appsec.heal-proposal.v1";
 pub const CAMPAIGN_RECEIPT_SCHEMA: &str = "dirgha.redteam.campaign-receipt/1";
 /// `src/redteam/scope.ts` — REDTEAM_SCOPE_SCHEMA.
 pub const REDTEAM_SCOPE_SCHEMA: &str = "dirgha.redteam.scope/1";
+/// `src/mail/types.ts` — MAIL_RECEIPT_PAYLOAD_SCHEMA.
+pub const MAIL_RECEIPT_PAYLOAD_SCHEMA: &str = "dirgha.mail.send-receipt-payload/v1";
 
 /// Kind used for the signed `dirgha.guard.decision-log.head.v1` pin file.
 pub const GUARD_DECISION_LOG_HEAD_KIND: &str = "guard.decision-log.head";
@@ -122,6 +124,16 @@ fn redteam_campaign(payload: &Map<String, Value>) -> bool {
 
 fn redteam_scope(payload: &Map<String, Value>) -> bool {
     string_is(payload, "schema", REDTEAM_SCOPE_SCHEMA)
+}
+
+fn mail_send_decision(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "source_schema", MAIL_RECEIPT_PAYLOAD_SCHEMA)
+        && !payload.contains_key("outcome")
+}
+
+fn mail_send_outcome(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "source_schema", MAIL_RECEIPT_PAYLOAD_SCHEMA)
+        && payload.contains_key("outcome")
 }
 
 /// The registry, in the same order as `KIND_SPECS` in `src/receipts/kinds.ts`.
@@ -258,6 +270,40 @@ static KIND_SPECS: &[ReceiptKindSpec] = &[
         counts: &[("target_count", "targets")],
     },
     ReceiptKindSpec {
+        kind: "mail.send.decision",
+        title: "Mail send decision (pre-delivery)",
+        matches: Some(mail_send_decision),
+        pick_fields: &[
+            "module",
+            "intent_digest",
+            "workspace_id",
+            "recipient",
+            "subject",
+            "body_digest",
+            "purpose",
+            "verdict",
+            "requires_approval",
+            "approval_status",
+        ],
+        counts: &[("attachment_count", "attachment_digests")],
+    },
+    ReceiptKindSpec {
+        kind: "mail.send.outcome",
+        title: "Mail send outcome (post-delivery)",
+        matches: Some(mail_send_outcome),
+        pick_fields: &[
+            "module",
+            "intent_digest",
+            "workspace_id",
+            "recipient",
+            "subject",
+            "verdict",
+            "approval_status",
+            "outcome",
+        ],
+        counts: &[],
+    },
+    ReceiptKindSpec {
         kind: GUARD_DECISION_LOG_HEAD_KIND,
         title: "Guard decision-log head pin",
         matches: None,
@@ -350,6 +396,8 @@ mod tests {
                 "heal.applied",
                 "redteam.campaign",
                 "redteam.scope",
+                "mail.send.decision",
+                "mail.send.outcome",
                 "guard.decision-log.head",
                 "decision",
                 "audit",
@@ -394,6 +442,14 @@ mod tests {
                 json!({"schema": CAMPAIGN_RECEIPT_SCHEMA}),
             ),
             ("redteam.scope", json!({"schema": REDTEAM_SCOPE_SCHEMA})),
+            (
+                "mail.send.decision",
+                json!({"source_schema": MAIL_RECEIPT_PAYLOAD_SCHEMA}),
+            ),
+            (
+                "mail.send.outcome",
+                json!({"source_schema": MAIL_RECEIPT_PAYLOAD_SCHEMA, "outcome": "sent"}),
+            ),
         ];
         for (kind, payload) in cases {
             assert_eq!(receipt_kind_binding_error(kind, &payload), None, "{kind}");
@@ -413,6 +469,8 @@ mod tests {
             "heal.applied",
             "redteam.campaign",
             "redteam.scope",
+            "mail.send.decision",
+            "mail.send.outcome",
         ] {
             assert_eq!(
                 receipt_kind_binding_error(kind, &json!({"unrelated": true})),
@@ -437,6 +495,17 @@ mod tests {
                 "guard.rule-approved",
                 &json!({"source_schema": GUARD_RULE_PROPOSAL_SCHEMA, "event": "applied"})
             ),
+            Some(KIND_PAYLOAD_MISMATCH)
+        );
+        // The mail decision/outcome split is the marker too.
+        let sent = json!({"source_schema": MAIL_RECEIPT_PAYLOAD_SCHEMA, "outcome": "sent"});
+        assert_eq!(
+            receipt_kind_binding_error("mail.send.decision", &sent),
+            Some(KIND_PAYLOAD_MISMATCH)
+        );
+        let pre_delivery = json!({"source_schema": MAIL_RECEIPT_PAYLOAD_SCHEMA});
+        assert_eq!(
+            receipt_kind_binding_error("mail.send.outcome", &pre_delivery),
             Some(KIND_PAYLOAD_MISMATCH)
         );
     }
