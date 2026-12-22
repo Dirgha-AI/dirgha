@@ -7,7 +7,19 @@
  */
 
 import { stdout, stderr } from 'node:process';
-import { ledgerScope, appendLedger, readLedger, searchLedger, searchLedgerRanked, readDigest, writeDigest, type LedgerEntryKind } from '../../context/ledger.js';
+import {
+  ledgerScope,
+  appendLedger,
+  readLedger,
+  searchLedger,
+  searchLedgerRanked,
+  readDigest,
+  writeDigest,
+  filterLedgerEntriesForRead,
+  filterLedgerRankedForRead,
+  gateLedgerDigestForRead,
+  type LedgerEntryKind,
+} from '../../context/ledger.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import type { Subcommand } from './index.js';
 
@@ -53,8 +65,13 @@ export const ledgerSubcommand: Subcommand = {
         stdout.write(style(defaultTheme.muted, `(scope ${scopeName} is empty — add with: dirgha ledger add note "...")\n`));
         return 0;
       }
-      stdout.write(style(defaultTheme.accent, `\nLedger ${scopeName} — last ${entries.length}\n\n`));
-      for (const e of entries) {
+      const readable = filterLedgerEntriesForRead(entries, 'ledger tail');
+      if (readable.length === 0) {
+        stdout.write(style(defaultTheme.muted, '(all entries withheld by content gate)\n'));
+        return 0;
+      }
+      stdout.write(style(defaultTheme.accent, `\nLedger ${scopeName} — last ${readable.length}\n\n`));
+      for (const e of readable) {
         stdout.write(`  ${style(defaultTheme.muted, e.ts)}  ${style(defaultTheme.accent, e.kind.padEnd(11))}  ${e.text}\n`);
       }
       stdout.write('\n');
@@ -79,26 +96,35 @@ export const ledgerSubcommand: Subcommand = {
       if (exact) {
         const hits = await searchLedger(scope, q);
         if (hits.length === 0) { stdout.write(`No entries match "${q}" in scope ${scopeName}.\n`); return 0; }
-        for (const e of hits) stdout.write(`  ${e.ts}  ${e.kind}  ${e.text}\n`);
+        const readable = filterLedgerEntriesForRead(hits, 'ledger search');
+        if (readable.length === 0) { stdout.write('(all matching entries withheld by content gate)\n'); return 0; }
+        for (const e of readable) stdout.write(`  ${e.ts}  ${e.kind}  ${e.text}\n`);
       } else {
         const ranked = await searchLedgerRanked(scope, q, { topK: 10 });
         if (ranked.length === 0) { stdout.write(`No entries match "${q}" in scope ${scopeName}.\n`); return 0; }
-        for (const r of ranked) stdout.write(`  ${r.score.toFixed(2)}  ${r.entry.ts}  ${r.entry.kind}  ${r.entry.text}\n`);
+        const readable = filterLedgerRankedForRead(ranked, 'ledger search');
+        if (readable.length === 0) { stdout.write('(all matching entries withheld by content gate)\n'); return 0; }
+        for (const r of readable) stdout.write(`  ${r.score.toFixed(2)}  ${r.ts}  ${r.kind}  ${r.text}\n`);
       }
       return 0;
     }
 
     if (op === 'show') {
-      const digest = await readDigest(scope);
+      const digest = await gateLedgerDigestForRead(await readDigest(scope), 'ledger digest');
       const entries = await readLedger(scope, 30);
+      const readable = filterLedgerEntriesForRead(entries, 'ledger tail');
       stdout.write(style(defaultTheme.accent, `\nLedger ${scopeName}\n\n`));
       stdout.write(style(defaultTheme.userPrompt, '## digest\n\n'));
-      stdout.write(digest.trim() || style(defaultTheme.muted, '(no digest yet — write one with: dirgha ledger digest "...")\n'));
-      stdout.write(style(defaultTheme.userPrompt, '\n\n## recent entries\n\n'));
-      if (entries.length === 0) {
-        stdout.write(style(defaultTheme.muted, '(none)\n'));
+      if (digest === null) {
+        stdout.write(style(defaultTheme.muted, '(digest withheld by content gate)\n'));
       } else {
-        for (const e of entries) stdout.write(`  ${e.ts}  ${e.kind}  ${e.text}\n`);
+        stdout.write(digest.trim() || style(defaultTheme.muted, '(no digest yet — write one with: dirgha ledger digest "...")\n'));
+      }
+      stdout.write(style(defaultTheme.userPrompt, '\n\n## recent entries\n\n'));
+      if (readable.length === 0) {
+        stdout.write(style(defaultTheme.muted, entries.length > 0 ? '(all entries withheld by content gate)\n' : '(none)\n'));
+      } else {
+        for (const e of readable) stdout.write(`  ${e.ts}  ${e.kind}  ${e.text}\n`);
       }
       stdout.write('\n');
       return 0;

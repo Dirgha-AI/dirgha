@@ -37,7 +37,13 @@ import {
   resolveMemoryPolicy,
   type MemoryPolicy,
 } from "./memory-policy.js";
-import { assertMemoryContentSafe } from "./memory-content-guard.js";
+import {
+  assertMemoryContentSafe,
+  filterPersistedMemoryForRead,
+  gatePersistedTextForRead,
+  reportMemoryRetrievalDrop,
+  scanPersistedMemoryForRead,
+} from "./memory-content-guard.js";
 
 export type MemoryType = "user" | "feedback" | "project" | "reference";
 
@@ -322,11 +328,42 @@ class KeyedAdapter implements KeyedMemoryStore {
 
   async load(key: string): Promise<string | null> {
     const entry = await this.inner.get(key);
-    return entry?.body ?? null;
+    if (!entry) return null;
+    // Read-time gate: the file may predate the write gate or have been edited
+    // out of band. Withheld content is reported by rule id only. The explicit
+    // `redact: false` policy still wins for the returned value (the gate scan
+    // itself always runs on the redacted form).
+    const gated = gateMemoryEntryForRead(entry, "memory load");
+    if (!gated) return null;
+    return this.inner.policy.redact ? redactMemoryText(gated.body) : gated.body;
   }
 
   async search(query: string, limit: number = 10): Promise<MemoryHit[]> {
-    return this.inner.searchHits(query, Math.max(1, limit));
+    const hits = await this.inner.searchHits(query, Math.max(1, limit));
+    const kept: MemoryHit[] = [];
+    const rules: string[] = [];
+    let dropped = 0;
+    for (const hit of hits) {
+      // Scan the whole stored entry, not just the snippet, so an injection
+      // outside the matched window cannot ride along.
+      const entry = await this.inner.get(hit.key);
+      const text = entry
+        ? memoryEntryReadText(entry)
+        : redactMemoryText(`${hit.title}\n${hit.snippet}`);
+      const scan = scanPersistedMemoryForRead(text);
+      if (!scan.allowed) {
+        dropped++;
+        for (const rule of scan.rules) if (!rules.includes(rule)) rules.push(rule);
+        continue;
+      }
+      kept.push({
+        ...hit,
+        title: this.inner.policy.redact ? redactMemoryText(hit.title) : hit.title,
+        snippet: this.inner.policy.redact ? redactMemoryText(hit.snippet) : hit.snippet,
+      });
+    }
+    if (dropped > 0) reportMemoryRetrievalDrop("memory search", dropped, rules);
+    return kept;
   }
 
   async list(): Promise<string[]> {
@@ -342,6 +379,53 @@ class KeyedAdapter implements KeyedMemoryStore {
 // ---------------------------------------------------------------------------
 // Helpers.
 // ---------------------------------------------------------------------------
+
+/**
+ * Exact entry content an operator read would surface, already redacted. The
+ * read gate scans this so every displayed field (id, type, name, description,
+ * timestamp and body) is covered, not just the body.
+ */
+export function memoryEntryReadText(entry: MemoryEntry): string {
+  return redactMemoryText(
+    [
+      entry.id,
+      entry.type,
+      entry.name,
+      entry.description,
+      entry.updatedAt,
+      entry.body,
+    ].join("\n"),
+  );
+}
+
+/**
+ * Read-time gate for operator displays of persisted memory. Returns the entry
+ * when its full content passes, or `undefined` after reporting the drop by
+ * rule id only. Never modifies the file on disk. Display helpers must still
+ * redact each field they print.
+ */
+export function gateMemoryEntryForRead(
+  entry: MemoryEntry,
+  surface: string,
+): MemoryEntry | undefined {
+  const text = memoryEntryReadText(entry);
+  return gatePersistedTextForRead(text, surface) === null ? undefined : entry;
+}
+
+/**
+ * Filter a batch of memory entries for an operator display, reporting one
+ * aggregate drop (rule ids and counts only) when any entry is withheld.
+ */
+export function filterMemoryEntriesForRead(
+  entries: readonly MemoryEntry[],
+  surface: string,
+): MemoryEntry[] {
+  const filtered = filterPersistedMemoryForRead(entries, memoryEntryReadText);
+  if (filtered.dropped > 0) {
+    reportMemoryRetrievalDrop(surface, filtered.dropped, filtered.rules);
+  }
+  return filtered.kept.map(({ item }) => item);
+}
 
 function renderEntry(entry: MemoryEntry): string {
   const frontmatter = [

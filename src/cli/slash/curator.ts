@@ -81,6 +81,8 @@ export const curatorCommand: SlashCommand = {
       "",
     ];
     let changed = false;
+    let blocked = false;
+    let droppedAny = false;
 
     if (parsed.scope === "all" || parsed.scope === "store") {
       const directory = join(home, ".dirgha", "memory");
@@ -94,6 +96,10 @@ export const curatorCommand: SlashCommand = {
         lines.push(
           ...describePlan("long-term memory", result.before, result.after, result.plan),
         );
+        if (result.dropped > 0) {
+          droppedAny = true;
+          lines.push(`  ${result.dropped} entr${result.dropped === 1 ? "y" : "ies"} withheld by content gate (left on disk)`);
+        }
       }
     }
 
@@ -106,12 +112,24 @@ export const curatorCommand: SlashCommand = {
       lines.push(
         ...describePlan("auto memory", result.before, result.after, result.plan),
       );
+      if (result.dropped > 0) {
+        droppedAny = true;
+        lines.push(`  ${result.dropped} entr${result.dropped === 1 ? "y" : "ies"} withheld by content gate (left on disk)`);
+      }
+      if (result.blocked) {
+        blocked = true;
+        lines.push("  apply skipped: withheld entries remain on disk");
+      }
     }
 
     if (dryRun && changed) {
       lines.push("", "Run /curator --apply to write these changes.");
+    } else if (!dryRun && blocked) {
+      lines.push("", "Apply incomplete: withheld entries remain on disk.");
     } else if (!dryRun && changed) {
       lines.push("", "Changes applied.");
+    } else if (droppedAny) {
+      lines.push("", "Nothing to curate; withheld entries remain on disk.");
     } else {
       lines.push("", "Memory is already clean.");
     }
