@@ -187,7 +187,29 @@ now fails closed (`key_not_yet_valid`) instead of verifying.
 | TS corpus test | **Implemented** — every verdict through `verifyReceipt` and `verifyForIngest`, plus parser unit checks and deterministic regeneration (`GEN_RECEIPT_TRUST_CLOCK_VECTORS=1`) | `src/receipts/__tests__/trust-clock-vectors.test.ts` |
 | Rust corpus test | **Implemented** — same file, same verdicts through the clock-aware verifier and `resolve_at`, plus the parser cases | `crates/dirgha-core/tests/receipt_trust_clock_vectors.rs` |
 | Trust corpus update | **Implemented** — `receipt-trust-v1.json` now carries a frozen clock and expects `key_not_yet_valid` for the future `not_before` receipt (renamed from `future_not_before_ok`) | `src/receipts/vectors/receipt-trust-v1.json`, both trust corpus suites |
-| Receipt `issued_at` freshness, rotation *scheduling*, revocation propagation | **Remains out of scope** — the policy covers key validity at verification time only; no scheduler, no network refresh, no receipt-age policy | `src/receipts/receipt.ts`, `crates/dirgha-core/src/receipt.rs` |
+| Receipt `issued_at` freshness | **Closed by the sixth slice** — the fifth slice's key policy covered key validity only; the sixth adds the opt-in receipt age policy | `src/receipts/freshness.ts`, `crates/dirgha-core/src/receipt.rs` |
+| Rotation *scheduling*, revocation propagation | **Remains out of scope** — no scheduler, no network refresh, no push-based revocation; both engines enforce only locally supplied key metadata | `src/receipts/trust-store.ts`, `crates/dirgha-core/src/trust_store.rs` |
+
+### Rank 3 sixth slice: receipt `issued_at` freshness policy (22 December 2026)
+
+The fifth slice named the remaining gap honestly: the clock policy covered key
+validity only, and a receipt's own `issued_at` was never compared to a clock, so
+a signed receipt stayed replayable forever. This slice adds one opt-in,
+deterministic freshness policy to both engines, reusing the fifth slice's
+injectable clock and microsecond parser. Leaving the max age unset is the
+default and changes nothing; configuring it is what buys replay/freshness
+protection.
+
+| Piece | Status | Where |
+|---|---|---|
+| Contract | **Implemented** — `maxAgeSeconds` / `max_age_seconds` is opt-in; with it set, age > max is `receipt_expired` (equality is fresh), `issued_at` ahead of the clock beyond `futureSkewSeconds` (default `0`) is `receipt_not_yet_valid`, malformed `issued_at` is `invalid_issued_at`, malformed policy is `invalid_freshness_policy`, malformed clock is `invalid_clock`; non-canonical formats fail `freshness_not_supported` rather than skipping the check | `docs/receipts.md` §"Receipt freshness (`issued_at`) policy" |
+| TS enforcement | **Implemented** — `freshness.ts` normalizes the knobs and evaluates the policy; `ReceiptVerifyOptions.maxAgeSeconds` / `futureSkewSeconds` are applied in `verifyCanonical` after signature and kind binding, and survive the strict `ingest` option rewrite | `src/receipts/freshness.ts`, `src/receipts/receipt.ts` |
+| Rust enforcement | **Implemented** — `ReceiptFreshnessPolicy` (microseconds, checked construction), `receipt_freshness_error`, `verify_canonical_receipt_with_policy` and `_with_clock_and_policy`; the existing verifier functions never apply a policy | `crates/dirgha-core/src/receipt.rs`, re-exported from `crates/dirgha-core/src/lib.rs` |
+| Shared freshness corpus | **Implemented** — 9 signed receipts and 20 cases (fresh, stale, exact boundary, future with/without skew, malformed `issued_at`, policy off, offset/fractional stamps, alternative clocks, invalid policy and clock), signed with a test-only seed | `src/receipts/vectors/receipt-freshness-v1.json` |
+| TS corpus test | **Implemented** — every case through `verifyReceipt` and `verifyForIngest`, the off-by-default proof, non-canonical rejection, policy normalization and microsecond boundaries, plus deterministic regeneration (`GEN_RECEIPT_FRESHNESS_VECTORS=1`) | `src/receipts/__tests__/freshness-vectors.test.ts` |
+| Rust corpus test | **Implemented** — the same file and verdicts, policy construction/overflow, and the unchanged no-policy path | `crates/dirgha-core/tests/receipt_freshness_vectors.rs` |
+| CLI exposure | **Implemented** — `dirgha receipt verify --now <rfc3339> --max-age <seconds> [--future-skew <seconds>]`; `--future-skew` without `--max-age` is a usage error | `src/cli/subcommands/receipt.ts` |
+| Ledger/checkpoint freshness, per-receipt clock disambiguation | **Remains out of scope** — the CLI policy applies to a single canonical receipt; passing a max age with a ledger or legacy bundle fails closed as `freshness_not_supported` rather than pretending each record was checked | `src/receipts/chain.ts`, `src/receipts/receipt.ts` |
 
 ## 3. Phase-1 concrete slice: exec environment scrub
 

@@ -100,6 +100,17 @@ export {
   type VerifyProfile,
 } from "./receipt.js";
 export {
+  INVALID_FRESHNESS_POLICY,
+  INVALID_ISSUED_AT,
+  RECEIPT_EXPIRED,
+  RECEIPT_NOT_YET_VALID,
+  normalizeFreshnessPolicy,
+  receiptFreshnessError,
+  type FreshnessPolicyResult,
+  type ReceiptFreshnessOptions,
+  type ReceiptFreshnessPolicy,
+} from "./freshness.js";
+export {
   EMPTY_ROOT,
   LEAF_PREFIX,
   NODE_PREFIX,

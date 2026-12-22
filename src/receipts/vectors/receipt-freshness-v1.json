@@ -1,0 +1,318 @@
+{
+  "schema": "dirgha.receipt-freshness-vectors/v1",
+  "clock": "2026-12-22T00:00:00Z",
+  "trust_store": {
+    "schema": "dirgha.trust-store/v1",
+    "keys": [
+      {
+        "algorithm": "Ed25519",
+        "key_id": "freshness-key",
+        "public_key": "rwaj4ykXFOTzVsGcmxXNGVHsbmZiqne+B1R/KJODNB0=",
+        "status": "active"
+      }
+    ]
+  },
+  "receipts": {
+    "fresh-now": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "freshness-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "69002c067cf8afd799f0f86939e1163d",
+      "signature": "JIMt2ppxeaEoDMi0gHNmOHWT8alOPb7+cx1UJ7mRgAIhD1RwpstgpWj6efA5tCzlTSOY3auN+iUMLE5UPeZlCA=="
+    },
+    "fresh-recent": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "freshness-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-21T23:59:00Z",
+      "nonce": "5e7e670e9268cf4e7e56587263eef27e",
+      "signature": "QnucDa5I5l6GE4AV0hLvoP5+Z2vb7H2t7L3wZGYshL9Dld212FnZnHpoCYkrFt8qQHePDSCbnnerm5qS5bJyCA=="
+    },
+    "boundary-exact": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "freshness-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-21T23:00:00Z",
+      "nonce": "5d8be9edc4405dc8f4f476e781f5e8e9",
+      "signature": "i/vQzedqA5l1Dj35bmO6sEic2HrWCCNGfXqeusHTvp/pKutz5Mmsn33eEAqa/bobrRqzr4gI6A0M6sQB7jEwBQ=="
+    },
+    "stale": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "freshness-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-21T22:59:59Z",
+      "nonce": "b3e31e008a50f74f3d5815424a70853b",
+      "signature": "9nwWwQFEmV9nLPqk4OKeQR+9iF9ZZewRFKH5O1K0geQ3fNLa5OdIFf8XZX8r8Vt/p9Jdli/7PwNvTuenNMIXCA=="
+    },
+    "future-1s": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "freshness-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:01Z",
+      "nonce": "19769210573d978f8d967bec8418435a",
+      "signature": "WhS0hQj/HCm9Ij3tKLl+6ethHw7nRG8sBWMo1Nob1IntA9htfAb9D/qALSQFCsaHu0BnHu3GUR8jRyauG92GBg=="
+    },
+    "future-2s": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "freshness-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:02Z",
+      "nonce": "948862055f723616367a87e48b0e147b",
+      "signature": "7ozFKPaEER1LxoQRnoNhxcVqIVckwAcuZ1RzilkVFew2RNhPPDNlM1YxzEniSih2eq03ZIhW3orzzqW/ir5kCA=="
+    },
+    "malformed": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "freshness-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-02-30T00:00:00Z",
+      "nonce": "079b6bb383fe216bff40dc2d1c0d7c6b",
+      "signature": "rSy/gHAYqRmpZNL7+WRXCXmIMA+JKomZltcT22tCsWIGHYxOVi7Luox9Tft65z+VjKvzTJ/1rks51Sb2UH6dAg=="
+    },
+    "offset": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "freshness-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T05:30:00+05:30",
+      "nonce": "8c5b4f43106d40a41e032136347aa41b",
+      "signature": "nMknyXoVk2HyGC8Y+pR2eAYlVPItxfKKTxHg4Ni1fdpc6b6vwVFMqECWY8jKdVarq4zih+zrLW1TpmJKS+UhAg=="
+    },
+    "fractional": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "freshness-key",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-21T23:59:59.500Z",
+      "nonce": "074dec28a5c8e577aaa4495164ecd0ef",
+      "signature": "Lhm6H5yVBnSneZ0TOwannCAO904oluQ9/U8zxff6On3/l12WlCpy2gjOJAR/b4Wo9wpy1TTNm43+FVhFT8noBg=="
+    }
+  },
+  "cases": [
+    {
+      "name": "fresh_at_clock_ok",
+      "receipt": "fresh-now",
+      "max_age_seconds": 3600,
+      "expected": {
+        "ok": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "recent_within_age_ok",
+      "receipt": "fresh-recent",
+      "max_age_seconds": 3600,
+      "expected": {
+        "ok": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "exact_boundary_is_fresh",
+      "receipt": "boundary-exact",
+      "max_age_seconds": 3600,
+      "expected": {
+        "ok": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "stale_rejected",
+      "receipt": "stale",
+      "max_age_seconds": 3600,
+      "expected": {
+        "ok": false,
+        "reason": "receipt_expired"
+      }
+    },
+    {
+      "name": "max_age_unset_stale_ok",
+      "receipt": "stale",
+      "expected": {
+        "ok": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "max_age_unset_future_ok",
+      "receipt": "future-1s",
+      "expected": {
+        "ok": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "future_beyond_default_skew",
+      "receipt": "future-1s",
+      "max_age_seconds": 3600,
+      "expected": {
+        "ok": false,
+        "reason": "receipt_not_yet_valid"
+      }
+    },
+    {
+      "name": "future_at_exact_skew_ok",
+      "receipt": "future-2s",
+      "max_age_seconds": 3600,
+      "future_skew_seconds": 2,
+      "expected": {
+        "ok": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "future_beyond_skew_rejected",
+      "receipt": "future-2s",
+      "max_age_seconds": 3600,
+      "future_skew_seconds": 1,
+      "expected": {
+        "ok": false,
+        "reason": "receipt_not_yet_valid"
+      }
+    },
+    {
+      "name": "zero_max_age_at_clock_ok",
+      "receipt": "fresh-now",
+      "max_age_seconds": 0,
+      "expected": {
+        "ok": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "sub_second_age_expires_at_zero",
+      "receipt": "fractional",
+      "max_age_seconds": 0,
+      "expected": {
+        "ok": false,
+        "reason": "receipt_expired"
+      }
+    },
+    {
+      "name": "sub_second_age_within_one_second",
+      "receipt": "fractional",
+      "max_age_seconds": 1,
+      "expected": {
+        "ok": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "malformed_issued_at_rejected",
+      "receipt": "malformed",
+      "max_age_seconds": 3600,
+      "expected": {
+        "ok": false,
+        "reason": "invalid_issued_at"
+      }
+    },
+    {
+      "name": "malformed_issued_at_unset_ok",
+      "receipt": "malformed",
+      "expected": {
+        "ok": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "offset_issued_at_is_clock",
+      "receipt": "offset",
+      "max_age_seconds": 3600,
+      "expected": {
+        "ok": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "earlier_clock_within_age_ok",
+      "receipt": "fresh-recent",
+      "clock": "2026-12-21T23:59:30Z",
+      "max_age_seconds": 60,
+      "expected": {
+        "ok": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "later_clock_expires",
+      "receipt": "fresh-now",
+      "clock": "2026-12-22T01:00:01Z",
+      "max_age_seconds": 3600,
+      "expected": {
+        "ok": false,
+        "reason": "receipt_expired"
+      }
+    },
+    {
+      "name": "invalid_clock_fails_closed",
+      "receipt": "fresh-now",
+      "clock": "not-a-timestamp",
+      "max_age_seconds": 3600,
+      "expected": {
+        "ok": false,
+        "reason": "invalid_clock"
+      }
+    },
+    {
+      "name": "negative_max_age_rejected",
+      "receipt": "fresh-now",
+      "max_age_seconds": -1,
+      "expected": {
+        "ok": false,
+        "reason": "invalid_freshness_policy"
+      }
+    },
+    {
+      "name": "skew_without_max_age_rejected",
+      "receipt": "fresh-now",
+      "future_skew_seconds": 5,
+      "expected": {
+        "ok": false,
+        "reason": "invalid_freshness_policy"
+      }
+    }
+  ]
+}
