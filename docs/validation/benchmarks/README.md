@@ -178,9 +178,13 @@ host from the CI runner, the bands are wide and the gate catches only
 order-of-magnitude regressions, not small drift.
 
 What is still **not** wired: a real memory soak. The `smoke-scripts` job runs
-`node scripts/soak-memory.mjs --self-test` only, no soak report is committed
-under this directory, and `desktop/scripts/measure-memory.mjs` is not run in
-CI, so the desktop memory budgets remain ungated.
+`node scripts/soak-memory.mjs --self-test` only, and no soak report is committed
+under this directory. The desktop memory ratchet
+(`desktop/scripts/check-memory-budget.mjs`) runs in
+`.github/workflows/desktop-memory.yml` on a self-hosted Linux host with the
+desktop already running (opt-in via `DESKTOP_MEMORY_GATE=1`); it gates
+regressions past the measured baseline, not the 250/350 MB targets, which
+remain ungated.
 
 ## Memory soak / leak sampler
 

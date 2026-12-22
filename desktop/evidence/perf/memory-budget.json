@@ -1,0 +1,32 @@
+{
+  "schema": "dirgha.desktop.memory-budget/v1",
+  "recorded_from": "desktop/evidence/perf/README.md (single Linux host, 21 Dec 2026)",
+  "method": "Sum of per-process Pss across the desktop process tree (VmRSS when Pss is unavailable), in MB = 1024^2 bytes, rounded to 0.1.",
+  "thresholds": {
+    "warnPct": 5,
+    "failPct": 10
+  },
+  "states": {
+    "idle": {
+      "ceiling_mb": 471,
+      "ceiling_basis": "measured idle baseline (WebKitWebProcess 188 + dirgha-desktop 148 + sidecar 86 + WebKitNetworkProcess 49) - the ratchet fail line, not a target",
+      "measured_range_mb": [471, 471],
+      "target_mb": 250,
+      "target_met": false,
+      "target_note": "lean-desktop target (idle <=250 MB); NOT met by the current build"
+    },
+    "active": {
+      "ceiling_mb": 576,
+      "ceiling_basis": "top of the measured active model-session range (520-576 MB) - the ratchet fail line, not a target",
+      "measured_range_mb": [520, 576],
+      "target_mb": 350,
+      "target_met": false,
+      "target_note": "lean-desktop target (active <=350 MB); NOT met by the current build"
+    }
+  },
+  "ratchet_policy": [
+    "check warns when a measurement exceeds ceiling_mb by more than warnPct (5%) and fails above failPct (10%).",
+    "ceiling_mb is the current measured cost, not a goal: the goals are target_mb and they are NOT met.",
+    "Lower ceiling_mb in a reviewed PR when memory improves. Do not raise it without fresh evidence committed beside it."
+  ]
+}

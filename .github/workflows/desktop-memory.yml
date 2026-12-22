@@ -1,0 +1,67 @@
+# Desktop memory ratchet (P2).
+#
+# Measures the running Dirgha Desktop process tree against
+# desktop/evidence/perf/memory-budget.json on a self-hosted Linux host. The
+# recorded ceiling is today's measured cost (idle 471 MB, active 576 MB); the
+# lean targets (idle <=250 MB, active <=350 MB) are NOT met and this workflow
+# does not claim otherwise. It only stops regressions past the baseline:
+# warn above ceiling +5%, fail above +10%.
+#
+# Opt-in by design: hosted runners cannot launch the desktop, so the job is
+# skipped on the nightly schedule unless the repository variable
+# DESKTOP_MEMORY_GATE=1 is set, and it targets a self-hosted runner label that
+# does not exist on hosted infrastructure. See desktop/evidence/perf/README.md.
+
+name: Desktop memory gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      state:
+        description: "Session state to measure against the budget"
+        type: choice
+        options: [idle, active]
+        default: idle
+  schedule:
+    - cron: "15 3 * * *" # 03:15 UTC nightly, after the e2e window
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-memory-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  memory:
+    name: Memory ratchet (${{ inputs.state || 'idle' }})
+    # Manual dispatch always attempts the run; the nightly schedule only runs
+    # once a maintainer opts in with the repository variable.
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.DESKTOP_MEMORY_GATE == '1' }}
+    # Placeholder label: no hosted runner has it. This job needs a Linux host
+    # with the desktop already running and the labels
+    # self-hosted, linux, dirgha-desktop registered.
+    runs-on: [self-hosted, linux, dirgha-desktop]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # Both scripts use Node builtins only: no npm ci is needed to measure.
+      - name: Check memory budget
+        working-directory: desktop
+        # --require-measurement: a host where nothing is measurable must fail
+        # (exit 2) rather than pass as SKIP - a skip proves nothing.
+        run: |
+          node scripts/check-memory-budget.mjs check \
+            --state "${{ inputs.state || 'idle' }}" \
+            --json --require-measurement --out memory-report.json
+      - name: Upload memory report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-memory-report
+          path: desktop/memory-report.json
+          if-no-files-found: warn
+          retention-days: 14
