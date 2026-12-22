@@ -53,7 +53,7 @@ not the same as the desktop runtime using it.
 |---|---|---|---|---|---|
 | 1 | **Sandbox / exec env** | `dirgha-core` (`crates/dirgha-core/src/exec_env.rs`, shared env policy), `dirgha-hostd` (`scrub-env` JSON CLI), `native-host` (stdio surface), `desktop/src-tauri/src/sidecar.rs` (existing Rust twin). Sandbox backends would later target `dirgha-hostd` / `lokahi-gate`. | Launcher env scrub now has a shared Rust module and CLI, but is still duplicated in Rust (`desktop/src-tauri/src/sidecar.rs` `scrub_launcher_env_with`, with fixture test) and Python (`app_server/env_scrub.py`, fixture test in `app_server/test_env_scrub.py`); neither consumer calls the Rust module yet. Sandboxing lives in TS `src/safety/sandbox/` and Python `app_server/_upstream/core/harness/sandbox.py`; `dirgha-hostd` honestly declares `CONTAINMENT_NONE`. | **Env scrub: mature** (shared fixture across Rust module, Tauri and Python; consumer wiring still pending). **Full sandbox: not mature in Rust** (no Rust bwrap/Seatbelt/Landlock/Windows backend crate). | Medium: runs at every sidecar launch and every child spawn; small code, but creates the Rust↔Python seam. |
 | 2 | **Policy decision** | `lokahi-gate` (gate + signed audit ledger + WASM C-ABI), `native-host` (`dirgha_gate_check` tool already exists). | Rust gate is consumed by TS via `extensions/firefox-mv3/lokahi_gate.wasm` (`src/safety/policy.ts` `evaluateLokahiGateSync`) and has 39 unit tests in `crates/lokahi-gate/src/lib.rs`. Desktop policy is still Python: `execution_security_policy.py`, `harness/policy.py`, `harness/permissions.py`, `harness/exec_policy.py`, `harness/command_guard.py`; TS rules live in `src/safety/permission-rules.ts`. | **Gate mature; policy decision not unified.** Rust gate and Python permission engine are different rule systems with different inputs. | High: evaluated before every tool call; needed for the "one approval model" goal. |
-| 3 | **Receipt chain / ledger** | `dirgha-core` (receipt chain `dirgha.host.receipt/v1`, segment anchors), `dirgha-hostd` (append-only fsynced ledger), `native-host`. | TS `src/receipts/` is mature for `dirgha.receipt/v1` with chain, Merkle checkpoints, trust store and frozen vectors (`src/receipts/vectors/receipts-v1.json`, `src/receipts/__tests__/vectors.test.ts`). Rust verifies its own `dirgha.host.receipt/v1` schema (`crates/dirgha-core/src/host.rs`). | **Mature separately, not unified.** Different schemas, no cross-language parity vectors, and no RFC 8785 JCS module in the Rust workspace. | Medium-high: offline verification without Node/Python and one chain across surfaces. |
+| 3 | **Receipt chain / ledger** | `dirgha-core` (receipt chain `dirgha.host.receipt/v1`, segment anchors, RFC 8785 JCS, canonical `dirgha.receipt/v1` verification), `dirgha-hostd` (append-only fsynced ledger), `native-host`. | TS `src/receipts/` is mature for `dirgha.receipt/v1` with chain, Merkle checkpoints, trust store and frozen vectors (`src/receipts/vectors/receipts-v1.json`, `src/receipts/__tests__/vectors.test.ts`). Rust verifies its own `dirgha.host.receipt/v1` schema (`crates/dirgha-core/src/host.rs`) and now the canonical `dirgha.receipt/v1` envelope against the frozen TS corpus (`crates/dirgha-core/src/receipt.rs`). | **Mature separately, not unified.** Different schemas. Cross-language JCS parity vectors exist and the canonical receipt path verifies in Rust; legacy dialects, trust-store file ingestion, kind-registry binding, chain/Merkle/checkpoint and replay guard remain TS-only. | Medium-high: offline verification without Node/Python and one chain across surfaces. |
 | 4 | **Approvals state** | `lokahi-gate` (S2 approval tickets/grants, `GrantStore`), `dirgha-core` types. No Rust runtime approval store. | TS `src/approvals/model.ts` + `src/approvals/store.ts` (JSONL hash-chained queue, statuses `pending/approved/denied/expired/cancelled`). Python upstream `domain/approval.py` + `application/approval_service.py` (SQLite, statuses `pending/approved_once/approved_session/denied/cancelled/expired`; desktop `approval/respond` delegates upstream). | **Not mature.** Two divergent state machines and persistence formats; Rust covers S2 gate tickets, not the runtime queue. | High for the unified-approvals goal, but requires model unification first. |
 | 5 | **Session / turn store** | `agent-loop` (bounded turn stepper + `SessionEvent` log, only referenced by `crates/native-host/Cargo.toml`), `dirgha-core`. Root `Cargo.toml` declares no SQLite dependency. | Python upstream SQLite single-writer (`persistence/database.py`, `migrations.py`, `execution_repository.py`, `thread_repository.py`) plus JSONL session store (`sessions/store.py`); TS kernel has its own event stream and goal state (`src/kernel/event-stream.ts`, `src/kernel/goal-loop.ts`). | **Not mature.** Rust `agent-loop` is a standalone stepper, not the desktop store; schema/migrations are Python-only. | Very high (hot writes, largest runtime surface) and highest risk. |
 | 6 | **Provider streaming** | `llm-router` (+ `agent-loop`). | TS `src/providers/http.ts` (`streamSSE`) and provider adapters; Python upstream `providers/openai_compat.py`, `providers/anthropic.py` with idle timeout; OAuth/credentials/catalogue also Python/TS. Rust `llm-router` dispatches non-streaming HTTP chat (`"stream": false` in `crates/llm-router/src/lib.rs`) plus PrivacyFlow masking and cascade selection. | **Not mature.** No Rust SSE streaming adapter or provider parity corpus. | High (hot per turn), but the largest surface: catalogues, OAuth, retries, tool-call streaming, compat quirks. |
@@ -79,8 +79,26 @@ schemas. The TS side canonicalizes with `canonicalizeJcs` in `src/evidence/canon
 | TS vector test | **Implemented** — same vectors through the TS canonicalizer, plus the pinned control-character divergence | `src/receipts/__tests__/jcs-parity.test.ts` |
 | Correctly rounded float parsing | **Implemented** for `dirgha-core` — `serde_json` `float_roundtrip`; the default parser is not correctly rounded (one ULP off on e.g. `333333333.33333329`) and would break cross-language canonicalization | `crates/dirgha-core/Cargo.toml` |
 | TS string escaping aligned to RFC 8785 | **Pending** — TS uses `JSON.stringify` escapes (`\n`, `\t`, ...) where the RFC requires lowercase `\u00xx` for C0 controls; the fixture documents it and excludes C0 controls | `src/evidence/canonical.ts` |
-| `dirgha.receipt/v1` verification in Rust | **Pending** — next slice consumes the frozen `src/receipts/vectors/receipts-v1.json` corpus | `crates/dirgha-core` |
+| `dirgha.receipt/v1` verification in Rust | **Implemented** in the second slice below | `crates/dirgha-core/src/receipt.rs` |
 | Schema unification | **Not in scope** — separate schemas are the honest state | `docs/receipts.md`, `crates/dirgha-core/src/host.rs` |
+
+### Rank 3 second slice: `dirgha.receipt/v1` verification (22 December 2026)
+
+The second slice verifies the canonical receipt envelope offline in Rust
+against the same frozen corpus the TS suite consumes. It does not touch the
+legacy dialects, the trust-store document format or the chain.
+
+| Piece | Status | Where |
+|---|---|---|
+| Canonical receipt verifier | **Implemented** — exact nine-field set, schema/algorithm/kind/nonce/hex shapes, `payload_sha256 == sha256(JCS(payload))`, and Ed25519 over `JCS(receipt without signature)`; fails closed with TS-compatible reason names | `crates/dirgha-core/src/receipt.rs`, re-exported as `verify_canonical_receipt` / `verify_canonical_receipt_json` / `ReceiptError` |
+| Key resolution | **Implemented as a caller input** — `ReceiptKeyRecord` slice (`active` / `revoked`); no embedded-key fallback, revoked keys fail with `key_revoked` | `crates/dirgha-core/src/receipt.rs` |
+| Strict base64 | **Implemented** — dependency-free mirror of `decodeBase64Strict` (padding required, canonical encoding) | `crates/dirgha-core/src/receipt.rs` |
+| Frozen-vector test | **Implemented** — consumes `src/receipts/vectors/receipts-v1.json`: 5 canonical ingest expectations, 7 canonical receipts, payload-digest parity, adapter receipts and field-order semantics | `crates/dirgha-core/tests/receipt_vectors.rs` |
+| TS receipt test | **Unchanged** — the corpus needed no new vectors, so the TS suite still consumes the same file | `src/receipts/__tests__/vectors.test.ts` |
+| Legacy dialects (`labs`, `contextdesk`, `core`) | **Remains TS-only** — different envelope shapes and trust rules | `src/receipts/receipt.ts` |
+| Trust-store document ingestion | **Remains TS-only** — Rust takes the resolved key slice, not `dirgha.trust-store/v1` JSON | `src/receipts/trust-store.ts` |
+| Kind registry (`kind_payload_mismatch`, summaries) | **Remains TS-only** — registered kinds are bound to payload markers in TS; Rust verifies the envelope and signature only | `src/receipts/kinds.ts` |
+| Chain, Merkle checkpoints, replay guard, `expected` binding | **Remains TS-only** | `src/receipts/chain.ts`, `src/receipts/merkle.ts`, `src/receipts/receipt.ts` |
 
 ## 3. Phase-1 concrete slice: exec environment scrub
 
@@ -329,10 +347,11 @@ Only after phase 1's fixture/flag/packaging seam is green:
 1. **Policy decision** — first define the input/decision contract shared by
    `lokahi-gate` and the Python permission engine, then run `lokahi-gate` advisory-only
    behind a flag with a parity corpus before it can deny.
-2. **Receipt verification parity** — port canonical `dirgha.receipt/v1` verification to
-   `dirgha-core` (including RFC 8785 canonicalization) against the frozen
-   `src/receipts/vectors/receipts-v1.json` corpus before touching legacy dialects or
-   trust-store behaviour.
+2. **Receipt verification parity** — canonical `dirgha.receipt/v1` verification and
+   RFC 8785 canonicalization are now in `dirgha-core` against the frozen
+   `src/receipts/vectors/receipts-v1.json` corpus. Remaining: legacy dialects,
+   trust-store document ingestion, chain/Merkle checkpoints and replay/`expected`
+   binding, each with its own parity corpus before it can replace TS.
 3. **Approvals and session store** — unify the approval model and persistence contract
    first; do not start a Rust store while Python and TS state machines disagree on
    statuses or formats.
