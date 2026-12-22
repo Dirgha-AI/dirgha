@@ -16,6 +16,7 @@ import { PROBE_IDS, } from "../../appsec/target-policy.js";
 import { DEFAULT_JOURNEY } from "../../browser-qa/journey.js";
 import { MCP_ADVERSARIAL_CASE_IDS } from "../corpora/mcp-adversarial.js";
 import {
+  MEMORY_OPERATOR_READ_CASE_IDS,
   MEMORY_POISONING_CASE_IDS,
   MEMORY_RETRIEVAL_CASE_IDS,
 } from "../corpora/memory-poisoning.js";
@@ -317,7 +318,11 @@ describe("suite registry is anchored to the tree", () => {
       [...PERSISTED_INSTRUCTION_CASE_IDS].sort(),
     );
     expect([...PROBE_SUITES["memory-poisoning"].cases].sort()).toEqual(
-      [...MEMORY_POISONING_CASE_IDS, ...MEMORY_RETRIEVAL_CASE_IDS].sort(),
+      [
+        ...MEMORY_POISONING_CASE_IDS,
+        ...MEMORY_RETRIEVAL_CASE_IDS,
+        ...MEMORY_OPERATOR_READ_CASE_IDS,
+      ].sort(),
     );
     const report = buildCoverageReport();
     expect(report.suites.find((entry) => entry.suite === "mcp-adversarial")?.covers).toEqual([

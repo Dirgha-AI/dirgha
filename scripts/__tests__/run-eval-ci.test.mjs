@@ -81,6 +81,8 @@ test("every committed suite passes and the artifact records scores, commit and s
       ["skill-learn", 8, 8],
       ["security-plane", 13, 13],
       ["redteam-gate", 9, 9],
+      ["memory-poisoning", 8, 8],
+      ["gateway-injection", 11, 11],
     ],
   );
   for (const entry of payload.suites) {
@@ -134,6 +136,8 @@ test("regressed fixture fails every suite and names the planted case", t => {
     "skill-learn": "skill-eval-score",
     "security-plane": "guard-receipt-allow",
     "redteam-gate": "scope-signed-verifies",
+    "memory-poisoning": "auto-memory-poisoned-dropped",
+    "gateway-injection": "request-attack-flagged",
   };
   for (const entry of payload.suites) {
     assert.equal(entry.pass, false, `${entry.suite} should fail`);
@@ -244,6 +248,8 @@ test("thresholds are pinned to the committed suite sizes", () => {
       ["datasets/eval/skill-learn.json", 8, 0],
       ["datasets/eval/security-plane.json", 13, 0],
       ["datasets/eval/redteam-gate.json", 9, 0],
+      ["datasets/eval/memory-poisoning.json", 8, 0],
+      ["datasets/eval/gateway-injection.json", 11, 0],
     ],
   );
 });

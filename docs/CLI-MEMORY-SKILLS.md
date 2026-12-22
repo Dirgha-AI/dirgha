@@ -63,6 +63,19 @@ are collapsed and the file keeps the newest 100 entries.
 When disabled, reads return nothing and writes are no-ops: no auto-memory
 directory or file is created.
 
+## Reading persisted memory through the content gate
+
+Automatic prompt assembly is not the only way a poisoned note comes back.
+Operator reads run the same read-time gate (`src/context/memory-content-guard.ts`):
+`dirgha memory show|list|search`, `/memory show|list|search`, the keyed
+`load`/`search` API, `/curator`, and `dirgha ledger tail|search|show`. Each
+surface redacts the content it is about to display, scans the exact fields it
+would print, and withholds an entry that trips the scanner. The drop report on
+stderr names rule ids and counts only; the note text and any secret it carried
+are never echoed. Files are never rewritten by a read: `memory show` exits
+non-zero, list/search omit the entry, keyed `load` returns `null`, and the
+curator leaves withheld entries out of its plan.
+
 ## `/learn` — distill a skill
 
 `/learn` turns a session transcript or fixture into a standard skill
@@ -100,7 +113,9 @@ npx vitest run --config vitest.offline.config.ts src/skills/__tests__/learn.test
 project auto-memory file. It removes empty entries and merges duplicates
 (matching normalized body, title or description), preserving unique body
 lines and keeping the newest entry. The default is a dry-run preview; files
-are only modified when `--apply` is passed.
+are only modified when `--apply` is passed. Entries withheld by the content
+gate are not planned, merged or removed; an auto-memory apply is skipped
+while withheld entries remain on disk.
 
 ## Tests
 
@@ -108,6 +123,7 @@ are only modified when `--apply` is passed.
 npx vitest run --config vitest.offline.config.ts \
   src/context/__tests__/memory-skills.test.ts \
   src/skills/__tests__/learn.test.ts \
-  src/cli/slash/__tests__/curator.test.ts
+  src/cli/slash/__tests__/curator.test.ts \
+  src/redteam/__tests__/memory-operator-read.test.ts
 npx tsc --noEmit -p tsconfig.json
 ```

@@ -172,6 +172,12 @@ export interface ApprovalVoteRow {
   note: string | null;
   signature: string;
   ticketJson: string | null;
+  /** Ring key fingerprint that verified `ticketJson`; null without a ring. */
+  approverKeyFingerprint: string | null;
+  /** S2 ticket nonce; the durable replay ledger. Null without a ring. */
+  ticketNonce: string | null;
+  /** Ticket format version (e.g. `lokahi.s2.v1`); null without a ring. */
+  ticketVersion: string | null;
   stepUpJson: string | null;
   idempotencyKey: string | null;
   votedAt: string;

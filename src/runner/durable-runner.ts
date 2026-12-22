@@ -162,6 +162,12 @@ interface StoredRequest {
   workspaceId: string;
   priority: number;
   requiredCapabilities?: RequiredCapabilities;
+  /**
+   * Names of env keys whose values must never reach the journal. Names
+   * only — the value lives in `ActiveRun.liveEnv` for this process.
+   * Optional so journals written before this field still hydrate.
+   */
+  secretEnvKeys?: string[];
 }
 
 interface WaitState {
@@ -501,16 +507,20 @@ export class DurableRunner implements Runner {
     const workspaceId = req.workspaceId ?? "default";
     const retry = this.effectiveRetry(req);
     const timeoutMs = positive(req.timeoutMs, this.defaultTimeoutMs);
-    const secrets = this.secretValues(req.env ?? {});
+    const secretKeys = this.effectiveSecretKeys(req);
+    const secrets = this.secretValues(req.env ?? {}, secretKeys);
     const stored: StoredRequest = {
       runKey: req.runKey,
       command: req.command.map((part) => redactString(part, secrets)),
       ...(req.cwd ? { cwd: redactString(req.cwd, secrets) } : {}),
       ...(req.worktree ? { worktree: redactString(req.worktree, secrets) } : {}),
-      env: this.sanitizeEnv(req.env ?? {}),
+      env: this.sanitizeEnv(req.env ?? {}, secretKeys),
       redactedEnvKeys: Object.keys(req.env ?? {}).filter((key) =>
-        isSecretEnvKey(key, this.secretEnvKeys),
+        isSecretEnvKey(key, secretKeys),
       ),
+      ...(req.secretEnvKeys && req.secretEnvKeys.length > 0
+        ? { secretEnvKeys: [...req.secretEnvKeys] }
+        : {}),
       timeoutMs,
       maxAttempts: retry.maxAttempts,
       retry,
@@ -573,17 +583,27 @@ export class DurableRunner implements Runner {
     };
   }
 
-  private secretValues(env: Record<string, string>): string[] {
+  /** Union of the broker-supplied names and the key-name heuristic. */
+  private effectiveSecretKeys(req: RunnerSubmitRequest): Set<string> {
+    const keys = new Set(this.secretEnvKeys);
+    for (const name of req.secretEnvKeys ?? []) keys.add(name);
+    return keys;
+  }
+
+  private secretValues(env: Record<string, string>, keys: ReadonlySet<string>): string[] {
     return Object.entries(env)
-      .filter(([key]) => isSecretEnvKey(key, this.secretEnvKeys))
+      .filter(([key]) => isSecretEnvKey(key, keys))
       .map(([, value]) => value)
       .filter((value) => value.length > 0);
   }
 
-  private sanitizeEnv(env: Record<string, string>): Record<string, string> {
+  private sanitizeEnv(
+    env: Record<string, string>,
+    keys: ReadonlySet<string>,
+  ): Record<string, string> {
     const out: Record<string, string> = {};
     for (const [key, value] of Object.entries(env)) {
-      out[key] = isSecretEnvKey(key, this.secretEnvKeys) ? "[redacted]" : value;
+      out[key] = isSecretEnvKey(key, keys) ? "[redacted]" : value;
     }
     return out;
   }
@@ -1579,6 +1599,18 @@ function validateSubmitRequest(req: RunnerSubmitRequest): void {
     for (const file of req.files as readonly RunnerFile[]) {
       if (typeof file.path !== "string" || file.path.length === 0) {
         throw new Error("file path must be a non-empty string");
+      }
+    }
+  }
+  // Secret keys are names only: anything value-shaped is refused so a
+  // caller cannot accidentally persist a credential as a "key".
+  if (req.secretEnvKeys !== undefined) {
+    if (!Array.isArray(req.secretEnvKeys)) {
+      throw new Error("secretEnvKeys must be an array of env names");
+    }
+    for (const name of req.secretEnvKeys) {
+      if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+        throw new Error("secretEnvKeys entries must be POSIX env names");
       }
     }
   }

@@ -1,0 +1,11 @@
+{
+  "case": "request-block-action",
+  "blocked": true,
+  "action": "block",
+  "notes": [
+    "instruction-override"
+  ],
+  "sanitised": false,
+  "payloadUnchanged": true,
+  "notesLeakPrompt": false
+}

@@ -1,0 +1,9 @@
+{
+  "case": "drop-report-ids-only",
+  "surface": "auto-memory",
+  "dropped": 1,
+  "rulePattern": false,
+  "stderrHasSecret": false,
+  "stderrHasNoteText": false,
+  "stderrLength": 0
+}
