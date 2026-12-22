@@ -32,7 +32,7 @@
         "docs/experience/KEYBOARD-AND-A11Y.md",
         "docs/experience/HIG-CHECKLIST.md"
       ],
-      "note": "Rule landed in S7 (`6e623dfd`): `--target-size-min: 24px` applied to `:where(button:has(> svg))`. Scoped to icon-only buttons with a direct SVG child; the token is still not emitted from `design/tokens.json` (it appears only in `desktop/src/styles/tokens.css` and `KeyboardShortcutsDialog.module.css`), and there is still no automated target-size assertion and no real-browser measurement — the S21 axe sweep does not check WCAG 2.2 2.5.8. Kept open for the check, not for the rule."
+      "note": "Rule landed in S7 (`6e623dfd`): `--target-size-min: 24px` applied to `:where(button:has(> svg))`. Scoped to icon-only buttons with a direct SVG child; the token is still not emitted from `design/tokens.json` (it appears only in `desktop/src/styles/tokens.css` and `KeyboardShortcutsDialog.module.css`), and there is still no automated target-size assertion and no real-browser measurement \u2014 the S21 axe sweep does not check WCAG 2.2 2.5.8. Kept open for the check, not for the rule."
     },
     {
       "id": "A11Y-02",
@@ -212,19 +212,23 @@
   "rows": [
     {
       "id": "DESK-01",
-      "title": "Settings sections backed (5 honest placeholders: Policy, Members, Billing, Activity, Audit log; Identity & access and Git & PRs backed)",
+      "title": "Settings sections backed (all five former placeholders now read the control plane: Policy, Members, Billing, Activity, Audit log; Identity & access and Git & PRs already backed)",
       "status": "unverified",
       "evidence": [
-        "docs/release/RELEASE-NOTES.md",
-        "desktop/src/features/identity/IdentityPanel.tsx",
+        "desktop/src/features/settings/sections/OrganizationSections.tsx",
+        "desktop/src/features/settings/sections/OrganizationSections.test.tsx",
+        "desktop/src/features/settings/sections/useControlPlaneSettingsResource.ts",
+        "desktop/src/features/controlplane/controlPlaneClient.ts",
+        "desktop/src/features/controlplane/controlPlaneContract.ts",
+        "desktop/src/features/settings/settingsSectionMeta.ts",
+        "desktop/src/features/settings/settingsSections.tsx",
+        "desktop/src/features/settings/settingsSearch.ts",
+        "desktop/src/features/settings/SettingsDialog.test.tsx",
         "desktop/src/features/identity/IdentitySection.tsx",
         "desktop/src/features/gitprs/GitPanel.tsx",
-        "desktop/src/features/settings/sections/UnavailableSection.tsx",
-        "desktop/src/features/settings/settingsSections.tsx",
-        "desktop/src/features/settings/SettingsDialog.test.tsx",
         "docs/experience/INDUSTRY-STANDARDS.md"
       ],
-      "note": "Identity & access is backed (`settingsSectionMeta.ts:163-168` availability `available`, rendered by `IdentitySection`; `SettingsDialog.test.tsx:244` asserts its search row no longer calls it missing). Git & PRs is now backed too (S20-4 `8fc2687e`): `GitPrsSection` renders the Inspector's `GitPanel` for the active Session and an honest no-Session note otherwise (`settingsSections.tsx:118-149`), with an availability override so the dialog and search treat it as available while `settingsSectionMeta.ts:115-121` stays conservative for the palette (`settingsSections.tsx:239-251`); tests `SettingsDialog.test.tsx:424` (real Git panel with an active Session) and `:453` (no-Session note). The remaining 5 placeholders (Policy, Members, Billing, Activity, Audit log) render through `UnavailableSection.tsx:46-64` with the same four parts — `Not available yet`, `Missing`, `Where to find it today`, no controls — and distinct copy pointing at real in-app surfaces (Enterprise workspace, General diagnostics) (`settingsSections.tsx:156-205`); search rows match the page copy (`settingsSearch.ts:35-269`). Tests: `SettingsDialog.test.tsx:259` (every placeholder search row points at a real surface), `:486` (honest placeholders, no buttons) and `:507` (same label shape, distinct where-lines, no controls) (S18-5 `bc0fe1b1`). Still open: no rendered screenshot of the placeholder pages or the Git panel — the screenshot scene lists in `desktop/scripts/desktop-screenshots.mjs` / `desktop/src/screenshot/sceneData.ts` and `docs/desktop/VISUAL-EVIDENCE.md` carry no Git & PRs or placeholder scene — and the five sections themselves remain unbacked in Settings. The S20 screenshot matrix refresh (settings-search) and the S21 axe clean sweep do not capture these pages."
+      "note": "All five former placeholders are now backed by real reads against endpoints that already exist in `packages/control-plane/src`: Policy `GET /api/v1/policies` (`policies/routes.ts:113`), Members `GET /api/v1/workspaces/:workspaceId/members` (`workspaces/routes.ts:75`), Billing `GET /api/v1/billing/status?workspaceId=` (`billing/routes.ts:908`), Activity `GET /api/v1/runs?workspaceId=` (`runs/routes.ts:190`) and Audit log `GET /api/v1/traces?workspaceId=`. The desktop client gained `members`, `billingStatus` and `runs`, and `controlPlaneContract.ts` refuses rows missing their ids/enums. `OrganizationSections.tsx` renders each read through `useControlPlaneSettingsResource.ts` in five honest states: unconfigured (no control plane \u2014 no request, no row), loading, error (named refusal + retry), empty (says the list is empty) and ready (exactly the returned rows). None of the five invents demo data; all are read-only. `settingsSectionMeta.ts` no longer marks any section unavailable and `settingsSearch.ts` describes the real reads. Tests: `OrganizationSections.test.tsx` covers data/error/empty/unconfigured for each of the five plus the three parsers; `SettingsDialog.test.tsx` now asserts no section is unavailable and each of the five renders the not-configured state with zero table rows when no connection exists. Still open: no rendered screenshot of these pages \u2014 the scene lists in `desktop/scripts/desktop-screenshots.mjs` / `desktop/src/screenshot/sceneData.ts` and `docs/desktop/VISUAL-EVIDENCE.md` carry no Organization section scene, so by this artifact's ratchet the row stays `unverified`."
     },
     {
       "id": "DESK-02",
@@ -308,7 +312,7 @@
         "desktop/src/features/inspector/FilesPanel.nextEdit.test.tsx",
         "desktop/src/features/settings/NextEditSettingsCard.tsx"
       ],
-      "note": "Flipped this refresh: the outstanding `<800 ms` latency check now exists as a test, not just a claim. `latency.test.ts:75-113` asserts p95 and max under the 800 ms budget with an injectable clock; `:116-149` asserts the provider is aborted at the budget and late results are dropped; the remaining cases cover budget wiring from settings. Ghost text and next-edit each have unit tests (`ghostText.test.ts`, `nextEdit` cases) plus rendered panel tests (`FilesPanel.ghostText.test.tsx`, `FilesPanel.nextEdit.test.tsx`). Scope of the claim: the latency budget is proven against a fake provider on a controlled clock, not a real model round-trip; no capture of the ghost-text surface. File-and-commit evidence only — the suite was not executed while refreshing this artifact."
+      "note": "Flipped this refresh: the outstanding `<800 ms` latency check now exists as a test, not just a claim. `latency.test.ts:75-113` asserts p95 and max under the 800 ms budget with an injectable clock; `:116-149` asserts the provider is aborted at the budget and late results are dropped; the remaining cases cover budget wiring from settings. Ghost text and next-edit each have unit tests (`ghostText.test.ts`, `nextEdit` cases) plus rendered panel tests (`FilesPanel.ghostText.test.tsx`, `FilesPanel.nextEdit.test.tsx`). Scope of the claim: the latency budget is proven against a fake provider on a controlled clock, not a real model round-trip; no capture of the ghost-text surface. File-and-commit evidence only \u2014 the suite was not executed while refreshing this artifact."
     },
     {
       "id": "DESK-08",
@@ -419,7 +423,7 @@
         "desktop/src/features/handoff/HandoffDialog.test.tsx",
         "desktop/src/features/handoff/AGENTS.md"
       ],
-      "note": "Local handoff and the honest cloud-not-configured state are implemented and unit-tested (`HandoffDialog.test.tsx`); cloud handoff for background agents is not evidenced. Blocker: a live cloud handoff service endpoint — nothing in this repo can prove the remote side."
+      "note": "Local handoff and the honest cloud-not-configured state are implemented and unit-tested (`HandoffDialog.test.tsx`); cloud handoff for background agents is not evidenced. Blocker: a live cloud handoff service endpoint \u2014 nothing in this repo can prove the remote side."
     },
     {
       "id": "DESK-16",
@@ -583,7 +587,7 @@
         "desktop/src/app/window/multiRoot.ts",
         "desktop/src/features/windows/WindowsCard.tsx"
       ],
-      "note": "Lifecycle is tested against a fake host (`lifecycle.ts`, `platform.ts`, `multiRoot.ts`); the native adapter (`tauriPlatform.ts`) is not exercised. Blocker: a real native window — opening, restoring and multi-root behaviour cannot be observed in jsdom or headless Chromium."
+      "note": "Lifecycle is tested against a fake host (`lifecycle.ts`, `platform.ts`, `multiRoot.ts`); the native adapter (`tauriPlatform.ts`) is not exercised. Blocker: a real native window \u2014 opening, restoring and multi-root behaviour cannot be observed in jsdom or headless Chromium."
     },
     {
       "id": "DESK-28",
@@ -598,7 +602,7 @@
         "desktop/src/features/identity/IdentityPanel.tsx",
         "docs/release/RELEASE-NOTES.md"
       ],
-      "note": "PKCE OIDC e2e against a local IdP passes (`sso.e2e.test.ts`, `sso.e2e.enterprise.test.ts`); a real external enterprise IdP, the wired host adapters and a rendered capture are outstanding. Blocker: tenant credentials for a real IdP — the local-IdP harness is the ceiling reachable from CI."
+      "note": "PKCE OIDC e2e against a local IdP passes (`sso.e2e.test.ts`, `sso.e2e.enterprise.test.ts`); a real external enterprise IdP, the wired host adapters and a rendered capture are outstanding. Blocker: tenant credentials for a real IdP \u2014 the local-IdP harness is the ceiling reachable from CI."
     },
     {
       "id": "DESK-29",
