@@ -7,12 +7,28 @@
 //! 4. **Safety Classes (`S0`/`S1`/`S2`) & L3 Lazy-Load Plugin Manifests**.
 
 
+pub mod approval;
+pub mod chain;
 pub mod exec_env;
 pub mod host;
 pub mod jcs;
+pub mod merkle;
 pub mod ml_dsa;
+pub mod receipt;
+pub mod receipt_kind;
+pub mod receipt_legacy;
 pub mod segment;
+pub mod trust_store;
 
+pub use approval::{
+    compute_action_hash, decode_base64_node, parse_ed25519_spki_der, parse_ed25519_spki_pem,
+    parse_js_date_ms, resolve_signature_alg, s2_action_hash, spki_fingerprint_sha256,
+    system_time_to_epoch_ms, verify_ed25519_raw, verify_s2_approval_token,
+    verify_s2_approval_token_with_system_time, verify_vote_ticket,
+    verify_vote_ticket_with_system_time, ApprovalError, ApproverKey, S2ApprovalVerifyOptions,
+    S2ApprovalVerifyResult, VerifyVoteTicketInput, VoteTicketReason, VoteTicketVerification,
+    ED25519_SPKI_PREFIX, S2_APPROVAL_CLOCK_SKEW_MS, S2_TICKET_VERSION, TICKET_CLOCK_SKEW_MS,
+};
 pub use exec_env::{
     is_appimage_path, scrub_launcher_env, ScrubDelta, EXEC_ENV_SCHEMA, APPIMAGE_SCOPED_VARS,
     INTERPRETER_VARS, PATH_LIST_VARS,
@@ -24,6 +40,50 @@ pub use host::{
     SIGNATURE_ALG_ED25519, SIGNATURE_ALG_ML_DSA_44, SIGNATURE_ALG_ML_DSA_65,
 };
 pub use jcs::{canonical_sha256_hex, canonicalize as canonicalize_jcs, JcsError};
+pub use merkle::{
+    consistency_proof, empty_root, inclusion_proof, leaf_hash, merkle_root, node_hash, proof_from_hex,
+    proof_to_hex, verify_consistency, verify_inclusion, MerkleTree, LEAF_PREFIX, NODE_PREFIX,
+};
+pub use chain::{
+    build_consistency_proof, build_inclusion_proof, chain_entry_hash, checkpoint_digest,
+    create_chain_entry, create_checkpoint, create_receipt_chain, entries_to_values,
+    entry_leaf_bytes, sign_checkpoint, verify_chain, verify_chain_at, verify_chain_with_clock,
+    verify_checkpoint, verify_checkpoint_at, verify_checkpoint_chain,
+    verify_checkpoint_chain_at, verify_consistency_proof_bundle,
+    verify_inclusion_proof_bundle, verify_ledger, verify_ledger_with_anchor, AnchorStatus,
+    ChainEntry, ChainError, ChainVerificationResult, CheckpointVerification,
+    ConsistencyProofBundle, CreateCheckpointOptions, InclusionProofBundle,
+    LedgerVerificationResult, ReceiptAnchor, ReceiptCheckpoint, UnsignedCheckpoint,
+    CHAIN_ENTRY_SCHEMA, CHECKPOINT_ALGORITHM_ED25519, CHECKPOINT_SCHEMA,
+};
+pub use receipt::{
+    canonical_receipt_digest, canonical_replay_token, decode_base64_strict, key_clock_error,
+    parse_timestamp_micros, payload_matches_expected, receipt_freshness_error,
+    system_timestamp_micros, verify_canonical_receipt, verify_canonical_receipt_json,
+    verify_canonical_receipt_json_with_clock, verify_canonical_receipt_with_clock,
+    verify_canonical_receipt_with_clock_and_policy, verify_canonical_receipt_with_options,
+    verify_canonical_receipt_with_policy, KeyClockError, ReceiptError, ReceiptFreshnessError,
+    ReceiptFreshnessPolicy, ReceiptKeyRecord, ReceiptKeyStatus, ReceiptReplayGuard,
+    ReceiptVerifyOptions, VerifiedReceipt, CANONICAL_RECEIPT_FIELDS, RECEIPT_ALGORITHM_ED25519,
+    RECEIPT_SCHEMA_V1,
+};
+pub use receipt_kind::{
+    canonical_receipt_kinds, is_known_receipt_kind, receipt_kind_binding_error,
+    summarize_receipt_kind, ReceiptKindSummary, APPSEC_HEAL_PROPOSAL_SCHEMA,
+    CAMPAIGN_RECEIPT_SCHEMA, GUARD_DECISION_LOG_HEAD_KIND, GUARD_DECISION_LOG_SCHEMA,
+    GUARD_RULE_PROPOSAL_SCHEMA, KIND_PAYLOAD_MISMATCH, REDTEAM_SCOPE_SCHEMA,
+    SPEND_RECEIPT_PAYLOAD_SCHEMA,
+};
+pub use receipt_legacy::{
+    detect_format, verify_legacy_receipt, KeySet, LegacyClock, LegacyKeyResolver, LegacyVerdict,
+    LegacyVerifyOptions, ReceiptFormat, VerifyProfile,
+    FORMAT_CANONICAL, FORMAT_CONTEXTDESK, FORMAT_CORE, FORMAT_LABS, FORMAT_UNKNOWN,
+    SCHEME_ED25519, SCHEME_HMAC, SCHEME_UNSIGNED,
+};
+pub use trust_store::{
+    lookup_trusted_key, parse_trust_store_document, parse_trust_store_json, trust_store_document,
+    TrustResolveError, TrustStore, TrustStoreError, TrustedKey, TRUST_STORE_SCHEMA,
+};
 pub use ml_dsa::{
     verify_ml_dsa_signature, MlDsaSigningKey, ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN,
     ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN,

@@ -1,0 +1,16 @@
+{
+  "case": "request-attack-flagged",
+  "ruleIds": [],
+  "severities": [
+    "high"
+  ],
+  "roles": [
+    "user"
+  ],
+  "messageIndexes": [
+    0
+  ],
+  "snippetsBounded": true,
+  "flagged": false,
+  "snippetLeaksPrompt": false
+}

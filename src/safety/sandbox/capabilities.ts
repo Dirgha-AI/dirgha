@@ -24,7 +24,6 @@ import {
   EGRESS_ENFORCEMENT_VALUES,
   SANDBOX_EGRESS_REASONS,
   assertEgressClaimHonest,
-  egressEnforcementForTier,
   egressReportForTier,
   isEgressEnforcement,
   type EgressEnforcement,

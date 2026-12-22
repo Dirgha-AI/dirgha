@@ -57,11 +57,21 @@ export interface ReceiptVerification {
   ok: boolean;
   reason: string;
   format: ReceiptFormat | string;
+  /** Canonical receipt kind, present when the record declared one. */
+  kind?: string;
   key_id?: string;
   algorithm?: string;
   trust: TrustLevel;
   payload?: Record<string, unknown>;
   receipt_sha256?: string;
+  /** CLI-only: whether the kind is in the canonical registry. */
+  kind_known?: boolean;
+  /** CLI-only: kind-specific, non-secret summary. */
+  kind_summary?: {
+    kind: string;
+    title: string;
+    summary: Record<string, unknown>;
+  };
   state: VerificationState;
   legacy_unchecked?: boolean;
   errors?: string[];

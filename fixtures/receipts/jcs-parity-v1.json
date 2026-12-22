@@ -1,10 +1,8 @@
 {
   "schema": "dirgha.jcs-parity/v1",
-  "description": "RFC 8785 JCS parity vectors shared by the TypeScript canonicalizer (src/evidence/canonical.ts, re-exported by src/receipts/canonical.ts) and the Rust module (crates/dirgha-core/src/jcs.rs). Each input is parsed with the host JSON parser, canonicalized, and must produce the frozen canonical string and SHA-256. The Rust side additionally implements RFC 8785 string escaping for C0 controls, which the TS side currently does not (JSON.stringify shortcuts), so those cases live in Rust-only unit tests rather than here.",
+  "description": "RFC 8785 JCS parity vectors shared by the TypeScript canonicalizer (src/evidence/canonical.ts, re-exported by src/receipts/canonical.ts) and the Rust module (crates/dirgha-core/src/jcs.rs). Each input is parsed with the host JSON parser, canonicalized, and must produce the frozen canonical string and SHA-256. String escaping follows RFC 8785 §3.2.2.2 in both implementations: the mandatory JSON short forms (\\b, \\t, \\n, \\f, \\r), lowercase \\u00xx for the remaining C0 controls, \\\" and \\\\ for quote and backslash, and every other code point emitted as-is. The vectors cover all 32 C0 controls, mixed strings and object keys.",
   "rfc": "RFC 8785",
-  "knownDivergences": [
-    "TS escapes C0 control characters with JSON.stringify's two-character forms (\\b, \\t, \\n, \\f, \\r); RFC 8785 §3.2.2.2 requires lowercase \\u00xx. Rust follows the RFC; shared vectors avoid C0 controls."
-  ],
+  "knownDivergences": [],
   "consumers": [
     "crates/dirgha-core/tests/jcs_parity.rs",
     "src/receipts/__tests__/jcs-parity.test.ts"
@@ -141,6 +139,48 @@
       "input": [[[[[[[[1]]]]]]]],
       "canonical": "[[[[[[[[1]]]]]]]]",
       "sha256": "61c273c6684f7d2b840576aeb305c594421e20edef2d5e57e297c0167a867a91"
+    },
+    {
+      "name": "string_c0_all_controls",
+      "input": "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f",
+      "canonical": "\"\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\b\\t\\n\\u000b\\f\\r\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f\"",
+      "sha256": "f144bcffbdbaea0a670956fb0a3edd44ce6bc4dedc77c30cfc14f40034044739"
+    },
+    {
+      "name": "string_json_short_forms",
+      "input": "\u0008\u0009\u000a\u000c\u000d",
+      "canonical": "\"\\b\\t\\n\\f\\r\"",
+      "sha256": "6e62a535b04fecef3e63e0a67bc2a0657383132fed040cbe7fcb725ed72bae27"
+    },
+    {
+      "name": "string_c0_mixed_with_quote_backslash",
+      "input": "\"\\\u0000\u0008\u000b\u001f\u000a",
+      "canonical": "\"\\\"\\\\\\u0000\\b\\u000b\\u001f\\n\"",
+      "sha256": "bd78fbe64e0e8f05a16ee33a7e014624a2e52f273aa359de4cb0b64695b049f5"
+    },
+    {
+      "name": "string_c0_boundary_after_001f",
+      "input": "\u001f ",
+      "canonical": "\"\\u001f \"",
+      "sha256": "1c037ac2370ade537da66076c142bc0ff2c1298b221483f90d123e31dd421959"
+    },
+    {
+      "name": "string_del_and_separators_passthrough",
+      "input": "\u007f\u0080\u2028\u2029",
+      "canonical": "\"\u007f\u0080\u2028\u2029\"",
+      "sha256": "2303d326da994629fdac5f7eb52d882773eeff18252e47ef657877fea48941c3"
+    },
+    {
+      "name": "object_key_c0_controls_sorted",
+      "input": {"\u000a":1,"\u0001":2,"a":3,"\u0008":4},
+      "canonical": "{\"\\u0001\":2,\"\\b\":4,\"\\n\":1,\"a\":3}",
+      "sha256": "80e0e3f9263c583cd02de100429e748fbc5b06dc868c5bf44309bb1345de94b8"
+    },
+    {
+      "name": "nested_c0_in_key_and_array",
+      "input": {"k\u0000":["\u001e\u001f"]},
+      "canonical": "{\"k\\u0000\":[\"\\u001e\\u001f\"]}",
+      "sha256": "7f017a02d92d2e67315c5ee8610b3c908526ab2a4d50686122205548cb6d0857"
     }
   ]
 }

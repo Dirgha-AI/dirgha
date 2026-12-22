@@ -58,7 +58,10 @@ async function copySession(
   }
   const parent = await opts.store.open(opts.parentId);
   if (!parent) throw new Error(`Session ${opts.parentId} not found.`);
-  const parentEntries = await parent.replayAll();
+  // Raw copy on purpose: a fork/clone must reproduce the parent transcript
+  // exactly (the child is gated again on every read). A gated copy would
+  // silently lose entries and change the session's identity.
+  const parentEntries = await parent.replayAllTrusted();
   const ts = opts.now ?? new Date().toISOString();
   const id = opts.newId ?? randomUUID();
   if (!isValidSessionId(id)) throw new Error(`Invalid session id: "${id}"`);

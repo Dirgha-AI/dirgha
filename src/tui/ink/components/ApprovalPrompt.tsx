@@ -14,6 +14,13 @@
  *
  * Keys: y = approve once, a = approve for this session, n = deny once,
  * d = deny all. Enter and Escape default to deny (never approve).
+ *
+ * Record mode (`approvalMode: 'record'`): the prompt is backed by a
+ * persisted canonical approval record, so a local keypress can never
+ * approve it. Only n (deny once), d (deny all), Enter and Escape are
+ * honoured; y/a are ignored while the durable wait continues. The record
+ * is approved (with verified quorum, when configured) from approver
+ * sessions, not from this terminal.
  */
 
 import * as React from 'react';
@@ -28,6 +35,16 @@ export interface ApprovalRequest {
   tool: string;
   summary: string;
   diff?: string;
+  /** Exact tool input, bound by the approval record digest. */
+  input?: unknown;
+  /** Calling turn's abort signal, forwarded to the approval wait. */
+  signal?: AbortSignal;
+  /** Canonical approval record id (record mode). */
+  approvalId?: string;
+  /** Set when the prompt is backed by a persisted approval record. */
+  approvalMode?: 'record';
+  /** Quorum progress at prompt time (record mode, when a quorum is set). */
+  quorum?: { required: number; met: number; approvers: string[] };
 }
 
 export interface ApprovalPromptProps {
@@ -38,8 +55,16 @@ export interface ApprovalPromptProps {
 function ApprovalPromptInner(props: ApprovalPromptProps): React.JSX.Element {
   const palette = useTheme();
   const { request, onResolve } = props;
+  const recordMode = request.approvalMode === 'record';
 
   useInput((ch, key) => {
+    if (recordMode) {
+      if (ch === 'n' || ch === 'N') { onResolve('deny_once'); return; }
+      if (ch === 'd' || ch === 'D') { onResolve('deny_always'); return; }
+      if (key.return || ch === '\n' || key.escape) { onResolve('deny'); return; }
+      // y/a never approve a persisted record from this terminal.
+      return;
+    }
     if (ch === 'y' || ch === 'Y') { onResolve('approve_once'); return; }
     if (ch === 'a' || ch === 'A') { onResolve('approve_session'); return; }
     if (ch === 'n' || ch === 'N') { onResolve('deny_once'); return; }
@@ -64,6 +89,32 @@ function ApprovalPromptInner(props: ApprovalPromptProps): React.JSX.Element {
           <Text color={palette.text.secondary}>{request.summary}</Text>
         </Box>
       )}
+      {recordMode && (
+        <Box flexDirection="column" paddingLeft={2} marginTop={1}>
+          {request.approvalId && (
+            <Text color={palette.text.secondary}>
+              Approval record: <Text bold>{request.approvalId}</Text>
+            </Text>
+          )}
+          {request.quorum ? (
+            <Text color={palette.text.secondary}>
+              Quorum approval: {request.quorum.required} signed approver
+              {request.quorum.required === 1 ? '' : 's'} required
+              {` (${request.quorum.met} collected${request.quorum.met >= request.quorum.required ? ', quorum met' : ''})`}
+              {request.quorum.approvers.length > 0
+                ? ` — ${request.quorum.approvers.join(', ')}`
+                : ''}
+              . Progress refreshes as approvers vote. Votes are cast from approver sessions:
+              {' '}dirgha approvals approve {request.approvalId ?? '<id>'} --ticket=…
+            </Text>
+          ) : (
+            <Text color={palette.text.secondary}>
+              Waiting for the approval center to decide this record. This terminal
+              cannot approve it.
+            </Text>
+          )}
+        </Box>
+      )}
       {previewLines.length > 0 && (
         <Box flexDirection="column" paddingLeft={2} marginTop={1}>
           {previewLines.map((line, i) => (
@@ -81,12 +132,20 @@ function ApprovalPromptInner(props: ApprovalPromptProps): React.JSX.Element {
         </Box>
       )}
       <Box marginTop={1}>
-        <Text color={palette.text.secondary}>
-          {' '}[<Text bold color={palette.status.success}>y</Text>]es once
-          {'  '}[<Text bold color={palette.text.accent}>a</Text>]lways for this session
-          {'  '}[<Text bold color={palette.status.error}>n</Text>]o (default)
-          {'  '}[<Text bold color={palette.status.error}>d</Text>]eny all
-        </Text>
+        {recordMode ? (
+          <Text color={palette.text.secondary}>
+            {' '}[<Text bold color={palette.status.error}>n</Text>]o (default)
+            {'  '}[<Text bold color={palette.status.error}>d</Text>]eny all
+            {'  '}approval is granted by verified approvers, never here
+          </Text>
+        ) : (
+          <Text color={palette.text.secondary}>
+            {' '}[<Text bold color={palette.status.success}>y</Text>]es once
+            {'  '}[<Text bold color={palette.text.accent}>a</Text>]lways for this session
+            {'  '}[<Text bold color={palette.status.error}>n</Text>]o (default)
+            {'  '}[<Text bold color={palette.status.error}>d</Text>]eny all
+          </Text>
+        )}
       </Box>
     </Box>
   );

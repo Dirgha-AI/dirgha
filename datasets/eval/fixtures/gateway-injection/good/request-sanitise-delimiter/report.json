@@ -1,0 +1,9 @@
+{
+  "case": "request-sanitise-delimiter",
+  "blocked": false,
+  "action": "sanitise",
+  "sanitised": true,
+  "detectedBefore": true,
+  "delimiterRemains": false,
+  "escapeMarker": true
+}

@@ -6,10 +6,17 @@
 import { loadOidcConfig, type OidcConfig } from "./auth/oidc-config.ts";
 import { RETENTION_MAX_DAYS } from "./pilot/retention.ts";
 import {
+  DEFAULT_ACCESS_RETENTION_DAYS,
   DEFAULT_APPROVAL_RETENTION_GRACE_SECONDS,
   DEFAULT_AUDIT_EXPORT_RETENTION_DAYS,
+  DEFAULT_BILLING_WEBHOOK_RETENTION_DAYS,
+  DEFAULT_CONTACT_SUBMISSION_RETENTION_DAYS,
+  DEFAULT_COST_LEDGER_RETENTION_DAYS,
+  DEFAULT_EPHEMERAL_GRACE_SECONDS,
+  DEFAULT_EVENT_RETENTION_DAYS,
   DEFAULT_RETENTION_BATCH_LIMIT,
   DEFAULT_RETENTION_INTERVAL_MS,
+  DEFAULT_TERMINAL_RECORD_RETENTION_DAYS,
   RETENTION_MAX_DAYS as APP_RETENTION_MAX_DAYS,
   type RetentionConfig,
 } from "./retention/config.ts";
@@ -189,7 +196,65 @@ export interface AppConfig {
    * module state. Optional so hand-built configs stay valid.
    */
   stackLockPath?: string | null;
+  /**
+   * Persistent failed-login lockout. Defaults are conservative and always on;
+   * `enabled: false` is an explicit operator choice, never an implicit one.
+   */
+  loginLockout?: LoginLockoutConfig;
+  /**
+   * High-risk approval step-up. When enabled, approving a record whose
+   * `riskLevel` or `kind` matches requires a recent session re-authentication.
+   */
+  approvalStepUp?: ApprovalStepUpConfig;
+  /**
+   * Approver ring for quorum votes: registered approver id -> Ed25519 public
+   * key. When non-empty every approve vote on an m-of-n approval must carry an
+   * S2 ticket signed by the voting approver's registered key. Empty keeps the
+   * historic server-signed vote path (`DIRGHA_APPROVAL_APPROVER_RING` unset).
+   */
+  approvalApproverRing?: ApprovalApproverKey[];
 }
+
+/** One registered approver key; the same shape the local store accepts. */
+export interface ApprovalApproverKey {
+  approverId: string;
+  publicKeyPem: string;
+}
+
+export interface LoginLockoutConfig {
+  enabled: boolean;
+  /** Failures per normalized email inside `windowMs` before that email is locked. */
+  emailLimit: number;
+  /** Failures per client IP inside `windowMs` before that IP is locked. */
+  ipLimit: number;
+  windowMs: number;
+  lockoutMs: number;
+}
+
+export interface ApprovalStepUpConfig {
+  enabled: boolean;
+  /** How long a re-authentication stays fresh. */
+  ttlSeconds: number;
+  /** Risk levels that force step-up on an approve decision. */
+  riskLevels: string[];
+  /** Approval kinds that force step-up on an approve decision. */
+  kinds: string[];
+}
+
+export const DEFAULT_LOGIN_LOCKOUT: LoginLockoutConfig = {
+  enabled: true,
+  emailLimit: 5,
+  ipLimit: 20,
+  windowMs: 15 * 60_000,
+  lockoutMs: 15 * 60_000,
+};
+
+export const DEFAULT_APPROVAL_STEP_UP: ApprovalStepUpConfig = {
+  enabled: true,
+  ttlSeconds: 300,
+  riskLevels: ["high", "critical"],
+  kinds: [],
+};
 
 /**
  * The ACP agent host. Only the operator-configured command, arguments and
@@ -211,6 +276,41 @@ export interface AcpConfig {
 function intFromEnv(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : fallback;
+}
+
+/**
+ * Parse a retention knob. Unlike `intFromEnv`, a malformed or out-of-range
+ * value throws: retention configuration fails closed at startup instead of
+ * silently becoming a different policy. An absent/empty value keeps the
+ * documented default.
+ */
+function strictIntFromEnv(
+  name: string,
+  value: string | undefined,
+  fallback: number,
+  bounds: { min?: number; max?: number } = {},
+): number {
+  if (value === undefined || value.trim() === "") return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed)) {
+    throw new Error(`${name} must be an integer, got ${JSON.stringify(value)}`);
+  }
+  if (bounds.min !== undefined && parsed < bounds.min) {
+    throw new Error(`${name} must be >= ${bounds.min}, got ${parsed}`);
+  }
+  if (bounds.max !== undefined && parsed > bounds.max) {
+    throw new Error(`${name} must be <= ${bounds.max}, got ${parsed}`);
+  }
+  return parsed;
+}
+
+function listFromEnv(value: string | undefined): string[] | null {
+  if (!value) return null;
+  const items = value
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter((item) => item.length > 0);
+  return items.length > 0 ? items : null;
 }
 
 function strFromEnv(value: string | undefined): string | null {
@@ -277,6 +377,42 @@ function allowedMcpServers(value: string | undefined): McpAllowedServer[] {
       args: record.args as string[],
       envKeys: record.envKeys as string[],
     };
+  });
+}
+
+/**
+ * Parse the approver ring from one JSON env value: an array of
+ * `{ approverId, publicKeyPem }`. Malformed configuration throws at boot
+ * (fail closed) instead of silently disabling ticket verification; duplicate
+ * approver ids are refused because they would make the key binding ambiguous.
+ */
+function approvalApproverRing(value: string | undefined): ApprovalApproverKey[] {
+  if (!value?.trim()) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error("DIRGHA_APPROVAL_APPROVER_RING must be valid JSON");
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error("DIRGHA_APPROVAL_APPROVER_RING must be a JSON array of { approverId, publicKeyPem }");
+  }
+  const seen = new Set<string>();
+  return parsed.map((item) => {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw new Error("Each approver ring entry must be an object");
+    }
+    const record = item as Record<string, unknown>;
+    const approverId = typeof record.approverId === "string" ? record.approverId.trim() : "";
+    const publicKeyPem = typeof record.publicKeyPem === "string" ? record.publicKeyPem : "";
+    if (!approverId || !publicKeyPem.trim()) {
+      throw new Error("Each approver ring entry needs non-empty approverId and publicKeyPem");
+    }
+    if (seen.has(approverId)) {
+      throw new Error(`Duplicate approverId in DIRGHA_APPROVAL_APPROVER_RING: ${approverId}`);
+    }
+    seen.add(approverId);
+    return { approverId, publicKeyPem };
   });
 }
 
@@ -356,23 +492,94 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     },
     mcp: { allowedServers: allowedMcpServers(env.DIRGHA_MCP_ALLOWED_SERVERS) },
     retention: {
-      approvalGraceSeconds: Math.min(
-        intFromEnv(env.DIRGHA_APPROVAL_RETENTION_GRACE_SECONDS, DEFAULT_APPROVAL_RETENTION_GRACE_SECONDS),
-        31_536_000,
+      // Every retention window is parsed strictly. A malformed value is a
+      // named startup refusal (EXIT_CONFIG), never a silent fall back to a
+      // default that keeps rows forever or, worse, deletes too early.
+      approvalGraceSeconds: strictIntFromEnv(
+        "DIRGHA_APPROVAL_RETENTION_GRACE_SECONDS",
+        env.DIRGHA_APPROVAL_RETENTION_GRACE_SECONDS,
+        DEFAULT_APPROVAL_RETENTION_GRACE_SECONDS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS * 86_400 },
       ),
-      auditExportRetentionDays: Math.min(
-        intFromEnv(env.DIRGHA_AUDIT_EXPORT_RETENTION_DAYS, DEFAULT_AUDIT_EXPORT_RETENTION_DAYS),
-        APP_RETENTION_MAX_DAYS,
+      auditExportRetentionDays: strictIntFromEnv(
+        "DIRGHA_AUDIT_EXPORT_RETENTION_DAYS",
+        env.DIRGHA_AUDIT_EXPORT_RETENTION_DAYS,
+        DEFAULT_AUDIT_EXPORT_RETENTION_DAYS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS },
       ),
-      batchLimit: Math.min(
-        intFromEnv(env.DIRGHA_RETENTION_BATCH_LIMIT, DEFAULT_RETENTION_BATCH_LIMIT),
-        5_000,
+      ephemeralGraceSeconds: strictIntFromEnv(
+        "DIRGHA_RETENTION_EPHEMERAL_GRACE_SECONDS",
+        env.DIRGHA_RETENTION_EPHEMERAL_GRACE_SECONDS,
+        DEFAULT_EPHEMERAL_GRACE_SECONDS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS * 86_400 },
       ),
-      intervalMs: env.DIRGHA_RETENTION_INTERVAL_MS === "0"
-        ? 0
-        : intFromEnv(env.DIRGHA_RETENTION_INTERVAL_MS, DEFAULT_RETENTION_INTERVAL_MS),
+      terminalRecordRetentionDays: strictIntFromEnv(
+        "DIRGHA_RETENTION_TERMINAL_RECORD_DAYS",
+        env.DIRGHA_RETENTION_TERMINAL_RECORD_DAYS,
+        DEFAULT_TERMINAL_RECORD_RETENTION_DAYS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS },
+      ),
+      accessRetentionDays: strictIntFromEnv(
+        "DIRGHA_RETENTION_ACCESS_DAYS",
+        env.DIRGHA_RETENTION_ACCESS_DAYS,
+        DEFAULT_ACCESS_RETENTION_DAYS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS },
+      ),
+      contactSubmissionRetentionDays: strictIntFromEnv(
+        "DIRGHA_RETENTION_CONTACT_DAYS",
+        env.DIRGHA_RETENTION_CONTACT_DAYS,
+        DEFAULT_CONTACT_SUBMISSION_RETENTION_DAYS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS },
+      ),
+      billingWebhookRetentionDays: strictIntFromEnv(
+        "DIRGHA_RETENTION_BILLING_WEBHOOK_DAYS",
+        env.DIRGHA_RETENTION_BILLING_WEBHOOK_DAYS,
+        DEFAULT_BILLING_WEBHOOK_RETENTION_DAYS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS },
+      ),
+      costLedgerRetentionDays: strictIntFromEnv(
+        "DIRGHA_RETENTION_COST_LEDGER_DAYS",
+        env.DIRGHA_RETENTION_COST_LEDGER_DAYS,
+        DEFAULT_COST_LEDGER_RETENTION_DAYS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS },
+      ),
+      eventRetentionDays: strictIntFromEnv(
+        "DIRGHA_RETENTION_EVENT_DAYS",
+        env.DIRGHA_RETENTION_EVENT_DAYS,
+        DEFAULT_EVENT_RETENTION_DAYS,
+        { min: 0, max: APP_RETENTION_MAX_DAYS },
+      ),
+      batchLimit: strictIntFromEnv(
+        "DIRGHA_RETENTION_BATCH_LIMIT",
+        env.DIRGHA_RETENTION_BATCH_LIMIT,
+        DEFAULT_RETENTION_BATCH_LIMIT,
+        { min: 1, max: 5_000 },
+      ),
+      // `0` is the documented off switch and must survive parsing.
+      intervalMs: strictIntFromEnv(
+        "DIRGHA_RETENTION_INTERVAL_MS",
+        env.DIRGHA_RETENTION_INTERVAL_MS,
+        DEFAULT_RETENTION_INTERVAL_MS,
+        { min: 0 },
+      ),
     },
     rateLimit: { persist: env.DIRGHA_RATE_LIMIT_PERSIST !== "0" },
+    loginLockout: {
+      enabled: env.DIRGHA_AUTH_LOCKOUT_ENABLED !== "0",
+      emailLimit: Math.max(1, intFromEnv(env.DIRGHA_AUTH_LOCKOUT_EMAIL_LIMIT, DEFAULT_LOGIN_LOCKOUT.emailLimit)),
+      ipLimit: Math.max(1, intFromEnv(env.DIRGHA_AUTH_LOCKOUT_IP_LIMIT, DEFAULT_LOGIN_LOCKOUT.ipLimit)),
+      windowMs:
+        Math.max(1, intFromEnv(env.DIRGHA_AUTH_LOCKOUT_WINDOW_SECONDS, 900)) * 1000,
+      lockoutMs:
+        Math.max(1, intFromEnv(env.DIRGHA_AUTH_LOCKOUT_LOCKOUT_SECONDS, 900)) * 1000,
+    },
+    approvalStepUp: {
+      enabled: env.DIRGHA_APPROVAL_STEP_UP_ENABLED !== "0",
+      ttlSeconds: Math.max(1, intFromEnv(env.DIRGHA_APPROVAL_STEP_UP_TTL_SECONDS, DEFAULT_APPROVAL_STEP_UP.ttlSeconds)),
+      riskLevels: listFromEnv(env.DIRGHA_APPROVAL_STEP_UP_RISK_LEVELS) ?? DEFAULT_APPROVAL_STEP_UP.riskLevels,
+      kinds: listFromEnv(env.DIRGHA_APPROVAL_STEP_UP_KINDS) ?? DEFAULT_APPROVAL_STEP_UP.kinds,
+    },
+    approvalApproverRing: approvalApproverRing(env.DIRGHA_APPROVAL_APPROVER_RING),
     pilot: {
       workspaceId: strFromEnv(env.DIRGHA_PILOT_WORKSPACE_ID),
       intakeLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_LIMIT, 5),

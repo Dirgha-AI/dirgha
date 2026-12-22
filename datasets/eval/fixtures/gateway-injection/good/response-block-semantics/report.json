@@ -1,0 +1,13 @@
+{
+  "case": "response-block-semantics",
+  "blocked": true,
+  "loggedBlocked": false,
+  "ruleIds": [
+    "instruction-override"
+  ],
+  "errorLeaksModelText": false,
+  "errorNamesRules": true,
+  "parseBlock": "block",
+  "parseDefault": "log",
+  "parseUnknownThrows": true
+}

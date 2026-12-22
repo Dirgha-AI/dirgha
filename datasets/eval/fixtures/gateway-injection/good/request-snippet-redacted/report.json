@@ -1,0 +1,17 @@
+{
+  "case": "request-snippet-redacted",
+  "ruleIds": [
+    "exfiltration"
+  ],
+  "severities": [
+    "high"
+  ],
+  "roles": [
+    "user"
+  ],
+  "messageIndexes": [
+    0
+  ],
+  "snippetsBounded": true,
+  "snippetLeaksSecret": false
+}

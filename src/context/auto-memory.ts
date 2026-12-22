@@ -16,6 +16,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { homedir } from "node:os";
+import {
+  MemoryContentRefusedError,
+  assertMemoryContentSafe,
+  filterPersistedMemoryForRead,
+  reportMemoryRetrievalDrop,
+} from "./memory-content-guard.js";
+import { redactMemoryText } from "./memory-policy.js";
 
 export const AUTO_MEMORY_MAX_ENTRIES = 100;
 export const AUTO_MEMORY_NOTE_MAX_CHARS = 400;
@@ -93,15 +100,21 @@ export function renderAutoMemoryFile(loc: AutoMemoryLocation, entries: AutoMemor
   return `${lines.join("\n")}\n`;
 }
 
-/** Read existing entries without creating anything. */
-export async function readAutoMemoryEntries(loc: AutoMemoryLocation = {}): Promise<AutoMemoryEntry[]> {
+/**
+ * Raw entry read. Bypasses the read-time content gate: internal callers only
+ * (write checks, curation, the automatic assembly path, which gates itself).
+ * Library consumers use the gated {@link readAutoMemoryEntries}.
+ */
+export async function readAutoMemoryEntriesTrusted(
+  loc: AutoMemoryLocation = {},
+): Promise<AutoMemoryEntry[]> {
   const path = autoMemoryFilePath(loc);
   const text = await readFile(path, "utf8").catch(() => undefined);
   if (!text) return [];
   return parseAutoMemoryEntries(text);
 }
 
-export function readAutoMemoryEntriesSync(loc: AutoMemoryLocation = {}): AutoMemoryEntry[] {
+function readAutoMemoryEntriesSyncTrusted(loc: AutoMemoryLocation = {}): AutoMemoryEntry[] {
   const path = autoMemoryFilePath(loc);
   if (!existsSync(path)) return [];
   try {
@@ -111,10 +124,31 @@ export function readAutoMemoryEntriesSync(loc: AutoMemoryLocation = {}): AutoMem
   }
 }
 
+/**
+ * Gated entry read: the default public library API. Each note is redacted and
+ * scanned exactly as the assembly path would replay it; poisoned notes are
+ * dropped and reported by rule id only. Nothing on disk is modified.
+ */
+export async function readAutoMemoryEntries(
+  loc: AutoMemoryLocation = {},
+): Promise<AutoMemoryEntry[]> {
+  return gateAutoMemoryEntries(await readAutoMemoryEntriesTrusted(loc));
+}
+
+/** Synchronous gated entry read; same gate as {@link readAutoMemoryEntries}. */
+export function readAutoMemoryEntriesSync(
+  loc: AutoMemoryLocation = {},
+): AutoMemoryEntry[] {
+  return gateAutoMemoryEntries(readAutoMemoryEntriesSyncTrusted(loc));
+}
+
 export async function writeAutoMemoryEntries(
   loc: AutoMemoryLocation,
   entries: AutoMemoryEntry[],
 ): Promise<string> {
+  // Validate before creating directories or writing: a poisoned note must
+  // leave no file behind, not even an empty one.
+  for (const entry of entries) assertMemoryContentSafe(entry.text);
   const dir = autoMemoryDirectory(loc);
   await mkdir(dir, { recursive: true });
   const path = autoMemoryFilePath(loc);
@@ -126,26 +160,61 @@ export async function writeAutoMemoryEntries(
 /** Render the system-prompt block for this project, or "" when disabled/empty. */
 export async function loadAutoMemoryContext(opts: AutoMemoryOptions): Promise<string> {
   if (!opts.enabled) return "";
-  const entries = await readAutoMemoryEntries(opts);
-  return formatAutoMemoryContext(opts, entries);
+  const entries = await readAutoMemoryEntriesTrusted(opts);
+  return formatAutoMemoryContext(opts, sanitiseRetrievedEntries(entries));
 }
 
 export function loadAutoMemoryContextSync(opts: AutoMemoryOptions): string {
   if (!opts.enabled) return "";
-  return formatAutoMemoryContext(opts, readAutoMemoryEntriesSync(opts));
+  return formatAutoMemoryContext(opts, sanitiseRetrievedEntries(readAutoMemoryEntriesSyncTrusted(opts)));
 }
 
-function formatAutoMemoryContext(loc: AutoMemoryLocation, entries: AutoMemoryEntry[]): string {
-  if (entries.length === 0) return "";
+/**
+ * Gate a batch of entries for a library read: drop poisoned notes, report by
+ * rule id only, and return the survivors with every field redacted.
+ */
+function gateAutoMemoryEntries(entries: AutoMemoryEntry[]): AutoMemoryEntry[] {
+  const filtered = filterPersistedMemoryForRead(entries, (entry) =>
+    redactMemoryText(`- [${entry.timestamp}] ${entry.text}`),
+  );
+  if (filtered.dropped > 0) {
+    reportMemoryRetrievalDrop("auto-memory", filtered.dropped, filtered.rules);
+  }
+  return filtered.kept.map(({ item }) => ({
+    timestamp: redactMemoryText(item.timestamp),
+    text: redactMemoryText(item.text),
+  }));
+}
+
+/**
+ * Read-time gate for the assembly path. A note already on disk may predate the
+ * write gate or have been edited out of band, so it is redacted and scanned
+ * again before it can be replayed into a prompt. The exact line that would be
+ * rendered is scanned (timestamp included), so a poisoned timestamp cannot
+ * smuggle an instruction past a check on the note text alone. Poisoned notes
+ * are dropped and reported by rule id only; the file on disk is left untouched.
+ */
+function sanitiseRetrievedEntries(entries: AutoMemoryEntry[]): string[] {
+  // Mirror the write path: redact first, then validate the final text.
+  const filtered = filterPersistedMemoryForRead(entries, (entry) =>
+    redactMemoryText(`- [${entry.timestamp}] ${entry.text}`),
+  );
+  if (filtered.dropped > 0) {
+    reportMemoryRetrievalDrop("auto-memory", filtered.dropped, filtered.rules);
+  }
+  return filtered.kept.map(({ text }) => text);
+}
+
+function formatAutoMemoryContext(loc: AutoMemoryLocation, lines: string[]): string {
+  if (lines.length === 0) return "";
   const path = autoMemoryFilePath(loc);
-  const lines = entries.map((entry) => `- [${entry.timestamp}] ${entry.text}`);
   return `<auto_memory source="${path}">\n${lines.join("\n")}\n</auto_memory>`;
 }
 
 export interface RecordAutoMemoryResult {
   written: boolean;
   path?: string;
-  reason?: "disabled" | "empty" | "duplicate";
+  reason?: "disabled" | "empty" | "duplicate" | "refused";
 }
 
 /**
@@ -160,8 +229,16 @@ export async function recordAutoMemory(
   if (!opts.enabled) return { written: false, reason: "disabled" };
   const cleaned = cleanNote(note);
   if (!cleaned) return { written: false, reason: "empty" };
+  try {
+    assertMemoryContentSafe(cleaned);
+  } catch (error) {
+    if (error instanceof MemoryContentRefusedError) {
+      return { written: false, reason: "refused" };
+    }
+    throw error;
+  }
 
-  const existing = await readAutoMemoryEntries(opts);
+  const existing = await readAutoMemoryEntriesTrusted(opts);
   const last = existing[existing.length - 1];
   if (last && normalizeForCompare(last.text) === normalizeForCompare(cleaned)) {
     return { written: false, reason: "duplicate" };

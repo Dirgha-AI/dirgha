@@ -63,7 +63,13 @@ import { SessionsSection } from "./sections/SessionsSection";
 import { NotificationsSection } from "./sections/NotificationsSection";
 import { KeybindingsSection } from "./sections/KeybindingsSection";
 import { SkillsSection } from "./sections/SkillsSection";
-import { unavailableSettingsSection } from "./sections/UnavailableSection";
+import {
+  ActivitySection,
+  AuditLogSection,
+  BillingSection,
+  MembersSection,
+  PolicySection,
+} from "./sections/OrganizationSections";
 import { UsageSection } from "./sections/UsageSection";
 import {
   SETTINGS_SECTION_META,
@@ -154,62 +160,6 @@ function GitPrsSection({ runtime, threadId }: SettingsSectionProps) {
   );
 }
 
-// Every remaining placeholder says the same two things: what Settings cannot
-// do yet, and which real surface already holds that information (DESK-01). The
-// pointers name only in-app places verified to exist in this build — the
-// Enterprise workspace and General diagnostics.
-
-const policyUnavailable = unavailableSettingsSection("policy", {
-  titleKey: "settings.section.policy",
-  title: "Policy",
-  missingKey: "settings.unavailable.policy",
-  missing:
-    "Organization policy is not configured from Desktop Settings; policy manifests are published and signed outside this app.",
-  whereKey: "settings.unavailable.policyWhere",
-  where:
-    "The Enterprise workspace (sidebar → Enterprise) reads the Policy tab through the control-plane connection, read-only. The default Session access preset stays in General.",
-});
-const membersUnavailable = unavailableSettingsSection("members", {
-  titleKey: "settings.section.members",
-  title: "Members",
-  missingKey: "settings.unavailable.members",
-  missing:
-    "Changing who belongs to a workspace and what role they hold is not available from Desktop Settings.",
-  whereKey: "settings.unavailable.membersWhere",
-  where:
-    "The Enterprise workspace (sidebar → Enterprise) lists members, roles and pending invitations from the control plane, read-only.",
-});
-const billingUnavailable = unavailableSettingsSection("billing", {
-  titleKey: "settings.section.billing",
-  title: "Billing",
-  missingKey: "settings.unavailable.billing",
-  missing:
-    "Plan, payment and invoice changes are not available from Desktop Settings.",
-  whereKey: "settings.unavailable.billingWhere",
-  where:
-    "The Enterprise workspace (sidebar → Enterprise) shows the plan, seats, usage and invoices from the control plane, read-only.",
-});
-const activityUnavailable = unavailableSettingsSection("activity", {
-  titleKey: "settings.section.activity",
-  title: "Activity",
-  missingKey: "settings.unavailable.activity",
-  missing:
-    "Organization activity reporting is not configured from Desktop Settings.",
-  whereKey: "settings.unavailable.activityWhere",
-  where:
-    "The Enterprise workspace (sidebar → Enterprise) lists recent runs with outcome and actor, and can export them.",
-});
-const auditUnavailable = unavailableSettingsSection("audit-log", {
-  titleKey: "settings.section.auditLog",
-  title: "Audit log",
-  missingKey: "settings.unavailable.auditLog",
-  missing:
-    "Audit log review, search and export are not available from Desktop Settings.",
-  whereKey: "settings.unavailable.auditLogWhere",
-  where:
-    "The Enterprise workspace (sidebar → Enterprise) searches audit traces, marks each one valid or invalid against its chain and exports them. Local diagnostics stay in General.",
-});
-
 /**
  * The renderable half of each section. Keyed by id so the metadata list stays
  * the single source of truth for order, labels and availability; the
@@ -228,12 +178,12 @@ const SECTION_RENDERERS = {
   notifications: { icon: Bell, component: NotificationsSection },
   keybindings: { icon: Keyboard, component: KeybindingsSection },
   "identity-access": { icon: KeyRound, component: IdentitySection },
-  policy: { icon: ShieldCheck, component: policyUnavailable },
-  members: { icon: Users, component: membersUnavailable },
-  billing: { icon: CreditCard, component: billingUnavailable },
+  policy: { icon: ShieldCheck, component: PolicySection },
+  members: { icon: Users, component: MembersSection },
+  billing: { icon: CreditCard, component: BillingSection },
   usage: { icon: Gauge, component: UsageSection },
-  activity: { icon: Activity, component: activityUnavailable },
-  "audit-log": { icon: ListChecks, component: auditUnavailable },
+  activity: { icon: Activity, component: ActivitySection },
+  "audit-log": { icon: ListChecks, component: AuditLogSection },
 } satisfies Record<
   SettingsSectionId,
   {

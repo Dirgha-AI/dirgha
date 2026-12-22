@@ -17,6 +17,8 @@ import type { ProviderRegistry } from "../providers/index.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import { createToolExecutor } from "../tools/exec.js";
 import { createRuntimePermissionEngine } from "../safety/lokahi-runtime.js";
+import { createDefaultGuardDecisionLog } from "../safety/guard/default-log.js";
+import type { GuardDecisionLog } from "../safety/guard/decision-log.js";
 import { resolveSandboxPolicy } from "../safety/sandbox/policy.js";
 import { renderStreamingEvents } from "../tui/renderer.js";
 import { createPlainRenderer, isPlainMode, PLAIN_KEYBOARD_HINTS } from "../tui/plain.js";
@@ -25,6 +27,7 @@ import { createUsageMeter } from "../tui/usage-meter.js";
 import { createNotificationSound } from "../tui/notification-sound.js";
 import { getTheme, noColour, style, type Theme, type ThemeName } from "../tui/theme.js";
 import { createTuiApprovalBus } from "../tui/approval.js";
+import { tuiApprovalsFromConfig } from "../tui/approval-quorum-config.js";
 import type { SessionStore, Session } from "../context/session.js";
 import { recordTurnCheckpoint } from "../context/workspace-checkpoints.js";
 import { maybeCompact, manualCompact } from "../context/compaction.js";
@@ -89,9 +92,12 @@ export interface InteractiveOptions {
   systemPrompt?: string;
   initialMessages?: Message[];
   taskDelegatorRef?: { current: InstanceType<typeof SubagentDelegator> | null };
+  /** Shared Guard decision log; defaults to the product entry-point log. */
+  guardLog?: GuardDecisionLog;
 }
 
 export async function runInteractive(opts: InteractiveOptions): Promise<void> {
+  const guardLog = opts.guardLog ?? createDefaultGuardDecisionLog();
   const sessionId = randomUUID();
 let activeSessionId: string = sessionId;
   let activeSession: Session = await opts.sessions.create(sessionId);
@@ -123,12 +129,14 @@ let activeSessionId: string = sessionId;
       createDesktopNotificationSink(),
     ],
   });
+  const approvals = tuiApprovalsFromConfig(opts.config, opts.cwd);
   const approvalBus = createModeAwareApprovalBus({
     getMode: () => currentMode,
     override: opts.config.permissionMode,
     inner: notifyApprovalBus(
       createTuiApprovalBus(new Set(opts.config.autoApproveTools), {
         sound: createNotificationSound({ enabled: opts.config.soundAlerts === true }),
+        ...(approvals ? { approvals } : {}),
       }),
       notificationService,
     ),
@@ -572,6 +580,7 @@ let activeSessionId: string = sessionId;
         cwd: opts.cwd,
         modules: opts.config.modules,
         executionMode: currentMode,
+        guardLog,
         onAdvisory: (msg) => {
           process.stderr.write(`${msg}\n`);
         },
@@ -581,6 +590,7 @@ let activeSessionId: string = sessionId;
         cwd: opts.cwd,
         sessionId: activeSessionId,
         permission,
+        guardLog,
         executionMode: currentMode,
         approvalMode: isAutoApprove(currentMode) ? "yolo" : "ask",
         // Mode may have been toggled live via /sandbox; the network

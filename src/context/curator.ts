@@ -12,11 +12,16 @@
 
 import type { MemoryEntry, MemoryStore } from "./memory.js";
 import {
-  readAutoMemoryEntries,
+  readAutoMemoryEntriesTrusted,
   writeAutoMemoryEntries,
   type AutoMemoryEntry,
   type AutoMemoryLocation,
 } from "./auto-memory.js";
+import {
+  filterPersistedMemoryForRead,
+  reportMemoryRetrievalDrop,
+} from "./memory-content-guard.js";
+import { redactMemoryText } from "./memory-policy.js";
 
 export interface CuratorEntry {
   id: string;
@@ -189,6 +194,8 @@ export interface CurateStoreResult {
   before: number;
   after: number;
   dryRun: boolean;
+  /** Entries withheld by the read gate (never planned, merged or removed). */
+  dropped: number;
 }
 
 export async function curateMemoryStore(
@@ -196,10 +203,23 @@ export async function curateMemoryStore(
   opts: CurateStoreOptions = {},
 ): Promise<CurateStoreResult> {
   const dryRun = opts.dryRun !== false;
-  const original = await store.list();
-  const byId = new Map<string, MemoryEntry>(original.map((entry) => [entry.id, entry]));
+  // Raw read: the apply path rewrites entries, so it must see (and preserve)
+  // exactly what is on disk. The plan below still runs the read gate.
+  const original = await store.listTrusted();
+  // Read-time gate: a poisoned entry on disk is not curated, not displayed and
+  // not rewritten. It is reported by rule id only and left untouched.
+  const readable = filterPersistedMemoryForRead(original, (entry) =>
+    redactMemoryText(
+      [entry.id, entry.type, entry.name, entry.description, entry.body].join("\n"),
+    ),
+  );
+  if (readable.dropped > 0) {
+    reportMemoryRetrievalDrop("curator store", readable.dropped, readable.rules);
+  }
+  const gated = readable.kept.map(({ item }) => item);
+  const byId = new Map<string, MemoryEntry>(gated.map((entry) => [entry.id, entry]));
   const plan = curateEntries(
-    original.map((entry) => ({
+    gated.map((entry) => ({
       id: entry.id,
       title: entry.name,
       description: entry.description,
@@ -230,7 +250,13 @@ export async function curateMemoryStore(
     }
   }
 
-  return { plan, before: original.length, after: plan.entries.length, dryRun };
+  return {
+    plan,
+    before: gated.length,
+    after: plan.entries.length,
+    dryRun,
+    dropped: readable.dropped,
+  };
 }
 
 export interface CurateAutoMemoryResult {
@@ -239,6 +265,10 @@ export interface CurateAutoMemoryResult {
   after: number;
   dryRun: boolean;
   path?: string;
+  /** Entries withheld by the read gate. */
+  dropped: number;
+  /** True when an apply was skipped because withheld entries remain on disk. */
+  blocked?: boolean;
 }
 
 export async function curateAutoMemory(
@@ -246,9 +276,19 @@ export async function curateAutoMemory(
   opts: CurateStoreOptions = {},
 ): Promise<CurateAutoMemoryResult> {
   const dryRun = opts.dryRun !== false;
-  const original = await readAutoMemoryEntries(loc);
+  // Raw read: an apply rewrites the whole file, so it must start from disk.
+  const original = await readAutoMemoryEntriesTrusted(loc);
+  // Scan the exact line the assembly path replays (timestamp included), so a
+  // poisoned timestamp cannot slip past a check on the note text alone.
+  const readable = filterPersistedMemoryForRead(original, (entry) =>
+    redactMemoryText(`- [${entry.timestamp}] ${entry.text}`),
+  );
+  if (readable.dropped > 0) {
+    reportMemoryRetrievalDrop("curator auto-memory", readable.dropped, readable.rules);
+  }
+  const gated = readable.kept.map(({ item }) => item);
   const plan = curateEntries(
-    original.map((entry, index) => ({
+    gated.map((entry, index) => ({
       id: `${entry.timestamp || "note"}#${index}`,
       title: entry.text,
       body: entry.text,
@@ -257,7 +297,12 @@ export async function curateAutoMemory(
   );
 
   let path: string | undefined;
-  if (!dryRun && plan.changed) {
+  let blocked = false;
+  if (!dryRun && readable.dropped > 0) {
+    // The apply rewrites the whole file; that would delete the withheld
+    // entries. Leave the file untouched until an operator handles them.
+    blocked = true;
+  } else if (!dryRun && plan.changed) {
     const next: AutoMemoryEntry[] = plan.entries.map((entry) => ({
       timestamp: entry.updatedAt || new Date().toISOString(),
       text: entry.body,
@@ -265,5 +310,13 @@ export async function curateAutoMemory(
     path = await writeAutoMemoryEntries(loc, next);
   }
 
-  return { plan, before: original.length, after: plan.entries.length, dryRun, path };
+  return {
+    plan,
+    before: gated.length,
+    after: plan.entries.length,
+    dryRun,
+    path,
+    dropped: readable.dropped,
+    ...(blocked ? { blocked } : {}),
+  };
 }

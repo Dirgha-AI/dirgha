@@ -38,6 +38,12 @@ import {
   type ObservedToolCall,
   type ProgressLedger,
 } from "./progress-ledger.js";
+import {
+  gatePersistedTextForRead,
+  reportMemoryRetrievalDrop,
+  scanPersistedMemoryForRead,
+} from "./memory-content-guard.js";
+import { redactMemoryText } from "./memory-policy.js";
 
 const COMPRESSION_SYSTEM_PROMPT = `You are a specialized system component responsible for distilling chat history into a structured XML <state_snapshot>.
 
@@ -289,7 +295,9 @@ export async function maybeCompact(
   }
 
   const ledger = cfg.ledger ?? deriveLedgerFromMessages(messages);
-  const finalSummary = await summarise(cfg, historical, ledger);
+  const finalSummary = gateCompactionSummary(
+    await summarise(cfg, historical, ledger),
+  );
 
   let trimmed: Message[];
   if (!finalSummary) {
@@ -428,24 +436,43 @@ export async function manualCompact(
   );
 }
 
+/** Safe stand-in when persisted summary content is withheld by the read gate. */
+const RESUME_CONTEXT_WITHHELD =
+  "[Compacted summary withheld by the memory content gate]";
+
 /**
  * Build a fresh-agent resume context from a summary + anchored ledger
  * alone (plus the system prompt and tool schema). Used by resume paths
  * and tests to prove the compacted state is self-sufficient.
+ *
+ * The summary and ledger come from a persisted compaction entry, so the
+ * exact rendered block is redacted and scanned before it can be re-injected.
+ * When it trips the scanner the block is withheld whole (reported by rule id
+ * only) and replaced with a fixed notice; the system prompt and tool schema
+ * are still returned.
  */
 export function buildResumeContext(input: {
   systemPrompt: string;
   summary: string;
   ledger: ProgressLedger;
   tools?: ToolDefinition[];
-}): { messages: Message[]; toolSchemaDigest?: string } {
+}): {
+  messages: Message[];
+  toolSchemaDigest?: string;
+  /** True when the summary/ledger block was withheld by the read gate. */
+  summaryWithheld?: boolean;
+} {
   const toolSchemaDigest = digestToolSchema(input.tools);
+  const gated = gatePersistedTextForRead(
+    redactMemoryText(renderCompactedSummaryMessage(input.summary, input.ledger)),
+    "resume context",
+  );
   return {
     messages: [
       { role: "system", content: input.systemPrompt },
       {
         role: "user",
-        content: renderCompactedSummaryMessage(input.summary, input.ledger),
+        content: gated ?? RESUME_CONTEXT_WITHHELD,
       },
       {
         role: "assistant",
@@ -454,7 +481,24 @@ export function buildResumeContext(input: {
       },
     ],
     ...(toolSchemaDigest ? { toolSchemaDigest } : {}),
+    ...(gated === null ? { summaryWithheld: true } : {}),
   };
+}
+
+/**
+ * Gate the summariser output before it is injected into the running history,
+ * persisted in a compaction entry, or handed to hooks. A poisoned summary is
+ * treated like a summariser failure (empty string) so the deterministic
+ * ledger/truncation fallback runs instead; the drop is reported by rule id
+ * only. Benign summaries come back redacted.
+ */
+function gateCompactionSummary(summary: string): string {
+  if (!summary) return "";
+  const redacted = redactMemoryText(summary);
+  const scan = scanPersistedMemoryForRead(redacted);
+  if (scan.allowed) return redacted;
+  reportMemoryRetrievalDrop("compaction summary", 1, scan.rules);
+  return "";
 }
 
 /** Truncate large tool_result content parts to prevent giant fallback histories. */

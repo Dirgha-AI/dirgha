@@ -127,6 +127,45 @@ export interface ApprovalStepUpRequirement {
   methods: string[];
 }
 
+/**
+ * Runtime step-up policy for approvals that did not ask for step-up on the
+ * record itself. Kinds listed here always require a fresh re-authentication
+ * before an approve; the record's own `stepUp` field is still honoured.
+ */
+export interface ApprovalStepUpPolicy {
+  /** Approval kinds that always require a fresh step-up before approve. */
+  highRiskKinds: readonly ApprovalKind[];
+  /** Methods a policy-required step-up may use. */
+  methods: readonly string[];
+}
+
+/** Conservative defaults: money, deployment, security override and export. */
+export const DEFAULT_STEP_UP_HIGH_RISK_KINDS: readonly ApprovalKind[] = [
+  "spend",
+  "release",
+  "policy_override",
+  "data_export",
+];
+
+export const DEFAULT_STEP_UP_METHODS: readonly string[] = ["local-confirm"];
+
+/**
+ * Which step-up requirement applies to an approve, and where it came from.
+ * `record` wins over `kind` so a record's explicit method allowlist is used.
+ */
+export function approvalStepUpRequirementFor(
+  record: ApprovalRecord,
+  policy?: ApprovalStepUpPolicy | null,
+): { required: boolean; methods: string[]; source: "record" | "kind" | null } {
+  if (record.stepUp.required) {
+    return { required: true, methods: [...record.stepUp.methods], source: "record" };
+  }
+  if (policy && policy.highRiskKinds.includes(record.kind)) {
+    return { required: true, methods: [...policy.methods], source: "kind" };
+  }
+  return { required: false, methods: [], source: null };
+}
+
 export interface ApprovalStepUpProof {
   method: string;
   proof: string;
@@ -256,7 +295,9 @@ export type DecisionErrorCode =
   | "step_up_required"
   | "idempotency_conflict"
   | "duplicate_approver"
-  | "quorum_not_met";
+  | "quorum_not_met"
+  /** The S2 ticket nonce was already spent by an earlier vote. */
+  | "ticket_replayed";
 
 export type DecisionResult =
   | { ok: true; idempotent: boolean; record: ApprovalRecord; quorum?: ApprovalQuorumState }
@@ -434,6 +475,8 @@ export interface ApplyDecisionOptions {
   verifyStepUp?: StepUpVerifier;
   /** Required for records configured with an m-of-n quorum. */
   verifyQuorum?: QuorumVerifier;
+  /** Kind-based step-up policy; absent keeps the historic record-only path. */
+  stepUpPolicy?: ApprovalStepUpPolicy;
 }
 
 function voteMatches(vote: ApprovalDecision, input: DecideApprovalInput, key: string): boolean {
@@ -560,21 +603,31 @@ export async function applyDecision(
     }
   }
 
+  const stepUpRequirement = approvalStepUpRequirementFor(record, opts.stepUpPolicy);
   let stepUpDecision: ApprovalStepUpDecision | null = null;
-  if (input.decision === "approve" && record.stepUp.required) {
+  if (input.decision === "approve" && stepUpRequirement.required) {
     const proof = input.stepUp;
     if (!proof || typeof proof.method !== "string" || typeof proof.proof !== "string") {
       return {
         ok: false,
         code: "step_up_required",
-        message: "Step-up verification is required for this approval",
+        message:
+          stepUpRequirement.source === "kind"
+            ? `Step-up re-authentication is required for ${record.kind} approvals`
+            : "Step-up verification is required for this approval",
         record,
       };
     }
     const verifier = opts.verifyStepUp ?? defaultStepUpVerifier;
+    // The verifier sees the effective requirement: record allowlist when the
+    // record asked for step-up, policy allowlist when the kind forced it.
+    const verifierApproval: ApprovalRecord = {
+      ...record,
+      stepUp: { required: true, methods: stepUpRequirement.methods },
+    };
     let verified = false;
     try {
-      verified = await verifier({ approval: record, proof, deciderId: input.decidedBy, now });
+      verified = await verifier({ approval: verifierApproval, proof, deciderId: input.decidedBy, now });
     } catch {
       verified = false;
     }

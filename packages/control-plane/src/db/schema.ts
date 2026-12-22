@@ -2011,6 +2011,97 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS audit_export_artifacts_rotated_idx
     ON audit_export_artifacts(rotated_at, generated_at);
   `,
+  `
+  -- Persistent failed-login lockout. One row per normalized bucket key
+  -- ("email:<normalized>" or "ip:<normalized>"); the row is rewritten on every
+  -- failed attempt and deleted on a successful login or once its window and
+  -- lockout have both elapsed.
+  CREATE TABLE IF NOT EXISTS login_lockouts (
+    bucket_key            TEXT PRIMARY KEY,
+    failure_count         INTEGER NOT NULL,
+    window_started_at_ms  INTEGER NOT NULL,
+    locked_until_ms       INTEGER NOT NULL,
+    updated_at            TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS login_lockouts_until_idx ON login_lockouts(locked_until_ms);
+
+  -- Session-level step-up: when the credential was last re-authenticated and
+  -- by which method. Approvals of high-risk records require this to be recent.
+  ALTER TABLE sessions ADD COLUMN step_up_at TEXT;
+  ALTER TABLE sessions ADD COLUMN step_up_method TEXT;
+  `,
+  `
+  -- m-of-n quorum on the control-plane approval queue. A record carrying
+  -- quorum_m/quorum_n stays pending until that many distinct approvers have
+  -- voted approve; any deny closes it. Votes are append-only and one per
+  -- (approval, approver), so a replay or a duplicate identity cannot count
+  -- twice. Additive and forward-only; records without a quorum are unchanged.
+  ALTER TABLE approvals ADD COLUMN quorum_m INTEGER;
+  ALTER TABLE approvals ADD COLUMN quorum_n INTEGER;
+
+  CREATE TABLE IF NOT EXISTS approval_votes (
+    id              TEXT PRIMARY KEY,
+    workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    approval_id     TEXT NOT NULL,
+    approver_id     TEXT NOT NULL,
+    decision        TEXT NOT NULL CHECK (decision IN ('approve','deny')),
+    note            TEXT,
+    signature       TEXT NOT NULL,
+    ticket_json     TEXT,
+    step_up_json    TEXT,
+    idempotency_key TEXT,
+    voted_at        TEXT NOT NULL,
+    UNIQUE (approval_id, approver_id)
+  );
+  CREATE INDEX IF NOT EXISTS approval_votes_approval_idx
+    ON approval_votes(approval_id, voted_at);
+  CREATE INDEX IF NOT EXISTS approval_votes_ws_idx
+    ON approval_votes(workspace_id, voted_at);
+  CREATE TRIGGER IF NOT EXISTS approval_votes_append_only_update
+  BEFORE UPDATE ON approval_votes
+  BEGIN
+    SELECT RAISE(ABORT, 'approval votes are append-only');
+  END;
+  CREATE TRIGGER IF NOT EXISTS approval_votes_append_only_delete
+  BEFORE DELETE ON approval_votes
+  BEGIN
+    SELECT RAISE(ABORT, 'approval votes are append-only');
+  END;
+  `,
+  `
+  -- Retention coverage (P3): indexes for the sweeps that remove dead
+  -- ephemeral rows and terminal operational records. Additive and idempotent;
+  -- no row is rewritten or removed by this migration. Each index matches the
+  -- exact predicate the sweep uses, so a batched delete never scans a table.
+  CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at);
+  CREATE INDEX IF NOT EXISTS workspace_invites_expires_idx
+    ON workspace_invites(expires_at) WHERE accepted_at IS NULL;
+  CREATE INDEX IF NOT EXISTS run_shares_expires_idx ON run_shares(expires_at);
+  CREATE INDEX IF NOT EXISTS mfa_challenges_expires_idx ON mfa_challenges(expires_at);
+  CREATE INDEX IF NOT EXISTS pairing_codes_expires_idx ON pairing_codes(expires_at);
+  CREATE INDEX IF NOT EXISTS automation_timers_terminal_idx
+    ON automation_timers(status, fire_at) WHERE status IN ('fired','cancelled');
+  CREATE INDEX IF NOT EXISTS automation_event_deliveries_received_idx
+    ON automation_event_deliveries(received_at);
+  CREATE INDEX IF NOT EXISTS billing_webhook_events_received_idx
+    ON billing_webhook_events(received_at);
+  CREATE INDEX IF NOT EXISTS events_created_idx ON events(created_at);
+  CREATE INDEX IF NOT EXISTS avatar_cost_ledger_created_idx ON avatar_cost_ledger(created_at);
+  CREATE INDEX IF NOT EXISTS contact_submissions_retention_idx
+    ON contact_submissions(created_at) WHERE status <> 'pending';
+  -- Approver-ticket metadata on quorum votes. When an approver ring is
+  -- configured, an approve vote carries a verified S2 ticket; the exact ticket
+  -- stays in ticket_json and the key identity, nonce and format version are
+  -- columns so replay is a lookup, not JSON parsing. The partial unique index
+  -- is the durable nonce ledger: one ticket can count in exactly one vote,
+  -- across approvals. Additive and forward-only; historic votes keep NULLs.
+  ALTER TABLE approval_votes ADD COLUMN approver_key_fingerprint TEXT;
+  ALTER TABLE approval_votes ADD COLUMN ticket_nonce TEXT;
+  ALTER TABLE approval_votes ADD COLUMN ticket_version TEXT;
+
+  CREATE UNIQUE INDEX IF NOT EXISTS approval_votes_ticket_nonce_idx
+    ON approval_votes(ticket_nonce) WHERE ticket_nonce IS NOT NULL;
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

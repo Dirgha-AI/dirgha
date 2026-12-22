@@ -15,8 +15,14 @@ import {
 import {
   applyInjectionActionToPayload,
   type InjectionAction,
+  type InjectionFinding,
   type InjectionPolicyResult,
 } from "./injection.js";
+import {
+  RESPONSE_INJECTION_HEADER,
+  type ResponseInjectionAction,
+  type ResponseWire,
+} from "./response-injection.js";
 import {
   ProviderCredentialError,
   selectProviderCredential,
@@ -55,6 +61,8 @@ export interface ProxyContext {
   modelRouting?: ModelRoutingConfig;
   /** Inbound prompt-injection action (default `log`). */
   injectionAction?: InjectionAction;
+  /** Response-side (model-output) injection action (default `log`). */
+  responseInjectionAction?: ResponseInjectionAction;
   /** Environment name for credential selection. */
   credentialEnvironment?: string;
   /** When true, ask OpenAI streaming upstreams for usage (`include_usage`). */
@@ -317,6 +325,43 @@ export function applyInboundInjectionPolicy(
     console.warn(`[DIRGHA GATEWAY] Prompt-injection findings (action=${action}): ${summary}`);
   }
   return result;
+}
+
+export interface ResponseInjectionPolicyResult {
+  action: ResponseInjectionAction;
+  findings: InjectionFinding[];
+  ruleIds: string[];
+  /** True when `block` is configured and the response must be refused. */
+  blocked: boolean;
+}
+
+/**
+ * Applies the configured action to response-side findings. `log` (default) is
+ * non-invasive: the response is forwarded unchanged, rule ids are logged, and a
+ * marker header is added when the response headers are still writable. `block`
+ * leaves the decision to the caller (refuse the JSON body, or destroy the
+ * stream), so detection is never silently dropped.
+ */
+export function applyResponseInjectionPolicy(
+  context: ProxyContext,
+  wire: ResponseWire,
+  findings: InjectionFinding[],
+  res?: http.ServerResponse,
+): ResponseInjectionPolicyResult {
+  const action = context.responseInjectionAction ?? "log";
+  const ruleIds = [...new Set(findings.map((finding) => finding.ruleId))].sort();
+  if (findings.length === 0) return { action, findings, ruleIds, blocked: false };
+
+  // Never log snippets or raw model text: rule ids and severities only.
+  const summary = findings
+    .map((finding) => `${finding.ruleId}[${finding.severity}]`)
+    .join(", ");
+  console.warn(`[DIRGHA GATEWAY] Response-side injection findings (wire=${wire}, action=${action}): ${summary}`);
+
+  if (res && !res.headersSent && !res.writableEnded && !res.destroyed) {
+    res.setHeader(RESPONSE_INJECTION_HEADER, ruleIds.join(","));
+  }
+  return { action, findings, ruleIds, blocked: action === "block" };
 }
 
 /** Writes a refusal and records it in metrics/ledger with an error class. */

@@ -1,0 +1,9 @@
+{
+  "ok": true,
+  "stage": "send",
+  "code": null,
+  "message": "Sent by the mail client (simulated; nothing delivered)",
+  "receipted": true,
+  "delivered": false,
+  "settlement": null
+}

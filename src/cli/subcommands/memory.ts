@@ -8,8 +8,17 @@
  */
 
 import { stdout, stderr } from 'node:process';
-import { createMemoryStore, type MemoryType } from '../../context/memory.js';
-import { MemoryWriteBlockedError, resolveMemoryPolicy } from '../../context/memory-policy.js';
+import {
+  createMemoryStore,
+  filterMemoryEntriesForRead,
+  gateMemoryEntryForRead,
+  type MemoryType,
+} from '../../context/memory.js';
+import {
+  MemoryWriteBlockedError,
+  redactMemoryText,
+  resolveMemoryPolicy,
+} from '../../context/memory-policy.js';
 import { loadConfig } from '../config.js';
 import {
   locateProjectMemoryFile,
@@ -173,31 +182,39 @@ export const memorySubcommand: Subcommand = {
     const store = createMemoryStore({ policy });
 
     if (op === 'list') {
-      const all = await store.list();
+      const all = await store.listTrusted();
       if (all.length === 0) {
         stdout.write(style(defaultTheme.muted, '(no memories yet — add one with `dirgha memory add <id> <desc>`)\n'));
         return 0;
       }
+      const readable = filterMemoryEntriesForRead(all, 'memory list');
+      if (readable.length === 0) {
+        stdout.write(style(defaultTheme.muted, '(all memories withheld by content gate)\n'));
+        return 0;
+      }
       stdout.write(style(defaultTheme.accent, '\nDirgha memory\n\n'));
-      for (const m of all) {
-        stdout.write(`  ${m.id.padEnd(36)}  ${style(defaultTheme.muted, m.type.padEnd(10))}  ${m.name}\n`);
+      for (const m of readable) {
+        stdout.write(`  ${redactMemoryText(m.id).padEnd(36)}  ${style(defaultTheme.muted, redactMemoryText(m.type).padEnd(10))}  ${redactMemoryText(m.name)}\n`);
       }
       stdout.write('\n');
-      stdout.write(style(defaultTheme.muted, `  ${all.length} memories at ~/.dirgha/memory\n`));
+      const withheld = all.length - readable.length;
+      stdout.write(style(defaultTheme.muted, `  ${readable.length} memories at ~/.dirgha/memory${withheld > 0 ? ` (${withheld} withheld)` : ''}\n`));
       return 0;
     }
 
     if (op === 'show') {
       const id = argv[1];
       if (!id) { stderr.write(`Missing id.\n${HELP}\n`); return 2; }
-      const entry = await store.get(id);
+      const entry = await store.getTrusted(id);
       if (!entry) { stderr.write(`Memory "${id}" not found.\n`); return 1; }
-      stdout.write(`# ${entry.name}\n`);
-      stdout.write(`id:          ${entry.id}\n`);
-      stdout.write(`type:        ${entry.type}\n`);
-      stdout.write(`description: ${entry.description}\n`);
-      stdout.write(`updatedAt:   ${entry.updatedAt}\n\n`);
-      stdout.write(entry.body.trim() || '(empty body)');
+      const gated = gateMemoryEntryForRead(entry, 'memory show');
+      if (!gated) return 1;
+      stdout.write(`# ${redactMemoryText(gated.name)}\n`);
+      stdout.write(`id:          ${redactMemoryText(gated.id)}\n`);
+      stdout.write(`type:        ${redactMemoryText(gated.type)}\n`);
+      stdout.write(`description: ${redactMemoryText(gated.description)}\n`);
+      stdout.write(`updatedAt:   ${redactMemoryText(gated.updatedAt)}\n\n`);
+      stdout.write(redactMemoryText(gated.body).trim() || '(empty body)');
       stdout.write('\n');
       return 0;
     }
@@ -205,9 +222,14 @@ export const memorySubcommand: Subcommand = {
     if (op === 'search') {
       const q = argv.slice(1).join(' ');
       if (!q) { stderr.write(`Missing query.\n${HELP}\n`); return 2; }
-      const hits = await store.search(q);
+      const hits = await store.searchTrusted(q);
       if (hits.length === 0) { stdout.write(`No memories match "${q}".\n`); return 0; }
-      for (const m of hits) stdout.write(`  ${m.id} — ${m.name}\n`);
+      const readable = filterMemoryEntriesForRead(hits, 'memory search');
+      if (readable.length === 0) {
+        stdout.write(style(defaultTheme.muted, '(all matching memories withheld by content gate)\n'));
+        return 0;
+      }
+      for (const m of readable) stdout.write(`  ${redactMemoryText(m.id)} — ${redactMemoryText(m.name)}\n`);
       return 0;
     }
 
@@ -266,7 +288,7 @@ export const memorySubcommand: Subcommand = {
     if (op === 'remove' || op === 'rm') {
       const id = argv[1];
       if (!id) { stderr.write(`Missing id.\n${HELP}\n`); return 2; }
-      const existing = await store.get(id);
+      const existing = await store.getTrusted(id);
       if (!existing) { stderr.write(`Memory "${id}" not found.\n`); return 1; }
       try {
         await store.remove(id);
@@ -285,7 +307,7 @@ export const memorySubcommand: Subcommand = {
         stderr.write(`Type must be one of: ${VALID_TYPES.join(', ')}\n`);
         return 2;
       }
-      const entry = await store.get(id);
+      const entry = await store.getTrusted(id);
       if (!entry) { stderr.write(`Memory "${id}" not found.\n`); return 1; }
       try {
         await store.upsert({ ...entry, type: typeArg as MemoryType });

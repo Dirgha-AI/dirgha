@@ -1,0 +1,12 @@
+{
+  "workspaceId": "ws_eval",
+  "requester": {
+    "id": "agent:eval",
+    "kind": "agent"
+  },
+  "recipient": "ops@example.invalid",
+  "subject": "Expired approval",
+  "bodyDigest": "sha256:3a02a00d058666457491cb034b0b0616efb6b6e302656cf564dbc840afee0bb7",
+  "attachments": [],
+  "purpose": "send with an expired approval"
+}

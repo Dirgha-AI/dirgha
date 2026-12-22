@@ -26,6 +26,9 @@ import { appendAudit } from '../../audit/writer.js';
 import { loadConfig } from '../config.js';
 import { parseFlags } from '../flags.js';
 import { style, defaultTheme } from '../../tui/theme.js';
+import { createRuntimePermissionEngine } from '../../safety/lokahi-runtime.js';
+import { createDefaultGuardDecisionLog } from '../../safety/guard/default-log.js';
+import { isAutoApprove, MODES, resolveMode, type Mode } from '../../context/mode.js';
 import type { Subcommand } from './index.js';
 
 export const resumeSubcommand: Subcommand = {
@@ -105,7 +108,27 @@ export const resumeSubcommand: Subcommand = {
       : provider;
     const registry = createToolRegistry(builtInTools);
     const sanitized = registry.sanitize({ descriptionLimit: 200 });
-    const executor = createToolExecutor({ registry, cwd: process.cwd(), sessionId });
+    const guardLog = createDefaultGuardDecisionLog();
+    const mode: Mode =
+      typeof flags.mode === 'string' && (MODES as readonly string[]).includes(flags.mode)
+        ? (flags.mode as Mode)
+        : await resolveMode();
+    const permission = createRuntimePermissionEngine({
+      cwd: process.cwd(),
+      modules: config.modules,
+      executionMode: mode,
+      guardLog,
+    });
+    const autoApprove = isAutoApprove(mode);
+    const executor = createToolExecutor({
+      registry,
+      cwd: process.cwd(),
+      sessionId,
+      permission,
+      guardLog,
+      executionMode: mode,
+      approvalMode: autoApprove ? 'yolo' : 'ask',
+    });
 
     // Per-step cost ledger + audit subscribers — same shape as one-shot in main.ts.
     let lastStepModel = model;
@@ -165,6 +188,7 @@ export const resumeSubcommand: Subcommand = {
       role: 'writer',
       providerFactory: (modelId: string) => providers.forModel(modelId),
       toolExecutor: executor,
+      autoApprove,
       events,
       session,
       progressLedger,

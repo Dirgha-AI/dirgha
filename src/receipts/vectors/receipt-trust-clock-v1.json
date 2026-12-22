@@ -1,0 +1,411 @@
+{
+  "schema": "dirgha.receipt-trust-clock-vectors/v1",
+  "clock": "2026-12-22T00:00:00Z",
+  "trust_store": {
+    "schema": "dirgha.trust-store/v1",
+    "keys": [
+      {
+        "algorithm": "Ed25519",
+        "key_id": "clock-active",
+        "public_key": "wFDFY3pE+oYp//PMzOIwDLNipj2Z2V/FQUUmb0MyRFo=",
+        "status": "active"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "clock-not-before-past",
+        "public_key": "IBLLkMpg6OXY2vZuInLSIz4EhtVX6MZhQe2JIBd9frc=",
+        "status": "active",
+        "not_before": "2026-12-21T23:59:59Z"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "clock-not-before-future",
+        "public_key": "+AzM3OSuHAeuIIoq35mjEK5CB+Awb6AjYRCwaCe7uNA=",
+        "status": "active",
+        "not_before": "2026-12-22T00:00:01Z"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "clock-not-before-equal",
+        "public_key": "n0lDnp2wlbxBEe0l01eV2DG8VaBH9LHX9q7jd3u0EiA=",
+        "status": "active",
+        "not_before": "2026-12-22T00:00:00Z"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "clock-not-before-fraction",
+        "public_key": "xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+        "status": "active",
+        "not_before": "2026-12-22T00:00:00.500Z"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "clock-revoked-at-past",
+        "public_key": "iN9VZBNTiwAgFelhmwG9tcxIxyFWRXklY/VGD3MHp2M=",
+        "status": "active",
+        "revoked_at": "2026-12-21T23:59:59Z"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "clock-revoked-at-equal",
+        "public_key": "yEBp+iIWxu3B1SyoOqEcJn3VRAr6UmCQykPr0MqGqc8=",
+        "status": "active",
+        "revoked_at": "2026-12-22T00:00:00Z"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "clock-revoked-at-future",
+        "public_key": "2sMevKFZ0oP4NB/ZDX+hzZW/XsyrZX95UmYuZ+Vq++M=",
+        "status": "active",
+        "revoked_at": "2026-12-22T00:00:01Z"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "clock-revoked-status",
+        "public_key": "q3Jg8g7auCCJkDQ/C5lUsgtCsL2ByCVr66sMcNQXUMw=",
+        "status": "revoked"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "clock-revoked-status-future",
+        "public_key": "DXVQdU4IAKXSN+71gmA1dmubPloVhoqUCrKJlYeI47A=",
+        "status": "revoked",
+        "revoked_at": "2026-12-23T00:00:00Z"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "clock-malformed-not-before",
+        "public_key": "a3NKjv8kb+c0s41ARsFI7uXwT+h7OgpCOVWneVbeBms=",
+        "status": "active",
+        "not_before": "not-a-timestamp"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "clock-malformed-revoked-at",
+        "public_key": "7WpHo52oabVEYVXkCy2T8ePwFnviZzK656PvnY46P9M=",
+        "status": "active",
+        "revoked_at": "2026-02-30T00:00:00Z"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "clock-precedence",
+        "public_key": "XkSa1vpLLWV0bozU+WjjjFqWefhJXbEU7gYxf3L3F9s=",
+        "status": "active",
+        "not_before": "2026-12-23T00:00:00Z",
+        "revoked_at": "2026-12-21T00:00:00Z"
+      }
+    ]
+  },
+  "receipts": {
+    "clock-active": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "clock-active",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "af7d5cb7add013c62c4e447603d07218",
+      "signature": "1zXSb8Nnv+ZVmXdBy6Zju3gkWpZvqUvPKgfvBv7OHPPc8dTRU5tv10gsc2t8BHMKM9ixwy9c0yKQz87ofJhACA=="
+    },
+    "clock-not-before-past": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "clock-not-before-past",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "802b26b8a0e97ec0b1d2ae75af35d13b",
+      "signature": "ELbLk7qNNihH73eIHZMJ0UILhoyRotglkSkKlYUECe+irP52eSFYl6H3fjPE7cXRVWqzoHs+0sggAYSnZXvLDg=="
+    },
+    "clock-not-before-future": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "clock-not-before-future",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "c675108508dcf98c118584a45c1ecbdc",
+      "signature": "CFjxRrSWXhF2bkAGyxBDVjWnqYf61kgNJTHftkpTduZyn8bfSjaNM8kQsxa5mLyex7rzoNLmuINqZC/uVADxBw=="
+    },
+    "clock-not-before-equal": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "clock-not-before-equal",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "9f26c6a7699d5abb04a2e35aa08a722e",
+      "signature": "XLftWMGlc9LMLlV4ylo2Bcy+y51vsMEpCb/ZG9oV0FMJlc0amcM6XVf6o17Nx6ED85e44X+mZtx/rPblt93pCA=="
+    },
+    "clock-not-before-fraction": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "clock-not-before-fraction",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "3c489914077a277f819d3cea335086d2",
+      "signature": "+jQ+FN+ZalOdu+BFlbZ2A9HFB+wuOqgDkzoZNyvZPy/OMpNFnYWu8XicOVbc2VPWJKsWhXRsT/K07i4Y/C0eAw=="
+    },
+    "clock-revoked-at-past": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "clock-revoked-at-past",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "061eb1384dad817aba72487070e8418f",
+      "signature": "cQPJscdHnyzee3TtRqlWMb3B1v7Ld9Kmg6k623hGXgIAU7zQgwNqg/zt6McpHtcV2BEQNoz9AVwR+CkhT4k8Aw=="
+    },
+    "clock-revoked-at-equal": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "clock-revoked-at-equal",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "7712394b4d30e4aa37e15971bb8e87fd",
+      "signature": "WaxvwMan76Y/5wXZG15GJBnsJbrS3PvHBe0oPhs80TwEQ/CYdHKMjRZhJpO58X+yCnZTlMsNPNVBNNKhbqnyBA=="
+    },
+    "clock-revoked-at-future": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "clock-revoked-at-future",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "9147f575c0a0855304a9c85d173d3997",
+      "signature": "JWKVXAOVa5mOyUnBC/BLoKnEdrf6JGrEVHrYRXv0WWDlK5qd9d9G9wRRxGPOKP9APaW1Ry4FvgI1BU1KmU5wDQ=="
+    },
+    "clock-revoked-status": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "clock-revoked-status",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "fdbbe71d19113af48fbb1cdfb302dbc3",
+      "signature": "Hgua22940nHNmixeh5azWGmd3tGGeVfgB9xvYGeFEQcOUoX6kwXmb0a/BaMLrjsYWoiVhbi3AhoJz/NUOxWZDg=="
+    },
+    "clock-revoked-status-future": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "clock-revoked-status-future",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "5daa5c5c8bcce252a0cfdf7da2e008b3",
+      "signature": "sTsqAn+u+j4WMpqh+eh4D5JsPs23onmBy0oVKb+/pCZx2VnejG0Rj1w2kGeWbEInrHUYsU3N9XIGMuTHCT3BCQ=="
+    },
+    "clock-malformed-not-before": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "clock-malformed-not-before",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "2f6a9fea0d8e262d249e2681c3bdb2fa",
+      "signature": "lduCkV7ZFpc0jryLpCC66qdNTX1nfh2897Lt5utBJJIAungeVRDz9km8wTw3BcPo1OrY93HtoyEhHmGgV4RWCw=="
+    },
+    "clock-malformed-revoked-at": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "clock-malformed-revoked-at",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "53848d1271e631e6669a138b54692431",
+      "signature": "QLFQ28ay4hoYXn6fU+rISWlt0lvZ6obJiFwNYEYXh7SJcWj3Dfvh7yjRf4/ZEvUwoXV/q8xODMLJemrM3QEbBg=="
+    },
+    "clock-precedence": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "clock-precedence",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "cc31559868db2b0df1eb76869f548c1e",
+      "signature": "92NnfQv9aqCAMx0ZGipL8gMz1aHMTdBk6gxLOGLspyYRAXHRY1Wbhx3MKlQd0BNoaHVlRj9GTswLfeU62osoDw=="
+    },
+    "clock-unknown": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "clock-absent",
+      "algorithm": "Ed25519",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c"
+      },
+      "payload_sha256": "630770018dcbef0217ad1cbb4bc4dc2e3c73d5f7e0c35aa7cfb715b6cb15d7d0",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "3ed404ef68c32d93b4aa41421b2c7ab8",
+      "signature": "wEQx/ta6oKGisODD26UadfVXQnArdn4mTHFFdIhapAFHhBKm0sW5kt0trS0zeyMWKGnmycox74d+9N4OvQl7Cg=="
+    }
+  },
+  "expected": {
+    "clock-active": {
+      "ok": true,
+      "reason": "ok",
+      "key_id": "clock-active"
+    },
+    "clock-not-before-past": {
+      "ok": true,
+      "reason": "ok",
+      "key_id": "clock-not-before-past"
+    },
+    "clock-not-before-future": {
+      "ok": false,
+      "reason": "key_not_yet_valid",
+      "key_id": "clock-not-before-future"
+    },
+    "clock-not-before-equal": {
+      "ok": true,
+      "reason": "ok",
+      "key_id": "clock-not-before-equal"
+    },
+    "clock-not-before-fraction": {
+      "ok": false,
+      "reason": "key_not_yet_valid",
+      "key_id": "clock-not-before-fraction"
+    },
+    "clock-revoked-at-past": {
+      "ok": false,
+      "reason": "key_revoked",
+      "key_id": "clock-revoked-at-past"
+    },
+    "clock-revoked-at-equal": {
+      "ok": false,
+      "reason": "key_revoked",
+      "key_id": "clock-revoked-at-equal"
+    },
+    "clock-revoked-at-future": {
+      "ok": true,
+      "reason": "ok",
+      "key_id": "clock-revoked-at-future"
+    },
+    "clock-revoked-status": {
+      "ok": false,
+      "reason": "key_revoked",
+      "key_id": "clock-revoked-status"
+    },
+    "clock-revoked-status-future": {
+      "ok": false,
+      "reason": "key_revoked",
+      "key_id": "clock-revoked-status-future"
+    },
+    "clock-malformed-not-before": {
+      "ok": false,
+      "reason": "invalid_key_timestamp",
+      "key_id": "clock-malformed-not-before"
+    },
+    "clock-malformed-revoked-at": {
+      "ok": false,
+      "reason": "invalid_key_timestamp",
+      "key_id": "clock-malformed-revoked-at"
+    },
+    "clock-precedence": {
+      "ok": false,
+      "reason": "key_revoked",
+      "key_id": "clock-precedence"
+    },
+    "clock-unknown": {
+      "ok": false,
+      "reason": "unknown_key_id",
+      "key_id": "clock-absent"
+    }
+  },
+  "clock_cases": [
+    {
+      "name": "not_before_fraction_boundary",
+      "clock": "2026-12-22T00:00:00.500Z",
+      "receipt": "clock-not-before-fraction",
+      "expected": {
+        "ok": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "offset_clock_equivalent",
+      "clock": "2026-12-22T05:30:00+05:30",
+      "receipt": "clock-active",
+      "expected": {
+        "ok": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "revoked_at_not_yet_reached",
+      "clock": "2026-12-21T00:00:00Z",
+      "receipt": "clock-revoked-at-past",
+      "expected": {
+        "ok": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "clock": "2026-12-22T00:00:00.999Z",
+      "name": "revoked_at_same_second",
+      "receipt": "clock-revoked-at-equal",
+      "expected": {
+        "ok": false,
+        "reason": "key_revoked"
+      }
+    },
+    {
+      "name": "invalid_clock_text",
+      "clock": "not-a-timestamp",
+      "receipt": "clock-active",
+      "expected": {
+        "ok": false,
+        "reason": "invalid_clock"
+      }
+    },
+    {
+      "name": "invalid_clock_month",
+      "clock": "2026-13-01T00:00:00Z",
+      "receipt": "clock-active",
+      "expected": {
+        "ok": false,
+        "reason": "invalid_clock"
+      }
+    }
+  ]
+}

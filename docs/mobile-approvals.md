@@ -45,6 +45,7 @@ test suite.
 | 401 | Re-authenticate once via `SessionBoundary`, retry with the same key. |
 | 409 | Refresh the approval and show its real status; never pretend the decision applied. |
 | 410 / past `expiresAt` | Mark expired, disable both actions. |
+| `cancelled` record (GET or 409) | Terminal: show the withdrawal, disable both actions, send nothing. |
 | Offline / transport error | Queue the decision in the outbox with its key. |
 | Retryable 5xx | Roll back to pending, keep the key for retry. |
 
@@ -54,7 +55,8 @@ test suite.
 expiresAt, attempts, nextAttemptAt}` in an `OutboxStore` (IndexedDB in the app,
 `MemoryOutboxStore` in tests). `drain` replays FIFO, drops items past their TTL,
 stops on 401 (needs sign-in), backs off on retryable failures, and reports
-`sent / conflicts / expired / failed / retried / skipped / remaining`. A
+`sent / conflicts / expired / cancelled / failed / retried / skipped /
+remaining`. A
 replayed decision is intent, not execution: the server still re-checks policy
 and the approval hash.
 
@@ -65,7 +67,8 @@ and the approval hash.
 - Actions stay focusable when unavailable (`aria-disabled`) and reference the
   hint that explains why.
 - Fluid layout down to 320px: `width: 100%`, wrapping actions, `min-height:
-  2.75rem` (44px) targets, stacked full-width buttons under 360px. Evidence:
+  3rem` (48px / 48dp) targets, stacked full-width buttons under 360px.
+  Evidence:
   `mobile/evidence/approval-sheet-320.png`.
 
 ## Verify

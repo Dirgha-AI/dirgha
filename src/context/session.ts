@@ -12,7 +12,23 @@ import { homedir } from "node:os";
 import { createReadStream } from "node:fs";
 import type { Message, UsageTotal } from "../kernel/types.js";
 import type { ProgressLedger } from "./progress-ledger.js";
-import { dbOpenSession, dbAppendMessage, dbCloseSession, dbReadSnapshot } from "../state/db.js";
+import {
+  dbOpenSession,
+  dbAppendMessage,
+  dbCloseSession,
+  dbReadSnapshotTrusted,
+} from "../state/db.js";
+import {
+  gatePersistedTextForRead,
+  reportMemoryRetrievalDrop,
+  scanPersistedMemoryForRead,
+} from "./memory-content-guard.js";
+import { redactMemoryText } from "./memory-policy.js";
+import {
+  filterMessagesForRead,
+  messageReadText,
+  redactMessageForRead,
+} from "./session-read-gate.js";
 
 export type SessionEntry =
   | { type: "message"; ts: string; message: Message }
@@ -57,9 +73,21 @@ export interface Session {
   readonly id: string;
   readonly path: string;
   append(entry: SessionEntry): Promise<void>;
+  /**
+   * Gated read (default): poison-bearing messages/titles are withheld and the
+   * rest is redacted. Compaction entries keep their threshold metadata.
+   */
   replay(): AsyncIterable<SessionEntry>;
+  /** Raw entry stream; internal callers only (see `replayTrusted` docs). */
+  replayTrusted(): AsyncIterable<SessionEntry>;
+  /** Gated read (default); see {@link replay}. */
   replayAll(): Promise<SessionEntry[]>;
+  /** Raw entries; internal callers only (see {@link replayAllTrusted}). */
+  replayAllTrusted(): Promise<SessionEntry[]>;
+  /** Gated read (default): poisoned messages are withheld, the rest redacted. */
   messages(): Promise<Message[]>;
+  /** Raw messages; internal callers only (see {@link messagesTrusted}). */
+  messagesTrusted(): Promise<Message[]>;
   getCompactionThreshold(): Promise<string | null>;
   reconcile(): Promise<void>;
   writeSnapshot(messages: Message[]): Promise<void>;
@@ -128,6 +156,97 @@ export function isValidSessionId(id: string): boolean {
   return Boolean(id) && basename(id) === id && !id.includes("\0") && !id.includes("/") && !id.includes("\\");
 }
 
+/** Entries that survived the session read gate, plus what was withheld. */
+export interface SessionEntryReadFilter {
+  readonly kept: SessionEntry[];
+  /**
+   * Number of gated items withheld. A poisoned message or title is dropped
+   * whole; for a compaction entry only its summary/ledger content is
+   * withheld, so the entry itself stays in `kept` with its threshold
+   * metadata and an empty summary.
+   */
+  readonly dropped: number;
+  /** Rule ids behind the drops (deduplicated, declaration order). */
+  readonly rules: string[];
+}
+
+/**
+ * Apply the read-time content gate to replayed session entries.
+ *
+ * - `message`: withheld whole when its redacted text trips the scanner.
+ * - `compaction`: `keptFrom`, trigger and token accounting always stay
+ *   readable (compaction correctness depends on them); the summary and the
+ *   anchored ledger are withheld together when either trips the scanner.
+ * - `title`: withheld when the redacted title trips the scanner.
+ * - everything else is metadata (usage, model change, branch link,
+ *   checkpoint link, system event) and is returned unchanged.
+ */
+export function filterSessionEntriesForRead(
+  entries: readonly SessionEntry[],
+): SessionEntryReadFilter {
+  const kept: SessionEntry[] = [];
+  const rules: string[] = [];
+  let dropped = 0;
+  const record = (scanRules: readonly string[]): void => {
+    dropped += 1;
+    for (const rule of scanRules) if (!rules.includes(rule)) rules.push(rule);
+  };
+
+  for (const entry of entries) {
+    if (entry.type === "message") {
+      const scan = scanPersistedMemoryForRead(messageReadText(entry.message));
+      if (!scan.allowed) {
+        record(scan.rules);
+        continue;
+      }
+      kept.push({ ...entry, message: redactMessageForRead(entry.message) });
+      continue;
+    }
+    if (entry.type === "compaction") {
+      const scanText = [
+        redactMemoryText(entry.summary),
+        ...(entry.ledger === undefined
+          ? []
+          : [redactMemoryText(JSON.stringify(entry.ledger))]),
+      ].join("\n");
+      const scan = scanPersistedMemoryForRead(scanText);
+      if (!scan.allowed) {
+        record(scan.rules);
+        const { summary: _summary, ledger: _ledger, ...meta } = entry;
+        kept.push({ ...meta, summary: "" });
+        continue;
+      }
+      kept.push({
+        ...entry,
+        summary: redactMemoryText(entry.summary),
+        ...(entry.ledger === undefined
+          ? {}
+          : { ledger: redactLedgerForRead(entry.ledger) }),
+      });
+      continue;
+    }
+    if (entry.type === "title") {
+      const redacted = redactMemoryText(entry.title);
+      const scan = scanPersistedMemoryForRead(redacted);
+      if (!scan.allowed) {
+        record(scan.rules);
+        continue;
+      }
+      kept.push({ ...entry, title: redacted });
+      continue;
+    }
+    kept.push(entry);
+  }
+
+  return { kept, dropped, rules };
+}
+
+function redactLedgerForRead(ledger: ProgressLedger): ProgressLedger {
+  // The ledger is JSON-shaped by contract, so a redaction round-trip keeps
+  // its structure while scrubbing every string field.
+  return JSON.parse(redactMemoryText(JSON.stringify(ledger))) as ProgressLedger;
+}
+
 export class SessionStore {
   constructor(
     private readonly dir: string = join(homedir(), ".dirgha", "sessions"),
@@ -182,14 +301,14 @@ export class SessionStore {
       const info = await stat(path).catch(() => undefined);
       if (!info) continue;
       const raw = await readFile(path, "utf8").catch(() => "");
-      let title: string | undefined;
+      let rawTitle: string | undefined;
       let messageCount = 0;
       for (const line of raw.split("\n")) {
         if (!line.trim()) continue;
         try {
           const entry = JSON.parse(line) as SessionEntry;
           if (entry.type === "title" && typeof entry.title === "string") {
-            title = entry.title;
+            rawTitle = entry.title;
           } else if (entry.type === "message") {
             messageCount += 1;
           }
@@ -197,6 +316,16 @@ export class SessionStore {
           /* tolerate a truncated/corrupt line */
         }
       }
+      // The picker prints the title: run the display gate on the redacted
+      // text once (the last title wins) and fall back to "(unnamed)" when
+      // withheld.
+      const title =
+        rawTitle === undefined
+          ? undefined
+          : (gatePersistedTextForRead(
+              redactMemoryText(rawTitle),
+              "session title",
+            ) ?? undefined);
       summaries.push({
         id: name.replace(/\.jsonl$/, ""),
         title,
@@ -257,7 +386,16 @@ class SessionImpl implements Session {
     dbCloseSession(this.id);
   }
 
-  async *replay(): AsyncIterable<SessionEntry> {
+  /**
+   * Raw entry stream, exactly as persisted. Bypasses the read-time content
+   * gate and is reserved for internal callers that need the on-disk bytes:
+   * reconcile (JSONL is the source of truth for the SQLite mirror), fork and
+   * rewind (a faithful copy/truncation needs every entry), metadata-only
+   * readers (usage, model switch, checkpoints, status) and archival export
+   * paths that redact or gate their own output. Library consumers use
+   * {@link replay}.
+   */
+  async *replayTrusted(): AsyncIterable<SessionEntry> {
     const content = await readFile(this.path, "utf8").catch(() => "");
     for (const line of content.split("\n")) {
       if (!line.trim()) continue;
@@ -269,22 +407,54 @@ class SessionImpl implements Session {
     }
   }
 
+  /**
+   * Gated entry stream (default). Poison-bearing messages/titles are
+   * withheld, kept content is redacted, and compaction entries keep their
+   * threshold metadata with poisoned summary/ledger text withheld.
+   */
+  async *replay(): AsyncIterable<SessionEntry> {
+    for (const entry of this.gateEntries(await this.replayAllTrusted())) {
+      yield entry;
+    }
+  }
+
+  private gateEntries(entries: readonly SessionEntry[]): SessionEntry[] {
+    const filtered = filterSessionEntriesForRead(entries);
+    if (filtered.dropped > 0) {
+      reportMemoryRetrievalDrop(
+        "session replay",
+        filtered.dropped,
+        filtered.rules,
+      );
+    }
+    return filtered.kept;
+  }
+
   async getCompactionThreshold(): Promise<string | null> {
     // Returns the keptFrom timestamp of the LATEST compaction entry, or null if none.
+    // Reads raw entries on purpose: only the threshold metadata is used, and a
+    // poisoned summary must not be able to hide it (which would replay the
+    // whole pre-compaction history).
     let latest: string | null = null;
-    for await (const entry of this.replay()) {
+    for await (const entry of this.replayTrusted()) {
       if (entry.type === 'compaction') latest = entry.keptFrom;
     }
     return latest;
   }
 
-  async messages(): Promise<Message[]> {
+  /**
+   * Raw message history (snapshot + JSONL tail, compaction-aware). Bypasses
+   * the read gate; reserved for internal callers that need the exact persisted
+   * bytes (archival export with an explicit opt-out, migration/repair). Every
+   * prompt-assembly caller uses {@link messages}.
+   */
+  async messagesTrusted(): Promise<Message[]> {
     // Snapshot fast-load: if SQLite has a snapshot for this session, use it
     // as the base and only replay JSONL entries with ts > snapshot.ts.
-    const snapshot = dbReadSnapshot(this.id);
+    const snapshot = dbReadSnapshotTrusted(this.id);
     if (snapshot) {
       const tail: Message[] = [];
-      for await (const entry of this.replay()) {
+      for await (const entry of this.replayTrusted()) {
         if (entry.type !== 'message') continue;
         if (entry.ts <= snapshot.ts) continue;
         tail.push(entry.message);
@@ -297,12 +467,30 @@ class SessionImpl implements Session {
     // ts >= threshold.
     const threshold = await this.getCompactionThreshold();
     const out: Message[] = [];
-    for await (const entry of this.replay()) {
+    for await (const entry of this.replayTrusted()) {
       if (entry.type !== 'message') continue;
       if (threshold && entry.ts < threshold) continue;
       out.push(entry.message);
     }
     return out;
+  }
+
+  /**
+   * Gated message history (default): both the SQLite snapshot and the JSONL
+   * tail pass through the same read gate, so a poisoned message is withheld
+   * whichever store it came from. Kept messages are redacted.
+   */
+  async messages(): Promise<Message[]> {
+    const raw = await this.messagesTrusted();
+    const filtered = filterMessagesForRead(raw);
+    if (filtered.dropped > 0) {
+      reportMemoryRetrievalDrop(
+        "session messages",
+        filtered.dropped,
+        filtered.rules,
+      );
+    }
+    return filtered.kept;
   }
 
   async writeSnapshot(messages: Message[]): Promise<void> {
@@ -321,7 +509,10 @@ class SessionImpl implements Session {
     try {
       const { dbCountSessionMessages, dbReplaceSessionMessages } = await import('../state/db.js');
       const jsonlMsgs: Message[] = [];
-      for await (const entry of this.replay()) {
+      // Raw replay on purpose: JSONL is the source of truth. Reading through
+      // the gate here would sync a redacted/withheld transcript back into
+      // SQLite and destroy the raw copy.
+      for await (const entry of this.replayTrusted()) {
         if (entry.type === 'message') jsonlMsgs.push(entry.message);
       }
       const sqliteCount = dbCountSessionMessages(this.id);
@@ -333,12 +524,21 @@ class SessionImpl implements Session {
     }
   }
 
-  async replayAll(): Promise<SessionEntry[]> {
+  /**
+   * Raw entries, exactly as persisted; internal callers only. See
+   * {@link replayTrusted} for the audit of who is allowed to use it.
+   */
+  async replayAllTrusted(): Promise<SessionEntry[]> {
     const results: SessionEntry[] = [];
-    for await (const entry of this.replay()) {
+    for await (const entry of this.replayTrusted()) {
       results.push(entry);
     }
     return results;
+  }
+
+  /** Gated entries (default); see {@link replay}. */
+  async replayAll(): Promise<SessionEntry[]> {
+    return this.gateEntries(await this.replayAllTrusted());
   }
 }
 

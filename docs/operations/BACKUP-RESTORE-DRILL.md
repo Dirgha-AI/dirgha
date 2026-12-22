@@ -31,7 +31,7 @@ number measured in the latest drill.
 | Metric | Target | Basis |
 |---|---|---|
 | RPO | Equal to the backup interval — up to 24 h of writes with the daily 02:00 backup | [BACKUP-RESTORE.md](../../deploy/compose/BACKUP-RESTORE.md) "RPO/RTO limits" |
-| RTO | Under 60 minutes for a sub-GB database restored on the same VM, including service start and health check | Planning target; must be measured per drill |
+| RTO | Under 60 minutes for a sub-GB database restored on the same VM, including service start and health check | Planning target; the 2026-12-22 in-repo drill measured 9.6-16.4 s from restore start to health on a tiny seeded database across runs — a lower bound, not a production RTO |
 
 There is no failover: SQLite is single-writer and the topology is one host
 ([KNOWN-LIMITS.md](../KNOWN-LIMITS.md)). RTO here means "host down until the
@@ -112,6 +112,9 @@ Expect `ok`. Then compare the `users`, `workspaces`, `policies`,
 `workspace_keys` and `evidence_bundles` row counts with `manifest.json`.
 
 ### 5. Start the control plane against the restored copy
+
+The automated drill (below) does this step for you on a scratch database; the
+manual equivalent is:
 
 ```bash
 DIRGHA_DB_PATH=<scratch-dir>/dirgha.db PORT=4199 node packages/control-plane/src/server.ts
@@ -195,8 +198,10 @@ What this drill cannot yet do automatically:
    database.
 5. **WAL window.** Only the `VACUUM INTO` snapshot is in the bundle; writes
    after the snapshot start are in the next bundle.
-6. **No scheduled drill automation and no recorded measured RTO** in the
-   repository yet.
+6. **Production scheduling and retention are still operator-owned.** The drill
+   itself now runs weekly in `.github/workflows/backup-drill.yml`, but that
+   proves the in-repo scripts against a scratch database, not the production
+   host; off-host retrieval, retention and deletion remain manual.
 7. **`sqlite3` may be absent**, so the drill uses `node:sqlite` for the
    integrity check.
 8. **No HA.** Single writer, one host, no failover; RTO is manual by design.
@@ -206,68 +211,95 @@ What this drill cannot yet do automatically:
 
 ## Automated drill script
 
-`scripts/backup-restore-drill.mjs` runs steps 1-4 as one command. It seeds a
-throwaway SQLite database (one row in each control-plane table), or stages a
-copy of a database passed with `--db <path>`, takes a real bundle with
+`scripts/backup-restore-drill.mjs` runs steps 1-5 as one command. It seeds a
+throwaway SQLite database with the real control-plane schema, or stages a copy
+of a database passed with `--db <path>`, takes a real bundle with
 `backup-control-plane.mjs`, restores it with `restore-control-plane.mjs` into a
-second scratch directory, then re-checks `PRAGMA integrity_check`, the schema
-version, the row counts and the database SHA256 against `manifest.json`. Both
-scratch directories are deleted afterwards.
+second scratch directory, re-checks `PRAGMA integrity_check`, the schema
+version, the row counts and the database SHA256 against `manifest.json`, then:
+
+- starts the real control-plane server (`packages/control-plane/src/server.ts`)
+  against the restored database on an ephemeral `127.0.0.1` port;
+- polls `GET /api/v1/health` with a bounded timeout and requires HTTP 200 with a
+  valid JSON body whose database check is `ok` (a non-200, invalid JSON or a
+  server that exits fails the drill, never a fake pass);
+- writes one known API token into the restored *scratch* copy, then reads a
+  restored workspace and evidence bundle back through
+  `GET /api/v1/workspaces` and `GET /api/v1/evidence/bundles/<id>`;
+- in seeded mode creates a **real Ed25519 workspace keypair**, encrypts the
+  private key with a fresh per-run test master key (the same AES-256-GCM path
+  the service uses), and seeds a genuinely signed `dirgha.evidence-bundle/1`
+  receipt. After restore it decrypts the restored ciphertext with that master
+  key, requires the derived public key to match the restored fingerprint, and
+  posts the restored document to `POST /api/v1/evidence/bundles/verify`, which
+  loads the public key from the *restored* database. A pass therefore means the
+  signature verifies against the restored trusted key, not that the row was
+  copied intact;
+- posts one tampered copy (a single flipped decision, still structurally valid
+  but signature-breaking) to the same endpoint and requires `ok: false`, so a
+  verifier that accepts anything fails the drill;
+- reports the verification result and the trusted key fingerprint
+  (`key:sha256:...`) in the summary. The private key and master key are never
+  written to the summary or stdout;
+- stops the server (`SIGTERM`, then `SIGKILL` after a bound) and deletes every
+  scratch directory, on success and on failure;
+- reports measured `durations` (`backupMs`, `restoreMs`, `verifyMs`,
+  `startupToHealthyMs`, `totalMs`) and `rtoMs`, measured from restore start to
+  health `ok`.
 
 ```bash
 node scripts/backup-restore-drill.mjs --json
 node scripts/backup-restore-drill.mjs --db <path-to-a-database-copy>
+node scripts/backup-restore-drill.mjs --startup-timeout-ms 120000
 ```
 
 `--json` prints one summary object with schema
 `dirgha.backup-restore-drill/v1`; `--help` lists the options. Exit codes: 0 when
 the drill passes or skips, 1 when it fails, 2 for a usage error. Without `--db`
 the script needs `node:sqlite`; when that module is missing it prints an
-explicit SKIP with the reason instead of pretending to pass. The script stops
-after step 4: starting the service, the health check, evidence verification and
-the recorded RTO (steps 5-7) remain manual, and scheduling the drill is still an
-operator duty.
+explicit SKIP with the reason instead of pretending to pass. Starting the
+restored service needs the control-plane dependencies in `node_modules`, so
+the drill runs `npm ci` first in CI.
 
-## Measured drill (2026-12-21)
+`.github/workflows/backup-drill.yml` runs `npm run backup:drill` weekly
+(Monday 03:00 UTC) and on `workflow_dispatch`, on Node 24 with `contents: read`
+and the same pinned action SHAs as `ci.yml`; `ci.yml` also runs the drill on
+pull requests. `scripts/docs-backup-drill-workflow.test.mjs` fails the docs
+gates if that workflow stops invoking the drill or the runbook stops describing
+the cryptographic verification.
+
+## Measured drill (2026-12-22)
 
 Environment: `dirgha-server` (Linux, 2 vCPU), Node v22.23.5 with `node:sqlite`.
 Command: `node scripts/backup-restore-drill.mjs --json`, using
 `scripts/backup-control-plane.mjs` and `scripts/restore-control-plane.mjs` from
-this tree. `durationMs` is the wall-clock time of the whole drill (seed or
-stage, take the bundle, restore, verify integrity/schema/row counts/SHA256,
-delete the scratch directories). It is **not** an RTO: no service is started
-and no health check is made.
+this tree, then starting the real control-plane server against the restored
+database.
 
-| Source | Database measured | Result | `durationMs` |
-|---|---|---|---|
-| Seeded tiny DB | 5 tables, 1 row each | pass | 977, 699, 603, 703 |
-| Staged control-plane backup | 573,440 B source, 41 tables, 106 rows; 581,632 B staged copy, 42 tables | pass | 721, 989, 706, 706 |
+| Source | Database measured | Result | Durations | `rtoMs` |
+|---|---|---|---|---|
+| Seeded control-plane schema with a real Ed25519 workspace key and signed receipt | 94 tables; 1 row each in users, workspaces, workspace_members, workspace_keys, policies, evidence_bundles | pass | backup 2985 ms, restore 1825 ms, verify 475 ms, startup-to-healthy 7993 ms, total 29701 ms | 10316 |
 
 Every passing run reported `integrityCheck: "ok"`, `schemaVersionMatch: true`,
-`rowCountsMatch: true`, `checksumMatch: true`, `configMetadata: true`, and exit
-codes 0 for both the backup and restore children. The seeded bundle had schema
-version 7, SHA256 `cc3d2ac9…c6454`, `keyRequired: false`. The staged bundle had
-schema version 13, SHA256 `7c2e24ba…27aa`, `keyRequired: true` (the deployed
-database holds encrypted values, so the master key is needed to *use* a
-restore, not to restore it).
+`rowCountsMatch: true`, `checksumMatch: true`, `configMetadata: true`,
+`restoredKeyDecryptable: true`, exit codes 0 for both the backup and restore
+children, `GET /api/v1/health` HTTP 200 with `database: ok`, the restored
+workspace `wsp_drill1`, and evidence `evb_drill1` verified through
+`POST /api/v1/evidence/bundles/verify` (`ok: true`, 1/1 receipts) against the
+restored workspace key fingerprint. A tampered copy of the same document was
+rejected with `signature verification failed`, and the run reported
+`tamperedEvidenceRejected: true`. The bundle had `keyRequired: true`; the
+drill's per-run test master key decrypted the restored ciphertext, but the
+real deployment's master key is still operator-supplied and never bundled.
 
-What the larger database is: `/root/db-backups/control-plane-20261221-030002.sqlite`,
-the 2026-12-21 03:00 daily backup of the deployed control plane (573,440 bytes,
-41 tables, 106 rows, `user_version` 13, `PRAGMA integrity_check` = ok). The
-deployed schema predates the `evidence_bundles` table that the current backup
-script requires, so the drill on the unmodified backup fails at the backup stage
-(`missing tables: evidence_bundles`, 213 ms). The measured run used a staged
-copy with an empty `evidence_bundles` table added; nothing else was changed.
+What `rtoMs` is: restore start to health `ok`, including restore, post-restore
+verification and service startup. It excludes taking the bundle and the
+pre-restore checksum pass, and it is **not** a production RTO: off-host
+retrieval, master-key custody, TLS/DNS and a real deployment database are
+outside this measurement. Durations move with host load: across runs of the
+same drill on the same host, total was 27-49 s, startup-to-healthy 7.8-10.9 s
+and `rtoMs` 9.6-16.4 s, so treat them as one local measurement, not a promise.
 
-Scope limits:
-
-- Not a production deployment database and not a bundle fetched from off-host
-  storage.
-- No service start and no `/api/v1/health` check, so steps 5-7 stay manual.
-- The RTO target above (under 60 minutes including service start and health
-  check) is **not** validated by these numbers; the drill duration is only a
-  lower-bound component of RTO.
-- Single host, local disk, no concurrent writers, no master-key re-provisioning
-  and no signing/decryption smoke test.
-- One host and one Node version; durations range 603-989 ms across runs, which
-  is Node and child-process startup noise rather than database size.
+Before 2026-12-22 the drill stopped after restore verification. Those
+restore-only runs measured 603-989 ms across sources and are not comparable
+with the end-to-end numbers above.

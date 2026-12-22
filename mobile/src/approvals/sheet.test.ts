@@ -173,10 +173,13 @@ test("dynamic text is escaped, never injected as markup", () => {
   assert.match(html, /&quot;&gt;&lt;img/);
 });
 
-test("the 320px layout contract is fluid with 44px targets", () => {
+test("the 320px layout contract is fluid with 48px targets", () => {
   assert.match(APPROVAL_SHEET_CSS, /max-width: 32rem/);
   assert.match(APPROVAL_SHEET_CSS, /width: 100%/);
-  assert.match(APPROVAL_SHEET_CSS, /min-height: 2\.75rem/);
+  // 48dp minimum (46ae4cd0): 3rem at the 16px root is 48px. The old 2.75rem
+  // (44px) value must not come back.
+  assert.match(APPROVAL_SHEET_CSS, /min-height: 3rem/);
+  assert.doesNotMatch(APPROVAL_SHEET_CSS, /min-height: 2\.75rem/);
   assert.match(APPROVAL_SHEET_CSS, /@media \(max-width: 360px\)/);
   assert.match(APPROVAL_SHEET_CSS, /flex-wrap: wrap/);
 
@@ -275,4 +278,39 @@ test("queued and expired states render honest messages", () => {
   assert.equal(expired.approve.disabled, true);
   assert.equal(expired.deny.disabled, true);
   assert.equal(expired.tone, "error");
+});
+
+test("a cancelled record renders honestly and offers no decision", () => {
+  const now = Date.parse("2026-12-19T00:30:00.000Z");
+  const model = buildApprovalSheetModel({
+    state: { approval: approval({ status: "cancelled" }), phase: "cancelled", updatedAt: 0 },
+    biometrics: "available",
+    now,
+  });
+  assert.equal(model.cancelled, true);
+  assert.equal(model.title, "run cancelled");
+  assert.equal(model.tone, "warning");
+  assert.equal(model.approve.disabled, true);
+  assert.equal(model.deny.disabled, true);
+  assert.match(model.liveMessage, /cancelled\. Nothing was decided/);
+  assert.match(model.biometricHint, /cancelled/);
+
+  const html = renderApprovalSheet(model);
+  assert.match(html, /data-phase="cancelled"/);
+  assert.match(html, /data-decision="approve"[^>]*aria-disabled="true"/);
+  assert.match(html, /data-decision="deny"[^>]*aria-disabled="true"/);
+  assert.doesNotMatch(html, /data-confirm="true"/);
+  assert.match(html, /Cancelled before a decision\./);
+  assert.doesNotMatch(html, /Expires in/);
+});
+
+test("a cancelled record cannot be armed or submitted", async () => {
+  const h = createPresenter();
+  await h.presenter.open(approval({ status: "cancelled" }));
+  assert.match(h.host.html, /data-phase="cancelled"/);
+  assert.equal(h.presenter.press("approve"), "blocked");
+  assert.equal(h.presenter.press("deny"), "blocked");
+  assert.equal(h.requests.length, 0);
+  assert.doesNotMatch(h.host.html, /data-confirm="true"/);
+  assert.match(h.host.html, /Nothing was decided/);
 });

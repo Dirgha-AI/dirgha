@@ -1,11 +1,17 @@
 # Red-team self-audit: the offline security corpora score against themselves.
 #
-# Runs the DI9 sandbox red-team suite, the AppSec differential probe suite and
-# the Browser QA unit contracts on the current checkout, scores each corpus,
-# and compares it with the floors committed in
+# Runs eleven deterministic corpora on the current checkout: the DI9 sandbox
+# red-team suite, the AppSec differential probe suite, the Browser QA unit
+# contracts, the gateway request- and response-injection corpora, the
+# malformed receipt corpus, Guard TypeScript/WASM parity, the offline eval CI
+# gate, Rust lokahi-gate/WASM parity, the Rust arniko-audit scanner library and
+# the built-in secret scanner (the Scan-side / Arniko instance of the loop). It
+# scores each corpus and compares it with the floors committed in
 # docs/validation/redteam-selfaudit-baseline.json. No provider, model, browser
-# or network endpoint is used: every corpus is a fixed vitest file through
-# vitest.offline.config.ts with file parallelism off.
+# or network endpoint is used by the audit: the vitest corpora run through
+# vitest.offline.config.ts with file parallelism off, the eval gate uses
+# deterministic fixtures, and cargo runs --offline against a registry warmed by
+# `cargo fetch` below.
 #
 # A regression (any failing test, a lost test case, a corpus that no longer
 # runs, or an invalid baseline) fails the job and still uploads the trend
@@ -30,7 +36,7 @@ jobs:
   self-audit:
     name: Offline red-team self-audit
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -40,6 +46,14 @@ jobs:
       - name: Use npm 11 (the lock file is written by npm 11)
         run: npm install -g npm@11
       - run: npm ci
+      - name: Warm the cargo registry for the offline Rust corpora
+        # The audit runs `cargo test --offline`; fetch the pinned crates first
+        # so the corpora themselves need no network.
+        run: cargo fetch --locked
+      - name: Build the eval CLI for the offline eval gate
+        # The eval CI corpus imports dist/eval/*; the audit only builds when
+        # dist is missing, so do it once here for a clean checkout.
+        run: npm run build
       - name: Scoring and baseline self-tests
         # Planted regression, all-pass, missing corpus, lost tests, malformed
         # baseline, capability fallback and hash determinism.

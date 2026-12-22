@@ -5,18 +5,33 @@
  *
  * Keys: y approve once · a approve for this session · n deny once ·
  * d deny all. Default (empty, EOF, unrecognised, timeout, abort) is deny.
+ *
+ * Optional quorum-backed approvals (`opts.approvals`): the prompt is backed
+ * by a canonical approval record and this terminal can only deny (n/d,
+ * Enter, Escape). y/a keep waiting. The action is approved only when the
+ * persisted record reaches approved with verified quorum votes.
  */
 
-import type { ApprovalBus } from "../kernel/types.js";
+import type { ApprovalBus, ApprovalDecision } from "../kernel/types.js";
 import { style, defaultTheme } from "./theme.js";
 import { createInterface } from "node:readline";
 import type { NotificationSound } from "./notification-sound.js";
+import {
+  openQuorumApproval,
+  type TuiApprovalOutcome,
+  type TuiQuorumApprovalsOptions,
+} from "./approval-quorum.js";
 
 export interface TuiApprovalOptions {
   /** Bounded wait for a keypress; resolves deny on timeout. */
   timeoutMs?: number;
   /** Optional sound alerts fired on request/resolution. */
   sound?: NotificationSound;
+  /**
+   * Quorum-backed approvals. When set, the keypress can only deny and the
+   * persisted record is the only source of an approval.
+   */
+  approvals?: TuiQuorumApprovalsOptions;
 }
 
 export function createTuiApprovalBus(
@@ -25,7 +40,111 @@ export function createTuiApprovalBus(
 ): ApprovalBus {
   const timeoutMs = opts.timeoutMs ?? 45_000;
   const sound = opts.sound;
+  const approvals = opts.approvals;
   let denyAll = false;
+
+  const requestWithApprovals = async (
+    req: {
+      id: string;
+      tool: string;
+      summary: string;
+      diff?: string;
+      input?: unknown;
+      signal?: AbortSignal;
+    },
+    approvalsConfig: TuiQuorumApprovalsOptions,
+  ): Promise<ApprovalDecision> => {
+    const opened = await openQuorumApproval(req.tool, req.input, {
+      ...approvalsConfig,
+      ...(req.signal ? { signal: req.signal } : {}),
+    });
+    if (!opened.ok) {
+      sound?.notify("approval_denied");
+      process.stdout.write(
+        style(defaultTheme.muted, `  approval refused: ${opened.outcome.reason}\n`),
+      );
+      return "deny";
+    }
+    const session = opened.session;
+    const printOutcome = (outcome: TuiApprovalOutcome): void => {
+      process.stdout.write(
+        style(
+          outcome.allowed ? defaultTheme.success : defaultTheme.muted,
+          `  approval ${session.approvalId}: ${outcome.status}${outcome.reason ? ` — ${outcome.reason}` : ""}\n`,
+        ),
+      );
+    };
+
+    if (session.record.status !== "pending") {
+      const outcome = await session.wait();
+      printOutcome(outcome);
+      sound?.notify(outcome.allowed ? "approval_granted" : "approval_denied");
+      return outcome.allowed ? "approve_once" : "deny";
+    }
+
+    const initial = session.quorum();
+    // Deliberately no live progress refresh on this path. The readline
+    // fallback owns stdout/stdin in raw or line mode, so rewriting the pending
+    // "> " line from a timer would interleave with (and corrupt) the keypress
+    // read. The Ink prompt subscribes to `session.subscribe` instead; here the
+    // count is a snapshot at open and the durable wait still settles exactly.
+    process.stdout.write(
+      style(
+        defaultTheme.warning,
+        `\n⚠ Approve ${req.tool}? quorum approval ${session.approvalId}` +
+          `${initial ? ` (${initial.met}/${initial.required} signed approvers when the prompt opened)` : ""}\n`,
+      ),
+    );
+    process.stdout.write(style(defaultTheme.muted, `  ${req.summary}\n`));
+    process.stdout.write(
+      style(
+        defaultTheme.muted,
+        `  This terminal cannot approve it. Signed approvers vote from their own\n` +
+          `  sessions: dirgha approvals approve ${session.approvalId} --ticket=<s2-ticket.json>\n`,
+      ),
+    );
+    process.stdout.write("  [n] deny  [d] deny all  (y keeps waiting)\n> ");
+
+    sound?.notify("approval_requested");
+    // The keypress reader is cancelled when the durable wait finishes.
+    const cancelKeys = new AbortController();
+    const waitFirst = session.wait().then((outcome) => ({ kind: "wait" as const, outcome }));
+    const keyFirst = (async (): Promise<{ kind: "key"; answer: string }> => {
+      while (!cancelKeys.signal.aborted) {
+        const answer = await readOneChar(0, cancelKeys.signal).catch(() => "");
+        if (cancelKeys.signal.aborted) return { kind: "key", answer: "" };
+        const trimmed = answer.trim().toLowerCase();
+        if (trimmed === "y" || trimmed === "a") {
+          process.stdout.write(style(defaultTheme.muted, "  still waiting for approvers…\n> "));
+          continue;
+        }
+        return { kind: "key", answer: trimmed };
+      }
+      return { kind: "key", answer: "" };
+    })();
+
+    const first = await Promise.race([waitFirst, keyFirst]);
+    if (first.kind === "wait") {
+      cancelKeys.abort();
+      printOutcome(first.outcome);
+      sound?.notify(first.outcome.allowed ? "approval_granted" : "approval_denied");
+      return first.outcome.allowed ? "approve_once" : "deny";
+    }
+
+    // A keypress can only refuse. Deny is always safe, so it settles even if
+    // the record was approved concurrently.
+    if (first.answer === "d") denyAll = true;
+    await session.deny(
+      first.answer === "d" ? "denied from TUI (deny all)" : "denied from TUI prompt",
+    );
+    sound?.notify("approval_denied");
+    return first.answer === "d"
+      ? "deny_always"
+      : first.answer === "n"
+        ? "deny_once"
+        : "deny";
+  };
+
   return {
     requiresApproval(toolName: string): boolean {
       // A deny-all decision must still route through request() so the
@@ -38,6 +157,7 @@ export function createTuiApprovalBus(
         sound?.notify("approval_denied");
         return "deny";
       }
+      if (approvals) return requestWithApprovals(req, approvals);
       sound?.notify("approval_requested");
       const banner = style(
         defaultTheme.warning,
@@ -78,7 +198,7 @@ export function createTuiApprovalBus(
   };
 }
 
-function readOneChar(timeoutMs: number): Promise<string> {
+function readOneChar(timeoutMs: number, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const armTimer = (onTimeout: () => void): void => {
@@ -88,6 +208,15 @@ function readOneChar(timeoutMs: number): Promise<string> {
     const clearTimer = (): void => {
       if (timer !== undefined) clearTimeout(timer);
     };
+    if (signal?.aborted) {
+      resolve("");
+      return;
+    }
+    // Set by each branch: stops the pending read so the promise settles.
+    let abortRead: (() => void) | null = null;
+    const onAbort = (): void => abortRead?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const detach = (): void => signal?.removeEventListener("abort", onAbort);
 
     if (!process.stdin.isTTY) {
       const rl = createInterface({
@@ -100,7 +229,12 @@ function readOneChar(timeoutMs: number): Promise<string> {
         if (rlSettled) return;
         rlSettled = true;
         clearTimer();
+        detach();
         resolve(value);
+      };
+      abortRead = () => {
+        try { rl.close(); } catch { /* ignore */ }
+        settle("");
       };
       armTimer(() => {
         try { rl.close(); } catch { /* ignore */ }
@@ -114,6 +248,7 @@ function readOneChar(timeoutMs: number): Promise<string> {
         if (rlSettled) return;
         rlSettled = true;
         clearTimer();
+        detach();
         rl.close();
         reject(err);
       });
@@ -122,6 +257,7 @@ function readOneChar(timeoutMs: number): Promise<string> {
         if (!rlSettled) {
           rlSettled = true;
           clearTimer();
+          detach();
           rl.close();
           resolve(ans.trim());
         }
@@ -131,6 +267,7 @@ function readOneChar(timeoutMs: number): Promise<string> {
     let settled = false;
     const cleanup = (): void => {
       clearTimer();
+      detach();
       process.stdin.off("data", onData);
       process.stdin.off("error", onError);
       process.stdin.off("end", onEnd);
@@ -171,6 +308,12 @@ function readOneChar(timeoutMs: number): Promise<string> {
       cleanup();
       resolve("");
     });
+    abortRead = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve("");
+    };
     process.stdin.setRawMode(true);
     process.stdin.resume();
     process.stdin.once("data", onData);

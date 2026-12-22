@@ -11,6 +11,10 @@ converted to runtime tasks with `toEvalTasks`.
 | `regression-smoke.json` | `regression-smoke` | 11 | Fast offline smoke coverage for artifact checks, acceptance commands, tags, turn limits, timeouts, and gateway/sandbox edge behaviour. |
 | `governed-workflows.json` | `governed-workflows` | 12 | Policy decisions (allow / ask / deny) that each require a machine-checkable receipt: decision, rule id, evidence and receipt hash. |
 | `skill-learn.json` | `skill-learn` | 8 | The skill loop: proposal, frontmatter validation, duplicate rejection, versioning, scoring, archival, failure-derived skills and promotion gating. |
+| `security-plane.json` | `security-plane` | 13 | Guard decision receipts and signed head pins, approvals quorum / deny-wins / step-up, and Pay / Mail adapter receipts. Acceptance commands re-derive every hash, signature, digest binding and quorum count. |
+| `redteam-gate.json` | `redteam-gate` | 9 | Signed red-team scope verification (valid, out-of-scope, expired, over caps, tampered), attack-class catalog integrity, and finding-to-rule proposal digests and refusals. |
+| `memory-poisoning.json` | `memory-poisoning` | 8 | Persisted-memory read gate: a poisoned auto-memory note is dropped, a benign note survives, a secret is redacted, a poisoned ledger digest and ledger tail are dropped, drop reports carry rule ids and counts only, and the files on disk are left untouched. |
+| `gateway-injection.json` | `gateway-injection` | 11 | Gateway hardening: request-side and response-side scanner verdicts over the committed corpora, `block` and `sanitise` action semantics, snippet redaction, and the tool-interceptor boundary refusing the destructive call embedded in injection text. |
 
 Fixtures for every task live next to the manifests under
 `datasets/eval/fixtures/<suite>/good/<task-id>/` as ordinary files. They are
@@ -99,6 +103,9 @@ modules above. The unit tests for the suite format live in
 - `containsAnyOf`/`excludes` are plain substring checks, and acceptance
   commands are plain shell commands, so results are reproducible for a fixed
   model output.
+- Acceptance commands run with a minimal environment plus
+  `DIRGHA_EVAL_REPO_ROOT` (the repository root). A check may import the shipped
+  modules from `dist/` through it, and must fail closed when it is absent.
 - Running a suite against a model still spends tokens and money; validating
   the JSON does not.
 
@@ -106,8 +113,17 @@ modules above. The unit tests for the suite format live in
 
 `regression-smoke.json` was authored in this repository for the 2.1.12
 evidence-spine work (Wave 2, dataset contract). It is not derived from an
-external benchmark or third-party dataset. The repository is Apache-2.0;
-see `LICENSE`.
+external benchmark or third-party dataset. `memory-poisoning.json` and
+`gateway-injection.json` were authored here for the merged memory read gate and
+gateway hardening work: their acceptance commands import the shipped modules
+from `dist/` through `DIRGHA_EVAL_REPO_ROOT`, so a behaviour change in the code
+under test flips a case rather than silently passing a copy of the logic.
+`security-plane.json` and
+`redteam-gate.json` were authored here for the merged security-plane features:
+their fixtures mirror the committed contracts in `src/safety/guard/`,
+`src/approvals/`, `src/pay/`, `src/mail/`, `src/redteam/` and
+`src/security/findings-to-rule.ts`, and carry only test public keys. The
+repository is Apache-2.0; see `LICENSE`.
 
 ## Adding a suite
 

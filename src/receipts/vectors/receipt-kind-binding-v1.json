@@ -1,0 +1,422 @@
+{
+  "schema": "dirgha.receipt-kind-binding-vectors/v1",
+  "note": "Every registered receipt kind verifies against its payload marker; a kind signed over another kind's payload fails with kind_payload_mismatch; an unregistered kind still verifies signature-only. Signed by the TypeScript signer with test-only seed material (0x33), consumed by both src/receipts/__tests__/kind-binding-vectors.test.ts and crates/dirgha-core/tests/receipt_kind_vectors.rs.",
+  "generated_at": "2026-12-22T00:00:00Z",
+  "trust_store": {
+    "schema": "dirgha.trust-store/v1",
+    "keys": [
+      {
+        "algorithm": "Ed25519",
+        "key_id": "contextdesk-2026-01",
+        "public_key": "F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+        "status": "active"
+      }
+    ]
+  },
+  "receipts": {
+    "guard_decision": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "guard.decision",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.guard.decision-log.v1",
+        "module": "guard",
+        "verdict": "allow",
+        "requires_approval": false,
+        "rule_ids": [
+          "rule.a",
+          "rule.b"
+        ]
+      },
+      "payload_sha256": "080e42d797d4aca1563d14bb159b0cad04adbee0c46d757333e3964902e50c99",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "CY3G6BQB2ojNrplajA95E8qGBE8n4UdZsXO6ui0kGNTUTXRynFOOoQEBYy2sxckjI/YVxwf+B5oJJaLwvAvLAQ=="
+    },
+    "guard_rule_approved": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "guard.rule-approved",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.guard.rule-proposal.v1",
+        "event": "approved",
+        "proposal_id": "proposal-1",
+        "rule_id": "rule.a"
+      },
+      "payload_sha256": "8604965dbcc8f433a9691e60df7ff33c048c65f84e3e24fbd5be7999059520e1",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "dpwesqR5EahfoT8Y57N+L+T1QMPxJvWizLYnSy9g0aoD68mp07AyBvgR1RxSvCjXGTemCZiIwAJcp79OvHK9Ag=="
+    },
+    "guard_rule_applied": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "guard.rule-applied",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.guard.rule-proposal.v1",
+        "event": "applied",
+        "proposal_id": "proposal-1",
+        "rule_id": "rule.a",
+        "applied": true
+      },
+      "payload_sha256": "3501ea5c81c7c196942c3d5c920d44d092af5b71f8dffdd3972941bc20ad2ce1",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "s+gMmW9ppuHQstLOQX9Q9AbJMFDXk4YLv1AdzxE2v9ZbR76+KdjE29tt7n6BlAPLh/TFPT39xb2hSXLEgL7zDw=="
+    },
+    "pay_spend_decision": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "pay.spend.decision",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.pay.spend-receipt-payload/v1",
+        "module": "pay",
+        "amount": 1200,
+        "currency": "USD",
+        "verdict": "allow"
+      },
+      "payload_sha256": "a8e1a92061645951fbe2287e0df79a16965b5b9c062ad531f35fe513f90bf852",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "tZocd5qqURD8ZGWfpUWtjzxSdSGfq3ncotl/VUMV/CvvvoSU3r8WIQICNLuJnBc80jEV4o0HfIVwssB9CYOfCQ=="
+    },
+    "pay_spend_outcome": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "pay.spend.outcome",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.pay.spend-receipt-payload/v1",
+        "module": "pay",
+        "amount": 1200,
+        "currency": "USD",
+        "outcome": "settled"
+      },
+      "payload_sha256": "db0e0a594012b060c1a9e47820f62523a41ae2813a4198b6ded932ed6f99fa47",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "KJdzUwqN3M3cE6/aGv5771c2T8VzwuwmsGgOSS7cesxmCFn6LXS0i/xPvTEFMlYlkpJyLBiMBX02ALIiDXFDDA=="
+    },
+    "heal_proposed": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "heal.proposed",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.appsec.heal-proposal.v1",
+        "event": "proposed",
+        "proposal_id": "heal-1"
+      },
+      "payload_sha256": "a1706f5a2182189755c6999a12a2ba44cda3ea3458145f186307f7d1d8bf7bdf",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "D3Mhl1WkBtc4BJjU6siXZ9Luuim1CAYdlQ0vzMYz+w3LsMlitR5hn2JcyDSvARgYJXK9uwd5MrdbFi+IsHN9Cw=="
+    },
+    "heal_applied": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "heal.applied",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.appsec.heal-proposal.v1",
+        "event": "applied",
+        "proposal_id": "heal-1",
+        "applied": true
+      },
+      "payload_sha256": "296fab819936ff1bcd7d1587e70ac4ddeeecb30a375589bddf9aec7ebe376636",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "7NQzvMGHoaOvV7JGhQpPp28DASQxaF6bH7PMD3D1ZUu/j1TPf+TVwQLzomdTQSUL50AS8Mv9XLxeMj9FFbmTAw=="
+    },
+    "redteam_campaign": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "redteam.campaign",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "schema": "dirgha.redteam.campaign-receipt/1",
+        "campaign_id": "campaign-1",
+        "stage": "plan",
+        "seq": 1
+      },
+      "payload_sha256": "9ed5a10e111d94b1de802e591845f29c5e544ebd358752cf11348d51881c9eb3",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "ugK6qNLoCaNjip5aMiupC2GbeiQJ121CLTcqV/6GE5Nk/u0Eg4KespaNTqBPX4GJb0w7Fgv+8BOoI+QoVxckBQ=="
+    },
+    "redteam_scope": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "redteam.scope",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "schema": "dirgha.redteam.scope/1",
+        "scope_id": "scope-1",
+        "targets": [
+          "example.test"
+        ]
+      },
+      "payload_sha256": "f5608c217e90e73ab5473e9da60528e7baae13be9ebc7a9882e0b0b7bd8efeec",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "adJHSSV77DFXkOHIYpRPQ6ASEsl50LMhifMDJilBs9qjNM1DjKWXfd6ak9xxBjCas+YPomAbcaV2eP05TE7FBA=="
+    },
+    "redteam_archive": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "redteam.archive",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "schema": "dirgha.redteam.archive-entry/1",
+        "entryId": "redteam-archive:example",
+        "sequence": 0,
+        "event": "accepted_upgrade",
+        "kind": "guard_rule",
+        "status": "accepted",
+        "patchSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "payload_sha256": "d35e01b27e1439e2c7f0ba299b103951cc258aab93d8aaff4e6def7e58b45f45",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "ZhhZoDWBJPSq/alfhaatf11SkpOELlM7C1NLcT7GeO4gDssX/MnNDxIFQ6dQpF8UOcOPVxtnKDBXIVtjHFR9Cw=="
+    },
+    "mail_send_decision": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "mail.send.decision",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.mail.send-receipt-payload/v1",
+        "module": "mail",
+        "recipient": "ops@example.test",
+        "subject": "Release notice",
+        "verdict": "allow"
+      },
+      "payload_sha256": "3b3f34c4317103d0a6a76b3a56d20eebb6311703b403373c2c0df10bd64f6a1b",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "DgjyEc/NvR7yrHzH4N98TCJsa6A+VnaJOIoJnxM0GeSmY3Z1lj1hNgwBm6sj65GmKAJPQ7tSPsKGg+LZlreKBw=="
+    },
+    "mail_send_outcome": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "mail.send.outcome",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.mail.send-receipt-payload/v1",
+        "module": "mail",
+        "recipient": "ops@example.test",
+        "subject": "Release notice",
+        "outcome": "sent"
+      },
+      "payload_sha256": "080861d044c8f242532f7b228095198a0883ba5703919088f693318b06e5ab0a",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "XM7b1lZraFw6OZB3JxxJ2Vy8ARZiLFC71pP20In3xrC4tpqjojZTnp0pNFdjudF8yyVvdJ7k53W40D2lG1POAg=="
+    },
+    "guard_decision_log_head": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "guard.decision-log.head",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "count": 3,
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "issued_at": "2026-12-22T00:00:00Z"
+      },
+      "payload_sha256": "eddd337ec95de351b48cd4c8e14c3b9d133998ca1a98344f9ba122935a206a44",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "Z5ZehZrZdr3v3ChRIla/yARoqFJTm8JuFJR3ODSiUsF3wwMZAqSAHJwT79KYOc0wmhWXkyz2O5+DdkPyE/QFBg=="
+    },
+    "decision": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "decision",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "action_id": "action-1",
+        "decision": "allow"
+      },
+      "payload_sha256": "391e5d4de70ab010bb7516b4d25bbe281d78f6d5529dab38da6726c2b89e8c50",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "13ohXB5eLmRwMrjE4TDMs/ax+zCsNshzujBZzIJYge57tOgCUSEwawpDuTe/9leS4fTDRcBL0FXvsVKiwY4IAA=="
+    },
+    "audit": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "audit",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "audit_id": "audit-1",
+        "audit_kind": "policy"
+      },
+      "payload_sha256": "0bd9d17e564a71f10bd444d479e55287eaf0e0211632792def538ee354119ffc",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "EazCaormEJ/i8/duD1L648uCQODrdmVy5Gl00UingwETIegLp3dh02JKPXadd+T9XStWmMB5de5+dePxxijQCQ=="
+    },
+    "run_record": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "run-record",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "run_id": "run-1",
+        "score": 0.9
+      },
+      "payload_sha256": "d4599c235af4af552b639d507df880c6269087be690c7c9d2fcb3c7831757592",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "gKucQPI9llueMJbE84Rr9CN8Zt//Z9NTjRhfe1N80GOdCTQtEt6pjToHKY2nsXuQJh1W8WsKdgEW1B5+l5xAAw=="
+    },
+    "unknown_kind": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "thirdparty.custom-event",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "any": "payload"
+      },
+      "payload_sha256": "87b92a88884b070558c11ec431e5d4e70ead42a143df7c30f7e6fffe20acbfb1",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "mbqELfVpN9+oksOn3q2rGowssKq2qaB/6WoIt6+P/YhW9565Fx2mgXn3DO0+wgUfGGPr/YFVX/ZT44rIerW1BQ=="
+    },
+    "mismatched_kind": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "pay.spend.decision",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.guard.decision-log.v1",
+        "module": "guard",
+        "verdict": "allow",
+        "requires_approval": false,
+        "rule_ids": [
+          "rule.a",
+          "rule.b"
+        ]
+      },
+      "payload_sha256": "080e42d797d4aca1563d14bb159b0cad04adbee0c46d757333e3964902e50c99",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "ni1rL0eEYBNAMXd5VM5VujrKuAG2kT/V4tewkNbD5jo40aPGmufTHaAlLLl7ytJErjNJXvPgKs9hpCkg7wC/AQ=="
+    }
+  },
+  "expected": {
+    "guard_decision": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "guard.decision",
+      "kind_known": true
+    },
+    "guard_rule_approved": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "guard.rule-approved",
+      "kind_known": true
+    },
+    "guard_rule_applied": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "guard.rule-applied",
+      "kind_known": true
+    },
+    "pay_spend_decision": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "pay.spend.decision",
+      "kind_known": true
+    },
+    "pay_spend_outcome": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "pay.spend.outcome",
+      "kind_known": true
+    },
+    "heal_proposed": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "heal.proposed",
+      "kind_known": true
+    },
+    "heal_applied": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "heal.applied",
+      "kind_known": true
+    },
+    "redteam_campaign": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "redteam.campaign",
+      "kind_known": true
+    },
+    "redteam_scope": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "redteam.scope",
+      "kind_known": true
+    },
+    "redteam_archive": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "redteam.archive",
+      "kind_known": true
+    },
+    "mail_send_decision": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "mail.send.decision",
+      "kind_known": true
+    },
+    "mail_send_outcome": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "mail.send.outcome",
+      "kind_known": true
+    },
+    "guard_decision_log_head": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "guard.decision-log.head",
+      "kind_known": true
+    },
+    "decision": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "decision",
+      "kind_known": true
+    },
+    "audit": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "audit",
+      "kind_known": true
+    },
+    "run_record": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "run-record",
+      "kind_known": true
+    },
+    "unknown_kind": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "thirdparty.custom-event",
+      "kind_known": false
+    },
+    "mismatched_kind": {
+      "ok": false,
+      "reason": "kind_payload_mismatch",
+      "kind": "pay.spend.decision",
+      "kind_known": true
+    }
+  }
+}

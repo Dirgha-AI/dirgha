@@ -9,6 +9,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import { canonicalizeJcs, sha256Hex } from "../src/lib/crypto.ts";
 import { api, startTestServer, type TestServer } from "./support.ts";
+import {
+  TEST_PASSWORD,
+  createWorkspace,
+  registerUser,
+  type AuthSession,
+} from "./auth-helpers.ts";
 
 interface ApprovalShape {
   id: string;
@@ -46,28 +52,19 @@ interface ApprovalShape {
 
 interface Seeded {
   workspaceId: string;
+  approver: AuthSession;
   approverToken: string;
   viewerToken: string;
   userId: string;
 }
 
-function seedWorkspace(server: TestServer, ownerEmail: string): Seeded {
+async function seedWorkspace(server: TestServer, ownerEmail: string): Promise<Seeded> {
   const now = new Date().toISOString();
-  const userId = `usr_${randomUUID()}`;
-  server.repo.createUser({
-    id: userId,
-    email: ownerEmail,
-    name: ownerEmail.split("@")[0] as string,
-    passwordHash: sha256Hex(randomBytes(24).toString("base64url")),
-    createdAt: now,
-  });
-  const workspace = server.repo.createWorkspace({
-    id: `wsp_${randomUUID()}`,
-    name: "UN4 Approval Workspace",
-    slug: `un4-${randomUUID()}`,
-    createdBy: userId,
-    createdAt: now,
-  });
+  // A real browser session is needed for session step-up on high-risk approvals;
+  // the API tokens keep exercising the token-authenticated paths.
+  const approver = await registerUser(server, ownerEmail);
+  const userId = approver.user.id;
+  const workspace = await createWorkspace(server, approver, "UN4 Approval Workspace");
   const mint = (role: "approver" | "viewer"): string => {
     const token = `drg_${randomBytes(18).toString("base64url")}`;
     server.repo.createApiToken({
@@ -84,6 +81,7 @@ function seedWorkspace(server: TestServer, ownerEmail: string): Seeded {
   };
   return {
     workspaceId: workspace.id,
+    approver,
     approverToken: mint("approver"),
     viewerToken: mint("viewer"),
     userId,
@@ -118,7 +116,7 @@ describe("approvals UN4 canonical slice", () => {
 
   before(async () => {
     server = await startTestServer();
-    seeded = seedWorkspace(server, "un4-approvals@example.test");
+    seeded = await seedWorkspace(server, "un4-approvals@example.test");
   });
 
   after(async () => {
@@ -171,7 +169,7 @@ describe("approvals UN4 canonical slice", () => {
   });
 
   it("idempotent double-decide returns the prior result and writes one audit entry", async () => {
-    const approval = await create({ kind: "spend", resourceSummary: "Spend $20" });
+    const approval = await create({ kind: "spend", riskLevel: "medium", resourceSummary: "Spend $20" });
     const decided = await api<{ approval: ApprovalShape; idempotent: boolean }>(
       server.baseUrl,
       "POST",
@@ -224,7 +222,7 @@ describe("approvals UN4 canonical slice", () => {
   });
 
   it("deny wins: a denied approval cannot be approved later", async () => {
-    const approval = await create();
+    const approval = await create({ riskLevel: "medium" });
     const denied = await api<{ approval: ApprovalShape }>(
       server.baseUrl,
       "POST",
@@ -258,7 +256,7 @@ describe("approvals UN4 canonical slice", () => {
   });
 
   it("expired approval cannot be approved", async () => {
-    const approval = await create();
+    const approval = await create({ riskLevel: "medium" });
     const past = new Date(Date.now() - 5000).toISOString();
     server.repo.db.prepare("UPDATE approvals SET expires_at = ? WHERE id = ?").run(past, approval.id);
     const late = await api<{ error: { code: string; details: { status: string } } }>(
@@ -280,68 +278,73 @@ describe("approvals UN4 canonical slice", () => {
     assert.equal(approval.stepUp.required, true);
     assert.deepEqual(approval.stepUp.methods, ["webauthn", "totp"]);
 
-    const missing = await api<{ error: { code: string } }>(
-      server.baseUrl,
-      "POST",
-      `/api/v1/approvals/${approval.id}/decide`,
-      { token: seeded.approverToken, body: { decision: "approve", idempotencyKey: "s1" } },
-    );
+    const session = seeded.approver;
+    const decide = (
+      idempotencyKey: string,
+      stepUp?: { method: string; proof: string },
+    ) =>
+      api<{ approval?: ApprovalShape; error?: { code: string; details?: { reason?: string } } }>(
+        server.baseUrl,
+        "POST",
+        `/api/v1/approvals/${approval.id}/decide`,
+        {
+          cookie: session.cookie,
+          csrf: session.csrfToken,
+          body: {
+            decision: "approve",
+            idempotencyKey,
+            ...(stepUp ? { stepUp } : {}),
+          },
+        },
+      );
+
+    // High-risk approvals require a recent browser-session step-up before any proof is checked.
+    const missing = await decide("s1");
     assert.equal(missing.status, 403);
-    assert.equal(missing.body.error.code, "step_up_required");
+    assert.equal(missing.body.error?.code, "step_up_required");
+    assert.equal(missing.body.error?.details?.reason, "missing");
 
-    const wrongMethod = await api<{ error: { code: string } }>(
+    const stepped = await api<{ stepUp: { active: boolean; method: string } }>(
       server.baseUrl,
       "POST",
-      `/api/v1/approvals/${approval.id}/decide`,
+      "/api/v1/auth/step-up",
       {
-        token: seeded.approverToken,
-        body: {
-          decision: "approve",
-          idempotencyKey: "s2",
-          stepUp: { method: "sms", proof: "12345678" },
-        },
+        cookie: session.cookie,
+        csrf: session.csrfToken,
+        body: { password: TEST_PASSWORD },
       },
     );
+    assert.equal(stepped.status, 200, JSON.stringify(stepped.body));
+    assert.equal(stepped.body.stepUp.active, true);
+
+    // With a fresh session, the record's own stepUp requirement still demands a proof.
+    const missingProof = await decide("s1b");
+    assert.equal(missingProof.status, 403);
+    assert.equal(missingProof.body.error?.code, "step_up_required");
+    assert.equal(missingProof.body.error?.details?.reason, "proof_required");
+
+    const wrongMethod = await decide("s2", { method: "sms", proof: "12345678" });
     assert.equal(wrongMethod.status, 403);
-    assert.equal(wrongMethod.body.error.code, "step_up_required");
+    assert.equal(wrongMethod.body.error?.code, "step_up_required");
 
-    const rejected = await api<{ error: { code: string } }>(
-      server.baseUrl,
-      "POST",
-      `/api/v1/approvals/${approval.id}/decide`,
-      {
-        token: seeded.approverToken,
-        body: {
-          decision: "approve",
-          idempotencyKey: "s3",
-          stepUp: { method: "webauthn", proof: "short" },
-        },
-      },
-    );
+    const rejected = await decide("s3", { method: "webauthn", proof: "short" });
     assert.equal(rejected.status, 403);
+    assert.equal(rejected.body.error?.code, "step_up_required");
 
-    const approved = await api<{ approval: ApprovalShape }>(
-      server.baseUrl,
-      "POST",
-      `/api/v1/approvals/${approval.id}/decide`,
-      {
-        token: seeded.approverToken,
-        body: {
-          decision: "approve",
-          idempotencyKey: "s4",
-          stepUp: { method: "webauthn", proof: "webauthn-assertion-1234" },
-        },
-      },
-    );
+    const approved = await decide("s4", { method: "webauthn", proof: "webauthn-assertion-1234" });
     assert.equal(approved.status, 200, JSON.stringify(approved.body));
-    assert.equal(approved.body.approval.decision?.stepUp?.verified, true);
-    assert.equal(approved.body.approval.decision?.stepUp?.method, "webauthn");
-    assert.match(approved.body.approval.decision?.stepUp?.proofDigest ?? "", /^[0-9a-f]{64}$/);
+    assert.equal(approved.body.approval?.decision?.stepUp?.verified, true);
+    assert.equal(approved.body.approval?.decision?.stepUp?.method, "webauthn");
+    assert.match(approved.body.approval?.decision?.stepUp?.proofDigest ?? "", /^[0-9a-f]{64}$/);
+    assert.equal(
+      approved.body.approval?.decision?.stepUp?.proofDigest,
+      sha256Hex("webauthn-assertion-1234"),
+    );
     assert.ok(!JSON.stringify(approved.body).includes("webauthn-assertion-1234"));
   });
 
   it("cancels pending approvals and is idempotent with the same key", async () => {
-    const approval = await create({ kind: "mail_send", resourceSummary: "Send mail" });
+    const approval = await create({ kind: "mail_send", riskLevel: "medium", resourceSummary: "Send mail" });
     const cancelled = await api<{ approval: ApprovalShape; idempotent: boolean }>(
       server.baseUrl,
       "POST",
@@ -381,10 +384,10 @@ describe("approvals UN4 canonical slice", () => {
   });
 
   it("audit is append-only and tamper is detected by verify", async () => {
-    const workspace = seedWorkspace(server, `verify-${randomUUID()}@example.test`);
+    const workspace = await seedWorkspace(server, `verify-${randomUUID()}@example.test`);
     const created = await api<{ approval: ApprovalShape }>(server.baseUrl, "POST", "/api/v1/approvals", {
       token: workspace.approverToken,
-      body: approvalBody(workspace.workspaceId, { kind: "release" }),
+      body: approvalBody(workspace.workspaceId, { kind: "release", riskLevel: "medium" }),
     });
     assert.equal(created.status, 201);
     const decided = await api<{ approval: ApprovalShape }>(

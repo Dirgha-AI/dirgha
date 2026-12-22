@@ -13,3 +13,4 @@ export * from './argv.js';
 export * from './profile.js';
 export * from './select.js';
 export * from './policy.js';
+export * from './secrets.js';

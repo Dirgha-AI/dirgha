@@ -4,9 +4,8 @@
  * The index covers every Settings section plus the cards and rows inside
  * them: labels, descriptions, human keywords, and the underlying setting
  * keys. Results are grouped by section and ranked so an exact title match
- * (for example "Savvy" or "Policy") lands first. Unavailable sections stay
- * in the index and resolve to their honest placeholder page — search never
- * invents a working page for a section that is not backed yet.
+ * (for example "Savvy" or "Policy") lands first. Every section is backed;
+ * rows describe the real read and never claim a page is missing.
  */
 
 import type { SettingsGroupId, SettingsSectionId } from "./settingsSections";
@@ -201,7 +200,7 @@ const SECTION_SEARCH_META: Record<SettingsSectionId, SectionSearchMeta> = {
   },
   policy: {
     description:
-      "Not configured in Settings; the Enterprise workspace reads policy manifests from the control plane.",
+      "Policy manifests read from the control plane, with each manifest's signed or draft state, rules and signer.",
     keywords: [
       "policy",
       "policies",
@@ -215,13 +214,13 @@ const SECTION_SEARCH_META: Record<SettingsSectionId, SectionSearchMeta> = {
   },
   members: {
     description:
-      "Not managed in Settings; the Enterprise workspace lists members and invitations.",
+      "Workspace members and their roles read from the control plane.",
     keywords: ["members", "member", "users", "team", "invitations", "roles"],
     keys: ["members"],
   },
   billing: {
     description:
-      "Not managed in Settings; the Enterprise workspace shows plan, seats and invoices.",
+      "Plan, entitlement and order history read from the control plane.",
     keywords: [
       "billing",
       "subscription",
@@ -247,13 +246,13 @@ const SECTION_SEARCH_META: Record<SettingsSectionId, SectionSearchMeta> = {
   },
   activity: {
     description:
-      "Not configured in Settings; the Enterprise workspace lists recent runs and exports them.",
+      "Recent run records with their recorded outcome and actor, read from the control plane.",
     keywords: ["activity", "events", "timeline", "history", "reporting"],
     keys: ["activity"],
   },
   "audit-log": {
     description:
-      "Not configured in Settings; the Enterprise workspace searches and exports audit traces.",
+      "Signed trace bundles with the validity recorded at ingest, read from the control plane.",
     keywords: [
       "audit",
       "audit log",

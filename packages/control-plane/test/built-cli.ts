@@ -57,11 +57,17 @@ function runBuild(npm: string, cliRoot: string): Promise<BuildOutput> {
   });
 }
 
-/** The only skip reason this suite is allowed to emit. */
+/** The built-CLI skip reason. */
 export const NEEDS_BUILT_CLI_REASON = "needs_built_cli";
 
+/** The bubblewrap sandbox integration skip reason. */
+export const NEEDS_BWRAP_REASON = "needs_bwrap";
+
 /** Allow-list asserted by `skip-allowlist.test.ts`; extend it only there. */
-export const ALLOWED_SKIP_REASONS: readonly string[] = [NEEDS_BUILT_CLI_REASON];
+export const ALLOWED_SKIP_REASONS: readonly string[] = [
+  NEEDS_BUILT_CLI_REASON,
+  NEEDS_BWRAP_REASON,
+];
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -194,5 +200,19 @@ export async function skipUnlessBuilt(t: TestContext): Promise<boolean> {
   const built = await ensureBuiltCli();
   if (built.ok) return false;
   t.skip(`${NEEDS_BUILT_CLI_REASON}: ${built.detail}`);
+  return true;
+}
+
+/**
+ * Gate an integration test on a runtime capability (currently bubblewrap
+ * namespaces). Returns true when the test has been skipped with the
+ * allow-listed `needs_bwrap` reason (caller must return).
+ */
+export function skipUnlessBwrap(
+  t: TestContext,
+  availability: { available: boolean; reason: string },
+): boolean {
+  if (availability.available) return false;
+  t.skip(`${NEEDS_BWRAP_REASON}: ${availability.reason}`);
   return true;
 }
