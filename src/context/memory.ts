@@ -37,6 +37,7 @@ import {
   resolveMemoryPolicy,
   type MemoryPolicy,
 } from "./memory-policy.js";
+import { assertMemoryContentSafe } from "./memory-content-guard.js";
 
 export type MemoryType = "user" | "feedback" | "project" | "reference";
 
@@ -181,6 +182,11 @@ export class FileMemoryStore implements MemoryStore {
       createdAt: entry.createdAt || now,
       updatedAt: now,
     };
+    // Persisted notes are instructions a later session replays. Validate the
+    // final, already-redacted text so a secret is not echoed by the refusal.
+    assertMemoryContentSafe(
+      [complete.name, complete.description, complete.body].join("\n"),
+    );
     await writeFile(this.pathFor(complete.id), renderEntry(complete), "utf8");
     await this.writeIndex();
     await this.reindex(complete);
