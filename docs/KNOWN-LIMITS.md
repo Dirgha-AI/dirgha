@@ -156,11 +156,18 @@ failed-login lockout (`auth-lockout.test.ts`), persisted rate limits
 files are gated, and `scripts/__tests__/ci-control-plane-security-gate.test.mjs`
 fails if any of them stops being run by a workflow.
 
-The full `npm run test:control-plane` glob (~100 test files) is still not run
-by any CI workflow, so most of the control-plane suite is committed but not
-gated. There is no chaos or fault-injection test against a real process kill,
-and no multi-host failover: recovery is lease expiry on one host with one
-SQLite writer.
+The full `npm run test:control-plane` glob (112 `*.test.ts` files at the time
+of writing) now runs in CI: the `.github/workflows/ci.yml`
+`control-plane-full-suite` job is an 8-shard matrix driven by
+`packages/control-plane/scripts/run-test-shards.mjs`, which enumerates
+`test/**/*.test.ts`, sorts it stably and deals it round-robin, and
+`scripts/__tests__/ci-control-plane-full-suite.test.mjs` fails if any file is
+not covered by exactly one shard. Two limits remain. A shard whose checkout
+has no built CLI (`dist/` plus the root dependencies) still makes the ACP,
+demo and e2e slices skip with the machine-readable `needs_built_cli` reason,
+which `test/skip-allowlist.test.ts` permits; and there is no chaos or
+fault-injection test against a real process kill, and no multi-host failover:
+recovery is lease expiry on one host with one SQLite writer.
 
 ## Observability and the SLO window
 
