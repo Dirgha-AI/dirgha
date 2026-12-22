@@ -67,6 +67,8 @@ const BOOLEAN_FLAGS = new Set<string>([
   "animations",
   "no-animations",
   "debug-timing",
+  // Guard receipt opt-out (on by default when an identity key exists).
+  "no-receipts",
 ]);
 
 /**
@@ -189,6 +191,7 @@ const VALUE_FLAGS = new Set<string>([
   "token",
   "tool",
   "trajectories",
+  "trust-store",
   "ttl",
   "vram",
   "wait",

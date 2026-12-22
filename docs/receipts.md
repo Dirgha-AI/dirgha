@@ -162,6 +162,14 @@ primitives in `src/receipts/merkle.ts`.
   and core `ed25519-v1` / `hmac-sha256-dev` / `unsigned-dev` records):
   `verifyReceipt` detects and verifies them with the same trust-store rules;
   `verifyForIngest` rejects non-Ed25519 and untrusted embedded-key forms.
+* **Guard decisions** (`src/safety/guard/decision-receipt.ts`):
+  `emitGuardDecisionReceipt` wraps a deterministic payload (verdict, sorted
+  rule ids, decisive rule id, policy version, action digest, trace digests,
+  module) in a canonical `guard.decision` receipt; the Guard decision log
+  embeds it per record. `verifyGuardDecisionReceipt` verifies offline and can
+  bind the payload to the originating decision. The log head is pinned with a
+  signed `dirgha.guard.decision-log.head.v1` record (`count` + `head`), which
+  is what makes prefix truncation detectable; see `docs/GUARD.md` §3.
 
 ### Honest `legacy-unchecked` state
 

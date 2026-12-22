@@ -9,14 +9,19 @@
  *
  * A tampered or malformed log file is refused at construction time rather
  * than extended. A bare hash chain cannot detect tail truncation by itself;
- * pass `expectedHead` / `expectedCount` to `verify*` to pin the head.
+ * pass `expectedHead` / `expectedCount` (or a signed head pin, which carries
+ * both) to `verify*` and to the constructor to pin the head.
+ *
+ * Optional per-record canonical receipts (`receipts.signer`) and Ed25519 head
+ * pins (`createGuardDecisionLogHead`) reuse the Dirgha Receipts envelope and
+ * trust-store verification path.
  */
 
 import { existsSync, readFileSync } from "node:fs";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   createDecisionAudit,
   type DecisionAudit,
@@ -24,6 +29,23 @@ import {
   type DecisionAuditWriter,
 } from "../decision-audit.js";
 import { canonicalizeJcs, sha256Hex } from "../lokahi-crypto.js";
+import {
+  decodeBase64Strict,
+  encodeBase64,
+  isRecord,
+  signEd25519,
+  type CryptoKeyInput,
+} from "../../receipts/canonical.js";
+import {
+  verifyEd25519WithTrust,
+  type SignatureTrustOptions,
+} from "../../receipts/receipt.js";
+import type { CanonicalReceipt, TrustLevel } from "../../receipts/schema.js";
+import {
+  emitGuardDecisionReceipt,
+  verifyGuardDecisionReceipt,
+  type GuardReceiptSigner,
+} from "./decision-receipt.js";
 import {
   maskGuardRecord,
   maskGuardString,
@@ -39,6 +61,48 @@ import {
 
 export const GUARD_DECISION_LOG_VERSION = 1 as const;
 export const GENESIS_HASH = "GENESIS";
+export const GUARD_DECISION_LOG_HEAD_SCHEMA =
+  "dirgha.guard.decision-log.head.v1" as const;
+export const GUARD_DECISION_LOG_HEAD_VERSION = 1 as const;
+
+/** Signed head pin: commits to the record count and chain head. */
+export interface GuardDecisionLogHead {
+  schema: typeof GUARD_DECISION_LOG_HEAD_SCHEMA;
+  v: typeof GUARD_DECISION_LOG_HEAD_VERSION;
+  count: number;
+  head: string;
+  key_id: string;
+  algorithm: "Ed25519";
+  issued_at: string;
+  /** Base64 Ed25519 over JCS(head without signature). */
+  signature: string;
+}
+
+export interface GuardDecisionLogHeadVerification {
+  ok: boolean;
+  reason: string;
+  trust: TrustLevel;
+  key_id?: string;
+  count?: number;
+  head?: string;
+}
+
+export interface GuardDecisionLogHeadOptions {
+  keyId: string;
+  /** Injectable timestamp for deterministic tests. */
+  issuedAt?: string;
+}
+
+/** Per-decision canonical receipt emission. */
+export interface GuardReceiptConfig {
+  /** Default: true when a signer is configured. */
+  enabled?: boolean;
+  signer?: GuardReceiptSigner;
+  /** Envelope issued_at override; defaults to the log clock. */
+  issuedAt?: () => string;
+  /** Envelope nonce override; defaults to 16 random bytes hex. */
+  nonce?: () => string;
+}
 
 export interface GuardDecisionLogRecord {
   schema: typeof GUARD_DECISION_LOG_SCHEMA;
@@ -60,6 +124,8 @@ export interface GuardDecisionLogRecord {
   traceId: string;
   traceHash: string;
   masking: GuardMaskingSummary;
+  /** Canonical `dirgha.receipt/v1` receipt for this decision (optional). */
+  receipt?: CanonicalReceipt;
   sessionId?: string;
   callId?: string;
   actor?: string;
@@ -94,11 +160,17 @@ export interface GuardDecisionLogOptions {
   decisionId?: () => string;
   maskKeys?: Array<string | RegExp>;
   maxResourceLength?: number;
+  /** Per-decision canonical receipts; off unless a signer is configured. */
+  receipts?: GuardReceiptConfig;
+  /** Pin applied when opening an existing log and as defaults for verify(). */
+  pin?: GuardLogVerifyOptions;
 }
 
-export interface GuardLogVerifyOptions {
+export interface GuardLogVerifyOptions extends SignatureTrustOptions {
   expectedHead?: string;
   expectedCount?: number;
+  /** Signed head pin (JSON or `GuardDecisionLogHead`); implies both pins. */
+  head?: unknown;
 }
 
 export interface GuardLogVerifyResult {
@@ -115,6 +187,8 @@ export interface GuardDecisionLog {
   append(input: GuardLogAppendInput): Promise<GuardDecisionLogRecord>;
   records(): GuardDecisionLogRecord[];
   head(): string;
+  /** Signed head pin with the configured receipt signer; null without one. */
+  headPin(opts?: { issuedAt?: string }): GuardDecisionLogHead | null;
   verify(opts?: GuardLogVerifyOptions): Promise<GuardLogVerifyResult>;
 }
 
@@ -133,6 +207,117 @@ export function computeDecisionLogRecordHash(
   };
   delete body.hash;
   return sha256Hex(canonicalizeJcs(body));
+}
+
+/**
+ * Sign a head pin over the current chain: record count + head hash. Because a
+ * truncated log is still a valid prefix of the hash chain, the signed pin is
+ * what makes prefix truncation detectable (verify with the pin, keep it
+ * outside the log's own write scope).
+ */
+export function createGuardDecisionLogHead(
+  records: readonly GuardDecisionLogRecord[],
+  privateKey: CryptoKeyInput,
+  options: GuardDecisionLogHeadOptions,
+): GuardDecisionLogHead {
+  if (!Array.isArray(records)) throw new TypeError("records must be an array");
+  if (typeof options.keyId !== "string" || options.keyId.trim().length === 0) {
+    throw new Error("keyId must be a non-empty string");
+  }
+  const body = {
+    schema: GUARD_DECISION_LOG_HEAD_SCHEMA,
+    v: GUARD_DECISION_LOG_HEAD_VERSION,
+    count: records.length,
+    head:
+      records.length === 0
+        ? GENESIS_HASH
+        : (records[records.length - 1] as GuardDecisionLogRecord).hash,
+    key_id: options.keyId,
+    algorithm: "Ed25519" as const,
+    issued_at: options.issuedAt ?? new Date().toISOString(),
+  };
+  const signature = encodeBase64(
+    signEd25519(Buffer.from(canonicalizeJcs(body), "utf8"), privateKey),
+  );
+  return { ...body, signature };
+}
+
+const GUARD_HEAD_FIELDS = new Set([
+  "schema",
+  "v",
+  "count",
+  "head",
+  "key_id",
+  "algorithm",
+  "issued_at",
+  "signature",
+]);
+
+/** Verify a head pin's shape and Ed25519 signature through the trust store. */
+export function verifyGuardDecisionLogHead(
+  head: unknown,
+  options: SignatureTrustOptions = {},
+): GuardDecisionLogHeadVerification {
+  const fail = (
+    reason: string,
+    extra: Partial<GuardDecisionLogHeadVerification> = {},
+  ): GuardDecisionLogHeadVerification => ({
+    ok: false,
+    reason,
+    trust: "untrusted",
+    ...extra,
+  });
+  if (!isRecord(head)) return fail("malformed_head");
+  if (Object.keys(head).some((key) => !GUARD_HEAD_FIELDS.has(key))) {
+    return fail("malformed_head");
+  }
+  if (head.schema !== GUARD_DECISION_LOG_HEAD_SCHEMA) return fail("unsupported_schema");
+  if (head.v !== GUARD_DECISION_LOG_HEAD_VERSION) return fail("unsupported_version");
+  if (
+    typeof head.count !== "number" ||
+    !Number.isSafeInteger(head.count) ||
+    head.count < 0
+  ) {
+    return fail("malformed_head");
+  }
+  if (
+    typeof head.head !== "string" ||
+    (head.head !== GENESIS_HASH && !/^[0-9a-f]{64}$/.test(head.head))
+  ) {
+    return fail("malformed_head");
+  }
+  if (typeof head.key_id !== "string" || head.key_id.trim().length === 0) {
+    return fail("malformed_head");
+  }
+  if (head.algorithm !== "Ed25519") return fail("unsupported_algorithm");
+  if (typeof head.issued_at !== "string" || head.issued_at.length === 0) {
+    return fail("malformed_head");
+  }
+  if (typeof head.signature !== "string") return fail("signature_invalid");
+  const signature = decodeBase64Strict(head.signature);
+  if (signature === null || signature.length !== 64) {
+    return fail("signature_invalid");
+  }
+  const { signature: _signature, ...body } = head;
+  const trust = verifyEd25519WithTrust(
+    Buffer.from(canonicalizeJcs(body), "utf8"),
+    signature,
+    head.key_id,
+    options,
+  );
+  if (!trust.ok) {
+    return fail(trust.reason, {
+      ...(trust.keyId !== undefined ? { key_id: trust.keyId } : { key_id: head.key_id }),
+    });
+  }
+  return {
+    ok: true,
+    reason: "ok",
+    trust: trust.trust,
+    key_id: trust.keyId ?? head.key_id,
+    count: head.count,
+    head: head.head,
+  };
 }
 
 export interface ParsedDecisionLog {
@@ -216,6 +401,47 @@ export function verifyDecisionLogRecords(
     if (expected !== r.hash) {
       return fail(i, `hash_mismatch_at_seq_${i}`);
     }
+    // With trust material, verify the embedded receipt and bind its payload
+    // to this record so a valid receipt cannot be replayed on another entry.
+    if (r.receipt !== undefined) {
+      const hasTrust =
+        opts.keyResolver !== undefined ||
+        opts.publicKey !== undefined ||
+        opts.signatureVerifier !== undefined;
+      if (hasTrust) {
+        const verified = verifyGuardDecisionReceipt(r.receipt, {
+          ...(opts.keyResolver !== undefined ? { keyResolver: opts.keyResolver } : {}),
+          ...(opts.publicKey !== undefined ? { publicKey: opts.publicKey } : {}),
+          ...(opts.signatureVerifier !== undefined
+            ? { signatureVerifier: opts.signatureVerifier }
+            : {}),
+        });
+        if (!verified.ok) {
+          return fail(i, `receipt_${verified.reason}_at_seq_${i}`);
+        }
+        const payload = verified.payload ?? {};
+        const bound: Array<[string, unknown]> = [
+          ["verdict", r.effect],
+          ["rule_ids", r.ruleIds],
+          ["trace_id", r.traceId],
+          ["trace_hash", r.traceHash],
+          ["module", r.module],
+        ];
+        for (const [field, value] of bound) {
+          let matches: boolean;
+          try {
+            matches =
+              canonicalizeJcs(payload[field] ?? null) ===
+              canonicalizeJcs(value ?? null);
+          } catch {
+            return fail(i, `receipt_binding_unhashable_at_seq_${i}`);
+          }
+          if (!matches) {
+            return fail(i, `receipt_binding_mismatch_at_seq_${i}`);
+          }
+        }
+      }
+    }
     prev = r.hash;
   }
 
@@ -223,25 +449,34 @@ export function verifyDecisionLogRecords(
     records.length === 0
       ? GENESIS_HASH
       : (records[records.length - 1] as GuardDecisionLogRecord).hash;
-  if (opts.expectedHead !== undefined && opts.expectedHead !== head) {
-    return {
-      valid: false,
-      schema,
-      count: records.length,
-      head,
-      brokenAtSeq: records.length > 0 ? records.length - 1 : 0,
-      reason: "head_mismatch",
-    };
+  const pinMismatch = (reason: string): GuardLogVerifyResult => ({
+    valid: false,
+    schema,
+    count: records.length,
+    head,
+    brokenAtSeq: records.length > 0 ? records.length - 1 : 0,
+    reason,
+  });
+
+  let expectedHead = opts.expectedHead;
+  let expectedCount = opts.expectedCount;
+  if (opts.head !== undefined) {
+    const pin = verifyGuardDecisionLogHead(opts.head, opts);
+    if (!pin.ok) return pinMismatch(`head_${pin.reason}`);
+    if (expectedHead !== undefined && expectedHead !== pin.head) {
+      return pinMismatch("head_pin_conflict");
+    }
+    if (expectedCount !== undefined && expectedCount !== pin.count) {
+      return pinMismatch("head_pin_conflict");
+    }
+    expectedHead = pin.head;
+    expectedCount = pin.count;
   }
-  if (opts.expectedCount !== undefined && opts.expectedCount !== records.length) {
-    return {
-      valid: false,
-      schema,
-      count: records.length,
-      head,
-      brokenAtSeq: records.length > 0 ? records.length - 1 : 0,
-      reason: "count_mismatch",
-    };
+  if (expectedHead !== undefined && expectedHead !== head) {
+    return pinMismatch("head_mismatch");
+  }
+  if (expectedCount !== undefined && expectedCount !== records.length) {
+    return pinMismatch("count_mismatch");
   }
   return { valid: true, schema, count: records.length, head };
 }
@@ -284,7 +519,7 @@ export function createGuardDecisionLog(
     if (parsed.error) {
       throw new Error(`guard_decision_log_invalid: ${parsed.error}`);
     }
-    const verification = verifyDecisionLogRecords(parsed.records);
+    const verification = verifyDecisionLogRecords(parsed.records, opts.pin ?? {});
     if (!verification.valid) {
       throw new Error(
         `guard_decision_log_invalid: ${verification.reason ?? "invalid_chain"}`,
@@ -295,6 +530,15 @@ export function createGuardDecisionLog(
 
   const now = opts.now ?? (() => new Date());
   const newId = opts.decisionId ?? (() => randomUUID());
+  const receiptConfig = opts.receipts;
+  const receiptsEnabled =
+    receiptConfig !== undefined &&
+    (receiptConfig.enabled ?? receiptConfig.signer !== undefined);
+  if (receiptsEnabled && !receiptConfig?.signer) {
+    throw new Error("guard_receipts_requires_signer");
+  }
+  const receiptNonce =
+    receiptConfig?.nonce ?? (() => randomBytes(16).toString("hex"));
   const maskOptions: GuardMaskOptions = {
     ...(opts.maskKeys ? { maskKeys: opts.maskKeys } : {}),
     ...(opts.maxResourceLength !== undefined
@@ -353,12 +597,24 @@ export function createGuardDecisionLog(
 
     const seq = records.length;
     const prevHash = currentHead();
+    const ts = now().toISOString();
+    // Built before anything is written: a signing failure rejects the append
+    // and the adapter then downgrades allow/ask to deny (fail closed).
+    const receipt = receiptsEnabled
+      ? emitGuardDecisionReceipt({
+          decision,
+          module: input.module,
+          signer: receiptConfig!.signer!,
+          issuedAt: receiptConfig!.issuedAt?.() ?? ts,
+          nonce: receiptNonce(),
+        })
+      : undefined;
     const base: Omit<GuardDecisionLogRecord, "hash"> = {
       schema: GUARD_DECISION_LOG_SCHEMA,
       v: GUARD_DECISION_LOG_VERSION,
       seq,
       prevHash,
-      ts: now().toISOString(),
+      ts,
       decisionId: input.decisionId ?? newId(),
       policyVersion: decision.policyVersion,
       module: input.module,
@@ -372,6 +628,7 @@ export function createGuardDecisionLog(
       traceId: decision.trace.traceId,
       traceHash: decision.trace.traceHash,
       masking,
+      ...(receipt !== undefined ? { receipt } : {}),
       ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
       ...(input.callId !== undefined
         ? { callId: input.callId }
@@ -422,11 +679,23 @@ export function createGuardDecisionLog(
   const verify = async (
     verifyOpts: GuardLogVerifyOptions = {},
   ): Promise<GuardLogVerifyResult> => {
+    const merged: GuardLogVerifyOptions = { ...(opts.pin ?? {}), ...verifyOpts };
     if (filePath) {
       const text = await readFile(filePath, "utf8").catch(() => "");
-      return verifyDecisionLogText(text, verifyOpts);
+      return verifyDecisionLogText(text, merged);
     }
-    return verifyDecisionLogRecords(records, verifyOpts);
+    return verifyDecisionLogRecords(records, merged);
+  };
+
+  const headPin = (
+    pinOpts: { issuedAt?: string } = {},
+  ): GuardDecisionLogHead | null => {
+    const signer = receiptConfig?.signer;
+    if (signer === undefined) return null;
+    return createGuardDecisionLogHead(records, signer.privateKey, {
+      keyId: signer.keyId,
+      ...(pinOpts.issuedAt !== undefined ? { issuedAt: pinOpts.issuedAt } : {}),
+    });
   };
 
   return {
@@ -434,6 +703,7 @@ export function createGuardDecisionLog(
     append,
     records: () => [...records],
     head: currentHead,
+    headPin,
     verify,
   };
 }

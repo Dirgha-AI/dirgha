@@ -5,19 +5,30 @@
  *   check --tool=<name> --action=<action> --target=<value> [--input='<json>']
  *         [--explain=notes|fails|full] [--log=<file>] [--json]
  *   explain <same flags>   Print decision + deterministic explain trace
- *   verify-log <file> [--expected-head=<hash>] [--expected-count=<n>] [--json]
+ *   verify-log <file> [--expected-head=<hash>] [--expected-count=<n>]
+ *         [--head=<pin.json>] [--trust-store=<store.json>] [--json]
  *
  * Exit codes: 0 allow / valid log; 1 ask or deny / invalid log; 2 usage or
  * unreadable input. `check` and `explain` evaluate the canonical permission
  * rule engine; WASM/manifest gates remain in the runtime permission engine
  * when a profile enables them.
+ *
+ * `check --log` emits a canonical receipt per record when a local Dirgha ID
+ * key is available (`DIRGHA_IDENTITY_DIR` or `~/.dirgha/identity`), and fails
+ * closed if receipt signing fails. `--no-receipts` opts out.
  */
 
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { stdout, stderr } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
 import { parseFlags } from "../flags.js";
+import { TrustStore as IdentityTrustStore } from "../../identity/trust-store.js";
+import {
+  TrustStore as ReceiptTrustStore,
+  type ReceiptKeyResolver,
+} from "../../receipts/index.js";
 import {
   createGuard,
   createGuardDecisionLog,
@@ -26,6 +37,7 @@ import {
   type ExplainLevel,
   type GuardCall,
   type GuardDecision,
+  type GuardReceiptSigner,
 } from "../../safety/guard/index.js";
 
 function printGuardHelp(): void {
@@ -43,9 +55,12 @@ Commands:
         permission_decision audit entry (fails closed if the write fails).
   explain <same flags>
         Evaluate and print the decision plus its deterministic explain trace.
-  verify-log <file> [--expected-head=<hash>] [--expected-count=<n>] [--json]
-        Verify a decision-log hash chain. Exit 0 valid, 1 tamper/invalid,
-        2 missing/unreadable input.
+  verify-log <file> [--expected-head=<hash>] [--expected-count=<n>]
+        [--head=<pin.json>] [--trust-store=<store.json>] [--json]
+        Verify a decision-log hash chain. --head pins a signed head (count +
+        head hash, so a truncated prefix fails) and --trust-store resolves
+        its Ed25519 key. Exit 0 valid, 1 tamper/invalid, 2 missing/unreadable
+        input.
 
 Explain levels:
   notes   every evaluated rule, compact fields
@@ -65,6 +80,47 @@ function stringFlag(
 ): string | undefined {
   const v = flags[name];
   return typeof v === "string" ? v : undefined;
+}
+
+/**
+ * Local Dirgha ID signing key for Guard receipts, if one exists. Prefers the
+ * trust store's current active key, else the newest stored private key.
+ * Malformed identity state throws: the caller's fail-closed path then
+ * downgrades allow/ask instead of silently writing unsigned records.
+ */
+function loadGuardSigner(): GuardReceiptSigner | undefined {
+  const dir =
+    process.env.DIRGHA_IDENTITY_DIR ?? join(homedir(), ".dirgha", "identity");
+  const keysPath = join(dir, "private-keys.json");
+  if (!existsSync(keysPath)) return undefined;
+  const raw = JSON.parse(readFileSync(keysPath, "utf8")) as {
+    schema?: string;
+    keys?: Record<string, { private_key?: string; created_at?: string }>;
+  };
+  if (raw.schema !== "dirgha.identity.private-keys/v1" || !raw.keys) {
+    throw new Error("invalid private-keys.json schema");
+  }
+  let keyId: string | undefined;
+  const storePath = join(dir, "trust-store.json");
+  if (existsSync(storePath)) {
+    const store = IdentityTrustStore.fromDict(
+      JSON.parse(readFileSync(storePath, "utf8")),
+    );
+    keyId = store.currentKey()?.keyId;
+  }
+  if (keyId === undefined || raw.keys[keyId] === undefined) {
+    keyId = Object.entries(raw.keys)
+      .filter(([, entry]) => typeof entry.private_key === "string")
+      .sort(
+        ([a, av], [b, bv]) =>
+          (av.created_at ?? "").localeCompare(bv.created_at ?? "") ||
+          a.localeCompare(b),
+      )
+      .at(-1)?.[0];
+  }
+  const entry = keyId !== undefined ? raw.keys[keyId] : undefined;
+  if (keyId === undefined || entry?.private_key === undefined) return undefined;
+  return { keyId, privateKey: Buffer.from(entry.private_key, "base64") };
 }
 
 function renderDecision(decision: GuardDecision, asJson: boolean, includeTrace: boolean): void {
@@ -124,9 +180,23 @@ export const guardSubcommand: Subcommand = {
         expectedCount = n;
       }
       try {
+        let head: unknown;
+        const headPath = stringFlag(flags, "head");
+        if (headPath !== undefined) {
+          head = JSON.parse(readFileSync(resolve(ctx.cwd, headPath), "utf8"));
+        }
+        let keyResolver: ReceiptKeyResolver | undefined;
+        const trustStorePath = stringFlag(flags, "trust-store");
+        if (trustStorePath !== undefined) {
+          keyResolver = ReceiptTrustStore.fromJSON(
+            readFileSync(resolve(ctx.cwd, trustStorePath), "utf8"),
+          ).resolver();
+        }
         const result = verifyDecisionLogFile(logPath, {
           ...(expectedHead !== undefined ? { expectedHead } : {}),
           ...(expectedCount !== undefined ? { expectedCount } : {}),
+          ...(head !== undefined ? { head } : {}),
+          ...(keyResolver !== undefined ? { keyResolver } : {}),
         });
         if (asJson) {
           stdout.write(JSON.stringify(result, null, 2) + "\n");
@@ -206,7 +276,12 @@ export const guardSubcommand: Subcommand = {
     if (typeof flags.log === "string") {
       const logPath = resolve(ctx.cwd, flags.log);
       try {
-        const log = createGuardDecisionLog({ path: logPath });
+        const signer =
+          flags["no-receipts"] === true ? undefined : loadGuardSigner();
+        const log = createGuardDecisionLog({
+          path: logPath,
+          ...(signer !== undefined ? { receipts: { signer } } : {}),
+        });
         await log.append({
           decision,
           call,

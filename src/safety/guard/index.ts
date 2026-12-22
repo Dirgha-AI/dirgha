@@ -8,4 +8,5 @@ export * from "./masking.js";
 export * from "./explain.js";
 export * from "./engine.js";
 export * from "./decision-log.js";
+export * from "./decision-receipt.js";
 export * from "./adapters.js";
