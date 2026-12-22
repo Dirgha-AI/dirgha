@@ -53,7 +53,7 @@ not the same as the desktop runtime using it.
 |---|---|---|---|---|---|
 | 1 | **Sandbox / exec env** | `dirgha-core` (`crates/dirgha-core/src/exec_env.rs`, shared env policy), `dirgha-hostd` (`scrub-env` JSON CLI), `native-host` (stdio surface), `desktop/src-tauri/src/sidecar.rs` (existing Rust twin). Sandbox backends would later target `dirgha-hostd` / `lokahi-gate`. | Launcher env scrub now has a shared Rust module and CLI, but is still duplicated in Rust (`desktop/src-tauri/src/sidecar.rs` `scrub_launcher_env_with`, with fixture test) and Python (`app_server/env_scrub.py`, fixture test in `app_server/test_env_scrub.py`); neither consumer calls the Rust module yet. Sandboxing lives in TS `src/safety/sandbox/` and Python `app_server/_upstream/core/harness/sandbox.py`; `dirgha-hostd` honestly declares `CONTAINMENT_NONE`. | **Env scrub: mature** (shared fixture across Rust module, Tauri and Python; consumer wiring still pending). **Full sandbox: not mature in Rust** (no Rust bwrap/Seatbelt/Landlock/Windows backend crate). | Medium: runs at every sidecar launch and every child spawn; small code, but creates the Rust↔Python seam. |
 | 2 | **Policy decision** | `lokahi-gate` (gate + signed audit ledger + WASM C-ABI), `native-host` (`dirgha_gate_check` tool already exists). | Rust gate is consumed by TS via `extensions/firefox-mv3/lokahi_gate.wasm` (`src/safety/policy.ts` `evaluateLokahiGateSync`) and has 39 unit tests in `crates/lokahi-gate/src/lib.rs`. Desktop policy is still Python: `execution_security_policy.py`, `harness/policy.py`, `harness/permissions.py`, `harness/exec_policy.py`, `harness/command_guard.py`; TS rules live in `src/safety/permission-rules.ts`. | **Gate mature; policy decision not unified.** Rust gate and Python permission engine are different rule systems with different inputs. | High: evaluated before every tool call; needed for the "one approval model" goal. |
-| 3 | **Receipt chain / ledger** | `dirgha-core` (receipt chain `dirgha.host.receipt/v1`, segment anchors, RFC 8785 JCS, canonical `dirgha.receipt/v1` verification), `dirgha-hostd` (append-only fsynced ledger), `native-host`. | TS `src/receipts/` is mature for `dirgha.receipt/v1` with chain, Merkle checkpoints, trust store and frozen vectors (`src/receipts/vectors/receipts-v1.json`, `src/receipts/__tests__/vectors.test.ts`). Rust verifies its own `dirgha.host.receipt/v1` schema (`crates/dirgha-core/src/host.rs`) and now the canonical `dirgha.receipt/v1` envelope against the frozen TS corpus (`crates/dirgha-core/src/receipt.rs`). | **Mature separately, not unified.** Different schemas. Cross-language JCS parity vectors exist and the canonical receipt path verifies in Rust; legacy dialects, trust-store file ingestion, kind-registry binding, chain/Merkle/checkpoint and replay guard remain TS-only. | Medium-high: offline verification without Node/Python and one chain across surfaces. |
+| 3 | **Receipt chain / ledger** | `dirgha-core` (receipt chain `dirgha.host.receipt/v1`, segment anchors, RFC 8785 JCS, canonical `dirgha.receipt/v1` verification with kind binding and trust-store ingestion), `dirgha-hostd` (append-only fsynced ledger), `native-host`. | TS `src/receipts/` is mature for `dirgha.receipt/v1` with chain, Merkle checkpoints, trust store and frozen vectors (`src/receipts/vectors/receipts-v1.json`, `src/receipts/__tests__/vectors.test.ts`). Rust verifies its own `dirgha.host.receipt/v1` schema (`crates/dirgha-core/src/host.rs`) and the canonical `dirgha.receipt/v1` envelope — field shapes, JCS digest, Ed25519, kind/payload markers and trust-store parsing — against shared frozen corpora. | **Mature separately, not unified.** Different schemas. Cross-language JCS and kind-binding parity vectors exist; legacy dialects, chain/Merkle/checkpoint and replay guard remain TS-only. | Medium-high: offline verification without Node/Python and one chain across surfaces. |
 | 4 | **Approvals state** | `lokahi-gate` (S2 approval tickets/grants, `GrantStore`), `dirgha-core` types. No Rust runtime approval store. | TS `src/approvals/model.ts` + `src/approvals/store.ts` (JSONL hash-chained queue, statuses `pending/approved/denied/expired/cancelled`). Python upstream `domain/approval.py` + `application/approval_service.py` (SQLite, statuses `pending/approved_once/approved_session/denied/cancelled/expired`; desktop `approval/respond` delegates upstream). | **Not mature.** Two divergent state machines and persistence formats; Rust covers S2 gate tickets, not the runtime queue. | High for the unified-approvals goal, but requires model unification first. |
 | 5 | **Session / turn store** | `agent-loop` (bounded turn stepper + `SessionEvent` log, only referenced by `crates/native-host/Cargo.toml`), `dirgha-core`. Root `Cargo.toml` declares no SQLite dependency. | Python upstream SQLite single-writer (`persistence/database.py`, `migrations.py`, `execution_repository.py`, `thread_repository.py`) plus JSONL session store (`sessions/store.py`); TS kernel has its own event stream and goal state (`src/kernel/event-stream.ts`, `src/kernel/goal-loop.ts`). | **Not mature.** Rust `agent-loop` is a standalone stepper, not the desktop store; schema/migrations are Python-only. | Very high (hot writes, largest runtime surface) and highest risk. |
 | 6 | **Provider streaming** | `llm-router` (+ `agent-loop`). | TS `src/providers/http.ts` (`streamSSE`) and provider adapters; Python upstream `providers/openai_compat.py`, `providers/anthropic.py` with idle timeout; OAuth/credentials/catalogue also Python/TS. Rust `llm-router` dispatches non-streaming HTTP chat (`"stream": false` in `crates/llm-router/src/lib.rs`) plus PrivacyFlow masking and cascade selection. | **Not mature.** No Rust SSE streaming adapter or provider parity corpus. | High (hot per turn), but the largest surface: catalogues, OAuth, retries, tool-call streaming, compat quirks. |
@@ -62,6 +62,30 @@ not the same as the desktop runtime using it.
 two implementations and their tests, so a parity harness can prove equivalence before any
 behaviour moves. #2 and #3 have more leverage but need contract work first. #4–#6 should
 not be started until the parity/flag/packaging seam from #1 exists.
+
+### Rank 2 first slice: Guard gate parity (22 December 2026)
+
+The cross-engine corpus from `#344` gained its third decision surface: the native
+Rust gate. This slice moves no decision; it records where the Rust engine, the pinned
+WASM build and the TypeScript Guard agree, and names every disagreement.
+
+| Piece | Status | Where |
+| --- | --- | --- |
+| Corpus | **Frozen** — 87 cases, no expected verdicts, each case declares which engine implements the policy | `fixtures/guard/gate-parity-v1.json` |
+| Rust runner | **Implemented** — reads the corpus and the committed WASM verdicts, evaluates each case with `evaluate_proposal`, classifies agreement | `crates/lokahi-gate/tests/gate_parity.rs` |
+| Adapter | **C-ABI shape** — `payload = target`, S2 flag selects `S2HardwareOrCritical` / `S1Simulation`, no approval material, no kinematics; exactly what `lokahi_c_abi_evaluate_utf8` builds and therefore what `evaluateLokahiGateSync` exercises | `crates/lokahi-gate/src/lib.rs`, `src/safety/policy.ts` |
+| Call-validation layer | **Modelled, not reimplemented** — the bridge's `validateCall` is accounted for only when explaining a divergence | `src/safety/guard/wasm-gate.ts` |
+| Evidence | **Implemented** — 87 cases: 84 agreements (43 allow, 41 deny), 3 disagreements, 0 engine divergences; all 3 disagreements are the bridge's call validation on an empty target, a whitespace target and an unknown action | `docs/validation/evidence/gate-parity-rust.json` |
+| Corpus pin | **Cross-language** — the Rust RFC 8785 JCS digest equals the TS runner's `corpus.sha256` | `crates/dirgha-core/src/jcs.rs` |
+| Regeneration | **Documented** — `UPDATE_GATE_PARITY_RUST=1 cargo test -p lokahi-gate --test gate_parity` | test header, `docs/GUARD.md` §6 |
+| CI | **Rust job only** — `cargo test --workspace`; the docs-freeze job has no cargo, so it cannot check the Rust artifact | `.github/workflows/ci.yml` |
+| Policy unification | **Not in scope** — the Rust gate still implements content/S2 rules, not the Guard's workspace-boundary or audit-credential rules | `crates/lokahi-gate/`, `src/safety/guard/` |
+
+The comparison is pinned to real verdicts, not a table: the test asserts
+`exec.rm-root` denies with `SEC-008`, `read.prompt-injection` denies with `SEC-001`,
+`read.inside-relative` allows with `Lokahi-18-PASS`, and `boundary.critical-read` denies
+with `RULE-18-S2-HARDWARE-GATE`, and that the corpus contains both allow and deny
+outcomes.
 
 ### Rank 3 first slice: JCS canonicalization parity (22 December 2026)
 
@@ -99,6 +123,28 @@ legacy dialects, the trust-store document format or the chain.
 | Trust-store document ingestion | **Remains TS-only** — Rust takes the resolved key slice, not `dirgha.trust-store/v1` JSON | `src/receipts/trust-store.ts` |
 | Kind registry (`kind_payload_mismatch`, summaries) | **Remains TS-only** — registered kinds are bound to payload markers in TS; Rust verifies the envelope and signature only | `src/receipts/kinds.ts` |
 | Chain, Merkle checkpoints, replay guard, `expected` binding | **Remains TS-only** | `src/receipts/chain.ts`, `src/receipts/merkle.ts`, `src/receipts/receipt.ts` |
+
+### Rank 3 third slice: kind binding and trust-store ingestion (22 December 2026)
+
+The third slice closes two gaps the second slice named: Rust now enforces the
+kind/payload marker binding the TS registry defines, and parses
+`dirgha.trust-store/v1` documents itself. Both are proven against shared frozen
+corpora that the TS suite also consumes, so parity is a test result rather than
+a claim.
+
+| Piece | Status | Where |
+|---|---|---|
+| Kind registry and payload markers | **Implemented** — the same 13 kinds and marker predicates as `src/receipts/kinds.ts`; registered kinds whose payload lacks the marker fail closed with `kind_payload_mismatch`, summary-only kinds stay signature-only | `crates/dirgha-core/src/receipt_kind.rs`, re-exported as `receipt_kind_binding_error` / `is_known_receipt_kind` / `summarize_receipt_kind` |
+| Kind-aware verification | **Implemented** — the binding check runs after the signature, matching TS order; `VerifiedReceipt` now carries `kind` and `kind_known`; unregistered kinds verify signature-only and report `kind_known: false` | `crates/dirgha-core/src/receipt.rs` |
+| Kind-specific summaries | **Implemented** — same titles, picked fields and `rule_count` / `target_count` derivations; no secret material copied | `crates/dirgha-core/src/receipt_kind.rs` |
+| Shared kind-binding corpus | **Implemented** — 15 vectors signed by the TS signer with test-only seed material: every registered kind, a correctly signed kind/payload mismatch and an unregistered kind | `src/receipts/vectors/receipt-kind-binding-v1.json` |
+| Rust corpus test | **Implemented** — consumes the corpus through the Rust trust-store parser and matches every frozen verdict, including `kind_known` | `crates/dirgha-core/tests/receipt_kind_vectors.rs` |
+| TS corpus test | **Implemented** — same file, same expected verdicts, plus registry coverage and binding checks | `src/receipts/__tests__/kind-binding-vectors.test.ts` |
+| Trust-store document ingestion | **Implemented (minimal)** — `dirgha.trust-store/v1` parsing with the TS failure rules: document/key field sets, schema, `Ed25519`, `active`/`revoked`, strict base64 → 32 bytes, optional string/null metadata, duplicate `key_id` and duplicate public-key rejection | `crates/dirgha-core/src/trust_store.rs`, re-exported as `parse_trust_store_document` / `parse_trust_store_json` / `TrustStoreError` |
+| Trust-store resolver surface and policy | **Remains TS-only** — no in-memory `TrustStore` class, rotation helpers, or clock/`not_before` policy; Rust returns the verified key slice and leaves trust policy to the caller | `src/receipts/trust-store.ts` |
+| Legacy dialects (`labs`, `contextdesk`, `core`) | **Remains TS-only** — different envelope shapes and trust rules | `src/receipts/receipt.ts` |
+| Chain, Merkle checkpoints, replay guard, `expected` binding | **Remains TS-only** | `src/receipts/chain.ts`, `src/receipts/merkle.ts`, `src/receipts/receipt.ts` |
+
 
 ## 3. Phase-1 concrete slice: exec environment scrub
 
@@ -347,11 +393,14 @@ Only after phase 1's fixture/flag/packaging seam is green:
 1. **Policy decision** — first define the input/decision contract shared by
    `lokahi-gate` and the Python permission engine, then run `lokahi-gate` advisory-only
    behind a flag with a parity corpus before it can deny.
-2. **Receipt verification parity** — canonical `dirgha.receipt/v1` verification and
-   RFC 8785 canonicalization are now in `dirgha-core` against the frozen
-   `src/receipts/vectors/receipts-v1.json` corpus. Remaining: legacy dialects,
-   trust-store document ingestion, chain/Merkle checkpoints and replay/`expected`
-   binding, each with its own parity corpus before it can replace TS.
+2. **Receipt verification parity** — canonical `dirgha.receipt/v1` verification,
+   RFC 8785 canonicalization, kind/payload marker binding and
+   `dirgha.trust-store/v1` document parsing are now in `dirgha-core`, against
+   shared frozen corpora (`src/receipts/vectors/receipts-v1.json`,
+   `src/receipts/vectors/receipt-kind-binding-v1.json`). Remaining: legacy
+   dialects, the trust-store resolver/rotation surface and trust policy,
+   chain/Merkle checkpoints and replay/`expected` binding, each with its own
+   parity corpus before it can replace TS.
 3. **Approvals and session store** — unify the approval model and persistence contract
    first; do not start a Rust store while Python and TS state machines disagree on
    statuses or formats.

@@ -12,7 +12,9 @@ pub mod host;
 pub mod jcs;
 pub mod ml_dsa;
 pub mod receipt;
+pub mod receipt_kind;
 pub mod segment;
+pub mod trust_store;
 
 pub use exec_env::{
     is_appimage_path, scrub_launcher_env, ScrubDelta, EXEC_ENV_SCHEMA, APPIMAGE_SCOPED_VARS,
@@ -29,6 +31,17 @@ pub use receipt::{
     canonical_receipt_digest, decode_base64_strict, verify_canonical_receipt,
     verify_canonical_receipt_json, ReceiptError, ReceiptKeyRecord, ReceiptKeyStatus,
     VerifiedReceipt, CANONICAL_RECEIPT_FIELDS, RECEIPT_ALGORITHM_ED25519, RECEIPT_SCHEMA_V1,
+};
+pub use receipt_kind::{
+    canonical_receipt_kinds, is_known_receipt_kind, receipt_kind_binding_error,
+    summarize_receipt_kind, ReceiptKindSummary, APPSEC_HEAL_PROPOSAL_SCHEMA,
+    CAMPAIGN_RECEIPT_SCHEMA, GUARD_DECISION_LOG_HEAD_KIND, GUARD_DECISION_LOG_SCHEMA,
+    GUARD_RULE_PROPOSAL_SCHEMA, KIND_PAYLOAD_MISMATCH, REDTEAM_SCOPE_SCHEMA,
+    SPEND_RECEIPT_PAYLOAD_SCHEMA,
+};
+pub use trust_store::{
+    lookup_trusted_key, parse_trust_store_document, parse_trust_store_json, trust_store_document,
+    TrustStoreError, TRUST_STORE_SCHEMA,
 };
 pub use ml_dsa::{
     verify_ml_dsa_signature, MlDsaSigningKey, ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN,

@@ -30,6 +30,12 @@ export {
   type RunMailOptions,
 } from "./mail-adapter.js";
 export {
+  requestMailApproval,
+  type MailApprovalPolicyOverrides,
+  type MailApprovalRequest,
+  type RequestMailApprovalDeps,
+} from "./approval-request.js";
+export {
   createFakeMailClient,
   createUnavailableMailClient,
   type FakeMailClient,

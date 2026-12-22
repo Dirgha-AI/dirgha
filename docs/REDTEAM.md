@@ -106,3 +106,53 @@ browser-journey suites are registered evidence, not part of this loop. No
 stage calls a live model, and there is no mutation engine or self-modification
 archive. A campaign is not a penetration test and never targets anything
 outside its signed scope.
+
+## CLI
+
+`dirgha redteam` exposes the same offline machinery without a script or a
+model. Every action is deterministic for a given tree: no network, no live
+model, no browser, no timestamps in printed output.
+
+```sh
+# Attack-class coverage from the live catalog (full report with --json).
+dirgha redteam catalog
+
+# The nightly self-audit scorer: fixed corpora, committed floors.
+dirgha redteam self-audit
+dirgha redteam self-audit --corpus=browser-qa-contract --no-self-test --json
+
+# The v1 AppSec fixture campaign on loopback, then offline receipt
+# verification. Refuses to append to an existing campaign artifact.
+dirgha redteam campaign
+dirgha redteam verify .dirgha/redteam/campaign
+```
+
+`catalog` reports exactly what the catalog can back. On the current tree:
+
+```
+Attack-class coverage: 12/12 covered, 0 partial, 0 none
+  covered approval_bypass — N verified claim(s)
+  ...
+Suites registered: 13
+```
+
+`self-audit` runs `scripts/redteam-selfaudit.mjs` in-process (the same
+`runSelfAudit` entrypoint the nightly workflow calls), scores each corpus
+against `docs/validation/redteam-selfaudit-baseline.json`, and prints one line
+per corpus plus totals. `--corpus=<id[,id]>` restricts the run and scores the
+selected corpora against their committed floors; it does not lower a floor.
+`--no-self-test` skips `scripts/__tests__/redteam-selfaudit.test.mjs`. Exit 0
+only when every selected corpus is green.
+
+`campaign` runs `runAppSecFixtureCampaign` against the in-repo AppSec loopback
+fixture and then `verifyCampaignArtifact` over the written directory: signed
+scope, every campaign receipt signature, the receipt digest chain and the
+state/head agreement. The loop is the v1 fixture, so its clock is fixed and
+its receipts are signed with a deterministic fixture key derived from a fixed
+label — not a Dirgha identity key. Verify errors name a reason and never print
+file contents. A tampered receipt or state file fails with exit 1.
+
+Campaign artifacts land in `.dirgha/redteam/campaign` (or `--out=<dir>`);
+`verify <dir>` re-checks one offline. `--at=<iso>` verifies at a chosen
+instant when a scope window is being reproduced; the default is the fixture
+clock the CLI writes with.

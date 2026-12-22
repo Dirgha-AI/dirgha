@@ -26,6 +26,12 @@ export {
   type SpendReceiptSink,
 } from "./spend-adapter.js";
 export {
+  requestPayApproval,
+  type PayApprovalPolicyOverrides,
+  type PayApprovalRequest,
+  type RequestPayApprovalDeps,
+} from "./approval-request.js";
+export {
   createFakePayRailClient,
   createUnavailablePayRailClient,
   type FakePayRailClient,

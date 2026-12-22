@@ -41,15 +41,22 @@ The control-plane keeps its historical `status` wire values (`refused`,
   closed approval is a conflict.
 - **Step-up**: when `stepUp.required` is true, an approve decision must carry
   `{ method, proof }` accepted by the `StepUpVerifier` hook. The default hook
-  requires a method listed on the request and a proof string of at least 8
-  characters; deployments plug WebAuthn/TOTP/signed-ticket verification into
-  the same interface. Only a SHA-256 `proofDigest` is stored, never the proof.
-  The local store additionally requires a persisted grant for the high-risk
-  kinds below; see "Local step-up re-authentication". Independently, the
-  control-plane refuses an approve decision on a `high`/`critical` record
+  remains the documented presence/shape check: a method listed on the request
+  and a proof string of at least 8 characters. Deployments inject a real
+  verifier (`createApp({ stepUpVerifier })`) for WebAuthn/TOTP/signed tickets;
+  once configured it must return literal `true` for every approval that
+  requires step-up, and a missing proof, rejection, throw or non-boolean
+  refuses with `403 step_up_required` (`reason` names which). Only a SHA-256
+  `proofDigest` is stored, never the proof. Injection composes with, and never
+  replaces, the session requirement below: the session step-up is checked
+  first. The local store additionally requires a persisted grant for the
+  high-risk kinds below; see "Local step-up re-authentication". Independently,
+  the control-plane refuses an approve decision on a `high`/`critical` record
   unless the deciding browser session re-authenticated within
   `DIRGHA_APPROVAL_STEP_UP_TTL_SECONDS` (default 300 s); deny decisions are
-  never blocked.
+  never blocked. The session step-up accepts the account password or a TOTP
+  code from an enrolled authenticator; invalid TOTP codes count toward lockout,
+  and an account without TOTP is refused with `400 totp_not_enrolled`.
 - **Cancellation**: only a pending approval can be cancelled; cancellation is
   idempotent by key and terminal.
 
@@ -113,8 +120,9 @@ an explicit confirmation instead:
   applies. Non-high-risk kinds are unchanged;
 - this binds integrity to the local store and OS operator, not to a second
   person: anyone who can read the key file already has the account that can run
-  `dirgha approvals`. Deployment WebAuthn/TOTP verifiers stay behind
-  `StepUpVerifier` for the control plane.
+  `dirgha approvals`. Deployment WebAuthn verifiers stay behind
+  `StepUpVerifier` for the control plane; TOTP is already a session step-up
+  method there.
 
 `DIRGHA_APPROVALS_DIR` overrides the local approvals directory (used by tests).
 
@@ -153,6 +161,34 @@ HTTP endpoints:
 - `mailSendApprovalInput(...)` and `sanchoTwoStepApprovalInput(...)` map module
   requests into the canonical record shape (resource `contextRef` carries the
   Mail message id or Health brief ref; Health defaults to step-up required).
+
+### Adapter approval-request wiring
+
+The Pay and Mail adapters consume an already-approved record; they do not
+create one. `src/approvals/request-binding.ts` is the shared binder that
+persists an adapter's exact `RequestApprovalInput` and returns the bound ids
+(`approvalId`, `actionDigest`, `intentDigest`, `expiresAt`). Two thin callers
+use it, so a caller can go from an intent to an approvable record without
+duplicating digest logic:
+
+- `requestPayApproval(intent, { approvals, policy?, quorum?, now? })` in
+  `src/pay/approval-request.ts` builds the canonical `spend` request with the
+  adapter's own `spendApprovalInput`/`spendPolicyForAmount` (amount-based risk
+  escalation and step-up), persists it and returns the approval id.
+  `spend` is a default high-risk kind, so an approve needs a fresh step-up
+  grant (see above) before `createSpendAdapter(...).run(intent, { approvalId })`
+  will accept it.
+- `requestMailApproval(intent, { approvals, policy?, quorum?, now? })` in
+  `src/mail/approval-request.ts` does the same for `mail_send`, binding the
+  exact recipient, subject, body and attachment digests the adapter verifies.
+
+Both return `AdapterApprovalRequestError` codes `invalid_intent`,
+`invalid_quorum` or `request_rejected` and create nothing on refusal. Quorum
+(`m`-of-`n`) is passed through unchanged; the store's configured quorum
+verifier counts the signed votes. Full create → approve → execute → offline
+receipt-verification flows live in
+`src/pay/__tests__/approval-wiring.test.ts` and
+`src/mail/__tests__/approval-wiring.test.ts`.
 
 ## CLI
 
