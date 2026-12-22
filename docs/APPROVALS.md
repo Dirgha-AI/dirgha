@@ -43,7 +43,7 @@ The control-plane keeps its historical `status` wire values (`refused`,
   `{ method, proof }` accepted by the `StepUpVerifier` hook. The default hook
   requires a method listed on the request and a proof string of at least 8
   characters; deployments plug WebAuthn/TOTP/signed-ticket verification into
-  the same interface. Only a SHA-256 `proofDigest` is stored, never the proof.
+  the same interface. Only a SHA-256 `proofDigest` is stored, never the proof. Independently, the control-plane refuses an approve decision on a `high`/`critical` record unless the deciding browser session re-authenticated within `DIRGHA_APPROVAL_STEP_UP_TTL_SECONDS` (default 300 s); deny decisions are never blocked.
 - **Cancellation**: only a pending approval can be cancelled; cancellation is
   idempotent by key and terminal.
 
