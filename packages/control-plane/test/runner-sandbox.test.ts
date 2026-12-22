@@ -15,6 +15,7 @@ import {
   type RunnerSandboxExecResult,
 } from "../src/runner/sandbox.ts";
 import { createExecutorFromConfig, parseArgs } from "../src/runner/cli.ts";
+import { skipUnlessBwrap } from "./built-cli.ts";
 
 function makeInput(prompt: string | null, extra: Partial<ExecutorInput> = {}): ExecutorInput {
   return {
@@ -309,10 +310,7 @@ test("CLI parses --sandbox-mode and rejects an invalid mode", async () => {
 test("BwrapRunnerSandbox integration (skips honestly when unavailable)", async (t) => {
   const sb = new BwrapRunnerSandbox();
   const avail = await sb.availability();
-  if (!avail.available) {
-    t.skip(avail.reason);
-    return;
-  }
+  if (skipUnlessBwrap(t, avail)) return;
   const work = mkdtempSync(join(tmpdir(), "dirgha-runner-bwrap-"));
   const host = mkdtempSync(join(tmpdir(), "dirgha-runner-host-"));
   try {
