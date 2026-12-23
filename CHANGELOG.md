@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Desktop browser e2e runs against the real app server (`Desktop real app-server e2e`).** `desktop/e2e/web.spec.ts` now launches `python -m app_server --serve` over a built `desktop/dist` and a deterministic local chat-completions provider on localhost (no network), opens a project, trusts the folder, starts a session, sends a message and asserts the reply renders and survives a reload; the stale `tests.app_server.web_worker` and `python -m deepcode` harness references are gone. `app_server/__main__.py` forwards service flags (`--serve`, `--web`, `--service`, `--managed-config`, `--database`, `--port`, `--foreground`) to the vendored upstream entrypoint while the stdio path is unchanged, and `app_server/service.py` exposes `python -m app_server.service`. `desktop/vite.config.ts` stamps the web manifest with the upstream core version so the app server serves the built assets, and `desktop/playwright.config.ts` resolves an installed Chromium from `PLAYWRIGHT_BROWSERS_PATH` when `DIRGHA_CHROME_PATH` is unset. New workflow `.github/workflows/desktop-web-e2e.yml` runs the job on `ubuntu-24.04` for `desktop/**` and `app_server/**` changes, on push to `main`, and by dispatch. `app_server/test_upstream.py` sends `initialize` before `settings/read` in the inline-completions test, as the upstream protocol requires.
+
 - **The desktop release manifest is generated in CI, and the updater channel
   is wired to verify every update.** `desktop/scripts/generate-release-manifest.py`
   derives `release-manifest.json` and the Tauri updater feed `latest.json` from
