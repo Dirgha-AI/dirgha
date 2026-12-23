@@ -4,6 +4,23 @@
 
 ### Added
 
+- **`dirgha team` CLI for workspace teams, members and roles.** `team list`
+  prints every team in the workspace with member count, lead Avatar, budget
+  and spend; `team show <id>` prints one team with its members, task status
+  counts and recent-message count; `team members list <id>` prints members and
+  their team role; `team members invite <id> --avatar <id> [--role
+  captain|specialist]` and `team members remove <id> --avatar <id>` change
+  membership through the control plane's existing `avatar-teams` routes (never
+  a write path the control plane does not have), and `team roles` prints the
+  workspace role matrix (owner, admin, approver, viewer with their rank and
+  team/workspace rights). The verb connects with `--url`, `--token` and
+  `--workspace` or `DIRGHA_CONTROL_PLANE_URL`, `DIRGHA_CONTROL_PLANE_TOKEN`
+  and `DIRGHA_WORKSPACE_ID`; every command honours `--json` with the stable
+  `{ ok, data }` / `{ ok, error }` envelope (401 `AUTH_REQUIRED`, 403
+  `FORBIDDEN`, 404 `NOT_FOUND`, HTTP 0 `ENGINE_UNAVAILABLE`), exits 0 on
+  success, 1 on request/connection failure and 2 on usage errors, and rejects
+  unknown flags. Covered by `src/cli/subcommands/__tests__/team.test.ts`.
+
 - **Runner job leases in the control plane.** `runner_jobs` gives every queued
   automation run a single claim: `leaseRunnerJob` reclaims expired leases and
   takes the oldest queued job inside one write transaction, stores only the
@@ -31,6 +48,20 @@
   the work happening and a slow first step no longer looks like a hang. The final
   PASS/FAIL line and the exit code are unchanged.
 
+- **Configurable CLI keymap and paste-collapse threshold.** Interactive-TUI shortcuts
+  now come from a `keymap` block in `config.json`: a `leader` key plus `bindings`
+  entries that rebind, scope to one mode (`global` / `insert` / `busy`) or disable any
+  of eleven commands (`prompt.yolo`, `prompt.steer`, `prompt.upgrade`,
+  `overlay.models`, `overlay.help`, `paste.toggle`, `queue.editLast`,
+  `queue.reorderUp`, `queue.reorderDown`, `history.prev`, `history.next`), including
+  two-step leader chords such as `"leader h"`. Defaults reproduce the previous keys
+  exactly, a rebind takes the command's old key away, and a binding that does not
+  parse is rejected with a `[dirgha] warn: keymap:` line while the built-in key keeps
+  working; Ctrl+C, Enter and Esc in vim mode stay fixed. `input.pasteCollapse` sets
+  the `charThreshold` / `lineThreshold` that decide when a single-tick buffer jump
+  collapses behind `[Pasted N lines]` (defaults 50 characters / 2 lines, clamped to a
+  usable range). Documented in `docs/CLI-INPUT.md`.
+
 ### Fixed
 
 - **`hero-demo` runs on Windows under Node 24.** The register hook is loaded through
@@ -40,22 +71,6 @@
   ten audit entries.
 
 ### Added
-- **`dirgha team` CLI for workspace teams, members and roles.** `team list`
-  prints every team in the workspace with member count, lead Avatar, budget
-  and spend; `team show <id>` prints one team with its members, task status
-  counts and recent-message count; `team members list <id>` prints members and
-  their team role; `team members invite <id> --avatar <id> [--role
-  captain|specialist]` and `team members remove <id> --avatar <id>` change
-  membership through the control plane's existing `avatar-teams` routes (never
-  a write path the control plane does not have), and `team roles` prints the
-  workspace role matrix (owner, admin, approver, viewer with their rank and
-  team/workspace rights). The verb connects with `--url`, `--token` and
-  `--workspace` or `DIRGHA_CONTROL_PLANE_URL`, `DIRGHA_CONTROL_PLANE_TOKEN`
-  and `DIRGHA_WORKSPACE_ID`; every command honours `--json` with the stable
-  `{ ok, data }` / `{ ok, error }` envelope (401 `AUTH_REQUIRED`, 403
-  `FORBIDDEN`, 404 `NOT_FOUND`, HTTP 0 `ENGINE_UNAVAILABLE`), exits 0 on
-  success, 1 on request/connection failure and 2 on usage errors, and rejects
-  unknown flags. Covered by `src/cli/subcommands/__tests__/team.test.ts`.
 
 - **`dirgha redteam archive` CLI for the self-modification archive.**
   `archive list <dir>` prints entry metadata only (sequence, ids, event, kind,
