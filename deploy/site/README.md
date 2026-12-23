@@ -141,8 +141,8 @@ the target itself.
 
 | Code | Meaning |
 |---|---|
-| 0 | deployed and verified, or rolled back and verified |
-| 1 | refused the tarball, failed a check, or failed verification (the previous tree is live) |
+| 0 | deployed and verified, or `--rollback` restored a tree and verified it |
+| 1 | refused the tarball, failed a check, or verification failed and the previous tree is live again (automatic rollback still exits 1) |
 | 2 | usage error |
 
 ## What this does not do
