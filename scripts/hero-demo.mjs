@@ -146,7 +146,7 @@ function runSourceCli(args, ctx) {
     [
       "--disable-warning=ExperimentalWarning",
       "--import",
-      REGISTER_PATH,
+      pathToFileURL(REGISTER_PATH).href,
       join(REPO_ROOT, "src", "cli", "main.ts"),
       ...args,
     ],
@@ -164,6 +164,16 @@ function parseJson(text) {
 
 function short(text, length = 12) {
   return typeof text === "string" ? text.slice(0, length) : "";
+}
+
+// Node's default test reporter prefixes summary lines with "#" on some versions
+// and with the info glyph on others; read the counts either way.
+function testCounts(text) {
+  const read = (name) => {
+    const match = new RegExp(`^(?:#|ℹ)\\s*${name}\\s+(\\d+)\\s*$`, "m").exec(text);
+    return match ? Number(match[1]) : undefined;
+  };
+  return { tests: read("tests"), pass: read("pass"), fail: read("fail") };
 }
 
 export async function runHeroDemo(options = {}) {
@@ -195,11 +205,15 @@ export async function runHeroDemo(options = {}) {
   };
 
   let failed = false;
+  const record = (step) => {
+    steps.push(step);
+    options.onStep?.(step);
+  };
   const runStep = async (id, title, fn, opts = {}) => {
     if (opts.requires !== undefined) {
       const dependency = steps.find((step) => step.id === opts.requires);
       if (dependency && !dependency.ok) {
-        steps.push({
+        record({
           id,
           title,
           ok: false,
@@ -211,7 +225,7 @@ export async function runHeroDemo(options = {}) {
     try {
       const outcome = await fn();
       const ok = outcome?.ok !== false;
-      steps.push({
+      record({
         id,
         title,
         ok,
@@ -221,7 +235,7 @@ export async function runHeroDemo(options = {}) {
       if (!ok) failed = true;
     } catch (error) {
       failed = true;
-      steps.push({
+      record({
         id,
         title,
         ok: false,
@@ -591,14 +605,15 @@ export async function runHeroDemo(options = {}) {
       const shellOutput = String(task.shellEnd?.output ?? "");
       const verifyRes = runChild(process.execPath, ["--test"], { cwd: project, home });
       const diffLines = diff.split("\n").filter((line) => line.startsWith("+") || line.startsWith("-")).slice(0, 8);
+      const counts = testCounts(verifyRes.stdout);
       const ok =
         diff.trim().length > 0 &&
         file === FIXED_SLUG &&
         verifyRes.status === 0 &&
         /exit=0/.test(shellOutput) &&
-        /# tests 1/.test(verifyRes.stdout) &&
-        /# pass 1/.test(verifyRes.stdout) &&
-        /# fail 0/.test(verifyRes.stdout);
+        counts.tests === 1 &&
+        counts.pass === 1 &&
+        counts.fail === 0;
       result.evidence.diff = {
         file: "src/slug.mjs",
         changed: diff.trim().length > 0,
@@ -610,7 +625,10 @@ export async function runHeroDemo(options = {}) {
         command: "node --test",
         exitCode: verifyRes.status,
         shellToolExitZero: /exit=0/.test(shellOutput),
-        summary: verifyRes.stdout.split("\n").filter((l) => /^(# )?(tests|pass|fail)/.test(l.trim())).join(" | "),
+        summary: verifyRes.stdout
+          .split("\n")
+          .filter((l) => /^(#|ℹ)?\s*(tests|pass|fail)\b/.test(l.trim()))
+          .join(" | "),
       };
       return {
         ok,
@@ -875,6 +893,9 @@ export async function runHeroDemoCli(argv) {
   const result = await runHeroDemo({
     keep: options.keep,
     outDir: options.out ? resolve(process.cwd(), options.out) : undefined,
+    ...(options.json
+      ? {}
+      : { onStep: (step) => stdout.write(`${step.ok ? "[PASS]" : "[FAIL]"} ${step.id}\n`) }),
   });
   if (options.json) {
     const payload = { ...result };
