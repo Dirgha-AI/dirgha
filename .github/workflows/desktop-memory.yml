@@ -1,16 +1,34 @@
 # Desktop memory ratchet (P2).
 #
 # Measures the running Dirgha Desktop process tree against
-# desktop/evidence/perf/memory-budget.json on a self-hosted Linux host. The
+# desktop/evidence/perf/memory-budget.json on a hosted ubuntu-latest runner. The
 # recorded ceiling is today's measured cost (idle 471 MB, active 576 MB); the
 # lean targets (idle <=250 MB, active <=350 MB) are NOT met and this workflow
 # does not claim otherwise. It only stops regressions past the baseline:
 # warn above ceiling +5%, fail above +10%.
 #
-# Opt-in by design: hosted runners cannot launch the desktop, so the job is
-# skipped on the nightly schedule unless the repository variable
-# DESKTOP_MEMORY_GATE=1 is set, and it targets a self-hosted runner label that
-# does not exist on hosted infrastructure. See desktop/evidence/perf/README.md.
+# Hosted runner, not a self-hosted one: the job builds the release binary the
+# same way .github/workflows/desktop-native.yml does (Rust stable, Tauri Linux
+# system deps, `tauri build --no-bundle`), launches it under `xvfb-run` with the
+# deterministic stdio stub as the app-server sidecar (the launch
+# desktop/scripts/run-native-e2e.mjs uses for the Linux smoke), waits for the
+# window and the sidecar, and then runs
+#
+#   node scripts/check-memory-budget.mjs check --state <idle|active> \
+#     --json --require-measurement --out memory-report.json
+#
+# through desktop/scripts/run-memory-gate.mjs. `--require-measurement` stays:
+# a launch that produced nothing measurable exits 2 instead of passing as SKIP.
+#
+# Honesty about the basis (desktop/evidence/perf/README.md has the detail):
+#
+#   - The app-server is the deterministic Node stdio stub, not the Python
+#     sidecar, and the measurement classifies only dirgha-desktop,
+#     WebKitWebProcess and WebKitNetworkProcess. The hosted total is therefore a
+#     floor on top of the recorded Python-sidecar baseline, not a replay of it.
+#   - xvfb with software rendering (LIBGL_ALWAYS_SOFTWARE=1) is not a
+#     GPU-backed desktop session.
+#   - The gate fails on a regression; it does not certify the lean targets.
 
 name: Desktop memory gate
 
@@ -22,6 +40,16 @@ on:
         type: choice
         options: [idle, active]
         default: idle
+  pull_request:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-memory.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-memory.yml"
   schedule:
     - cron: "15 3 * * *" # 03:15 UTC nightly, after the e2e window
 
@@ -35,33 +63,86 @@ concurrency:
 jobs:
   memory:
     name: Memory ratchet (${{ inputs.state || 'idle' }})
-    # Manual dispatch always attempts the run; the nightly schedule only runs
-    # once a maintainer opts in with the repository variable.
-    if: ${{ github.event_name == 'workflow_dispatch' || vars.DESKTOP_MEMORY_GATE == '1' }}
-    # Placeholder label: no hosted runner has it. This job needs a Linux host
-    # with the desktop already running and the labels
-    # self-hosted, linux, dirgha-desktop registered.
-    runs-on: [self-hosted, linux, dirgha-desktop]
-    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      # Both scripts use Node builtins only: no npm ci is needed to measure.
-      - name: Check memory budget
-        working-directory: desktop
-        # --require-measurement: a host where nothing is measurable must fail
-        # (exit 2) rather than pass as SKIP - a skip proves nothing.
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Use npm 11
+        run: npm install -g npm@11
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+      - name: Install Linux native prerequisites
         run: |
-          node scripts/check-memory-budget.mjs check \
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config libssl-dev libgtk-3-dev librsvg2-dev \
+            libayatana-appindicator3-dev libwebkit2gtk-4.1-dev \
+            webkit2gtk-driver xvfb
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+      # Fast wiring check before the long build: the launch glue validates its
+      # arguments, stub wrapper, sidecar env contract and readiness rule.
+      - name: Self-test the launch glue
+        working-directory: desktop
+        run: node scripts/run-memory-gate.mjs --self-test
+      - name: Build the desktop binary
+        working-directory: desktop
+        # Same sequence as the Linux native smoke: the web bundle, the
+        # sidecar-free Tauri config (the stub stands in for the Python app
+        # server), then the release binary. No installer is bundled.
+        run: |
+          npm run build:web
+          node scripts/prepare-sidecar.mjs
+          npm run tauri -- build --no-bundle
+      - name: Measure the running desktop against the budget
+        working-directory: desktop
+        env:
+          DIRGHA_MEMORY_FORCE_XVFB: "1"
+        # Runs check-memory-budget.mjs with --require-measurement against the
+        # live process tree and writes memory-report.json beside the samples.
+        run: |
+          node scripts/run-memory-gate.mjs \
             --state "${{ inputs.state || 'idle' }}" \
-            --json --require-measurement --out memory-report.json
-      - name: Upload memory report
+            --timeout-seconds 240 \
+            --json \
+            --out memory-launch-report.json
+      - name: Summarise the memory report
+        if: always()
+        working-directory: desktop
+        run: |
+          report=$(ls -t test-results/memory/run-*/memory-report.json 2>/dev/null | head -1)
+          launch=$(ls -t test-results/memory/run-*/launch-report.json 2>/dev/null | head -1)
+          {
+            echo "## Desktop memory ratchet"
+            echo
+            if [ -n "$report" ]; then
+              echo '```json'
+              cat "$report"
+              echo '```'
+            else
+              echo "No memory-report.json was produced - the launch did not reach a measurement."
+            fi
+            if [ -n "$launch" ]; then
+              echo
+              echo "Launch report: \`$launch\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload memory evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-memory-report
-          path: desktop/memory-report.json
+          path: |
+            desktop/test-results/memory/**
+            desktop/memory-launch-report.json
           if-no-files-found: warn
           retention-days: 14

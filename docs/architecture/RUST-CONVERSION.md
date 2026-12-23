@@ -39,8 +39,9 @@ The same evidence records idle CPU ~0% (memory-bound, not CPU-bound) and states 
 that these are single-session numbers, not a bound. Budget targets are idle ≤250 MB and
 active ≤350 MB; they are targets, not current results. The memory ratchet records today's
 cost (471/576 MB) in `desktop/evidence/perf/memory-budget.json` and runs in
-`.github/workflows/desktop-memory.yml` (self-hosted, opt-in); it gates regressions past
-that baseline, not the targets.
+`.github/workflows/desktop-memory.yml` on a hosted `ubuntu-latest` runner, which builds
+the binary, launches it under `xvfb-run` with the stdio stub sidecar and measures the live
+tree; it gates regressions past that baseline, not the targets.
 
 ## 2. Candidate primitives, ranked by readiness and leverage
 
