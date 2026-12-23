@@ -119,6 +119,15 @@ export class ApprovalStepUpLockout {
     if (!this.config.enabled) return;
     this.lockout.clear(approvalStepUpLockoutKey(userId));
   }
+
+  /**
+   * Administrative unlock: clear this user's approval step-up bucket in memory
+   * and in the durable store even when the lockout is disabled, reporting
+   * whether the store accepted the delete.
+   */
+  clearDurable(userId: string): boolean {
+    return this.lockout.clearDurable(approvalStepUpLockoutKey(userId));
+  }
 }
 
 /** Build the approval lockout backed by the same SQLite `login_lockouts` table. */

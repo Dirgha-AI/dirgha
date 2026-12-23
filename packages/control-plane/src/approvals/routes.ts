@@ -137,7 +137,8 @@ function parseCreateStepUp(body: Record<string, unknown>): boolean | { required?
 }
 
 export function registerApprovalRoutes(router: Router, ctx: AppContext): void {
-  const stepUpLockout = createApprovalStepUpLockout(ctx.config, ctx.repo);
+  const stepUpLockout =
+    ctx.approvalStepUpLockout ?? (ctx.approvalStepUpLockout = createApprovalStepUpLockout(ctx.config, ctx.repo));
 
   /** Set Retry-After and throw the shared 429 lockout error. */
   const throwLockout = (request: RequestContext, verdict: Parameters<typeof approvalStepUpLockoutError>[0]): never => {
