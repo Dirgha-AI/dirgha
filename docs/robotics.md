@@ -58,17 +58,47 @@ Over MCP (`dirgha-native-host --mcp`):
 | `dirgha_sim_step` | Apply an action for one or more steps |
 | `dirgha_sim_observe` | Read the current state |
 | `dirgha_gate_check` | Ask the gate whether a proposed robot action is allowed |
-| `dirgha_eval_run` | Run an evaluation |
+| `dirgha_policy_load` | Load a workspace policy and return its contract and SHA-256 |
+| `dirgha_policy_infer` | Run the loaded policy's `act(observation)` in the sidecar |
+| `dirgha_eval_run` | Run an evaluation (optionally driven by a policy) |
 | `dirgha_replay_create` | Write an HTML replay |
 | `dirgha_acceptance_run` | Run the acceptance scenarios |
 
 Physical actions use safety class `S2HardwareOrCritical` and need a signed approval; see [safety.md](safety.md).
 
+## Policies and the conformance pack
+
+A policy is a directory under `data/robots/policies/<id>/` holding a `policy.py` that defines
+`act(observation) -> [horizon, dof]` and a `policy.json` contract: observation keys and shapes,
+action kind/shape/range, `chunk_horizon`, `control_hz`, `normalisation` and `dof`. The contract
+is the source of the `dirgha_policy_load` response — no model call is involved. A module that
+resolves outside the workspace is refused with `policy_module_outside_workspace`.
+
+`dirgha_policy_infer` runs `act` in the sidecar and validates the returned action chunk against
+the contract. During an evaluation the trace material opens with `policy_sha256=<hash>`, so
+`repro_hash` commits to the exact policy code that produced the trace. The sidecar takes
+`--policy-module <id-or-path>` for the same purpose on the CLI.
+
+The conformance pack pairs a baseline that must pass with policies that must fail for a named
+reason (`--mode policy-conformance`, or `pytest -k policy`):
+
+| policy | task | verdict | failure mode |
+|---|---|---|---|
+| `hold` | `trivial_v1` | PASS | `NONE` |
+| `hold` | `reach_v1` | FAIL | `TARGET_MISSED` |
+| `scripted_reacher` | `reach_v1` | PASS | `NONE` |
+| `random` | `reach_v1` | FAIL | `TARGET_MISSED` |
+| `overspeed` | `reach_v1` | FAIL | `JOINT_VELOCITY_EXCEEDED` |
+
+A contract with `"backend": "lerobot"` loads a checkpoint through LeRobot's own API only when
+LeRobot is installed; otherwise it fails with `policy_backend_missing` and reports no action
+and no score. LeRobot is not vendored.
+
 ## Demo tools
 
 These show the interface for future integrations. They do not call real models, vendors or services, and each response includes `"simulated": true`:
 
-- `dirgha_policy_infer`, `physical_ai_vla_infer`: placeholder robot policies, no model is called.
+- `physical_ai_vla_infer`: placeholder robot policies, no model is called.
 - `hf_lerobot_dataset_sync`: writes a local dataset layout; nothing is uploaded.
 - `hardware_cad_pcb_generate`: placeholder CAD and PCB files.
 - `hardware_vendor_quote_order`: placeholder quote; no order is placed (`DEMO_QUOTE_ONLY_NOT_ORDERED`).

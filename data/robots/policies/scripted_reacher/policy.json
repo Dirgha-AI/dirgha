@@ -1,0 +1,23 @@
+{
+  "schema": "dirgha.robot_policy/v1",
+  "id": "scripted_reacher",
+  "description": "Analytic two-link inverse kinematics reacher: targets the solved joint position of the task target.",
+  "backend": "python",
+  "observation": {
+    "keys": ["qpos", "qvel", "eef_pos", "target_pos", "step", "episode", "seed"],
+    "shapes": {
+      "qpos": [2],
+      "qvel": [2],
+      "eef_pos": [2],
+      "target_pos": [2],
+      "step": [1],
+      "episode": [1],
+      "seed": [1]
+    }
+  },
+  "action": {"kind": "joint_position", "shape": [2], "min": -3.14, "max": 3.14},
+  "chunk_horizon": 1,
+  "control_hz": 100,
+  "normalisation": "none",
+  "dof": 2
+}
