@@ -672,6 +672,9 @@
         "turn/retry": {
           "$ref": "#/definitions/TurnRetryParams"
         },
+        "gate/check": {
+          "$ref": "#/definitions/GateCheckParams"
+        },
         "workflow/start": {
           "$ref": "#/definitions/WorkflowStartParams"
         },
@@ -962,6 +965,7 @@
         "turn/retry",
         "turn/start",
         "turn/steer",
+        "gate/check",
         "workflow/interrupt",
         "workflow/list",
         "workflow/read",
@@ -3259,6 +3263,73 @@
         "turnId"
       ]
     },
+    "GateCheckParams": {
+      "type": "object",
+      "properties": {
+        "tool_name": {
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/definitions/JsonValue"
+        },
+        "safety_class": {
+          "type": "string",
+          "enum": [
+            "S0ReadOnly",
+            "S1Simulation",
+            "S2HardwareOrCritical"
+          ]
+        },
+        "human_signature_verified": {
+          "type": "boolean"
+        },
+        "approval_wait_ms": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "tool_name"
+      ]
+    },
+    "GateCheckResult": {
+      "type": "object",
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "deny",
+            "escalate",
+            "kernel_unavailable"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verdict": {
+          "$ref": "#/definitions/JsonValue"
+        },
+        "auditEntry": {
+          "$ref": "#/definitions/JsonValue"
+        },
+        "kernel": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "allowed",
+        "decision",
+        "reason",
+        "verdict",
+        "kernel"
+      ]
+    },
     "WorkflowStartParams": {
       "type": "object",
       "properties": {
@@ -4832,6 +4903,9 @@
         "turn/retry": {
           "$ref": "#/definitions/TurnSnapshotResult"
         },
+        "gate/check": {
+          "$ref": "#/definitions/GateCheckResult"
+        },
         "workflow/start": {
           "$ref": "#/definitions/WorkflowSnapshotResult"
         },
@@ -5450,6 +5524,7 @@
         "turn/retry",
         "turn/start",
         "turn/steer",
+        "gate/check",
         "workflow/interrupt",
         "workflow/list",
         "workflow/read",

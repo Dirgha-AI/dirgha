@@ -78,6 +78,93 @@ class KernelClientTest(unittest.TestCase):
         self.assertEqual(snapshot["workflow"]["status"], "completed")
         # Codegen ran without the kernel: the module was generated and verified.
         self.assertIs(snapshot["workflow"]["checkpoint"]["verify"]["passed"], True)
+        # The gate verdict is recorded loudly instead of looking like a pass.
+        self.assertEqual(
+            snapshot["workflow"]["checkpoint"]["gate:parse"]["code"],
+            "kernel_unavailable",
+        )
+        self.assertEqual(snapshot["workflow"]["errorCode"], "kernel_unavailable")
+
+    def test_gate_check_rpc_returns_kernel_verdict(self):
+        store = _store(self)
+
+        class GateKernel:
+            available = True
+
+            @staticmethod
+            def call(tool, arguments):
+                assert tool == "lokahi_verify_action"
+                assert arguments["tool_name"] == "bash"
+                assert arguments["safety_class"] == "S1Simulation"
+                return {
+                    "allowed": False,
+                    "verdict": {"Deny": {"rule_id": "L2", "reason": "write blocked"}},
+                }
+
+            def close(self):
+                pass
+
+        server = AppServer(store, io.StringIO())
+        server._kernel = GateKernel()
+        server._runner._kernel = GateKernel()
+        response = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "gate/check",
+                "params": {
+                    "tool_name": "bash",
+                    "payload": {"cmd": "rm -rf /"},
+                    "safety_class": "S1Simulation",
+                },
+            }
+        )
+        result = response["result"]
+        self.assertFalse(result["allowed"])
+        self.assertEqual(result["decision"], "deny")
+        self.assertEqual(result["reason"], "write blocked")
+        self.assertEqual(result["kernel"], "dirgha-native-host")
+
+    def test_gate_check_and_workflow_fail_loudly_without_kernel(self):
+        store = _store(self)
+        class NoKernel:
+            available = False
+
+            @staticmethod
+            def call(tool, arguments):
+                return None
+
+            def close(self):
+                pass
+
+        server = AppServer(store, io.StringIO())
+        server._kernel = NoKernel()
+        server._runner._kernel = NoKernel()
+        gate = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "gate/check",
+                "params": {"tool_name": "bash", "payload": {}},
+            }
+        )
+        self.assertIn("error", gate)
+        self.assertEqual(gate["error"]["data"]["code"], "kernel_unavailable")
+        workflow = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "workflow/start",
+                "params": {
+                    "threadId": "thread-1",
+                    "kind": "paper2code",
+                    "sourceType": "requirement",
+                    "source": "offline run",
+                },
+            }
+        )
+        self.assertIn("error", workflow)
+        self.assertEqual(workflow["error"]["data"]["code"], "kernel_unavailable")
 
 
 def _store(test: unittest.TestCase) -> ArtifactStore:

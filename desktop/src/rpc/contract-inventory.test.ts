@@ -44,6 +44,7 @@ const EXPECTED_DECLARED: readonly string[] = [
   "file/write",
   "git/diff",
   "git/discard",
+  "gate/check",
   "git/apply-hunk",
   "git/branch/checkout",
   "git/branch/list",
@@ -150,6 +151,7 @@ const EXPECTED_DECLARED: readonly string[] = [
 const EXPECTED_UNCALLED: readonly string[] = [
   "browser/proof/list",
   "browser/proof/read",
+  "gate/check",
   "git/branch/checkout",
   "git/branch/list",
   "git/pull-request/files",
