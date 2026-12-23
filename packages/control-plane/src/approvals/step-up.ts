@@ -216,7 +216,13 @@ export async function assertApprovalStepUp(
       deciderId: input.identity.userId,
       now: input.now,
     });
-  } catch {
+  } catch (error) {
+    // The built-in TOTP and WebAuthn verifiers refuse with their own named
+    // `403 step_up_required`; keep that reason so an operator can tell a bad
+    // code from a bad assertion. Anything else is an error, never a verdict.
+    if (error instanceof ApiError && error.status === 403 && error.code === "step_up_required") {
+      throw error;
+    }
     throw refuseProof("verifier_error", base);
   }
   // `!== true` on purpose: a truthy object is not a verification.

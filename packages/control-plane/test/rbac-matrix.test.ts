@@ -10,6 +10,9 @@
  * | POST /api/v1/approvals/:id/decide | requireWorkspaceRole(..., "approver") after approval lookup | approver |
  * | POST /api/v1/policies | requireWorkspaceRole(..., "admin") | admin |
  * | POST /api/v1/workspaces/:id/members with role=owner | requireWorkspaceRole(..., "admin") plus caller-role ceiling | owner (effective) |
+ * | POST /api/v1/auth/webauthn/register/options | requireIdentity + requireCsrf, browser session only | authenticated (any workspace role, including viewer) |
+ * | GET /api/v1/auth/webauthn/credentials | requireIdentity | authenticated (own credentials only) |
+ * | DELETE /api/v1/auth/webauthn/credentials/:id | requireIdentity + requireCsrf, browser session only, owner-scoped | authenticated (own credentials only) |
  *
  * There is no literal requireWorkspaceRole(..., "owner") call in src. The
  * member-role grant is the existing owner-only capability: an admin passes the
@@ -25,6 +28,7 @@ import {
   addMember,
   addMemberOrFail,
   createWorkspace,
+  mintTokenOrFail,
   registerUser,
   type AuthSession,
 } from "./auth-helpers.ts";
@@ -73,7 +77,18 @@ describe("control-plane RBAC matrix", () => {
   let fixture: Fixture;
 
   before(async () => {
-    server = await startTestServer();
+    // Passkey step-up is on for the whole matrix so its self-service routes are
+    // reachable; no verifier is injected, so no other cell's behaviour changes.
+    server = await startTestServer({
+      webauthnStepUp: {
+        enabled: true,
+        rpId: "rbac.example.test",
+        rpName: "RBAC matrix",
+        origins: ["https://rbac.example.test"],
+        challengeTtlSeconds: 120,
+        requireUserVerification: true,
+      },
+    });
     const owner = await registerUser(server, "rbac-matrix-owner@example.test", { name: "Owner" });
     const workspace = await createWorkspace(server, owner, "RBAC Matrix");
 
@@ -171,6 +186,29 @@ describe("control-plane RBAC matrix", () => {
       "owner",
     );
     assert.equal(ownerGrant.status, 403);
+  });
+
+  it("lets a viewer enrol their own passkey and refuses a bearer token", async () => {
+    // Self-service: no workspace role is required to hold a credential, and the
+    // least-privileged member can manage their own.
+    const options = await api(server.baseUrl, "POST", "/api/v1/auth/webauthn/register/options", {
+      cookie: fixture.viewer.cookie,
+      csrf: fixture.viewer.csrfToken,
+    });
+    assert.equal(options.status, 200);
+
+    const listed = await api(server.baseUrl, "GET", "/api/v1/auth/webauthn/credentials", {
+      cookie: fixture.viewer.cookie,
+    });
+    assert.equal(listed.status, 200);
+
+    // An API token is a workspace credential, not a person in a browser: a
+    // credential cannot be enrolled through it.
+    const token = await mintTokenOrFail(server, fixture.owner, fixture.workspaceId, "rbac-passkey-token", "owner");
+    const viaToken = await api(server.baseUrl, "POST", "/api/v1/auth/webauthn/register/options", {
+      token: token.token,
+    });
+    assert.equal(viaToken.status, 403);
   });
 
   it("allows the owner to perform the effective owner-only role grant", async () => {

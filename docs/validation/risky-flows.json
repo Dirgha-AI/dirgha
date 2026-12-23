@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 233,
-    "riskyFlows": 123,
+    "scannedFiles": 234,
+    "riskyFlows": 124,
     "dryRunCovered": 9,
-    "acceptedRisk": 114,
-    "acceptedRiskFromDefaults": 95,
+    "acceptedRisk": 115,
+    "acceptedRiskFromDefaults": 96,
     "unclassified": 0
   },
   "flows": [
@@ -634,6 +634,19 @@
         "mutation"
       ],
       "entryPoint": "support.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:team",
+      "file": "src/cli/subcommands/team.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "team.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."

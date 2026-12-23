@@ -1,0 +1,12 @@
+* Dirgha Lab sweep example: resistive divider, single DC operating point.
+* Double-brace placeholders below are substituted with numeric sweep
+* parameters by the external solver adapter; nothing else is rewritten.
+V1 in 0 DC {{vin}}
+R1 in out {{r1_ohms}}
+R2 out 0 {{r2_ohms}}
+.dc V1 {{vin}} {{vin}} 1
+.control
+run
+wrdata divider.csv v(out)
+.endc
+.end
