@@ -9,6 +9,7 @@ const BUILTIN_NAMES = [
   'deepseek-worker-briefing',
   'llm-training-and-inference',
   'multi-agent-coordinator',
+  'research-with-citations',
   'strict-diff-reviewer',
   'ui-ux-polish-audit',
 ];
