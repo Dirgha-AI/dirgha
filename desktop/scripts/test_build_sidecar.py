@@ -949,5 +949,266 @@ class NativeHostBundleEndToEndTest(unittest.TestCase):
         self.assertFalse(self.destination.exists())
 
 
+class CliBundlingTest(unittest.TestCase):
+    """The `dirgha` CLI copied into the frozen sidecar bundle (D-05)."""
+
+    TARGET = "x86_64-unknown-linux-gnu"
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.destination = self.root / "app-server" / "dirgha"
+        self._saved = {
+            name: os.environ.pop(name, None)
+            for name in (build.BUNDLE_CLI_ENV, build.CLI_PREBUILT_ENV)
+        }
+        self.addCleanup(self._restore_env)
+        # Keep the real resolver for the placement assertion.
+        self._real_cli_bundle_path = build.cli_bundle_path
+        patcher = mock.patch.object(
+            build, "cli_bundle_path", return_value=self.destination
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _restore_env(self) -> None:
+        for name, value in self._saved.items():
+            if value is not None:
+                os.environ[name] = value
+
+    def _prebuilt(self, size: int = build.CLI_MIN_BYTES + 1) -> Path:
+        binary = self.root / "prebuilt" / "dirgha"
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_bytes(b"\x7fELF" + b"\0" * (size - 4))
+        binary.chmod(0o755)
+        return binary
+
+    def _version_run(self, stdout: str, returncode: int = 0, stderr: str = ""):
+        return subprocess.CompletedProcess(
+            args=["dirgha", "--version"],
+            returncode=returncode,
+            stdout=stdout,
+            stderr=stderr,
+        )
+
+    def test_binary_name_covers_windows_targets(self) -> None:
+        self.assertEqual(
+            build.cli_binary_name("x86_64-pc-windows-msvc"), "dirgha.exe"
+        )
+        self.assertEqual(
+            build.cli_binary_name("x86_64-unknown-linux-gnu"), "dirgha"
+        )
+        self.assertEqual(
+            build.cli_binary_name("aarch64-apple-darwin"), "dirgha"
+        )
+
+    def test_bundle_path_is_beside_the_sidecar_executable(self) -> None:
+        # The onedir root is what Tauri ships as `app-server/`, and the Tauri
+        # shell resolves the CLI from that same resource directory.
+        self.assertEqual(
+            build.APP_SERVER_ROOT / "dirgha",
+            self._real_cli_bundle_path("x86_64-unknown-linux-gnu"),
+        )
+        self.assertEqual(
+            build.APP_SERVER_ROOT / "dirgha.exe",
+            self._real_cli_bundle_path("x86_64-pc-windows-msvc"),
+        )
+
+    def test_mode_defaults_auto_and_rejects_nonsense(self) -> None:
+        self.assertEqual(build.bundle_cli_mode(), "auto")
+        for value, expected in (
+            ("", "auto"),
+            ("auto", "auto"),
+            ("0", "off"),
+            ("false", "off"),
+            ("off", "off"),
+            ("1", "required"),
+            ("true", "required"),
+            ("required", "required"),
+        ):
+            with self.subTest(value=value), mock.patch.dict(
+                os.environ, {build.BUNDLE_CLI_ENV: value}
+            ):
+                self.assertEqual(build.bundle_cli_mode(), expected)
+        with mock.patch.dict(os.environ, {build.BUNDLE_CLI_ENV: "maybe"}):
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_cli_mode()
+        self.assertIn(build.CLI_PREBUILT_ENV, str(caught.exception))
+
+    def test_off_bundles_nothing_and_does_not_build(self) -> None:
+        with mock.patch.dict(os.environ, {build.BUNDLE_CLI_ENV: "off"}):
+            with mock.patch.object(build, "build_cli", side_effect=AssertionError):
+                with mock.patch.object(build, "verify_cli", side_effect=AssertionError):
+                    self.assertIsNone(build.bundle_cli(self.TARGET))
+        self.assertFalse(self.destination.exists())
+
+    def test_auto_without_a_cli_crate_skips_with_an_explicit_reason(self) -> None:
+        # The published CLI is the Node package, so a checkout without a
+        # `dirgha-cli` crate has nothing to build; `auto` must say so instead
+        # of failing or claiming a bundle it did not make.
+        with mock.patch.object(
+            build, "cli_crate_manifest", return_value=None
+        ), redirect_stdout(io.StringIO()) as out:
+            self.assertIsNone(build.bundle_cli(self.TARGET))
+        self.assertIn("not bundled", out.getvalue())
+        self.assertIn(build.CLI_PREBUILT_ENV, out.getvalue())
+        self.assertFalse(self.destination.exists())
+
+    def test_required_without_a_cli_crate_fails_the_build(self) -> None:
+        with mock.patch.dict(
+            os.environ, {build.BUNDLE_CLI_ENV: "1"}
+        ), mock.patch.object(build, "cli_crate_manifest", return_value=None):
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_cli(self.TARGET)
+        self.assertIn(build.CLI_PACKAGE, str(caught.exception))
+        self.assertIn(build.CLI_PREBUILT_ENV, str(caught.exception))
+
+    def test_required_without_cargo_fails_the_build(self) -> None:
+        with mock.patch.dict(
+            os.environ, {build.BUNDLE_CLI_ENV: "1"}
+        ), mock.patch.object(
+            build, "cli_crate_manifest", return_value=Path("crates/dirgha-cli/Cargo.toml")
+        ), mock.patch.object(build.shutil, "which", return_value=None):
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_cli(self.TARGET)
+        self.assertIn("cargo is not on PATH", str(caught.exception))
+
+    def test_missing_prebuilt_path_fails_closed(self) -> None:
+        with mock.patch.dict(
+            os.environ, {build.CLI_PREBUILT_ENV: str(self.root / "absent")}
+        ):
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_cli(self.TARGET)
+        self.assertIn("does not exist", str(caught.exception))
+
+    def test_prebuilt_binary_is_verified_then_copied(self) -> None:
+        binary = self._prebuilt()
+        with mock.patch.dict(
+            os.environ, {build.CLI_PREBUILT_ENV: str(binary)}
+        ), mock.patch.object(
+            build, "verify_cli", return_value="2.2.8"
+        ) as verify, redirect_stdout(io.StringIO()):
+            bundled = build.bundle_cli(self.TARGET)
+        self.assertEqual(bundled, self.destination)
+        self.assertTrue(self.destination.is_file())
+        verify.assert_called_once_with(binary)
+        if os.name != "nt":
+            self.assertTrue(os.access(self.destination, os.X_OK))
+
+    def test_truncated_prebuilt_binary_is_rejected(self) -> None:
+        binary = self._prebuilt(size=1024)
+        with mock.patch.dict(
+            os.environ, {build.CLI_PREBUILT_ENV: str(binary)}
+        ), mock.patch.object(build, "verify_cli"):
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_cli(self.TARGET)
+        self.assertIn("below the", str(caught.exception))
+        self.assertFalse(self.destination.exists())
+
+    def test_verify_cli_accepts_the_version_line(self) -> None:
+        with mock.patch.object(
+            build.subprocess, "run", return_value=self._version_run("@dirgha/code 2.2.8\n")
+        ):
+            self.assertEqual(build.verify_cli(Path("dirgha")), "2.2.8")
+
+    def test_verify_cli_checks_a_pinned_version(self) -> None:
+        with mock.patch.object(
+            build.subprocess, "run", return_value=self._version_run("@dirgha/code 2.2.1\n")
+        ):
+            with self.assertRaises(RuntimeError) as caught:
+                build.verify_cli(Path("dirgha"), expected_version="2.2.8")
+        self.assertIn("expected 2.2.8", str(caught.exception))
+
+    def test_verify_cli_rejects_a_nonzero_exit(self) -> None:
+        with mock.patch.object(
+            build.subprocess,
+            "run",
+            return_value=self._version_run("", returncode=3, stderr="boom"),
+        ):
+            with self.assertRaises(RuntimeError) as caught:
+                build.verify_cli(Path("dirgha"))
+        self.assertIn("exited 3", str(caught.exception))
+
+    def test_verify_cli_rejects_another_program(self) -> None:
+        with mock.patch.object(
+            build.subprocess, "run", return_value=self._version_run("node v24.22.3\n")
+        ):
+            with self.assertRaises(RuntimeError) as caught:
+                build.verify_cli(Path("dirgha"))
+        self.assertIn(build.CLI_VERSION_MARKER, str(caught.exception))
+
+    def test_verify_cli_reports_an_unrunnable_artifact(self) -> None:
+        with mock.patch.object(
+            build.subprocess, "run", side_effect=OSError("wrong architecture")
+        ):
+            with self.assertRaises(RuntimeError) as caught:
+                build.verify_cli(Path("dirgha"))
+        self.assertIn("cannot run", str(caught.exception))
+
+
+@unittest.skipIf(
+    os.name == "nt", "shebang stand-ins for the CLI smoke need a POSIX host"
+)
+class CliBundleEndToEndTest(unittest.TestCase):
+    """Offline end-to-end proof of the frozen-bundle `dirgha` CLI copy."""
+
+    TARGET = "x86_64-unknown-linux-gnu"
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.destination = self.root / "app-server" / "dirgha"
+        self._saved = {
+            name: os.environ.pop(name, None)
+            for name in (build.BUNDLE_CLI_ENV, build.CLI_PREBUILT_ENV)
+        }
+        self.addCleanup(self._restore_env)
+        patcher = mock.patch.object(
+            build, "cli_bundle_path", return_value=self.destination
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _restore_env(self) -> None:
+        for name, value in self._saved.items():
+            if value is not None:
+                os.environ[name] = value
+
+    def _standin(self, body: str) -> Path:
+        binary = self.root / "prebuilt" / "dirgha"
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_text(
+            f"#!{sys.executable}\n{body}\n" + "#" * build.CLI_MIN_BYTES
+        )
+        binary.chmod(0o755)
+        return binary
+
+    def test_valid_standin_is_smoked_and_placed_beside_the_sidecar(self) -> None:
+        binary = self._standin("print('@dirgha/code 2.2.8')")
+        os.environ[build.CLI_PREBUILT_ENV] = str(binary)
+        with redirect_stdout(io.StringIO()):
+            bundled = build.bundle_cli(self.TARGET)
+        self.assertEqual(bundled, self.destination)
+        self.assertTrue(self.destination.is_file())
+        if os.name != "nt":
+            self.assertTrue(os.access(self.destination, os.X_OK))
+
+    def test_a_standin_that_does_not_identify_the_cli_is_rejected(self) -> None:
+        binary = self._standin("print('something else')")
+        os.environ[build.CLI_PREBUILT_ENV] = str(binary)
+        with self.assertRaises(RuntimeError):
+            build.bundle_cli(self.TARGET)
+        self.assertFalse(self.destination.exists())
+
+    def test_a_standin_that_fails_the_smoke_is_rejected(self) -> None:
+        binary = self._standin("import sys\nsys.exit(4)")
+        os.environ[build.CLI_PREBUILT_ENV] = str(binary)
+        with self.assertRaises(RuntimeError):
+            build.bundle_cli(self.TARGET)
+        self.assertFalse(self.destination.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

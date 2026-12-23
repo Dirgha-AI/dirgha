@@ -243,6 +243,11 @@ jobs:
       # fixture. Paths are relative to desktop/ (job working directory).
       - name: Sidecar launcher-scrub parity test
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib scrub_matches_shared_parity_fixture
+      # The bundled `dirgha` CLI resolution order for the agent panel and the
+      # science inspector: explicit override, then the packaged copy beside the
+      # app-server resource, then PATH.
+      - name: Agent CLI resolution tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib agent_mailbox
       # Stdlib-only: the sidecar bundle rules, including the Rust kernel copy.
       - name: Sidecar build script tests
         run: python3 -m unittest scripts/test_build_sidecar.py -v
