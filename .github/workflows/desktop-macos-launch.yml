@@ -1,0 +1,62 @@
+name: Desktop macOS launch smoke
+
+# Process-level smoke only. tauri-driver has no macOS WebDriver, so this job
+# launches the Tauri release binary with the stub sidecar, asserts it stays up,
+# and asserts the stub receives initialize. It does not drive a window or claim
+# a launch-to-receipt flow (see .github/workflows/desktop-native.yml for Linux).
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "app_server/**"
+      - ".github/workflows/desktop-macos-launch.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-macos-launch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-launch:
+    name: macOS Tauri launch smoke
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Use npm 11
+        run: npm install -g npm@11
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+      - name: Stub self-test (harness loads under node type stripping)
+        working-directory: desktop
+        run: node scripts/run-native-e2e.mjs --stub-self-test
+      - name: Run macOS process-level launch smoke
+        working-directory: desktop
+        timeout-minutes: 35
+        env:
+          DIRGHA_MACOS_SMOKE_TIMEOUT_MS: "90000"
+        run: node scripts/run-native-e2e.mjs --rebuild --macos-process-smoke
+      - name: Upload launch smoke evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-macos-launch-smoke
+          path: desktop/test-results/native/**
+          if-no-files-found: warn
+          retention-days: 14

@@ -500,6 +500,7 @@ def test_two_app_servers_keep_session_stores_and_databases_distinct(tmp_path, mo
 
 
 def test_editor_inline_completions_are_opt_in_and_fail_closed_without_model(server):
+    rpc(server, "initialize", INITIALIZE_PARAMS)
     settings = rpc(server, "settings/read")["settings"]
     assert settings["editor"]["inlineCompletions"]["enabled"] is False
 
