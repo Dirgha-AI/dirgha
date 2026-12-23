@@ -127,6 +127,25 @@
   color: var(--text-secondary);
 }
 
+.kernelGate {
+  margin-top: 10px;
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+}
+
+.kernelGate[data-kernel-gate="allow"] {
+  color: var(--success);
+}
+
+.kernelGate[data-kernel-gate="deny"],
+.kernelGate[data-kernel-gate="kernel_unavailable"] {
+  color: var(--danger);
+}
+
+.kernelGate[data-kernel-gate="escalate"] {
+  color: var(--attention);
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

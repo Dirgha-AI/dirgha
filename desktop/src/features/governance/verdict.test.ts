@@ -5,6 +5,7 @@ import { verdictTone as traceVerdictTone } from "../controlplane/tracePresentati
 import {
   formatBound,
   isGatedStep,
+  readKernelGate,
   isRefusalVerdict,
   stepGovernance,
   turnGovernance,
@@ -355,6 +356,39 @@ describe("turnGovernance", () => {
     );
     expect(governance.verdict).toBeNull();
     expect(governance.receipt.state).toBe("missing");
+  });
+});
+
+describe("readKernelGate", () => {
+  it("reads allow, deny and escalate verdicts with reasons", () => {
+    expect(
+      readKernelGate({ verdict: { Allow: { rule_checked: "read_only" } }, allowed: true }),
+    ).toEqual({ decision: "allow", reason: "read_only", ruleId: "read_only" });
+    expect(
+      readKernelGate({
+        verdict: { Deny: { rule_id: "L2", reason: "write blocked" } },
+        allowed: false,
+      }),
+    ).toEqual({ decision: "deny", reason: "write blocked", ruleId: "L2" });
+    expect(
+      readKernelGate({ verdict: { DenyTimeout: { waited_ms: 5000 } }, allowed: false }),
+    ).toMatchObject({ decision: "escalate" });
+    expect(
+      readKernelGate({ verdict: { DissentFreeze: { dissenting_verifiers: 2 } } }),
+    ).toMatchObject({ decision: "escalate", reason: "2 verifier(s) dissented" });
+  });
+
+  it("reads the kernel_unavailable error honestly and ignores non-verdicts", () => {
+    expect(
+      readKernelGate({
+        error: { code: "kernel_unavailable", message: "host not available" },
+      }),
+    ).toEqual({ decision: "kernel_unavailable", reason: "host not available", ruleId: null });
+    expect(readKernelGate({ code: "kernel_unavailable", message: "missing" })).toMatchObject({
+      decision: "kernel_unavailable",
+    });
+    expect(readKernelGate({ verdict: "ALLOW" })).toBeNull();
+    expect(readKernelGate(null)).toBeNull();
   });
 });
 

@@ -58,6 +58,59 @@ def _resolve_kernel_binary() -> str | None:
     return None
 
 
+class KernelUnavailable(RuntimeError):
+    """The kernel process is missing, exited, or did not answer."""
+
+    code = "kernel_unavailable"
+
+
+class KernelToolError(RuntimeError):
+    """The kernel answered a tool call with a JSON-RPC error."""
+
+    code = "kernel_tool_error"
+
+    def __init__(self, tool: str, message: str, error: Any = None) -> None:
+        super().__init__(message)
+        self.tool = tool
+        self.error = error
+
+
+def _decode_tool_result(tool: str, result: Any) -> Any:
+    """Unwrap the MCP `content` envelope returned by `tools/call`."""
+    if not isinstance(result, dict):
+        return result
+    if result.get("isError") is True:
+        raise KernelToolError(tool, f"kernel tool {tool} failed")
+    content = result.get("content")
+    if isinstance(content, list):
+        texts = [
+            item.get("text")
+            for item in content
+            if isinstance(item, dict) and isinstance(item.get("text"), str)
+        ]
+        for text in texts:
+            try:
+                return json.loads(text)
+            except json.JSONDecodeError:
+                continue
+        if texts:
+            return {"text": texts[0]}
+    return result
+
+
+def run_gate_check(
+    kernel: Any, arguments: dict[str, Any], tool: str = "lokahi_verify_action"
+) -> Any:
+    """Run a gate tool on any kernel client; raise when it is unavailable."""
+    invoke = getattr(kernel, "invoke", None)
+    if callable(invoke):
+        return invoke(tool, arguments)
+    result = kernel.call(tool, arguments)
+    if result is None:
+        raise KernelUnavailable("dirgha-native-host is not available")
+    return result
+
+
 class KernelClient:
     def __init__(self, binary: str | None = None, timeout: float = 30.0) -> None:
         resolved = binary or _resolve_kernel_binary()
@@ -78,10 +131,11 @@ class KernelClient:
             except OSError:
                 self._proc = None
 
-    def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
-        """One `tools/call`; None when the kernel is unavailable or errors."""
+    def request(self, tool: str, arguments: dict[str, Any]) -> Any:
+        """One strict `tools/call`; raises instead of returning a silent None."""
         if not self._proc or not self._proc.stdin or not self._proc.stdout:
-            return None
+            self.available = False
+            raise KernelUnavailable("dirgha-native-host is not available")
         with self._lock:
             self._next_id += 1
             request = {
@@ -94,19 +148,44 @@ class KernelClient:
                 self._proc.stdin.write(json.dumps(request) + "\n")
                 self._proc.stdin.flush()
                 line = self._proc.stdout.readline()
-            except (OSError, ValueError):
+            except (OSError, ValueError) as error:
                 self.available = False
-                return None
+                raise KernelUnavailable(f"dirgha-native-host failed: {error}") from error
             if not line:
                 self.available = False
-                return None
+                raise KernelUnavailable("dirgha-native-host exited before answering")
             try:
                 response = json.loads(line)
-            except json.JSONDecodeError:
-                return None
+            except json.JSONDecodeError as error:
+                raise KernelToolError(tool, f"invalid kernel response: {error}") from error
+            if not isinstance(response, dict):
+                raise KernelToolError(tool, "invalid kernel response")
             if "error" in response:
-                return None
+                error = response["error"]
+                message = (
+                    error.get("message")
+                    if isinstance(error, dict) and isinstance(error.get("message"), str)
+                    else str(error)
+                )
+                raise KernelToolError(tool, message, error)
             return response.get("result")
+
+    def invoke(self, tool: str, arguments: dict[str, Any]) -> Any:
+        """Run one tool and return its decoded JSON payload."""
+        return _decode_tool_result(tool, self.request(tool, arguments))
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
+        """One `tools/call`; None when the kernel is unavailable or errors."""
+        try:
+            return self.request(tool, arguments)
+        except (KernelUnavailable, KernelToolError):
+            return None
+
+    def gate_check(
+        self, arguments: dict[str, Any], tool: str = "lokahi_verify_action"
+    ) -> Any:
+        """Run the local kernel gate; raises KernelUnavailable when unreachable."""
+        return self.invoke(tool, arguments)
 
     def close(self) -> None:
         if self._proc:
