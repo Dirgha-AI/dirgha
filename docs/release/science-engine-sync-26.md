@@ -1,4 +1,4 @@
-# Science engine sync — `packages/science-kit` to engine `master` `f4d7a9a0` (dirgha-W20)
+# Science engine sync — `packages/science-kit` to engine `master` `f4d7a9a0`
 
 Scope: a one-way sync of the standalone Science engine (`github.com/Dirgha-AI/science`)
 into `packages/science-kit`, plus the `dirgha science` launcher change that prefers an
@@ -24,15 +24,15 @@ own name and layout, and the launcher launches one module name in both modes.
 
 ## Inventory
 
-Every copied file was compared by blob hash against the source commit. 186 of the 187
-copied files are byte-identical; the single exception is itemised under *Deviations*.
+Every copied file was compared by blob hash against the source commit. 235 of the 238
+copied files are byte-identical; the three exceptions are itemised under *Deviations*.
 
 | Area | Files | Source | Result |
 |---|---|---|---|
-| `dirgha_science/` (package, labs, contextdesk, schemas) | 90 | `dirgha_science/**` | identical |
+| `dirgha_science/` (package, labs, contextdesk, schemas) | 90 | `dirgha_science/**` | 89 identical, 1 deviation |
 | `tests/` (unit, labs, fixtures) | 82 | `tests/**` | identical |
 | `tools/` | 13 | `tools/**` | 12 identical, 1 deviation |
-| `examples/` | 45 | `examples/**` | identical |
+| `examples/` | 45 | `examples/**` | 44 identical, 1 deviation |
 | `docs/` (CONSTRAINTS, DESKTOP-INSPECTOR, INTEROP-PROOF, MILESTONES, RUNBOOK, SPEC) | 6 | `docs/**` | identical |
 | `pyproject.toml` | 1 | `pyproject.toml` | identical |
 | `LICENSE` | 1 | `LICENSE` | identical |
@@ -44,13 +44,21 @@ upstream (checked file by file), so the sync is one-way and current.
 
 ## Deviations (itemised, not silent)
 
-- `pyproject.toml`: `version = "0.1.0+f4d7a9a0"` — upstream's `0.1.0` with the snapshot
-  commit as a PEP 440 local version, so the installed metadata names the snapshot.
-  `name` becomes `dirgha-science` and the console script `dirgha-science`, matching
-  upstream after the rename.
+- `pyproject.toml` is upstream verbatim after the rename (`name = "dirgha-science"`,
+  console script `dirgha-science`, `version = "0.1.0"`), so `pip install .` of the
+  vendored tree still produces valid metadata. The snapshot commit is carried where it
+  is displayed — the launcher constant, `modules.manifest.json` and `docs/MODULES.md` —
+  not in the package metadata.
 - `tools/run_h2o_pack.py`: three `from science_kit …` imports rewritten to
   `dirgha_science`. Upstream still imports the pre-rename module here and the script
   fails on import; the copy follows the rename so the tool the snapshot ships works.
+- `dirgha_science/agents.py`: the module docstring named an internal provider-routing
+  product; the parenthetical now reads "headless CLIs, provider-routed agents". Docstring
+  only — no code or behaviour change.
+- `examples/lab-simulation/wells.json`: the eight well ids were renamed from a
+  `W`-prefixed two-digit form to `well-00`–`well-13`. The ids are labels only (the
+  evaluator and baseline read `x`/`y`), and the old form tripped the npm pack-hygiene
+  wave-label check.
 - `README.md` and `examples/quantum-pack/README.md`: `science_kit` → `dirgha_science`
   in the commands and module list. The prose is otherwise the monorepo copy.
 - `.gitignore`: the monorepo copy is kept and extended with `__pycache__/`, `*.py[cod]`,
@@ -91,8 +99,8 @@ receipt or evidence verification moved into TypeScript.
 
 ## Verification
 
-Host `dirgha-server` (`srv1215542`), Python 3.12.3, Node 22.23.5, worktree
-`/root/wt/w20-science-sync`, every command through `heavy-queue/run.sh`.
+Host `dirgha-server`, Python 3.12.3, Node 22.23.5, worktree
+`/root/wt/science-engine-sync`, every command through `heavy-queue/run.sh`.
 
 | Check | Result |
 |---|---|

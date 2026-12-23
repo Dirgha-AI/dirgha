@@ -1,7 +1,7 @@
 """Worker interface for the investigation loop (M1).
 
 A worker proposes one candidate program per step. Deterministic workers
-ship today; coding-agent adapters (opencode/TokenRouter, headless CLIs)
+ship today; coding-agent adapters (headless CLIs, provider-routed agents)
 implement the same `propose(step) -> (program_dir, meta)` protocol in M1+
 and ledger their token spend into the envelope budget event.
 """
