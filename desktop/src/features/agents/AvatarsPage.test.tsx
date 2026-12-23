@@ -1173,18 +1173,34 @@ describe("avatars surface — control-plane connected mode", () => {
     expect(within(roster).getByText("Dirgha Engineer")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Delete Avatar" }));
     expect(cp.deleteAvatar).not.toHaveBeenCalled();
+    // The two-step confirm is its own state: wait for the warning and the
+    // confirm control to be rendered, and let any pending detail read settle,
+    // before clicking through it.
     expect(
-      screen.getByText(/Delete Dirgha Engineer and its instruction history\?/),
+      await screen.findByText(
+        /Delete Dirgha Engineer and its instruction history\?/,
+        undefined,
+        { timeout: 5_000 },
+      ),
     ).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
-    await waitFor(() =>
-      expect(cp.deleteAvatar).toHaveBeenCalledWith("ws-1", "avt_1"),
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Confirm delete" }, { timeout: 5_000 }),
     );
-    await waitFor(() =>
-      expect(within(roster).queryByText("Dirgha Engineer")).toBeNull(),
+    await waitFor(
+      () => expect(cp.deleteAvatar).toHaveBeenCalledWith("ws-1", "avt_1"),
+      { timeout: 5_000 },
     );
-    expect(within(roster).getByText("Arniko Verifier")).toBeTruthy();
+    // The roster is re-read from the control plane after the delete; assert on
+    // the live roster node each attempt rather than a captured one.
+    await waitFor(
+      () => {
+        const current = screen.getByTestId("workspace-avatar-roster");
+        expect(within(current).queryByText("Dirgha Engineer")).toBeNull();
+        expect(within(current).getByText("Arniko Verifier")).toBeTruthy();
+      },
+      { timeout: 5_000 },
+    );
   });
 
   it("shows a loading status while the workspace roster read is pending", async () => {
