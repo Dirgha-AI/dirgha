@@ -4,6 +4,7 @@
   "fps": 50,
   "total_episodes": 1,
   "total_frames": 140,
+  "chunks_size": 1000,
   "data_path": "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
   "video_path": "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4",
   "features": {
@@ -11,14 +12,63 @@
       "dtype": "float32",
       "shape": [
         6
+      ],
+      "names": [
+        "shoulder_pan",
+        "shoulder_lift",
+        "elbow_flex",
+        "wrist_flex",
+        "wrist_roll",
+        "gripper_jaw"
       ]
     },
     "action": {
       "dtype": "float32",
       "shape": [
         6
+      ],
+      "names": [
+        "shoulder_pan",
+        "shoulder_lift",
+        "elbow_flex",
+        "wrist_flex",
+        "wrist_roll",
+        "gripper_jaw"
       ]
     },
-    "episode_trace_blake3": "blake3_default_trace"
-  }
+    "timestamp": {
+      "dtype": "float32",
+      "shape": [
+        1
+      ]
+    },
+    "frame_index": {
+      "dtype": "int64",
+      "shape": [
+        1
+      ]
+    },
+    "episode_index": {
+      "dtype": "int64",
+      "shape": [
+        1
+      ]
+    },
+    "index": {
+      "dtype": "int64",
+      "shape": [
+        1
+      ]
+    },
+    "episode_trace_blake3": {
+      "dtype": "string",
+      "shape": [
+        1
+      ],
+      "trace": "blake3 over float32le(observation.state || action) per frame, rolling"
+    }
+  },
+  "synthetic": true,
+  "generator": "plugins/robotics-physical-ai/scripts/make_lerobot_episode.py",
+  "no_video": "no camera stream is recorded; video_path is reserved, not written"
 }
