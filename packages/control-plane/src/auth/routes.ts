@@ -30,6 +30,7 @@ import {
   verifyTotp,
 } from "./mfa.ts";
 import { assertPasswordPolicy, hashPassword, verifyPassword } from "./passwords.ts";
+import { registerWebAuthnRoutes } from "./webauthn.ts";
 import {
   clearSessionCookies,
   csrfCookie,
@@ -337,4 +338,6 @@ export function registerAuthRoutes(router: Router, ctx: AppContext): void {
   // Enroll/activate/status/disable and the second login step live beside the
   // TOTP helpers they use; this module owns the password step that gates them.
   registerMfaRoutes(router, ctx);
+  // Passkey enrolment and assertion, off unless DIRGHA_WEBAUTHN_STEP_UP_ENABLED=1.
+  registerWebAuthnRoutes(router);
 }

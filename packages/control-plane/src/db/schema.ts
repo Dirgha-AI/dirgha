@@ -2102,6 +2102,35 @@ export const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX IF NOT EXISTS approval_votes_ticket_nonce_idx
     ON approval_votes(ticket_nonce) WHERE ticket_nonce IS NOT NULL;
   `,
+  `
+  -- WebAuthn (passkey) step-up. A credential row holds only public material:
+  -- the ES256 public key as SPKI DER (base64url), the COSE algorithm and the
+  -- authenticator's signature counter. A challenge row is a single-use,
+  -- TTL-bound registration or assertion challenge keyed by the SHA-256 of the
+  -- challenge value, so reading the database never yields a redeemable one.
+  -- Additive and forward-only.
+  CREATE TABLE IF NOT EXISTS webauthn_credentials (
+    id              TEXT PRIMARY KEY,
+    user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    public_key_spki TEXT NOT NULL,
+    algorithm       INTEGER NOT NULL,
+    sign_count      INTEGER NOT NULL DEFAULT 0,
+    label           TEXT,
+    transports      TEXT NOT NULL DEFAULT '[]',
+    created_at      TEXT NOT NULL,
+    last_used_at    TEXT
+  );
+  CREATE INDEX IF NOT EXISTS webauthn_credentials_user_idx ON webauthn_credentials(user_id);
+
+  CREATE TABLE IF NOT EXISTS webauthn_challenges (
+    token_hash TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose    TEXT NOT NULL CHECK (purpose IN ('register','step_up')),
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS webauthn_challenges_expires_idx ON webauthn_challenges(expires_at);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

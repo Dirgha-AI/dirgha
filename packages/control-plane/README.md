@@ -433,15 +433,19 @@ The step-up endpoint accepts exactly one of two proofs:
   toward the same lockout buckets, and an account with no TOTP enrolled is
   refused with `400 totp_not_enrolled` instead of blaming the code.
 
-A deployment that needs WebAuthn, passkeys or a signed ticket injects a
-`StepUpVerifier` (`createApp({ stepUpVerifier })`). When one is configured it
+With `DIRGHA_WEBAUTHN_STEP_UP_ENABLED=1` the server injects the in-tree passkey
+verifier: `/api/v1/auth/webauthn/*` enrols an ES256 credential and verifies an
+assertion as a `webauthn` step-up proof, while `totp` keeps the built-in RFC
+6238 check. A deployment that needs a signed ticket or another scheme injects
+its own `StepUpVerifier` (`createApp({ stepUpVerifier })`). When one is
+configured it
 must return literal `true` for every approval that requires step-up — missing
 proof, a rejection, a throw or a non-boolean refuses with `403
 step_up_required` (`reason: proof_required | verifier_rejected |
 verifier_error`). Injection only adds a requirement: the session freshness
-check above is never skipped. The default in-tree hook remains the historical
-presence/shape check for an approval's own `stepUp.required`; no WebAuthn
-verifier ships in this package.
+check above is never skipped. Without an injected verifier the historical
+presence/shape check still applies to an approval's own `stepUp.required`, and
+`totp` is checked by the built-in RFC 6238 verifier.
 
 Approval decision step-up proofs also have a durable per-user lockout in the
 same `login_lockouts` table under the distinct `approval-stepup:<userId>` bucket
@@ -478,9 +482,9 @@ control-plane approval decision step-up proofs on approve (including an
 injected `StepUpVerifier`), under separate `email:`/`ip:` and
 `approval-stepup:<userId>` buckets. Non-coverage: OAuth/OIDC/SCIM logins are
 not counted here, approval proofs have no IP bucket, the local CLI approval
-store is not rate-limited, there is no account-unlock UI, no WebAuthn/passkey
-verifier ships in-tree, and the lockout table is pruned only by the retention
-sweep when enabled.
+store is not rate-limited, there is no account-unlock UI, the passkey verifier
+has no browser-authenticator test in CI, and the lockout table is pruned only by
+the retention sweep when enabled.
 
 ## Pilot OS
 
@@ -1003,5 +1007,5 @@ ring the historic server-signed vote path is unchanged: the server signs the
 vote with the workspace key and no approver ticket is verified. An approver
 mints a ticket with `dirgha policy approve --tool=<tool> --input='<json>'
 --key=<approver.private.pem> --approver=<approver-id>`. Non-coverage:
-no in-tree ticket minting UI, SAML, WebAuthn, HA and encryption-at-rest remain
-out of scope.
+no in-tree ticket minting UI, SAML, passkey sign-in, HA and encryption-at-rest
+remain out of scope.

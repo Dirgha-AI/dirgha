@@ -134,6 +134,12 @@ function seedEveryTable(repo: Repository): { userId: string; workspaceId: string
       token, userId, expires, ago(1),
     );
   }
+  for (const [token, expires] of [["wch_old", hoursAgo(2)], ["wch_live", hoursAhead(1)]] as const) {
+    insert(
+      "INSERT INTO webauthn_challenges (token_hash, user_id, purpose, expires_at, created_at) VALUES (?,?,?,?,?)",
+      token, userId, "step_up", expires, ago(1),
+    );
+  }
   for (const [id, expires] of [["pair_old", hoursAgo(2)], ["pair_live", hoursAhead(1)]] as const) {
     insert(
       `INSERT INTO pairing_codes (id, code_hash, user_id, device_name, created_at, expires_at)
@@ -249,6 +255,7 @@ test("sweep removes dead rows across every covered table and keeps younger and l
       run_shares: 1,
       oauth_states: 1,
       mfa_challenges: 1,
+      webauthn_challenges: 1,
       pairing_codes: 1,
       shared_project_presence: 1,
       idempotency_keys: 1,
@@ -272,6 +279,8 @@ test("sweep removes dead rows across every covered table and keeps younger and l
     assert.equal(count("SELECT COUNT(*) AS n FROM run_shares WHERE id = 'shr_live'"), 1);
     assert.equal(count("SELECT COUNT(*) AS n FROM oauth_states WHERE state_hash = 'oauth_live'"), 1);
     assert.equal(count("SELECT COUNT(*) AS n FROM mfa_challenges WHERE token_hash = 'mfa_live'"), 1);
+    assert.equal(count("SELECT COUNT(*) AS n FROM webauthn_challenges WHERE token_hash = 'wch_old'"), 0);
+    assert.equal(count("SELECT COUNT(*) AS n FROM webauthn_challenges WHERE token_hash = 'wch_live'"), 1);
     assert.equal(count("SELECT COUNT(*) AS n FROM pairing_codes WHERE id = 'pair_live'"), 1);
     assert.equal(count("SELECT COUNT(*) AS n FROM shared_project_presence WHERE surface = 'cli'"), 1);
     assert.equal(count("SELECT COUNT(*) AS n FROM idempotency_keys WHERE key_hash = 'idem_live'"), 1);
@@ -287,7 +296,7 @@ test("sweep removes dead rows across every covered table and keeps younger and l
 
     // Every removed table wrote a journal row under its own cutoff.
     const journal = repo.listRetentionJournal(100);
-    assert.equal(journal.length, 15);
+    assert.equal(journal.length, 16);
     const byTable = new Map(journal.map((row) => [row.table, row]));
     assert.equal(byTable.get("sessions")?.cutoffIso, ago(30));
     assert.equal(byTable.get("oauth_states")?.cutoffIso, hoursAgo(1));
