@@ -32,6 +32,10 @@ import {
 } from "../workbench/ghostText";
 import type { NextEditConfig } from "../nextEdit/useNextEdit";
 import { BrowserUsePanel } from "../browser/BrowserUsePanel";
+import {
+  createTauriBrowserBridge,
+  hasTauriHost,
+} from "../browser/tauriBrowserBridge";
 import { ComputerUsePanel } from "../computer/ComputerUsePanel";
 import { createSavvyBrowserBridge } from "../computer/savvyBrowserAdapter";
 import type { SavvyTaskClient } from "../computer/savvyClient";
@@ -178,6 +182,11 @@ export function InspectorView({
   const savvyBrowserBridge = useMemo(
     () => (savvyClient ? createSavvyBrowserBridge(savvyClient) : undefined),
     [savvyClient],
+  );
+  // In the Tauri shell the browser-use panel drives a native child webview.
+  const desktopBrowserBridge = useMemo(
+    () => (hasTauriHost() ? createTauriBrowserBridge() : undefined),
+    [],
   );
   const selected = items.find((item) => item.id === selectedItemId) ?? null;
   const dirty = workbench.tabs.some(isTabDirty);
@@ -374,7 +383,9 @@ export function InspectorView({
             artifacts={artifacts}
           />
         ) : null}
-        {tab === "browser" ? <BrowserUsePanel bridge={savvyBrowserBridge} /> : null}
+        {tab === "browser" ? (
+          <BrowserUsePanel bridge={desktopBrowserBridge ?? savvyBrowserBridge} />
+        ) : null}
         {tab === "computer" ? <ComputerUsePanel client={savvyClient} /> : null}
         {tab === "browser" ? <BrowserUsePanel /> : null}
         {tab === "tests" ? (
