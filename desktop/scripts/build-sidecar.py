@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -159,6 +160,32 @@ BUNDLE_NATIVE_HOST_ENV = "DIRGHA_BUNDLE_NATIVE_HOST"
 NATIVE_HOST_PREBUILT_ENV = "DIRGHA_NATIVE_HOST_BIN"
 #: Floor that catches a truncated download/copy without guessing at real sizes.
 NATIVE_HOST_MIN_BYTES = 64 * 1024
+
+# --- `dirgha` CLI executable ---------------------------------------------------
+# The agent panel (`desktop/src-tauri/src/agent_mailbox.rs`) and the science
+# inspector (`desktop/src-tauri/src/science_runs.rs`) both run `dirgha ...`
+# through one shared spawn path. A packaged app has no `dirgha` on PATH, so the
+# CLI executable is copied into the onedir root beside the sidecar executable,
+# which Tauri ships as the `app-server/` resource — the same placement and
+# resolution `app_server/kernel.py` uses for `dirgha-native-host`.
+#
+# The published CLI is the Node package `@dirgha/code`, so a build without a
+# native CLI artifact must not silently claim one: `DIRGHA_BUNDLE_CLI` selects
+# the behaviour, every outcome is printed, and a requested bundle that cannot be
+# produced fails the build.
+CLI_PACKAGE = "dirgha-cli"
+CLI_BINARY = "dirgha"
+#: `auto` (default): build when a `dirgha-cli` crate and cargo exist, otherwise
+#: print why and continue. `off`: do not bundle. `1`/`required`: build or fail. A
+#: path in `DIRGHA_CLI_BIN` is copied as a prebuilt artifact and fails closed.
+BUNDLE_CLI_ENV = "DIRGHA_BUNDLE_CLI"
+#: Explicit prebuilt binary path; implies bundling regardless of the mode above.
+CLI_PREBUILT_ENV = "DIRGHA_CLI_BIN"
+#: Floor that catches a truncated download/copy without guessing at real sizes.
+CLI_MIN_BYTES = 64 * 1024
+#: `dirgha --version` prints `@dirgha/code <version>`; the marker is what the
+#: build smokes an artifact against before copying it into the bundle.
+CLI_VERSION_MARKER = "@dirgha/code"
 
 
 def target_triple() -> str:
@@ -570,6 +597,167 @@ def bundle_native_host(target: str) -> Path | None:
     return destination
 
 
+def cli_binary_name(target: str) -> str:
+    return sidecar_binary_name(target, CLI_BINARY)
+
+
+def cli_bundle_path(target: str) -> Path:
+    """Where the `dirgha` CLI lands inside the frozen onedir bundle.
+
+    The onedir root beside the sidecar executable is intentional: the Tauri
+    shell resolves the packaged copy from the `app-server/` resource directory
+    (``desktop/src-tauri/src/agent_mailbox.rs``), mirroring how
+    ``app_server/kernel.py`` finds ``dirgha-native-host`` beside ``sys.executable``.
+    """
+    return APP_SERVER_ROOT / cli_binary_name(target)
+
+
+def bundle_cli_mode() -> str:
+    """Read ``DIRGHA_BUNDLE_CLI`` and return ``auto``, ``off`` or ``required``."""
+    raw = (os.environ.get(BUNDLE_CLI_ENV) or "").strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return "off"
+    if raw in ("1", "true", "yes", "on", "required", "require"):
+        return "required"
+    if raw in ("", "auto"):
+        return "auto"
+    raise RuntimeError(
+        f"invalid {BUNDLE_CLI_ENV}={raw!r}: use auto, off, required, "
+        f"or put a prebuilt binary path in {CLI_PREBUILT_ENV}"
+    )
+
+
+def cli_crate_manifest() -> Path | None:
+    """The crate manifest that builds the ``dirgha`` binary, when the repo has one."""
+    for candidate in sorted((REPOSITORY_ROOT / "crates").glob("*/Cargo.toml")):
+        try:
+            text = candidate.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if re.search(rf'^name\s*=\s*"{re.escape(CLI_PACKAGE)}"', text, re.MULTILINE):
+            return candidate
+    return None
+
+
+def build_cli(target: str) -> Path:
+    """Build the ``dirgha`` CLI in release mode for ``target``."""
+    manifest = cli_crate_manifest()
+    if manifest is None:
+        raise RuntimeError(
+            f"no `{CLI_PACKAGE}` crate in this checkout builds a `{CLI_BINARY}` "
+            f"binary; the published CLI is the Node package {CLI_VERSION_MARKER}. "
+            f"Set {CLI_PREBUILT_ENV} to a self-contained `{CLI_BINARY}` "
+            f"executable or set {BUNDLE_CLI_ENV}=off."
+        )
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        raise RuntimeError(
+            f"{BUNDLE_CLI_ENV} requested the `{CLI_BINARY}` CLI but cargo is not "
+            f"on PATH. Install Rust, set {CLI_PREBUILT_ENV} to a prebuilt "
+            f"binary, or set {BUNDLE_CLI_ENV}=off."
+        )
+    command = [cargo, "build", "--release", "--package", CLI_PACKAGE, "--bin", CLI_BINARY]
+    if target != _rustc_host_triple():
+        # Cross build: cargo namespaces the output under target/<triple>/.
+        command.extend(("--target", target))
+        output = REPOSITORY_ROOT / "target" / target / "release" / cli_binary_name(target)
+    else:
+        output = REPOSITORY_ROOT / "target" / "release" / cli_binary_name(target)
+    subprocess.run(command, cwd=REPOSITORY_ROOT, check=True)
+    if not output.is_file():
+        raise RuntimeError(f"cargo did not produce {output}")
+    return output
+
+
+def verify_cli(binary: Path, expected_version: str | None = None) -> str:
+    """Prove the artifact is the real ``dirgha`` CLI before copying it.
+
+    Returns the version it reported. ``expected_version`` is only checked when
+    the caller pins one: the bundle is allowed to drift from the repository's
+    ``package.json``, but it must at least identify itself as the CLI.
+    """
+    try:
+        completed = subprocess.run(
+            [str(binary), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        # A prebuilt artifact without an execute bit (or the wrong architecture)
+        # fails at spawn time. Report it as a bundling failure with the reason
+        # instead of leaking a bare OSError out of the build.
+        raise RuntimeError(f"cannot run {binary} --version: {error}") from error
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"{binary} --version exited {completed.returncode}: "
+            f"{completed.stderr.strip()[-500:]}"
+        )
+    lines = [line for line in completed.stdout.splitlines() if line.strip()]
+    fields = lines[0].split() if lines else []
+    if len(fields) < 2 or fields[0] != CLI_VERSION_MARKER:
+        raise RuntimeError(
+            f"{binary} --version did not identify {CLI_VERSION_MARKER}: "
+            f"{completed.stdout.strip()[:200]!r}"
+        )
+    version = fields[1]
+    if expected_version is not None and version != expected_version:
+        raise RuntimeError(
+            f"{binary} is {CLI_VERSION_MARKER} {version}, expected "
+            f"{expected_version}; refusing to bundle a mismatched CLI"
+        )
+    return version
+
+
+def bundle_cli(target: str) -> Path | None:
+    """Copy or build the ``dirgha`` CLI into the frozen bundle.
+
+    Returns the bundled path, or ``None`` when bundling is not requested. A
+    requested bundle that cannot be produced raises instead of leaving the
+    packaged app without the CLI the agent panel and science inspector spawn.
+    """
+    prebuilt = (os.environ.get(CLI_PREBUILT_ENV) or "").strip()
+    mode = bundle_cli_mode()
+    if mode == "off" and not prebuilt:
+        print(
+            f"[cli] not bundled ({BUNDLE_CLI_ENV} is off); a packaged build will "
+            f"only reach a `{CLI_BINARY}` that happens to be on PATH. Set "
+            f"{BUNDLE_CLI_ENV}=1 to bundle it."
+        )
+        return None
+
+    if prebuilt:
+        source = Path(prebuilt).expanduser()
+        if not source.is_file():
+            raise RuntimeError(f"{CLI_PREBUILT_ENV} does not exist: {source}")
+        origin = f"{CLI_PREBUILT_ENV}={source}"
+    else:
+        try:
+            source = build_cli(target)
+        except RuntimeError as error:
+            if mode == "auto":
+                print(f"[cli] not bundled: {error}")
+                return None
+            raise
+        origin = "cargo build --release"
+
+    size = source.stat().st_size
+    if size < CLI_MIN_BYTES:
+        raise RuntimeError(
+            f"{source} is {size} bytes, below the {CLI_MIN_BYTES}-byte floor; "
+            "refusing to bundle a truncated binary"
+        )
+    version = verify_cli(source)
+    destination = cli_bundle_path(target)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
+    if os.name != "nt":
+        destination.chmod(0o755)
+    print(f"[cli] bundled {origin} ({CLI_VERSION_MARKER} {version}) -> {destination}")
+    return destination
+
+
 def neutralise_vendored_source() -> Path:
     """Generate the neutralised `app_server/_upstream` copy for this build.
 
@@ -657,6 +845,10 @@ def main() -> int:
     # Rust kernel, copied into the onedir root beside the sidecar so
     # `app_server/kernel.py` resolves the packaged copy first.
     bundle_native_host(target)
+    # `dirgha` CLI, copied into the same onedir root so the Tauri shell's
+    # `cli_program()` finds it before PATH for the agent panel and the science
+    # inspector.
+    bundle_cli(target)
     print(binary)
     return 0
 
