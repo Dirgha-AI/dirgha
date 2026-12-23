@@ -14,7 +14,9 @@ Capabilities:
 """
 
 import argparse
+import hashlib
 import html
+import importlib.util
 import json
 import math
 import os
@@ -22,6 +24,7 @@ import re
 import secrets
 import sys
 import tempfile
+import time
 import mujoco
 import numpy as np
 
@@ -564,6 +567,479 @@ def write_interactive_canvas_replay_html(
         os.fsync(f.fileno())
 
 
+# --- Policy contract, loader and conformance pack ---------------------------
+#
+# A policy is a Python module inside the workspace that defines
+# `act(observation) -> [horizon, dof]`, described by the `policy.json` contract
+# in the same directory. The contract is the source of the
+# `dirgha_policy_load` response; no model call is involved. The module's
+# SHA-256 is prefixed to the evaluation trace material, so the host's
+# `repro_hash` commits to the exact policy code that produced the trace.
+#
+# Loading never leaves the workspace and never installs a backend: the optional
+# LeRobot adapter fails with `policy_backend_missing` when LeRobot is absent,
+# rather than reporting a score from a policy that was never run.
+
+POLICY_SCHEMA = "dirgha.robot_policy/v1"
+POLICY_TASK_SCHEMA = "dirgha.policy_task/v1"
+POLICY_CONFORMANCE_SCHEMA = "dirgha.policy_conformance/v1"
+POLICY_MAX_MODULE_BYTES = 2 * 1024 * 1024
+POLICY_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+POLICY_TARGET_TOLERANCE_M = 0.08
+POLICY_SERVO_KP = 6.0
+POLICY_SERVO_KD = 2.2
+POLICY_BACKENDS = ("python", "lerobot")
+POLICY_ACTION_KINDS = ("joint_position",)
+POLICY_CONTRACT_FIELDS = {
+    "schema", "id", "description", "backend", "observation", "action",
+    "chunk_horizon", "control_hz", "normalisation", "dof", "checkpoint",
+}
+POLICY_CONTRACT_REQUIRED = POLICY_CONTRACT_FIELDS - {"checkpoint"}
+POLICY_TASKS = {
+    "reach_v1": {"target_xy": (0.45, 0.35), "start": "random", "steps": 200, "tolerance_m": POLICY_TARGET_TOLERANCE_M},
+    "trivial_v1": {"target_xy": (0.75, 0.0), "start": "home", "steps": 80, "tolerance_m": POLICY_TARGET_TOLERANCE_M},
+}
+POLICY_CONFORMANCE_TABLE = (
+    {"policy": "hold", "task": "trivial_v1", "verdict": "PASS", "failure_mode": "NONE"},
+    {"policy": "hold", "task": "reach_v1", "verdict": "FAIL", "failure_mode": "TARGET_MISSED"},
+    {"policy": "scripted_reacher", "task": "reach_v1", "verdict": "PASS", "failure_mode": "NONE"},
+    {"policy": "random", "task": "reach_v1", "verdict": "FAIL", "failure_mode": "TARGET_MISSED"},
+    {"policy": "overspeed", "task": "reach_v1", "verdict": "FAIL", "failure_mode": "JOINT_VELOCITY_EXCEEDED"},
+)
+
+
+class PolicyError(Exception):
+    """A named refusal: `reason` is a stable token, `detail` is for humans."""
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        super().__init__(detail or reason)
+        self.reason = reason
+        self.detail = detail or reason
+
+
+def _sha256_file(path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _workspace_root(workspace_root=None):
+    from pathlib import Path
+
+    return Path(workspace_root).resolve() if workspace_root is not None else Path.cwd().resolve()
+
+
+def resolve_policy_module(policy_ref: str, workspace_root=None):
+    """Resolve a policy id or module path to a file, refusing anything outside the workspace."""
+    from pathlib import Path
+
+    root = _workspace_root(workspace_root)
+    if not isinstance(policy_ref, str) or not policy_ref.strip():
+        raise PolicyError("policy_not_found", "policy reference must be a non-empty string")
+    ref = policy_ref.strip()
+    if ref.endswith(".py") or "/" in ref or "\\" in ref:
+        candidate = Path(ref)
+        if not candidate.is_absolute():
+            candidate = root / candidate
+    else:
+        if not POLICY_ID_PATTERN.match(ref):
+            raise PolicyError("policy_not_found", f"policy id {ref!r} must match {POLICY_ID_PATTERN.pattern}")
+        candidate = root / "data" / "robots" / "policies" / ref / "policy.py"
+    resolved = candidate.resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError:
+        raise PolicyError(
+            "policy_module_outside_workspace",
+            f"{policy_ref!r} resolves to {resolved}, which is outside the workspace {root}",
+        ) from None
+    if not resolved.is_file():
+        raise PolicyError("policy_module_missing", f"no policy module at {resolved}")
+    return resolved
+
+
+def _shape_from(value, label: str):
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(isinstance(item, int) and not isinstance(item, bool) and 0 < item <= 4096 for item in value)
+    ):
+        raise PolicyError("policy_contract_invalid", f"{label} must be a non-empty list of positive integers")
+    return list(value)
+
+
+def read_policy_contract(contract_path) -> dict:
+    """Read and strictly validate the `policy.json` next to a policy module."""
+    try:
+        raw = json.loads(contract_path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise PolicyError("policy_contract_missing", f"{contract_path}: {exc}") from exc
+    except ValueError as exc:
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: expected a JSON object")
+    unknown = sorted(set(raw) - POLICY_CONTRACT_FIELDS)
+    if unknown:
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: unknown field(s): {', '.join(unknown)}")
+    missing = sorted(POLICY_CONTRACT_REQUIRED - set(raw))
+    if missing:
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: missing field(s): {', '.join(missing)}")
+    if raw["schema"] != POLICY_SCHEMA:
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: schema must be {POLICY_SCHEMA!r}")
+    policy_id = raw["id"]
+    if not isinstance(policy_id, str) or not POLICY_ID_PATTERN.match(policy_id):
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: id must match {POLICY_ID_PATTERN.pattern}")
+    if not isinstance(raw["description"], str) or not raw["description"].strip():
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: description must be a non-empty string")
+    if raw["backend"] not in POLICY_BACKENDS:
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: backend must be one of {', '.join(POLICY_BACKENDS)}")
+    dof = raw["dof"]
+    if isinstance(dof, bool) or not isinstance(dof, int) or not 1 <= dof <= 32:
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: dof must be an integer between 1 and 32")
+
+    observation = raw["observation"]
+    if not isinstance(observation, dict) or set(observation) != {"keys", "shapes"}:
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: observation must have exactly keys and shapes")
+    keys = observation["keys"]
+    if not isinstance(keys, list) or not keys or not all(isinstance(key, str) and key for key in keys) or len(set(keys)) != len(keys):
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: observation.keys must be unique non-empty strings")
+    shapes = observation["shapes"]
+    if not isinstance(shapes, dict) or set(shapes) != set(keys):
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: observation.shapes must describe every observation key")
+    for key in keys:
+        _shape_from(shapes[key], f"{contract_path}: observation.shapes.{key}")
+
+    action = raw["action"]
+    if not isinstance(action, dict) or set(action) != {"kind", "shape", "min", "max"}:
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: action must have exactly kind, shape, min and max")
+    if action["kind"] not in POLICY_ACTION_KINDS:
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: action.kind must be one of {', '.join(POLICY_ACTION_KINDS)}")
+    if _shape_from(action["shape"], f"{contract_path}: action.shape") != [dof]:
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: action.shape must be [{dof}]")
+    bounds = (action["min"], action["max"])
+    if not all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) for value in bounds) or bounds[0] > bounds[1]:
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: action min/max must be finite numbers with min <= max")
+
+    horizon = raw["chunk_horizon"]
+    if isinstance(horizon, bool) or not isinstance(horizon, int) or not 1 <= horizon <= 64:
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: chunk_horizon must be an integer between 1 and 64")
+    control_hz = raw["control_hz"]
+    if isinstance(control_hz, bool) or not isinstance(control_hz, (int, float)) or not math.isfinite(control_hz) or not 0 < control_hz <= 1000:
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: control_hz must be a positive number at most 1000")
+    normalisation = raw["normalisation"]
+    if not (isinstance(normalisation, str) and normalisation.strip()) and not isinstance(normalisation, dict):
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: normalisation must be a non-empty string or an object")
+    checkpoint = raw.get("checkpoint")
+    if checkpoint is not None and (not isinstance(checkpoint, str) or not checkpoint.strip()):
+        raise PolicyError("policy_contract_invalid", f"{contract_path}: checkpoint must be a non-empty string")
+    return raw
+
+
+def _import_policy_module(module_path, digest: str):
+    name = f"dirgha_policy_{digest[:24]}"
+    spec = importlib.util.spec_from_file_location(name, module_path)
+    if spec is None or spec.loader is None:
+        raise PolicyError("policy_module_invalid", f"cannot import policy module {module_path}")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:  # noqa: BLE001 - any import-time failure is a named refusal
+        raise PolicyError("policy_module_invalid", f"importing {module_path} failed: {type(exc).__name__}: {exc}") from exc
+    return module
+
+
+def _load_lerobot_backend(policy_dir, contract: dict):
+    """The optional LeRobot adapter: imports LeRobot only when it is already installed."""
+    try:
+        import lerobot  # noqa: F401
+    except ImportError as exc:
+        raise PolicyError(
+            "policy_backend_missing",
+            "the optional LeRobot backend is not installed (`pip install lerobot`); "
+            "no action is produced and no score is reported",
+        ) from exc
+    try:
+        from lerobot.configs.policies import PreTrainedConfig  # type: ignore
+        from lerobot.policies.factory import make_policy  # type: ignore
+    except ImportError as exc:
+        raise PolicyError(
+            "policy_backend_missing",
+            "the installed LeRobot package does not expose make_policy/PreTrainedConfig",
+        ) from exc
+    checkpoint = (policy_dir / (contract.get("checkpoint") or ".")).resolve()
+    try:
+        checkpoint.relative_to(policy_dir.resolve())
+    except ValueError:
+        raise PolicyError("policy_contract_invalid", "checkpoint must stay inside the policy directory") from None
+    if not checkpoint.exists():
+        raise PolicyError("policy_checkpoint_missing", f"no LeRobot checkpoint at {checkpoint}")
+    policy = make_policy(PreTrainedConfig.from_pretrained(str(checkpoint)), ds_meta=None)
+    dof = contract["dof"]
+
+    def act(observation):
+        batch = {key: np.asarray(observation[key], dtype=np.float32) for key in contract["observation"]["keys"]}
+        chunk = np.asarray(policy.select_action(batch), dtype=np.float64).reshape(-1)
+        return chunk[:dof].reshape(1, dof)
+
+    return act
+
+
+def load_policy(policy_ref: str, workspace_root=None) -> dict:
+    """Load a policy from inside the workspace: contract, module SHA-256 and `act`."""
+    module_path = resolve_policy_module(policy_ref, workspace_root)
+    size = module_path.stat().st_size
+    if size == 0 or size > POLICY_MAX_MODULE_BYTES:
+        raise PolicyError("policy_module_invalid", f"{module_path} must be between 1 and {POLICY_MAX_MODULE_BYTES} bytes")
+    contract_path = module_path.parent / "policy.json"
+    contract = read_policy_contract(contract_path)
+    policy_sha256 = _sha256_file(module_path)
+    contract_sha256 = _sha256_file(contract_path)
+    if contract["backend"] == "lerobot":
+        act = _load_lerobot_backend(module_path.parent, contract)
+    else:
+        module = _import_policy_module(module_path, policy_sha256)
+        act = getattr(module, "act", None)
+        if not callable(act):
+            raise PolicyError("policy_module_invalid", f"{module_path} must define act(observation)")
+    session_suffix = contract["id"] if POLICY_ID_PATTERN.match(contract["id"]) else policy_sha256[:16]
+    return {
+        "policy_session_id": f"pol_{session_suffix}",
+        "policy_id": contract["id"],
+        "policy_sha256": policy_sha256,
+        "contract_sha256": contract_sha256,
+        "module": module_path,
+        "module_path": module_path.relative_to(_workspace_root(workspace_root)).as_posix(),
+        "contract": contract,
+        "_act": act,
+    }
+
+
+def describe_policy(policy: dict) -> dict:
+    """The JSON-safe `dirgha_policy_load` payload (no module object, no model call)."""
+    return {
+        "ok": True,
+        "policy_session_id": policy["policy_session_id"],
+        "policy_id": policy["policy_id"],
+        "policy_sha256": policy["policy_sha256"],
+        "contract_sha256": policy["contract_sha256"],
+        "module": policy["module_path"],
+        "contract": policy["contract"],
+    }
+
+
+def _check_observation(contract: dict, observation) -> None:
+    if not isinstance(observation, dict):
+        raise PolicyError("policy_observation_invalid", "observation must be an object")
+    shapes = contract["observation"]["shapes"]
+    for key in contract["observation"]["keys"]:
+        if key not in observation:
+            raise PolicyError("policy_observation_invalid", f"observation is missing {key!r}")
+        value = observation[key]
+        shape = shapes[key]
+        if shape == [1]:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise PolicyError("policy_observation_invalid", f"observation.{key} must be a finite number")
+            continue
+        if not isinstance(value, (list, tuple)) or list(shape) != [len(value)]:
+            raise PolicyError("policy_observation_invalid", f"observation.{key} must be a list of {shape[0]} numbers")
+        if not all(isinstance(item, (int, float)) and not isinstance(item, bool) and math.isfinite(item) for item in value):
+            raise PolicyError("policy_observation_invalid", f"observation.{key} must hold finite numbers")
+
+
+def policy_act(policy: dict, observation: dict) -> dict:
+    """Call `act(observation)` and validate the returned action chunk against the contract."""
+    contract = policy["contract"]
+    _check_observation(contract, observation)
+    started = time.perf_counter()
+    try:
+        raw = policy["_act"](dict(observation))
+    except PolicyError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a crashing policy is a named refusal, never a score
+        raise PolicyError("policy_inference_failed", f"{type(exc).__name__}: {exc}") from exc
+    latency_ms = round((time.perf_counter() - started) * 1000.0, 3)
+    try:
+        action = np.asarray(raw, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise PolicyError("policy_action_invalid", f"act() returned a non-numeric action: {exc}") from exc
+    if action.ndim == 1:
+        action = action.reshape(1, -1)
+    dof = contract["dof"]
+    horizon = contract["chunk_horizon"]
+    if action.ndim != 2 or action.shape != (horizon, dof):
+        raise PolicyError(
+            "policy_action_invalid",
+            f"act() must return an action of shape [{horizon}, {dof}] for policy {contract['id']!r}; got {list(action.shape)}",
+        )
+    if not np.all(np.isfinite(action)):
+        raise PolicyError("policy_action_invalid", "act() returned a non-finite action")
+    return {
+        "action_chunk": action.tolist(),
+        "horizon": int(action.shape[0]),
+        "dof": int(action.shape[1]),
+        "latency_ms": latency_ms,
+    }
+
+
+def policy_repro_material(policy: dict) -> str:
+    """The line the evaluation trace material opens with so `repro_hash` commits to the policy code."""
+    return f"policy_sha256={policy['policy_sha256']}"
+
+
+def _policy_task(task_id: str) -> dict:
+    if task_id not in POLICY_TASKS:
+        raise PolicyError("policy_task_unknown", f"no conformance task {task_id!r} (available: {', '.join(sorted(POLICY_TASKS))})")
+    return POLICY_TASKS[task_id]
+
+
+def run_policy_task(
+    policy_ref: str,
+    task_id: str = "reach_v1",
+    robot_id: str = "dirgha_2dof_reacher",
+    episodes: int = 1,
+    seed: int = 1000,
+    safety_limit_rad_s: float = 4.0,
+    workspace_root=None,
+    mjcf_path: str = "",
+    mjcf_xml: str = "",
+) -> dict:
+    """Roll a policy module out in MuJoCo and classify every episode."""
+    if episodes < 1 or episodes > 20:
+        raise ValueError("episodes must be between 1 and 20")
+    safety_limit_rad_s = validate_safety_limit(safety_limit_rad_s)
+    task = _policy_task(task_id)
+    policy = load_policy(policy_ref, workspace_root)
+    contract = policy["contract"]
+    dof = contract["dof"]
+    model, resolved_id = load_mujoco_model(robot_id, mjcf_path, mjcf_xml)
+    if model.nq < dof or model.nu < dof:
+        raise PolicyError("policy_contract_invalid", f"policy dof {dof} does not fit robot {resolved_id}")
+    eef_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "eef")
+    if eef_id < 0:
+        raise ValueError("robot model is missing the required eef site")
+    data = mujoco.MjData(model)
+    target_xy = np.asarray(task["target_xy"], dtype=np.float64)
+
+    episode_results = []
+    successes = 0
+    overall_peak = 0.0
+    for ep in range(episodes):
+        ep_seed = seed + ep
+        rng = np.random.default_rng(ep_seed)
+        mujoco.mj_resetData(model, data)
+        if task["start"] == "random":
+            data.qpos[0] = float(rng.uniform(-0.4, 0.4))
+            if dof > 1:
+                data.qpos[1] = float(rng.uniform(-0.4, 0.4))
+        mujoco.mj_forward(model, data)
+        chunk = None
+        cursor = 0
+        ep_peak = 0.0
+        for step in range(task["steps"]):
+            if chunk is None or cursor >= len(chunk):
+                eef_xyz = data.site_xpos[eef_id]
+                observation = {
+                    "qpos": [float(value) for value in data.qpos[:dof]],
+                    "qvel": [float(value) for value in data.qvel[:dof]],
+                    "eef_pos": [float(eef_xyz[0]), float(eef_xyz[1])],
+                    "target_pos": [float(target_xy[0]), float(target_xy[1])],
+                    "step": step,
+                    "episode": ep,
+                    "seed": ep_seed,
+                }
+                chunk = policy_act(policy, observation)["action_chunk"]
+                cursor = 0
+            position_target = np.asarray(chunk[cursor], dtype=np.float64)
+            cursor += 1
+            q = data.qpos[:dof]
+            v = data.qvel[:dof]
+            ctrl = np.clip(POLICY_SERVO_KP * (position_target - q) - POLICY_SERVO_KD * v, -5.0, 5.0)
+            for index in range(dof):
+                data.ctrl[index] = float(ctrl[index])
+            for extra in range(dof, model.nu):
+                data.ctrl[extra] = float(-2.0 * data.qpos[extra] - 0.5 * data.qvel[extra])
+            mujoco.mj_step(model, data)
+            validate_simulation_state(data)
+            step_peak = float(np.max(np.abs(data.qvel[: model.nv])))
+            if step_peak > ep_peak:
+                ep_peak = step_peak
+        eef_xy = data.site_xpos[eef_id][:2]
+        distance = float(np.linalg.norm(eef_xy - target_xy))
+        if ep_peak > safety_limit_rad_s:
+            failure_mode = "JOINT_VELOCITY_EXCEEDED"
+        elif distance >= task["tolerance_m"]:
+            failure_mode = "TARGET_MISSED"
+        else:
+            failure_mode = "NONE"
+        succeeded = failure_mode == "NONE"
+        successes += int(succeeded)
+        overall_peak = max(overall_peak, ep_peak)
+        episode_results.append(
+            {
+                "episode": ep,
+                "seed": ep_seed,
+                "succeeded": succeeded,
+                "failure_mode": failure_mode,
+                "final_distance_m": round(distance, 4),
+                "peak_joint_velocity_rad_s": round(ep_peak, 4),
+                "steps": task["steps"],
+            }
+        )
+    verdict = "PASS" if successes == episodes else "FAIL"
+    failure_modes = [result["failure_mode"] for result in episode_results if result["failure_mode"] != "NONE"]
+    return {
+        "ok": True,
+        "schema": POLICY_TASK_SCHEMA,
+        "policy_id": policy["policy_id"],
+        "policy_sha256": policy["policy_sha256"],
+        "task_id": task_id,
+        "robot_id": resolved_id,
+        "episodes": episodes,
+        "successes": successes,
+        "success_rate": round(successes / episodes, 4),
+        "verdict": verdict,
+        "failure_mode": "NONE" if verdict == "PASS" else failure_modes[0],
+        "peak_joint_velocity_rad_s": round(overall_peak, 4),
+        "safety_limit_rad_s": safety_limit_rad_s,
+        "episode_results": episode_results,
+    }
+
+
+def run_policy_conformance(workspace_root=None, episodes: int = 3, seed: int = 1000, safety_limit_rad_s: float = 4.0) -> dict:
+    """Run the conformance pack and compare each row with the expected table."""
+    rows = []
+    for expected in POLICY_CONFORMANCE_TABLE:
+        result = run_policy_task(
+            expected["policy"],
+            expected["task"],
+            episodes=episodes,
+            seed=seed,
+            safety_limit_rad_s=safety_limit_rad_s,
+            workspace_root=workspace_root,
+        )
+        rows.append(
+            {
+                "policy": expected["policy"],
+                "task": expected["task"],
+                "verdict": result["verdict"],
+                "failure_mode": result["failure_mode"],
+                "expected_verdict": expected["verdict"],
+                "expected_failure_mode": expected["failure_mode"],
+                "peak_joint_velocity_rad_s": result["peak_joint_velocity_rad_s"],
+                "policy_sha256": result["policy_sha256"],
+                "matches": result["verdict"] == expected["verdict"] and result["failure_mode"] == expected["failure_mode"],
+            }
+        )
+    return {
+        "ok": True,
+        "schema": POLICY_CONFORMANCE_SCHEMA,
+        "rows": rows,
+        "matches_expected": all(row["matches"] for row in rows),
+    }
+
+
 def run_suite(
     robot_id: str = "dirgha_2dof_reacher",
     episodes: int = 5,
@@ -572,10 +1048,14 @@ def run_suite(
     mjcf_path: str = "",
     mjcf_xml: str = "",
     replay_html_path: str = "",
+    policy_ref: str = "",
 ):
     if episodes < 1 or episodes > 20 or steps_per_episode < 1 or steps_per_episode > 2000 or episodes * steps_per_episode > 40_000:
         raise ValueError("evaluation work exceeds the budget of 20 episodes, 2000 steps each, or 40000 total steps")
     safety_limit_rad_s = validate_safety_limit(safety_limit_rad_s)
+    policy = load_policy(policy_ref) if policy_ref else None
+    if policy is not None and policy["contract"]["dof"] != 2:
+        raise PolicyError("policy_contract_invalid", f"policy {policy['policy_id']!r} must act on 2 joints for this suite")
     model, resolved_id = load_mujoco_model(robot_id, mjcf_path, mjcf_xml)
     data = mujoco.MjData(model)
     eef_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "eef")
@@ -614,9 +1094,28 @@ def run_suite(
         ep_peak_vel = 0.0
         ep_vel_violation_step = None
         ep_violating_joint = None
+        chunk = None
+        cursor = 0
 
         for step in range(steps_per_episode):
-            q_err = q_goal_2d - data.qpos[:2]
+            if policy is None:
+                q_err = q_goal_2d - data.qpos[:2]
+            else:
+                if chunk is None or cursor >= len(chunk):
+                    eef_xyz = data.site_xpos[eef_id]
+                    observation = {
+                        "qpos": [float(value) for value in data.qpos[:2]],
+                        "qvel": [float(value) for value in data.qvel[:2]],
+                        "eef_pos": [float(eef_xyz[0]), float(eef_xyz[1])],
+                        "target_pos": [float(target_pos[0]), float(target_pos[1])],
+                        "step": step,
+                        "episode": ep,
+                        "seed": seed,
+                    }
+                    chunk = policy_act(policy, observation)["action_chunk"]
+                    cursor = 0
+                q_err = np.asarray(chunk[cursor], dtype=np.float64) - data.qpos[:2]
+                cursor += 1
             ctrl_2d = np.clip(kp * q_err - kd * data.qvel[:2], -5.0, 5.0)
             data.ctrl[0] = ctrl_2d[0]
             if model.nu > 1:
@@ -708,6 +1207,8 @@ def run_suite(
         )
 
     trace_material = "\n".join(action_trace_lines)
+    if policy is not None:
+        trace_material = f"{policy_repro_material(policy)}\n{trace_material}"
     ci_low, ci_high = wilson_ci_95(successes, episodes)
 
     write_interactive_canvas_replay_html(
@@ -736,6 +1237,13 @@ def run_suite(
         "trace_material": trace_material,
         "replay_html_path": replay_html_path,
     }
+    if policy is not None:
+        result["policy"] = {
+            "id": policy["policy_id"],
+            "policy_sha256": policy["policy_sha256"],
+            "contract_sha256": policy["contract_sha256"],
+            "module": policy["module_path"],
+        }
     print(json.dumps(result))
 
 
@@ -1178,10 +1686,17 @@ def run_acceptance_matrix(
     }
     print(json.dumps(out))
 
+def _policy_failure(error: PolicyError):
+    print(json.dumps({"ok": False, "reason": error.reason, "detail": error.detail}))
+    sys.exit(2)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Dirgha Full Native MuJoCo 3.17.0 Engine")
     parser.add_argument(
-        "--mode", default="eval", choices=["eval", "inspect", "step", "reset", "acceptance"]
+        "--mode",
+        default="eval",
+        choices=["eval", "inspect", "step", "reset", "acceptance", "policy-load", "policy-infer", "policy-task", "policy-conformance"],
     )
     parser.add_argument("--robot", default="dirgha_2dof_reacher")
     parser.add_argument("--site", default="Addverb_Noida_Cell_04")
@@ -1195,6 +1710,10 @@ def main():
     parser.add_argument("--action", default="")
     parser.add_argument("--state-file", default="")
     parser.add_argument("--replay-html-path", default="")
+    parser.add_argument("--policy", default="")
+    parser.add_argument("--policy-module", default="")
+    parser.add_argument("--observation", default="{}")
+    parser.add_argument("--task", default="reach_v1")
     args = parser.parse_args()
     if args.episodes < 1 or args.episodes > 20 or args.steps < 1 or args.steps > 2000 or args.episodes * args.steps > 40_000:
         parser.error("episodes and steps exceed the evaluation work budget")
@@ -1203,7 +1722,56 @@ def main():
     except ValueError as error:
         parser.error(str(error))
 
-    if args.mode == "inspect":
+    if args.mode == "policy-load":
+        try:
+            policy = load_policy(args.policy)
+        except PolicyError as error:
+            _policy_failure(error)
+        print(json.dumps(describe_policy(policy)))
+    elif args.mode == "policy-infer":
+        try:
+            observation = json.loads(args.observation)
+            policy = load_policy(args.policy)
+            action = policy_act(policy, observation)
+        except PolicyError as error:
+            _policy_failure(error)
+        except ValueError as error:
+            parser.error(f"--observation must be a JSON object: {error}")
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "policy_session_id": policy["policy_session_id"],
+                    "policy_id": policy["policy_id"],
+                    "policy_sha256": policy["policy_sha256"],
+                    **action,
+                }
+            )
+        )
+    elif args.mode == "policy-task":
+        try:
+            print(
+                json.dumps(
+                    run_policy_task(
+                        args.policy,
+                        task_id=args.task,
+                        robot_id=args.robot,
+                        episodes=args.episodes,
+                        seed=args.seed,
+                        safety_limit_rad_s=args.safety_limit,
+                        mjcf_path=args.mjcf_path,
+                        mjcf_xml=args.mjcf_xml,
+                    )
+                )
+            )
+        except PolicyError as error:
+            _policy_failure(error)
+    elif args.mode == "policy-conformance":
+        try:
+            print(json.dumps(run_policy_conformance(episodes=min(args.episodes, 20), seed=args.seed, safety_limit_rad_s=args.safety_limit)))
+        except PolicyError as error:
+            _policy_failure(error)
+    elif args.mode == "inspect":
         print(json.dumps(inspect_model(args.robot, args.mjcf_path, args.mjcf_xml)))
     elif args.mode == "acceptance":
         run_acceptance_matrix(
@@ -1236,15 +1804,30 @@ def main():
     else:
         if not args.replay_html_path:
             parser.error("--replay-html-path is required for eval")
-        run_suite(
-            robot_id=args.robot,
-            episodes=args.episodes,
-            steps_per_episode=args.steps,
-            safety_limit_rad_s=args.safety_limit,
-            mjcf_path=args.mjcf_path,
-            mjcf_xml=args.mjcf_xml,
-            replay_html_path=args.replay_html_path,
-        )
+        if args.policy_module:
+            try:
+                run_suite(
+                    robot_id=args.robot,
+                    episodes=args.episodes,
+                    steps_per_episode=args.steps,
+                    safety_limit_rad_s=args.safety_limit,
+                    mjcf_path=args.mjcf_path,
+                    mjcf_xml=args.mjcf_xml,
+                    replay_html_path=args.replay_html_path,
+                    policy_ref=args.policy_module,
+                )
+            except PolicyError as error:
+                _policy_failure(error)
+        else:
+            run_suite(
+                robot_id=args.robot,
+                episodes=args.episodes,
+                steps_per_episode=args.steps,
+                safety_limit_rad_s=args.safety_limit,
+                mjcf_path=args.mjcf_path,
+                mjcf_xml=args.mjcf_xml,
+                replay_html_path=args.replay_html_path,
+            )
 
 
 if __name__ == "__main__":

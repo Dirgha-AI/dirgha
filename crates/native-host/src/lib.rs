@@ -627,6 +627,12 @@ impl NativeHostDaemon {
             return Err((-32006, "sidecar_invalid_output: output exceeds the 4 MiB limit".into()));
         }
         if !status.success() {
+            if let Ok(failure) = serde_json::from_slice::<Value>(&stdout) {
+                if let Some(reason) = failure["reason"].as_str().filter(|reason| !reason.is_empty() && reason.len() <= 80) {
+                    let detail = failure["detail"].as_str().unwrap_or_default().chars().take(240).collect::<String>();
+                    return Err((-32005, format!("{reason}: {detail}")));
+                }
+            }
             let detail = String::from_utf8_lossy(&stderr).chars().take(512).collect::<String>();
             return Err((-32005, format!("sidecar_failed: process exited with {status}: {detail}")));
         }
@@ -721,6 +727,18 @@ impl NativeHostDaemon {
     fn session_state_path(&self, session_id: &str) -> std::io::Result<PathBuf> {
         validate_identifier(session_id, "session_id").map_err(std::io::Error::other)?;
         let directory = self.workspace_directory(&["data", "sim-sessions"])?;
+        let path = directory.join(format!("{session_id}.json"));
+        match fs::symlink_metadata(&path) {
+            Ok(_) => { assert_no_reparse_segments(&directory, &[&format!("{session_id}.json")])?; }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        Ok(path)
+    }
+
+    fn policy_session_path(&self, session_id: &str) -> std::io::Result<PathBuf> {
+        validate_identifier(session_id, "policy_session_id").map_err(std::io::Error::other)?;
+        let directory = self.workspace_directory(&["data", "policy-sessions"])?;
         let path = directory.join(format!("{session_id}.json"));
         match fs::symlink_metadata(&path) {
             Ok(_) => { assert_no_reparse_segments(&directory, &[&format!("{session_id}.json")])?; }
@@ -852,18 +870,18 @@ impl NativeHostDaemon {
                 },
                 {
                     "name": "dirgha_policy_load",
-                    "description": "[L3 Robotics Plugin] Load a LeRobot/openpi policy checkpoint and return its observation/action contract.",
+                    "description": "[L3 Robotics Plugin] Load a policy module from inside the workspace (a policy id under data/robots/policies/ or a workspace-relative .py path) and return its observation/action contract and SHA-256. A LeRobot-backed policy without the optional backend fails with policy_backend_missing.",
                     "inputSchema": { "type": "object", "required": ["workspace_id", "policy_id"], "properties": { "workspace_id": { "type": "string" }, "policy_id": { "type": "string" } } }
                 },
                 {
                     "name": "dirgha_policy_infer",
-                    "description": "Demo: [L3 Robotics Plugin] Return a deterministic offline action chunk; no policy model was called.",
+                    "description": "[L3 Robotics Plugin] Run the loaded policy's act(observation) in the sidecar and return the validated action chunk. A policy that was never run never returns a score.",
                     "inputSchema": { "type": "object", "required": ["policy_session_id", "observation"], "properties": { "policy_session_id": { "type": "string" }, "observation": { "type": "object" } } }
                 },
                 {
                     "name": "dirgha_eval_run",
-                    "description": "[L3 Robotics Plugin] Run a reproducible MuJoCo 3.17.0 evaluation suite with Wilson 95% CI and repro_hash.",
-                    "inputSchema": { "type": "object", "required": ["workspace_id", "suite"], "properties": { "workspace_id": { "type": "string" }, "suite": { "type": "string" } } }
+                    "description": "[L3 Robotics Plugin] Run a reproducible MuJoCo 3.17.0 evaluation suite with Wilson 95% CI and repro_hash; pass policy_id to drive the robot with a workspace policy, whose SHA-256 is committed into repro_hash.",
+                    "inputSchema": { "type": "object", "required": ["workspace_id", "suite"], "properties": { "workspace_id": { "type": "string" }, "suite": { "type": "string" }, "policy_id": { "type": "string" } } }
                 },
                 {
                     "name": "dirgha_trace_get",
@@ -1305,31 +1323,160 @@ impl NativeHostDaemon {
                 }
             }
             "dirgha_policy_load" => {
-                let policy_id = req.params.get("policy_id").and_then(|v| v.as_str()).unwrap_or("analytical_ik_pd_v1");
-                JsonRpcResponse {
-                    jsonrpc: "2.0".into(),
-                    id: req.id,
-                    result: Some(json!({
-                        "ok": true,
-                        "data": { "policy_session_id": format!("pol_{policy_id}"), "action_dim": 6, "providers": ["pi0", "isaac_gr00t", "lerobot_act"] }
-                    })),
-                    error: None,
+                let policy_ref = match req.params.get("policy_id").and_then(Value::as_str) {
+                    Some(value) if !value.is_empty() && value.len() <= 256 && !value.contains('\0') => value,
+                    _ => return Self::error_resp(req.id, -32602, "policy_id must be a policy id or a workspace-relative module path"),
+                };
+                match self.preauthorize_request("dirgha_policy_load", SafetyClass::S1Simulation, &req.params) {
+                    Ok(verdict) if verdict.is_allowed() => {
+                        let loaded = match self.run_sidecar(&["--mode", "policy-load", "--policy", policy_ref]) {
+                            Ok(value) => value,
+                            Err((code, error)) => return Self::error_resp(req.id, code, &error),
+                        };
+                        let session_id = match loaded["policy_session_id"].as_str() {
+                            Some(value) => value,
+                            None => return Self::error_resp(req.id, -32006, "sidecar_invalid_output: missing policy_session_id"),
+                        };
+                        if let Err(error) = validate_identifier(session_id, "policy_session_id") {
+                            return Self::error_resp(req.id, -32006, &format!("sidecar_invalid_output: {error}"));
+                        }
+                        let policy_sha256 = match loaded["policy_sha256"].as_str() {
+                            Some(value) if value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) => value,
+                            _ => return Self::error_resp(req.id, -32006, "sidecar_invalid_output: missing policy_sha256"),
+                        };
+                        if loaded["contract"].as_object().map_or(true, |contract| contract.is_empty()) {
+                            return Self::error_resp(req.id, -32006, "sidecar_invalid_output: missing policy contract");
+                        }
+                        let session_path = match self.policy_session_path(session_id) {
+                            Ok(path) => path,
+                            Err(error) => return Self::error_resp(req.id, -32603, &error.to_string()),
+                        };
+                        let record = json!({
+                            "policy_session_id": session_id,
+                            "policy_id": loaded["policy_id"],
+                            "policy_sha256": policy_sha256,
+                            "module": loaded["module"],
+                            "contract": loaded["contract"],
+                        });
+                        let persisted = (|| -> std::io::Result<()> {
+                            let mut options = fs::OpenOptions::new();
+                            options.write(true).create(true).truncate(true);
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::fs::OpenOptionsExt;
+                                options.mode(0o600);
+                            }
+                            let mut file = options.open(&session_path)?;
+                            file.write_all(record.to_string().as_bytes())?;
+                            file.sync_all()
+                        })();
+                        if let Err(error) = persisted {
+                            return Self::error_resp(req.id, -32603, &format!("policy_session_failed: {error}"));
+                        }
+                        JsonRpcResponse {
+                            jsonrpc: "2.0".into(),
+                            id: req.id,
+                            result: Some(json!({ "ok": true, "data": loaded })),
+                            error: None,
+                        }
+                    }
+                    Ok(verdict) => JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": false, "lokahi_verdict": verdict })), error: None },
+                    Err(error) => Self::error_resp(req.id, -32603, &error),
                 }
             }
-            "dirgha_policy_infer" => JsonRpcResponse {
-                jsonrpc: "2.0".into(),
-                id: req.id,
-                result: Some(json!({
-                    "ok": true,
-                    "data": {
-                        "action_chunk": [[0.00896, 1.4184]],
-                        "latency_ms": 0.4,
-                        "simulated": true,
-                        "note": "offline demo policy; no model was called"
+            "dirgha_policy_infer" => {
+                let session_id = match req.params.get("policy_session_id").and_then(Value::as_str) {
+                    Some(value) => value,
+                    None => return Self::error_resp(req.id, -32602, "policy_session_id is required"),
+                };
+                if let Err(error) = validate_identifier(session_id, "policy_session_id") {
+                    return Self::error_resp(req.id, -32602, &error);
+                }
+                let observation = req.params.get("observation").cloned().unwrap_or_else(|| json!({}));
+                if !observation.is_object() {
+                    return Self::error_resp(req.id, -32602, "observation must be an object");
+                }
+                let observation_json = match serde_json::to_string(&observation) {
+                    Ok(value) => value,
+                    Err(error) => return Self::error_resp(req.id, -32602, &error.to_string()),
+                };
+                match self.preauthorize_request("dirgha_policy_infer", SafetyClass::S1Simulation, &req.params) {
+                    Ok(verdict) if verdict.is_allowed() => {
+                        let session_path = match self.policy_session_path(session_id) {
+                            Ok(path) => path,
+                            Err(error) => return Self::error_resp(req.id, -32602, &error.to_string()),
+                        };
+                        let raw = match read_bounded_regular_file(&session_path, MAX_NATIVE_MESSAGE_BYTES) {
+                            Ok(raw) => raw,
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::error_resp(req.id, -32004, "policy_session_not_found: call dirgha_policy_load first"),
+                            Err(error) => return Self::error_resp(req.id, -32603, &error.to_string()),
+                        };
+                        let session: Value = match serde_json::from_slice(&raw) {
+                            Ok(value) => value,
+                            Err(error) => return Self::error_resp(req.id, -32006, &format!("policy_session_invalid: {error}")),
+                        };
+                        let module = match session["module"].as_str() {
+                            Some(value) if !value.is_empty() => value,
+                            _ => return Self::error_resp(req.id, -32006, "policy_session_invalid: missing policy module"),
+                        };
+                        let loaded_sha = session["policy_sha256"].as_str().unwrap_or_default();
+                        let inferred = match self.run_sidecar(&["--mode", "policy-infer", "--policy", module, "--observation", &observation_json]) {
+                            Ok(value) => value,
+                            Err((code, error)) => return Self::error_resp(req.id, code, &error),
+                        };
+                        if inferred["policy_sha256"].as_str() != Some(loaded_sha) {
+                            return Self::error_resp(req.id, -32006, "policy_changed: the module hash no longer matches the loaded session");
+                        }
+                        let Some(action_chunk) = inferred["action_chunk"].as_array().filter(|chunk| !chunk.is_empty()) else {
+                            return Self::error_resp(req.id, -32006, "sidecar_invalid_output: missing action_chunk");
+                        };
+                        let finite_chunk = action_chunk.iter().all(|row| {
+                            row.as_array().is_some_and(|values| !values.is_empty() && values.iter().all(|value| value.as_f64().is_some_and(f64::is_finite)))
+                        });
+                        if !finite_chunk {
+                            return Self::error_resp(req.id, -32006, "sidecar_invalid_output: action_chunk must hold finite numbers");
+                        }
+                        let result_proposal = ActionProposal {
+                            tool_name: "dirgha_policy_infer_result".into(),
+                            payload: inferred.to_string(),
+                            safety_class: SafetyClass::S1Simulation,
+                            human_signature_verified: false,
+                            approval_wait_ms: 0,
+                            approval_signature_hex: None,
+                            approver_public_key_hex: None,
+                            approval_issued_at_unix_ms: None,
+                            approval_nonce: None,
+                            joint_velocity_rad_s: None,
+                            max_joint_velocity_limit: None,
+                        };
+                        let final_verdict = match self.evaluate_and_persist(&result_proposal) {
+                            Ok(verdict) => verdict,
+                            Err(error) => return Self::error_resp(req.id, -32603, &error),
+                        };
+                        JsonRpcResponse {
+                            jsonrpc: "2.0".into(),
+                            id: req.id,
+                            result: Some(json!({
+                                "ok": final_verdict.is_allowed(),
+                                "data": {
+                                    "policy_session_id": session_id,
+                                    "policy_id": inferred["policy_id"],
+                                    "policy_sha256": loaded_sha,
+                                    "action_chunk": action_chunk,
+                                    "horizon": inferred["horizon"],
+                                    "dof": inferred["dof"],
+                                    "latency_ms": inferred["latency_ms"],
+                                    "simulated": false,
+                                    "lokahi_verdict": final_verdict,
+                                }
+                            })),
+                            error: None,
+                        }
                     }
-                })),
-                error: None,
-            },
+                    Ok(verdict) => JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": false, "lokahi_verdict": verdict })), error: None },
+                    Err(error) => Self::error_resp(req.id, -32603, &error),
+                }
+            }
             "dirgha_eval_run" => {
                 let robot = req.params.get("robot").and_then(Value::as_str).unwrap_or("dirgha_2dof_reacher");
                 let trace_id = req.params.get("trace_id").and_then(Value::as_str).unwrap_or("trc_latest");
@@ -1349,6 +1496,11 @@ impl NativeHostDaemon {
                     Err(error) => return Self::error_resp(req.id, -32602, &error),
                 };
                 let safety_limit_arg = safety_limit.to_string();
+                let policy_ref = match req.params.get("policy_id").and_then(Value::as_str) {
+                    Some(value) if !value.is_empty() && value.len() <= 256 && !value.contains('\0') => Some(value),
+                    None => None,
+                    Some(_) => return Self::error_resp(req.id, -32602, "policy_id must be a policy id or a workspace-relative module path"),
+                };
                 match self.preauthorize_request("dirgha_eval_run", SafetyClass::S1Simulation, &req.params) {
                     Ok(verdict) if verdict.is_allowed() => {
                         let run_id = match generate_run_id("eval") {
@@ -1364,9 +1516,16 @@ impl NativeHostDaemon {
                             return Self::error_resp(req.id, -32603, "Replay artifact collision");
                         }
                         let replay_arg = sidecar_path_argument(&replay_path);
-                        let parsed = match self.run_sidecar(&["--mode", "eval", "--robot", robot, "--episodes", &episodes_arg, "--safety-limit", &safety_limit_arg, "--replay-html-path", &replay_arg]) {
-                            Ok(value) => value,
-                            Err((code, error)) => return Self::error_resp(req.id, code, &error),
+                        let parsed = if let Some(policy_ref) = policy_ref {
+                            match self.run_sidecar(&["--mode", "eval", "--robot", robot, "--episodes", &episodes_arg, "--safety-limit", &safety_limit_arg, "--replay-html-path", &replay_arg, "--policy-module", policy_ref]) {
+                                Ok(value) => value,
+                                Err((code, error)) => return Self::error_resp(req.id, code, &error),
+                            }
+                        } else {
+                            match self.run_sidecar(&["--mode", "eval", "--robot", robot, "--episodes", &episodes_arg, "--safety-limit", &safety_limit_arg, "--replay-html-path", &replay_arg]) {
+                                Ok(value) => value,
+                                Err((code, error)) => return Self::error_resp(req.id, code, &error),
+                            }
                         };
                         macro_rules! required {
                             ($value:expr, $name:literal) => {
@@ -1380,6 +1539,12 @@ impl NativeHostDaemon {
                         let resolved_robot = required!(parsed["robot_id"].as_str(), "robot_id");
                         if trace_mat.is_empty() || resolved_robot != robot || !replay_path.is_file() {
                             return Self::error_resp(req.id, -32006, "sidecar_invalid_output: identity, trace, or replay evidence is invalid");
+                        }
+                        if policy_ref.is_some() {
+                            let policy_sha256 = required!(parsed["policy"]["policy_sha256"].as_str(), "policy.policy_sha256");
+                            if !trace_mat.contains(&format!("policy_sha256={policy_sha256}")) {
+                                return Self::error_resp(req.id, -32006, "sidecar_invalid_output: trace material does not commit to the policy hash");
+                            }
                         }
                         if required!(parsed["replay_html_path"].as_str(), "replay_html_path") != replay_arg {
                             return Self::error_resp(req.id, -32006, "sidecar_invalid_output: replay path does not match the allocated artifact");
@@ -3211,6 +3376,7 @@ mod tests {
             }
             let is_sidecar_tool = [
                 "dirgha_workspace_get", "dirgha_sim_reset", "dirgha_sim_step", "dirgha_sim_observe",
+                "dirgha_policy_load", "dirgha_policy_infer",
                 "dirgha_eval_run", "dirgha_trace_get", "dirgha_replay_create", "dirgha_gate_check", "dirgha_acceptance_run",
             ].iter().any(|name| *name == tool_name);
             assert!(
