@@ -13,9 +13,10 @@ Status: DESIGN DRAFT. Implementation lands in the Dirgha desktop app
 3. **Evidence viewer** — solver-result.json, ablations.json, posthoc.json,
    external evidence pack (VeriQ) rendered with assumptions/limitations;
    claims list each linking to their evidence refs.
-4. **Verify action** — button runs offline verification (chain + optional
-   Ed25519 pubkey from evidence/pubkey.pem); result dialog shows named
-   errors verbatim, never a bare pass/fail colour.
+4. **Verify action** — button runs offline verification against a configured
+   Ed25519 trust root (never a pubkey inside the run dir) and re-hashes pinned
+   evidence files; result dialog shows named errors verbatim and `seal` /
+   `evidence` status, never a bare pass/fail colour.
 
 ## Design assets
 Reuse private dirgha_science_v1 Liquid Reader/Carbon system (salvage

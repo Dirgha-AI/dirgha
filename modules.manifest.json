@@ -148,12 +148,12 @@
       "repoAlias": "science",
       "role": "Verifiable research and optimization run recording (vertical showcase)",
       "status": "separate",
-      "version": null,
-      "source": null,
-      "verifiedAt": "2026-12-19",
+      "version": "0.1.0-snapshot.f4d7a9a0",
+      "source": "packages/science-kit/pyproject.toml (vendored snapshot of github.com/Dirgha-AI/science at f4d7a9a0)",
+      "verifiedAt": "2026-12-23",
       "license": "Apache-2.0",
-      "install": "Source install from github.com/Dirgha-AI/science (pip install .; science-kit CLI, python -m science_kit.cli)",
-      "detect": { "kind": "command", "command": "science-kit" },
+      "install": "Source install from github.com/Dirgha-AI/science (pip install .; dirgha-science CLI, python -m dirgha_science.cli) — `dirgha science` prefers an installed dirgha_science and falls back to the vendored packages/science-kit snapshot with a warning",
+      "detect": { "kind": "command", "command": "dirgha-science" },
       "commands": ["dirgha science"]
     },
     {

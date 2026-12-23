@@ -110,7 +110,11 @@ async function main(): Promise<void> {
     }
   }
 
-  if (flags.version || flags.V) {
+  // `dirgha science --version` names the science engine (and its vendored
+  // fallback warning), not the CLI, so the launcher answers its own flag.
+  const versionOwnedByVerb =
+    positionals[0] === "science" || positionals[0] === "sci";
+  if ((flags.version || flags.V) && !versionOwnedByVerb) {
     stdout.write(`dirgha ${PKG_VERSION}\n`);
     exit(0);
   }

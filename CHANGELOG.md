@@ -106,6 +106,20 @@
 
 ### Changed
 
+- **`dirgha science` launches the whole Science engine, and the vendored Science Kit is
+  re-synced.** `packages/science-kit` now carries the engine as `dirgha_science/`
+  (labs/, contextdesk/, receipts, anchors, registry, schemas and tools) from
+  `github.com/Dirgha-AI/science` `f4d7a9a0`, including the merged `research` verb and
+  its tests, so `dirgha science research` reaches a real verb instead of a missing
+  module. The launcher prefers an installed `dirgha_science`
+  (`python -m dirgha_science.cli`) and falls back to the vendored snapshot only with a
+  visible warning on stderr — `science: using vendored Science Kit snapshot
+  0.1.0-snapshot.f4d7a9a0 (installed dirgha_science not found) — core verbs only, no
+  labs/research` — which `dirgha science --version` and the `science` row of
+  `dirgha modules --json` print as well. `modules.manifest.json` and `docs/MODULES.md`
+  record the snapshot version instead of `unknown`, and science logic and receipt
+  verification stay in Python.
+
 - **README names the product in the first screen and maps the modules.** The opening
   paragraph says what Dirgha is and what is installed before the feature list, the
   supported-provider sentence keeps only the OpenAI-compatible endpoint and the offline

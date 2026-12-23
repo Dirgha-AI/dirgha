@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sancho-labs.local/schema/job-result.schema.json",
+  "title": "JobResult",
+  "description": "What a provider must return for every job. Records where it ran and under which image; attestation is added by the trust plane.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["job_id", "exit_code", "provider", "image_digest", "stdout_sha256", "started_at", "finished_at"],
+  "properties": {
+    "job_id": {"type": "string", "minLength": 1},
+    "exit_code": {"type": "integer"},
+    "provider": {"type": "string", "minLength": 1},
+    "image_digest": {"type": "string", "minLength": 1},
+    "stdout_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "artifacts": {"type": "array", "items": {"type": "string"}, "default": []},
+    "usage": {"type": "object", "additionalProperties": {"type": "integer"}, "default": {}},
+    "attestation": {"type": "string"},
+    "started_at": {"type": "string", "format": "date-time"},
+    "finished_at": {"type": "string", "format": "date-time"}
+  }
+}

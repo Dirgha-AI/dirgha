@@ -8,8 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from science_kit import signing
-from science_kit.interop import ingest_robin_output
+from dirgha_science import signing
+from dirgha_science.interop import ingest_robin_output
 
 SRC = Path("../robin-tmp/examples/example_outputs/celiac_disease_2025-05-15_13-27")
 key_dir = Path(".tmp-test")

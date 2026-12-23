@@ -3,9 +3,11 @@
 Serves a minimal single-page UI over a runs/ tree plus JSON endpoints:
   GET  /api/runs                    list runs with scheme/head
   GET  /api/run?task=X&run=Y        manifest + receipt + event timeline
-  POST /api/verify {task, run}      offline chain verify (Ed25519 if pubkey present)
-This is the data layer the Dirgha desktop Science view will embed post-merge
-(docs/DESKTOP-INSPECTOR.md). Read-only; paths confined to the runs root.
+  POST /api/verify {task, run}      offline verify against configured trust root
+The trust root is configured at startup (--pubkey / pubkey=...), never read
+from inside a run directory. This is the data layer the Dirgha desktop Science
+view will embed post-merge (docs/DESKTOP-INSPECTOR.md). Read-only; paths
+confined to the runs root.
 """
 from __future__ import annotations
 
@@ -18,7 +20,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from science_kit.envelope import verify_run
+from dirgha_science.envelope import verify_run
 
 PAGE = """<!doctype html><title>Dirgha Science Inspector</title>
 <h1>Dirgha Science Inspector</h1><div id=list>loading…</div><pre id=detail></pre>
@@ -32,8 +34,21 @@ async function show(t,run){const r=await fetch(`/api/run?task=${t}&run=${run}`);
 load();</script>"""
 
 
-def make_handler(runs_root: Path):
+def _load_pubkey(pubkey):
+    if pubkey is None:
+        return None
+    if hasattr(pubkey, "verify"):
+        return pubkey
+    from dirgha_science import signing
+
+    if isinstance(pubkey, (str, Path)):
+        return signing.load_public(Path(pubkey).read_bytes())
+    return signing.load_public(bytes(pubkey))
+
+
+def make_handler(runs_root: Path, pubkey=None):
     root = runs_root.resolve()
+    trust_root = _load_pubkey(pubkey)
 
     def safe_run(task: str, run: str) -> Path:
         target = (root / task / run).resolve()
@@ -101,30 +116,35 @@ def make_handler(runs_root: Path):
             except Exception as exc:
                 self._json({"error": str(exc)}, 403)
                 return
-            pub = None
-            pub_path = d / "evidence" / "pubkey.pem"
-            if pub_path.is_file():
-                try:
-                    from science_kit import signing
-
-                    pub = signing.load_public(pub_path.read_bytes())
-                except Exception:
-                    pub = None
-            self._json(verify_run(d, public_key=pub).to_dict())
+            if trust_root is None:
+                self._json({"ok": False,
+                            "errors": ["trust root pubkey not configured (use --pubkey)"],
+                            "head_hash": None, "trust": "chain-only",
+                            "seal": "unchecked", "evidence": "unchecked"})
+                return
+            report = verify_run(d, public_key=trust_root)
+            payload = report.to_dict()
+            if payload["trust"] != "ed25519-verified":
+                payload["ok"] = False
+                msg = "receipt not ed25519-verified by configured trust root"
+                if msg not in payload["errors"]:
+                    payload["errors"].append(msg)
+            self._json(payload)
 
     return Handler
 
 
-def create_server(runs_root: str | Path, port: int = 0) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer(("127.0.0.1", port), make_handler(Path(runs_root)))
+def create_server(runs_root: str | Path, port: int = 0, pubkey=None) -> ThreadingHTTPServer:
+    return ThreadingHTTPServer(("127.0.0.1", port), make_handler(Path(runs_root), pubkey=pubkey))
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Science Kit inspector (loopback, read-only)")
     ap.add_argument("--runs", default="runs")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--pubkey", default=None, help="Ed25519 trust root PEM")
     args = ap.parse_args()
-    server = create_server(args.runs, port=args.port)
+    server = create_server(args.runs, port=args.port, pubkey=args.pubkey)
     print(f"inspector on http://127.0.0.1:{server.server_address[1]} (runs: {args.runs})")
     server.serve_forever()
     return 0

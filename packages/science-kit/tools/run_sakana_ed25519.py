@@ -13,9 +13,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from science_kit import signing
-from science_kit.interop import import_sakana_task
-from science_kit.loop import run_loop
+from dirgha_science import signing
+from dirgha_science.interop import import_sakana_task
+from dirgha_science.loop import run_loop
 
 SRC = Path(".tmp-test/sakana/examples/circpack")
 DEST = Path(".tmp-test/sakana-imported")

@@ -3,20 +3,29 @@ requires = ["setuptools>=61", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "science-kit"
-version = "0.2.0.dev0"
-description = "Dirgha Science Kit — verifiable autonomous research: sealed evaluators, signed run envelopes, evidence packs"
+name = "dirgha-science"
+version = "0.1.0"
+description = "Dirgha Science — verifiable autonomous research: sealed evaluators, signed run envelopes, and offline-verifiable evidence packs"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
 authors = [{ name = "Dirgha" }]
+keywords = ["ai-agents", "evaluation", "benchmarks", "reproducibility", "evidence", "verification", "autonomous-research", "quantum"]
+
+[project.urls]
+Homepage = "https://github.com/Dirgha-AI/science"
+Issues = "https://github.com/Dirgha-AI/science/issues"
 
 [project.optional-dependencies]
 signing = ["cryptography>=42"]
+labs = ["pydantic>=2", "cryptography>=43"]
 quantum = ["pyscf", "openfermion", "openfermionpyscf"]
 
 [project.scripts]
-science-kit = "science_kit.cli:main"
+dirgha-science = "dirgha_science.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["science_kit*"]
+include = ["dirgha_science*"]
+
+[tool.pytest.ini_options]
+markers = ["live: tests requiring live network access (opt-in via RUN_LIVE_CONNECTORS=1)"]

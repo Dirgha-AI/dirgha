@@ -9,8 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from science_kit.envelope import verify_run
-from science_kit.loop import run_loop
+from dirgha_science.envelope import verify_run
+from dirgha_science.loop import run_loop
 
 EXAMPLES = ROOT / "examples"
 HAS_CRYPTO = importlib.util.find_spec("cryptography") is not None
@@ -123,7 +123,7 @@ class LoopTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_CRYPTO, "cryptography not installed")
     def test_ed25519_receipt_roundtrip_and_wrong_key_fails(self):
-        from science_kit import signing
+        from dirgha_science import signing
 
         priv_pem, pub_pem = signing.generate_keypair()
         priv, pub = signing.load_private(priv_pem), signing.load_public(pub_pem)
@@ -145,7 +145,7 @@ class ControlPlaneTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_export_control_plane_records(self):
-        from science_kit.controlplane import export_control_plane_records
+        from dirgha_science.controlplane import export_control_plane_records
 
         result = run_loop(EXAMPLES / "quantum-grover", "grover", self.tmp / "runs11",
                           key=b"test-key", max_steps=4)

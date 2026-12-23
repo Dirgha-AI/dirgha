@@ -1,0 +1,11 @@
+# Dirgha Science workflow metadata export (deterministic)
+# dirgha-metadata: {"container":{"digest":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","image":"docker.io/dirgha/train-classifier"},"environment":{"fingerprint":"sha256:f05cb913739f92f0c775b2717088a31947471cc3d9815e0360f5f34cd1daa153","lockfile":{"path":"poetry.lock","sha256":"8888888888888888888888888888888888888888888888888888888888888888"},"node_version":"20.10.0","python_version":"3.11.7"},"format":"dvc","git":{"commit":"1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"},"inputs":[{"path":"data/train.csv","sha256":"9999999999999999999999999999999999999999999999999999999999999999"},{"path":"data/val.csv","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"label":"recorded","outputs":[{"path":"metrics.json","sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},{"path":"models/model.bin","sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}],"parameters":{"epochs":5,"lr":0.001},"reexecution":null,"schema":"dirgha.science.workflow-metadata.v1","workflow":{"name":"train-classifier","steps":["prepare","train","eval"],"version":"2.1.0"}}
+stages:
+  workflow:
+    cmd: python -m dirgha_science.workflow_interop
+    deps:
+    - data/train.csv
+    - data/val.csv
+    outs:
+    - metrics.json
+    - models/model.bin
