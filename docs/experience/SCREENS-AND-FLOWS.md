@@ -81,7 +81,7 @@ availability come from `settingsSectionMeta.ts` (single source of truth):
 
 | Group | Sections (availability) |
 |---|---|
-| Agent | Instructions (available) · Skills (available) · Plugins (available) · Sessions (available) · Git & PRs (unavailable placeholder) |
+| Agent | Instructions (available) · Skills (available) · Plugins (available) · Sessions (available) · Git & PRs (available) |
 | Review | Repositories (available) · Agent config (available) |
 | Organization | General (available) · Notifications (available) · Keyboard shortcuts (available) · Identity & access (available) · Policy (unavailable) · Members (unavailable) · Billing (unavailable) · Usage (available) · Activity (unavailable) · Audit log (unavailable) |
 
@@ -92,10 +92,18 @@ placeholder page announces the status once opened
 (`SettingsDialog.test.tsx`). Every placeholder reads the same way
 (`UnavailableSection.tsx`): the status, `Missing` (what Settings cannot do yet)
 and `Where to find it today` (the real in-app surface that already holds the
-data — the Inspector's git tab for Git & PRs, the Enterprise workspace for
-Policy, Members, Billing, Activity and Audit log, General for local
-diagnostics), and it renders no button, input, select or link, so nothing looks
-enabled when it is not.
+data — the Enterprise workspace for Policy, Members, Billing, Activity and
+Audit log, General for local diagnostics), and it renders no button, input,
+select or link, so nothing looks enabled when it is not.
+
+Git & PRs is not a placeholder: it renders the Inspector's `GitPanel` for the
+active Session's workspace over the local `git/status`, `git/branch/*`,
+`git/pull-request/list` and `git/pull-request/files` RPCs. Three honest states
+stand in for data it does not have: no Session open (the section says so and
+renders no panel), a workspace with no GitHub origin remote (pull requests say
+so and branches and changes still render), and a failed remote read (the
+reason is named). `settingsSectionMeta.ts` marks it `available`, so the command
+palette opens it instead of disabling it.
 
 Settings has cross-section search and deep links (`settingsSearch.ts`,
 `SettingsDialog.tsx`): `/` focuses search, `Ctrl/Cmd+,` opens/refocuses
@@ -543,10 +551,9 @@ automated evidence, with file-level next steps:
    manifest pattern in `src/cli/subcommands/index.ts` (with its drift-guard
    test), and note it in the CLI help text.
 6. **Enterprise settings sections are honest placeholders.** Policy, Members,
-   Billing, Activity, Audit log (and Git & PRs) in Settings render the
+   Billing, Activity, Audit log in Settings render the
    unavailable page, now tagged in the rail and cross-linked to where the data
-   lives today (the Enterprise workspace, or the Inspector's git tab for Git &
-   PRs); the real enterprise tables are in the Enterprise destination
+   lives today (the Enterprise workspace); the real enterprise tables are in the Enterprise destination
    (`EnterpriseSurfacesPage.tsx`). The placeholder itself remains: none of
    these can be managed from Desktop Settings.
    *Next step:* replace a placeholder with a real section only when the

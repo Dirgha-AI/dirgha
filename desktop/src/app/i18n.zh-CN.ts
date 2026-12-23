@@ -65,6 +65,7 @@ export const ZH_CN: Record<string, string> = {
   "settings.section.sessions": "会话",
   "settings.section.gitPrs": "Git 与 PR",
   "settings.gitPrs.noSession": "Git 与 PR 会读取当前打开会话工作区的工作树、分支和拉取请求。请打开或启动一个会话以在此查看。",
+  "git.pr.noRemote": "此工作区没有 GitHub origin 远端，因此没有可列出的拉取请求。上方的分支和工作树更改仍然可用。",
   "settings.section.repositories": "仓库",
   "settings.section.agentConfig": "智能体配置",
   "settings.section.identityAccess": "身份与访问",

@@ -82,7 +82,9 @@ const project: Project = {
   lastOpenedAt: "2026-12-07T00:00:00.000Z",
 };
 
-function fakeRuntime(): ClientRuntime {
+function fakeRuntime(
+  overrides: Record<string, unknown> = {},
+): ClientRuntime {
   const emptyCatalogByMethod: Record<string, unknown> = {
     "preset/list": { presets: [] },
     "provider/list": {
@@ -120,6 +122,7 @@ function fakeRuntime(): ClientRuntime {
       reason: null,
       pullRequests: [],
     },
+    ...overrides,
   };
   return {
     request: vi.fn(async (method: string) => emptyCatalogByMethod[method] ?? {}),
@@ -460,6 +463,42 @@ describe("Settings dialog navigation", () => {
     expect(runtime.request).toHaveBeenCalledWith("git/status", {
       threadId: "thread-1",
     });
+  });
+
+  it("says plainly that a Session workspace has no GitHub remote", async () => {
+    const runtime = fakeRuntime({
+      "git/pull-request/list": {
+        available: false,
+        source: null,
+        reason: "no GitHub origin remote",
+        pullRequests: [],
+      },
+    });
+    render(
+      <SettingsDialog
+        runtime={runtime}
+        project={project}
+        settings={settings}
+        busy={false}
+        onRefresh={vi.fn(async () => {})}
+        onUpdate={vi.fn(async () => true)}
+        onClose={vi.fn()}
+        initialSection="git-prs"
+        threadId="thread-1"
+      />,
+    );
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 5_000 },
+    );
+    // Git itself works: branches and the working tree still render.
+    expect(
+      (await within(dialog).findByTestId("git-status-line")).textContent,
+    ).toContain("main");
+    const note = within(dialog).getByText(/no GitHub origin remote/);
+    expect(note.getAttribute("data-git-pr-remote")).toBe("absent");
+    expect(within(dialog).queryByText("No open pull requests.")).toBeNull();
   });
 
   it("states that a Session is needed for Git & PRs when none is active", async () => {

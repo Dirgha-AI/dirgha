@@ -56,14 +56,30 @@ describe("GitPanel", () => {
     expect(await screen.findByText("No branches or pull requests.")).toBeTruthy();
   });
 
-  it("states that pull requests are unavailable while still showing branches", async () => {
+  it("says the workspace has no GitHub remote, not that pull requests are empty", async () => {
     const client = makeFakeClient();
     client.pullRequests.mockResolvedValue({
-      available: false, source: "api", reason: "no GitHub origin remote", pullRequests: [],
+      available: false, source: null, reason: "no GitHub origin remote", pullRequests: [],
     });
     render(<GitPanel client={client} workspaceKey="t1" />);
     await screen.findByText("feat/x");
-    expect(screen.getByText(/Pull requests unavailable: no GitHub origin remote/)).toBeTruthy();
+    const note = screen.getByText(/no GitHub origin remote/);
+    expect(note.getAttribute("data-git-pr-remote")).toBe("absent");
+    expect(note.textContent).toContain("Branches and working-tree changes above still work");
+    // Never claim the list is empty when it was never read.
+    expect(screen.queryByText("No open pull requests.")).toBeNull();
+    expect(screen.queryByText(/Pull requests unavailable:/)).toBeNull();
+  });
+
+  it("states that pull requests are unavailable while still showing branches", async () => {
+    const client = makeFakeClient();
+    client.pullRequests.mockResolvedValue({
+      available: false, source: "api", reason: "GitHub is unreachable", pullRequests: [],
+    });
+    render(<GitPanel client={client} workspaceKey="t1" />);
+    await screen.findByText("feat/x");
+    expect(screen.getByText(/Pull requests unavailable: GitHub is unreachable/)).toBeTruthy();
+    expect(screen.queryByText(/no GitHub origin remote/)).toBeNull();
   });
 
   it("checkout action calls the client and refreshes", async () => {
