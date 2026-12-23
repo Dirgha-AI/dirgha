@@ -143,7 +143,7 @@ function repoInfo(excludePaths = []) {
     .map((line) => line.trim())
     .filter((line) => line !== "")
     .map((line) => line.slice(3).trim().replace(/^"|"$/g, ""))
-    .filter((file) => !excluded.includes(file));
+    .filter((file) => !excluded.some((path) => path === file || path.startsWith(`${file.replace(/\/$/, "")}/`)));
   let packageVersion = null;
   try {
     const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
