@@ -200,6 +200,8 @@ const VALUE_FLAGS = new Set<string>([
   "timeout-ms",
   "token",
   "tool",
+  "avatar",
+  "role",
   "trajectories",
   "trust-store",
   "ttl",

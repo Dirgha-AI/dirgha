@@ -67,6 +67,7 @@ dirgha modules --json
 | Receipts and evidence | `dirgha evidence export --out <bundle.json>` then `dirgha evidence verify --in <bundle.json> --key <trusted-public.pem>` | Exit 0 only when the chain is unbroken and every signature matches; broken chain exits 2 |
 | Per-host receipts | `dirgha evidence verify --receipt <dir>/ledger.jsonl --pubkey <dir>/host.pub` | Same offline verifier; a different artefact from the canonical bundle ([`AGENT-INTEGRATION.md`](../AGENT-INTEGRATION.md)) |
 | Avatars | `dirgha avatar --help` (verbs: `list`, `create`, `show`, `set-instructions`, `remove`, `export`, `import`; [`AVATARS.md`](../architecture/AVATARS.md)) | Consequential actions gated by approvals and recorded in the workspace audit trail |
+| Teams and roles | `dirgha team <list\|show\|members\|roles>` (`src/cli/subcommands/team.ts`; [`AVATARS.md`](../architecture/AVATARS.md)) | Reads and membership writes go to the control plane under the API token's workspace role; `dirgha team roles` prints the role matrix |
 | Lab | `dirgha lab --help` (alias `dirgha wetlab`; [`lab/DEVELOPER-GUIDE.md`](../lab/DEVELOPER-GUIDE.md)) | Offline by default, fail closed; physical execution stays behind approval |
 | Desktop / CLI surfaces | CLI (`src/cli/`), Desktop (`desktop/`), typed RPC above | CLI exit codes in [`EXIT-CODES.md`](../EXIT-CODES.md); CLI governed path receipts verify with `dirgha evidence verify` |
 

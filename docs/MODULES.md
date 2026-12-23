@@ -16,7 +16,7 @@ cross-checks recorded versions against this repository.
 | ID | Module | Repo alias | Status | Version | Licence | Install hint |
 |---|---|---|---|---|---|---|
 | `dirgha` | Dirgha | `dirgha` | built-in | 2.2.8 | Apache-2.0 | `npm install -g @dirgha/code` |
-| `avatars` | Dirgha Avatars | `dirgha` | built-in | 2.2.8 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha avatar --help`) |
+| `avatars` | Dirgha Avatars | `dirgha` | built-in | 2.2.8 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha avatar --help`, `dirgha team --help`) |
 | `guard` | Dirgha Guard (Lokahi) | `lokahi` | bundled | 1.3.3 | Apache-2.0 | Pinned gate WASM in `@dirgha/code`; standalone source `github.com/Dirgha-AI/lokahi` |
 | `witness` | Dirgha Witness (Hetu) | `hetu` | separate | unknown | Apache-2.0 | Source install from `github.com/Dirgha-AI/Hetu` |
 | `receipts` | Dirgha Receipts | `dirgha` | built-in | 2.2.8 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha evidence verify`) |
