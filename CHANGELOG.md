@@ -20,6 +20,8 @@
   then `dirgha.cmd` on Windows and `dirgha` elsewhere, so the agent panel and
   the science inspector find the bundled CLI on a clean install.
 
+- **Per-step robot gate and signed `dirgha.robot_episode/v1` receipt (R-04).** `dirgha_robot_episode_gate` evaluates each step's action against the R-03 policy contract (`dirgha.robot_policy/v1`) and records `allow` / `hold` / `refuse` per step with a named refusal reason (`action_dof_mismatch`, `action_non_finite`, `action_out_of_range`) or `zero_action` for a hold. The gate emits a `dirgha.robot_episode/v1` receipt committing to the policy SHA-256, contract SHA-256, action stream and verdict summary over a length-prefixed canonical byte stream; it is signed with the shared SAT dossier Ed25519 key (`sat_dossier_ed25519.key`) and written to `data/episodes/<episode_id>.json`. `dirgha robot verify-receipt <receipt.json>` verifies it fully offline — recomputing the SHA-256 digest, re-running the step verdicts against the embedded contract, and checking the Ed25519 signature with the embedded key or a `--public-key` file; a key path inside the workspace or repo is refused as `trusted_key_inside_workspace`. A checked-in signed fixture lives in `data/robots/receipts/robot_episode_v1.fixture.json`, and the tamper tests assert one flipped action byte fails verification as `digest_mismatch` in both Rust and TypeScript.
+
 - **A real policy contract with a conformance pack (`hold`, `scripted_reacher`, `random`, `overspeed`).** `dirgha_policy_load` and `dirgha_policy_infer` now run the sidecar (`--mode policy-load` / `--mode policy-infer`) instead of returning a demo payload: a policy is a Python module inside the workspace with an `act(observation) -> [horizon, dof]` function and a `policy.json` contract (observation keys and shapes, action kind/shape/range, `chunk_horizon`, `control_hz`, `normalisation`, `dof`), the module's SHA-256 is returned with the contract and prefixed to the evaluation trace material so `repro_hash` commits to the policy code, and a module outside the workspace is refused with `policy_module_outside_workspace`. An optional `lerobot` backend fails with `policy_backend_missing` when LeRobot is not installed rather than reporting a score. The four conformance policies live in `data/robots/policies/`; `--mode policy-conformance` and `test_policy_conformance.py` assert the expected table (hold passes `trivial_v1` and fails `reach_v1` with `TARGET_MISSED`, `scripted_reacher` passes `reach_v1`, `random` fails with `TARGET_MISSED`, `overspeed` fails with `JOINT_VELOCITY_EXCEEDED`). `dirgha_eval_run` accepts a `policy_id` that drives the robot with that policy.
 
 - **Unsigned desktop preview releases with a signed updater manifest (D-09).**
@@ -74,6 +76,14 @@
   workflow wiring) and the update-policy tests.
 
 ### Fixed
+
+- **The release validator falls back to the committed updater public key.**
+  `desktop-release.yml` passes `TAURI_UPDATER_PUBLIC_KEY` from the
+  `TAURI_UPDATER_PUBLIC_KEY` secret or variable; when neither is set, the
+  validate step now reads the committed `desktop/src-tauri/updater.pubkey`
+  (a public key already in the repository) instead of failing closed on a
+  missing variable. `create-release-config.py` already defaulted to the
+  same file.
 
 - **Settings → Git & PRs is backed everywhere, and says why it has no pull
   requests.** The section already rendered the Inspector's `GitPanel` over the
