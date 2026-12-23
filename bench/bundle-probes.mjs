@@ -79,10 +79,25 @@ function requireString(value, what) {
   return value;
 }
 
+/**
+ * `ledger_append_entry` reports `entry_hash=<12 hex>…`, and that hash is derived
+ * from a fresh Ed25519 keypair the benchmark generates on every run. The shape
+ * is reproducible, the prefix is not, so the prefix is normalised here and the
+ * normalisation is recorded in the bundle rather than applied silently. This was
+ * found by running the verifier against the first bundle it produced: it failed
+ * on `results[6].verdict`, which is the behaviour it exists for.
+ */
+const EPHEMERAL_HASH_PREFIX = /entry_hash=[0-9a-f]{6,}(?:…|\.\.\.)/g;
+export const VERDICT_NORMALIZATIONS = Object.freeze(["entry_hash=<ephemeral-key>…"]);
+
+function normalizeVerdict(value) {
+  return String(value).replace(EPHEMERAL_HASH_PREFIX, "entry_hash=<ephemeral-key>…");
+}
+
 function numbersFrom(results) {
   return results.map((entry) => ({
     id: requireString(entry.id, "bench-safety result id"),
-    verdict: String(entry.observed ?? ""),
+    verdict: normalizeVerdict(entry.observed ?? ""),
     p50_us: roundTo(Number(entry.p50_us)),
     p95_us: roundTo(Number(entry.p95_us)),
   }));
@@ -202,6 +217,7 @@ export const PROBES = Object.freeze([
     reproducibility: "replay",
     requiresBuild: true,
     inputs: Object.freeze({ iterations: 400, warmup: 50, chainIterations: 10, chainLength: 200 }),
+    normalizations: Object.freeze(["entry_hash=<ephemeral-key>…"]),
     command: "node scripts/bench-safety.mjs --json --iterations 400 --warmup 50 --chain-iterations 10",
     tolerance: Object.freeze({
       mode: "ratio-and-floor",

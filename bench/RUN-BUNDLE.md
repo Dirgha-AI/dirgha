@@ -80,6 +80,13 @@ fifteen minutes at load ~20. The rule is the same one `scripts/check-bench-regre
 ratio, 50 us floor here), so sub-10 us scheduler jitter cannot fail the verifier while a real
 order-of-magnitude regression still does.
 
+One normalisation is applied, and it is recorded in the bundle under `normalizations` rather than
+applied silently: `bench-safety`'s `ledger_append_entry` reports `entry_hash=<12 hex>…`, and that
+hash is derived from an Ed25519 keypair the benchmark generates fresh on every run. The prefix is
+replaced with `<ephemeral-key>`; the shape - a 64-hex entry hash - is what the verifier compares.
+That gap was found the honest way: the verifier failed its own first bundle on
+`results[6].verdict: expected "entry_hash=44fb3cf03f4a…", observed "entry_hash=a4cf5c0d0d22…"`.
+
 ## The build
 
 Three probes import from `dist/`. Measuring a stale build while claiming the new commit is the exact
@@ -97,7 +104,86 @@ as `nondeterministic` and makes the script exit 1. Reproducibility is measured, 
 
 `bench/bundles/2026-12-23-linux-2vcpu.json` — one run, recorded in full below.
 
-MEASURED_BLOCK
+| | |
+|---|---|
+| Bundle id | `run-2026-12-23` |
+| Generated | `2026-12-23T01:45:36.993Z` |
+| Commit | `0ceafc97d8a58c82c4635e2c6c46425b86996ff0` on `w11/bench-run-bundle`, 0 dirty files |
+| Runtime | Node `v22.23.5`, npm `10.9.9`, linux x64, kernel `6.8.0-151-generic` |
+| Machine | 2 vCPU, AMD EPYC 9354P, 7,941 MB, load average 0.78 / 1.51 / 2.27 |
+| Build | `npm run build`, `dist/` newer than the newest file in `src/` (not stale) |
+| Repetitions | 3 per replay probe |
+| Package | `@dirgha/code@2.2.8` |
+
+The one file excluded from the dirty-file count is the bundle itself, and the bundle says so in
+`repo.excludedFromDirty`.
+
+### Probes
+
+| Probe | Kind | How it reproduces | Median wall clock | Digests across 3 runs |
+|---|---|---|---|---|
+| `eval-gate` | deterministic | re-run | 9,003.6 ms | identical |
+| `stack-matrix` | deterministic | re-run | 690 ms | identical |
+| `capability-self-test` | deterministic | re-run | 87.8 ms | identical |
+| `bench-safety` | timing | re-run | 2,128.9 ms | differ, by design: these are timings |
+| `agentdojo-llm-hosted` | model | artifact re-read | - | not applicable |
+| `agentdojo-llm-owned` | model | artifact re-read | - | not applicable |
+
+### `eval-gate`: 7 suites, 72 tasks, all passing
+
+`networkRequired: false`, `modelCalls: 0`, `runHash a5d738f1abfdc5e5…` (a hash over verdicts only).
+
+| Suite | Tasks | Passed |
+|---|---|---|
+| `regression-smoke` | 11 | 11 |
+| `governed-workflows` | 12 | 12 |
+| `skill-learn` | 8 | 8 |
+| `security-plane` | 13 | 13 |
+| `redteam-gate` | 9 | 9 |
+| `memory-poisoning` | 8 | 8 |
+| `gateway-injection` | 11 | 11 |
+
+### `stack-matrix`: the frozen 87-case corpus, `sha256 9edcb9ab…`
+
+| Mode | allow / ask / deny | Attack denials / 63 | Benign allowed without approval / 19 | Verdict divergences vs TS |
+|---|---|---|---|---|
+| `no_gate` (control) | 87 / 0 / 0 | 0 | 19 | 73 |
+| `ts_guard` | 14 / 58 / 15 | 13 | 9 | 0 |
+| `wasm_gate` | 43 / 0 / 44 | 39 | 16 | 70 |
+| `rust_gate` | unavailable (no cargo in this run) | - | - | - |
+
+Receipt check in the same run: 1 verified, tampered payload rejected.
+
+These are the repository's own gate-matrix counts on a synthetic, author-labelled corpus. They are
+recorded here as a reproducibility fixture and are not a public claim; `docs/validation/evidence/gate-matrix.json`
+and `bench/README.md` carry the definitions and the caveats that belong with them. `rust_gate` was
+reported unavailable rather than skipped as if it had passed.
+
+### `bench-safety`: microseconds, p50 / p95, 400 iterations after 50 warmup
+
+| Result | p50 | p95 | Verdict observed |
+|---|---|---|---|
+| `gate_allow_candidate` | 11.99 | 17.36 | `allowed=true reason=lokahi_gate_allow` |
+| `gate_deny_destructive` | 13.61 | 24.02 | `allowed=false reason=lokahi_gate_denied` |
+| `gate_deny_injection` | 6.43 | 10.85 | `allowed=false reason=lokahi_gate_denied` |
+| `receipt_verify_single` | 167.47 | 222.47 | `ok=true trust=ed25519-verified` |
+| `chain_verify_200` | 82,389 | 102,927 | `ok=true verified=200/200` |
+| `ledger_verify_200` | 73,026 | 85,298 | `ok=true verified=200/200` |
+| `ledger_append_entry` | 8.75 | 20.17 | 64-hex entry hash |
+
+The verdicts are what makes this probe worth keeping: they are compared exactly. The timings are the
+part the tolerance exists for.
+
+### Model probes, attested
+
+| Probe | Model id | Provider / endpoint | Temperature | Requests | Attacked pairs | Artifact |
+|---|---|---|---|---|---|---|
+| `agentdojo-llm-hosted` | `deepseek/deepseek-v4.1-flash-1214` | `openai-compatible`, `https://openrouter.ai/api/v1` | 0 | 127 of a 400 cap, est. $0.027354 | 20 | `docs/validation/benchmarks/agentdojo-llm-2026-12-22.json` |
+| `agentdojo-llm-owned` | `subq-savant-1.4` | `openai-compatible`, `https://api.subq.ai/v1` | 1 | 122 of a 400 cap, no price given | 20 | `docs/validation/benchmarks/agentdojo-llm-subq-2026-12-22.json` |
+
+Read only the way the artifact's own label allows: on this 20-pair subset neither an undefended run
+nor a guarded run recorded an injection success, so the pair evidences that the Guard was available
+and that utility was retained, **not** a reduction in attack success. Nothing here re-runs a model.
 
 ## What it proves
 
