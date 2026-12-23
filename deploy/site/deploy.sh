@@ -1,23 +1,32 @@
 #!/usr/bin/env bash
 #
-# Deploy the dirgha.ai static site: check the tarball, stage a tree, swap it in
-# with a rename, then prove the served routes carry the version just staged.
-# The same script restores a previous tree when a deploy has to be undone.
+# Deploy the dirgha.ai static site: check the tarball, stage a tree, swap it
+# into the source copy on the host, publish it to Cloudflare Pages, and prove
+# the served routes carry the version just published. The same script restores
+# a previous tree when a deploy has to be undone.
 #
-#   deploy/site/deploy.sh /root/dirgha-web-0.1.24.tgz --dry-run
-#   deploy/site/deploy.sh /root/dirgha-web-0.1.24.tgz --port 8080
-#   deploy/site/deploy.sh /root/dirgha-web-0.1.24.tgz
-#   deploy/site/deploy.sh --rollback /var/www/dirgha-web.prev-20261223T101500Z
+# The public site is a Cloudflare Pages project with direct upload. The host
+# tree /var/www/dirgha-web is the source copy that Caddy serves locally; a
+# directory swap on its own changes nothing the public URL returns. Publishing
+# therefore needs --pages-upload, and the script refuses to run a swap that
+# verifies nothing at all.
+#
+#   deploy/site/deploy.sh /root/dirgha-web-0.1.25.tgz --dry-run
+#   deploy/site/deploy.sh /root/dirgha-web-0.1.25.tgz --pages-upload
+#   deploy/site/deploy.sh /root/dirgha-web-0.1.25.tgz --port 8080
+#   deploy/site/deploy.sh --rollback /var/www/dirgha-web.prev-20261223T101500Z --pages-upload
+#   deploy/site/deploy.sh --write-sha256 /root/dirgha-web-0.1.25.tgz
 #
 # The swap is two renames on one filesystem, never a partial in-place write:
 # the live tree becomes a timestamped backup and the staged tree becomes live.
-# A failed post-swap check restores the backup by itself.
+# A failed upload or a failed post-publish check restores the backup by itself.
 #
-# Nothing here is a secret and no argument carries one. Root is needed only
-# because the target and its parent are root-owned.
+# Nothing here is a secret and no argument carries one. Credentials come from a
+# root-owned env file that is read, never printed. Root is needed because the
+# target and its parent are root-owned and the Pages credentials are root's.
 #
-# Exit codes: 0 success, 1 a failed check (tarball, swap, verification or
-# rollback), 2 usage error.
+# Exit codes: 0 success, 1 a failed check (tarball, swap, upload, verification
+# or rollback), 2 usage error.
 
 set -euo pipefail
 
@@ -25,7 +34,11 @@ PROG=$(basename "$0")
 
 TARGET=${DIRGHA_SITE_TARGET:-/var/www/dirgha-web}
 DEFAULT_BASE_URL=${DIRGHA_SITE_URL:-https://dirgha.ai}
-# Routes checked after the swap. A marker is derived from the staged file
+PAGES_PROJECT=${DIRGHA_PAGES_PROJECT:-dirgha-ai}
+PAGES_BRANCH=${DIRGHA_PAGES_BRANCH:-main}
+PAGES_ENV_FILE=${DIRGHA_PAGES_ENV_FILE:-/root/.cloudflare-pages.env}
+NPX_CACHE=${DIRGHA_NPX_CACHE:-/root/.npm/_npx}
+# Routes checked after publishing. A marker is derived from the staged tree
 # itself, so the check fails when the served page is not the tree just staged.
 DEFAULT_ROUTES=(/ /about/ /sitemap.xml /robots.txt)
 
@@ -36,10 +49,13 @@ timeout=20
 port=""
 base_url=""
 dry_run=0
+pages_upload=0
 rollback=""
 tarball=""
+sha256_of=""
 
 log() { printf '[site-deploy] %s\n' "$*"; }
+warn() { printf '[site-deploy] %s\n' "$*" >&2; }
 fail() { printf '[site-deploy] FAIL: %s\n' "$*" >&2; exit 1; }
 usage_fail() { printf '[site-deploy] %s\n\n' "$*" >&2; usage >&2; exit 2; }
 
@@ -47,23 +63,32 @@ usage() {
   cat <<'EOF'
 usage: deploy.sh <tarball> [options]
        deploy.sh --rollback <backup-dir> [options]
+       deploy.sh --write-sha256 <tarball>
 
   <tarball>              site tarball to deploy (contents at the top, or one
                          top-level directory holding index.html)
   --dry-run              verify and stage the tarball, print the plan, change
                          nothing on disk outside a temporary directory
-  --rollback <dir>       restore <dir> (or the consumed backup path printed by
-                         a failed deploy) as the live tree and re-verify it
-  --port <n>             verify against http://127.0.0.1:<n> instead of the
-                         public URL (a local server rooted at the target)
+  --pages-upload         publish the tree to Cloudflare Pages after the swap;
+                         without it the swap is local only and nothing public
+                         changes
+  --rollback <dir>       restore <dir> as the live tree and re-verify it; add
+                         --pages-upload to make the public site serve it again
+  --write-sha256 <file>  write <file>.sha256 (sha256sum format) and exit
+  --port <n>             verify against http://127.0.0.1:<n> (a local server
+                         rooted at the target) instead of the public URL
   --base-url <url>       verify against <url> instead of https://dirgha.ai
-  --target <dir>         live tree to swap (default /var/www/dirgha-web)
+  --target <dir>         source copy to swap (default /var/www/dirgha-web)
   --expect <path=text>   pin the marker for one route; repeatable, and the
                          route is added when it is not in the default set
   --retries <n>          retries per route on a bad status or marker (default 3)
   --retry-delay <s>      seconds between retries (default 5)
   --timeout <s>          curl timeout per request (default 20)
   -h, --help             this text
+
+A run either publishes (--pages-upload) or verifies a local server
+(--port/--base-url). A swap that does neither is refused, because it cannot
+show that anything the public sees has changed.
 
 Default routes: /  /about/  /sitemap.xml  /robots.txt
 EOF
@@ -72,7 +97,9 @@ EOF
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=1 ;;
+    --pages-upload) pages_upload=1 ;;
     --rollback) rollback=${2:?--rollback needs a directory}; shift ;;
+    --write-sha256) sha256_of=${2:?--write-sha256 needs a file}; shift ;;
     --port) port=${2:?--port needs a number}; shift ;;
     --base-url) base_url=${2:?--base-url needs a URL}; shift ;;
     --target) TARGET=${2:?--target needs a directory}; shift ;;
@@ -90,8 +117,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-[ -n "$rollback" ] || [ -n "$tarball" ] || usage_fail "nothing to do: pass a tarball or --rollback"
-[ -z "$rollback" ] || [ -z "$tarball" ] || usage_fail "pass a tarball or --rollback, not both"
+if [ -n "$sha256_of" ]; then
+  [ -z "$tarball" ] && [ -z "$rollback" ] || usage_fail "--write-sha256 runs on its own"
+else
+  [ -n "$rollback" ] || [ -n "$tarball" ] || usage_fail "nothing to do: pass a tarball or --rollback"
+  [ -z "$rollback" ] || [ -z "$tarball" ] || usage_fail "pass a tarball or --rollback, not both"
+fi
 [[ $retries =~ ^[0-9]+$ ]] || usage_fail "--retries must be a whole number"
 [[ $retry_delay =~ ^[0-9]+$ ]] || usage_fail "--retry-delay must be a whole number of seconds"
 [[ $timeout =~ ^[0-9]+$ ]] || usage_fail "--timeout must be a whole number of seconds"
@@ -100,12 +131,11 @@ if [ -n "$port" ]; then
   [ -z "$base_url" ] || usage_fail "pass --port or --base-url, not both"
   base_url="http://127.0.0.1:$port"
 fi
-[ -n "$base_url" ] || base_url=$DEFAULT_BASE_URL
-base_url=${base_url%/}
-if [[ $base_url =~ ^https?:// ]]; then
-  :
-else
-  usage_fail "--base-url must start with http:// or https://"
+if [ -n "$base_url" ]; then
+  base_url=${base_url%/}
+  [[ $base_url =~ ^https?:// ]] || usage_fail "--base-url must start with http:// or https://"
+elif [ "$pages_upload" = "1" ]; then
+  base_url=$DEFAULT_BASE_URL
 fi
 case "$TARGET" in
   /*) ;;
@@ -124,12 +154,19 @@ trap cleanup EXIT
 
 short() { printf '%s' "$1" | cut -c1-"$2"; }
 
+# A swap with no way to see the result is refused: it cannot show that anything
+# the public sees has changed, and a green exit would be a false one.
+require_verification_target() {
+  [ -n "$base_url" ] && return 0
+  usage_fail "nothing would be verified: pass --pages-upload to publish to Cloudflare Pages, or --port/--base-url to verify a local server"
+}
+
 # ---------------------------------------------------------------- tarball
 
 sha_verify() {
   local file=$1 sidecar="$1.sha256" want got
   if [ ! -f "$sidecar" ]; then
-    log "no sidecar $sidecar — sha256 not pinned for this tarball"
+    warn "note: no $sidecar — the tarball is not pinned; create one with --write-sha256"
     return 0
   fi
   want=$(awk 'NR==1{print $1}' "$sidecar")
@@ -137,6 +174,23 @@ sha_verify() {
   got=$(sha256sum "$file" | awk '{print $1}')
   [ "$want" = "$got" ] || fail "sha256 mismatch: sidecar $want, tarball $got"
   log "sha256 matches sidecar: $got"
+}
+
+write_sha256() {
+  local file=$1 sidecar="$1.sha256" got want=""
+  [ -f "$file" ] || fail "no such file: $file"
+  got=$(sha256sum "$file" | awk '{print $1}')
+  if [ -f "$sidecar" ]; then
+    want=$(awk 'NR==1{print $1}' "$sidecar")
+    if [ "$want" != "$got" ]; then
+      fail "$sidecar already pins $want but $file hashes to $got — the tarball changed under its pin"
+    fi
+    log "$sidecar already pins that hash; nothing to write"
+    return 0
+  fi
+  ( cd "$(dirname "$file")" && sha256sum "$(basename "$file")" >"$(basename "$file").sha256" )
+  chmod 644 "$sidecar"
+  log "wrote $sidecar: $got"
 }
 
 tar_safe() {
@@ -158,6 +212,62 @@ normalise_perms() {
   local root=$1
   find "$root" -type d -exec chmod 755 {} +
   find "$root" -type f -exec chmod 644 {} +
+}
+
+# ---------------------------------------------------------------- pages
+
+WRANGLER_ARR=()
+
+resolve_wrangler() {
+  local cached
+  [ ${#WRANGLER_ARR[@]} -eq 0 ] || return 0
+  if [ -n "${WRANGLER_CMD:-}" ]; then
+    read -r -a WRANGLER_ARR <<<"$WRANGLER_CMD"
+    return 0
+  fi
+  if command -v wrangler >/dev/null 2>&1; then
+    WRANGLER_ARR=(wrangler)
+    return 0
+  fi
+  cached=$(ls -1 "$NPX_CACHE"/*/node_modules/.bin/wrangler 2>/dev/null | tail -1 || true)
+  if [ -n "$cached" ]; then
+    WRANGLER_ARR=("$cached")
+    return 0
+  fi
+  if command -v npx >/dev/null 2>&1; then
+    WRANGLER_ARR=(npx --yes wrangler)
+    return 0
+  fi
+  warn "FAIL: wrangler is not installed: put it on PATH, set WRANGLER_CMD, or install npx"
+  return 1
+}
+
+# Publishes the tree the host now serves. Credentials come from a root-owned
+# file read into this shell only; no value is ever printed.
+pages_upload() {
+  local dir=$1 env_copy="$WORK/pages.env"
+  if [ ! -r "$PAGES_ENV_FILE" ]; then
+    warn "FAIL: cannot read the Pages credentials file $PAGES_ENV_FILE"
+    return 1
+  fi
+  tr -d '\r' <"$PAGES_ENV_FILE" >"$env_copy"
+  chmod 600 "$env_copy"
+  set -a
+  # shellcheck source=/dev/null
+  . "$env_copy"
+  set +a
+  if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+    warn "FAIL: $PAGES_ENV_FILE sets no CLOUDFLARE_API_TOKEN"
+    return 1
+  fi
+  resolve_wrangler || return 1
+  log "publishing to Cloudflare Pages: project $PAGES_PROJECT, branch $PAGES_BRANCH"
+  "${WRANGLER_ARR[@]}" pages deploy "$dir" \
+    --project-name "$PAGES_PROJECT" --branch "$PAGES_BRANCH" || {
+    warn "FAIL: wrangler pages deploy did not succeed"
+    return 1
+  }
+  log "Cloudflare Pages accepted the upload"
 }
 
 # ---------------------------------------------------------------- routes
@@ -298,8 +408,15 @@ do_rollback() {
     log "dry run: nothing changed; a real rollback would move"
     log "  $TARGET -> $TARGET.replaced-$STAMP"
     log "  $backup -> $TARGET"
+    if [ "$pages_upload" = "1" ]; then
+      log "  then publish $TARGET to Pages and verify $base_url"
+    else
+      log "  then verify $base_url (local only: no --pages-upload)"
+    fi
     return 0
   fi
+
+  require_verification_target
 
   kept="$TARGET.replaced-$STAMP"
   [ ! -e "$kept" ] || fail "refusing to overwrite $kept"
@@ -307,6 +424,17 @@ do_rollback() {
   mv "$backup" "$TARGET"
   log "restored $TARGET from $backup"
   log "the tree it replaced is kept at $kept"
+
+  if [ "$pages_upload" = "1" ]; then
+    if ! pages_upload "$TARGET"; then
+      mv "$TARGET" "$TARGET.rejected-$STAMP"
+      mv "$kept" "$TARGET"
+      fail "rollback upload failed; $TARGET carries the tree it had before the rollback"
+    fi
+  else
+    log "local only: the public site was not changed (no --pages-upload)"
+  fi
+
   log "verifying $base_url"
   check_routes "$TARGET" "$base_url" ||
     fail "the restored tree failed verification; the tree it replaced is at $kept"
@@ -328,6 +456,7 @@ do_deploy() {
   else
     fail "target is not a directory: $TARGET"
   fi
+  [ "$dry_run" = "1" ] || require_verification_target
 
   sha_verify "$file"
   tar_safe "$file"
@@ -361,7 +490,12 @@ do_deploy() {
     log "dry run: nothing changed; a real run would rename"
     log "  $TARGET -> $backup"
     log "  $root -> $TARGET"
-    log "then verify ${#route_paths[@]} routes against $base_url and roll back on failure"
+    if [ "$pages_upload" = "1" ]; then
+      log "  then publish $TARGET to Cloudflare Pages ($PAGES_PROJECT, $PAGES_BRANCH)"
+      log "  and verify ${#route_paths[@]} routes against $base_url"
+    else
+      log "  then verify ${#route_paths[@]} routes against $base_url (local only: no --pages-upload)"
+    fi
     return 0
   fi
 
@@ -374,6 +508,18 @@ do_deploy() {
   log "swapped in $(basename "$file")"
   log "backup: $backup"
 
+  if [ "$pages_upload" = "1" ]; then
+    if ! pages_upload "$TARGET"; then
+      mv "$TARGET" "$TARGET.rejected-$STAMP"
+      mv "$backup" "$TARGET"
+      log "rolled back: $TARGET carries the previous tree again"
+      log "rejected tree kept at $TARGET.rejected-$STAMP for inspection"
+      fail "upload failed; nothing was published and the source copy is restored"
+    fi
+  else
+    log "local only: the public site was not changed (no --pages-upload)"
+  fi
+
   log "verifying $base_url"
   if ! check_routes "$TARGET" "$base_url"; then
     mv "$TARGET" "$TARGET.rejected-$STAMP"
@@ -385,14 +531,22 @@ do_deploy() {
     if check_routes "$TARGET" "$base_url"; then
       fail "deploy rejected; the previous tree is back and verified"
     fi
-    fail "deploy rejected; the previous tree is back at $TARGET but $base_url still does not serve it — check that the server and any cache point at $TARGET"
+    fail "deploy rejected; the previous tree is back at $TARGET but $base_url still does not serve it — check the Pages deployment and any cache in front of it"
   fi
 
   log "done: $(basename "$file") is live at $TARGET"
-  log "undo: $PROG --rollback $backup"
+  if [ "$pages_upload" = "1" ]; then
+    log "published to Cloudflare Pages project $PAGES_PROJECT ($PAGES_BRANCH) and verified at $base_url"
+    log "undo: $PROG --rollback $backup --pages-upload"
+  else
+    log "local only: the public site still serves the previous release"
+    log "undo: $PROG --rollback $backup (add --pages-upload to make it public)"
+  fi
 }
 
-if [ -n "$rollback" ]; then
+if [ -n "$sha256_of" ]; then
+  write_sha256 "$sha256_of"
+elif [ -n "$rollback" ]; then
   do_rollback "$rollback"
 else
   do_deploy "$tarball"

@@ -5,11 +5,12 @@ platform supplies a secret and a volume differs.
 
 ## The public site (dirgha.ai)
 
-The marketing site is a static tree served from `/var/www/dirgha-web` on the
-public host. [`site/deploy.sh`](site/deploy.sh) swaps a site tarball in with a
-timestamped backup and verifies the routes that are actually served; it rolls
-back by itself when a route fails. Runbook, dry run and rollback drill are in
-[`site/README.md`](site/README.md).
+The public site is a Cloudflare Pages project (`dirgha-ai`, direct upload); the
+tree at `/var/www/dirgha-web` on the host is the source copy Caddy serves
+locally. [`site/deploy.sh`](site/deploy.sh) swaps a site tarball into that source
+copy, publishes it to Pages with `--pages-upload` and verifies the routes the
+public URL actually serves, rolling back by itself when a route fails. Runbook,
+dry run and rollback drill are in [`site/README.md`](site/README.md).
 
 ## Single VM (Docker Compose)
 
