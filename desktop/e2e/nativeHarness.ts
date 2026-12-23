@@ -30,7 +30,7 @@ export interface WebDriverClientOptions {
   args?: string[];
 }
 
-/** Minimal W3C WebDriver client for the WebKitWebDriver behind tauri-driver. */
+/** Minimal W3C WebDriver client for the native driver (WebKitWebDriver / msedgedriver) behind tauri-driver. */
 export class WebDriverClient {
   private sessionId: string | null = null;
   private readonly options: WebDriverClientOptions;
@@ -92,7 +92,7 @@ export class WebDriverClient {
   async title(): Promise<string> {
     const value = await this.command("GET", "/title");
     if (typeof value !== "string") {
-      throw new Error("WebKitWebDriver returned no window title");
+      throw new Error("native WebDriver returned no window title");
     }
     return value;
   }
@@ -100,19 +100,43 @@ export class WebDriverClient {
   async waitForReady(timeoutMs = 20_000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
     let lastError: unknown;
+    let lastState = "";
     while (Date.now() < deadline) {
       try {
-        await this.execute("return document.readyState;");
-        return;
+        // msedgedriver on Windows attaches to the WebView2 before the app URL
+        // finishes loading, so the first document can still be about:blank.
+        // Wait for the app document itself (loaded and carrying Tauri IPC).
+        const state = await this.execute<{
+          readyState: string;
+          tauri: boolean;
+          href: string;
+        }>(
+          `return {
+            readyState: document.readyState,
+            tauri: typeof window !== "undefined" && "__TAURI_INTERNALS__" in window,
+            href: typeof location !== "undefined" ? location.href : "",
+          };`,
+        );
+        lastState = JSON.stringify(state);
+        if (state && state.readyState === "complete" && state.tauri) return;
+        lastError = undefined;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (!/no such (frame|window)/i.test(message)) throw error;
+        if (
+          !/no such (frame|window)|target window|no tab with id|execution context|not attached/i.test(
+            message,
+          )
+        ) {
+          throw error;
+        }
         lastError = error;
-        await delay(100);
       }
+      await delay(100);
     }
     throw new Error(
-      `Native WebKit frame did not become ready${lastError ? ` (${String(lastError)})` : ""}`,
+      `Native WebView did not expose a loaded Tauri document${
+        lastState ? ` (last state: ${lastState})` : ""
+      }${lastError ? ` (${String(lastError)})` : ""}`,
     );
   }
 
