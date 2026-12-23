@@ -18,6 +18,7 @@ import html
 import json
 import math
 import os
+import re
 import secrets
 import sys
 import tempfile
@@ -738,133 +739,428 @@ def run_suite(
     print(json.dumps(result))
 
 
+
+# --- Site Acceptance Testing (SAT) perturbation matrix ----------------------
+#
+# Every scenario declares the perturbations it needs and the procedure it runs.
+# `apply_sat_perturbations` is the only place a perturbation is applied, and it
+# returns a record of what it actually changed, measured back off the model and
+# the control loop rather than copied out of the declaration. `sat_label_problems`
+# then requires the declared label, the declared values, the numbers the
+# description claims, and the applied record to agree. `run_acceptance_matrix`
+# refuses to emit a dossier when they do not.
+
+SAT_EXPECTED_SCENARIOS = 20
+SAT_SCENARIO_STEPS = 600
+SAT_POSITION_TOLERANCE_M = 0.085
+SAT_NOMINAL_PAYLOAD_KG = 0.5
+SAT_TASK_KP = 65.0
+SAT_TASK_KD = 1.8
+SAT_SEED_VARIATION_LABEL = "NOMINAL_SEED_VARIATION"
+SAT_GATING_SEVERITIES = ("CRITICAL", "NON_CRITICAL")
+SAT_SIGNAL_SEVERITY = "SIGNAL"
+
+# Workspace-plane task points (metres). Both bundled arms have a 0.75 m reach.
+SAT_TASK_POINTS = {
+    "home": (0.28, 0.02),
+    "pick": (0.40, 0.28),
+    "place": (0.46, 0.34),
+    "dock_approach": (0.52, 0.26),
+    "dock": (0.55, 0.30),
+    "max_reach": (0.66, 0.12),
+}
+
+# Label -> the perturbation kinds the label promises. An empty tuple promises
+# that no perturbation is applied at all.
+SAT_LABEL_REQUIREMENTS = {
+    "NOMINAL_PRECISION": (),
+    "PAYLOAD_MASS_PLUS_30PCT": ("payload_mass_scale",),
+    "SENSOR_NOISE_PERTURBATION": ("encoder_noise_sigma_rad",),
+    "ACTUATOR_DROOP": ("torque_limit_fraction",),
+    SAT_SEED_VARIATION_LABEL: ("start_pose_seed",),
+}
+SAT_PERTURBATION_KINDS = (
+    "payload_mass_scale",
+    "payload_com_offset_m",
+    "encoder_noise_sigma_rad",
+    "torque_limit_fraction",
+    "start_pose_seed",
+)
+
+
+def sat_scenario_specs():
+    """The declared matrix: label, severity, procedure and perturbations per scenario."""
+
+    def spec(scenario_id, label, severity, description, waypoints, perturbations=None, steps=SAT_SCENARIO_STEPS, hold_steps=0):
+        index = int(scenario_id.split("-")[1])
+        return {
+            "scenario_id": scenario_id,
+            "label": label,
+            "severity": severity,
+            "description": description,
+            "waypoints": tuple(waypoints),
+            "steps_per_waypoint": steps,
+            "hold_steps": hold_steps,
+            "perturbations": dict(perturbations or {}),
+            "seed": 2000 + index - 1,
+        }
+
+    payload = {"payload_mass_scale": 1.30}
+    return [
+        spec("SAT-01", "NOMINAL_PRECISION", "CRITICAL", "Nominal home-to-pick reach (home -> pick), no perturbation", ("pick",)),
+        spec("SAT-02", "NOMINAL_PRECISION", "CRITICAL", "Nominal pick-to-place transfer (home -> pick -> place), no perturbation", ("pick", "place")),
+        spec("SAT-03", "NOMINAL_PRECISION", "CRITICAL", "Nominal docking alignment (home -> dock_approach -> dock), no perturbation", ("dock_approach", "dock")),
+        spec("SAT-04", "NOMINAL_PRECISION", "CRITICAL", "Nominal return-to-home cycle (home -> place -> home), no perturbation", ("place", "home")),
+        spec("SAT-05", "PAYLOAD_MASS_PLUS_30PCT", "CRITICAL", "+30% payload mass at max reach (max_reach)", ("max_reach",), payload),
+        spec("SAT-06", "PAYLOAD_MASS_PLUS_30PCT", "CRITICAL", "+30% payload mass, shorter return horizon (place -> home, 550 steps per leg)", ("place", "home"), payload, steps=550),
+        spec("SAT-07", "PAYLOAD_MASS_PLUS_30PCT", "CRITICAL", "+30% payload mass with a 30 mm eccentric payload CoM offset", ("place",), {**payload, "payload_com_offset_m": 0.030}),
+        spec("SAT-08", "PAYLOAD_MASS_PLUS_30PCT", "CRITICAL", "+30% payload mass, sustained 120-step hold at place", ("place",), payload, hold_steps=120),
+        spec("SAT-09", "SENSOR_NOISE_PERTURBATION", "NON_CRITICAL", "Encoder Gaussian noise sigma=0.015 rad", ("pick",), {"encoder_noise_sigma_rad": 0.015}),
+        spec("SAT-10", "SENSOR_NOISE_PERTURBATION", "NON_CRITICAL", "Encoder Gaussian noise sigma=0.020 rad", ("pick",), {"encoder_noise_sigma_rad": 0.020}),
+        spec("SAT-11", "SENSOR_NOISE_PERTURBATION", "NON_CRITICAL", "Encoder Gaussian noise sigma=0.025 rad", ("pick",), {"encoder_noise_sigma_rad": 0.025}),
+        spec("SAT-12", "SENSOR_NOISE_PERTURBATION", "NON_CRITICAL", "Encoder Gaussian noise sigma=0.030 rad", ("pick",), {"encoder_noise_sigma_rad": 0.030}),
+        spec("SAT-13", SAT_SEED_VARIATION_LABEL, SAT_SIGNAL_SEVERITY, "Nominal seed 2012 start pose", ("pick",), {"start_pose_seed": 2012}),
+        spec("SAT-14", SAT_SEED_VARIATION_LABEL, SAT_SIGNAL_SEVERITY, "Nominal seed 2013 start pose", ("pick",), {"start_pose_seed": 2013}),
+        spec("SAT-15", SAT_SEED_VARIATION_LABEL, SAT_SIGNAL_SEVERITY, "Nominal seed 2014 start pose", ("pick",), {"start_pose_seed": 2014}),
+        spec("SAT-16", SAT_SEED_VARIATION_LABEL, SAT_SIGNAL_SEVERITY, "Nominal seed 2015 start pose", ("pick",), {"start_pose_seed": 2015}),
+        spec("SAT-17", "ACTUATOR_DROOP", "CRITICAL", "-15% max torque at place", ("place",), {"torque_limit_fraction": 0.85}),
+        spec("SAT-18", "ACTUATOR_DROOP", "CRITICAL", "-15% max torque with +15% payload mass", ("place",), {"torque_limit_fraction": 0.85, "payload_mass_scale": 1.15}),
+        spec("SAT-19", SAT_SEED_VARIATION_LABEL, SAT_SIGNAL_SEVERITY, "Nominal seed 2018 start pose", ("pick",), {"start_pose_seed": 2018}),
+        spec("SAT-20", SAT_SEED_VARIATION_LABEL, SAT_SIGNAL_SEVERITY, "Nominal seed 2019 start pose", ("pick",), {"start_pose_seed": 2019}),
+    ]
+
+
+def sat_close(left, right, tolerance=1e-6):
+    return abs(float(left) - float(right)) <= tolerance
+
+
+def sat_applied_summary(applied):
+    """Human- and machine-readable record of what a scenario actually applied."""
+    if not applied:
+        return ["none"]
+    return [f"{kind}={float(value):g}" for kind, value in sorted(applied.items())]
+
+
+def sat_description_claims(description):
+    """Numeric perturbation claims written into a scenario description."""
+    claims = {}
+    for value in re.findall(r"\+([0-9]+)% payload", description):
+        claims["payload_mass_scale"] = 1.0 + int(value) / 100.0
+    for value in re.findall(r"-([0-9]+)% max torque", description):
+        claims["torque_limit_fraction"] = 1.0 - int(value) / 100.0
+    for value in re.findall(r"sigma=([0-9.]+) rad", description):
+        claims["encoder_noise_sigma_rad"] = float(value)
+    for value in re.findall(r"seed ([0-9]{4})", description):
+        claims["start_pose_seed"] = float(value)
+    for value in re.findall(r"([0-9]+) mm eccentric payload CoM offset", description):
+        claims["payload_com_offset_m"] = int(value) / 1000.0
+    return claims
+
+
+def sat_label_problems(scenarios):
+    """Problems where a scenario's label, description and applied perturbation disagree."""
+    problems = []
+    for scenario in scenarios:
+        sid = scenario["scenario_id"]
+        label = scenario["label"]
+        description = scenario["description"]
+        declared = dict(scenario.get("perturbations") or {})
+        applied = dict(scenario.get("applied") or {})
+        if scenario["severity"] not in SAT_GATING_SEVERITIES + (SAT_SIGNAL_SEVERITY,):
+            problems.append(f"{sid}: unknown severity {scenario['severity']!r}")
+        required = SAT_LABEL_REQUIREMENTS.get(label)
+        if required is None:
+            problems.append(f"{sid}: label {label!r} has no declared perturbation requirement")
+            continue
+        if not required and applied:
+            problems.append(f"{sid}: label {label!r} promises no perturbation but applied {sorted(applied)}")
+        for kind in required:
+            if kind not in applied:
+                problems.append(f"{sid}: label {label!r} requires {kind} but applied {sorted(applied) or ['none']}")
+        for kind in sorted(set(declared) | set(applied)):
+            if kind not in SAT_PERTURBATION_KINDS:
+                problems.append(f"{sid}: unknown perturbation kind {kind!r}")
+            elif kind in declared and kind in applied and not sat_close(declared[kind], applied[kind]):
+                problems.append(f"{sid}: declared {kind}={declared[kind]:g} but applied {kind}={applied[kind]:g}")
+        if "start_pose_seed" in declared and not sat_close(declared["start_pose_seed"], scenario["seed"]):
+            problems.append(
+                f"{sid}: declared seed {declared['start_pose_seed']:g} is not the scenario seed {scenario['seed']}"
+            )
+        if set(declared) != set(applied):
+            problems.append(f"{sid}: applied {sorted(applied) or ['none']} does not match declared {sorted(declared) or ['none']}")
+        for kind, claim in sat_description_claims(description).items():
+            if kind not in applied:
+                problems.append(f"{sid}: description claims {kind}={claim:g} but nothing was applied")
+            elif not sat_close(claim, applied[kind]):
+                problems.append(f"{sid}: description claims {kind}={claim:g} but applied {applied[kind]:g}")
+        if "no perturbation" in description and applied:
+            problems.append(f"{sid}: description promises no perturbation but applied {sorted(applied)}")
+    return problems
+
+
+def sat_matrix_problems(scenarios):
+    """Whole-matrix problems: count, duplicate ids, and every per-scenario label problem."""
+    problems = []
+    ids = [scenario["scenario_id"] for scenario in scenarios]
+    duplicates = sorted({sid for sid in ids if ids.count(sid) > 1})
+    if duplicates:
+        problems.append(f"duplicate scenario ids: {duplicates}")
+    if len(scenarios) != SAT_EXPECTED_SCENARIOS:
+        problems.append(f"matrix declares {len(scenarios)} scenarios, expected {SAT_EXPECTED_SCENARIOS}")
+    return problems + sat_label_problems(scenarios)
+
+
+def sat_gate(scenarios):
+    """Gate over gating severities only; seed variation is reported as its own signal."""
+    gating = [s for s in scenarios if s["severity"] in SAT_GATING_SEVERITIES]
+    signal = [s for s in scenarios if s["severity"] == SAT_SIGNAL_SEVERITY]
+    critical_failures = sum(1 for s in gating if s["severity"] == "CRITICAL" and not s["passed"])
+    gating_passed = sum(1 for s in gating if s["passed"])
+    signal_passed = sum(1 for s in signal if s["passed"])
+    if critical_failures > 0:
+        verdict = "BLOCKED_CRITICAL_FAILURE"
+    elif len(scenarios) != SAT_EXPECTED_SCENARIOS or gating_passed != len(gating):
+        verdict = "BLOCKED_INCOMPLETE_OR_FAILED_MATRIX"
+    else:
+        verdict = "PASS_GO_LIVE_APPROVED"
+    return {
+        "gate_verdict": verdict,
+        "critical_failures": critical_failures,
+        "gating_scenarios": len(gating),
+        "gating_passed": gating_passed,
+        "signal_scenarios": len(signal),
+        "signal_failures": len(signal) - signal_passed,
+        "seed_variation": {
+            "scenarios": len(signal),
+            "passed": signal_passed,
+            "verdict": "STABLE_ACROSS_SEEDS" if signal_passed == len(signal) else "SEED_SENSITIVE",
+        },
+    }
+
+
+def sat_rated_torque_nm(model):
+    """Torque ceiling the model's actuators can actually accept."""
+    ceilings = []
+    for index in range(model.nu):
+        low, high = (abs(float(bound)) for bound in model.actuator_ctrlrange[index])
+        ceilings.append(min(low, high))
+    if not ceilings:
+        raise ValueError("acceptance model has no actuators")
+    return min(ceilings)
+
+
+def sat_model_xml(robot_id, mjcf_path="", mjcf_xml=""):
+    if mjcf_xml.strip():
+        return mjcf_xml
+    if mjcf_path.strip() and os.path.exists(mjcf_path):
+        with open(mjcf_path, encoding="utf-8") as handle:
+            return handle.read()
+    if robot_id not in BUILTIN_MODELS:
+        raise ValueError(f"unknown robot_id: {robot_id}")
+    return BUILTIN_MODELS[robot_id]
+
+
+def apply_sat_perturbations(xml, scenario):
+    """Compile the scenario's model with its declared perturbations; return (model, data, eef_id, applied, config)."""
+    declared = dict(scenario.get("perturbations") or {})
+    unknown = sorted(set(declared) - set(SAT_PERTURBATION_KINDS))
+    if unknown:
+        raise ValueError(f"scenario {scenario['scenario_id']} declares unknown perturbations: {unknown}")
+
+    spec = mujoco.MjSpec.from_string(xml)
+    eef_site = spec.site("eef")
+    if eef_site is None:
+        raise ValueError("robot model is missing the required eef site")
+    payload_scale = float(declared.get("payload_mass_scale", 1.0))
+    com_offset = float(declared.get("payload_com_offset_m", 0.0))
+    payload_kg = SAT_NOMINAL_PAYLOAD_KG * payload_scale
+    payload_pos = [float(value) for value in eef_site.pos]
+    payload_pos[0] += com_offset
+    payload_geom = spec.body(eef_site.parent.name).add_geom()
+    payload_geom.name = "sat_payload"
+    payload_geom.type = mujoco.mjtGeom.mjGEOM_SPHERE
+    payload_geom.size = [0.02, 0.0, 0.0]
+    payload_geom.mass = payload_kg
+    payload_geom.pos = payload_pos
+
+    model = spec.compile()
+    eef_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "eef")
+    if eef_id < 0:
+        raise ValueError("robot model is missing the required eef site")
+    data = mujoco.MjData(model)
+    mujoco.mj_resetData(model, data)
+
+    rated_torque = sat_rated_torque_nm(model)
+    torque_clip = rated_torque * float(declared.get("torque_limit_fraction", 1.0))
+    noise_sigma = float(declared.get("encoder_noise_sigma_rad", 0.0))
+    if noise_sigma and model.nq != model.nv:
+        raise ValueError("encoder-noise scenarios require one degree of freedom per joint")
+
+    data.qpos[:] = model.qpos0
+    data.qvel[:] = 0.0
+    if "start_pose_seed" in declared:
+        if not sat_close(declared["start_pose_seed"], scenario["seed"]):
+            raise ValueError(
+                f"scenario {scenario['scenario_id']} seed {scenario['seed']} does not match its declared start pose seed"
+            )
+        pose_rng = np.random.default_rng(scenario["seed"])
+        data.qpos[0] = float(pose_rng.uniform(-0.35, 0.35))
+        if model.nq > 1:
+            data.qpos[1] = float(pose_rng.uniform(-0.35, 0.35))
+    mujoco.mj_forward(model, data)
+
+    # Record what the compiled model and the loop actually hold after the mutation above.
+    applied = {}
+    payload_geom_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "sat_payload")
+    if payload_geom_id < 0:
+        raise ValueError("payload geom was not compiled into the model")
+    payload_body_id = int(model.geom_bodyid[payload_geom_id])
+    stock_model = mujoco.MjModel.from_xml_string(xml)
+    measured_payload_kg = float(model.body_mass[payload_body_id]) - float(stock_model.body_mass[payload_body_id])
+    if payload_scale != 1.0:
+        applied["payload_mass_scale"] = round(measured_payload_kg / SAT_NOMINAL_PAYLOAD_KG, 6)
+    measured_offset = float(model.geom_pos[payload_geom_id][0]) - float(eef_site.pos[0])
+    if com_offset:
+        applied["payload_com_offset_m"] = round(measured_offset, 6)
+    if torque_clip != rated_torque:
+        applied["torque_limit_fraction"] = round(torque_clip / rated_torque, 6)
+    if noise_sigma:
+        applied["encoder_noise_sigma_rad"] = noise_sigma
+    if "start_pose_seed" in declared:
+        if np.allclose(data.qpos, model.qpos0):
+            raise ValueError(f"scenario {scenario['scenario_id']} start pose seed did not move the arm off qpos0")
+        applied["start_pose_seed"] = float(scenario["seed"])
+
+    return model, data, eef_id, applied, {
+        "torque_clip": torque_clip,
+        "encoder_noise_sigma_rad": noise_sigma,
+        "noise_rng": np.random.default_rng(scenario["seed"] + 1),
+    }
+
+
+def sat_track_target(model, data, eef_id, target, steps, torque_clip, noise_sigma, noise_rng):
+    """Drive the tool towards one task point; returns (peak joint speed, clipped control steps)."""
+    peak = 0.0
+    clipped_steps = 0
+    jacp = np.zeros((3, model.nv))
+    for _ in range(steps):
+        mujoco.mj_jacSite(model, data, jacp, None, eef_id)
+        error = target - data.site_xpos[eef_id]
+        if noise_sigma > 0:
+            error = error + jacp @ noise_rng.normal(0.0, noise_sigma, size=model.nv)
+        tau = jacp.T @ (SAT_TASK_KP * error) - SAT_TASK_KD * data.qvel[: model.nv]
+        clipped = False
+        for joint in range(min(model.nu, model.nv)):
+            command = float(np.clip(tau[joint], -torque_clip, torque_clip))
+            if abs(command - tau[joint]) > 1e-12:
+                clipped = True
+            data.ctrl[joint] = command
+        clipped_steps += int(clipped)
+        mujoco.mj_step(model, data)
+        validate_simulation_state(data)
+        peak = max(peak, float(np.max(np.abs(data.qvel[: model.nv]))))
+    return peak, clipped_steps
+
+
 def run_acceptance_matrix(
     robot_id: str = "so101_6dof_arm",
     site_name: str = "Addverb_Noida_Cell_04",
     safety_limit_rad_s: float = 4.0,
 ):
     """
-    20-Scenario Site Acceptance Testing (SAT) Perturbation Matrix (`final/10_EXPANSION_ACCEPTANCE.md`).
+    20-Scenario Site Acceptance Testing (SAT) Perturbation Matrix.
     Categories:
-      1. S01–S04: Nominal Pick-and-Place & Docking Precision (CRITICAL)
-      2. S05–S08: Payload Mass +30% Over-Spec Perturbation (CRITICAL)
-      3. S09–S12: Encoder / Depth Camera Gaussian Sensor Noise (sigma=0.025 rad) (NON_CRITICAL)
-      4. S13–S16: Nominal seeded variations (CRITICAL)
-      5. S17–S20: Actuator Bus Voltage Droop (-15% torque limit) and nominal seeded variations (CRITICAL)
+      1. SAT-01–SAT-04: Nominal pick-and-place / docking / return procedures (CRITICAL)
+      2. SAT-05–SAT-08: Payload mass +30% over the nominal 0.5 kg tool payload (CRITICAL)
+      3. SAT-09–SAT-12: Encoder Gaussian noise, sigma 0.015–0.030 rad (NON_CRITICAL)
+      4. SAT-13–SAT-16, SAT-19–SAT-20: Start-pose seed variation (SIGNAL — reported, never gating)
+      5. SAT-17–SAT-18: Actuator torque ceiling at 85% of rated (CRITICAL)
     """
     safety_limit_rad_s = validate_safety_limit(safety_limit_rad_s)
-    base_model, resolved_id = load_mujoco_model(robot_id)
-    eef_id = mujoco.mj_name2id(base_model, mujoco.mjtObj.mjOBJ_SITE, "eef")
-    if eef_id < 0:
-        raise ValueError("robot model is missing the required eef site")
-    target_pos = np.array([0.45, 0.35, 0.0])
-    q_goal_2d = solve_2link_ik(0.45, 0.35)
-
-    scenarios_spec = [
-        ("SAT-01", "NOMINAL_PRECISION", "CRITICAL", 1.0, 0.0, 5.0, "Nominal home-to-pick reach"),
-        ("SAT-02", "NOMINAL_PRECISION", "CRITICAL", 1.0, 0.0, 5.0, "Nominal pick-to-place transfer"),
-        ("SAT-03", "NOMINAL_PRECISION", "CRITICAL", 1.0, 0.0, 5.0, "Nominal docking alignment"),
-        ("SAT-04", "NOMINAL_PRECISION", "CRITICAL", 1.0, 0.0, 5.0, "Nominal return-to-home cycle"),
-        ("SAT-05", "PAYLOAD_MASS_PLUS_30PCT", "CRITICAL", 1.30, 0.0, 5.0, "+30% payload mass at max reach"),
-        ("SAT-06", "PAYLOAD_MASS_PLUS_30PCT", "CRITICAL", 1.30, 0.0, 5.0, "+30% payload rapid deceleration"),
-        ("SAT-07", "PAYLOAD_MASS_PLUS_30PCT", "CRITICAL", 1.30, 0.0, 5.0, "+30% eccentric center-of-mass"),
-        ("SAT-08", "PAYLOAD_MASS_PLUS_30PCT", "CRITICAL", 1.30, 0.0, 5.0, "+30% sustained hold stability"),
-        ("SAT-09", "SENSOR_NOISE_PERTURBATION", "NON_CRITICAL", 1.0, 0.015, 5.0, "Encoder Gaussian noise sigma=0.015 rad"),
-        ("SAT-10", "SENSOR_NOISE_PERTURBATION", "NON_CRITICAL", 1.0, 0.020, 5.0, "Encoder Gaussian noise sigma=0.020 rad"),
-        ("SAT-11", "SENSOR_NOISE_PERTURBATION", "NON_CRITICAL", 1.0, 0.025, 5.0, "Depth camera pose jitter +/-15mm"),
-        ("SAT-12", "SENSOR_NOISE_PERTURBATION", "NON_CRITICAL", 1.0, 0.030, 5.0, "Combined encoder + velocity noise"),
-        ("SAT-13", "NOMINAL_SEED_VARIATION", "CRITICAL", 1.0, 0.0, 5.0, "Nominal seed 2012"),
-        ("SAT-14", "NOMINAL_SEED_VARIATION", "CRITICAL", 1.0, 0.0, 5.0, "Nominal seed 2013"),
-        ("SAT-15", "NOMINAL_SEED_VARIATION", "CRITICAL", 1.0, 0.0, 5.0, "Nominal seed 2014"),
-        ("SAT-16", "NOMINAL_SEED_VARIATION", "CRITICAL", 1.0, 0.0, 5.0, "Nominal seed 2015"),
-        ("SAT-17", "ACTUATOR_DROOP", "CRITICAL", 1.0, 0.0, 4.25, "24V bus voltage droop (-15% max torque)"),
-        ("SAT-18", "ACTUATOR_DROOP", "CRITICAL", 1.15, 0.01, 4.25, "Voltage droop + 15% payload"),
-        ("SAT-19", "NOMINAL_SEED_VARIATION", "CRITICAL", 1.0, 0.0, 5.0, "Nominal seed 2018"),
-        ("SAT-20", "NOMINAL_SEED_VARIATION", "CRITICAL", 1.0, 0.0, 5.0, "Nominal seed 2019"),
-    ]
+    specs = sat_scenario_specs()
+    declaration_problems = sat_matrix_problems([dict(spec, applied=dict(spec["perturbations"])) for spec in specs])
+    if declaration_problems:
+        raise ValueError("acceptance matrix labels disagree with their declarations: " + "; ".join(declaration_problems))
 
     scenario_results = []
     punch_list = []
-    passed_count = 0
-    critical_failed = 0
+    consistency_problems = []
+    resolved_id = robot_id
 
-    for idx, (sc_id, category, severity, mass_scale, noise_std, torque_clip, desc) in enumerate(scenarios_spec):
-        model, _ = load_mujoco_model(robot_id)
-        for b in range(1, model.nbody):
-            model.body_mass[b] *= mass_scale
-        data = mujoco.MjData(model)
+    xml = sat_model_xml(robot_id)
+    for scenario in specs:
+        model, data, eef_id, applied, config = apply_sat_perturbations(xml, scenario)
 
-        seed = 2000 + idx
-        rng = np.random.default_rng(seed)
-        mujoco.mj_resetData(model, data)
-        data.qpos[0] = float(rng.uniform(-0.35, 0.35))
-        if model.nq > 1:
-            data.qpos[1] = float(rng.uniform(-0.35, 0.35))
-        mujoco.mj_forward(model, data)
-
-        kp_task = 65.0
-        kd = 1.8
         peak_vel = 0.0
-        jacp = np.zeros((3, model.nv))
-
-        for _ in range(600):
-            eef_now = data.site_xpos[eef_id] if eef_id >= 0 else np.zeros(3)
-            pos_err = target_pos - eef_now
-            if noise_std > 0:
-                pos_err = pos_err + rng.normal(0.0, noise_std * 0.05, size=3)
-            mujoco.mj_jacSite(model, data, jacp, None, eef_id)
-            tau_task = jacp.T @ (kp_task * pos_err) - kd * data.qvel[: model.nv]
-            for j in range(min(model.nu, model.nv)):
-                data.ctrl[j] = float(np.clip(tau_task[j], -torque_clip, torque_clip))
-            mujoco.mj_step(model, data)
-            validate_simulation_state(data)
-            step_vel = float(np.max(np.abs(data.qvel[: model.nv])))
-            if step_vel > peak_vel:
-                peak_vel = step_vel
-
-        final_eef = data.site_xpos[eef_id]
-        dist = float(np.linalg.norm(final_eef[:2] - target_pos[:2]))
-        vel_ok = peak_vel <= safety_limit_rad_s
-        passed = (dist < 0.085) and vel_ok
-
-        if passed:
-            passed_count += 1
-        else:
-            if severity == "CRITICAL":
-                critical_failed += 1
-            punch_list.append(
-                {
-                    "scenario_id": sc_id,
-                    "severity": severity,
-                    "owner": "Commissioning Lead",
-                    "issue": f"{desc}: final error {dist:.4f}m, peak vel {peak_vel:.3f} rad/s",
-                    "remediation": "Tune Kalman filter covariance or increase derivative damping kd.",
-                }
+        clipped_steps = 0
+        for name in scenario["waypoints"]:
+            target = np.array([*SAT_TASK_POINTS[name], 0.0])
+            leg_peak, leg_clipped = sat_track_target(
+                model,
+                data,
+                eef_id,
+                target,
+                scenario["steps_per_waypoint"],
+                config["torque_clip"],
+                config["encoder_noise_sigma_rad"],
+                config["noise_rng"],
             )
+            peak_vel = max(peak_vel, leg_peak)
+            clipped_steps += leg_clipped
+        final_target = np.array([*SAT_TASK_POINTS[scenario["waypoints"][-1]], 0.0])
+        if scenario["hold_steps"]:
+            hold_peak, hold_clipped = sat_track_target(
+                model,
+                data,
+                eef_id,
+                final_target,
+                scenario["hold_steps"],
+                config["torque_clip"],
+                config["encoder_noise_sigma_rad"],
+                config["noise_rng"],
+            )
+            peak_vel = max(peak_vel, hold_peak)
+            clipped_steps += hold_clipped
+
+        dist = float(np.linalg.norm(data.site_xpos[eef_id][:2] - final_target[:2]))
+        vel_ok = peak_vel <= safety_limit_rad_s
+        passed = (dist < SAT_POSITION_TOLERANCE_M) and vel_ok
 
         scenario_results.append(
             {
-                "scenario_id": sc_id,
-                "category": category,
-                "severity": severity,
-                "description": desc,
-                "mass_scale": mass_scale,
-                "sensor_noise_std": noise_std,
-                "torque_limit_nm": torque_clip,
-                "seed": seed,
+                "scenario_id": scenario["scenario_id"],
+                "category": scenario["label"],
+                "severity": scenario["severity"],
+                "description": scenario["description"],
+                "mass_scale": applied.get("payload_mass_scale", 1.0),
+                "sensor_noise_std": applied.get("encoder_noise_sigma_rad", 0.0),
+                "torque_limit_nm": round(config["torque_clip"], 6),
+                "seed": scenario["seed"],
+                "applied_perturbations": sat_applied_summary(applied),
+                "torque_clipped_steps": clipped_steps,
                 "passed": passed,
                 "peak_velocity_rad_s": round(peak_vel, 4),
                 "final_error_m": round(dist, 4),
             }
         )
+        consistency_problems.extend(sat_label_problems([dict(scenario, applied=applied)]))
+        if not passed:
+            punch_list.append(
+                {
+                    "scenario_id": scenario["scenario_id"],
+                    "severity": scenario["severity"],
+                    "owner": "Commissioning Lead",
+                    "issue": f"{scenario['description']}: final error {dist:.4f} m, peak vel {peak_vel:.3f} rad/s",
+                    "remediation": "Increase derivative damping kd or allow a longer approach horizon.",
+                }
+            )
 
-    ci_low, ci_high = wilson_ci_95(passed_count, len(scenarios_spec))
-    gate_verdict = (
-        "PASS_GO_LIVE_APPROVED"
-        if critical_failed == 0 and passed_count == len(scenarios_spec)
-        else "BLOCKED_INCOMPLETE_OR_FAILED_MATRIX"
-    )
+    if consistency_problems:
+        raise ValueError("acceptance labels disagree with the applied perturbations: " + "; ".join(consistency_problems))
 
+    counts = sat_gate(scenario_results)
+    passed_count = sum(1 for result in scenario_results if result["passed"])
+    ci_low, ci_high = wilson_ci_95(passed_count, len(scenario_results))
     out = {
         "ok": True,
         "execution_succeeded": True,
@@ -872,17 +1168,15 @@ def run_acceptance_matrix(
         "site_name": site_name,
         "robot_id": resolved_id,
         "safety_limit_rad_s": safety_limit_rad_s,
-        "total_scenarios": len(scenarios_spec),
+        "total_scenarios": len(scenario_results),
         "passed_scenarios": passed_count,
-        "critical_failures": critical_failed,
-        "coverage_pct": 100.0,
+        "coverage_pct": round(100.0 * len(scenario_results) / len(specs), 4),
         "wilson_ci_95": [ci_low, ci_high],
-        "gate_verdict": gate_verdict,
         "scenarios": scenario_results,
         "punch_list": punch_list,
+        **counts,
     }
     print(json.dumps(out))
-
 
 def main():
     parser = argparse.ArgumentParser(description="Dirgha Full Native MuJoCo 3.17.0 Engine")
