@@ -34,6 +34,20 @@ export default defineConfig(({ mode }) => {
   } catch {
     // fallback
   }
+  if (web) {
+    // The app server only serves web assets whose manifest matches its own
+    // core version (web_surface.read_web_build).
+    try {
+      const core = readFileSync(
+        "../app_server/_upstream/core/version.py",
+        "utf8",
+      );
+      const match = core.match(/__version__\s*=\s*["']([^"']+)["']/);
+      if (match) version = match[1];
+    } catch {
+      // keep the package version
+    }
+  }
 
   return {
     plugins: [
