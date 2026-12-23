@@ -24,6 +24,14 @@
       "target_note": "lean-desktop target (active <=350 MB); NOT met by the current build"
     }
   },
+  "hosted_runner_gate": {
+    "workflow": ".github/workflows/desktop-memory.yml",
+    "launch": "ubuntu-latest, xvfb-run, release binary, deterministic stdio stub as the app-server sidecar (desktop/scripts/run-memory-gate.mjs)",
+    "measured_scope": ["dirgha-desktop", "WebKitWebProcess", "WebKitNetworkProcess"],
+    "excluded_from_total": "the Node stub sidecar - not the Python app server, so a hosted total runs roughly 60-90 MB below the same tree with a Python sidecar and is a floor on top of these ceilings, not a replay of them",
+    "rendering": "software rendering (LIBGL_ALWAYS_SOFTWARE=1) on a hosted runner, not a GPU-backed desktop session",
+    "baseline_status": "ceilings below stay the 21 Dec desktop-session measurements; a hosted measurement outside this band is recorded beside them (measured_range_mb, ceiling_basis) in a reviewed change, never applied by quietly raising the ceiling"
+  },
   "ratchet_policy": [
     "check warns when a measurement exceeds ceiling_mb by more than warnPct (5%) and fails above failPct (10%).",
     "ceiling_mb is the current measured cost, not a goal: the goals are target_mb and they are NOT met.",
