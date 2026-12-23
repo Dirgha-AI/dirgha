@@ -38,17 +38,34 @@
 
 ### Added
 
+- **`dirgha robot replay` — trace-checked episode replay.** `dirgha robot replay
+  --dataset <path> [--episode <n>] [--robot <model>] [--json]` reads one episode
+  of a LeRobot v2.x dataset, recomputes the BLAKE3 trace over the recorded
+  `observation.state`/`action` stream (each frame is
+  `float32le(state || action)`, hashed as a rolling chain), compares it with the
+  trace the dataset stores, and replays the recorded actions in MuJoCo through a
+  PD position servo. The report carries `trace_match` with both hashes, the
+  first mismatching frame, the replay's state-stream hash and its largest joint
+  error. Exit codes: 0 verified, 1 trace mismatch or replay drift, 2 usage or
+  malformed dataset, 3 no stored trace (indeterminate), 4 replay unavailable
+  with a named reason — a missing interpreter, dependency or model is a refusal,
+  never a quiet skip. The bundled dataset episode is regenerated as a real v2.x
+  parquet by `plugins/robotics-physical-ai/scripts/make_lerobot_episode.py`; it
+  is synthetic and says so in its README. Covered by
+  `src/cli/subcommands/__tests__/robot-replay.test.ts` and
+  `plugins/robotics-physical-ai/tests/test_lerobot_replay.py`.
+
 - **Bundled skill `research-with-citations`.** A sixth built-in pack for the
   Science deep-research verb: fan-out to Europe PMC, arXiv and OpenAlex, sha256
   identity dedupe, retracted sources dropped and named in `collection.excluded`,
-  every quote verified against the archived text. The skill records the flags the
-  verb actually takes (no `--key-file` on `research`; signing belongs to
-  `run`/`verify`), branches on the exit codes (0 verified, 1 bad input, 2
-  `awaiting_synthesis`, 3 unverifiable) and refuses the claims a run cannot
-  support, including the two guarantees still unmerged upstream. It also states
-  that `dirgha science research` does not reach the verb, because the bundled
-  science-kit snapshot carries no `labs/`. The built-in-skills test now asserts
-  all six packs.
+  every quote verified against the archived text, and `--key-file` pinning the
+  artifacts in `manifest.json` and signing them into `receipt.json` for
+  `dirgha-science verify`. The skill records the flags the verb actually takes,
+  branches on the exit codes (0 verified, 1 bad input, 2 `awaiting_synthesis`,
+  3 unverifiable), and states that `dirgha science` prefers an installed engine
+  while the vendored snapshot at `f4d7a9a0` carries the research verb but
+  predates science#12/#13/#14/#15. The built-in-skills test now asserts all six
+  packs.
 
 - **`dirgha team` CLI for workspace teams, members and roles.** `team list`
   prints every team in the workspace with member count, lead Avatar, budget
