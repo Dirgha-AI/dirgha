@@ -122,6 +122,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("optimize", async () => (await import("./optimize.js")).optimizeSubcommand, ["perf"]),
   entry("support", async () => (await import("./support.js")).supportSubcommand),
   entry("avatar", async () => (await import("./avatar.js")).avatarSubcommand),
+  entry("team", async () => (await import("./team.js")).teamSubcommand),
   entry("browser-qa", async () => (await import("./browser-qa.js")).browserQaSubcommand),
   entry("release", async () => (await import("./release.js")).releaseSubcommand),
   entry("digest", async () => (await import("./digest.js")).digestSubcommand, ["chief-of-staff"]),

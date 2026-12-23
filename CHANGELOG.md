@@ -2,6 +2,57 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`dirgha team` CLI for workspace teams, members and roles.** `team list`
+  prints every team in the workspace with member count, lead Avatar, budget
+  and spend; `team show <id>` prints one team with its members, task status
+  counts and recent-message count; `team members list <id>` prints members and
+  their team role; `team members invite <id> --avatar <id> [--role
+  captain|specialist]` and `team members remove <id> --avatar <id>` change
+  membership through the control plane's existing `avatar-teams` routes (never
+  a write path the control plane does not have), and `team roles` prints the
+  workspace role matrix (owner, admin, approver, viewer with their rank and
+  team/workspace rights). The verb connects with `--url`, `--token` and
+  `--workspace` or `DIRGHA_CONTROL_PLANE_URL`, `DIRGHA_CONTROL_PLANE_TOKEN`
+  and `DIRGHA_WORKSPACE_ID`; every command honours `--json` with the stable
+  `{ ok, data }` / `{ ok, error }` envelope (401 `AUTH_REQUIRED`, 403
+  `FORBIDDEN`, 404 `NOT_FOUND`, HTTP 0 `ENGINE_UNAVAILABLE`), exits 0 on
+  success, 1 on request/connection failure and 2 on usage errors, and rejects
+  unknown flags. Covered by `src/cli/subcommands/__tests__/team.test.ts`.
+
+- **Administrative unlock for control-plane lockouts.**
+  `POST /api/v1/workspaces/:workspaceId/lockouts/unlock` lets a workspace admin
+  or owner clear a member's failed-login email bucket and approval step-up
+  bucket (`{ "email": "..." }`) without editing SQLite. The route requires an
+  authenticated caller with CSRF (or an admin-scoped workspace API token),
+  normalizes the email, requires the target to belong to that workspace, clears
+  both buckets in memory and in SQLite through the shared per-app lockout
+  instances, and appends an `auth.lockout.unlocked` workspace event. IP buckets
+  are never cleared, unknown/non-member targets are refused, a store failure
+  returns `503 lockout_unlock_failed` without claiming success, and the operation
+  is idempotent. There is no unlock UI.
+
+### Fixed
+
+- **Alternate-buffer resize replay waits for the cleared render to commit.**
+  `useResizeReplay` now restores the transcript from an effect after the empty
+  replay render commits instead of a `setTimeout(0)`, which could fire before
+  React committed under CI load and batch both updates into one render so the
+  replay never emitted. The existing resize-replay tests are unchanged.
+
+### Added
+
+- **Runner job leases in the control plane.** `runner_jobs` gives every queued
+  automation run a single claim: `leaseRunnerJob` reclaims expired leases and
+  takes the oldest queued job inside one write transaction, stores only the
+  SHA-256 of a 32-byte random token, and increments an attempt counter. A result
+  is accepted only for the identical lease and status — a replay returns
+  `replayed: true` and writes nothing, and every other caller gets `409
+  lease_conflict` with a stable `details.reason`. The migration is additive and
+  forward-only (`user_version` 48 → 49), rehearsed on a populated database with
+  existing rows intact and no foreign-key violations.
+
 ### Changed
 
 - **README names the product in the first screen and maps the modules.** The opening
@@ -18,6 +69,20 @@
   streams its progress instead of going quiet until the summary, so a recording shows
   the work happening and a slow first step no longer looks like a hang. The final
   PASS/FAIL line and the exit code are unchanged.
+
+- **Configurable CLI keymap and paste-collapse threshold.** Interactive-TUI shortcuts
+  now come from a `keymap` block in `config.json`: a `leader` key plus `bindings`
+  entries that rebind, scope to one mode (`global` / `insert` / `busy`) or disable any
+  of eleven commands (`prompt.yolo`, `prompt.steer`, `prompt.upgrade`,
+  `overlay.models`, `overlay.help`, `paste.toggle`, `queue.editLast`,
+  `queue.reorderUp`, `queue.reorderDown`, `history.prev`, `history.next`), including
+  two-step leader chords such as `"leader h"`. Defaults reproduce the previous keys
+  exactly, a rebind takes the command's old key away, and a binding that does not
+  parse is rejected with a `[dirgha] warn: keymap:` line while the built-in key keeps
+  working; Ctrl+C, Enter and Esc in vim mode stay fixed. `input.pasteCollapse` sets
+  the `charThreshold` / `lineThreshold` that decide when a single-tick buffer jump
+  collapses behind `[Pasted N lines]` (defaults 50 characters / 2 lines, clamped to a
+  usable range). Documented in `docs/CLI-INPUT.md`.
 
 ### Fixed
 

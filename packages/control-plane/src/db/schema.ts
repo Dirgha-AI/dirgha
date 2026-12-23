@@ -2103,6 +2103,72 @@ export const MIGRATIONS: string[] = [
     ON approval_votes(ticket_nonce) WHERE ticket_nonce IS NOT NULL;
   `,
   `
+  -- Runner job leases (G-05). A remote runner claims one queued job and holds
+  -- it under a fenced lease — owner, SHA-256 token hash, expiry — the same
+  -- fence durable automation runs use. A result is applied only under the
+  -- current, unexpired lease token; a stale or superseded token is refused.
+  -- A finished row keeps the completing lease's hash, so a duplicate delivery
+  -- replays the stored outcome instead of applying a second time. The
+  -- idempotency key is unique per workspace, so enqueuing the same job twice
+  -- returns the first row. Additive and forward-only.
+  CREATE TABLE IF NOT EXISTS runner_jobs (
+    id                TEXT PRIMARY KEY,
+    workspace_id      TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    runner_id         TEXT REFERENCES runners(id) ON DELETE SET NULL,
+    kind              TEXT NOT NULL,
+    status            TEXT NOT NULL DEFAULT 'queued'
+      CHECK (status IN ('queued','leased','succeeded','failed','cancelled')),
+    payload_json      TEXT NOT NULL DEFAULT '{}',
+    result_json       TEXT,
+    error             TEXT,
+    idempotency_key   TEXT NOT NULL,
+    attempt           INTEGER NOT NULL DEFAULT 0,
+    max_attempts      INTEGER NOT NULL DEFAULT 3,
+    lease_owner       TEXT,
+    lease_token_hash  TEXT,
+    lease_expires_at  TEXT,
+    heartbeat_at      TEXT,
+    available_at      TEXT,
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL,
+    started_at        TEXT,
+    finished_at       TEXT,
+    UNIQUE (workspace_id, idempotency_key)
+  );
+  CREATE INDEX IF NOT EXISTS runner_jobs_claim_idx
+    ON runner_jobs(workspace_id, status, available_at, created_at);
+  CREATE INDEX IF NOT EXISTS runner_jobs_runner_idx
+    ON runner_jobs(workspace_id, runner_id, created_at);
+
+  -- WebAuthn (passkey) step-up. A credential row holds only public material:
+  -- the ES256 public key as SPKI DER (base64url), the COSE algorithm and the
+  -- authenticator's signature counter. A challenge row is a single-use,
+  -- TTL-bound registration or assertion challenge keyed by the SHA-256 of the
+  -- challenge value, so reading the database never yields a redeemable one.
+  -- Additive and forward-only.
+  CREATE TABLE IF NOT EXISTS webauthn_credentials (
+    id              TEXT PRIMARY KEY,
+    user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    public_key_spki TEXT NOT NULL,
+    algorithm       INTEGER NOT NULL,
+    sign_count      INTEGER NOT NULL DEFAULT 0,
+    label           TEXT,
+    transports      TEXT NOT NULL DEFAULT '[]',
+    created_at      TEXT NOT NULL,
+    last_used_at    TEXT
+  );
+  CREATE INDEX IF NOT EXISTS webauthn_credentials_user_idx ON webauthn_credentials(user_id);
+
+  CREATE TABLE IF NOT EXISTS webauthn_challenges (
+    token_hash TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose    TEXT NOT NULL CHECK (purpose IN ('register','step_up')),
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS webauthn_challenges_expires_idx ON webauthn_challenges(expires_at);
+  `,
+  `
   -- Per-plan request meter. One row per workspace per UTC day, so the daily
   -- request allowance is a durable fact: a restart or a new process does not
   -- hand a runaway client a fresh window, and the row is what the Usage view

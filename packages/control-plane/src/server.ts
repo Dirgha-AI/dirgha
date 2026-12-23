@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { loadConfig, type AppConfig } from "./config.ts";
 import { Repository } from "./db/repository.ts";
 import { createApp } from "./app.ts";
+import { createStepUpProofVerifier } from "./auth/webauthn.ts";
 import { EventBus } from "./events/bus.ts";
 import { deployEnvIssues, formatDeployEnvIssues, EXIT_CONFIG } from "./deploy/env.ts";
 import { startBillingReconciliationScheduler } from "./billing/scheduler.ts";
@@ -18,7 +19,15 @@ export interface RunningServer {
 export async function startServer(config: AppConfig = loadConfig()): Promise<RunningServer> {
   const repo = new Repository(config.dbPath);
   const events = new EventBus();
-  const app = createApp({ config, repo, events });
+  // With WebAuthn enabled a `webauthn` proof is verified by the in-tree
+  // assertion verifier and `totp` keeps the built-in RFC 6238 check; without
+  // the flag nothing is injected and the decision path is unchanged.
+  const app = createApp({
+    config,
+    repo,
+    events,
+    stepUpVerifier: config.webauthnStepUp?.enabled ? createStepUpProofVerifier({ repo, config }) : undefined,
+  });
   const server = createServer((req, res) => {
     void app.handle(req, res);
   });
