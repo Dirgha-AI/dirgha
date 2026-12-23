@@ -44,7 +44,7 @@ These show the interface for future integrations. They do not call real models, 
 - `hardware_vendor_quote_order`: placeholder quote; no order is placed (`DEMO_QUOTE_ONLY_NOT_ORDERED`).
 - `robotics_skill_invoke`: fixed example outputs.
 
-The acceptance scenarios named `NOMINAL_SEED_VARIATION` vary only the random seed.
+The acceptance scenarios named `NOMINAL_SEED_VARIATION` vary the start-pose seed and are reported as a separate `seed_variation` signal. They never change the gate verdict: only `CRITICAL` and `NON_CRITICAL` scenarios gate. Each scenario records the perturbations the sidecar measured back off the compiled model (`applied_perturbations`), and the run refuses to emit a dossier when a scenario's label, description and applied perturbation disagree.
 
 ## Roadmap
 

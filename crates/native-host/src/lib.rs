@@ -1010,7 +1010,7 @@ impl NativeHostDaemon {
                 },
                 {
                     "name": "dirgha_acceptance_run",
-                    "description": "[Integrator Site Acceptance Pack ($3K-$7K Wedge)] Execute the 20-scenario MuJoCo perturbation matrix (Nominal, Payload +30%, Sensor Noise, Nominal Seed Variations, and Voltage Droop) and emit an Ed25519-signed SiteAcceptanceDossier + customer sign-off HTML report.",
+                    "description": "[Integrator Site Acceptance Pack ($3K-$7K Wedge)] Execute the 20-scenario MuJoCo perturbation matrix (Nominal, Payload +30%, Sensor Noise, and Voltage Droop gate the verdict; Nominal Seed Variations are reported as a separate non-gating signal) and emit an Ed25519-signed SiteAcceptanceDossier + customer sign-off HTML report.",
                     "inputSchema": {
                         "type": "object",
                         "required": ["site_name", "robot_id"],

@@ -528,7 +528,10 @@ logs and tickets.
 ### Telemetry
 
 Telemetry is off by default. Nothing is sent until you explicitly opt in, and
-prompts, file contents, keys, and home-directory paths are never sent.
+the telemetry ping never carries prompts, file contents, keys, or file paths.
+Two flows are not telemetry and stay on until you stop them: a logged-in
+session pushes its audit records to the gateway dashboard (`dirgha logout`
+stops it), and the update check asks the npm registry for the latest version.
 Status and control:
 
 ```bash

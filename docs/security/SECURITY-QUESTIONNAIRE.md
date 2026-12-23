@@ -114,16 +114,17 @@ status|enable|disable|endpoint <url>`.
 row 19; `docs/security/DATA-FLOW.md` §2.1.
 
 ### Q2.2 — What exactly is sent when telemetry is enabled?
-**Answer.** One POST per event to `https://t.dirgha.ai/v1/cli` (override with
-`dirgha telemetry endpoint <url>`) containing exactly five top-level fields:
-`api_key` (public write-only capture key), `event` (`cli_command` or
-`cli_error`), `distinct_id` (`sha256(sessionId).slice(0, 16)`),
-`properties` (version, OS bucket `linux|macos|win|other`, Node major, command
-name and error class only on error events), and `timestamp`. Inputs are
-sanitised before sending and other event kinds are dropped. Never sent:
-prompts, model responses, file contents, API keys, home-directory paths, IP,
-hostname, MAC address, machine UUID, hardware fingerprint, per-call cost or
-token counts.
+**Answer.** One POST per command to `https://t.dirgha.ai/v1/cli` (override
+with `dirgha telemetry endpoint <url>`) containing exactly five top-level
+fields: `api_key` (public write-only capture key), `event`, `distinct_id`
+(`sha256(sessionId).slice(0, 16)`), `properties` (version, OS bucket
+`linux|macos|win|other`, Node major, command name), and `timestamp`. Inputs
+are sanitised before sending and other event kinds are dropped. The sender
+also accepts a `cli_error` event carrying `properties.error_class` and
+exports `trackError` for embedders, but no CLI code path emits it today, so
+the only event leaving the CLI is `cli_command`. Never sent: prompts, model
+responses, file contents, API keys, home-directory paths, IP, hostname, MAC
+address, machine UUID, hardware fingerprint, per-call cost or token counts.
 
 **Status:** Verified-with-file
 
@@ -133,10 +134,13 @@ send"; `docs/security/DATA-FLOW.md` §2.1.
 ### Q2.3 — What are the retention rules and crash-report behaviour?
 **Answer.** Anonymous events are retained 90 days rolling, then aggregated and
 the per-event row deleted. Crash bundles are retained 30 days and are sent only
-by an explicit `dirgha doctor --send-crash-report` with a preview of the
-bundle (audit tail, stacktrace, sanitised doctor output) and an abort option;
-cancelling sends nothing. Telemetry can be disabled at any time with `dirgha
-telemetry disable`.
+by an explicit `dirgha doctor --send-crash-report` with a preview of the exact
+bytes that will leave (CLI version, OS bucket, Node major, the last recorded
+error with home paths and key-shaped strings redacted, the last five audit
+entries with details truncated, and environment-variable **names** only) and an
+abort option; cancelling sends nothing, and the bundle carries no `dirgha
+doctor` output. Telemetry can be disabled at any time with `dirgha telemetry
+disable`.
 
 **Status:** Verified-with-file
 
@@ -144,18 +148,30 @@ telemetry disable`.
 `docs/security/DATA-FLOW.md` §3.
 
 ### Q2.4 — Are there other outbound diagnostic flows?
-**Answer.** The update check queries the npm registry at most once every six
-hours for the latest `@dirgha/code` version; it sends no prompts, content,
-keys or identifiers and is disabled with `DIRGHA_NO_UPDATE_CHECK=1`. Local
-OpenTelemetry-compatible span export is off by default, supports only
-`file`/`console` exporters (no network exporter), and deliberately excludes
-prompts, responses, tool arguments and file contents; `DIRGHA_TELEMETRY=0`
-also overrides span opt-in.
+**Answer.** Three more flows exist beside the opt-in usage ping:
+
+- **The update check** queries the npm registry at most once every six hours
+  for the latest `@dirgha/code` version; it sends no prompts, content, keys or
+  identifiers and is disabled with `DIRGHA_NO_UPDATE_CHECK=1`.
+- **Audit sync** is ON while the CLI holds an unexpired login token: at the end
+  of each agent turn the CLI POSTs that turn's audit records to
+  `https://api.dirgha.ai/api/agent-sessions/<session-id>/logs` (override
+  `DIRGHA_GATEWAY_URL`), one entry per request, body `kind`, `ts`, `payload`,
+  `sessionId`. The payload is the local audit record — tool name, action,
+  resource path/URL, decision and rule ids, writable roots, and tool inputs
+  after the secret masker. It is not gated by the telemetry toggle; `dirgha
+  logout` stops it, and the receiving route is not in this repository so its
+  retention cannot be verified from this tree.
+- **Local span export** is off by default, supports only `file`/`console`
+  exporters (no network exporter), and deliberately excludes prompts,
+  responses, tool arguments and file contents; `DIRGHA_TELEMETRY=0` also
+  overrides span opt-in.
 
 **Status:** Verified-with-file
 
-**Evidence:** `docs/privacy/CLI-TELEMETRY.md` "Update check";
-`docs/OBSERVABILITY.md` §3, §5.
+**Evidence:** `docs/privacy/CLI-TELEMETRY.md` "Update check", "Audit sync to
+the gateway";
+`docs/OBSERVABILITY.md` §3, §5; `docs/security/DATA-FLOW.md` §2.1.
 
 ### Q2.5 — Is there control-plane telemetry or debug logging?
 **Answer.** No control-plane usage-telemetry sender or log-shipping pipeline is
