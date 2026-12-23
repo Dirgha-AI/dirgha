@@ -160,3 +160,96 @@ def test_run_suite_preserves_hostile_inline_robot_id(tmp_path, monkeypatch, caps
     records = json.loads(payload_match.group(1))["episodes"]
     assert records
     assert_safe_replay(document, HOSTILE_ROBOT_ID, records)
+
+ACCEPTANCE_ROBOTS = ["dirgha_2dof_reacher", "so101_6dof_arm"]
+
+
+@pytest.mark.parametrize("robot_id", ACCEPTANCE_ROBOTS)
+def test_acceptance_labels_match_applied_perturbations(robot_id):
+    specs = sidecar.sat_scenario_specs()
+    assert len(specs) == sidecar.SAT_EXPECTED_SCENARIOS == 20
+    xml = sidecar.sat_model_xml(robot_id)
+    for spec in specs:
+        model, data, eef_id, applied, _ = sidecar.apply_sat_perturbations(xml, spec)
+        problems = sidecar.sat_label_problems([dict(spec, applied=applied)])
+        assert problems == [], f"{spec['scenario_id']}: {problems}"
+
+
+def test_label_consistency_rejects_a_future_scenario_with_a_wrong_label():
+    specs = sidecar.sat_scenario_specs()
+    xml = sidecar.sat_model_xml("dirgha_2dof_reacher")
+
+    claims_payload_but_applies_nothing = dict(
+        specs[0],
+        scenario_id="SAT-21",
+        label="PAYLOAD_MASS_PLUS_30PCT",
+        description="+30% payload mass at max reach",
+        perturbations={},
+    )
+    _, _, _, applied, _ = sidecar.apply_sat_perturbations(xml, claims_payload_but_applies_nothing)
+    problems = sidecar.sat_label_problems([dict(claims_payload_but_applies_nothing, applied=applied)])
+    assert any("requires payload_mass_scale" in problem for problem in problems)
+
+    applies_payload_under_nominal_label = dict(
+        specs[0],
+        scenario_id="SAT-22",
+        label="NOMINAL_PRECISION",
+        description="Nominal reach, no perturbation",
+        perturbations={"payload_mass_scale": 1.3},
+    )
+    _, _, _, applied, _ = sidecar.apply_sat_perturbations(xml, applies_payload_under_nominal_label)
+    problems = sidecar.sat_label_problems([dict(applies_payload_under_nominal_label, applied=applied)])
+    assert any("promises no perturbation" in problem for problem in problems)
+
+    description_claims_a_different_sigma = dict(specs[8], scenario_id="SAT-23", description="Encoder Gaussian noise sigma=0.050 rad")
+    _, _, _, applied, _ = sidecar.apply_sat_perturbations(xml, description_claims_a_different_sigma)
+    problems = sidecar.sat_label_problems([dict(description_claims_a_different_sigma, applied=applied)])
+    assert any("description claims encoder_noise_sigma_rad=0.05" in problem for problem in problems)
+
+    unknown_label = dict(specs[0], scenario_id="SAT-24", label="TORQUE_RIPPLE", description="Torque ripple")
+    problems = sidecar.sat_label_problems([dict(unknown_label, applied={})])
+    assert any("no declared perturbation requirement" in problem for problem in problems)
+
+
+def test_seed_variation_is_reported_outside_the_gate():
+    results = [
+        {"scenario_id": spec["scenario_id"], "severity": spec["severity"], "passed": True}
+        for spec in sidecar.sat_scenario_specs()
+    ]
+    gate = sidecar.sat_gate(results)
+    assert gate["gate_verdict"] == "PASS_GO_LIVE_APPROVED"
+    assert gate["gating_scenarios"] == 14
+    assert gate["signal_scenarios"] == 6
+    assert gate["seed_variation"] == {"scenarios": 6, "passed": 6, "verdict": "STABLE_ACROSS_SEEDS"}
+
+    results[12]["passed"] = False
+    gate = sidecar.sat_gate(results)
+    assert gate["gate_verdict"] == "PASS_GO_LIVE_APPROVED"
+    assert gate["signal_failures"] == 1
+    assert gate["seed_variation"] == {"scenarios": 6, "passed": 5, "verdict": "SEED_SENSITIVE"}
+
+    results[0]["passed"] = False
+    gate = sidecar.sat_gate(results)
+    assert gate["gate_verdict"] == "BLOCKED_CRITICAL_FAILURE"
+    assert gate["critical_failures"] == 1
+
+
+def test_acceptance_matrix_reports_twenty_scenarios_with_applied_perturbations(capsys):
+    sidecar.run_acceptance_matrix(robot_id="dirgha_2dof_reacher", site_name="Test_Cell_01", safety_limit_rad_s=4.0)
+    result = json.loads(capsys.readouterr().out)
+    assert result["total_scenarios"] == 20
+    assert len(result["scenarios"]) == 20
+    assert result["gating_scenarios"] == 14
+    assert result["signal_scenarios"] == 6
+    assert result["gating_scenarios"] + result["signal_scenarios"] == result["total_scenarios"]
+    by_id = {scenario["scenario_id"]: scenario for scenario in result["scenarios"]}
+    assert by_id["SAT-01"]["applied_perturbations"] == ["none"]
+    assert by_id["SAT-05"]["applied_perturbations"] == ["payload_mass_scale=1.3"]
+    assert by_id["SAT-07"]["applied_perturbations"] == ["payload_com_offset_m=0.03", "payload_mass_scale=1.3"]
+    assert by_id["SAT-09"]["applied_perturbations"] == ["encoder_noise_sigma_rad=0.015"]
+    assert by_id["SAT-17"]["applied_perturbations"] == ["torque_limit_fraction=0.85"]
+    assert by_id["SAT-18"]["applied_perturbations"] == ["payload_mass_scale=1.15", "torque_limit_fraction=0.85"]
+    assert by_id["SAT-13"]["severity"] == "SIGNAL"
+    assert by_id["SAT-13"]["applied_perturbations"] == ["start_pose_seed=2012"]
+    assert all(scenario["applied_perturbations"] for scenario in result["scenarios"])
+    assert result["seed_variation"]["scenarios"] == 6
