@@ -62,9 +62,8 @@ upstream (checked file by file), so the sync is one-way and current.
 
 - `docs/**` beyond the six files above: the monorepo has never vendored this
   repository's full doc set. The remaining 64 upstream docs are internal planning,
-  business, investor and marketing copy (`ENTERPRISE`, `PILOT-SOW`, `PRICING`,
-  `PITCH-DECK`, `INVESTOR-STORY`, `MASTER-PLAN`, `ROADMAP`, …) plus `docs/assets/**`
-  binaries and generated slide HTML. Bringing them in is new scope, not a sync.
+  business and go-to-market copy, plus `docs/assets/**` binaries and generated slide
+  HTML. Bringing them in is new scope, not a sync.
 - `benchmarks/`, `demo/`, `evidence/`, `index/`, `integration/`, `packages/`, `skills/`,
   top-level `SOUL.md`, `AGENTS.md`, `CITATION.cff`, `.github/**`: repository furniture
   and staging material the monorepo has its own equivalents for.
