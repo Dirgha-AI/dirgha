@@ -3699,7 +3699,7 @@ mod tests {
         let mut daemon = test_daemon();
         let keys_dir = daemon.workspace.join("data").join("keys");
         fs::create_dir_all(&keys_dir).unwrap();
-        fs::write(keys_dir.join("audit_workspace_id"), "ab".repeat(32)).unwrap();
+        let workspace_id = fs::read_to_string(keys_dir.join("audit_workspace_id")).unwrap();
         let contract_raw = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("data").join("robots").join("policies").join("scripted_reacher").join("policy.json"),
         )
@@ -3743,7 +3743,7 @@ mod tests {
         assert_eq!(receipt.schema, "dirgha.robot_episode/v1");
         assert_eq!(receipt.steps[2].verdict, "refuse");
         assert_eq!(receipt.steps[2].reason.as_deref(), Some("action_out_of_range"));
-        assert!(daemon.home.join(".dirgha").join("sat-dossier-keys").join("ab".repeat(32)).join("sat_dossier_ed25519.key").is_file());
+        assert!(daemon.home.join(".dirgha").join("sat-dossier-keys").join(&workspace_id).join("sat_dossier_ed25519.key").is_file());
     }
 
 }
