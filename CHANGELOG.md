@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### Added
+
+- **The desktop release manifest is generated in CI, and the updater channel
+  is wired to verify every update.** `desktop/scripts/generate-release-manifest.py`
+  derives `release-manifest.json` and the Tauri updater feed `latest.json` from
+  `SHA256SUMS.txt`, the updater bundles and the minisign `.sig` files Tauri
+  writes next to them; the release workflow generates both in the checksums job,
+  validates them against the schema the desktop validator implements, proves
+  every bundle signature against the committed key with
+  `desktop/scripts/verify-updater-signature.mjs`, signs the manifest and the feed
+  with the same key, and attaches manifest, feed and `updater.pubkey` to the
+  draft release. `desktop/src-tauri/tauri.conf.json` now carries the real
+  minisign public key (`desktop/src-tauri/updater.pubkey`) and the
+  `latest.json` endpoint instead of an empty placeholder, so the updater
+  verifies updates in local builds too. The keypair is generated locally with
+  `desktop/scripts/generate-updater-key.mjs` — free, no certificate authority —
+  and only its public half is committed. New gate: `desktop-release-contract`
+  in CI runs `scripts/desktop-release-dry-run.mjs` (which now also replays the
+  generator on a synthetic signed release),
+  `desktop/scripts/test_release_workflow.py` (generator fail-closed paths and
+  workflow wiring) and the update-policy tests.
+
 ### Fixed
 
 - **The robotics acceptance matrix now applies the perturbation its labels claim.**

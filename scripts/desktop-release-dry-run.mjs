@@ -16,16 +16,31 @@
  * absence a hard failure before attempting a production build.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+
+import {
+  generateKeyPair,
+  parsePublicKey,
+  signPayload,
+  verifySignature,
+} from "../desktop/scripts/updater-signature.mjs";
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptsDir, "..");
 const desktopRoot = resolve(repoRoot, "desktop");
 const desktopScripts = resolve(desktopRoot, "scripts");
 const requireSecrets = process.argv.includes("--require-secrets");
+const argumentValue = (name) => {
+  const index = process.argv.indexOf(name);
+  return index === -1 ? null : process.argv[index + 1];
+};
+const manifestToValidate = argumentValue("--manifest");
+const feedToValidate = argumentValue("--feed");
 
 const failures = [];
 const notes = [];
@@ -174,6 +189,227 @@ check(
   "release-manifest.json schema must reject a manifest with a missing sha256",
 );
 
+// --- 3b. Updater channel wiring -------------------------------------------
+const publicKeyPath = resolve(desktopRoot, "src-tauri", "updater.pubkey");
+let publicKeyText = "";
+try {
+  publicKeyText = readFileSync(publicKeyPath, "utf8");
+} catch {
+  failures.push(
+    "desktop/src-tauri/updater.pubkey is missing; generate it with desktop/scripts/generate-updater-key.mjs",
+  );
+}
+let updaterPublicKey = null;
+if (publicKeyText !== "") {
+  try {
+    updaterPublicKey = parsePublicKey(publicKeyText);
+    notes.push(`updater public key: minisign key id ${updaterPublicKey.keyId.toString("hex")}`);
+  } catch (error) {
+    failures.push(`desktop/src-tauri/updater.pubkey is not a minisign key: ${error.message}`);
+  }
+}
+const checkedInUpdater = tauriConf.plugins?.updater ?? {};
+if (updaterPublicKey) {
+  const expected = Buffer.from(publicKeyText, "utf8").toString("base64");
+  check(
+    checkedInUpdater.pubkey === expected,
+    "tauri.conf.json plugins.updater.pubkey must be the base64 of src-tauri/updater.pubkey",
+  );
+}
+const updaterEndpoints = checkedInUpdater.endpoints ?? [];
+check(
+  Array.isArray(updaterEndpoints) && updaterEndpoints.length > 0,
+  "tauri.conf.json plugins.updater.endpoints must list the update feed",
+);
+for (const endpoint of updaterEndpoints) {
+  check(
+    typeof endpoint === "string" && endpoint.startsWith("https://"),
+    `updater endpoint must be HTTPS: ${endpoint}`,
+  );
+  check(
+    typeof endpoint === "string" && endpoint.endsWith("/latest.json"),
+    `updater endpoint must serve latest.json: ${endpoint}`,
+  );
+}
+
+// --- 3c. Manifest generation from SHA256SUMS + signatures ------------------
+// The release job generates release-manifest.json + latest.json from the
+// checksums and .sig files Tauri writes. Reproduce that offline on a synthetic
+// release so the generator and the verifier are exercised before a tag build.
+const fixtureArtifacts = {
+  "macos-arm64": "Dirgha_0.0.0-fixture_aarch64.app.tar.gz",
+  "windows-x64": "Dirgha_0.0.0-fixture_x64-setup.exe",
+  "linux-x64": "Dirgha_0.0.0-fixture_amd64.AppImage.tar.gz",
+};
+const updaterTargets = {
+  "macos-arm64": "darwin-aarch64",
+  "windows-x64": "windows-x86_64",
+  "linux-x64": "linux-x86_64",
+};
+const fixtureDir = mkdtempSync(join(tmpdir(), "dirgha-release-dry-run-"));
+try {
+  const keypair = generateKeyPair();
+  const fixturePublicKey = parsePublicKey(keypair.publicKeyText);
+  const artifactsDir = resolve(fixtureDir, "installers");
+  mkdirSync(artifactsDir, { recursive: true });
+  const checksumLines = [];
+  for (const [platform, name] of Object.entries(fixtureArtifacts)) {
+    const data = Buffer.from(`dry-run installer for ${platform}\n`.repeat(16));
+    writeFileSync(join(artifactsDir, name), data);
+    checksumLines.push(`${createHash("sha256").update(data).digest("hex")}  ${name}`);
+    const signature = signPayload({
+      seed: keypair.seed,
+      keyId: keypair.keyId,
+      data,
+      trustedComment: "timestamp:1\tfile:dry-run\thashed",
+    });
+    writeFileSync(
+      join(artifactsDir, `${name}.sig`),
+      Buffer.from(signature.text, "utf8").toString("base64"),
+    );
+  }
+  writeFileSync(join(fixtureDir, "SHA256SUMS.txt"), `${checksumLines.join("\n")}\n`);
+  writeFileSync(join(fixtureDir, "updater.pubkey"), keypair.publicKeyText);
+
+  const generatedManifest = resolve(fixtureDir, "release-manifest.json");
+  const generatedFeed = resolve(fixtureDir, "latest.json");
+  try {
+    execFileSync(
+      process.execPath,
+      [
+        resolve(desktopScripts, "run-python.mjs"),
+        resolve(desktopScripts, "generate-release-manifest.py"),
+        "--checksums",
+        resolve(fixtureDir, "SHA256SUMS.txt"),
+        "--artifacts-dir",
+        artifactsDir,
+        "--public-key",
+        resolve(fixtureDir, "updater.pubkey"),
+        "--version",
+        "0.0.0",
+        "--channel",
+        "stable",
+        "--notes-url",
+        "https://dirgha.ai/releases/desktop-v0.0.0",
+        "--download-base-url",
+        "https://github.com/Dirgha-AI/dirgha/releases/download/desktop-v0.0.0",
+        "--published-at",
+        "2026-01-01T00:00:00Z",
+        "--required-platforms",
+        Object.keys(fixtureArtifacts).join(","),
+        "--manifest-out",
+        generatedManifest,
+        "--feed-out",
+        generatedFeed,
+      ],
+      { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    notes.push("release manifest generator: produced manifest + updater feed from checksums and signatures");
+  } catch (error) {
+    failures.push(
+      `release manifest generator failed: ${
+        error.stderr?.toString().trim() || error.message
+      }`,
+    );
+  }
+
+  if (readFileIfPresent(generatedManifest)) {
+    const manifest = readJson(generatedManifest);
+    const issues = manifestShapeIssues(manifest, manifestSchema);
+    check(
+      issues.length === 0,
+      `generated release manifest does not satisfy the checked-in schema: ${issues.join(", ")}`,
+    );
+    check(
+      Object.keys(manifest.platforms ?? {}).length === Object.keys(fixtureArtifacts).length,
+      "generated manifest must cover every fixture platform",
+    );
+    const feed = readJson(generatedFeed);
+    for (const platform of Object.keys(fixtureArtifacts)) {
+      const artifact = manifest.platforms[platform];
+      const target = updaterTargets[platform];
+      check(
+        feed.platforms?.[target]?.signature === artifact?.signature,
+        `updater feed signature for ${target} must match the manifest`,
+      );
+      check(
+        feed.platforms?.[target]?.url === artifact?.url,
+        `updater feed URL for ${target} must match the manifest`,
+      );
+      try {
+        verifySignature({
+          publicKey: fixturePublicKey,
+          signature: Buffer.from(artifact.signature, "base64").toString("utf8"),
+          data: readFileSync(join(artifactsDir, fixtureArtifacts[platform])),
+        });
+      } catch (error) {
+        failures.push(`generated ${platform} signature does not verify: ${error.message}`);
+      }
+    }
+    notes.push("release manifest generator: manifest and feed verify against the release public key");
+  }
+} finally {
+  rmSync(fixtureDir, { recursive: true, force: true });
+}
+
+function readFileIfPresent(path) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+// --- 3d. Validate a manifest this run generated in CI ---------------------
+if (manifestToValidate) {
+  const manifestText = readFileIfPresent(resolve(manifestToValidate));
+  if (manifestText === null) {
+    failures.push(`--manifest ${manifestToValidate} does not exist`);
+  } else {
+    try {
+      const issues = manifestShapeIssues(JSON.parse(manifestText), manifestSchema);
+      check(
+        issues.length === 0,
+        `generated release manifest ${manifestToValidate} is invalid: ${issues.join(", ")}`,
+      );
+      notes.push(`validated generated manifest ${manifestToValidate}`);
+    } catch (error) {
+      failures.push(`--manifest ${manifestToValidate} is not JSON: ${error.message}`);
+    }
+  }
+  if (feedToValidate) {
+    const feedText = readFileIfPresent(resolve(feedToValidate));
+    if (feedText === null) {
+      failures.push(`--feed ${feedToValidate} does not exist`);
+    } else {
+      try {
+        const feed = JSON.parse(feedText);
+        const targets = Object.keys(feed.platforms ?? {});
+        check(targets.length > 0, `updater feed ${feedToValidate} has no platforms`);
+        check(
+          typeof feed.version === "string" && feed.version !== "",
+          `updater feed ${feedToValidate} has no version`,
+        );
+        for (const target of targets) {
+          check(
+            typeof feed.platforms[target]?.signature === "string" &&
+              feed.platforms[target].signature.length >= 16,
+            `updater feed ${feedToValidate} ${target} has no signature`,
+          );
+          check(
+            typeof feed.platforms[target]?.url === "string" &&
+              feed.platforms[target].url.startsWith("https://"),
+            `updater feed ${feedToValidate} ${target} has no HTTPS URL`,
+          );
+        }
+        notes.push(`validated generated updater feed ${feedToValidate}`);
+      } catch (error) {
+        failures.push(`--feed ${feedToValidate} is not JSON: ${error.message}`);
+      }
+    }
+  }
+}
+
 // --- 4. Workflow contract --------------------------------------------------
 const workflowPath = resolve(repoRoot, ".github", "workflows", "desktop-release.yml");
 const workflow = readFileSync(workflowPath, "utf8");
@@ -194,6 +430,11 @@ const workflowFragments = [
   ["draft release", "releaseDraft: true"],
   ["release upload", "gh release upload"],
   ["updater overlay", "create-release-config.py"],
+  ["manifest generator", "generate-release-manifest.py"],
+  ["manifest signature verifier", "verify-updater-signature.mjs"],
+  ["signed manifest upload", "release-manifest.json"],
+  ["updater feed upload", "latest.json"],
+  ["published updater key", "updater.pubkey"],
 ];
 for (const [label, fragment] of workflowFragments) {
   check(workflow.includes(fragment), `desktop-release.yml is missing ${label} (${fragment})`);
