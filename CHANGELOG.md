@@ -4,6 +4,23 @@
 
 ### Added
 
+- **Unsigned desktop preview releases with a signed updater manifest (D-09).**
+  `desktop/scripts/validate-release-environment.py` gains a `--preview`
+  (`--unsigned-preview`) mode that requires only `TAURI_SIGNING_PRIVATE_KEY`
+  and `TAURI_UPDATER_PUBLIC_KEY` and prints what stays unsigned (Windows
+  Authenticode, macOS Developer ID/notarization, Linux GPG/AppImage signing),
+  while the production path stays fail-closed. `.github/workflows/desktop-release.yml`
+  adds a `desktop-preview-v*` tag trigger (and a `preview` dispatch input):
+  previews build the sidecar, skip platform certificates, sign the updater
+  artifacts, `release-manifest.json` and `latest.json` with the Tauri updater
+  key, attach `SHA256SUMS.txt`, the signed manifest/feed and `updater.pubkey`
+  to the draft release, and generate GitHub build provenance attestations.
+  Production `desktop-v*` tags are unchanged. `docs/desktop/RELEASE.md` and
+  `desktop/README.md` document first-run steps (Windows SmartScreen → More
+  info → Run anyway; macOS right-click → Open or
+  `xattr -d com.apple.quarantine`) and how to verify `SHA256SUMS.txt`, the
+  signed manifest and the attestation.
+
 - **Desktop sidecar bundles the `dirgha` CLI slot, and the shell resolves it (D-05).** `desktop/scripts/build-sidecar.py` adds a `dirgha` CLI bundle slot beside `dirgha-native-host`: `DIRGHA_BUNDLE_CLI` (`auto` default — build when a `dirgha-cli` crate and cargo exist, otherwise print why and skip; `off`; `1`/`required` — build or fail), a prebuilt binary via `DIRGHA_CLI_BIN` copied and verified, and `verify_cli()` (64 KiB floor, `dirgha --version` must print `@dirgha/code <version>`). `desktop/src-tauri/src/agent_mailbox.rs` resolves the CLI in one order — `DIRGHA_CLI_PATH`, then the bundled copy beside the app-server resource (Windows/Linux side-by-side, macOS `Contents/Resources`, Linux `../lib/<product>`), then `dirgha` on PATH — shared by the agent panel and the science inspector; the not-found error names the bundled CLI. `Desktop Rust tests` now runs `cargo test --lib agent_mailbox`. The repository has no `dirgha-cli` crate today (the published CLI is the Node package `@dirgha/code`), so `auto` skips the slot and the resolver falls through to PATH exactly as before until a CLI artifact is supplied.
 
 - **Desktop memory gate runs on a hosted runner (`Memory ratchet (idle)`).** `.github/workflows/desktop-memory.yml` now runs on `ubuntu-latest` instead of a self-hosted label that did not exist: on `pull_request` and `push` to `main` for `desktop/**` and the workflow file, the nightly schedule and `workflow_dispatch`. The job installs the Tauri Linux prerequisites, builds the release binary (`npm run build:web`, `node scripts/prepare-sidecar.mjs`, `npm run tauri -- build --no-bundle`), launches it under `xvfb-run` with the deterministic stdio stub as the app-server sidecar, and runs `check-memory-budget.mjs check --state <idle|active> --json --require-measurement` through the new `desktop/scripts/run-memory-gate.mjs` (argument validation, stub wrapper, sidecar env contract, readiness rule and sampling self-test; waits for the `dirgha-desktop` and `WebKitWebProcess` processes plus the stub sidecar, settles, samples until the process count is stable, writes `memory-report.json` and `launch-report.json`). `--require-measurement` stays: a launch that measured nothing exits 2 instead of passing as SKIP. `desktop/evidence/perf/memory-budget.json` records a `hosted_runner_gate` block: the measurement covers `dirgha-desktop`, `WebKitWebProcess` and `WebKitNetworkProcess` (the Node stub sidecar is excluded), rendering is software, and the 471/576 MB ceilings stay the 21 Dec desktop-session measurements — a hosted total is a floor on top of them, not a replay; no ceiling is raised. Docs updated: `desktop/evidence/perf/README.md`, `docs/KNOWN-LIMITS.md`, `docs/architecture/RUST-CONVERSION.md`, `docs/experience/INDUSTRY-STANDARDS.md`, `docs/validation/benchmarks/README.md`, `docs/validation/desktop-gap-matrix.json`.
