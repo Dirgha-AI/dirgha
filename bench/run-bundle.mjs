@@ -127,11 +127,23 @@ function git(args) {
   return (result.stdout ?? "").trim();
 }
 
-function repoInfo() {
+/**
+ * Repository identity. `excludePaths` are files this run is about to write (the
+ * bundle itself); excluding them keeps `dirtyFiles` a statement about the tree
+ * that was measured rather than about the run's own output. The exclusion is
+ * recorded in the bundle so a reader can see exactly what was left out.
+ */
+function repoInfo(excludePaths = []) {
   const commit = git(["rev-parse", "HEAD"]);
   if (!commit) throw new BundleError("not a git checkout: git rev-parse HEAD failed");
+  const excluded = excludePaths.map((path) => relative(REPO_ROOT, path).split(sep).join("/"));
   const status = spawnSync("git", ["status", "--porcelain"], { cwd: REPO_ROOT, encoding: "utf8" });
-  const dirtyFiles = (status.stdout ?? "").split("\n").filter((line) => line.trim() !== "").length;
+  const dirty = (status.stdout ?? "")
+    .split(/\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .map((line) => line.slice(3).trim().replace(/^"|"$/g, ""))
+    .filter((file) => !excluded.includes(file));
   let packageVersion = null;
   try {
     const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
