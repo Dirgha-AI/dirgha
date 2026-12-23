@@ -364,9 +364,19 @@ before building, always builds the Python app-server sidecar, and verifies the
 finished installers — including the packaged sidecar, signatures and (on macOS)
 notarization — with `desktop/scripts/verify-release-bundle.py` before
 `SHA256SUMS.txt` is attached. Releases stay drafts; promotion is manual
-(`gh release edit <tag> --draft=false`). The only unsigned path is an explicit
-manual dispatch with `allow_unsigned_draft: true`, whose artifacts are unsigned
-and not for distribution. Full details: `desktop/README.md`.
+(`gh release edit <tag> --draft=false`).
+
+No paid certificates are required for the **unsigned preview release**:
+`desktop-preview-v*` tags run `validate-release-environment.py --preview`,
+which requires only the Tauri updater signing key and skips the platform
+certificate credentials. The installers are unsigned (Windows SmartScreen →
+More info → Run anyway; macOS right-click → Open or
+`xattr -d com.apple.quarantine`), while `release-manifest.json`,
+`latest.json`, `SHA256SUMS.txt` and GitHub build provenance attestations let
+users verify every download. An explicit manual dispatch with
+`allow_unsigned_draft: true` remains the smoke-only unsigned draft path whose
+artifacts are not for distribution. Full details: `desktop/README.md` and
+`docs/desktop/RELEASE.md`.
 
 **Signed desktop installers are not yet proven.** No credentialed tag run has
 succeeded end-to-end, so no signed/notarized installer has been produced.
