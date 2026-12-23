@@ -1,13 +1,14 @@
-# Turnstile — one heavy job at a time, on GitHub Actions.
+# Turnstile — one heavy job at a time, on GitHub Actions (fallback).
 #
-# Replaces the dirgha-server flock turnstile while the server is down. Heavy
-# jobs (cargo build, tauri build, e2e, npm ci, full suites) are dispatched
-# here; light edits never queue.
+# The primary turnstile is the mlai cloud workspace `turnstile-runner`
+# (D:\Programs\Capy\workspace\turnstile-runner\turnstile). This workflow is the
+# fallback for what that sandbox cannot do: Windows and macOS native smokes,
+# and tauri/e2e jobs that need system webkit libraries (the sandbox has no sudo).
 #
 # Dispatch:
 #   gh workflow run turnstile.yml -R Dirgha-AI/dirgha \
 #     -f job=dirgha-ts-tests-sanc116 -f ref=<branch-or-sha> -f kind=node \
-#     -f command='npm ci && npm test'
+#     -f runner=ubuntu-24.04 -f command='npm ci && npm test'
 #
 # Queue rule: the concurrency group keeps one run in progress and one pending.
 # A third dispatch cancels the pending one, so dispatch the next heavy job only
@@ -16,6 +17,7 @@
 #
 # kind picks the setup: node (node 24 + npm 11), rust (stable toolchain),
 # tauri (rust + Linux webkit/gtk prerequisites), e2e (tauri + xvfb + tauri-driver).
+# runner picks the GitHub-hosted runner: ubuntu-24.04, windows-latest, macos-latest.
 
 name: Turnstile
 
@@ -40,6 +42,15 @@ on:
           - rust
           - tauri
           - e2e
+      runner:
+        description: "GitHub-hosted runner"
+        required: true
+        default: ubuntu-24.04
+        type: choice
+        options:
+          - ubuntu-24.04
+          - windows-latest
+          - macos-latest
       command:
         description: "Shell command to run"
         required: true
@@ -60,7 +71,7 @@ concurrency:
 jobs:
   run:
     name: ${{ inputs.job }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ fromJSON(inputs.timeout_minutes) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,11 +84,13 @@ jobs:
           node-version: 24
       - name: Use npm 11
         if: inputs.kind != 'rust'
+        shell: bash
         run: npm install -g npm@11
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         if: inputs.kind != 'node'
       - name: Install Linux native prerequisites
-        if: inputs.kind == 'tauri' || inputs.kind == 'e2e'
+        if: (inputs.kind == 'tauri' || inputs.kind == 'e2e') && inputs.runner == 'ubuntu-24.04'
+        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -85,9 +98,11 @@ jobs:
             libayatana-appindicator3-dev libwebkit2gtk-4.1-dev \
             webkit2gtk-driver xvfb
       - name: Install tauri-driver
-        if: inputs.kind == 'e2e'
+        if: inputs.kind == 'e2e' && inputs.runner == 'ubuntu-24.04'
+        shell: bash
         run: cargo install tauri-driver --locked
       - name: Run job
+        shell: bash
         env:
           TURNSTILE_JOB: ${{ inputs.job }}
           TURNSTILE_REF: ${{ inputs.ref }}
