@@ -19,6 +19,20 @@
   the work happening and a slow first step no longer looks like a hang. The final
   PASS/FAIL line and the exit code are unchanged.
 
+- **Configurable CLI keymap and paste-collapse threshold.** Interactive-TUI shortcuts
+  now come from a `keymap` block in `config.json`: a `leader` key plus `bindings`
+  entries that rebind, scope to one mode (`global` / `insert` / `busy`) or disable any
+  of eleven commands (`prompt.yolo`, `prompt.steer`, `prompt.upgrade`,
+  `overlay.models`, `overlay.help`, `paste.toggle`, `queue.editLast`,
+  `queue.reorderUp`, `queue.reorderDown`, `history.prev`, `history.next`), including
+  two-step leader chords such as `"leader h"`. Defaults reproduce the previous keys
+  exactly, a rebind takes the command's old key away, and a binding that does not
+  parse is rejected with a `[dirgha] warn: keymap:` line while the built-in key keeps
+  working; Ctrl+C, Enter and Esc in vim mode stay fixed. `input.pasteCollapse` sets
+  the `charThreshold` / `lineThreshold` that decide when a single-tick buffer jump
+  collapses behind `[Pasted N lines]` (defaults 50 characters / 2 lines, clamped to a
+  usable range). Documented in `docs/CLI-INPUT.md`.
+
 ### Fixed
 
 - **`hero-demo` runs on Windows under Node 24.** The register hook is loaded through

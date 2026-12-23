@@ -25,6 +25,11 @@ import {
 } from "../safety/modules-config.js";
 import type { HooksConfig } from "../hooks/lifecycle.js";
 import type { PermissionRule } from "../safety/permission-rules.js";
+import { resolveKeymap, type KeymapConfig } from "../tui/ink/input/keymap.js";
+import {
+  DEFAULT_PASTE_THRESHOLDS,
+  resolvePasteThresholds,
+} from "../tui/paste-collapse.js";
 
 export interface DirghaConfig {
   /** Config schema version. Bumped on breaking changes. Current: 1. */
@@ -328,6 +333,21 @@ export interface DirghaConfig {
     writableRoots?: string[];
     autoAccept?: boolean;
   };
+  /**
+   * Configurable TUI keymap: leader key plus binding overrides for the
+   * shortcuts that are not owned by the terminal (see
+   * `src/tui/ink/input/keymap.ts` and docs/CLI-INPUT.md). Ctrl+C, Enter and
+   * Esc inside vim mode are fixed.
+   */
+  keymap?: KeymapConfig;
+  /**
+   * Input-layer tuning. `pasteCollapse` sets how big a single-tick buffer
+   * jump must be before the pasted block is hidden behind a placeholder
+   * (defaults: 50 chars or 2 lines).
+   */
+  input?: {
+    pasteCollapse?: { charThreshold?: number; lineThreshold?: number };
+  };
 }
 
 const CURRENT_SCHEMA = 1;
@@ -359,6 +379,7 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   memory: { writes: false, redact: true },
   lsp: { enabled: false },
   permissions: { rules: [], writableRoots: [], autoAccept: false },
+  input: { pasteCollapse: { ...DEFAULT_PASTE_THRESHOLDS } },
 };
 
 // ── Trust store for project-level config ──────────────────────────────
@@ -800,6 +821,18 @@ if (typeof cfg.screenReaderMode !== "boolean") {
     if (typeof cfg.permissions.autoAccept !== "boolean") {
       cfg.permissions.autoAccept = false;
     }
+  }
+  // Clamp the paste-collapse thresholds so a hand-edited 0 cannot collapse
+  // every keystroke and a huge value cannot silently disable collapse.
+  cfg.input = {
+    pasteCollapse: resolvePasteThresholds(cfg.input?.pasteCollapse),
+  };
+  // A bad key binding must never take the TUI down: warn once per problem and
+  // fall back to the built-in binding for that command.
+  const keymap = resolveKeymap(cfg.keymap);
+  for (const problem of [...keymap.errors, ...keymap.warnings]) {
+    process.stderr.write(`[dirgha] warn: keymap: ${problem}
+`);
   }
 }
 
