@@ -135,7 +135,9 @@ describe("command registry", () => {
     expect(reasonFor("action.archive-thread")).toBe("Open a Session first.");
     // Git & PRs is backed by the Session's local git/pull-request RPCs, so the
     // palette must open it rather than claim it does not exist.
-    expect(reasonFor("settings.git-prs")).toBeUndefined();
+    const gitPrs = resolved.find((command) => command.id === "settings.git-prs");
+    expect(gitPrs?.available).toBe(true);
+    expect(reasonFor("settings.git-prs")).toBeFalsy();
     expect(reasonFor("appearance.theme.imported")).toBe(
       "No imported theme is available yet.",
     );
