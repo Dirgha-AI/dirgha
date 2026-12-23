@@ -4,6 +4,22 @@
 
 ### Fixed
 
+- **Settings → Git & PRs is backed everywhere, and says why it has no pull
+  requests.** The section already rendered the Inspector's `GitPanel` over the
+  local `git/status`, `git/branch/*`, `git/pull-request/list` and
+  `git/pull-request/files` RPCs, but `settingsSectionMeta.ts` still called it
+  unavailable, so the command palette disabled "Git & PRs" with "Not available
+  in Desktop settings yet." and the dialog needed an override to contradict it.
+  The metadata now says `available` and the override is gone. A workspace whose
+  origin is not on GitHub now gets its own state — "This workspace has no
+  GitHub origin remote, so there are no pull requests to list. Branches and
+  working-tree changes above still work." — instead of a backend-shaped reason
+  and never "No open pull requests." for a list that was never read; a failed
+  remote read still names its reason. Covered by
+  `desktop/src/features/gitprs/__tests__/GitPanel.test.tsx`,
+  `desktop/src/features/settings/SettingsDialog.test.tsx` and
+  `desktop/src/features/navigation/commands.test.ts`.
+
 - **The robotics acceptance matrix now applies the perturbation its labels claim.**
   `origin/main` applied one fixed procedure to all 20 scenarios (single target, 600
   steps, `kp=65`, `kd=1.8`, a random start pose from `seed = 2000 + idx`, `body_mass

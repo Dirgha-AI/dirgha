@@ -133,9 +133,9 @@ describe("command registry", () => {
       resolved.find((command) => command.id === id)?.disabledReason;
     expect(reasonFor("action.new-thread")).toBe("Open a project first.");
     expect(reasonFor("action.archive-thread")).toBe("Open a Session first.");
-    expect(reasonFor("settings.git-prs")).toBe(
-      "Not available in Desktop settings yet.",
-    );
+    // Git & PRs is backed by the Session's local git/pull-request RPCs, so the
+    // palette must open it rather than claim it does not exist.
+    expect(reasonFor("settings.git-prs")).toBeUndefined();
     expect(reasonFor("appearance.theme.imported")).toBe(
       "No imported theme is available yet.",
     );

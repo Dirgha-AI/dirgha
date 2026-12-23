@@ -17,9 +17,9 @@
  *                  Usage, Activity, Audit log
  * Plugins is Capy-specific and stays under Agent so the working settings
  * embedding is not lost. Every section is backed by a real page
- * (`availability: "available"`); a page whose data needs a control plane
- * states that plainly when none is configured, rather than showing an empty
- * list that could be mistaken for real data. The pre-T-238 ids "models" and "agent-presets" keep
+ * (`availability: "available"`); a page whose data needs a control plane, an
+ * open Session, or a GitHub remote states that plainly when it is missing,
+ * rather than showing an empty list that could be mistaken for real data. The pre-T-238 ids "models" and "agent-presets" keep
  * working through `normalizeSettingsSectionId` so existing deep links land on
  * the same pages under their new names.
  */
@@ -118,7 +118,7 @@ const SECTION_META: readonly SettingsSectionMeta[] = [
     order: 30,
     labelKey: "settings.section.gitPrs",
     label: "Git & PRs",
-    availability: "unavailable",
+    availability: "available",
   },
   {
     id: "repositories",
