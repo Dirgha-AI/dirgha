@@ -26,7 +26,7 @@ The sidecar (`plugins/robotics-physical-ai/mujoco_eval_sidecar.py`) runs seeded 
 dirgha robot replay --dataset data/lerobot/dirgha-ai_so101-ribbon-cable-recoveries --episode 0 --json
 ```
 
-Flags: `--dataset <path>` (required), `--episode <n>` (default 0), `--robot <builtin model id>` (default `so101_6dof_arm`), `--mjcf-path <file>`, `--python <bin>` (an interpreter with `mujoco`, `blake3`, `pyarrow` and `numpy`; otherwise `$DIRGHA_ROBOT_PYTHON`, then `.venv/bin/python3`, then `python3`), `--json`.
+Flags: `--dataset <path>` or `--task <id>` (one is required), `--episode <n>` (task default, else 0), `--robot <builtin model id>` (default `so101_6dof_arm`), `--mjcf-path <file>`, `--model-path <dir>` (a licensed model bundle, below), `--tasks-dir <dir>`, `--python <bin>` (an interpreter with `mujoco`, `blake3`, `pyarrow` and `numpy`; otherwise `$DIRGHA_ROBOT_PYTHON`, then `.venv/bin/python3`, then `python3`), `--json`.
 
 The report carries `trace.recorded_hash`, `trace.stored_hash`, `trace.stored_source`, `trace.first_mismatch_frame`, `replay.version`, `replay.model`, `replay.frames_replayed`, `replay.max_abs_state_error`, `replay.state_match`, `replay.deterministic`, and the top-level `trace_match`.
 
@@ -44,7 +44,49 @@ A dataset stores the rolling digest per frame in an `episode_trace_blake3` colum
 
 Frame 0 seeds the simulation from the recorded joint positions with zero velocity. Every later frame is the simulation state after applying the previous frame's action for `1 / (fps · timestep)` physics steps through a PD position servo (`kp = 6.0`, `kd = 2.2`, clipped to the model's `ctrlrange`). The last recorded action has no successor state, so `frames_replayed` is one less than the episode length. `state_match` requires the largest joint error to stay at or below 1e-4 rad.
 
-Exit codes: 0 trace and replay both reproduce the recording · 1 trace mismatch or replay drift · 2 usage or malformed dataset · 3 no stored trace to compare against (indeterminate) · 4 replay unavailable, with a named reason (`python_not_found`, `python_dependencies_missing`, `mujoco_unavailable`, `model_invalid`, `sidecar_not_found`). The verb never reports success with the replay skipped.
+Exit codes: 0 trace and replay both reproduce the recording · 1 trace mismatch or replay drift (including a task whose expected trace the dataset no longer produces) · 2 usage or malformed dataset or task spec · 3 no stored trace to compare against (indeterminate) · 4 replay unavailable, with a named reason (`python_not_found`, `python_dependencies_missing`, `mujoco_unavailable`, `model_invalid`, `model_not_found`, `model_licence_missing`, `model_provenance_missing`, `model_provenance_invalid`, `sidecar_not_found`). The verb never reports success with the replay skipped.
+
+### Named tasks
+
+A replay can be named instead of spelled out. `data/robots/tasks/<id>.json` fixes the dataset, the episode, the model and the trace the recording must reproduce:
+
+```json
+{
+  "schema": "dirgha.robot_task/v1",
+  "id": "ribbon_cable_recovery",
+  "description": "Replay the recorded SO-101 ribbon-cable recovery …",
+  "dataset": "data/lerobot/dirgha-ai_so101-ribbon-cable-recoveries",
+  "episode": 0,
+  "robot": { "model": "so101_6dof_arm", "model_path": null },
+  "expected_trace": { "algorithm": "blake3", "frames": 140, "hash": "0f75bb6b…20ece" },
+  "acceptance": { "trace_match": true, "state_match": true, "max_abs_state_error_max": 0.0001 }
+}
+```
+
+```bash
+dirgha robot replay --task ribbon_cable_recovery --json
+```
+
+Both `ribbon_cable_recovery` and `ribbon_cable_recovery_model_bundle` replay to the same golden trace: the second one loads its model from the bundle below, so the bundle path is a second source for one model, not a second model. Unknown keys in a spec are an error (`task_spec_invalid`) rather than an ignored field, and a spec whose pinned hash the dataset no longer produces exits 1 with `task.trace_matches_expected: false`. An unknown id is `task_not_found` and lists what is available.
+
+### Model bundles and the licence check
+
+`--model-path <dir>` takes a model from `data/robots/models/<name>/`, which must hold:
+
+| File | Missing it |
+|---|---|
+| the model (`.xml`/`.mjcf`) | `model_bundle_incomplete` |
+| `LICENSE` (non-empty) | `model_licence_missing` |
+| `provenance.json` — licence id, source, import date, SHA-256 per file | `model_provenance_missing` |
+
+A file whose SHA-256 no longer matches its record is `model_provenance_invalid`, so editing a model in place cannot pass as the model that was licensed. A bundle is imported with:
+
+```bash
+dirgha robot model import --from <dir> --name <name> --licence Apache-2.0 --source <url>
+dirgha robot model list --json
+```
+
+The import refuses a source without licence text (`model_licence_missing`) or without a provenance record or `--licence`/`--source` (`model_provenance_missing`), and writes the hashes itself. `--force` replaces an existing bundle; without it, `model_exists` refuses. The same rules guard the MCP verbs `dirgha_sim_reset` and `dirgha_sim_step`, which accept `task` and `model_path` and resolve them before the sidecar starts, with `model_path_not_allowed` when the path escapes `data/robots/models/`.
 
 The episode shipped in `data/lerobot/` is synthetic. It is generated by `plugins/robotics-physical-ai/scripts/make_lerobot_episode.py` from the bundled `so101_6dof_arm` model because the repository holds no physical recording. Replaying that episode is exact by construction (`max_abs_state_error: 0.0`), which is evidence that the trace and replay pipeline round-trips, not evidence that a policy or a physical arm behaves.
 

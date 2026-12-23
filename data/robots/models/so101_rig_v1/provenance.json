@@ -1,0 +1,21 @@
+{
+  "schema": "dirgha.robot_model/v1",
+  "name": "so101_rig_v1",
+  "licence": "Apache-2.0",
+  "source": "Authored in this repository: the so101_6dof_arm morphology that plugins/robotics-physical-ai/mujoco_eval_sidecar.py carries inline (BUILTIN_MODELS), exported to model.xml unchanged. No upstream CAD, URDF or vendor model is used, and the model is synthetic: no physical SO-101 is described by it.",
+  "imported_at": "2026-12-23",
+  "files": [
+    {
+      "path": "model.xml",
+      "sha256": "ff817404702808b357beca791999ad004a841b990dc19b67dff406d1c89c2367"
+    },
+    {
+      "path": "LICENSE",
+      "sha256": "ee1bfcd0fb908713c9029a1b3a05cfb349c9aeadd2dce764a49d79c7e7add955"
+    },
+    {
+      "path": "README.md",
+      "sha256": "926ec6fe0337db1f0b2f50417a55e6f5fd769152f2a0cba36b01f3bf6d1e9e69"
+    }
+  ]
+}

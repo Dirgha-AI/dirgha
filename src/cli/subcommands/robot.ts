@@ -1,22 +1,33 @@
 /**
- * `dirgha robot replay` — recompute a LeRobot v2.x episode's BLAKE3 trace and
- * replay the episode in MuJoCo.
+ * `dirgha robot` — replay a recorded episode and keep the model registry honest.
  *
- * Thin, checked wrapper: flag parsing, interpreter resolution and the exit-code
- * contract live here; every dataset and physics operation lives in
- * `plugins/robotics-physical-ai/lerobot_replay.py`, where pyarrow, blake3 and
- * MuJoCo are available. See `docs/robotics.md` for the trace definition.
+ * Thin, checked wrapper: flag parsing, interpreter resolution, task/model bundle
+ * resolution and the exit-code contract live here; every dataset and physics
+ * operation lives in `plugins/robotics-physical-ai/lerobot_replay.py`, where
+ * pyarrow, blake3 and MuJoCo are available. The task specs and the licence check
+ * on model bundles live in `plugins/robotics-physical-ai/robot_task.py`, which
+ * also owns the schema; this file mirrors only what it needs to refuse early and
+ * to write a bundle. See `docs/robotics.md` for the trace definition.
  *
  * Exit codes: 0 trace and replay reproduce the recording · 1 trace mismatch or
- * replay drift · 2 usage or malformed dataset · 3 no stored trace to compare
+ * replay drift · 2 usage or malformed dataset/spec · 3 no stored trace to compare
  * against (indeterminate) · 4 replay unavailable (interpreter, dependency,
  * MuJoCo or model missing — a named reason, never a silent skip).
  */
 
 import { spawnSync } from "node:child_process";
 import { createHash, createPublicKey, verify as verifySignature } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stdout, stderr } from "node:process";
 import { parseFlags } from "../flags.js";
@@ -36,40 +47,72 @@ const REQUIRED_MODULES = ["mujoco", "blake3", "pyarrow", "numpy"];
 const PROBE_TIMEOUT_MS = 60_000;
 const REPLAY_TIMEOUT_MS = 300_000;
 
-const KNOWN_FLAGS = new Set([
+const REPLAY_FLAGS = new Set([
   "dataset",
   "episode",
   "robot",
   "mjcf-path",
+  "model-path",
+  "task",
+  "tasks-dir",
   "python",
   "json",
   "help",
   "h",
 ]);
 
+const MODEL_FLAGS = new Set([
+  "from",
+  "name",
+  "licence",
+  "source",
+  "models-dir",
+  "force",
+  "json",
+  "help",
+  "h",
+]);
+
+const TASK_ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
+const LICENCE_FILE_NAMES = ["LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING"];
+const MODEL_FILE_NAMES = ["model.xml", "model.mjcf", "robot.xml"];
+const MODEL_SCHEMA = "dirgha.robot_model/v1";
+
 const HELP = [
   "Usage:",
   "  dirgha robot replay --dataset <path> [--episode <n>] [--robot <model>] [--json]",
+  "  dirgha robot replay --task <id> [--model-path <dir>] [--json]",
+  "  dirgha robot model import --from <dir> --name <name> [--licence <spdx>] [--source <url>]",
+  "  dirgha robot model list [--json]",
   "  dirgha robot verify-receipt <receipt.json> [--public-key <path>] [--json]",
   "",
-  "  --dataset   LeRobot v2.x dataset directory (meta/info.json + data/chunk-*)",
-  "  --episode   Episode index to replay (default 0)",
-  "  --robot     MuJoCo builtin model id (default so101_6dof_arm)",
-  "  --mjcf-path Replay an MJCF file instead of a builtin model",
-  "  --python    Interpreter with mujoco, blake3, pyarrow and numpy (default:",
-  "              $DIRGHA_ROBOT_PYTHON, then .venv/bin/python3, then python3)",
-  "  --json      Machine-readable report (the default when --json is absent is a",
-  "              short human summary; both carry the same fields)",
+  "  --dataset    LeRobot v2.x dataset directory (meta/info.json + data/chunk-*)",
+  "  --task       Named task from data/robots/tasks/<id>.json: dataset, episode,",
+  "               model and the BLAKE3 trace the recording must reproduce",
+  "  --tasks-dir  Directory of task specs (default <cwd>/data/robots/tasks)",
+  "  --episode    Episode index to replay (task default, else 0)",
+  "  --robot      MuJoCo builtin model id (default so101_6dof_arm)",
+  "  --mjcf-path  Replay an MJCF file instead of a builtin model",
+  "  --model-path Licensed model bundle under data/robots/models/<name>/",
+  "  --python     Interpreter with mujoco, blake3, pyarrow and numpy (default:",
+  "               $DIRGHA_ROBOT_PYTHON, then .venv/bin/python3, then python3)",
+  "  --json       Machine-readable report",
   "",
   "Recomputes the episode's BLAKE3 trace over the recorded state/action stream,",
-  "compares it with the trace stored in the dataset, replays the recorded actions",
-  "in MuJoCo through a PD position servo, and reports trace_match plus both",
-  "hashes. Trace: frame = float32le(observation.state || action), rolling digest.",
+  "compares it with the trace stored in the dataset (and with the one a task",
+  "pins), replays the recorded actions in MuJoCo through a PD position servo, and",
+  "reports trace_match plus both hashes. Trace: frame = float32le(state || action),",
+  "rolling digest.",
+  "",
+  "A model bundle must carry LICENSE and provenance.json; replaying a model whose",
+  "licence or provenance is not on record is refused (model_licence_missing,",
+  "model_provenance_missing), never replayed on unclear terms.",
   "",
   "Exit codes: 0 verified · 1 trace mismatch or replay drift · 2 usage/malformed",
-  "dataset · 3 no stored trace (indeterminate) · 4 replay unavailable (named",
-  "reason: python_not_found, python_dependencies_missing, mujoco_unavailable,",
-  "model_invalid, sidecar_not_found).",
+  "dataset or spec · 3 no stored trace (indeterminate) · 4 replay unavailable",
+  "(named reason: python_not_found, python_dependencies_missing,",
+  "mujoco_unavailable, model_invalid, model_not_found, model_licence_missing,",
+  "model_provenance_missing, model_provenance_invalid, sidecar_not_found).",
   "",
   "verify-receipt checks a signed dirgha.robot_episode/v1 receipt completely offline:",
   "it recomputes the canonical SHA-256 digest, re-runs every per-step verdict against",
@@ -88,6 +131,7 @@ interface ReplayPayload {
   frames?: number;
   fps?: number;
   dataset?: string;
+  task?: { id?: string; trace_matches_expected?: boolean } | null;
   trace?: {
     algorithm?: string;
     recorded_hash?: string;
@@ -187,7 +231,7 @@ function emit(payload: Record<string, unknown>, json: boolean): void {
     return;
   }
   if (payload.ok === false) {
-    stdout.write(`robot replay: ${String(payload.reason ?? "failed")}\n`);
+    stdout.write(`robot: ${String(payload.reason ?? "failed")}\n`);
     if (typeof payload.detail === "string" && payload.detail.length > 0) {
       stdout.write(`  ${payload.detail}\n`);
     }
@@ -210,6 +254,9 @@ function renderSummary(payload: ReplayPayload): string {
     `stored    ${trace.stored_hash ?? "-"} (${trace.stored_source ?? "none"})`,
     `trace_match  ${String(payload.trace_match)}`,
   ];
+  if (payload.task?.id) {
+    lines.push(`task  ${payload.task.id} · trace matches expected ${String(payload.task.trace_matches_expected)}`);
+  }
   if (trace.first_mismatch_frame !== null && trace.first_mismatch_frame !== undefined) {
     lines.push(`first_mismatch_frame  ${trace.first_mismatch_frame}`);
   }
@@ -566,54 +613,53 @@ function runRobotVerifyReceipt(
   return 0;
 }
 
-export function runRobot(argv: string[], ctx: SubcommandCtx): number {
+function usageError(message: string): number {
+  stderr.write(`${message}\n`);
+  return 2;
+}
+
+function runReplay(argv: string[], ctx: SubcommandCtx): number {
   const { flags, positionals } = parseFlags(argv);
   if (flags.help === true || flags.h === true) {
     stdout.write(HELP + "\n");
     return 0;
   }
-  const sub = positionals[0];
-  if (sub === undefined) {
-    stderr.write(`dirgha robot: missing command\n\n${HELP}\n`);
-    return 2;
-  }
-  if (sub === "verify-receipt") {
-    return runRobotVerifyReceipt(positionals.slice(1), flags, ctx);
-  }
-  if (sub !== "replay") {
-    stderr.write(`dirgha robot: unknown command "${sub}" (expected "replay" or "verify-receipt")\n\n${HELP}\n`);
-    return 2;
-  }
-  if (positionals.length > 1) {
-    stderr.write(`dirgha robot replay: unexpected argument "${positionals[1]}" — pass --dataset <path>\n`);
-    return 2;
+  if (positionals.length > 0) {
+    return usageError(`dirgha robot replay: unexpected argument "${positionals[0]}" — pass --dataset <path> or --task <id>`);
   }
   for (const key of Object.keys(flags)) {
-    if (!KNOWN_FLAGS.has(key)) {
-      stderr.write(`dirgha robot replay: unknown flag --${key}\n\n${HELP}\n`);
-      return 2;
-    }
+    if (!REPLAY_FLAGS.has(key)) return usageError(`dirgha robot replay: unknown flag --${key}\n\n${HELP}`);
   }
 
   const json = flags.json === true;
-  const datasetFlag = flags.dataset;
-  if (typeof datasetFlag !== "string" || datasetFlag.length === 0) {
-    stderr.write("dirgha robot replay: --dataset <path> is required\n");
-    return 2;
+  const datasetFlag = typeof flags.dataset === "string" ? flags.dataset : undefined;
+  const taskFlag = typeof flags.task === "string" ? flags.task : undefined;
+  if (!datasetFlag && !taskFlag) {
+    return usageError("dirgha robot replay: --dataset <path> or --task <id> is required");
+  }
+  if (datasetFlag && taskFlag) {
+    return usageError("dirgha robot replay: --dataset and --task are mutually exclusive");
+  }
+  if (taskFlag && !TASK_ID_PATTERN.test(taskFlag)) {
+    return usageError(`dirgha robot replay: --task ${taskFlag} must match ${TASK_ID_PATTERN.source}`);
   }
 
-  let episode = 0;
+  let episode: number | undefined;
   const episodeFlag = flags.episode;
   if (episodeFlag !== undefined) {
     if (typeof episodeFlag !== "string" || !/^\d+$/.test(episodeFlag)) {
-      stderr.write(`dirgha robot replay: --episode must be a non-negative integer\n`);
-      return 2;
+      return usageError(`dirgha robot replay: --episode must be a non-negative integer`);
     }
     episode = Number.parseInt(episodeFlag, 10);
   }
 
   const robot = typeof flags.robot === "string" ? flags.robot : undefined;
   const mjcfPath = typeof flags["mjcf-path"] === "string" ? flags["mjcf-path"] : undefined;
+  const modelPath = typeof flags["model-path"] === "string" ? flags["model-path"] : undefined;
+  if (mjcfPath && modelPath) {
+    return usageError("dirgha robot replay: --mjcf-path and --model-path are mutually exclusive");
+  }
+
   const script = process.env.DIRGHA_ROBOT_REPLAY_SCRIPT ?? DEFAULT_SCRIPT;
   if (!existsSync(script)) {
     emit(
@@ -622,8 +668,8 @@ export function runRobot(argv: string[], ctx: SubcommandCtx): number {
         verb: "robot replay",
         reason: "sidecar_not_found",
         detail: `replay module not found: ${script}`,
-        dataset: datasetFlag,
-        episode,
+        dataset: datasetFlag ?? taskFlag,
+        episode: episode ?? 0,
         trace_match: null,
       },
       json,
@@ -639,8 +685,8 @@ export function runRobot(argv: string[], ctx: SubcommandCtx): number {
         verb: "robot replay",
         reason: lookup.reason,
         detail: lookup.detail,
-        dataset: datasetFlag,
-        episode,
+        dataset: datasetFlag ?? taskFlag,
+        episode: episode ?? 0,
         trace_match: null,
       },
       json,
@@ -648,9 +694,17 @@ export function runRobot(argv: string[], ctx: SubcommandCtx): number {
     return 4;
   }
 
-  const args = [script, "--dataset", resolve(ctx.cwd, datasetFlag), "--episode", String(episode)];
+  const args = [script];
+  if (datasetFlag) args.push("--dataset", resolve(ctx.cwd, datasetFlag));
+  if (taskFlag) {
+    args.push("--task", taskFlag);
+    const tasksDir = typeof flags["tasks-dir"] === "string" ? flags["tasks-dir"] : "data/robots/tasks";
+    args.push("--tasks-dir", resolve(ctx.cwd, tasksDir), "--repo-root", REPO_ROOT);
+  }
+  if (episode !== undefined) args.push("--episode", String(episode));
   if (robot) args.push("--robot", robot);
   if (mjcfPath) args.push("--mjcf-path", resolve(ctx.cwd, mjcfPath));
+  if (modelPath) args.push("--model-path", resolve(ctx.cwd, modelPath));
   args.push("--json");
 
   const result = spawnSync(lookup.python, args, {
@@ -681,8 +735,8 @@ export function runRobot(argv: string[], ctx: SubcommandCtx): number {
         verb: "robot replay",
         reason: "sidecar_error",
         detail: tail.length > 0 ? `${detail}\n${tail.slice(-800)}` : detail,
-        dataset: datasetFlag,
-        episode,
+        dataset: datasetFlag ?? taskFlag,
+        episode: episode ?? 0,
         trace_match: null,
       },
       json,
@@ -694,9 +748,268 @@ export function runRobot(argv: string[], ctx: SubcommandCtx): number {
   return status === 0 || status === 1 || status === 2 || status === 3 || status === 4 ? status : 1;
 }
 
+function sha256File(path: string): string {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+function readLicence(dir: string): string | undefined {
+  for (const name of LICENCE_FILE_NAMES) {
+    const candidate = join(dir, name);
+    if (existsSync(candidate) && statSync(candidate).size > 0) return candidate;
+  }
+  return undefined;
+}
+
+function findModelFile(dir: string): string | undefined {
+  const candidates = readdirSync(dir)
+    .filter((name) => /\.(xml|mjcf)$/i.test(name))
+    .map((name) => join(dir, name))
+    .filter((path) => statSync(path).isFile());
+  if (candidates.length !== 1) return undefined;
+  return statSync(candidates[0]).size > 0 ? candidates[0] : undefined;
+}
+
+interface ImportedProvenance {
+  licence: string;
+  source: string;
+}
+
+function provenanceFromFile(path: string): ImportedProvenance | { reason: string; detail: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    return { reason: "model_provenance_invalid", detail: `${path}: ${(error as Error).message}` };
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    return { reason: "model_provenance_invalid", detail: `${path}: expected a JSON object` };
+  }
+  const record = parsed as Record<string, unknown>;
+  const licence = record.licence ?? record.license;
+  if (typeof licence !== "string" || licence.trim().length === 0) {
+    return { reason: "model_provenance_invalid", detail: `${path}: licence must be an SPDX identifier` };
+  }
+  if (typeof record.source !== "string" || record.source.trim().length === 0) {
+    return { reason: "model_provenance_invalid", detail: `${path}: source must say where the model came from` };
+  }
+  return { licence: licence.trim(), source: record.source.trim() };
+}
+
+function runModelImport(argv: string[], ctx: SubcommandCtx): number {
+  const { flags, positionals } = parseFlags(argv);
+  if (flags.help === true || flags.h === true) {
+    stdout.write(HELP + "\n");
+    return 0;
+  }
+  if (positionals.length > 0) {
+    return usageError(`dirgha robot model import: unexpected argument "${positionals[0]}"`);
+  }
+  for (const key of Object.keys(flags)) {
+    if (!MODEL_FLAGS.has(key)) return usageError(`dirgha robot model import: unknown flag --${key}\n\n${HELP}`);
+  }
+
+  const json = flags.json === true;
+  const name = typeof flags.name === "string" ? flags.name : undefined;
+  const fromFlag = typeof flags.from === "string" ? flags.from : undefined;
+  const fail = (reason: string, detail: string): number => {
+    emit({ ok: false, verb: "robot model import", reason, detail, name: name ?? null }, json);
+    return 2;
+  };
+  if (!name) return usageError("dirgha robot model import: --name <name> is required");
+  if (!TASK_ID_PATTERN.test(name)) return usageError(`dirgha robot model import: --name ${name} must match ${TASK_ID_PATTERN.source}`);
+  if (!fromFlag) return usageError("dirgha robot model import: --from <dir> is required");
+
+  const source = resolve(ctx.cwd, fromFlag);
+  if (!existsSync(source) || !statSync(source).isDirectory()) {
+    return fail("model_not_found", `model source directory not found: ${source}`);
+  }
+
+  const licenceFile = readLicence(source);
+  if (!licenceFile) {
+    return fail(
+      "model_licence_missing",
+      `${source} has no non-empty ${LICENCE_FILE_NAMES.join("/")}; a model is not imported without its licence text`,
+    );
+  }
+
+  const provenanceFile = join(source, "provenance.json");
+  const explicitLicence = typeof flags.licence === "string" ? flags.licence : undefined;
+  const explicitSource = typeof flags.source === "string" ? flags.source : undefined;
+  let licence = explicitLicence;
+  let provenanceSource = explicitSource;
+  if (existsSync(provenanceFile)) {
+    const read = provenanceFromFile(provenanceFile);
+    if ("reason" in read) return fail(read.reason, read.detail);
+    licence = licence ?? read.licence;
+    provenanceSource = provenanceSource ?? read.source;
+  }
+  if (!licence || !provenanceSource) {
+    return fail(
+      "model_provenance_missing",
+      `${source} has no provenance.json and no --licence/--source: record the licence id and where the model came from`,
+    );
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$/.test(licence)) {
+    return usageError(`dirgha robot model import: --licence ${licence} must be an SPDX identifier`);
+  }
+
+  const modelFile = findModelFile(source);
+  if (!modelFile) {
+    return fail(
+      "model_bundle_incomplete",
+      `${source} holds no single MuJoCo model (${MODEL_FILE_NAMES.join(", ")} or one *.xml/*.mjcf)`,
+    );
+  }
+
+  const modelsDir = resolve(
+    ctx.cwd,
+    typeof flags["models-dir"] === "string" ? flags["models-dir"] : join("data", "robots", "models"),
+  );
+  const target = join(modelsDir, name);
+  if (existsSync(target) && flags.force !== true) {
+    return fail("model_exists", `${target} already exists; pass --force to replace it`);
+  }
+
+  mkdirSync(target, { recursive: true });
+  const modelTarget = join(target, basename(modelFile));
+  copyFileSync(modelFile, modelTarget);
+  const licenceTarget = join(target, basename(licenceFile));
+  copyFileSync(licenceFile, licenceTarget);
+
+  const importedAt = new Date().toISOString().slice(0, 10);
+  const files = [modelTarget, licenceTarget].map((path) => ({
+    path: basename(path),
+    bytes: statSync(path).size,
+    sha256: sha256File(path),
+  }));
+  const provenance = {
+    schema: MODEL_SCHEMA,
+    name,
+    licence,
+    source: provenanceSource,
+    imported_at: importedAt,
+    files: files.map((file) => ({ path: file.path, sha256: file.sha256 })),
+  };
+  writeFileSync(join(target, "provenance.json"), JSON.stringify(provenance, null, 2) + "\n", "utf8");
+
+  const summary = {
+    ok: true,
+    verb: "robot model import",
+    name,
+    path: target,
+    licence,
+    source: provenanceSource,
+    imported_at: importedAt,
+    model: basename(modelFile),
+    files,
+  };
+  if (json) {
+    stdout.write(JSON.stringify(summary, null, 2) + "\n");
+  } else {
+    stdout.write(`imported ${name} · ${licence} · ${basename(modelFile)}\n  ${target}\n`);
+  }
+  return 0;
+}
+
+function runModelList(argv: string[], ctx: SubcommandCtx): number {
+  const { flags, positionals } = parseFlags(argv);
+  if (flags.help === true || flags.h === true) {
+    stdout.write(HELP + "\n");
+    return 0;
+  }
+  if (positionals.length > 0) {
+    return usageError(`dirgha robot model list: unexpected argument "${positionals[0]}"`);
+  }
+  for (const key of Object.keys(flags)) {
+    if (!MODEL_FLAGS.has(key)) return usageError(`dirgha robot model list: unknown flag --${key}\n\n${HELP}`);
+  }
+  const modelsDir = resolve(
+    ctx.cwd,
+    typeof flags["models-dir"] === "string" ? flags["models-dir"] : join("data", "robots", "models"),
+  );
+  const entries = existsSync(modelsDir)
+    ? readdirSync(modelsDir)
+        .map((name) => join(modelsDir, name))
+        .filter((path) => statSync(path).isDirectory())
+        .map((path) => {
+          const name = basename(path);
+          const provenanceFile = join(path, "provenance.json");
+          const hasLicence = readLicence(path) !== undefined;
+          if (!existsSync(provenanceFile)) {
+            return { name, licence: null, source: null, problem: "model_provenance_missing" };
+          }
+          const read = provenanceFromFile(provenanceFile);
+          if ("reason" in read) return { name, licence: null, source: null, problem: read.reason };
+          if (!hasLicence) return { name, licence: read.licence, source: read.source, problem: "model_licence_missing" };
+          return { name, licence: read.licence, source: read.source, problem: null };
+        })
+        .sort((left, right) => left.name.localeCompare(right.name))
+    : [];
+
+  if (flags.json === true) {
+    stdout.write(JSON.stringify({ ok: true, verb: "robot model list", models: entries }, null, 2) + "\n");
+    return 0;
+  }
+  if (entries.length === 0) {
+    stdout.write(`no model bundles in ${modelsDir}\n`);
+    return 0;
+  }
+  stdout.write(
+    entries
+      .map((entry) => `${entry.name}  ${entry.licence ?? "-"}  ${entry.problem ?? "ok"}`)
+      .join("\n") + "\n",
+  );
+  return 0;
+}
+
+/** The argv that follows the first `count` positional words, flags intact. */
+function withoutPositionals(argv: string[], count: number): string[] {
+  const { positionals } = parseFlags(argv);
+  const remaining: string[] = [];
+  let taken = 0;
+  for (const token of argv) {
+    if (taken < count && token === positionals[taken]) {
+      taken += 1;
+      continue;
+    }
+    remaining.push(token);
+  }
+  return remaining;
+}
+
+export function runRobot(argv: string[], ctx: SubcommandCtx): number {
+  const { flags, positionals } = parseFlags(argv);
+  if (flags.help === true || flags.h === true) {
+    stdout.write(HELP + "\n");
+    return 0;
+  }
+  const sub = positionals[0];
+  if (sub === undefined) {
+    stderr.write(`dirgha robot: missing command\n\n${HELP}\n`);
+    return 2;
+  }
+  if (sub === "replay") return runReplay(withoutPositionals(argv, 1), ctx);
+  if (sub === "verify-receipt") {
+    return runRobotVerifyReceipt(positionals.slice(1), flags, ctx);
+  }
+  if (sub === "model") {
+    const action = positionals[1];
+    if (action === "import") return runModelImport(withoutPositionals(argv, 2), ctx);
+    if (action === "list") return runModelList(withoutPositionals(argv, 2), ctx);
+    if (action === undefined) {
+      stderr.write(`dirgha robot model: missing command (import, list)\n\n${HELP}\n`);
+      return 2;
+    }
+    stderr.write(`dirgha robot model: unknown command "${action}" (import, list)\n\n${HELP}\n`);
+    return 2;
+  }
+  stderr.write(`dirgha robot: unknown command "${sub}" (replay, model, verify-receipt)\n\n${HELP}\n`);
+  return 2;
+}
+
 export const robotSubcommand: Subcommand = {
   name: "robot",
-  description: "Replay a recorded robot episode or verify a signed dirgha.robot_episode/v1 receipt offline",
+  description: "Replay a recorded robot episode, manage the licence-checked model registry, or verify a signed dirgha.robot_episode/v1 receipt offline",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     return runRobot(argv, ctx);
   },
