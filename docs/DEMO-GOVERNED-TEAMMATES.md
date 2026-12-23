@@ -45,6 +45,11 @@ used, and the temporary directory is removed on exit unless `--keep` or
 
 ## Expected output
 
+Each step prints a `[PASS] <step-id>` or `[FAIL] <step-id>` line the moment it
+finishes, so a run shows progress instead of a blank terminal; the full
+checklist with step titles and details is printed once at the end. `--json`
+streams nothing and emits only the result object.
+
 ```text
 dirgha hero demo — governed AI teammates (UN10)
 fresh temp HOME + temp git repo · offline · deterministic scripted provider · no API keys
@@ -56,7 +61,7 @@ fresh temp HOME + temp git repo · offline · deterministic scripted provider ·
 [PASS] avatar-team        Create Avatar team from engineering templates
        team "Release Response Team" with 3 members: Code Review Lead (captain), CI Triage Engineer (specialist), Release Captain (specialist)
 [PASS] governed-task      Scripted task: policy gate, approval, audit entry
-       stop=end_turn, policy decisions=4 (write+shell require approval), approvals=2 (harness auto-approve once), audit entries=8
+       stop=end_turn, policy decisions=4 (write+shell require approval), approvals=2 (harness auto-approve once), audit entries=10
 [PASS] diff-and-verify    Show diff and verification command result
        src/slug.mjs changed (+5/-1); shell tool exit=0; node --test exit=0
 [PASS] evidence-verify    Receipts + evidence bundle verified offline
@@ -114,18 +119,19 @@ The `--json` result carries the same checklist plus structured evidence
    records the request and answers `approve_once` for each tool (two approval
    requests total). The script appends real entries to the CLI audit log
    (`~/.dirgha/audit/events.jsonl` under the temp HOME) via
-   `appendAuditStrict`: two `approval` entries, four `policy_decision` entries
-   (each tool is checked when the agent loop asks and again in the executor),
-   and two `tool` entries. It asserts the audit entries exist, the tool calls
-   succeeded, and the loop ended with `end_turn`.
+   `appendAuditStrict`: two `approval` entries, four `policy_decision` entries,
+   two `permission_decision` entries (the executor re-checks each tool call),
+   and two `tool` entries — ten in total. It asserts the audit entries exist,
+   the tool calls succeeded, and the loop ended with `end_turn`.
 
 5. **`diff-and-verify` — real diff and verification command result.**
    Runs `git diff -- src/slug.mjs` in the temp repo to show the actual change
    (+5/-1), checks the file content equals the scripted fix, and confirms the
    `shell` tool's `node --test` result was `exit=0`. It then runs
-   `node --test` directly in the temp repo and requires exit 0 with
-   `# tests 1`, `# pass 1`, `# fail 0` (the fixture has one test with two
-   assertions).
+   `node --test` directly in the temp repo and requires exit 0 with one test,
+   one pass and zero failures (the fixture has one test with two assertions).
+   The summary counts are read from either reporter prefix — `# tests 1` or
+   `ℹ tests 1` — so the check holds on every Node version the project supports.
 
 6. **`evidence-verify` — receipts + evidence bundle verified offline.**
    Generates an ephemeral Ed25519 keypair with `generateEd25519Keypair`,

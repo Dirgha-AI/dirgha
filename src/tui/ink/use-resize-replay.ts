@@ -34,6 +34,7 @@ export function useResizeReplay<T>(
   const [replayEpoch, setReplayEpoch] = React.useState(0);
   const [replayCount, setReplayCount] = React.useState(0);
   const [replayItems, setReplayItems] = React.useState<T[]>(items);
+  const replayClearedRef = React.useRef(false);
 
   // Keep the rendered list in sync with newly committed items.
   React.useEffect(() => {
@@ -63,15 +64,25 @@ export function useResizeReplay<T>(
 
   // Two-step replay: empty first so Ink's Static index resets to 0, then
   // restore so it re-renders every committed item as static output.
+  //
+  // The restore waits for the emptied list to be committed (a separate effect
+  // after the render with an empty list) instead of using a timer. A timer can
+  // fire before React commits the empty render under load, batching both state
+  // updates into one render so Static's index never resets and no replay is
+  // emitted.
   React.useEffect(() => {
     if (replayEpoch === 0) return;
     if (itemsRef.current.length === 0) return;
+    replayClearedRef.current = true;
     setReplayItems([]);
-    const timer = setTimeout(() => {
-      setReplayItems(itemsRef.current);
-    }, 0);
-    return () => clearTimeout(timer);
   }, [replayEpoch]);
+
+  React.useEffect(() => {
+    if (!replayClearedRef.current) return;
+    if (replayItems.length !== 0) return;
+    replayClearedRef.current = false;
+    setReplayItems(itemsRef.current);
+  }, [replayEpoch, replayItems]);
 
   return {
     replayEpoch,

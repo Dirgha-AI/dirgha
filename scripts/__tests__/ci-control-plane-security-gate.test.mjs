@@ -25,6 +25,7 @@ const TEST_SECURITY_SUITES = [
   "approval-stepup-verifier.test.ts",
   "approval-stepup-lockout.test.ts",
   "auth-lockout.test.ts",
+  "auth-lockout-unlock.test.ts",
   "rate-limit-retention.test.ts",
   "retention-coverage.test.ts",
 ];

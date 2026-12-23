@@ -1,9 +1,9 @@
 /**
- * Paste-collapse helpers for InputBox.
+ * Paste-collapse rendering for InputBox.
  *
- * When a single keystroke tick grows the buffer by a large margin, the
- * pasted block is hidden behind a `[N lines pasted, X chars]` placeholder
- * so the prompt stays legible. Ctrl+E toggles expansion.
+ * The detection and threshold model lives in `src/tui/paste-collapse.ts`
+ * (pure, so the config loader can validate it without loading Ink); this
+ * file re-exports it for the input layer and renders the collapsed view.
  *
  * The real content lives in the backing buffer passed to `onSubmit`, so
  * Enter still submits the full text — only the rendering is collapsed.
@@ -12,64 +12,20 @@
 import * as React from "react";
 import { Box, Text } from "ink";
 import type { Palette } from "../../theme.js";
+import type { PasteSegment } from "../../paste-collapse.js";
 
-// A single keypress inserts at most one char per tick, so only deltas
-// above these thresholds signal a paste (or large terminal chunk replay).
-export const PASTE_LINE_THRESHOLD = 2;
-export const PASTE_CHAR_THRESHOLD = 50;
-
-export interface PasteSegment {
-  start: number;
-  end: number;
-  lines: number;
-  chars: number;
-}
-
-/**
- * Returns a segment describing a just-pasted block when the delta between
- * two consecutive buffer values looks like a paste. Returns null when the
- * change looks like ordinary typing.
- */
-export function detectPaste(prev: string, next: string): PasteSegment | null {
-  if (
-    next.length - prev.length < PASTE_CHAR_THRESHOLD &&
-    countLines(next) - countLines(prev) < PASTE_LINE_THRESHOLD
-  ) {
-    return null;
-  }
-  // Locate the insertion point by finding the longest common prefix + suffix.
-  let prefix = 0;
-  while (
-    prefix < prev.length &&
-    prefix < next.length &&
-    prev[prefix] === next[prefix]
-  )
-    prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < prev.length - prefix &&
-    suffix < next.length - prefix &&
-    prev[prev.length - 1 - suffix] === next[next.length - 1 - suffix]
-  )
-    suffix += 1;
-  const start = prefix;
-  const end = next.length - suffix;
-  if (end <= start) return null;
-  const inserted = next.slice(start, end);
-  return {
-    start,
-    end,
-    lines: countLines(inserted),
-    chars: inserted.length,
-  };
-}
-
-function countLines(s: string): number {
-  if (s === "") return 0;
-  let n = 1;
-  for (let i = 0; i < s.length; i += 1) if (s[i] === "\n") n += 1;
-  return n;
-}
+export {
+  countLines,
+  DEFAULT_PASTE_THRESHOLDS,
+  detectPaste,
+  PASTE_CHAR_THRESHOLD,
+  PASTE_CHAR_THRESHOLD_MAX,
+  PASTE_LINE_THRESHOLD,
+  PASTE_LINE_THRESHOLD_MAX,
+  resolvePasteThresholds,
+  type PasteSegment,
+  type PasteThresholds,
+} from "../../paste-collapse.js";
 
 export interface PasteCollapseViewProps {
   value: string;
