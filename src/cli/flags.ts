@@ -77,6 +77,12 @@ const BOOLEAN_FLAGS = new Set<string>([
  * ...). Only these consume the following token when written without `=`.
  */
 const VALUE_FLAGS = new Set<string>([
+  // dirgha robot replay: dataset/episode input plus the sidecar interpreter.
+  "dataset",
+  "episode",
+  "robot",
+  "mjcf-path",
+  "python",
   "accept",
   "approval",
   "audit-file",
