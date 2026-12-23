@@ -118,6 +118,103 @@ const DECLARED_TONES: Record<string, VerdictTone> = {
   UNKNOWN: "unmeasurable",
 };
 
+export type KernelGateDecision =
+  | "allow"
+  | "deny"
+  | "escalate"
+  | "kernel_unavailable";
+
+export interface KernelGateVerdict {
+  decision: KernelGateDecision;
+  reason: string | null;
+  ruleId: string | null;
+}
+
+function textField(record: Record<string, unknown>, key: string): string | null {
+  const value = record[key];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/**
+ * Normalise the kernel `gate/check` result or an approval-carried gate
+ * verdict into one decision: allow, deny, escalate or kernel_unavailable.
+ */
+export function readKernelGate(source: unknown): KernelGateVerdict | null {
+  if (!isRecord(source)) {
+    return null;
+  }
+  const error = isRecord(source.error) ? source.error : null;
+  if (
+    source.code === "kernel_unavailable" ||
+    source.kernelUnavailable === true ||
+    error?.code === "kernel_unavailable"
+  ) {
+    return {
+      decision: "kernel_unavailable",
+      reason:
+        textField(source, "message") ??
+        textField(error ?? {}, "message") ??
+        null,
+      ruleId: null,
+    };
+  }
+  const verdict = "verdict" in source ? source.verdict : source;
+  if (isRecord(verdict)) {
+    if (isRecord(verdict.Allow)) {
+      return {
+        decision: "allow",
+        reason: textField(verdict.Allow, "rule_checked"),
+        ruleId: textField(verdict.Allow, "rule_checked"),
+      };
+    }
+    if (isRecord(verdict.Deny)) {
+      return {
+        decision: "deny",
+        reason:
+          textField(verdict.Deny, "reason") ??
+          textField(verdict.Deny, "rule_id"),
+        ruleId: textField(verdict.Deny, "rule_id"),
+      };
+    }
+    if (isRecord(verdict.DenyTimeout)) {
+      const waited = verdict.DenyTimeout.waited_ms;
+      return {
+        decision: "escalate",
+        reason:
+          typeof waited === "number"
+            ? `timed out waiting for approval after ${waited} ms`
+            : "timed out waiting for approval",
+        ruleId: textField(verdict.DenyTimeout, "rule_id"),
+      };
+    }
+    if (isRecord(verdict.DissentFreeze)) {
+      const count = verdict.DissentFreeze.dissenting_verifiers;
+      return {
+        decision: "escalate",
+        reason:
+          typeof count === "number"
+            ? `${count} verifier(s) dissented`
+            : "verifier dissent",
+        ruleId: null,
+      };
+    }
+  }
+  const decision = source.decision;
+  if (
+    decision === "allow" ||
+    decision === "deny" ||
+    decision === "escalate" ||
+    decision === "kernel_unavailable"
+  ) {
+    return {
+      decision,
+      reason: textField(source, "reason"),
+      ruleId: textField(source, "ruleId"),
+    };
+  }
+  return null;
+}
+
 /** The tone a verdict string belongs to, or null when it is not a decision. */
 export function verdictTone(verdict: string): VerdictTone | null {
   const key = verdict.trim().toUpperCase().replace(/[\s-]+/g, "_");

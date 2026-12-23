@@ -370,6 +370,10 @@ export const ZH_CN: Record<string, string> = {
   "approval.category.network": "网络访问",
   "approval.category.externalTool": "外部工具",
   "approval.category.destructive": "破坏性操作",
+  "approval.kernelGate.allow": "内核门禁：允许",
+  "approval.kernelGate.deny": "内核门禁：拒绝",
+  "approval.kernelGate.escalate": "内核门禁：升级",
+  "approval.kernelGate.unavailable": "内核门禁不可用（kernel_unavailable）",
   // Runtime notice
   "runtime.offline": "本地应用服务器不可用。",
   "runtime.restart": "重启服务",
