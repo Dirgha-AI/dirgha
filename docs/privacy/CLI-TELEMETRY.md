@@ -62,7 +62,7 @@ We use the metric to:
 - Prompts you type into the REPL
 - Model responses (text, thinking, tool args, tool output)
 - File contents read or written by tools
-- API keys (Anthropic/OpenAI/etc.)
+- API keys for model providers
 - File paths, home-directory paths or OS usernames
 - Per-call cost or token counts
 
