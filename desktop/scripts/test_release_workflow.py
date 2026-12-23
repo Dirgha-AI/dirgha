@@ -331,6 +331,12 @@ class WorkflowContractTest(unittest.TestCase):
         for name in needed:
             self.assertIn(name, env, f"{name} is not passed to the validator step")
 
+    def test_validate_step_falls_back_to_the_committed_updater_pubkey(self) -> None:
+        validate = _step_by_fragment(self.workflow, "validate-release-environment.py")
+        run = validate["run"]
+        self.assertIn("src-tauri/updater.pubkey", run)
+        self.assertIn("TAURI_UPDATER_PUBLIC_KEY", run)
+
     def test_verify_step_runs_after_build_with_platform_args(self) -> None:
         names = [str(step.get("name", "")) for step in _steps(self.workflow)]
         verify_index = next(

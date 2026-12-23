@@ -323,6 +323,9 @@ jobs:
           LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
           APPIMAGETOOL_SIGN_PASSPHRASE: ${{ secrets.APPIMAGETOOL_SIGN_PASSPHRASE }}
         run: |
+          if [ -z "${TAURI_UPDATER_PUBLIC_KEY:-}" ] && [ -f src-tauri/updater.pubkey ]; then
+            export TAURI_UPDATER_PUBLIC_KEY="$(cat src-tauri/updater.pubkey)"
+          fi
           PREVIEW_FLAG=""
           if [ "${{ steps.mode.outputs.mode }}" = "unsigned-preview" ]; then
             PREVIEW_FLAG="--preview"
