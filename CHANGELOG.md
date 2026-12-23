@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **The robotics acceptance matrix now applies the perturbation its labels claim.**
+  `origin/main` applied one fixed procedure to all 20 scenarios (single target, 600
+  steps, `kp=65`, `kd=1.8`, a random start pose from `seed = 2000 + idx`, `body_mass
+  *= mass_scale` on every link, `ctrl = clip(tau, ±torque_clip)` against a ±3.0 N·m
+  actuator ceiling). `SAT-17`/`SAT-18` (`ACTUATOR_DROOP`) never applied droop because
+  the 4.25 N·m clip sat above the ceiling; `SAT-05..08` (`PAYLOAD_MASS_PLUS_30PCT`)
+  scaled every link instead of adding a payload at the eef; `SAT-09..12`
+  (`SENSOR_NOISE_PERTURBATION`) applied task-space position noise rather than encoder
+  noise. Six seed-variation scenarios were `CRITICAL` and could block go-live; they
+  are now `SIGNAL`, reported in a separate `seed_variation` block and never gating.
+  `coverage_pct` is no longer hard-coded to `100.0`, and `gate_verdict` no longer
+  requires `passed_count == 20`. A label-consistency test compiles every scenario on
+  both bundled arms and asserts no label problems, with a broken control that feeds
+  four wrong-label scenarios and asserts each is rejected.
+- **Breaking for signed dossiers:** the signing domain moves `DIRGHA-SAT-DOSSIER-V3`
+  → `V4` (`crates/dirgha-core/src/lib.rs`) because the signed material changed.
+  Dossiers signed before this change do not verify under the new code.
+
 ### Changed
 
 - **The CLI telemetry page now matches the senders, and a gate keeps it that way.**
