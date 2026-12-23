@@ -197,6 +197,18 @@ through the integrations gateway policy gate: `APPROVAL_REQUIRED` without a
 recorded human approval, allow-listed tools only when the connection has an
 allow-list, and every decision appended to the hash-chained audit log.
 
+## Literature connectors (science deep research)
+
+Separate from the six provider adapters above. The Science `research` verb
+queries three public literature APIs, Europe PMC, arXiv and OpenAlex, over
+standard-library `urllib` in the science package. They are read-only public
+search endpoints, so they have no vault entry, no approval gate and no audit
+entry here; the guarantee is different, because every quote is verified against
+the archived text rather than trusted from a provider response. The verb, its
+flags and its exit codes are written up in the science repository's deep
+research document and packaged for agents as the `research-with-citations`
+built-in skill.
+
 ## Tests
 
 ```bash

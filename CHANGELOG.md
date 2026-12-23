@@ -38,6 +38,18 @@
 
 ### Added
 
+- **Bundled skill `research-with-citations`.** A sixth built-in pack for the
+  Science deep-research verb: fan-out to Europe PMC, arXiv and OpenAlex, sha256
+  identity dedupe, retracted sources dropped and named in `collection.excluded`,
+  every quote verified against the archived text. The skill records the flags the
+  verb actually takes (no `--key-file` on `research`; signing belongs to
+  `run`/`verify`), branches on the exit codes (0 verified, 1 bad input, 2
+  `awaiting_synthesis`, 3 unverifiable) and refuses the claims a run cannot
+  support, including the two guarantees still unmerged upstream. It also states
+  that `dirgha science research` does not reach the verb, because the bundled
+  science-kit snapshot carries no `labs/`. The built-in-skills test now asserts
+  all six packs.
+
 - **`dirgha team` CLI for workspace teams, members and roles.** `team list`
   prints every team in the workspace with member count, lead Avatar, budget
   and spend; `team show <id>` prints one team with its members, task status

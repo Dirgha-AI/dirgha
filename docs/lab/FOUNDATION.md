@@ -76,6 +76,10 @@ The offline lab gate is `npm run test:lab`; the type gate is `npm run typecheck:
 - `dirgha lab` / `dirgha wetlab`: root CLI entry point backed by the SDK.
 - `examples/lab-workcell`: complete offline reference pack with workcell, protocol, requests, samples, campaign and integration tests.
 - `docs/lab/QUICKSTART.md`: install, build, run, verify and deployment guidance.
+- `dirgha-science research`: the deep-research verb, which lives in the science
+  package rather than in the bundled science-kit snapshot, so `dirgha science`
+  does not reach it. Flags, exit codes and verification rules are the
+  `research-with-citations` built-in skill.
 
 ## Driver conformance
 
