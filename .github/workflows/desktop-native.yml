@@ -2,6 +2,13 @@ name: Desktop native e2e
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "desktop/**"
+      - "app_server/**"
+      - ".github/workflows/desktop-native.yml"
   pull_request:
     paths:
       - "desktop/**"

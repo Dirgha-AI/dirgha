@@ -12,8 +12,8 @@ credentialed macOS/Windows/Linux runner.
 | --- | --- |
 | Product name | `Dirgha` |
 | Identifier | `ai.dirgha.desktop` |
-| Version | `2.2.3` (aligned in `desktop/package.json`, `desktop/package-lock.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/Cargo.lock`) |
-| Release tag | `desktop-v2.2.3` |
+| Version | `2.2.8` (aligned in `desktop/package.json`, `desktop/package-lock.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/Cargo.lock`) |
+| Release tag | `desktop-v2.2.8` |
 | Bundle targets | macOS `dmg` + `app`, Linux `appimage`, Windows `nsis` |
 | Icons | `desktop/src-tauri/icons/` (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.icns`, `icon.ico`, `icon.png`) |
 
@@ -36,7 +36,7 @@ node scripts/desktop-release-dry-run.mjs --require-secrets
 
 # 3. Packaging config + version checks individually.
 node desktop/scripts/check-version.mjs
-node desktop/scripts/check-version.mjs --tag desktop-v2.2.3
+node desktop/scripts/check-version.mjs --tag desktop-v2.2.8
 node desktop/scripts/check-tauri-config.mjs
 # With a generated release overlay (pubkey + endpoint):
 node desktop/scripts/check-tauri-config.mjs --config /path/to/updater.json --require-updater
@@ -140,7 +140,7 @@ prints which signing secrets are absent so the gap is explicit.
 
 Proven on the 2-core Linux host (offline, no Rust/Tauri build):
 
-- Version metadata alignment at `2.2.3` across package, Tauri, Cargo and lock
+- Version metadata alignment at `2.2.8` across package, Tauri, Cargo and lock
   files.
 - `check-tauri-config.mjs` accepts the checked-in config, rejects a missing
   release updater overlay, and rejects an insecure `http://` endpoint.
