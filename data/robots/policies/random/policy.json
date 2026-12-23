@@ -1,0 +1,23 @@
+{
+  "schema": "dirgha.robot_policy/v1",
+  "id": "random",
+  "description": "Seeded uniform joint targets in [-0.5, 0.5] rad: must fail reach_v1 with TARGET_MISSED and stay under the velocity limit.",
+  "backend": "python",
+  "observation": {
+    "keys": ["qpos", "qvel", "eef_pos", "target_pos", "step", "episode", "seed"],
+    "shapes": {
+      "qpos": [2],
+      "qvel": [2],
+      "eef_pos": [2],
+      "target_pos": [2],
+      "step": [1],
+      "episode": [1],
+      "seed": [1]
+    }
+  },
+  "action": {"kind": "joint_position", "shape": [2], "min": -0.5, "max": 0.5},
+  "chunk_horizon": 1,
+  "control_hz": 100,
+  "normalisation": "none",
+  "dof": 2
+}

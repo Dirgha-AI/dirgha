@@ -20,6 +20,8 @@
   then `dirgha.cmd` on Windows and `dirgha` elsewhere, so the agent panel and
   the science inspector find the bundled CLI on a clean install.
 
+- **A real policy contract with a conformance pack (`hold`, `scripted_reacher`, `random`, `overspeed`).** `dirgha_policy_load` and `dirgha_policy_infer` now run the sidecar (`--mode policy-load` / `--mode policy-infer`) instead of returning a demo payload: a policy is a Python module inside the workspace with an `act(observation) -> [horizon, dof]` function and a `policy.json` contract (observation keys and shapes, action kind/shape/range, `chunk_horizon`, `control_hz`, `normalisation`, `dof`), the module's SHA-256 is returned with the contract and prefixed to the evaluation trace material so `repro_hash` commits to the policy code, and a module outside the workspace is refused with `policy_module_outside_workspace`. An optional `lerobot` backend fails with `policy_backend_missing` when LeRobot is not installed rather than reporting a score. The four conformance policies live in `data/robots/policies/`; `--mode policy-conformance` and `test_policy_conformance.py` assert the expected table (hold passes `trivial_v1` and fails `reach_v1` with `TARGET_MISSED`, `scripted_reacher` passes `reach_v1`, `random` fails with `TARGET_MISSED`, `overspeed` fails with `JOINT_VELOCITY_EXCEEDED`). `dirgha_eval_run` accepts a `policy_id` that drives the robot with that policy.
+
 - **Unsigned desktop preview releases with a signed updater manifest (D-09).**
   `desktop/scripts/validate-release-environment.py` gains a `--preview`
   (`--unsigned-preview`) mode that requires only `TAURI_SIGNING_PRIVATE_KEY`
