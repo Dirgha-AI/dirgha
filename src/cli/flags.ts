@@ -83,6 +83,7 @@ const VALUE_FLAGS = new Set<string>([
   "robot",
   "mjcf-path",
   "python",
+  "public-key",
   "accept",
   "approval",
   "audit-file",

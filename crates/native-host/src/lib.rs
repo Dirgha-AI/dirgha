@@ -32,6 +32,13 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
 
+pub mod robot_episode;
+pub use robot_episode::{
+    evaluate_episode_action, load_trusted_receipt_key, valid_episode_id, verify_receipt_bytes,
+    RobotEpisodeReceipt, RobotEpisodeStep, RobotEpisodeSummary, RobotPolicyContract,
+    ROBOT_EPISODE_SCHEMA,
+};
+
 /// Generate a high-entropy cockpit bearer token using the operating-system CSPRNG.
 pub fn generate_cockpit_token() -> Result<String, String> {
     let mut bytes = [0u8; 32];
@@ -879,6 +886,19 @@ impl NativeHostDaemon {
                     "inputSchema": { "type": "object", "required": ["policy_session_id", "observation"], "properties": { "policy_session_id": { "type": "string" }, "observation": { "type": "object" } } }
                 },
                 {
+                    "name": "dirgha_robot_episode_gate",
+                    "description": "[L3 Robotics Plugin] Evaluate every step's action against the loaded policy contract (allow / hold / refuse) and emit a signed dirgha.robot_episode/v1 receipt. The receipt is signed with the shared SAT dossier Ed25519 key outside the workspace and verifies offline.",
+                    "inputSchema": {
+                        "type": "object",
+                        "required": ["policy_session_id", "episode_id", "actions"],
+                        "properties": {
+                            "policy_session_id": { "type": "string" },
+                            "episode_id": { "type": "string", "description": "1..=64 characters of [A-Za-z0-9_-]" },
+                            "actions": { "type": "array", "items": { "type": "array", "items": { "type": "number" } } }
+                        }
+                    }
+                },
+                {
                     "name": "dirgha_eval_run",
                     "description": "[L3 Robotics Plugin] Run a reproducible MuJoCo 3.17.0 evaluation suite with Wilson 95% CI and repro_hash; pass policy_id to drive the robot with a workspace policy, whose SHA-256 is committed into repro_hash.",
                     "inputSchema": { "type": "object", "required": ["workspace_id", "suite"], "properties": { "workspace_id": { "type": "string" }, "suite": { "type": "string" }, "policy_id": { "type": "string" } } }
@@ -1355,6 +1375,7 @@ impl NativeHostDaemon {
                             "policy_session_id": session_id,
                             "policy_id": loaded["policy_id"],
                             "policy_sha256": policy_sha256,
+                            "contract_sha256": loaded["contract_sha256"],
                             "module": loaded["module"],
                             "contract": loaded["contract"],
                         });
@@ -1468,6 +1489,107 @@ impl NativeHostDaemon {
                                     "latency_ms": inferred["latency_ms"],
                                     "simulated": false,
                                     "lokahi_verdict": final_verdict,
+                                }
+                            })),
+                            error: None,
+                        }
+                    }
+                    Ok(verdict) => JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": false, "lokahi_verdict": verdict })), error: None },
+                    Err(error) => Self::error_resp(req.id, -32603, &error),
+                }
+            }
+            "dirgha_robot_episode_gate" => {
+                let session_id = match req.params.get("policy_session_id").and_then(Value::as_str) {
+                    Some(value) => value,
+                    None => return Self::error_resp(req.id, -32602, "policy_session_id is required"),
+                };
+                if let Err(error) = validate_identifier(session_id, "policy_session_id") {
+                    return Self::error_resp(req.id, -32602, &error);
+                }
+                let episode_id = match req.params.get("episode_id").and_then(Value::as_str) {
+                    Some(value) if valid_episode_id(value) => value,
+                    _ => return Self::error_resp(req.id, -32602, "episode_id must be 1..=64 characters of [A-Za-z0-9_-]"),
+                };
+                let actions = match req.params.get("actions").and_then(Value::as_array) {
+                    Some(rows) if !rows.is_empty() && rows.len() <= robot_episode::MAX_EPISODE_STEPS => {
+                        let mut parsed = Vec::with_capacity(rows.len());
+                        let mut valid = true;
+                        for row in rows {
+                            let Some(values) = row.as_array() else { valid = false; break };
+                            let mut action = Vec::with_capacity(values.len());
+                            for value in values {
+                                match value.as_f64().filter(|number| number.is_finite()) {
+                                    Some(number) => action.push(number),
+                                    None => { valid = false; break; }
+                                }
+                            }
+                            if !valid { break; }
+                            parsed.push(action);
+                        }
+                        if !valid {
+                            return Self::error_resp(req.id, -32602, "actions must be a non-empty array of finite-number arrays");
+                        }
+                        parsed
+                    }
+                    _ => return Self::error_resp(req.id, -32602, "actions must be a non-empty array of finite-number arrays"),
+                };
+                match self.preauthorize_request("dirgha_robot_episode_gate", SafetyClass::S1Simulation, &req.params) {
+                    Ok(verdict) if verdict.is_allowed() => {
+                        let session_path = match self.policy_session_path(session_id) {
+                            Ok(path) => path,
+                            Err(error) => return Self::error_resp(req.id, -32602, &error.to_string()),
+                        };
+                        let raw = match read_bounded_regular_file(&session_path, MAX_NATIVE_MESSAGE_BYTES) {
+                            Ok(raw) => raw,
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::error_resp(req.id, -32004, "policy_session_not_found: call dirgha_policy_load first"),
+                            Err(error) => return Self::error_resp(req.id, -32603, &error.to_string()),
+                        };
+                        let session: Value = match serde_json::from_slice(&raw) {
+                            Ok(value) => value,
+                            Err(error) => return Self::error_resp(req.id, -32006, &format!("policy_session_invalid: {error}")),
+                        };
+                        let policy_sha256 = match session["policy_sha256"].as_str() {
+                            Some(value) if value.len() == 64 => value,
+                            _ => return Self::error_resp(req.id, -32006, "policy_session_invalid: missing policy_sha256"),
+                        };
+                        let contract_sha256 = match session["contract_sha256"].as_str() {
+                            Some(value) if value.len() == 64 => value,
+                            _ => return Self::error_resp(req.id, -32006, "policy_session_invalid: missing contract_sha256"),
+                        };
+                        let contract: RobotPolicyContract = match serde_json::from_value(session["contract"].clone()) {
+                            Ok(value) => value,
+                            Err(error) => return Self::error_resp(req.id, -32006, &format!("policy_session_invalid: contract: {error}")),
+                        };
+                        let key_directory = match self.dossier_key_directory() {
+                            Ok(directory) => directory,
+                            Err(error) => return Self::error_resp(req.id, -32006, &format!("sat_dossier_key_directory_invalid: {error}")),
+                        };
+                        let receipt = match RobotEpisodeReceipt::gate_and_sign(episode_id, &contract, policy_sha256, contract_sha256, &actions, &key_directory) {
+                            Ok(receipt) => receipt,
+                            Err(error) => return Self::error_resp(req.id, -32006, &format!("robot_episode_receipt_failed: {error}")),
+                        };
+                        let receipt_bytes = match serde_json::to_vec_pretty(&receipt) {
+                            Ok(bytes) => bytes,
+                            Err(error) => return Self::error_resp(req.id, -32603, &error.to_string()),
+                        };
+                        let receipt_path = match self.write_new_artifact(&["data", "episodes"], &format!("{episode_id}.json"), &receipt_bytes) {
+                            Ok(path) => path,
+                            Err(error) => return Self::error_resp(req.id, -32603, &error.to_string()),
+                        };
+                        let all_allowed = receipt.summary.refused == 0;
+                        JsonRpcResponse {
+                            jsonrpc: "2.0".into(),
+                            id: req.id,
+                            result: Some(json!({
+                                "ok": all_allowed,
+                                "data": {
+                                    "episode_id": receipt.episode_id,
+                                    "receipt_path": receipt_path,
+                                    "receipt_sha256": receipt.receipt_sha256,
+                                    "summary": receipt.summary,
+                                    "steps": receipt.steps,
+                                    "receipt": receipt,
+                                    "lokahi_verdict": verdict,
                                 }
                             })),
                             error: None,
@@ -3064,7 +3186,7 @@ mod tests {
             params: json!({}),
         });
         let tools = list_resp.result.unwrap()["tools"].as_array().unwrap().len();
-        assert_eq!(tools, 24);
+        assert_eq!(tools, 25);
 
         let call_resp = daemon.handle_request(JsonRpcRequest {
             jsonrpc: "2.0".into(),
@@ -3293,6 +3415,7 @@ mod tests {
             ("dirgha_sim_observe", json!({ "session_id": "sim_01" })),
             ("dirgha_policy_load", json!({ "workspace_id": "ws_01", "policy_id": "ik_pd" })),
             ("dirgha_policy_infer", json!({ "policy_session_id": "pol_ik_pd", "observation": {} })),
+            ("dirgha_robot_episode_gate", json!({ "policy_session_id": "pol_ik_pd", "episode_id": "ep_smoke", "actions": [[0.1, 0.2]] })),
             ("dirgha_eval_run", json!({ "workspace_id": "ws_01", "suite": "reacher_5ep" })),
             ("dirgha_trace_get", json!({ "trace_id": "trc_latest" })),
             ("dirgha_replay_create", json!({ "trace_id": "trc_latest" })),
@@ -3358,7 +3481,7 @@ mod tests {
             ),
         ];
 
-        assert_eq!(calls.len(), 24);
+        assert_eq!(calls.len(), 25);
         for (idx, (tool_name, args)) in calls.into_iter().enumerate() {
             let resp = daemon.handle_request(JsonRpcRequest {
                 jsonrpc: "2.0".into(),
@@ -3376,7 +3499,7 @@ mod tests {
             }
             let is_sidecar_tool = [
                 "dirgha_workspace_get", "dirgha_sim_reset", "dirgha_sim_step", "dirgha_sim_observe",
-                "dirgha_policy_load", "dirgha_policy_infer",
+                "dirgha_policy_load", "dirgha_policy_infer", "dirgha_robot_episode_gate",
                 "dirgha_eval_run", "dirgha_trace_get", "dirgha_replay_create", "dirgha_gate_check", "dirgha_acceptance_run",
             ].iter().any(|name| *name == tool_name);
             assert!(
@@ -3568,6 +3691,59 @@ mod tests {
         client.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n").unwrap();
         assert!(matches!(server.join().unwrap(), Err(HttpReadError::Timeout)));
         drop(client);
+    }
+
+    #[test]
+    fn test_robot_episode_gate_tool_signs_with_shared_sat_key_and_emits_verifiable_receipt() {
+        let _test_lock = NATIVE_TEST_LOCK.lock().unwrap();
+        let mut daemon = test_daemon();
+        let keys_dir = daemon.workspace.join("data").join("keys");
+        fs::create_dir_all(&keys_dir).unwrap();
+        let workspace_id = fs::read_to_string(keys_dir.join("audit_workspace_id")).unwrap();
+        let contract_raw = fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("data").join("robots").join("policies").join("scripted_reacher").join("policy.json"),
+        )
+        .unwrap();
+        let contract: Value = serde_json::from_str(&contract_raw).unwrap();
+        let sessions = daemon.workspace.join("data").join("policy-sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(
+            sessions.join("pol_scripted_reacher.json"),
+            serde_json::to_vec(&json!({
+                "policy_session_id": "pol_scripted_reacher",
+                "policy_id": "scripted_reacher",
+                "policy_sha256": "76085c6c2b449d8a8f6a37f4dcb7a7a34a5a8bc9509576ad63924d864a1d9c04",
+                "contract_sha256": "8a00c3d8db935e935e32dac6fbd7673dfb8332b70d51650dadab5cb7f6157679",
+                "module": "data/robots/policies/scripted_reacher/policy.py",
+                "contract": contract,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let response = daemon.handle_request(JsonRpcRequest {
+            jsonrpc: "2.0".into(),
+            id: json!(1),
+            method: "dirgha_robot_episode_gate".into(),
+            params: json!({
+                "policy_session_id": "pol_scripted_reacher",
+                "episode_id": "ep_tool_unit",
+                "actions": [[0.25, -0.5], [0.0, 0.0], [3.5, 0.0]]
+            }),
+        });
+        assert!(response.error.is_none(), "{response:?}");
+        let result = response.result.unwrap();
+        assert_eq!(result["ok"], json!(false));
+        assert_eq!(result["data"]["summary"]["steps"], json!(3));
+        assert_eq!(result["data"]["summary"]["allowed"], json!(1));
+        assert_eq!(result["data"]["summary"]["held"], json!(1));
+        assert_eq!(result["data"]["summary"]["refused"], json!(1));
+        let receipt_path = result["data"]["receipt_path"].as_str().unwrap();
+        let stored = fs::read(receipt_path).unwrap();
+        let receipt = verify_receipt_bytes(&stored, None).expect("stored receipt verifies offline");
+        assert_eq!(receipt.schema, "dirgha.robot_episode/v1");
+        assert_eq!(receipt.steps[2].verdict, "refuse");
+        assert_eq!(receipt.steps[2].reason.as_deref(), Some("action_out_of_range"));
+        assert!(daemon.home.join(".dirgha").join("sat-dossier-keys").join(&workspace_id).join("sat_dossier_ed25519.key").is_file());
     }
 
 }
