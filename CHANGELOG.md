@@ -4,6 +4,45 @@
 
 ### Added
 
+- **`dirgha team` CLI for workspace teams, members and roles.** `team list`
+  prints every team in the workspace with member count, lead Avatar, budget
+  and spend; `team show <id>` prints one team with its members, task status
+  counts and recent-message count; `team members list <id>` prints members and
+  their team role; `team members invite <id> --avatar <id> [--role
+  captain|specialist]` and `team members remove <id> --avatar <id>` change
+  membership through the control plane's existing `avatar-teams` routes (never
+  a write path the control plane does not have), and `team roles` prints the
+  workspace role matrix (owner, admin, approver, viewer with their rank and
+  team/workspace rights). The verb connects with `--url`, `--token` and
+  `--workspace` or `DIRGHA_CONTROL_PLANE_URL`, `DIRGHA_CONTROL_PLANE_TOKEN`
+  and `DIRGHA_WORKSPACE_ID`; every command honours `--json` with the stable
+  `{ ok, data }` / `{ ok, error }` envelope (401 `AUTH_REQUIRED`, 403
+  `FORBIDDEN`, 404 `NOT_FOUND`, HTTP 0 `ENGINE_UNAVAILABLE`), exits 0 on
+  success, 1 on request/connection failure and 2 on usage errors, and rejects
+  unknown flags. Covered by `src/cli/subcommands/__tests__/team.test.ts`.
+
+- **Administrative unlock for control-plane lockouts.**
+  `POST /api/v1/workspaces/:workspaceId/lockouts/unlock` lets a workspace admin
+  or owner clear a member's failed-login email bucket and approval step-up
+  bucket (`{ "email": "..." }`) without editing SQLite. The route requires an
+  authenticated caller with CSRF (or an admin-scoped workspace API token),
+  normalizes the email, requires the target to belong to that workspace, clears
+  both buckets in memory and in SQLite through the shared per-app lockout
+  instances, and appends an `auth.lockout.unlocked` workspace event. IP buckets
+  are never cleared, unknown/non-member targets are refused, a store failure
+  returns `503 lockout_unlock_failed` without claiming success, and the operation
+  is idempotent. There is no unlock UI.
+
+### Fixed
+
+- **Alternate-buffer resize replay waits for the cleared render to commit.**
+  `useResizeReplay` now restores the transcript from an effect after the empty
+  replay render commits instead of a `setTimeout(0)`, which could fire before
+  React committed under CI load and batch both updates into one render so the
+  replay never emitted. The existing resize-replay tests are unchanged.
+
+### Added
+
 - **Runner job leases in the control plane.** `runner_jobs` gives every queued
   automation run a single claim: `leaseRunnerJob` reclaims expired leases and
   takes the oldest queued job inside one write transaction, stores only the

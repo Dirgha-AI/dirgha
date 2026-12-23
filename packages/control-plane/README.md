@@ -292,6 +292,7 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | POST | `/api/v1/auth/login` | — | Start a session. |
 | POST | `/api/v1/auth/logout` | session | Revoke the session. |
 | GET | `/api/v1/auth/me` | any | The caller plus their workspaces. |
+| POST | `/api/v1/workspaces/:id/lockouts/unlock` | admin | Clear a workspace member's login email and approval step-up lockout buckets. |
 | GET | `/api/v1/workspaces` | any | Workspaces the caller belongs to. |
 | POST | `/api/v1/workspaces` | session | Create a workspace (caller becomes owner). |
 | GET | `/api/v1/workspaces/:id/members` | viewer | Membership list. |
@@ -464,6 +465,20 @@ code, and a store read failure is `429 lockout_unavailable` (fail closed). A
 successful proof clears the bucket; deny decisions are never blocked. See
 `docs/APPROVALS.md` ("Approval step-up proof lockout") for the exact contract.
 
+**Administrative unlock.** An admin or owner of a workspace can clear a
+member's failed-login email bucket and approval step-up bucket with
+`POST /api/v1/workspaces/:workspaceId/lockouts/unlock` and body
+`{ "email": "..." }` (session cookie + CSRF, or an admin-scoped workspace API
+token). The server normalizes the email, requires the target to be a member of
+that workspace, clears both `email:<normalized>` and `approval-stepup:<userId>`
+from memory and SQLite, and appends a workspace event of type
+`auth.lockout.unlocked` containing the actor, target and cleared bucket names.
+IP buckets are never cleared: they are shared across accounts and remain the
+abuse control. The unlock is idempotent; a failing durable delete returns `503
+lockout_unlock_failed` and leaves the lockout in effect. Buckets are global to
+the account, so an admin of any workspace containing the member clears that
+member's bucket everywhere. There is no unlock UI in this package.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DIRGHA_AUTH_LOCKOUT_ENABLED` | `1` | `0` disables login and approval step-up lockouts entirely |
@@ -482,9 +497,10 @@ control-plane approval decision step-up proofs on approve (including an
 injected `StepUpVerifier`), under separate `email:`/`ip:` and
 `approval-stepup:<userId>` buckets. Non-coverage: OAuth/OIDC/SCIM logins are
 not counted here, approval proofs have no IP bucket, the local CLI approval
-store is not rate-limited, there is no account-unlock UI, the passkey verifier
-has no browser-authenticator test in CI, and the lockout table is pruned only by
-the retention sweep when enabled.
+store is not rate-limited, the passkey verifier has no browser-authenticator
+test in CI, there is no unlock UI (only the admin unlock API above), IP
+lockouts are not admin-unlockable, and the lockout table is pruned only by the
+retention sweep when enabled.
 
 ## Pilot OS
 

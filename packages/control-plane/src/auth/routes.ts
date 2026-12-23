@@ -9,8 +9,9 @@ import { DEFAULT_LOGIN_LOCKOUT } from "../config.ts";
 import type { AppContext, RequestContext } from "../http/context.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
-import { ApiError, badRequest, conflict, forbidden, unauthorized } from "../http/errors.ts";
+import { ApiError, badRequest, conflict, forbidden, notFound, unauthorized } from "../http/errors.ts";
 import { approvalStepUpConfig, stepUpStatus } from "../approvals/step-up.ts";
+import { createApprovalStepUpLockout } from "../approvals/stepup-lockout.ts";
 import {
   LoginLockout,
   emailLockoutKey,
@@ -18,7 +19,7 @@ import {
   repositoryLoginLockoutStore,
   type LockoutVerdict,
 } from "./lockout.ts";
-import { requireCsrf, requireIdentity } from "../http/guards.ts";
+import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import { newId } from "../lib/crypto.ts";
 import type { Identity, PublicUser, UserRow, WorkspaceMembershipView } from "../types.ts";
 import {
@@ -100,9 +101,13 @@ function lockoutError(request: RequestContext, verdict: LockoutVerdict): ApiErro
 
 export function registerAuthRoutes(router: Router, ctx: AppContext): void {
   const lockoutConfig = ctx.config.loginLockout ?? DEFAULT_LOGIN_LOCKOUT;
-  const loginLockout = new LoginLockout(lockoutConfig, {
-    store: repositoryLoginLockoutStore(ctx.repo),
-  });
+  const loginLockout =
+    ctx.loginLockout ??
+    (ctx.loginLockout = new LoginLockout(lockoutConfig, {
+      store: repositoryLoginLockoutStore(ctx.repo),
+    }));
+  const approvalStepUpLockout =
+    ctx.approvalStepUpLockout ?? (ctx.approvalStepUpLockout = createApprovalStepUpLockout(ctx.config, ctx.repo));
 
   router.post("/api/v1/auth/register", async (request) => {
     const email = normalizeEmail(requireString(request.body, "email", { maxLength: 254 }));
@@ -212,6 +217,80 @@ export function registerAuthRoutes(router: Router, ctx: AppContext): void {
         user: toPublicUser({ ...found, lastLoginAt: nowIso }),
         csrfToken: issued.csrfToken,
         expiresAt: issued.session.expiresAt,
+      },
+    };
+  });
+
+  /**
+   * Administrative lockout unlock. An admin or owner of a workspace may clear
+   * the failed-login email bucket and the approval step-up bucket of a member
+   * of that same workspace. Buckets are global to the account, so the clear
+   * applies everywhere; IP buckets are deliberately left untouched. The
+   * action is recorded in the workspace event log.
+   */
+  router.post("/api/v1/workspaces/:workspaceId/lockouts/unlock", async (request) => {
+    const identity = requireIdentity(request);
+    requireCsrf(request, identity);
+    const workspaceId = request.params.workspaceId as string;
+    requireWorkspaceRole(request, identity, workspaceId, "admin");
+
+    const email = normalizeEmail(requireString(request.body, "email", { maxLength: 254 }));
+    const target = request.repo.userByEmail(email);
+    if (!target) throw notFound("No account with that email");
+    if (!request.repo.memberRole(workspaceId, target.id)) {
+      throw forbidden("Target user is not a member of this workspace");
+    }
+
+    const loginCleared = loginLockout.clearDurable(emailLockoutKey(email));
+    if (!loginCleared) {
+      throw new ApiError(
+        503,
+        "lockout_unlock_failed",
+        "Could not clear the stored login lockout; the lockout remains in effect",
+      );
+    }
+    const approvalStepUpCleared = approvalStepUpLockout.clearDurable(target.id);
+    if (!approvalStepUpCleared) {
+      throw new ApiError(
+        503,
+        "lockout_unlock_failed",
+        "Could not clear the stored approval step-up lockout; the lockout remains in effect",
+      );
+    }
+
+    const now = request.now();
+    const event = {
+      id: newId("evt"),
+      workspaceId,
+      type: "auth.lockout.unlocked",
+      payload: {
+        workspaceId,
+        actorUserId: identity.userId,
+        actorKind: identity.kind,
+        targetUserId: target.id,
+        targetEmail: target.email,
+        buckets: ["loginEmail", "approvalStepUp"],
+      },
+      createdAt: now.toISOString(),
+    };
+    request.repo.appendEvent({
+      id: event.id,
+      workspaceId: event.workspaceId,
+      type: event.type,
+      payloadJson: JSON.stringify(event.payload),
+      createdAt: event.createdAt,
+    });
+    request.events.publish(event);
+
+    return {
+      body: {
+        unlocked: {
+          userId: target.id,
+          email: target.email,
+          workspaceId,
+          buckets: { loginEmail: true, approvalStepUp: true },
+          unlockedAt: now.toISOString(),
+        },
       },
     };
   });

@@ -45,7 +45,9 @@
    `packages/control-plane/src/auth/lockout.ts`,
    `packages/control-plane/src/approvals/stepup-lockout.ts`). Password policy
    is length-only (10-200). There is no session-anomaly detection, no
-   account-unlock UI, and no privileged-action re-authentication beyond the
+   account-unlock UI (a workspace admin/owner can unlock a member's email and
+   approval step-up buckets via the control-plane API; IP buckets are not
+   admin-unlockable), and no privileged-action re-authentication beyond the
    high-risk approval step-up.
 2. Route rate limiting is backed by SQLite (`rate_limit_hits`, write-through
    with an in-memory fast path unless `DIRGHA_RATE_LIMIT_PERSIST=0`); there is
