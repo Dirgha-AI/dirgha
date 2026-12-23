@@ -1,0 +1,24 @@
+{
+  "schema": "dirgha.lab.sweep-spec/1",
+  "sweep_id": "divider-sweep",
+  "solver": {
+    "kind": "ngspice",
+    "command": "node",
+    "args": ["./fake-ngspice.mjs"],
+    "probe_args": ["./fake-ngspice.mjs", "--version"],
+    "case_template": "case",
+    "entry_file": "divider.cir",
+    "timeout_ms": 15000,
+    "outputs": [
+      { "file": "divider.csv", "metric": "v_out", "aggregate": "last", "media_type": "text/csv" }
+    ]
+  },
+  "grid": {
+    "r1_ohms": [1000, 2200, 4700],
+    "r2_ohms": [1000, 3300],
+    "vin": [1]
+  },
+  "objective": { "metric": "v_out", "direction": "maximize" },
+  "budget": { "max_runs": 6, "max_wall_clock_s": 60, "concurrency": 2 },
+  "output_dir": "out"
+}
