@@ -114,6 +114,7 @@ import {
   recordAutomationRunStep,
   updateAutomation,
 } from "./store.ts";
+import { enforceAutomationRunQuota } from "../workspaces/quotas.ts";
 
 const TRIGGER_TYPES = ["interval", "cron", "webhook"] as const;
 const MAX_AUTOMATIONS_PER_WORKSPACE = 200;
@@ -479,6 +480,9 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     const nowIso = request.now().toISOString();
     const idempotencyKey = idempotencyKeyOf(request);
     const createRows = () => {
+      // Admitted by the plan's run allowance before any row is written; an
+      // over-limit workspace gets 429 plan_quota_exceeded and nothing queued.
+      enforceAutomationRunQuota(request.repo, workspaceId, nowIso);
       // Queue the durable run-log row through the existing helper, then clear
       // the completion stamp it defaults to: a queued run has not finished.
       const agentRun = request.repo.createRun({
@@ -557,8 +561,12 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
     }
     const nowIso = request.now().toISOString();
     const idempotencyKey = idempotencyKeyOf(request);
-    const createHookRun = () =>
-      createAutomationRun(request.repo, {
+    const createHookRun = () => {
+      // The hook is unauthenticated but still spends the workspace's plan
+      // allowance: an external sender cannot start more work than the plan
+      // admits, and the refusal is a 429 with a reset hint.
+      enforceAutomationRunQuota(request.repo, automation.workspaceId, nowIso);
+      return createAutomationRun(request.repo, {
         id: newId("arun"),
         automationId: automation.id,
         workspaceId: automation.workspaceId,
@@ -569,6 +577,7 @@ export function registerAutomationRoutes(router: Router, _ctx: AppContext): void
         requiredCapabilities: automation.requiredCapabilities,
         createdAt: nowIso,
       });
+    };
     if (!idempotencyKey) {
       const run = createHookRun();
       const dto = automationRunDto(run);

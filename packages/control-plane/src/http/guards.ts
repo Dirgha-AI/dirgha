@@ -12,6 +12,7 @@ import type { RequestContext } from "./context.ts";
 import { CSRF_COOKIE, SESSION_COOKIE, parseCookies } from "./cookies.ts";
 import { forbidden, unauthorized } from "./errors.ts";
 import { ROLE_RANK, type Identity, type Role } from "../types.ts";
+import { consumeWorkspaceRequest } from "../workspaces/quotas.ts";
 
 export function sha256Hex(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
@@ -25,16 +26,41 @@ export function safeEqualHex(a: string, b: string): boolean {
 }
 
 /**
+ * Paths that stay reachable when a workspace is over its request allowance.
+ * A customer who is being refused must be able to read why, and an operator
+ * probe must not spend the allowance it is measuring. Everything else counts.
+ */
+const QUOTA_EXEMPT_PREFIXES = ["/api/v1/billing/status", "/api/v1/chat/quota", "/api/v1/health"];
+
+/** Request contexts already counted, so a re-attribution cannot spend twice. */
+const quotaAccounted = new WeakSet<RequestContext>();
+
+function quotaExempt(ctx: RequestContext): boolean {
+  return QUOTA_EXEMPT_PREFIXES.some((prefix) => ctx.pathname === prefix || ctx.pathname.startsWith(`${prefix}/`));
+}
+
+/**
  * Tag the current request with a workspace whose authority was just proven.
  * Call this only after authentication/authorization succeeded and only with
  * an internal workspace id derived from the credential or a verified record —
  * never with raw client input (path/query/body). `app.ts` forwards it to the
  * metrics registry for per-workspace request counts and latency.
+ *
+ * This is also where the per-plan request allowance is spent. It runs after
+ * the workspace is proven and before the route handler's own work, so a
+ * workspace over its daily limit is refused with `429 plan_quota_exceeded`
+ * before the handler reads or writes anything. Only the first attribution in a
+ * request counts: a token request is tagged once by `resolveIdentity` and again
+ * by `requireWorkspaceRole`, and the second call must not spend twice.
  */
 export function attributeRequestWorkspace(ctx: RequestContext, workspaceId: string): void {
   const trimmed = workspaceId.trim();
   if (trimmed.length === 0) return;
   ctx.metricsWorkspaceId = trimmed;
+  if (!quotaAccounted.has(ctx) && !quotaExempt(ctx)) {
+    quotaAccounted.add(ctx);
+    consumeWorkspaceRequest(ctx.repo, trimmed, ctx.now().toISOString());
+  }
 }
 
 export function bearerToken(ctx: RequestContext): string | undefined {

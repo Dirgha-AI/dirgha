@@ -2168,6 +2168,23 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS webauthn_challenges_expires_idx ON webauthn_challenges(expires_at);
   `,
+  `
+  -- Per-plan request meter. One row per workspace per UTC day, so the daily
+  -- request allowance is a durable fact: a restart or a new process does not
+  -- hand a runaway client a fresh window, and the row is what the Usage view
+  -- reports. Runs, concurrency and storage are counted from the tables that
+  -- already hold them, so this is the only counter that needs its own row.
+  CREATE TABLE IF NOT EXISTS workspace_request_usage (
+    workspace_id  TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    day           TEXT NOT NULL,
+    request_count INTEGER NOT NULL DEFAULT 0,
+    updated_at    TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, day)
+  );
+
+  CREATE INDEX IF NOT EXISTS workspace_request_usage_day_idx
+    ON workspace_request_usage(day);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

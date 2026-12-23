@@ -16,7 +16,9 @@ import type { AppContext } from "../http/context.ts";
 import type { Repository } from "../db/repository.ts";
 import type { ApprovalRow } from "../types.ts";
 import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
+import { ApiError } from "../http/errors.ts";
 import { safeEqualHex } from "../http/guards.ts";
+import { enforceAutomationRunQuota } from "../workspaces/quotas.ts";
 import { CATCH_UP_GRACE_MS, nextRunAt, type AutomationTriggerType, type CatchUpPolicy } from "./schedule.ts";
 import {
   PRIORITY_DEFAULT,
@@ -2505,19 +2507,39 @@ export function runDueAutomations(ctx: AppContext, now: Date): number {
       const existing = ctx.repo.db
         .prepare("SELECT id FROM automation_runs WHERE automation_id = ? AND scheduled_for = ? LIMIT 1")
         .get(fresh.id, occurrence) as Row | undefined;
+      let skippedForQuota = false;
       if (!existing) {
-        createAutomationRun(ctx.repo, {
-          id: newId("arun"),
-          automationId: fresh.id,
-          workspaceId: fresh.workspaceId,
-          status: "queued",
-          trigger: "schedule",
-          runId: null,
-          priority: fresh.priority,
-          requiredCapabilities: fresh.requiredCapabilities,
-          scheduledFor: occurrence,
-          createdAt: nowIso,
-        });
+        try {
+          enforceAutomationRunQuota(ctx.repo, fresh.workspaceId, nowIso);
+          createAutomationRun(ctx.repo, {
+            id: newId("arun"),
+            automationId: fresh.id,
+            workspaceId: fresh.workspaceId,
+            status: "queued",
+            trigger: "schedule",
+            runId: null,
+            priority: fresh.priority,
+            requiredCapabilities: fresh.requiredCapabilities,
+            scheduledFor: occurrence,
+            createdAt: nowIso,
+          });
+        } catch (error) {
+          // A workspace over its plan allowance does not get this occurrence,
+          // and must not retry the same due time on every tick: the schedule
+          // still advances, the skip is counted, and other workspaces keep
+          // running. The HTTP entry points refuse the same way with a 429.
+          if (!(error instanceof ApiError && error.code === "plan_quota_exceeded")) throw error;
+          skippedForQuota = true;
+          ctx.metrics?.incCounter("dirgha_automation_runs_skipped_total", { reason: "plan_quota" });
+        }
+      }
+      if (skippedForQuota) {
+        // No run happened, so `last_run_at` must not claim one did; only the
+        // clock moves forward.
+        ctx.repo.db
+          .prepare("UPDATE automations SET next_run_at = ?, updated_at = ? WHERE id = ?")
+          .run(next, nowIso, fresh.id);
+        return false;
       }
       ctx.repo.db
         .prepare("UPDATE automations SET last_run_at = ?, next_run_at = ?, updated_at = ? WHERE id = ?")

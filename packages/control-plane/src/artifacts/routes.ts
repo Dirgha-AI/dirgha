@@ -12,6 +12,7 @@ import { randomToken } from "../lib/crypto.ts";
 import { isRecord, optionalString, requireString } from "../http/context.ts";
 import { ApiError, badRequest, notFound } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
+import { enforcePlanQuota } from "../workspaces/quotas.ts";
 import type { AppContext, RequestContext } from "../http/context.ts";
 import type { Router } from "../http/router.ts";
 import type { PublishedArtifactRow } from "../types.ts";
@@ -138,7 +139,13 @@ export function registerArtifactRoutes(router: Router, _ctx: AppContext): void {
     }
     const language = optionalString(ctx.body, "language") ?? kind;
     const code = requireString(ctx.body, "code");
-    if (Buffer.byteLength(code) > MAX_CODE_BYTES) throw badRequest("Artifact code exceeds 2 MB");
+    const codeBytes = Buffer.byteLength(code);
+    if (codeBytes > MAX_CODE_BYTES) throw badRequest("Artifact code exceeds 2 MB");
+    // Stored bytes are a plan limit: the artifact is refused before the row is
+    // written, so a workspace at its storage ceiling cannot keep growing.
+    enforcePlanQuota(ctx.repo, workspaceId, "storageBytes", ctx.now().toISOString(), {
+      requested: codeBytes,
+    });
 
     const row = ctx.repo.createPublishedArtifact({
       id: `art_${randomToken(12)}`,
