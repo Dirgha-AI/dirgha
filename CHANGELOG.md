@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Windows native launch smoke (`Windows Tauri launch-to-receipt`).** New workflow `.github/workflows/desktop-windows-native.yml` runs the native Tauri launch-to-receipt smoke on `windows-latest` for `desktop/**` and `app_server/**` changes: Node 24 + npm 11, Rust stable, Python 3.12, `tauri-driver`, and `msedgedriver` matched to the runner's WebView2 version (latest-stable fallback), then `node scripts/run-native-e2e.mjs --rebuild` against the stub sidecar with the evidence uploaded. `desktop/e2e/nativeHarness.ts` and `desktop/scripts/run-native-e2e.mjs` now run on Windows (`.exe` binary, `msedgedriver` as the native driver, npm through `npm-cli.js`, a `.cmd` stub wrapper, `USERPROFILE`/`APPDATA` isolation, `taskkill /T` process-tree cleanup) while the Linux path is unchanged; `waitForReady` waits for the loaded Tauri document (`__TAURI_INTERNALS__`) instead of the first execution context. `desktop/src-tauri/src/lib.rs` merges `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` into the window's WebView2 browser arguments on Windows (msedgedriver's `--remote-debugging-port` is ignored by WebView2 150+ in elevated hosts), with a unit test.
+
 - **The desktop release manifest is generated in CI, and the updater channel
   is wired to verify every update.** `desktop/scripts/generate-release-manifest.py`
   derives `release-manifest.json` and the Tauri updater feed `latest.json` from
