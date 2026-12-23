@@ -3,6 +3,15 @@
 One image, three templates. The image is identical everywhere; only the way the
 platform supplies a secret and a volume differs.
 
+## The public site (dirgha.ai)
+
+The public site is a Cloudflare Pages project (`dirgha-ai`, direct upload); the
+tree at `/var/www/dirgha-web` on the host is the source copy Caddy serves
+locally. [`site/deploy.sh`](site/deploy.sh) swaps a site tarball into that source
+copy, publishes it to Pages with `--pages-upload` and verifies the routes the
+public URL actually serves, rolling back by itself when a route fails. Runbook,
+dry run and rollback drill are in [`site/README.md`](site/README.md).
+
 ## Single VM (Docker Compose)
 
 For a first deployment on one host — a pilot, a trial, or a single-tenant
