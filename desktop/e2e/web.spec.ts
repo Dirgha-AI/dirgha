@@ -306,7 +306,18 @@ test("real app server: launch, session, message and deterministic reply", async 
     expect(errors).toEqual([]);
   } finally {
     service.kill("SIGTERM");
+    await new Promise<void>((resolveExit) => {
+      if (service.exitCode !== null) return resolveExit();
+      const timer = setTimeout(() => {
+        service.kill("SIGKILL");
+        resolveExit();
+      }, 5000);
+      service.once("exit", () => {
+        clearTimeout(timer);
+        resolveExit();
+      });
+    });
     provider?.server.close();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
