@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 _SCRIPTS_ROOT = Path(__file__).resolve().parent
@@ -142,6 +143,22 @@ BUNDLE_HOSTD_ENV = "DIRGHA_BUNDLE_HOSTD"
 HOSTD_PREBUILT_ENV = "DIRGHA_HOSTD_BIN"
 #: Floor that catches a truncated download/copy without guessing at real sizes.
 HOSTD_MIN_BYTES = 64 * 1024
+
+# --- Rust `dirgha-native-host` kernel binary -----------------------------------
+# `app_server/kernel.py` starts `dirgha-native-host --mcp` and resolves the
+# packaged copy first, beside the frozen sidecar executable. The Python sidecar
+# stays buildable without a Rust toolchain, so the default (`auto`) builds and
+# bundles when cargo is available and prints why when it is not.
+NATIVE_HOST_PACKAGE = "native-host"
+NATIVE_HOST_BINARY = "dirgha-native-host"
+#: `auto` (default): build when cargo exists, otherwise print why and continue.
+#: `off`: do not bundle. `1`/`required`: build or fail. A path in
+#: `DIRGHA_NATIVE_HOST_BIN` is copied as a prebuilt artifact and fails closed.
+BUNDLE_NATIVE_HOST_ENV = "DIRGHA_BUNDLE_NATIVE_HOST"
+#: Explicit prebuilt binary path; implies bundling regardless of the mode above.
+NATIVE_HOST_PREBUILT_ENV = "DIRGHA_NATIVE_HOST_BIN"
+#: Floor that catches a truncated download/copy without guessing at real sizes.
+NATIVE_HOST_MIN_BYTES = 64 * 1024
 
 
 def target_triple() -> str:
@@ -386,6 +403,173 @@ def bundle_hostd(target: str) -> Path | None:
     return destination
 
 
+def native_host_binary_name(target: str) -> str:
+    return sidecar_binary_name(target, NATIVE_HOST_BINARY)
+
+
+def native_host_bundle_path(target: str) -> Path:
+    """Where the Rust kernel lands inside the frozen onedir bundle.
+
+    The onedir root beside the sidecar executable is intentional:
+    ``app_server/kernel.py`` resolves the packaged copy as
+    ``Path(sys.executable).parent / "dirgha-native-host"``, and Tauri ships
+    that whole directory as the ``app-server/`` resource.
+    """
+    return APP_SERVER_ROOT / native_host_binary_name(target)
+
+
+def bundle_native_host_mode() -> str:
+    """Read ``DIRGHA_BUNDLE_NATIVE_HOST`` and return ``auto``, ``off`` or ``required``."""
+    raw = (os.environ.get(BUNDLE_NATIVE_HOST_ENV) or "").strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return "off"
+    if raw in ("1", "true", "yes", "on", "required", "require"):
+        return "required"
+    if raw in ("", "auto"):
+        return "auto"
+    raise RuntimeError(
+        f"invalid {BUNDLE_NATIVE_HOST_ENV}={raw!r}: use auto, off, required, "
+        f"or put a prebuilt binary path in {NATIVE_HOST_PREBUILT_ENV}"
+    )
+
+
+def build_native_host(target: str) -> Path:
+    """Build ``dirgha-native-host`` in release mode for ``target``."""
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        raise RuntimeError(
+            f"{BUNDLE_NATIVE_HOST_ENV} requested the Rust kernel binary but "
+            f"cargo is not on PATH. Install Rust, set "
+            f"{NATIVE_HOST_PREBUILT_ENV} to a prebuilt binary, or set "
+            f"{BUNDLE_NATIVE_HOST_ENV}=off."
+        )
+    command = [
+        cargo,
+        "build",
+        "--release",
+        "--package",
+        NATIVE_HOST_PACKAGE,
+        "--bin",
+        NATIVE_HOST_BINARY,
+    ]
+    if target != _rustc_host_triple():
+        # Cross build: cargo namespaces the output under target/<triple>/.
+        command.extend(("--target", target))
+        output = (
+            REPOSITORY_ROOT
+            / "target"
+            / target
+            / "release"
+            / native_host_binary_name(target)
+        )
+    else:
+        output = (
+            REPOSITORY_ROOT / "target" / "release" / native_host_binary_name(target)
+        )
+    subprocess.run(command, cwd=REPOSITORY_ROOT, check=True)
+    if not output.is_file():
+        raise RuntimeError(f"cargo did not produce {output}")
+    return output
+
+
+def verify_native_host(binary: Path) -> None:
+    """Prove the artifact answers the ``--mcp`` initialize handshake."""
+    request = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "clientInfo": {"name": "sidecar-build-smoke", "version": "1"},
+            },
+        }
+    )
+    try:
+        with tempfile.TemporaryDirectory() as workdir:
+            completed = subprocess.run(
+                [str(binary), "--mcp"],
+                input=f"{request}\n",
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+                cwd=workdir,
+            )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f"cannot run {binary} --mcp: {error}") from error
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"{binary} --mcp exited {completed.returncode}: "
+            f"{completed.stderr.strip()[-500:]}"
+        )
+    lines = [line for line in completed.stdout.splitlines() if line.strip()]
+    try:
+        payload = json.loads(lines[0])
+    except (IndexError, json.JSONDecodeError) as error:
+        raise RuntimeError(
+            f"{binary} --mcp wrote an invalid initialize response: {error}"
+        ) from error
+    result = payload.get("result") if isinstance(payload, dict) else None
+    server_info = result.get("serverInfo") if isinstance(result, dict) else None
+    if (
+        not isinstance(server_info, dict)
+        or server_info.get("name") != NATIVE_HOST_BINARY
+    ):
+        raise RuntimeError(
+            f"{binary} --mcp initialize did not identify {NATIVE_HOST_BINARY}: "
+            f"{payload!r}"
+        )
+
+
+def bundle_native_host(target: str) -> Path | None:
+    """Copy or build ``dirgha-native-host`` into the frozen bundle.
+
+    Returns the bundled path, or ``None`` when bundling is not requested. A
+    requested bundle that cannot be produced raises instead of leaving the
+    packaged sidecar without its kernel.
+    """
+    prebuilt = (os.environ.get(NATIVE_HOST_PREBUILT_ENV) or "").strip()
+    mode = bundle_native_host_mode()
+    if mode == "off" and not prebuilt:
+        print(
+            f"[native-host] not bundled ({BUNDLE_NATIVE_HOST_ENV} is off); a "
+            f"packaged build will fall back to the local renderer. Set "
+            f"{BUNDLE_NATIVE_HOST_ENV}=1 to bundle it."
+        )
+        return None
+
+    if prebuilt:
+        source = Path(prebuilt).expanduser()
+        if not source.is_file():
+            raise RuntimeError(f"{NATIVE_HOST_PREBUILT_ENV} does not exist: {source}")
+        origin = f"{NATIVE_HOST_PREBUILT_ENV}={source}"
+    else:
+        try:
+            source = build_native_host(target)
+        except RuntimeError as error:
+            if mode == "auto":
+                print(f"[native-host] not bundled: {error}")
+                return None
+            raise
+        origin = "cargo build --release"
+
+    size = source.stat().st_size
+    if size < NATIVE_HOST_MIN_BYTES:
+        raise RuntimeError(
+            f"{source} is {size} bytes, below the {NATIVE_HOST_MIN_BYTES}-byte "
+            "floor; refusing to bundle a truncated binary"
+        )
+    verify_native_host(source)
+    destination = native_host_bundle_path(target)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
+    if os.name != "nt":
+        destination.chmod(0o755)
+    print(f"[native-host] bundled {origin} -> {destination}")
+    return destination
+
+
 def neutralise_vendored_source() -> Path:
     """Generate the neutralised `app_server/_upstream` copy for this build.
 
@@ -470,6 +654,9 @@ def main() -> int:
     # Optional Rust CLI, copied into the onedir root beside the sidecar so
     # `app_server/env_scrub.py` finds it in a packaged build.
     bundle_hostd(target)
+    # Rust kernel, copied into the onedir root beside the sidecar so
+    # `app_server/kernel.py` resolves the packaged copy first.
+    bundle_native_host(target)
     print(binary)
     return 0
 

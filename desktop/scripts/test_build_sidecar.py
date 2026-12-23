@@ -712,5 +712,242 @@ print(json.dumps({"remove": delta[0], "set": delta[1]}))
         self.assertFalse(self.destination.exists())
 
 
+class NativeHostBundlingTest(unittest.TestCase):
+    """The Rust `dirgha-native-host` kernel copied into the frozen sidecar bundle."""
+
+    TARGET = "x86_64-unknown-linux-gnu"
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.destination = self.root / "app-server" / "dirgha-native-host"
+        self._saved = {
+            name: os.environ.pop(name, None)
+            for name in (build.BUNDLE_NATIVE_HOST_ENV, build.NATIVE_HOST_PREBUILT_ENV)
+        }
+        self.addCleanup(self._restore_env)
+        self._real_native_host_bundle_path = build.native_host_bundle_path
+        patcher = mock.patch.object(
+            build, "native_host_bundle_path", return_value=self.destination
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _restore_env(self) -> None:
+        for name, value in self._saved.items():
+            if value is not None:
+                os.environ[name] = value
+
+    def _prebuilt(self, size: int = build.NATIVE_HOST_MIN_BYTES + 1) -> Path:
+        binary = self.root / "prebuilt" / "dirgha-native-host"
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_bytes(b"\x7fELF" + b"\0" * (size - 4))
+        binary.chmod(0o755)
+        return binary
+
+    def test_binary_name_covers_windows_targets(self) -> None:
+        self.assertEqual(
+            build.native_host_binary_name("x86_64-pc-windows-msvc"),
+            "dirgha-native-host.exe",
+        )
+        self.assertEqual(
+            build.native_host_binary_name("x86_64-unknown-linux-gnu"),
+            "dirgha-native-host",
+        )
+
+    def test_bundle_path_is_beside_the_sidecar_executable(self) -> None:
+        self.assertEqual(
+            build.APP_SERVER_ROOT / "dirgha-native-host",
+            self._real_native_host_bundle_path("x86_64-unknown-linux-gnu"),
+        )
+        self.assertEqual(
+            build.APP_SERVER_ROOT / "dirgha-native-host.exe",
+            self._real_native_host_bundle_path("x86_64-pc-windows-msvc"),
+        )
+
+    def test_mode_defaults_auto_and_rejects_nonsense(self) -> None:
+        self.assertEqual(build.bundle_native_host_mode(), "auto")
+        for value, expected in (
+            ("", "auto"),
+            ("auto", "auto"),
+            ("0", "off"),
+            ("false", "off"),
+            ("1", "required"),
+            ("true", "required"),
+        ):
+            with self.subTest(value=value), mock.patch.dict(
+                os.environ, {build.BUNDLE_NATIVE_HOST_ENV: value}
+            ):
+                self.assertEqual(build.bundle_native_host_mode(), expected)
+        with mock.patch.dict(os.environ, {build.BUNDLE_NATIVE_HOST_ENV: "maybe"}):
+            with self.assertRaises(RuntimeError):
+                build.bundle_native_host_mode()
+
+    def test_off_bundles_nothing_and_does_not_build(self) -> None:
+        with mock.patch.dict(os.environ, {build.BUNDLE_NATIVE_HOST_ENV: "off"}):
+            with mock.patch.object(build, "build_native_host", side_effect=AssertionError):
+                with mock.patch.object(build, "verify_native_host", side_effect=AssertionError):
+                    self.assertIsNone(build.bundle_native_host(self.TARGET))
+        self.assertFalse(self.destination.exists())
+
+    def test_required_without_cargo_fails_the_build(self) -> None:
+        with mock.patch.dict(
+            os.environ, {build.BUNDLE_NATIVE_HOST_ENV: "1"}
+        ), mock.patch.object(build.shutil, "which", return_value=None):
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_native_host(self.TARGET)
+        self.assertIn("cargo is not on PATH", str(caught.exception))
+
+    def test_auto_without_cargo_skips_with_an_explicit_reason(self) -> None:
+        with mock.patch.object(build.shutil, "which", return_value=None), redirect_stdout(
+            io.StringIO()
+        ) as out:
+            self.assertIsNone(build.bundle_native_host(self.TARGET))
+        self.assertIn("cargo is not on PATH", out.getvalue())
+        self.assertFalse(self.destination.exists())
+
+    def test_missing_prebuilt_path_fails_closed(self) -> None:
+        with mock.patch.dict(
+            os.environ, {build.NATIVE_HOST_PREBUILT_ENV: str(self.root / "absent")}
+        ):
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_native_host(self.TARGET)
+        self.assertIn("does not exist", str(caught.exception))
+
+    def test_prebuilt_binary_is_verified_then_copied(self) -> None:
+        binary = self._prebuilt()
+        with mock.patch.dict(
+            os.environ, {build.NATIVE_HOST_PREBUILT_ENV: str(binary)}
+        ), mock.patch.object(build, "verify_native_host") as verify:
+            bundled = build.bundle_native_host(self.TARGET)
+        self.assertEqual(bundled, self.destination)
+        self.assertTrue(self.destination.is_file())
+        verify.assert_called_once_with(binary)
+        if os.name != "nt":
+            self.assertTrue(os.access(self.destination, os.X_OK))
+
+    def test_truncated_prebuilt_binary_is_rejected(self) -> None:
+        binary = self._prebuilt(size=1024)
+        with mock.patch.dict(
+            os.environ, {build.NATIVE_HOST_PREBUILT_ENV: str(binary)}
+        ), mock.patch.object(build, "verify_native_host"):
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_native_host(self.TARGET)
+        self.assertIn("below the", str(caught.exception))
+        self.assertFalse(self.destination.exists())
+
+    def test_verify_native_host_accepts_initialize(self) -> None:
+        completed = subprocess.CompletedProcess(
+            args=["dirgha-native-host", "--mcp"],
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {"serverInfo": {"name": "dirgha-native-host"}},
+                }
+            )
+            + "\n",
+            stderr="",
+        )
+        with mock.patch.object(build.subprocess, "run", return_value=completed):
+            build.verify_native_host(Path("dirgha-native-host"))
+
+    def test_verify_native_host_rejects_a_nonzero_exit(self) -> None:
+        completed = subprocess.CompletedProcess(
+            args=["dirgha-native-host", "--mcp"], returncode=3, stdout="", stderr="boom"
+        )
+        with mock.patch.object(build.subprocess, "run", return_value=completed):
+            with self.assertRaises(RuntimeError) as caught:
+                build.verify_native_host(Path("dirgha-native-host"))
+        self.assertIn("exited 3", str(caught.exception))
+
+    def test_verify_native_host_rejects_invalid_json(self) -> None:
+        completed = subprocess.CompletedProcess(
+            args=["dirgha-native-host", "--mcp"],
+            returncode=0,
+            stdout="not-json\n",
+            stderr="",
+        )
+        with mock.patch.object(build.subprocess, "run", return_value=completed):
+            with self.assertRaises(RuntimeError):
+                build.verify_native_host(Path("dirgha-native-host"))
+
+    def test_verify_native_host_rejects_another_server(self) -> None:
+        completed = subprocess.CompletedProcess(
+            args=["dirgha-native-host", "--mcp"],
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {"serverInfo": {"name": "something-else"}},
+                }
+            ),
+            stderr="",
+        )
+        with mock.patch.object(build.subprocess, "run", return_value=completed):
+            with self.assertRaises(RuntimeError):
+                build.verify_native_host(Path("dirgha-native-host"))
+
+
+class NativeHostBundleEndToEndTest(unittest.TestCase):
+    """Offline end-to-end proof of the frozen-bundle `dirgha-native-host` copy."""
+
+    TARGET = "x86_64-unknown-linux-gnu"
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.destination = self.root / "app-server" / "dirgha-native-host"
+        self._saved = {
+            name: os.environ.pop(name, None)
+            for name in (build.BUNDLE_NATIVE_HOST_ENV, build.NATIVE_HOST_PREBUILT_ENV)
+        }
+        self.addCleanup(self._restore_env)
+        patcher = mock.patch.object(
+            build, "native_host_bundle_path", return_value=self.destination
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _restore_env(self) -> None:
+        for name, value in self._saved.items():
+            if value is not None:
+                os.environ[name] = value
+
+    def _standin(self, body: str) -> Path:
+        binary = self.root / "prebuilt" / "dirgha-native-host"
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_text(
+            f"#!{sys.executable}\n{body}\n" + "#" * build.NATIVE_HOST_MIN_BYTES
+        )
+        binary.chmod(0o755)
+        return binary
+
+    def test_valid_standin_is_smoked_and_placed_beside_the_sidecar(self) -> None:
+        binary = self._standin(
+            "import json, sys\n"
+            "sys.stdin.readline()\n"
+            "print(json.dumps({'jsonrpc': '2.0', 'id': 1, "
+            "'result': {'serverInfo': {'name': 'dirgha-native-host'}}}))\n"
+        )
+        os.environ[build.NATIVE_HOST_PREBUILT_ENV] = str(binary)
+        bundled = build.bundle_native_host(self.TARGET)
+        self.assertEqual(bundled, self.destination)
+        self.assertTrue(self.destination.is_file())
+        if os.name != "nt":
+            self.assertTrue(os.access(self.destination, os.X_OK))
+
+    def test_a_standin_that_does_not_answer_initialize_is_rejected(self) -> None:
+        binary = self._standin("print('nope')")
+        os.environ[build.NATIVE_HOST_PREBUILT_ENV] = str(binary)
+        with self.assertRaises(RuntimeError):
+            build.bundle_native_host(self.TARGET)
+        self.assertFalse(self.destination.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

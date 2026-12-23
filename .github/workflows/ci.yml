@@ -243,6 +243,9 @@ jobs:
       # fixture. Paths are relative to desktop/ (job working directory).
       - name: Sidecar launcher-scrub parity test
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib scrub_matches_shared_parity_fixture
+      # Stdlib-only: the sidecar bundle rules, including the Rust kernel copy.
+      - name: Sidecar build script tests
+        run: python3 -m unittest scripts/test_build_sidecar.py -v
 
   # The release manifest is generated in CI from SHA256SUMS.txt and the minisign
   # `.sig` files, so its contract is gated on every pull request: the workflow
@@ -292,9 +295,9 @@ jobs:
       # yaml; agent_runtime.tools.mcp -> httpx; network.safe_http -> aiohttp;
       # mcp.oauth -> mcp. Verified on Linux/Python 3.12: 10 tests pass.
       - name: Install upstream runtime dependencies
-        run: python -m pip install --disable-pip-version-check loguru pydantic pydantic-settings pyyaml httpx aiohttp mcp
-      - name: Env scrub and sandbox probe
-        run: python -m unittest app_server.test_env_scrub app_server.test_sandbox_probe -v
+        run: python -m pip install --disable-pip-version-check loguru pydantic pydantic-settings pyyaml httpx aiohttp mcp pytest
+      - name: Env scrub, kernel and sandbox probe
+        run: python -m unittest app_server.test_env_scrub app_server.test_kernel app_server.test_sandbox_probe -v
 
   control-plane-runner-tests:
     name: Control-plane crash recovery and SLO tests
