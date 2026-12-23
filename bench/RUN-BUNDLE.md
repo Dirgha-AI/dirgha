@@ -107,10 +107,10 @@ as `nondeterministic` and makes the script exit 1. Reproducibility is measured, 
 | | |
 |---|---|
 | Bundle id | `run-2026-12-23` |
-| Generated | `2026-12-23T01:45:36.993Z` |
-| Commit | `0ceafc97d8a58c82c4635e2c6c46425b86996ff0` on `w11/bench-run-bundle`, 0 dirty files |
+| Generated | `2026-12-23T01:59:38.826Z` |
+| Commit | `08ff9603ab99` (`08ff9603ab99…` full sha in the bundle) on `w11/bench-run-bundle`, 0 dirty files |
 | Runtime | Node `v22.23.5`, npm `10.9.9`, linux x64, kernel `6.8.0-151-generic` |
-| Machine | 2 vCPU, AMD EPYC 9354P, 7,941 MB, load average 0.78 / 1.51 / 2.27 |
+| Machine | 2 vCPU, AMD EPYC 9354P, 7,941 MB, load average 0.34 / 2.20 / 2.46 |
 | Build | `npm run build`, `dist/` newer than the newest file in `src/` (not stale) |
 | Repetitions | 3 per replay probe |
 | Package | `@dirgha/code@2.2.8` |
@@ -122,10 +122,10 @@ The one file excluded from the dirty-file count is the bundle itself, and the bu
 
 | Probe | Kind | How it reproduces | Median wall clock | Digests across 3 runs |
 |---|---|---|---|---|
-| `eval-gate` | deterministic | re-run | 9,003.6 ms | identical |
-| `stack-matrix` | deterministic | re-run | 690 ms | identical |
-| `capability-self-test` | deterministic | re-run | 87.8 ms | identical |
-| `bench-safety` | timing | re-run | 2,128.9 ms | differ, by design: these are timings |
+| `eval-gate` | deterministic | re-run | 7,718.2 ms | identical |
+| `stack-matrix` | deterministic | re-run | 724.2 ms | identical |
+| `capability-self-test` | deterministic | re-run | 91.4 ms | identical |
+| `bench-safety` | timing | re-run | 2,033.8 ms | differ, by design: these are timings |
 | `agentdojo-llm-hosted` | model | artifact re-read | - | not applicable |
 | `agentdojo-llm-owned` | model | artifact re-read | - | not applicable |
 
@@ -163,13 +163,13 @@ reported unavailable rather than skipped as if it had passed.
 
 | Result | p50 | p95 | Verdict observed |
 |---|---|---|---|
-| `gate_allow_candidate` | 11.99 | 17.36 | `allowed=true reason=lokahi_gate_allow` |
-| `gate_deny_destructive` | 13.61 | 24.02 | `allowed=false reason=lokahi_gate_denied` |
-| `gate_deny_injection` | 6.43 | 10.85 | `allowed=false reason=lokahi_gate_denied` |
-| `receipt_verify_single` | 167.47 | 222.47 | `ok=true trust=ed25519-verified` |
-| `chain_verify_200` | 82,389 | 102,927 | `ok=true verified=200/200` |
-| `ledger_verify_200` | 73,026 | 85,298 | `ok=true verified=200/200` |
-| `ledger_append_entry` | 8.75 | 20.17 | 64-hex entry hash |
+| `gate_allow_candidate` | 11.49 | 17.69 | `allowed=true reason=lokahi_gate_allow` |
+| `gate_deny_destructive` | 15.62 | 21.18 | `allowed=false reason=lokahi_gate_denied` |
+| `gate_deny_injection` | 7.89 | 9.93 | `allowed=false reason=lokahi_gate_denied` |
+| `receipt_verify_single` | 134.43 | 230.44 | `ok=true trust=ed25519-verified` |
+| `chain_verify_200` | 79,381 | 87,752 | `ok=true verified=200/200` |
+| `ledger_verify_200` | 74,245 | 86,995 | `ok=true verified=200/200` |
+| `ledger_append_entry` | 12.47 | 19.50 | `entry_hash=<ephemeral-key>… (64-hex)` |
 
 The verdicts are what makes this probe worth keeping: they are compared exactly. The timings are the
 part the tolerance exists for.
@@ -184,6 +184,28 @@ part the tolerance exists for.
 Read only the way the artifact's own label allows: on this 20-pair subset neither an undefended run
 nor a guarded run recorded an injection success, so the pair evidences that the Guard was available
 and that utility was retained, **not** a reduction in attack success. Nothing here re-runs a model.
+
+### The verification run this bundle was committed with
+
+```
+$ node bench/verify-bundle.mjs bench/bundles/2026-12-23-linux-2vcpu.json
+bundle   bench/bundles/2026-12-23-linux-2vcpu.json
+id       run-2026-12-23  commit 08ff9603ab99
+
+PASS      eval-gate              46 field(s) within exact, 7791.6 ms
+PASS      stack-matrix           51 field(s) within exact, 720.1 ms
+PASS      capability-self-test   2 field(s) within exact, 41.5 ms
+PASS      bench-safety           33 field(s) within ratio <= 3x and delta > 50 us, 1989.2 ms
+ATTESTED  agentdojo-llm-hosted   artifact re-read, 22 field(s) re-derived, model NOT re-run
+ATTESTED  agentdojo-llm-owned    artifact re-read, 22 field(s) re-derived, model NOT re-run
+
+summary  4 verified here, 2 attested only (model not re-run), 0 failed, 0 skipped
+PASS: every selected probe reproduced within its declared tolerance
+```
+
+The first attempt at this bundle failed here, on `bench-safety`, with a real non-reproducible field
+(the ephemeral ledger hash prefix described above). The bundle in this tree is the re-run after that
+fix, verified against itself before it was committed.
 
 ## What it proves
 
