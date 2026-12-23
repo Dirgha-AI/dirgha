@@ -14,8 +14,9 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { createHash, createPublicKey, verify as verifySignature } from "node:crypto";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stdout, stderr } from "node:process";
 import { parseFlags } from "../flags.js";
@@ -49,6 +50,7 @@ const KNOWN_FLAGS = new Set([
 const HELP = [
   "Usage:",
   "  dirgha robot replay --dataset <path> [--episode <n>] [--robot <model>] [--json]",
+  "  dirgha robot verify-receipt <receipt.json> [--public-key <path>] [--json]",
   "",
   "  --dataset   LeRobot v2.x dataset directory (meta/info.json + data/chunk-*)",
   "  --episode   Episode index to replay (default 0)",
@@ -68,6 +70,13 @@ const HELP = [
   "dataset · 3 no stored trace (indeterminate) · 4 replay unavailable (named",
   "reason: python_not_found, python_dependencies_missing, mujoco_unavailable,",
   "model_invalid, sidecar_not_found).",
+  "",
+  "verify-receipt checks a signed dirgha.robot_episode/v1 receipt completely offline:",
+  "it recomputes the canonical SHA-256 digest, re-runs every per-step verdict against",
+  "the embedded policy contract, and verifies the Ed25519 signature with the embedded",
+  "key (or, with --public-key, pins a trusted public key file). A key path inside the",
+  "workspace or repo is refused as trusted_key_inside_workspace. Exit codes: 0 verified",
+  "· 1 verification failed (named reason) · 2 usage or malformed receipt.",
 ].join("\n");
 
 interface ReplayPayload {
@@ -215,6 +224,348 @@ function renderSummary(payload: ReplayPayload): string {
   return lines.join("\n") + "\n";
 }
 
+const EPISODE_SCHEMA = "dirgha.robot_episode/v1";
+const EPISODE_MATERIAL_MAGIC = "DIRGHA-ROBOT-EPISODE-V1\0";
+const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+const VERIFY_FLAGS = new Set(["public-key", "json", "help", "h"]);
+
+interface EpisodeStep {
+  index: number;
+  action: number[];
+  verdict: string;
+  reason?: string | null;
+}
+
+interface EpisodeSummary {
+  steps: number;
+  allowed: number;
+  held: number;
+  refused: number;
+}
+
+interface EpisodeReceipt {
+  schema: string;
+  episode_id: string;
+  policy_id: string;
+  policy_sha256: string;
+  contract_sha256: string;
+  dof: number;
+  action_kind: string;
+  action_min: number;
+  action_max: number;
+  chunk_horizon: number;
+  control_hz: number;
+  steps: EpisodeStep[];
+  summary: EpisodeSummary;
+  receipt_sha256: string;
+  ed25519_pubkey_hex: string;
+  ed25519_sig_hex: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+const isHex64 = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+
+const validEpisodeId = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
+
+function pushField(parts: Buffer[], value: Buffer | string): void {
+  const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value, "utf8");
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(bytes.length, 0);
+  parts.push(length, bytes);
+}
+
+function pushF64(parts: Buffer[], value: number): void {
+  const bytes = Buffer.alloc(8);
+  bytes.writeDoubleLE(value, 0);
+  pushField(parts, bytes);
+}
+
+/** Must stay byte-identical to `RobotEpisodeReceipt::signing_material` in native-host. */
+function episodeSigningMaterial(receipt: EpisodeReceipt): Buffer {
+  const parts: Buffer[] = [Buffer.from(EPISODE_MATERIAL_MAGIC, "utf8")];
+  pushField(parts, receipt.schema);
+  pushField(parts, receipt.episode_id);
+  pushField(parts, receipt.policy_id);
+  pushField(parts, receipt.policy_sha256);
+  pushField(parts, receipt.contract_sha256);
+  pushField(parts, String(receipt.dof));
+  pushField(parts, receipt.action_kind);
+  pushF64(parts, receipt.action_min);
+  pushF64(parts, receipt.action_max);
+  pushField(parts, String(receipt.chunk_horizon));
+  pushF64(parts, receipt.control_hz);
+  pushField(parts, String(receipt.steps.length));
+  for (const step of receipt.steps) {
+    pushField(parts, String(step.index));
+    pushField(parts, step.verdict);
+    pushField(parts, step.reason ?? "");
+    pushField(parts, String(step.action.length));
+    for (const value of step.action) pushF64(parts, value);
+  }
+  return Buffer.concat(parts);
+}
+
+function evaluateEpisodeAction(
+  dof: number,
+  min: number,
+  max: number,
+  action: number[],
+): { verdict: string; reason: string | null } {
+  if (action.length !== dof) return { verdict: "refuse", reason: "action_dof_mismatch" };
+  if (action.some((value) => !Number.isFinite(value))) return { verdict: "refuse", reason: "action_non_finite" };
+  if (action.some((value) => value < min || value > max)) return { verdict: "refuse", reason: "action_out_of_range" };
+  if (action.every((value) => value === 0)) return { verdict: "hold", reason: "zero_action" };
+  return { verdict: "allow", reason: null };
+}
+
+function verifyEd25519(pubkey: Buffer, message: Buffer, signature: Buffer): boolean {
+  try {
+    const key = createPublicKey({
+      key: Buffer.concat([ED25519_SPKI_PREFIX, pubkey]),
+      format: "der",
+      type: "spki",
+    });
+    return verifySignature(null, message, key, signature);
+  } catch {
+    return false;
+  }
+}
+
+interface ReceiptVerification {
+  ok: boolean;
+  reason?: string;
+  detail?: string;
+  receipt?: EpisodeReceipt;
+}
+
+function verifyEpisodeReceipt(value: unknown): ReceiptVerification {
+  if (!isRecord(value)) return { ok: false, reason: "receipt_malformed", detail: "receipt must be a JSON object" };
+  if (value.schema !== EPISODE_SCHEMA) {
+    return { ok: false, reason: "schema_unsupported", detail: `expected schema ${EPISODE_SCHEMA}` };
+  }
+  const malformed =
+    !validEpisodeId(value.episode_id) ||
+    typeof value.policy_id !== "string" ||
+    value.policy_id.length === 0 ||
+    !isHex64(value.policy_sha256) ||
+    !isHex64(value.contract_sha256) ||
+    !Number.isInteger(value.dof) ||
+    (value.dof as number) < 1 ||
+    (value.dof as number) > 32 ||
+    typeof value.action_kind !== "string" ||
+    value.action_kind.length === 0 ||
+    !isFiniteNumber(value.action_min) ||
+    !isFiniteNumber(value.action_max) ||
+    value.action_min > value.action_max ||
+    !Number.isInteger(value.chunk_horizon) ||
+    (value.chunk_horizon as number) < 1 ||
+    (value.chunk_horizon as number) > 64 ||
+    !isFiniteNumber(value.control_hz) ||
+    value.control_hz <= 0 ||
+    value.control_hz > 1000 ||
+    !Array.isArray(value.steps) ||
+    value.steps.length === 0 ||
+    value.steps.length > 10_000 ||
+    !isRecord(value.summary) ||
+    typeof value.receipt_sha256 !== "string" ||
+    typeof value.ed25519_pubkey_hex !== "string" ||
+    typeof value.ed25519_sig_hex !== "string";
+  if (malformed) return { ok: false, reason: "receipt_malformed", detail: "receipt fields are invalid" };
+  const receipt = value as unknown as EpisodeReceipt;
+  let allowed = 0;
+  let held = 0;
+  let refused = 0;
+  for (let position = 0; position < receipt.steps.length; position += 1) {
+    const step: unknown = receipt.steps[position];
+    if (
+      !isRecord(step) ||
+      step.index !== position ||
+      !Array.isArray(step.action) ||
+      !step.action.every(isFiniteNumber) ||
+      typeof step.verdict !== "string" ||
+      (step.reason !== undefined && step.reason !== null && typeof step.reason !== "string")
+    ) {
+      return { ok: false, reason: "step_verdict_invalid", detail: `step ${position} is malformed` };
+    }
+    const recordedReason = typeof step.reason === "string" ? step.reason : null;
+    const expected = evaluateEpisodeAction(receipt.dof, receipt.action_min, receipt.action_max, step.action);
+    if (step.verdict !== expected.verdict || recordedReason !== expected.reason) {
+      return {
+        ok: false,
+        reason: "step_verdict_invalid",
+        detail: `step ${position} verdict does not match the policy contract gate`,
+      };
+    }
+    if (expected.verdict === "allow") allowed += 1;
+    else if (expected.verdict === "hold") held += 1;
+    else refused += 1;
+  }
+  if (
+    receipt.summary.steps !== receipt.steps.length ||
+    receipt.summary.allowed !== allowed ||
+    receipt.summary.held !== held ||
+    receipt.summary.refused !== refused
+  ) {
+    return { ok: false, reason: "summary_mismatch", detail: "summary does not match the step verdicts" };
+  }
+  const digest = createHash("sha256").update(episodeSigningMaterial(receipt)).digest("hex");
+  if (digest !== receipt.receipt_sha256) {
+    return { ok: false, reason: "digest_mismatch", detail: "receipt digest does not match the canonical signing material" };
+  }
+  if (!/^[0-9a-f]{64}$/.test(receipt.ed25519_pubkey_hex)) {
+    return { ok: false, reason: "pubkey_invalid", detail: "embedded Ed25519 public key must be 32 bytes of hex" };
+  }
+  if (!/^[0-9a-f]{128}$/.test(receipt.ed25519_sig_hex)) {
+    return { ok: false, reason: "signature_invalid", detail: "embedded Ed25519 signature must be 64 bytes of hex" };
+  }
+  const verified = verifyEd25519(
+    Buffer.from(receipt.ed25519_pubkey_hex, "hex"),
+    Buffer.from(receipt.receipt_sha256, "utf8"),
+    Buffer.from(receipt.ed25519_sig_hex, "hex"),
+  );
+  if (!verified) {
+    return { ok: false, reason: "signature_invalid", detail: "Ed25519 signature does not verify against the embedded key" };
+  }
+  return { ok: true, receipt };
+}
+
+function isInside(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function loadTrustedReceiptKey(keyArg: string, cwd: string): { keyHex?: string; reason?: string; detail?: string } {
+  let canonical: string;
+  try {
+    canonical = realpathSync(resolve(cwd, keyArg));
+  } catch {
+    return { reason: "trusted_key_unreadable", detail: `cannot read trusted key ${keyArg}` };
+  }
+  const roots: string[] = [];
+  try {
+    roots.push(realpathSync(cwd));
+  } catch {
+    roots.push(resolve(cwd));
+  }
+  try {
+    roots.push(realpathSync(REPO_ROOT));
+  } catch {
+    roots.push(REPO_ROOT);
+  }
+  for (const root of roots) {
+    if (isInside(root, canonical)) {
+      return {
+        reason: "trusted_key_inside_workspace",
+        detail: `trusted key ${keyArg} resolves inside the workspace ${root}; put the public key outside the repo`,
+      };
+    }
+  }
+  let keyHex: string;
+  try {
+    keyHex = readFileSync(canonical, "utf8").trim().toLowerCase();
+  } catch {
+    return { reason: "trusted_key_unreadable", detail: `cannot read trusted key ${keyArg}` };
+  }
+  if (!/^[0-9a-f]{64}$/.test(keyHex)) {
+    return { reason: "trusted_key_invalid", detail: "trusted public key must be 32 bytes of hex" };
+  }
+  return { keyHex };
+}
+
+function runRobotVerifyReceipt(
+  args: string[],
+  flags: Record<string, string | boolean>,
+  ctx: SubcommandCtx,
+): number {
+  for (const key of Object.keys(flags)) {
+    if (!VERIFY_FLAGS.has(key)) {
+      stderr.write(`dirgha robot verify-receipt: unknown flag --${key}\n`);
+      return 2;
+    }
+  }
+  const json = flags.json === true;
+  const receiptArg = args[0];
+  if (receiptArg === undefined) {
+    stderr.write("dirgha robot verify-receipt: <receipt.json> is required\n");
+    return 2;
+  }
+  if (args.length > 1) {
+    stderr.write(`dirgha robot verify-receipt: unexpected argument "${args[1]}"\n`);
+    return 2;
+  }
+  const fail = (reason: string, detail: string, code: number): number => {
+    if (json) {
+      stdout.write(JSON.stringify({ ok: false, verb: "robot verify-receipt", reason, detail }, null, 2) + "\n");
+    } else {
+      stdout.write(`robot verify-receipt: ${reason}\n  ${detail}\n`);
+    }
+    return code;
+  };
+  let raw: Buffer;
+  try {
+    raw = readFileSync(resolve(ctx.cwd, receiptArg));
+  } catch {
+    return fail("receipt_unreadable", `cannot read receipt ${receiptArg}`, 2);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.toString("utf8"));
+  } catch {
+    return fail("receipt_malformed", "receipt is not valid JSON", 2);
+  }
+  const verification = verifyEpisodeReceipt(parsed);
+  if (!verification.ok || !verification.receipt) {
+    return fail(verification.reason ?? "receipt_malformed", verification.detail ?? "receipt did not verify", 1);
+  }
+  const receipt = verification.receipt;
+  let trustedKey: string | undefined;
+  if (typeof flags["public-key"] === "string") {
+    const loaded = loadTrustedReceiptKey(flags["public-key"], ctx.cwd);
+    if (!loaded.keyHex) {
+      return fail(loaded.reason ?? "trusted_key_invalid", loaded.detail ?? "trusted key rejected", 1);
+    }
+    if (loaded.keyHex !== receipt.ed25519_pubkey_hex) {
+      return fail("trusted_key_mismatch", "embedded Ed25519 key does not match the trusted public key", 1);
+    }
+    trustedKey = loaded.keyHex;
+  }
+  if (json) {
+    stdout.write(
+      JSON.stringify(
+        {
+          ok: true,
+          verb: "robot verify-receipt",
+          schema: receipt.schema,
+          episode_id: receipt.episode_id,
+          policy_id: receipt.policy_id,
+          receipt_sha256: receipt.receipt_sha256,
+          summary: receipt.summary,
+          trusted_key: trustedKey !== undefined,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return 0;
+  }
+  stdout.write(
+    [
+      `receipt ${receipt.episode_id} verified · ${receipt.schema}`,
+      `policy ${receipt.policy_id} · ${receipt.summary.steps} steps (allow ${receipt.summary.allowed} · hold ${receipt.summary.held} · refuse ${receipt.summary.refused})`,
+      `sha256 ${receipt.receipt_sha256}`,
+      trustedKey !== undefined ? "trusted key matched" : "embedded key (use --public-key to pin a trusted key)",
+    ].join("\n") + "\n",
+  );
+  return 0;
+}
+
 export function runRobot(argv: string[], ctx: SubcommandCtx): number {
   const { flags, positionals } = parseFlags(argv);
   if (flags.help === true || flags.h === true) {
@@ -226,8 +577,11 @@ export function runRobot(argv: string[], ctx: SubcommandCtx): number {
     stderr.write(`dirgha robot: missing command\n\n${HELP}\n`);
     return 2;
   }
+  if (sub === "verify-receipt") {
+    return runRobotVerifyReceipt(positionals.slice(1), flags, ctx);
+  }
   if (sub !== "replay") {
-    stderr.write(`dirgha robot: unknown command "${sub}" (only "replay" exists)\n\n${HELP}\n`);
+    stderr.write(`dirgha robot: unknown command "${sub}" (expected "replay" or "verify-receipt")\n\n${HELP}\n`);
     return 2;
   }
   if (positionals.length > 1) {
@@ -342,7 +696,7 @@ export function runRobot(argv: string[], ctx: SubcommandCtx): number {
 
 export const robotSubcommand: Subcommand = {
   name: "robot",
-  description: "Replay a recorded robot episode: recompute its BLAKE3 trace and re-run it in MuJoCo",
+  description: "Replay a recorded robot episode or verify a signed dirgha.robot_episode/v1 receipt offline",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     return runRobot(argv, ctx);
   },

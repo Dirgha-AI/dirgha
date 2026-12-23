@@ -1,0 +1,59 @@
+{
+  "schema": "dirgha.robot_episode/v1",
+  "episode_id": "ep_r04_fixture_001",
+  "policy_id": "scripted_reacher",
+  "policy_sha256": "76085c6c2b449d8a8f6a37f4dcb7a7a34a5a8bc9509576ad63924d864a1d9c04",
+  "contract_sha256": "8a00c3d8db935e935e32dac6fbd7673dfb8332b70d51650dadab5cb7f6157679",
+  "dof": 2,
+  "action_kind": "joint_position",
+  "action_min": -3.14,
+  "action_max": 3.14,
+  "chunk_horizon": 1,
+  "control_hz": 100,
+  "steps": [
+    {
+      "index": 0,
+      "action": [
+        0.25,
+        -0.5
+      ],
+      "verdict": "allow",
+      "reason": null
+    },
+    {
+      "index": 1,
+      "action": [
+        0,
+        0
+      ],
+      "verdict": "hold",
+      "reason": "zero_action"
+    },
+    {
+      "index": 2,
+      "action": [
+        3.5,
+        0
+      ],
+      "verdict": "refuse",
+      "reason": "action_out_of_range"
+    },
+    {
+      "index": 3,
+      "action": [
+        0.1
+      ],
+      "verdict": "refuse",
+      "reason": "action_dof_mismatch"
+    }
+  ],
+  "summary": {
+    "steps": 4,
+    "allowed": 1,
+    "held": 1,
+    "refused": 2
+  },
+  "receipt_sha256": "0335fea164235d19e77c5bbe9151ebc45d0be9513eee2b81feaaa87b6cc984fe",
+  "ed25519_pubkey_hex": "2d46d5d492b117417419baad45c26696e52c0fba964b7aba7e705a5211fc85d0",
+  "ed25519_sig_hex": "194b129fb4dbb757beb032d4261d3bb5de6a10624a61948d4e665083430bd29786b130d3787b7b5b22acd99552d20eba4195ebe61b98c81f967f57780c5cf900"
+}
