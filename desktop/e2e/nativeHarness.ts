@@ -9,7 +9,11 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { requiredHarnessEnv } from "./harnessEnv";
+// Explicit `.ts` extension: this file is also executed directly by
+// `node --experimental-strip-types` (the stub app server the native smoke
+// launches), and Node's ESM resolver does not add extensions to relative
+// specifiers.
+import { requiredHarnessEnv } from "./harnessEnv.ts";
 
 export const NATIVE_PROMPT =
   "Create native-smoke.txt, then finish with the receipt artifact.";
@@ -139,6 +143,28 @@ export class WebDriverClient {
     throw new Error(
       `Native element not found: ${using} ${value}${lastError ? ` (${String(lastError)})` : ""}`,
     );
+  }
+
+  /**
+   * Wait for an element that may legitimately be absent (a first-launch
+   * dialog a repeat launch never shows): returns null instead of throwing.
+   */
+  async waitForElementOrNull(
+    using: string,
+    value: string,
+    timeoutMs = 5_000,
+  ): Promise<string | null> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const element = await this.findElement(using, value);
+        if (element) return element;
+      } catch {
+        // The window is still settling; keep polling until the deadline.
+      }
+      await delay(100);
+    }
+    return null;
   }
 
   async waitForText(text: string, timeoutMs = 20_000): Promise<void> {

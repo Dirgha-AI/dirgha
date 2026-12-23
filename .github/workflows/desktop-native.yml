@@ -47,6 +47,13 @@ jobs:
       - name: Install desktop dependencies
         working-directory: desktop
         run: npm ci
+      # The stub app server runs as `node --experimental-strip-types
+      # e2e/nativeHarness.ts`, a different resolver from Playwright's. Load
+      # and round-trip it here so a harness import that only Playwright can
+      # resolve fails in seconds instead of after the Tauri build.
+      - name: Stub self-test (harness loads under node type stripping)
+        working-directory: desktop
+        run: node scripts/run-native-e2e.mjs --stub-self-test
       - name: Run native launch-to-receipt smoke
         working-directory: desktop
         env:
