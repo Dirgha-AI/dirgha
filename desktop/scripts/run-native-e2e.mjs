@@ -42,18 +42,26 @@ let currentRunDir = artifactsRoot;
 const args = new Set(process.argv.slice(2));
 const rebuild = args.has("--rebuild");
 const skipBuild = args.has("--skip-build");
+const macosProcessSmoke =
+  args.has("--macos-process-smoke") || process.platform === "darwin";
 
 if (args.has("--help")) {
-  console.log(`Usage: node scripts/run-native-e2e.mjs [--rebuild] [--skip-build]
+  console.log(`Usage: node scripts/run-native-e2e.mjs [--rebuild] [--skip-build] [--macos-process-smoke]
 
 Runs the native Tauri smoke (WebKitWebDriver on Linux, msedgedriver on Windows).
 The script builds the web frontend and release binary when missing, starts
 tauri-driver, runs the Playwright native project, and writes JSON/screenshots
 under desktop/test-results/native/.
 
+On macOS it runs a process-level launch smoke instead (tauri-driver has no
+macOS WebDriver): build the release binary, launch it with the stub sidecar
+via DIRGHA_APP_SERVER_PATH, assert the process stays up, and assert the stub
+receives initialize. It does not drive a window or produce a receipt.
+
 Options:
   --rebuild       Force npm run build:web and npm run tauri -- build --no-bundle.
   --skip-build    Reuse desktop/src-tauri/target/release/dirgha-desktop(.exe).
+  --macos-process-smoke  Run the macOS process-level launch smoke (default on macOS).
   --stub-self-test  Validate only the local stdio stub (never a native pass).
 
 Linux prerequisites: Node 22.6+, npm, Rust, tauri-driver, WebKitWebDriver,
@@ -72,6 +80,8 @@ mkdirSync(artifactsRoot, { recursive: true });
 
 if (args.has("--stub-self-test")) {
   process.exitCode = await runStubSelfTest();
+} else if (macosProcessSmoke) {
+  process.exitCode = await runMacOsProcessSmoke();
 } else {
   process.exitCode = await runNative();
 }
@@ -409,6 +419,236 @@ async function runNative() {
   writeJson(join(runDir, "result.json"), result);
   writeJson(join(artifactsRoot, "latest.json"), {
     status,
+    runDir,
+    result: join(runDir, "result.json"),
+  });
+  console.log(`[native-e2e] ${status.toUpperCase()}: ${summary}`);
+  console.log(`[native-e2e] artifacts: ${runDir}`);
+  return status === "passed" ? 0 : 1;
+}
+
+function macOsPrerequisites() {
+  const blockers = [];
+  const versions = { platform: process.platform };
+  if (process.platform !== "darwin") {
+    blockers.push("the macOS process-level smoke requires macOS (darwin)");
+  }
+  const nodeVersion = commandOutput(process.execPath, ["--version"]);
+  versions.node = nodeVersion;
+  if (!nodeVersion) blockers.push("Node.js is unavailable");
+  else {
+    const match = nodeVersion.match(/^v(\d+)\.(\d+)/);
+    if (!match || Number(match[1]) < 22 || (Number(match[1]) === 22 && Number(match[2]) < 6)) {
+      blockers.push("Node.js 22.6 or newer is required for TypeScript stripping");
+    }
+  }
+  versions.npm = commandOutput("npm", ["--version"]);
+  versions.cargo = commandOutput("cargo", ["--version"]);
+  if (!versions.npm) blockers.push("npm is unavailable");
+  if (!versions.cargo) blockers.push("cargo is unavailable");
+  return { ok: blockers.length === 0, blockers, versions };
+}
+
+function waitMs(ms) {
+  return new Promise((resolveWait) => setTimeout(resolveWait, ms));
+}
+
+function findStubInitialize(requestLog) {
+  if (!existsSync(requestLog)) return null;
+  for (const line of readFileSync(requestLog, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const entry = JSON.parse(line);
+      if (entry?.method === "initialize") return entry;
+    } catch {
+      // The stub may be mid-write; the next poll reads the complete line.
+    }
+  }
+  return null;
+}
+
+async function runMacOsProcessSmoke() {
+  const startedAt = new Date().toISOString();
+  const checks = macOsPrerequisites();
+  if (!checks.ok) {
+    const result = {
+      status: "blocked",
+      mode: "macos-process-level",
+      summary: "macOS process-level launch smoke was not run; prerequisites are unavailable.",
+      blockers: checks.blockers,
+      prerequisites: checks.versions,
+      note: "Process-level smoke only; no WebDriver or receipt is claimed.",
+    };
+    writeJson(join(artifactsRoot, "result.json"), result);
+    writeJson(join(artifactsRoot, "latest.json"), {
+      status: result.status,
+      mode: result.mode,
+      result: join(artifactsRoot, "result.json"),
+    });
+    console.error(`[native-e2e] BLOCKED: ${checks.blockers.join("; ")}`);
+    return 2;
+  }
+
+  const runDir = mkdtempSync(join(artifactsRoot, "macos-"));
+  currentRunDir = runDir;
+  const paths = preparePaths(runDir);
+  const commands = [];
+  const tauriConfigPath = join(desktopRoot, "src-tauri", "tauri.conf.json");
+  const tauriConfigBackup = existsSync(tauriConfigPath)
+    ? readFileSync(tauriConfigPath)
+    : null;
+  const appLog = join(runDir, "app.log");
+  let child = null;
+  let status = "failed";
+  let summary = "macOS process-level launch smoke failed before completion.";
+  let failure;
+  let initializeRequest = null;
+
+  try {
+    if (
+      rebuild ||
+      (!skipBuild &&
+        (!existsSync(appBinary) || !existsSync(join(desktopRoot, "dist", "index.html"))))
+    ) {
+      if (skipBuild) throw new Error("--skip-build was set but the release app is missing");
+      commands.push("npm run build:web");
+      const webBuild = npmInvocation(["run", "build:web"]);
+      const webBuildStatus = await runLogged(
+        "build-web",
+        webBuild.command,
+        webBuild.args,
+        desktopRoot,
+        process.env,
+        15 * 60_000,
+      );
+      if (webBuildStatus !== 0) {
+        throw new Error(`npm run build:web failed with exit code ${webBuildStatus}`);
+      }
+      commands.push("node scripts/prepare-sidecar.mjs");
+      const sidecarStatus = await runLogged(
+        "prepare-sidecar",
+        process.execPath,
+        ["scripts/prepare-sidecar.mjs"],
+        desktopRoot,
+        process.env,
+        5 * 60_000,
+      );
+      if (sidecarStatus !== 0) {
+        throw new Error(`prepare-sidecar.mjs failed with exit code ${sidecarStatus}`);
+      }
+      commands.push("npm run tauri -- build --no-bundle");
+      const tauriBuild = npmInvocation(["run", "tauri", "--", "build", "--no-bundle"]);
+      const tauriBuildStatus = await runLogged(
+        "build-tauri",
+        tauriBuild.command,
+        tauriBuild.args,
+        desktopRoot,
+        process.env,
+        25 * 60_000,
+      );
+      if (tauriBuildStatus !== 0) {
+        throw new Error(`cargo build failed with exit code ${tauriBuildStatus}`);
+      }
+    }
+    if (!existsSync(appBinary)) {
+      throw new Error(`release app binary is missing: ${appBinary}`);
+    }
+
+    const timeoutMs = Number(process.env.DIRGHA_MACOS_SMOKE_TIMEOUT_MS || "90000");
+    const settleMs = Number(process.env.DIRGHA_MACOS_SMOKE_SETTLE_MS || "3000");
+    commands.push(`${appBinary}  # DIRGHA_APP_SERVER_PATH=<stub>`);
+    const log = openSync(appLog, "w");
+    child = spawn(appBinary, [], {
+      cwd: desktopRoot,
+      env: runtimeEnv(paths),
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    });
+    closeSync(log);
+    const forward = (stream) => {
+      stream?.on("data", (chunk) => appendFileSync(appLog, chunk));
+    };
+    forward(child.stdout);
+    forward(child.stderr);
+    let exited = null;
+    let spawnError = null;
+    child.on("exit", (code, signal) => {
+      exited = { code, signal };
+    });
+    child.on("error", (error) => {
+      spawnError = error;
+    });
+
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (spawnError) {
+        throw new Error(`failed to launch ${appBinary}: ${spawnError.message}`);
+      }
+      if (exited) {
+        throw new Error(
+          `app exited before the stub received initialize (code=${exited.code}, signal=${exited.signal}): ${logTail(appLog)}`,
+        );
+      }
+      initializeRequest = findStubInitialize(paths.requestLog);
+      if (initializeRequest) break;
+      await waitMs(500);
+    }
+    if (!initializeRequest) {
+      throw new Error(
+        `stub did not receive initialize within ${timeoutMs}ms: ${logTail(appLog)}`,
+      );
+    }
+
+    const settleUntil = Date.now() + settleMs;
+    while (Date.now() < settleUntil) {
+      if (exited) {
+        throw new Error(
+          `app exited right after initialize (code=${exited.code}, signal=${exited.signal}): ${logTail(appLog)}`,
+        );
+      }
+      await waitMs(250);
+    }
+
+    status = "passed";
+    summary =
+      "macOS process-level smoke passed: the Tauri app stayed up and the stub sidecar received initialize.";
+  } catch (error) {
+    failure = error;
+    summary = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (tauriConfigBackup) writeFileSync(tauriConfigPath, tauriConfigBackup);
+    if (child) await stopProcess(child, appLog);
+  }
+
+  const result = {
+    status,
+    mode: "macos-process-level",
+    summary,
+    startedAt,
+    completedAt: new Date().toISOString(),
+    commit: commandOutput("git", ["rev-parse", "HEAD"], resolve(desktopRoot, "..")),
+    platform: process.platform,
+    prerequisites: checks.versions,
+    commands,
+    runDir,
+    initializeRequest,
+    artifacts: {
+      result: join(runDir, "result.json"),
+      appLog,
+      stubRequestLog: paths.requestLog,
+      stubState: paths.statePath,
+    },
+    ...(failure ? { failure: String(failure) } : {}),
+    limitations: [
+      "Process-level smoke only: launches the Tauri binary and checks it stays alive while the stub sidecar receives initialize.",
+      "Not a WebDriver or Playwright run: no window interaction, screenshot, or launch-to-receipt flow is exercised on macOS.",
+      "The sidecar is the deterministic local stub; no real model, network, or product tool execution is proven.",
+    ],
+  };
+  writeJson(join(runDir, "result.json"), result);
+  writeJson(join(artifactsRoot, "latest.json"), {
+    status,
+    mode: "macos-process-level",
     runDir,
     result: join(runDir, "result.json"),
   });
