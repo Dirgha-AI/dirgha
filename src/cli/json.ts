@@ -26,6 +26,7 @@ import { stdout } from "node:process";
 /** Stable failure codes for envelope errors. */
 export type JsonErrorCode =
   | "AUTH_REQUIRED"
+  | "FORBIDDEN"
   | "INVALID_ARGUMENT"
   | "NOT_FOUND"
   | "INTERNAL"

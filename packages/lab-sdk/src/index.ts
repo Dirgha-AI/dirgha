@@ -584,4 +584,27 @@ export {
   type StandardsImportResult,
   type StandardsImportSource,
 } from "./standards/index.js";
-
+export {
+  SWEEP_DEFAULT_CONCURRENCY,
+  SWEEP_MAX_CONCURRENCY,
+  SWEEP_MAX_GRID_RUNS,
+  SWEEP_SPEC_SCHEMA,
+  SWEEP_STOP_REASONS,
+  SWEEP_SUMMARY_SCHEMA,
+  SWEEP_SOLVER_KINDS,
+  expandSweepGrid,
+  renderSweepSvg,
+  runSweep,
+  validateSweepSpec,
+  type SweepBudget,
+  type SweepGridPoint,
+  type SweepObjective,
+  type SweepOutcome,
+  type SweepRunEntry,
+  type SweepRunOptions,
+  type SweepSolverKind,
+  type SweepSolverSpec,
+  type SweepSpec,
+  type SweepStopReason,
+  type SweepSummary,
+} from "./sweep.js";

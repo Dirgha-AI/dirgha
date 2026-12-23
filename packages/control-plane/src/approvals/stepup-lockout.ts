@@ -64,6 +64,14 @@ const FAILED_PROOF_REASONS: ReadonlySet<string> = new Set([
   "proof_rejected",
   "verifier_rejected",
   "verifier_error",
+  // WebAuthn: only a refusal that says the authenticator's answer was wrong
+  // spends budget. A mismatched origin/rpId, an unknown or expired challenge
+  // and a malformed envelope are deployment or client state, not a sign that
+  // someone is guessing, so they are refused without locking the account.
+  "webauthn_signature_invalid",
+  "webauthn_credential_unknown",
+  "webauthn_counter_regressed",
+  "webauthn_user_presence_missing",
 ]);
 
 export function isApprovalStepUpProofFailure(error: unknown): boolean {
@@ -118,6 +126,15 @@ export class ApprovalStepUpLockout {
   clear(userId: string): void {
     if (!this.config.enabled) return;
     this.lockout.clear(approvalStepUpLockoutKey(userId));
+  }
+
+  /**
+   * Administrative unlock: clear this user's approval step-up bucket in memory
+   * and in the durable store even when the lockout is disabled, reporting
+   * whether the store accepted the delete.
+   */
+  clearDurable(userId: string): boolean {
+    return this.lockout.clearDurable(approvalStepUpLockoutKey(userId));
   }
 }
 

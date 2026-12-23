@@ -592,7 +592,7 @@ the same OS user is inside the trust boundary.
 | Inbound SCIM 2.0 | `/scim/v2/…` Users and Groups scoped to one configured workspace (`DIRGHA_SCIM_WORKSPACE_ID` + `DIRGHA_SCIM_BEARER_TOKEN`; `503` until both set); can never grant `owner`; deprovision (`active=false`) removes membership, drops SSO grant and revokes live sessions; no outbound SCIM client | Verified-with-file |
 | TOTP MFA | Optional per-user RFC 6238 TOTP (`/api/v1/auth/mfa/enroll|activate|status|disable`, `/api/v1/auth/login/mfa`); secret sealed AES-256-GCM with `DIRGHA_MASTER_KEY`; recovery codes SHA-256 hashed; single-use 5-minute challenge, 5 attempts; `503 master_key_unconfigured` without master key; login unchanged for users without MFA | Verified-with-file |
 | Session step-up | `POST /api/v1/auth/step-up` accepts exactly one of the account password or a fresh TOTP code (`totpCode`, or `method=totp` + `code`), persists `sessions.step_up_at`, and high-risk approval approves (`high`/`critical` default, 300 s TTL) fail closed with `403 step_up_required` without fresh browser-session re-authentication; deny decisions are never blocked; failed password/TOTP attempts count toward the login lockout buckets | Verified-with-file |
-| Failed-login and approval step-up lockout | Persistent SQLite `login_lockouts`: per normalized email and per client IP buckets (`DIRGHA_AUTH_LOCKOUT_*`; default enabled, 5 per email, 20 per IP, 900 s window and lockout) plus a separate per-user `approval-stepup:<userId>` bucket; the Nth failure is `429 account_locked` with `Retry-After`; a store read failure fails closed (`429 lockout_unavailable`); not covered: OAuth/OIDC/SCIM logins, local CLI approvals, account-unlock UI | Verified-with-file |
+| Failed-login and approval step-up lockout | Persistent SQLite `login_lockouts`: per normalized email and per client IP buckets (`DIRGHA_AUTH_LOCKOUT_*`; default enabled, 5 per email, 20 per IP, 900 s window and lockout) plus a separate per-user `approval-stepup:<userId>` bucket; the Nth failure is `429 account_locked` with `Retry-After`; a store read failure fails closed (`429 lockout_unavailable`); an admin/owner can clear a workspace member's email and approval step-up buckets via `POST /api/v1/workspaces/:workspaceId/lockouts/unlock` (no unlock UI; IP buckets are never cleared); not covered: OAuth/OIDC/SCIM logins, local CLI approvals, account-unlock UI and IP-bucket unlock | Verified-with-file |
 
 **Status:** Verified-with-file (for the methods listed)
 
@@ -603,14 +603,17 @@ the same OS user is inside the trust boundary.
 `stepup-lockout.ts`, `totp-stepup.ts`;
 `packages/control-plane/test/mfa.test.ts`,
 `packages/control-plane/test/auth-lockout.test.ts`,
+`packages/control-plane/test/auth-lockout-unlock.test.ts`,
 `packages/control-plane/test/approval-step-up.test.ts`; `docs/deploy/env.md`;
 `docs/security/OVERVIEW.md` §2.1; `docs/AGENT-INTEGRATION.md` §3.3;
 `docs/APPROVALS.md`.
 
 ### Q7.3 — Which identity features are absent?
 **Answer.** The remaining identity gaps are SAML 2.0, WebAuthn/passkeys,
-SSO-enforced MFA, session-anomaly detection, an account-unlock UI, and a
-generic privileged-action re-authentication beyond the approval step-up.
+SSO-enforced MFA, session-anomaly detection, an account-unlock UI (a workspace
+admin/owner can unlock a member's email and approval step-up buckets through
+`POST /api/v1/workspaces/:workspaceId/lockouts/unlock`, but there is no UI),
+and a generic privileged-action re-authentication beyond the approval step-up.
 Session-level step-up re-authentication is implemented for high-risk
 control-plane approvals (`packages/control-plane/src/approvals/step-up.ts`;
 `POST /api/v1/auth/step-up` accepts the account password or TOTP), and
@@ -921,7 +924,8 @@ approvals, the fail-closed WASM gate, offline-verifiable signed receipts,
 persistent failed-login and approval step-up lockout, high-risk approval
 session step-up, scan evidence ingest and an advisory register. Documented
 gaps include missing WebAuthn/SAML, SSO-enforced MFA, session-anomaly
-detection and an account-unlock UI, pattern-based gate without an independent
+detection and an account-unlock UI (the API-level admin unlock for workspace
+members exists; no UI), pattern-based gate without an independent
 assessment, no HA, application-level encryption absent for DB/volume/backups,
 limited secret masking, no per-tenant keys or cryptographic erasure, no
 automatic retention for most tables, no workspace delete endpoint, no

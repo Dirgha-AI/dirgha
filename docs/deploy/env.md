@@ -91,6 +91,24 @@ and a client secret all exist.
 | `CONTACT_WEBHOOK_SECRET` | no | none | **yes** | HMAC-SHA256 key that signs the exact webhook body. |
 | `CONTACT_WEBHOOK_TIMEOUT_MS` | no | `8000` | no | Webhook deadline. |
 
+## Approval step-up and passkeys
+
+Passkey (WebAuthn) step-up is off unless explicitly enabled, so an existing
+deployment's decision path is unchanged. Enrolment binds an ES256 credential to
+the signed-in user; an assertion then counts as a step-up proof for approval
+decisions, exactly like a TOTP code. Only the public key and signature counter
+are stored. See `docs/security/OVERVIEW.md` §2.1 for what each assertion is
+checked against.
+
+| Variable | Required | Default | Secret | Meaning |
+|---|---|---|---|---|
+| `DIRGHA_WEBAUTHN_STEP_UP_ENABLED` | no | `0` | no | `1` turns on `/api/v1/auth/webauthn/*` and verifies `webauthn` step-up proofs. Unset, those routes answer `503 webauthn_disabled` and the decision path is the pre-existing one. |
+| `DIRGHA_WEBAUTHN_RP_ID` | **when enabled** | none | no | Relying party id: the registrable domain a credential is bound to, e.g. `console.example.com`. Enabled without it, every passkey route answers `503 webauthn_not_configured`. |
+| `DIRGHA_WEBAUTHN_RP_NAME` | no | `Dirgha` | no | Name the authenticator shows at enrolment. |
+| `DIRGHA_WEBAUTHN_ORIGINS` | **when enabled** | none | no | Comma-separated exact origins accepted in `clientDataJSON.origin`, e.g. `https://console.example.com`. Only `http(s)://host[:port]` entries are kept; an entry with a path, query or fragment is dropped, and an empty list makes the routes answer `503`. |
+| `DIRGHA_WEBAUTHN_CHALLENGE_TTL_SECONDS` | no | `120` | no | Lifetime of one enrolment or assertion challenge. A challenge is single-use and is spent before the signature is checked. |
+| `DIRGHA_WEBAUTHN_REQUIRE_USER_VERIFICATION` | no | `1` | no | Require the authenticator's user-verification flag (biometric, PIN or system prompt) on every step-up assertion, not just user presence. `0` relaxes it to presence only; the challenge, origin, RP id, ownership, signature and counter checks are unaffected. |
+
 ## Models and chat
 
 | Variable | Required | Default | Secret | Meaning |

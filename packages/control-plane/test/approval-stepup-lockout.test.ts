@@ -436,6 +436,66 @@ test("a different user is not affected by the first user's failures", async () =
   }
 });
 
+test("a workspace owner can unlock a member's login and approval step-up lockouts", async () => {
+  const server = await startClockServer({ loginLockout: { ...LOCKOUT, ipLimit: 99 } });
+  try {
+    const owner = await registerUser(server, "unlock-owner@example.test");
+    const workspace = await createWorkspace(server, owner, "Unlock Lockouts WS");
+    const targetEmail = "unlock-member@example.test";
+    await registerUser(server, targetEmail);
+    await addMemberOrFail(server, owner, workspace.id, targetEmail, "approver");
+
+    const login = await loginUser(server, targetEmail, TEST_PASSWORD);
+    assert.equal(login.status, 200, JSON.stringify(login.body));
+    const target = {
+      user: (login.body as { user: AuthSession["user"] }).user,
+      csrfToken: (login.body as { csrfToken: string }).csrfToken,
+      expiresAt: "",
+      cookie: login.setCookie.map((entry) => entry.split(";")[0]).join("; "),
+    } as AuthSession;
+
+    const secret = await enrollTotp(server, target);
+    const approval = await makeApproval(server, owner, workspace.id);
+    await lockUser(server, target, secret, approval.id);
+    assert.ok(server.repo.loadLoginLockout(approvalStepUpLockoutKey(target.user.id)) !== null);
+
+    // Lock the login email bucket as well (ipLimit is high enough not to interfere).
+    assert.equal((await loginUser(server, targetEmail, "wrong-password")).status, 401);
+    assert.equal((await loginUser(server, targetEmail, "wrong-password")).status, 401);
+    assert.equal((await loginUser(server, targetEmail, "wrong-password")).status, 429);
+    assert.ok(server.repo.loadLoginLockout(`email:${targetEmail}`) !== null);
+
+    const unlocked = await api<{
+      unlocked: { userId: string; buckets: { loginEmail: boolean; approvalStepUp: boolean } };
+    }>(server.baseUrl, "POST", `/api/v1/workspaces/${workspace.id}/lockouts/unlock`, {
+      body: { email: targetEmail },
+      cookie: owner.cookie,
+      csrf: owner.csrfToken,
+    });
+    assert.equal(unlocked.status, 200, JSON.stringify(unlocked.body));
+    assert.equal(unlocked.body.unlocked.userId, target.user.id);
+    assert.deepEqual(unlocked.body.unlocked.buckets, { loginEmail: true, approvalStepUp: true });
+    assert.equal(server.repo.loadLoginLockout(approvalStepUpLockoutKey(target.user.id)), null);
+    assert.equal(server.repo.loadLoginLockout(`email:${targetEmail}`), null);
+
+    // Login now reaches the MFA challenge instead of the lockout.
+    const relogin = await loginUser(server, targetEmail, TEST_PASSWORD);
+    assert.equal(relogin.status, 200, JSON.stringify(relogin.body));
+    assert.equal((relogin.body as { mfaRequired?: boolean }).mfaRequired, true);
+
+    // The approval can be decided with a fresh code immediately after the unlock.
+    const allowed = await decide(server, target, approval.id, {
+      method: "totp",
+      proof: freshCode(server, secret),
+    });
+    assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+    assert.equal(allowed.body.approval.status, "approved");
+    assert.equal(allowed.body.approval.decision?.stepUp?.verified, true);
+  } finally {
+    await server.close();
+  }
+});
+
 test("approval failures do not lock login and login failures do not consume the approval budget", async () => {
   const server = await startClockServer({ loginLockout: { ...LOCKOUT, ipLimit: 99 } });
   try {

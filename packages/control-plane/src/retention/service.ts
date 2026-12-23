@@ -127,6 +127,11 @@ export function runRetention(
       cutoffIso: ephemeralCutoff,
       purge: (l) => repo.purgeExpiredMfaChallenges(ephemeralCutoff, l),
     },
+    {
+      table: "webauthn_challenges",
+      cutoffIso: ephemeralCutoff,
+      purge: (l) => repo.purgeExpiredWebAuthnChallenges(ephemeralCutoff, l),
+    },
     { table: "pairing_codes", cutoffIso: ephemeralCutoff, purge: (l) => repo.purgeExpiredPairingCodes(ephemeralCutoff, l) },
     {
       table: "shared_project_presence",
