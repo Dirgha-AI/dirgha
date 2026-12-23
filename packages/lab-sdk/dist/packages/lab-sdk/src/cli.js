@@ -1,14 +1,15 @@
 /** JSON-only command-line interface for the Dirgha Lab SDK. */
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { validateCapability, } from "../../lab-contracts/src/index.js";
 import { compileProtocol } from "../../lab-compiler/src/index.js";
 import { runThermostabilityAssay } from "../../lab-assay/src/index.js";
 import { validateTrustStore, } from "../../lab-evidence/src/index.js";
-import { checkAndCompile, initWorkcell, loadProtocol, loadWorkcell, runOptimizationCampaign, runShadowRequest, runSupervisedRequest, simulateProtocol, runOfflineDemo, runLabBenchmarks, scheduleAssays, runSimulatedDriverConformance, ASSAY_FAMILIES, REFERENCE_PROTOCOL_CATALOG, aggregateFleetHealth, calibrationExpirySweep, getProtocol, listProtocols, certifyDriverReport, createProtocolPackSubmission, applyFleetRelease, loadFleetUpdateState, planRollback, restoreFleetUpdateState, saveFleetUpdateState, sealFleetRelease, verifyFleetRelease, loadProtocolPack, reviewProtocolPack, verifyDriverRegistry, verifyEvidenceFile, validateElnArchive, verifyElnAuditExport, } from "./index.js";
+import { checkAndCompile, initWorkcell, loadProtocol, loadWorkcell, runOptimizationCampaign, runShadowRequest, runSupervisedRequest, simulateProtocol, runOfflineDemo, runLabBenchmarks, scheduleAssays, runSimulatedDriverConformance, ASSAY_FAMILIES, REFERENCE_PROTOCOL_CATALOG, aggregateFleetHealth, calibrationExpirySweep, getProtocol, listProtocols, certifyDriverReport, createProtocolPackSubmission, applyFleetRelease, loadFleetUpdateState, planRollback, restoreFleetUpdateState, saveFleetUpdateState, sealFleetRelease, verifyFleetRelease, loadProtocolPack, reviewProtocolPack, verifyDriverRegistry, verifyEvidenceFile, runSweep, validateElnArchive, verifyElnAuditExport, } from "./index.js";
 import { LabSdkError, readJsonFile } from "./io.js";
 const USAGE = {
-    commands: ["init <dir>", "demo <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>] [--allow-unsigned] [--hmac-key <key>]", "conformance <simulated-liquid-handler|simulated-plate-reader>", "schedule <workcell.json> <plan.json>", "fleet health <registry.json> <health.json>", "fleet calibration <registry.json> <calibration.json> [horizonDays]", "fleet seal <release.json> [--private-key <pem|file>] [--key-id <id>]", "fleet verify <sealed-release.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>]", "fleet rollback <current-release.json> <previous-release.json>", "fleet apply <sealed-release.json> <state.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>]", "fleet restore <backup.json> <state.json>", "bench [generated_for]", "protocols list [family]", "protocols show <protocol_id> [version]", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>", "eln validate <archive.eln> [--allow-unsigned]", "audit verify <audit.jsonl> <audit-manifest.json> [--allow-unsigned]"],
+    commands: ["init <dir>", "demo <dir>", "check <workcell.json> [protocol.json]", "compile <workcell.json> <protocol.json>", "simulate <workcell.json> <protocol.json>", "shadow <request.json>", "supervise <request.json>", "assay <request.json>", "campaign <request.json>", "verify <evidence.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>] [--allow-unsigned] [--hmac-key <key>]", "conformance <simulated-liquid-handler|simulated-plate-reader>", "schedule <workcell.json> <plan.json>", "fleet health <registry.json> <health.json>", "fleet calibration <registry.json> <calibration.json> [horizonDays]", "fleet seal <release.json> [--private-key <pem|file>] [--key-id <id>]", "fleet verify <sealed-release.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>]", "fleet rollback <current-release.json> <previous-release.json>", "fleet apply <sealed-release.json> <state.json> [--public-key <pem|file>] [--trust-store <file>] [--key-id <id>]", "fleet restore <backup.json> <state.json>", "bench [generated_for]", "protocols list [family]", "protocols show <protocol_id> [version]", "pack review <manifest.json>", "pack bundle <manifest.json>", "certify <conformance-report.json>", "registry verify <registry.json>", "eln validate <archive.eln> [--allow-unsigned]", "audit verify <audit.jsonl> <audit-manifest.json> [--allow-unsigned]", "sweep --spec <sweep.json> [--out <dir>] [--private-key <pem|file>] [--key-id <id>] [--allow-unsigned]"],
 };
 function parseCliOptions(command, args, valueOptions, flagOptions) {
     const positional = [];
@@ -394,6 +395,47 @@ export async function runCli(argv, output = console) {
                 const result = await verifyDriverRegistry(registry);
                 emit(output, result);
                 return result.passed ? 0 : 1;
+            }
+            case "sweep": {
+                const parsed = parseCliOptions("sweep", args, ["--spec", "--out", "--private-key", "--key-id"], ["--allow-unsigned"]);
+                requireArity("sweep", parsed.positional, 0, 1);
+                const specPath = parsed.values.get("--spec") ?? parsed.positional[0];
+                if (specPath === undefined)
+                    throw new LabSdkError("USAGE", "sweep requires --spec <sweep.json>");
+                const spec = await readJsonFile(specPath);
+                const privateKey = parsed.values.get("--private-key")
+                    ?? process.env.DIRGHA_SWEEP_PRIVATE_KEY
+                    ?? (process.env.DIRGHA_SWEEP_PRIVATE_KEY_FILE === undefined
+                        ? undefined
+                        : loadPemOrFile(process.env.DIRGHA_SWEEP_PRIVATE_KEY_FILE, "private key"));
+                if (privateKey === undefined && !parsed.flags.has("--allow-unsigned")) {
+                    throw new LabSdkError("USAGE", "sweep evidence must be signed: pass --private-key <pem|file>, DIRGHA_SWEEP_PRIVATE_KEY(_FILE), or --allow-unsigned for development-only evidence");
+                }
+                const keyId = parsed.values.get("--key-id");
+                const seal = privateKey === undefined
+                    ? { scheme: "unsigned-dev" }
+                    : {
+                        scheme: "ed25519-v1",
+                        key: loadPemOrFile(privateKey, "private key"),
+                        ...(keyId === undefined ? {} : { keyId }),
+                    };
+                const result = await runSweep(spec, {
+                    seal,
+                    base_dir: path.dirname(path.resolve(specPath)),
+                    ...(parsed.values.get("--out") === undefined ? {} : { output_dir: path.resolve(parsed.values.get("--out")) }),
+                });
+                emit(output, {
+                    ok: result.ok,
+                    sweep_id: result.summary.sweep_id,
+                    summary: result.paths.summary,
+                    plot: result.paths.plot,
+                    solver: result.summary.solver,
+                    budget: result.summary.budget,
+                    best: result.summary.best,
+                    verification: result.verification,
+                    errors: result.errors,
+                });
+                return result.ok ? 0 : 1;
             }
             case "verify": {
                 const parsed = parseCliOptions("verify", args, ["--public-key", "--trust-store", "--key-id", "--hmac-key"], ["--allow-unsigned"]);

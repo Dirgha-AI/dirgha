@@ -4,6 +4,23 @@
 
 ### Added
 
+- **`dirgha robot replay` — trace-checked episode replay.** `dirgha robot replay
+  --dataset <path> [--episode <n>] [--robot <model>] [--json]` reads one episode
+  of a LeRobot v2.x dataset, recomputes the BLAKE3 trace over the recorded
+  `observation.state`/`action` stream (each frame is
+  `float32le(state || action)`, hashed as a rolling chain), compares it with the
+  trace the dataset stores, and replays the recorded actions in MuJoCo through a
+  PD position servo. The report carries `trace_match` with both hashes, the
+  first mismatching frame, the replay's state-stream hash and its largest joint
+  error. Exit codes: 0 verified, 1 trace mismatch or replay drift, 2 usage or
+  malformed dataset, 3 no stored trace (indeterminate), 4 replay unavailable
+  with a named reason — a missing interpreter, dependency or model is a refusal,
+  never a quiet skip. The bundled dataset episode is regenerated as a real v2.x
+  parquet by `plugins/robotics-physical-ai/scripts/make_lerobot_episode.py`; it
+  is synthetic and says so in its README. Covered by
+  `src/cli/subcommands/__tests__/robot-replay.test.ts` and
+  `plugins/robotics-physical-ai/tests/test_lerobot_replay.py`.
+
 - **`dirgha team` CLI for workspace teams, members and roles.** `team list`
   prints every team in the workspace with member count, lead Avatar, budget
   and spend; `team show <id>` prints one team with its members, task status
