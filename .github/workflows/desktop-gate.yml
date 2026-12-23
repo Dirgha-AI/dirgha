@@ -1,0 +1,170 @@
+name: Desktop gate
+
+# One always-on desktop context for branch protection. The desktop checks
+# themselves live in path-filtered workflows (desktop-native.yml,
+# desktop-qa-matrix.yml), and a path-filtered workflow never reports on a pull
+# request that misses its paths — a required context from one of those sits at
+# "Expected — Waiting for status to be reported" and blocks the merge. This
+# workflow runs on every pull request, reports success immediately when no
+# desktop file changed, and otherwise waits for the desktop checks that the
+# path filters did produce and mirrors their verdict.
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  checks: read
+
+concurrency:
+  group: desktop-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop-gate:
+    name: Desktop gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Resolve the desktop checks this change owes
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          : > changed.txt
+          case "$EVENT_NAME" in
+            pull_request)
+              gh api "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --paginate \
+                --jq '.[].filename' > changed.txt
+              ;;
+            push)
+              if [ -n "${PUSH_BEFORE:-}" ] && [ "${PUSH_BEFORE}" != "0000000000000000000000000000000000000000" ]; then
+                gh api "repos/$REPO/compare/$PUSH_BEFORE...$HEAD_SHA" \
+                  --jq '.files[].filename' > changed.txt || : > changed.txt
+              fi
+              ;;
+            *)
+              parent=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq '.parents[0].sha // empty')
+              if [ -n "$parent" ]; then
+                gh api "repos/$REPO/compare/$parent...$HEAD_SHA" \
+                  --jq '.files[].filename' > changed.txt || : > changed.txt
+              fi
+              ;;
+          esac
+          sort -u changed.txt -o changed.txt || :
+
+          desktop=false
+          app_server=false
+          native_workflow=false
+          qa_workflow=false
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              desktop/*) desktop=true ;;
+              app_server/*) app_server=true ;;
+              .github/workflows/desktop-native.yml) native_workflow=true ;;
+              .github/workflows/desktop-qa-matrix.yml) qa_workflow=true ;;
+            esac
+          done < changed.txt
+
+          expected=""
+          if [ "$desktop" = true ] || [ "$app_server" = true ] || [ "$native_workflow" = true ]; then
+            expected="${expected}Linux Tauri launch-to-receipt"$'\n'
+          fi
+          if [ "$desktop" = true ] || [ "$qa_workflow" = true ]; then
+            expected="${expected}DOM journeys + 320/768/1440 matrix"$'\n'
+          fi
+
+          {
+            echo "### Desktop gate"
+            echo ""
+            echo "Changed files considered: $(wc -l < changed.txt)"
+            if [ -n "$expected" ]; then
+              echo ""
+              echo "Desktop checks this change owes:"
+              echo "$expected" | sed '/^$/d; s/^/- /'
+            else
+              echo ""
+              echo "No \`desktop/**\`, \`app_server/**\` or desktop workflow file changed — desktop checks not owed."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          {
+            echo "expected<<DESKTOP_GATE_EOF"
+            printf '%s' "$expected"
+            echo "DESKTOP_GATE_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Nothing desktop changed
+        if: steps.scope.outputs.expected == ''
+        run: |
+          echo "Desktop gate: no desktop change in scope, reporting success."
+
+      - name: Wait for the desktop checks and mirror their verdict
+        if: steps.scope.outputs.expected != ''
+        env:
+          EXPECTED: ${{ steps.scope.outputs.expected }}
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 4200))
+          : > checks.tsv
+          : > report.txt
+
+          while :; do
+            gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100&filter=latest" \
+              --paginate --jq '.check_runs[] | [.name, .status, (.conclusion // "-")] | @tsv' \
+              > checks.tsv || : > checks.tsv
+
+            waiting=0
+            failed=0
+            : > report.txt
+            while IFS= read -r context; do
+              [ -z "$context" ] && continue
+              read -r status conclusion <<<"$(awk -F'\t' -v name="$context" '$1 == name { print $2" "$3; exit }' checks.tsv)" || true
+              if [ -z "${status:-}" ]; then
+                waiting=$((waiting + 1))
+                echo "- \`$context\`: not reported yet" >> report.txt
+              elif [ "$status" != "completed" ]; then
+                waiting=$((waiting + 1))
+                echo "- \`$context\`: $status" >> report.txt
+              else
+                case "$conclusion" in
+                  success|skipped|neutral) echo "- \`$context\`: $conclusion" >> report.txt ;;
+                  *) failed=$((failed + 1)); echo "- \`$context\`: **$conclusion**" >> report.txt ;;
+                esac
+              fi
+            done <<< "$EXPECTED"
+
+            if [ "$waiting" -eq 0 ] || [ "$SECONDS" -ge "$deadline" ]; then
+              break
+            fi
+            sleep 30
+          done
+
+          {
+            echo ""
+            echo "Desktop checks on \`$HEAD_SHA\`:"
+            echo ""
+            cat report.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$waiting" -ne 0 ]; then
+            echo "Desktop gate: $waiting desktop check(s) did not finish before the deadline." >&2
+            exit 1
+          fi
+          if [ "$failed" -ne 0 ]; then
+            echo "Desktop gate: $failed desktop check(s) did not pass." >&2
+            exit 1
+          fi
+          echo "Desktop gate: every desktop check owed by this change passed."
