@@ -207,6 +207,13 @@ export interface AppConfig {
    */
   approvalStepUp?: ApprovalStepUpConfig;
   /**
+   * WebAuthn (passkey) step-up, off by default. When enabled, a `webauthn`
+   * step-up proof is verified by the in-tree assertion verifier and the
+   * registration/assertion routes answer; the relying party id and at least
+   * one accepted origin are then required or those routes refuse with 503.
+   */
+  webauthnStepUp?: WebAuthnStepUpConfig;
+  /**
    * Approver ring for quorum votes: registered approver id -> Ed25519 public
    * key. When non-empty every approve vote on an m-of-n approval must carry an
    * S2 ticket signed by the voting approver's registered key. Empty keeps the
@@ -241,6 +248,26 @@ export interface ApprovalStepUpConfig {
   kinds: string[];
 }
 
+export interface WebAuthnStepUpConfig {
+  /** `DIRGHA_WEBAUTHN_STEP_UP_ENABLED=1`. Off unless an operator says otherwise. */
+  enabled: boolean;
+  /** Relying party id: the registrable domain the credential is bound to. */
+  rpId: string | null;
+  /** Human-readable relying party name shown by the authenticator. */
+  rpName: string;
+  /** Exact origins accepted in `clientDataJSON.origin`. */
+  origins: string[];
+  /** Lifetime of one registration or assertion challenge. */
+  challengeTtlSeconds: number;
+  /**
+   * Require the authenticator's user-verification flag (biometric or PIN), not
+   * just user presence. Default on, because a step-up for a high-risk approval
+   * should prove a person verified themselves, not merely that someone tapped
+   * a key. `DIRGHA_WEBAUTHN_REQUIRE_USER_VERIFICATION=0` relaxes it.
+   */
+  requireUserVerification: boolean;
+}
+
 export const DEFAULT_LOGIN_LOCKOUT: LoginLockoutConfig = {
   enabled: true,
   emailLimit: 5,
@@ -254,6 +281,15 @@ export const DEFAULT_APPROVAL_STEP_UP: ApprovalStepUpConfig = {
   ttlSeconds: 300,
   riskLevels: ["high", "critical"],
   kinds: [],
+};
+
+export const DEFAULT_WEBAUTHN_STEP_UP: WebAuthnStepUpConfig = {
+  enabled: false,
+  rpId: null,
+  rpName: "Dirgha",
+  origins: [],
+  challengeTtlSeconds: 120,
+  requireUserVerification: true,
 };
 
 /**
@@ -311,6 +347,22 @@ function listFromEnv(value: string | undefined): string[] | null {
     .map((item) => item.trim().toLowerCase())
     .filter((item) => item.length > 0);
   return items.length > 0 ? items : null;
+}
+
+/**
+ * Accepted WebAuthn origins: `http(s)://host[:port]` exactly as the browser
+ * serialises it. Anything else is dropped rather than coerced, and an empty
+ * list makes the routes refuse with 503 instead of accepting an assertion for
+ * an origin nobody chose. Case is preserved; a trailing slash is stripped.
+ */
+function originListFromEnv(value: string | undefined): string[] {
+  if (!value) return [];
+  const origins: string[] = [];
+  for (const part of value.split(",")) {
+    const trimmed = part.trim().replace(/\/+$/, "");
+    if (/^https?:\/\/[^\s/?#]+$/.test(trimmed) && !origins.includes(trimmed)) origins.push(trimmed);
+  }
+  return origins;
 }
 
 function strFromEnv(value: string | undefined): string | null {
@@ -578,6 +630,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       ttlSeconds: Math.max(1, intFromEnv(env.DIRGHA_APPROVAL_STEP_UP_TTL_SECONDS, DEFAULT_APPROVAL_STEP_UP.ttlSeconds)),
       riskLevels: listFromEnv(env.DIRGHA_APPROVAL_STEP_UP_RISK_LEVELS) ?? DEFAULT_APPROVAL_STEP_UP.riskLevels,
       kinds: listFromEnv(env.DIRGHA_APPROVAL_STEP_UP_KINDS) ?? DEFAULT_APPROVAL_STEP_UP.kinds,
+    },
+    webauthnStepUp: {
+      enabled: env.DIRGHA_WEBAUTHN_STEP_UP_ENABLED === "1",
+      rpId: strFromEnv(env.DIRGHA_WEBAUTHN_RP_ID),
+      rpName: strFromEnv(env.DIRGHA_WEBAUTHN_RP_NAME) ?? DEFAULT_WEBAUTHN_STEP_UP.rpName,
+      origins: originListFromEnv(env.DIRGHA_WEBAUTHN_ORIGINS),
+      challengeTtlSeconds: Math.max(
+        1,
+        intFromEnv(env.DIRGHA_WEBAUTHN_CHALLENGE_TTL_SECONDS, DEFAULT_WEBAUTHN_STEP_UP.challengeTtlSeconds),
+      ),
+      requireUserVerification: env.DIRGHA_WEBAUTHN_REQUIRE_USER_VERIFICATION !== "0",
     },
     approvalApproverRing: approvalApproverRing(env.DIRGHA_APPROVAL_APPROVER_RING),
     pilot: {

@@ -72,10 +72,13 @@ The control-plane keeps its historical `status` wire values (`refused`,
     decisions.
   - **Every other method keeps the historical presence/shape check**: a method
     listed on the request and a proof string of at least 8 characters. That is
-    not a second factor. Deployments inject a real verifier
-    (`createApp({ stepUpVerifier })`) for WebAuthn/passkeys or signed tickets
-    (no WebAuthn verifier ships in-tree); an injected verifier owns proof
-    verification for every method, including `totp`, and must return literal
+    not a second factor. `webauthn` is covered by the in-tree assertion
+    verifier when `DIRGHA_WEBAUTHN_STEP_UP_ENABLED=1`; the control plane then
+    injects a composed verifier that keeps the built-in RFC 6238 check for
+    `totp`. A deployment can still inject its own verifier
+    (`createApp({ stepUpVerifier })`) for signed tickets or another scheme; an
+    injected verifier owns proof verification for every method, including
+    `totp`, and must return literal
     `true` for every approval that requires step-up. A missing proof,
     rejection, throw or non-boolean refuses with `403 step_up_required`
     (`reason` names which). Only a SHA-256 `proofDigest` is stored, never the
@@ -161,9 +164,8 @@ an explicit confirmation instead:
   applies. Non-high-risk kinds are unchanged;
 - this binds integrity to the local store and OS operator, not to a second
   person: anyone who can read the key file already has the account that can run
-  `dirgha approvals`. On the control plane, TOTP is a built-in approval proof
-  verifier and a session step-up method; a deployment WebAuthn verifier still
-  has to be injected through `StepUpVerifier`.
+  `dirgha approvals`. On the control plane, TOTP and WebAuthn (passkeys, env-gated) are
+  built-in approval proof verifiers and session step-up methods.
 
 `DIRGHA_APPROVALS_DIR` overrides the local approvals directory (used by tests).
 
@@ -404,10 +406,10 @@ with `<ApprovalPrompt>`) and the readline fallback `createTuiApprovalBus`
   approval center is done (below); the web console still renders the historic
   wire summary.
 - The local step-up grant is explicit local confirmation signed by a per-store
-  key, not user authentication. On the control plane, TOTP proof verification
-  is now built in for approval decisions (above); a deployment **WebAuthn**
-  assertion verifier still has to be injected through `StepUpVerifier`, and no
-  WebAuthn/passkey verifier ships in-tree.
+  key, not user authentication. On the control plane, TOTP and **WebAuthn**
+  (passkey, env-gated) proof verification are built in for approval decisions
+  (above); there is no passkey sign-in, no attestation trust and no browser
+  authenticator in CI.
 - Enforce step-up grants on the control-plane queue: this change covers the
   TypeScript local store only.
 - Enforce S2 ticket verification on the control-plane HTTP queue: implemented
@@ -620,7 +622,7 @@ refusal survives a restart. Deny needs no ticket: it is a refusal and closes
 the record (deny wins). Without a ring, the historic server-signed vote path is
 unchanged: the vote is signed with the workspace key and no approver ticket is
 verified. Non-coverage: no in-tree ticket minting UI or client, and
-SAML/WebAuthn/HA/encryption gaps are unchanged.
+SAML/HA/encryption gaps are unchanged.
 
 The two pure `lokahi.s2.v1` verifiers (`verifyS2ApprovalToken` in
 `src/safety/lokahi-conformance.ts` and `verifyVoteTicket` in

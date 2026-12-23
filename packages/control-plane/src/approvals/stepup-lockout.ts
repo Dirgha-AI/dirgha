@@ -64,6 +64,14 @@ const FAILED_PROOF_REASONS: ReadonlySet<string> = new Set([
   "proof_rejected",
   "verifier_rejected",
   "verifier_error",
+  // WebAuthn: only a refusal that says the authenticator's answer was wrong
+  // spends budget. A mismatched origin/rpId, an unknown or expired challenge
+  // and a malformed envelope are deployment or client state, not a sign that
+  // someone is guessing, so they are refused without locking the account.
+  "webauthn_signature_invalid",
+  "webauthn_credential_unknown",
+  "webauthn_counter_regressed",
+  "webauthn_user_presence_missing",
 ]);
 
 export function isApprovalStepUpProofFailure(error: unknown): boolean {

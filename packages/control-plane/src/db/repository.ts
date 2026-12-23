@@ -4138,6 +4138,11 @@ export class Repository {
     return this.purgeOlderThan("mfa_challenges", "expires_at <= ?", cutoffIso, limit);
   }
 
+  /** WebAuthn registration/assertion challenges past their expiry. */
+  purgeExpiredWebAuthnChallenges(cutoffIso: string, limit: number): number {
+    return this.purgeOlderThan("webauthn_challenges", "expires_at <= ?", cutoffIso, limit);
+  }
+
   /** Pairing codes past their expiry; an unexpired code is never deleted. */
   purgeExpiredPairingCodes(cutoffIso: string, limit: number): number {
     return this.purgeOlderThan("pairing_codes", "expires_at <= ?", cutoffIso, limit);
