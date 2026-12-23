@@ -10,7 +10,7 @@ import { ApiError, notFound } from "./http/errors.ts";import { MethodNotAllowed,
 import { buildOpenApiDocument } from "./http/openapi.ts";
 import { parseCookies } from "./http/cookies.ts";
 import type { AppContext, RequestContext } from "./http/context.ts";
-import type { AppConfig } from "./config.ts";
+import { DEFAULT_LOGIN_LOCKOUT, type AppConfig } from "./config.ts";
 import type { Repository } from "./db/repository.ts";
 import type { PushTokenStore } from "./push/store.ts";
 import { InMemoryPushTokenStore } from "./push/store.ts";
@@ -20,6 +20,8 @@ import { MetricsRegistry } from "./observability/metrics.ts";
 import { emitOtelSpan } from "./observability/otel.ts";
 import type { PairingDeps } from "./pairing/service.ts";
 import type { StepUpVerifier } from "./approvals/service.ts";
+import { LoginLockout, repositoryLoginLockoutStore } from "./auth/lockout.ts";
+import { createApprovalStepUpLockout } from "./approvals/stepup-lockout.ts";
 import { registerRoutes } from "./routes.ts";
 import { registerDesktopEvidenceRoutes } from "./desktop-evidence/routes.ts";
 import { registerDiscoveryRoutes } from "./discovery/routes.ts";
@@ -112,6 +114,11 @@ const ctx: AppContext = {
     pairing: options.pairing,
     pushTokens: options.pushTokens ?? new InMemoryPushTokenStore(),
     stepUpVerifier: options.stepUpVerifier,
+    loginLockout: new LoginLockout(
+      options.config.loginLockout ?? DEFAULT_LOGIN_LOCKOUT,
+      { store: repositoryLoginLockoutStore(options.repo) },
+    ),
+    approvalStepUpLockout: createApprovalStepUpLockout(options.config, options.repo),
   };
   const staticFiles = options.config.staticDir ? createStaticHandler(options.config.staticDir) : null;
   registerRoutes(router, ctx);

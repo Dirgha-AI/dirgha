@@ -13,7 +13,7 @@
     "test": "node --test --test-reporter=spec \"test/**/*.test.ts\"",
     "test:shard": "node scripts/run-test-shards.mjs",
     "test:runner": "node --test --test-reporter=spec test/runner-crash-recovery.test.ts",
-    "test:security": "node --test --test-reporter=spec test/approval-quorum.test.ts test/approval-quorum-ticket.test.ts test/approval-step-up.test.ts test/approval-stepup-verifier.test.ts test/approval-stepup-lockout.test.ts test/auth-lockout.test.ts test/rate-limit-retention.test.ts test/retention-coverage.test.ts",
+    "test:security": "node --test --test-reporter=spec test/approval-quorum.test.ts test/approval-quorum-ticket.test.ts test/approval-step-up.test.ts test/approval-stepup-verifier.test.ts test/approval-stepup-lockout.test.ts test/auth-lockout.test.ts test/auth-lockout-unlock.test.ts test/rate-limit-retention.test.ts test/retention-coverage.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

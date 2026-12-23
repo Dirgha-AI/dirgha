@@ -552,9 +552,12 @@ A store write failure still enforces the in-memory lockout.
 **What this does not cover.** It does not change the session step-up endpoint
 (`POST /api/v1/auth/step-up`), whose password/TOTP failures stay in the login
 `email:`/`ip:` buckets; it does not rate-limit the local CLI approval store; it
-has no IP, workspace or per-approval bucket; it has no unlock UI; and
-non-TOTP methods without an injected verifier remain the historical
-presence/shape check, not a second factor.
+has no IP, workspace or per-approval bucket; it has no unlock UI (a workspace
+admin or owner can clear a member's login email and approval step-up buckets,
+including this bucket, through `POST
+/api/v1/workspaces/:workspaceId/lockouts/unlock` as documented in
+`packages/control-plane/README.md`); and non-TOTP methods without an injected
+verifier remain the historical presence/shape check, not a second factor.
 
 ## Desktop approval center canonical rendering (implemented)
 
