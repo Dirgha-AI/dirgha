@@ -62,6 +62,24 @@ test("native launch to approved receipt", async ({}, testInfo) => {
       await driver.screenshot(),
     );
 
+    // The harness gives the app a fresh HOME, so a first launch has no
+    // telemetry answer and the consent dialog covers the shell. Answer it as
+    // a user would (the default-off choice) instead of seeding a consent
+    // record behind the app.
+    const consentDismiss = await driver.waitForElementOrNull(
+      "xpath",
+      `//button[normalize-space(.)='Keep usage data off']`,
+      15_000,
+    );
+    if (consentDismiss) {
+      await driver.waitEnabled(consentDismiss);
+      await driver.click(consentDismiss);
+      await writeFileSync(
+        testInfo.outputPath("native-consent-dismissed.png"),
+        await driver.screenshot(),
+      );
+    }
+
     await driver.clickButton("New Session");
     const composer = await driver.waitForElement("css selector", "#turn-prompt");
     await driver.waitEnabled(composer);
