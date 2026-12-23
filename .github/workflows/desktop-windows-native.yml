@@ -49,7 +49,7 @@ jobs:
           if ! command -v tauri-driver >/dev/null 2>&1; then
             cargo install tauri-driver --locked
           fi
-          tauri-driver --version
+          command -v tauri-driver
       - name: Install msedgedriver matching WebView2
         shell: pwsh
         run: |
