@@ -81,17 +81,25 @@ def _public_key() -> str:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--preview",
+        action="store_true",
+        help=(
+            "unsigned preview release: keep the updater artifacts and feed, "
+            "but omit the production macOS Developer ID signing settings"
+        ),
+    )
     args = parser.parse_args()
+    bundle: dict[str, object] = {"createUpdaterArtifacts": True}
+    if not args.preview:
+        bundle["macOS"] = {
+            # Release builds infer the Developer ID identity from the
+            # imported APPLE_CERTIFICATE instead of using local ad-hoc signing.
+            "signingIdentity": None,
+            "hardenedRuntime": True,
+        }
     config = {
-        "bundle": {
-            "createUpdaterArtifacts": True,
-            "macOS": {
-                # Release builds infer the Developer ID identity from the
-                # imported APPLE_CERTIFICATE instead of using local ad-hoc signing.
-                "signingIdentity": None,
-                "hardenedRuntime": True,
-            },
-        },
+        "bundle": bundle,
         "plugins": {
             "updater": {
                 "pubkey": _public_key(),

@@ -9,11 +9,22 @@
 # the finished installers (including the packaged sidecar) before SHA256SUMS.txt
 # is published.
 #
-# The ONLY way to build without signing credentials is an explicit
-# `workflow_dispatch` with `allow_unsigned_draft: true`. That run produces
-# clearly-labelled unsigned draft installers for smoke testing. A `desktop-v*`
-# tag always takes the production path: even a manual dispatch of a tag does
-# not fall back to unsigned.
+# Preview builds are triggered by a `desktop-preview-v*` tag (or a manual
+# `workflow_dispatch` with `preview: true` on a `desktop-preview-v*` tag).
+# They produce an UNSIGNED preview release: the platform certificate
+# credentials are skipped (`validate-release-environment.py --preview`), the
+# installers are not code-signed, and the sidecar is still packaged and
+# verified. The Tauri updater key is required and used to sign the updater
+# artifacts, `release-manifest.json` and `latest.json`, so downloads can be
+# checked against `SHA256SUMS.txt` and the signed manifest. Build provenance
+# attestations are generated for preview and production builds.
+#
+# The ONLY way to build a smoke-only draft without signing credentials is an
+# explicit `workflow_dispatch` with `allow_unsigned_draft: true`. That run
+# produces clearly-labelled unsigned, sidecar-optional draft installers for
+# smoke testing. A `desktop-v*` tag always takes the production path: even a
+# manual dispatch of a tag does not fall back to unsigned. An unsigned preview
+# release has its own explicit `desktop-preview-v*` tag prefix.
 #
 # Releases are always drafts. Promotion to a published release is a manual
 # human step (see desktop/README.md and docs/desktop/RELEASE.md); no job
@@ -41,11 +52,11 @@ name: Release Dirgha Desktop (Tauri v2)
 
 on:
   push:
-    tags: ["desktop-v*"]
+    tags: ["desktop-v*", "desktop-preview-v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing desktop-v* tag to build (defaults to the current ref)"
+        description: "Existing desktop-v* or desktop-preview-v* tag to build (defaults to the current ref)"
         required: false
         type: string
       draft_tag:
@@ -59,6 +70,11 @@ on:
         type: boolean
       allow_unsigned_draft:
         description: "EXPLICIT OPT-IN: build unsigned draft installers without signing credentials (manual runs only; desktop-v* tags always require signing)"
+        required: false
+        default: false
+        type: boolean
+      preview:
+        description: "Build the unsigned preview release with a signed updater manifest (requires only the updater signing key; use a desktop-preview-v* tag)"
         required: false
         default: false
         type: boolean
@@ -159,6 +175,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -180,19 +198,23 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      # Production mode is the default and is forced for every tag run.
-      # An unsigned build exists only when a human dispatches the workflow
-      # with allow_unsigned_draft=true on a non-tag ref.
+      # Production mode is the default and is forced for every desktop-v* tag.
+      # A desktop-preview-v* tag produces the unsigned preview release (only
+      # the updater key is required), and an unsigned draft exists only when a
+      # human dispatches the workflow with allow_unsigned_draft=true on a
+      # non-tag ref.
       - name: Determine release mode
         id: mode
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
           ALLOW_UNSIGNED_DRAFT: ${{ inputs.allow_unsigned_draft }}
           TAG_INPUT: ${{ inputs.tag }}
           DRAFT_TAG_INPUT: ${{ inputs.draft_tag }}
           BUILD_SIDECAR_INPUT: ${{ inputs.build_sidecar }}
+          PREVIEW_INPUT: ${{ inputs.preview }}
           SIDECAR_VAR: ${{ vars.DIRGHA_BUILD_SIDECAR }}
         run: |
           set -euo pipefail
@@ -212,39 +234,79 @@ jobs:
           fi
           mode=production-signed
           require_signing=true
+          require_updater_signing=true
           require_sidecar=true
           if [ "$REF_TYPE" != "tag" ] && [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_UNSIGNED_DRAFT" = "true" ]; then
             mode=unsigned-draft
             require_signing=false
+            require_updater_signing=false
             if [ "$BUILD_SIDECAR_INPUT" = "true" ] || [ "$SIDECAR_VAR" = "true" ]; then
               require_sidecar=true
             else
               require_sidecar=false
             fi
           fi
-          # A tag ref or an explicitly requested release tag must never fall
-          # back to unsigned, even when a branch dispatch opts into drafts.
-          if [ "$REF_TYPE" = "tag" ] || [ -n "$TAG_INPUT" ]; then
-            mode=production-signed
-            require_signing=true
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$PREVIEW_INPUT" = "true" ]; then
+            if [ "$REF_TYPE" != "tag" ] && [ -z "$TAG_INPUT" ]; then
+              echo "::error::preview=true from a branch requires tag input naming a desktop-preview-v* tag."
+              exit 1
+            fi
+            if { [ "$REF_TYPE" = "tag" ] && [[ "$REF_NAME" != desktop-preview-v* ]]; } || { [ -n "$TAG_INPUT" ] && [[ "$TAG_INPUT" != desktop-preview-v* ]]; }; then
+              echo "::error::preview=true only applies to a desktop-preview-v* tag, never to a production desktop-v* tag."
+              exit 1
+            fi
+            mode=unsigned-preview
+            require_signing=false
+            require_updater_signing=true
             require_sidecar=true
+          fi
+          # A desktop-preview-v* tag (pushed or requested) produces the
+          # unsigned preview release; a production desktop-v* tag never falls
+          # back to unsigned, even when a branch dispatch opts into drafts.
+          if [ "$REF_TYPE" = "tag" ] && [[ "$REF_NAME" == desktop-preview-v* ]]; then
+            mode=unsigned-preview
+            require_signing=false
+            require_updater_signing=true
+            require_sidecar=true
+          fi
+          if [ -n "$TAG_INPUT" ] && [[ "$TAG_INPUT" == desktop-preview-v* ]]; then
+            mode=unsigned-preview
+            require_signing=false
+            require_updater_signing=true
+            require_sidecar=true
+          fi
+          if [ "$REF_TYPE" = "tag" ] || [ -n "$TAG_INPUT" ]; then
+            if { [ "$REF_TYPE" = "tag" ] && [[ "$REF_NAME" != desktop-preview-v* ]]; } || { [ -n "$TAG_INPUT" ] && [[ "$TAG_INPUT" != desktop-preview-v* ]]; }; then
+              mode=production-signed
+              require_signing=true
+              require_updater_signing=true
+              require_sidecar=true
+            fi
           fi
           {
             echo "mode=$mode"
             echo "require_signing=$require_signing"
+            echo "require_updater_signing=$require_updater_signing"
             echo "require_sidecar=$require_sidecar"
           } >> "$GITHUB_OUTPUT"
-          if [ "$mode" = "unsigned-draft" ]; then
-            echo "::warning::Unsigned draft build (explicit allow_unsigned_draft opt-in): no signing credentials required; installers will be unsigned and are not for distribution."
-          else
-            echo "Production-signed build: signing credentials are required and the Python sidecar will be built."
-          fi
+          case "$mode" in
+            unsigned-draft)
+              echo "::warning::Unsigned draft build (explicit allow_unsigned_draft opt-in): no signing credentials required; installers will be unsigned and are not for distribution."
+              ;;
+            unsigned-preview)
+              echo "::warning::Unsigned preview release: platform code-signing certificates are not used; installers are UNSIGNED. release-manifest.json and latest.json are signed with the updater key."
+              ;;
+            *)
+              echo "Production-signed build: signing credentials are required and the Python sidecar will be built."
+              ;;
+          esac
 
       # Fail closed before building: every secret validate-release-environment.py
-      # requires for this platform must be present. Production runs never
-      # proceed with missing credentials.
+      # requires for this platform must be present. Production runs need the
+      # platform certificates; an unsigned preview needs only the updater key
+      # and passes --preview so the platform certificate gap is explicit.
       - name: Validate release environment (fail closed without credentials)
-        if: steps.mode.outputs.require_signing == 'true'
+        if: steps.mode.outputs.mode != 'unsigned-draft'
         shell: bash
         working-directory: desktop
         env:
@@ -261,19 +323,29 @@ jobs:
           LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
           APPIMAGETOOL_SIGN_PASSPHRASE: ${{ secrets.APPIMAGETOOL_SIGN_PASSPHRASE }}
         run: |
-          node scripts/run-python.mjs scripts/validate-release-environment.py --platform "${{ matrix.validator_platform }}"
+          PREVIEW_FLAG=""
+          if [ "${{ steps.mode.outputs.mode }}" = "unsigned-preview" ]; then
+            PREVIEW_FLAG="--preview"
+          fi
+          node scripts/run-python.mjs scripts/validate-release-environment.py --platform "${{ matrix.validator_platform }}" $PREVIEW_FLAG
 
       - name: Unsigned draft notice (signing intentionally not checked)
-        if: steps.mode.outputs.require_signing != 'true'
+        if: steps.mode.outputs.mode == 'unsigned-draft'
         run: |
           echo "::warning::allow_unsigned_draft=true: building unsigned draft installers; signing credentials are intentionally not checked."
 
-      # Production config is generated only after credential validation. The
-      # emitted argument is empty for unsigned drafts, so they never require
-      # or generate production signing/updater configuration.
-      - name: Generate production updater configuration
+      - name: Unsigned preview notice (installers unsigned, manifest signed)
+        if: steps.mode.outputs.mode == 'unsigned-preview'
+        run: |
+          echo "::warning::unsigned preview release: platform code-signing certificates are not used; installers are UNSIGNED. release-manifest.json and latest.json are signed with the updater key."
+
+      # The updater overlay is generated only after credential validation. It
+      # is emitted for production and unsigned previews — both sign updater
+      # artifacts — and is empty for unsigned drafts, which never require or
+      # generate release updater configuration.
+      - name: Generate release updater configuration
         id: updater_config
-        if: steps.mode.outputs.require_signing == 'true'
+        if: steps.mode.outputs.require_updater_signing == 'true'
         shell: bash
         working-directory: desktop
         env:
@@ -281,7 +353,11 @@ jobs:
         run: |
           set -euo pipefail
           UPDATER_CONFIG="$RUNNER_TEMP/dirgha-release-config/updater.json"
-          node scripts/run-python.mjs scripts/create-release-config.py --output "$UPDATER_CONFIG"
+          PREVIEW_FLAG=""
+          if [ "${{ steps.mode.outputs.mode }}" = "unsigned-preview" ]; then
+            PREVIEW_FLAG="--preview"
+          fi
+          node scripts/run-python.mjs scripts/create-release-config.py --output "$UPDATER_CONFIG" $PREVIEW_FLAG
           {
             echo "config_path=$UPDATER_CONFIG"
             echo "config_args=--config \"$UPDATER_CONFIG\""
@@ -307,7 +383,7 @@ jobs:
           ) | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Validate production Tauri configuration (fail closed)
-        if: steps.mode.outputs.require_signing == 'true'
+        if: steps.mode.outputs.mode != 'unsigned-draft'
         shell: bash
         working-directory: desktop
         env:
@@ -316,7 +392,7 @@ jobs:
         run: |
           set -euo pipefail
           config_args=(--config "$UPDATER_CONFIG")
-          if [ "${{ runner.os }}" = "Windows" ]; then
+          if [ "${{ steps.mode.outputs.require_signing }}" = "true" ] && [ "${{ runner.os }}" = "Windows" ]; then
             config_args+=(--config "$WINDOWS_CERTIFICATE_CONFIG")
           fi
           node scripts/check-tauri-config.mjs "${config_args[@]}" --require-updater
@@ -377,12 +453,32 @@ jobs:
           generateReleaseNotes: true
           args: ${{ matrix.tauri_args }} ${{ steps.updater_config.outputs.config_args }} ${{ steps.windows_certificate.outputs.config_args }}
 
+      # Unsigned preview release: platform certificate secrets are deliberately
+      # ABSENT; only the Tauri updater key is passed so Tauri signs the updater
+      # bundles the release manifest and feed are built from.
+      - name: Build and upload native installers (unsigned preview, updater-signed)
+        id: tauri-preview
+        if: steps.mode.outputs.mode == 'unsigned-preview'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: desktop
+          tagName: ${{ env.RELEASE_TAG }}
+          releaseName: "Dirgha Desktop __VERSION__ (unsigned preview)"
+          releaseDraft: true
+          prerelease: false
+          generateReleaseNotes: true
+          args: ${{ matrix.tauri_args }} ${{ steps.updater_config.outputs.config_args }}
+
       # Unsigned draft build: signing env vars are deliberately ABSENT (not
       # empty strings) so Tauri never attempts a certificate import/codesign
       # on macOS or Linux.
       - name: Build and upload native installers (unsigned draft)
         id: tauri-unsigned
-        if: steps.mode.outputs.require_signing != 'true'
+        if: steps.mode.outputs.mode == 'unsigned-draft'
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -456,6 +552,14 @@ jobs:
           path: installers/*
           if-no-files-found: error
 
+      # SLSA build provenance attestation (free): binds each installer digest
+      # to this workflow run and repository. Not produced for unsigned drafts.
+      - name: Attest build provenance for installers
+        if: ${{ steps.mode.outputs.mode != 'unsigned-draft' }}
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: installers/*
+
   checksums:
     name: Publish SHA256SUMS.txt and SBOM
     needs: [build]
@@ -463,6 +567,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -582,6 +688,19 @@ jobs:
             exit 1
           fi
 
+      - name: Attest build provenance for checksums and signed manifest
+        if: steps.manifest.outputs.generated == 'true'
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: |
+            SHA256SUMS.txt
+            release-manifest.json
+            release-manifest.json.sig
+            latest.json
+            latest.json.sig
+            sbom-desktop.cdx.json
+            sbom-desktop.spdx.json
+
       - name: Attach checksums and SBOMs to the draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -607,15 +726,20 @@ jobs:
 
       - name: Manual promotion note
         run: |
+          if [[ "$RELEASE_TAG" == desktop-preview-v* ]]; then
+            UNSIGNED_NOTE="Installers are **unsigned** (no Windows Authenticode, macOS Developer ID/notarization or Linux GPG/AppImage signature). Verify \`SHA256SUMS.txt\`, the signed \`release-manifest.json\` / \`latest.json\` and the GitHub attestation before installing."
+          else
+            UNSIGNED_NOTE="A human must inspect the artifacts (and, for unsigned drafts, treat them as non-distributable) before publishing."
+          fi
           {
             echo "## Desktop release $RELEASE_TAG"
             echo ""
             echo "Installers were verified and checksums attached to a **draft** release."
             echo "When the build produced updater signatures, the signed \`release-manifest.json\`,"
             echo "\`latest.json\` and the updater \`updater.pubkey\` are attached too."
+            echo "$UNSIGNED_NOTE"
             echo "Promotion is manual only:"
             echo '```bash'
             echo "gh release edit $RELEASE_TAG --repo $GITHUB_REPOSITORY --draft=false"
             echo '```'
-            echo "A human must inspect the artifacts (and, for unsigned drafts, treat them as non-distributable) before publishing."
           } >> "$GITHUB_STEP_SUMMARY"

@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -266,10 +267,14 @@ class WorkflowContractTest(unittest.TestCase):
     def test_tag_trigger_and_dispatch_unsigned_opt_in(self) -> None:
         on = self.workflow[True] if True in self.workflow else self.workflow["on"]
         self.assertIn("desktop-v*", on["push"]["tags"])
+        self.assertIn("desktop-preview-v*", on["push"]["tags"])
         inputs = on["workflow_dispatch"]["inputs"]
         unsigned = inputs["allow_unsigned_draft"]
         self.assertEqual(unsigned["type"], "boolean")
         self.assertIs(unsigned["default"], False)
+        preview = inputs["preview"]
+        self.assertEqual(preview["type"], "boolean")
+        self.assertIs(preview["default"], False)
         self.assertIn("tag", inputs)
         self.assertIn("build_sidecar", inputs)
 
@@ -280,11 +285,23 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertIn('"$REF_TYPE" = "tag"', run)
         self.assertIn("production-signed", run)
         self.assertIn("unsigned-draft", run)
+        self.assertIn("unsigned-preview", run)
         self.assertIn('"$REF_TYPE" != "tag"', run)
         self.assertIn('"$EVENT_NAME" = "workflow_dispatch"', run)
         self.assertIn('"$ALLOW_UNSIGNED_DRAFT" = "true"', run)
+        self.assertIn("desktop-preview-v*", run)
         self.assertEqual(mode["env"]["TAG_INPUT"], "${{ inputs.tag }}")
+        self.assertEqual(mode["env"]["REF_NAME"], "${{ github.ref_name }}")
+        self.assertEqual(mode["env"]["PREVIEW_INPUT"], "${{ inputs.preview }}")
         self.assertIn('[ -n "$TAG_INPUT" ]', run)
+
+    def test_preview_requires_only_the_updater_key_and_warns_unsigned(self) -> None:
+        mode = _step_by_fragment(self.workflow, "Determine release mode")
+        run = mode["run"]
+        self.assertIn("require_updater_signing=false", run)
+        self.assertIn("require_updater_signing=true", run)
+        self.assertIn("installers are UNSIGNED", run)
+        self.assertIn("release-manifest.json and latest.json are signed", run)
 
     def test_validate_step_runs_before_build_with_platform_arg(self) -> None:
         names = [str(step.get("name", "")) for step in _steps(self.workflow)]
@@ -302,7 +319,8 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertIn("validate-release-environment.py", run)
         self.assertIn("--platform", run)
         self.assertIn("${{ matrix.validator_platform }}", run)
-        self.assertIn("require_signing", str(validate.get("if", "")))
+        self.assertIn("--preview", run)
+        self.assertIn("steps.mode.outputs.mode != 'unsigned-draft'", str(validate.get("if", "")))
 
     def test_validate_step_passes_every_required_secret(self) -> None:
         validate = _step_by_fragment(
@@ -344,7 +362,8 @@ class WorkflowContractTest(unittest.TestCase):
 
     def test_production_updater_config_is_generated_and_validated(self) -> None:
         generate = _step_by_fragment(self.workflow, "create-release-config.py")
-        self.assertIn("require_signing", str(generate.get("if", "")))
+        self.assertIn("require_updater_signing", str(generate.get("if", "")))
+        self.assertIn("--preview", generate["run"])
         validate = _step_by_fragment(self.workflow, "check-tauri-config.mjs")
         self.assertIn("--require-updater", validate["run"])
         self.assertIn("steps.updater_config.outputs.config_path", str(validate.get("env", {})))
@@ -370,6 +389,53 @@ class WorkflowContractTest(unittest.TestCase):
             "LINUX_GPG_PRIVATE_KEY",
         ):
             self.assertIn("require_signing == 'true'", str(tauri["env"][name]))
+
+    def test_preview_build_action_is_updater_signed_and_unsigned(self) -> None:
+        preview = _step_by_fragment(
+            self.workflow, "Build and upload native installers (unsigned preview"
+        )
+        self.assertEqual(preview["id"], "tauri-preview")
+        self.assertIn("unsigned-preview", str(preview.get("if", "")))
+        env = preview.get("env", {})
+        self.assertIn("TAURI_SIGNING_PRIVATE_KEY", env)
+        self.assertIn("TAURI_SIGNING_PRIVATE_KEY_PASSWORD", env)
+        for certificate in (
+            "APPLE_CERTIFICATE",
+            "APPLE_SIGNING_IDENTITY",
+            "WINDOWS_CERTIFICATE",
+            "LINUX_GPG_PRIVATE_KEY",
+        ):
+            self.assertNotIn(certificate, env)
+        self.assertIn("steps.updater_config.outputs.config_args", preview["with"]["args"])
+        self.assertIs(preview["with"]["releaseDraft"], True)
+
+        draft = _step_by_fragment(
+            self.workflow, "Build and upload native installers (unsigned draft)"
+        )
+        self.assertEqual(draft["id"], "tauri-unsigned")
+        self.assertIn("unsigned-draft", str(draft.get("if", "")))
+        self.assertEqual(set(draft.get("env", {})), {"GITHUB_TOKEN"})
+
+    def test_build_provenance_attestations_are_wired(self) -> None:
+        for job in ("build", "checksums"):
+            permissions = self.workflow["jobs"][job]["permissions"]
+            self.assertEqual(permissions.get("id-token"), "write", job)
+            self.assertEqual(permissions.get("attestations"), "write", job)
+        build_attest = _job_step(self.workflow, "build", "actions/attest-build-provenance")
+        self.assertIn("installers/*", build_attest["with"]["subject-path"])
+        self.assertIn("unsigned-draft", str(build_attest.get("if", "")))
+        checksum_attest = _job_step(
+            self.workflow, "checksums", "actions/attest-build-provenance"
+        )
+        subject_path = checksum_attest["with"]["subject-path"]
+        for asset in (
+            "SHA256SUMS.txt",
+            "release-manifest.json",
+            "release-manifest.json.sig",
+            "latest.json",
+            "latest.json.sig",
+        ):
+            self.assertIn(asset, subject_path)
 
     def test_matrix_exposes_validator_platform_and_verify_bundles(self) -> None:
         matrix = self.workflow["jobs"]["build"]["strategy"]["matrix"]["include"]
@@ -655,6 +721,46 @@ class ReleaseManifestGenerationTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("HTTPS", result.stderr)
+
+
+class ReleaseConfigOverlayTest(unittest.TestCase):
+    """Preview builds keep the updater overlay but drop production signing settings."""
+
+    def _generate(self, output: Path, *extra: str):
+        return subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS / "create-release-config.py"),
+                "--output",
+                str(output),
+                *extra,
+            ],
+            env={"PATH": os.environ.get("PATH", "")},
+            capture_output=True,
+            text=True,
+        )
+
+    def test_preview_overlay_keeps_updater_artifacts_and_omits_codesign(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "updater.json"
+            result = self._generate(output, "--preview")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            config = json.loads(output.read_text(encoding="utf-8"))
+            self.assertIs(config["bundle"]["createUpdaterArtifacts"], True)
+            self.assertNotIn("macOS", config["bundle"])
+            self.assertIn("pubkey", config["plugins"]["updater"])
+            self.assertTrue(config["plugins"]["updater"]["endpoints"][0].endswith("/latest.json"))
+
+    def test_production_overlay_keeps_macos_developer_id_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "updater.json"
+            result = self._generate(output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            config = json.loads(output.read_text(encoding="utf-8"))
+            self.assertIs(config["bundle"]["createUpdaterArtifacts"], True)
+            self.assertIn("macOS", config["bundle"])
+            self.assertIs(config["bundle"]["macOS"]["signingIdentity"], None)
+            self.assertIs(config["bundle"]["macOS"]["hardenedRuntime"], True)
 
 
 class UpdaterChannelWiringTest(unittest.TestCase):
