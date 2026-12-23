@@ -19,6 +19,9 @@ const desktopRoot = process.cwd();
 const repoRoot = resolve(desktopRoot, "..");
 const DIST = join(desktopRoot, "dist");
 const REPLY = "DETERMINISTIC-LOCAL-REPLY-4242";
+const live = harnessEnv("DIRGHA_WEB_LIVE") === "1";
+const installedRuntime = harnessEnv("DIRGHA_WEB_PACKAGE_DIR");
+const standaloneBinary = harnessEnv("DIRGHA_WEB_BINARY");
 
 type Instance = { instance_id: string; port: number; token: string };
 
@@ -180,59 +183,56 @@ test("real app server: launch, session, message and deterministic reply", async 
   mkdirSync(home, { recursive: true });
   mkdirSync(workspace, { recursive: true });
   writeFileSync(join(workspace, "README.md"), "# web e2e workspace\n");
-  const runtimeRoot = join(root, "runtime");
-  cpSync(join(repoRoot, "app_server"), join(runtimeRoot, "app_server"), {
-    recursive: true,
-    filter: (source) =>
-      !source.split(/[\\/]/).includes("__pycache__") &&
-      !source.endsWith("web_assets"),
-  });
-  cpSync(
-    DIST,
-    join(runtimeRoot, "app_server", "_upstream", "app_server", "web_assets"),
-    { recursive: true },
-  );
+  const runtimeRoot = installedRuntime ?? join(root, "runtime");
+  if (!installedRuntime) {
+    cpSync(join(repoRoot, "app_server"), join(runtimeRoot, "app_server"), {
+      recursive: true,
+      filter: (source) =>
+        !source.split(/[\\/]/).includes("__pycache__") &&
+        !source.endsWith("web_assets"),
+    });
+    cpSync(
+      DIST,
+      join(runtimeRoot, "app_server", "_upstream", "app_server", "web_assets"),
+      { recursive: true },
+    );
+  }
 
-  const provider = await startProvider();
-  writeFileSync(
-    join(home, "deepcode_config.json"),
-    JSON.stringify({
-      agents: {
-        defaults: {
-          connection: "local-deterministic",
-          provider: "auto",
-          model: "deterministic-local",
-        },
-      },
-      providers: {
-        profiles: {
-          "local-deterministic": {
-            label: "Deterministic local",
-            template: "custom",
-            protocol: "openai_chat",
-            auth: "none",
-            apiBase: `http://127.0.0.1:${provider.port}/v1`,
-            modelCatalog: "manual",
-            manualModels: ["deterministic-local"],
-            enabled: true,
+  const provider = live ? null : await startProvider();
+  if (provider) {
+    writeFileSync(
+      join(home, "deepcode_config.json"),
+      JSON.stringify({
+        agents: {
+          defaults: {
+            connection: "local-deterministic",
+            provider: "auto",
+            model: "deterministic-local",
           },
         },
-      },
-    }),
-  );
+        providers: {
+          profiles: {
+            "local-deterministic": {
+              label: "Deterministic local",
+              template: "custom",
+              protocol: "openai_chat",
+              auth: "none",
+              apiBase: `http://127.0.0.1:${provider.port}/v1`,
+              modelCatalog: "manual",
+              manualModels: ["deterministic-local"],
+              enabled: true,
+            },
+          },
+        },
+      }),
+    );
+  }
 
   const python = harnessEnv("DIRGHA_TEST_PYTHON") ?? "python3";
+  const serviceArgs = ["--serve", "--database", db, "--port", "0"];
   const service = spawn(
-    python,
-    [
-      "-m",
-      "app_server",
-      "--serve",
-      "--database",
-      db,
-      "--port",
-      "0",
-    ],
+    standaloneBinary ?? python,
+    standaloneBinary ? serviceArgs : ["-m", "app_server", ...serviceArgs],
     {
       cwd: runtimeRoot,
       env: {
@@ -290,21 +290,23 @@ test("real app server: launch, session, message and deterministic reply", async 
     await composer.press("Enter");
 
     const conversation = page.getByRole("region", { name: "Conversation" });
-    await expect(conversation).toContainText(REPLY, { timeout: 60000 });
-    expect(provider.calls.some((call) => call.endsWith("/chat/completions"))).toBe(
-      true,
-    );
+    if (provider) {
+      await expect(conversation).toContainText(REPLY, { timeout: 60000 });
+      expect(provider.calls.some((call) => call.endsWith("/chat/completions"))).toBe(
+        true,
+      );
 
-    // The reply is persisted with the session, so it survives a reload.
-    await page.reload();
-    await expect(page.getByRole("region", { name: "Conversation" })).toContainText(
-      REPLY,
-      { timeout: 30000 },
-    );
+      // The reply is persisted with the session, so it survives a reload.
+      await page.reload();
+      await expect(page.getByRole("region", { name: "Conversation" })).toContainText(
+        REPLY,
+        { timeout: 30000 },
+      );
+    }
     expect(errors).toEqual([]);
   } finally {
     service.kill("SIGTERM");
-    provider.server.close();
+    provider?.server.close();
     rmSync(root, { recursive: true, force: true });
   }
 });
