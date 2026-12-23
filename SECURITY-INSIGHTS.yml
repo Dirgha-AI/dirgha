@@ -1,0 +1,152 @@
+header:
+  schema-version: 2.2.0
+  last-updated: '2026-12-23'
+  last-reviewed: '2026-12-23'
+  url: https://raw.githubusercontent.com/Dirgha-AI/dirgha/main/SECURITY-INSIGHTS.yml
+  comment: |
+    Security profile for the Dirgha project. Every claim here points at an artefact in the
+    public repository or on a release. No third-party assessment has been performed; the
+    self-assessment entry says so.
+
+project:
+  name: Dirgha
+  homepage: https://dirgha.ai
+  roadmap: https://github.com/Dirgha-AI/dirgha/blob/main/docs/KNOWN-LIMITS.md
+  administrators:
+    - name: Salik Shah
+      affiliation: Dirgha AI
+      email: hello@dirgha.ai
+      social: https://github.com/salikshah
+      primary: true
+  documentation:
+    quickstart-guide: https://dirgha.ai/docs/quickstart
+    detailed-guide: https://dirgha.ai/docs
+    code-of-conduct: https://github.com/Dirgha-AI/dirgha/blob/main/CODE_OF_CONDUCT.md
+    release-process: https://github.com/Dirgha-AI/dirgha/blob/main/docs/RELEASES.md
+    support-policy: https://github.com/Dirgha-AI/dirgha/blob/main/SUPPORT.md
+    signature-verification: https://github.com/Dirgha-AI/dirgha/blob/main/docs/trust/SLSA-BUILD-L2.md
+  repositories:
+    - name: dirgha
+      url: https://github.com/Dirgha-AI/dirgha
+      comment: |
+        Agent harness, loopback policy gateway, scanner and Control Plane.
+    - name: arniko
+      url: https://github.com/Dirgha-AI/arniko
+      comment: |
+        Code, infrastructure and supply-chain verification.
+    - name: lokahi
+      url: https://github.com/Dirgha-AI/lokahi
+      comment: |
+        Deterministic policy engine and signed decision ledger.
+    - name: abundance
+      url: https://github.com/Dirgha-AI/abundance
+      comment: |
+        Budgeted wallets and escrow for autonomous agents.
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    contact:
+      name: Dirgha security contact
+      email: hello@dirgha.ai
+      primary: true
+    policy: https://github.com/Dirgha-AI/dirgha/blob/main/SECURITY.md
+    comment: |
+      Private reports only; public issues are not accepted for unpatched vulnerabilities.
+      Acknowledgement target is 48 hours and a remediation status update is targeted within
+      14 days. No publication deadline is promised.
+
+repository:
+  url: https://github.com/Dirgha-AI/dirgha
+  status: active
+  accepts-change-request: true
+  accepts-automated-change-request: true
+  core-team:
+    - name: Salik Shah
+      affiliation: Dirgha AI
+      email: hello@dirgha.ai
+      social: https://github.com/salikshah
+      primary: true
+  documentation:
+    contributing-guide: https://github.com/Dirgha-AI/dirgha/blob/main/CONTRIBUTING.md
+    review-policy: https://github.com/Dirgha-AI/dirgha/blob/main/CONTRIBUTING.md#review
+    security-policy: https://github.com/Dirgha-AI/dirgha/blob/main/SECURITY.md
+    governance: https://github.com/Dirgha-AI/dirgha/blob/main/GOVERNANCE.md
+    dependency-management-policy: https://github.com/Dirgha-AI/dirgha/blob/main/docs/SUPPLY-CHAIN.md
+  license:
+    url: https://github.com/Dirgha-AI/dirgha/blob/main/LICENSE
+    expression: Apache-2.0
+  release:
+    changelog: https://github.com/Dirgha-AI/dirgha/blob/main/CHANGELOG.md
+    automated-pipeline: true
+    attestations:
+      - name: CycloneDX SBOM
+        predicate-uri: https://cyclonedx.org/bom
+        location: https://github.com/Dirgha-AI/dirgha/releases
+        comment: |
+          Generated from the committed lock file in the release workflow and attached, with a
+          Sigstore keyless signature and certificate, to each tagged release.
+      - name: SPDX SBOM
+        predicate-uri: https://spdx.dev/Document
+        location: https://github.com/Dirgha-AI/dirgha/releases
+        comment: |
+          Same build, same signing identity as the CycloneDX document.
+      - name: Checksum manifest
+        predicate-uri: https://github.com/Dirgha-AI/dirgha/blob/main/docs/trust/SLSA-BUILD-L2.md
+        location: https://github.com/Dirgha-AI/dirgha/releases
+        comment: |
+          SHA-256 of every release asset, signed keyless alongside the SBOMs.
+      - name: npm provenance
+        predicate-uri: https://slsa.dev/provenance/v1
+        location: https://www.npmjs.com/package/@dirgha/code
+        comment: |
+          Provenance attestation recorded by the registry for the package tarball, signed by the
+          release workflow's OIDC identity. SLSA Build Level 2; Level 3 is not claimed.
+    distribution-points:
+      - uri: pkg:npm/%40dirgha/code
+        comment: Public npm registry
+      - uri: https://github.com/Dirgha-AI/dirgha/releases
+        comment: GitHub Releases
+  security:
+    assessments:
+      self:
+        evidence: https://github.com/Dirgha-AI/dirgha/blob/main/docs/trust/SELF-EVALUATION.md
+        date: '2026-12-23'
+        comment: |
+          Control-by-control self-assessment written from repository artefacts. It is not an
+          audit and states that no third-party assessment has been performed.
+    champions:
+      - name: Salik Shah
+        email: hello@dirgha.ai
+        primary: true
+    tools:
+      - name: OpenSSF Scorecard
+        type: other
+        rulesets:
+          - default
+        results:
+          ci:
+            name: Scorecard result
+            location: https://github.com/Dirgha-AI/dirgha/actions/workflows/scorecard.yml
+            comment: |
+              Runs on every push to the default branch and weekly; uploads SARIF to code
+              scanning and publishes the signed result to the OpenSSF public API.
+        integration:
+          ci: true
+      - name: Dependabot
+        type: SCA
+        rulesets:
+          - default
+        integration:
+          ci: false
+          release: false
+        comment: |
+          Dependency updates with a seven-day cooldown (fourteen for major versions).
+      - name: Renovate
+        type: SCA
+        rulesets:
+          - default
+        integration:
+          ci: false
+          release: false
+        comment: |
+          Forge-agnostic dependency updates with the same minimum release age.
