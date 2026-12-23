@@ -1,12 +1,34 @@
-"""Generate the non-secret Tauri configuration used by signed release builds."""
+"""Generate the non-secret Tauri configuration used by signed release builds.
+
+The checked-in ``src-tauri/updater.pubkey`` is the release key the updater
+verifies every update with, so a production build needs no duplicate secret for
+it: the generated overlay embeds that key and the update feed endpoint unless a
+rotation overrides them (``TAURI_UPDATER_PUBLIC_KEY`` / ``TAURI_UPDATER_ENDPOINT``).
+"""
 
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
+
+TAURI_ROOT = Path(__file__).resolve().parent.parent / "src-tauri"
+PUBLIC_KEY_PATH = TAURI_ROOT / "updater.pubkey"
+TAURI_CONFIG_PATH = TAURI_ROOT / "tauri.conf.json"
+
+
+def _checked_in_updater() -> dict:
+    try:
+        config = json.loads(TAURI_CONFIG_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"cannot read {TAURI_CONFIG_PATH}: {error}") from error
+    updater = config.get("plugins", {}).get("updater")
+    if not isinstance(updater, dict):
+        raise RuntimeError(f"{TAURI_CONFIG_PATH} has no plugins.updater object")
+    return updater
 
 
 def _endpoint() -> str:
@@ -14,14 +36,18 @@ def _endpoint() -> str:
     if configured:
         endpoint = configured
     else:
-        repository = os.environ.get("GITHUB_REPOSITORY", "").strip()
-        if not repository or "/" not in repository:
-            raise RuntimeError(
-                "GITHUB_REPOSITORY or TAURI_UPDATER_ENDPOINT is required"
+        checked_in = _checked_in_updater().get("endpoints") or []
+        if checked_in:
+            endpoint = str(checked_in[0])
+        else:
+            repository = os.environ.get("GITHUB_REPOSITORY", "").strip()
+            if not repository or "/" not in repository:
+                raise RuntimeError(
+                    "GITHUB_REPOSITORY or TAURI_UPDATER_ENDPOINT is required"
+                )
+            endpoint = (
+                f"https://github.com/{repository}/releases/latest/download/latest.json"
             )
-        endpoint = (
-            f"https://github.com/{repository}/releases/latest/download/latest.json"
-        )
     parsed = urlsplit(endpoint)
     if (
         parsed.scheme != "https"
@@ -38,9 +64,17 @@ def _endpoint() -> str:
 
 
 def _public_key() -> str:
-    public_key = os.environ.get("TAURI_UPDATER_PUBLIC_KEY", "").strip()
+    configured = os.environ.get("TAURI_UPDATER_PUBLIC_KEY", "").strip()
+    if configured:
+        public_key = configured
+    else:
+        try:
+            public_key_text = PUBLIC_KEY_PATH.read_text(encoding="utf-8")
+        except OSError as error:
+            raise RuntimeError(f"cannot read {PUBLIC_KEY_PATH}: {error}") from error
+        public_key = base64.b64encode(public_key_text.encode("utf-8")).decode("ascii")
     if len(public_key) < 32:
-        raise RuntimeError("TAURI_UPDATER_PUBLIC_KEY is missing or invalid")
+        raise RuntimeError("the updater public key is missing or invalid")
     return public_key
 
 

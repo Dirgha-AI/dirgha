@@ -25,6 +25,17 @@
 # only `scripts/desktop-release-dry-run.mjs` offline and never needs
 # secrets; if a production run reaches the validator without them it fails
 # immediately and names every missing secret.
+#
+# The release manifest is generated, not hand-written: once the checksums job
+# has collected the installers and the updater bundles, `desktop/scripts/
+# generate-release-manifest.py` derives `release-manifest.json` (the feed the
+# desktop update card validates) and `latest.json` (the feed the Tauri updater
+# polls) from SHA256SUMS.txt and the minisign `.sig` files Tauri wrote next to
+# each bundle. Both are verified against `desktop/src-tauri/updater.pubkey`
+# before publication and signed with the same minisign key, so the updater
+# verifies every update it installs. The signing key is a free locally
+# generated minisign keypair (`desktop/scripts/generate-updater-key.mjs`); only
+# its public half is committed.
 
 name: Release Dirgha Desktop (Tauri v2)
 
@@ -84,6 +95,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
+
+      # The dry-run also replays the release manifest generator on a synthetic
+      # release, so it needs the same Python the release job uses.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Validate config, manifest schema and workflow
         env:
@@ -423,9 +440,13 @@ jobs:
           if [ ! -d "$BUNDLE" ] && [ -n "${{ matrix.target }}" ]; then
             BUNDLE="desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
           fi
+          # Installers for humans and the updater bundles + their minisign
+          # signatures for the manifest job: *.app.tar.gz / *-setup.exe /
+          # *.AppImage.tar.gz each come with a sibling .sig file.
           find "$BUNDLE" -type f \
             \( -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \
-               -o -name '*.msi' -o -name '*.exe' \) \
+               -o -name '*.msi' -o -name '*.exe' -o -name '*.tar.gz' \
+               -o -name '*.sig' \) \
             -exec cp -f {} installers/ \;
           ls -la installers
 
@@ -452,6 +473,12 @@ jobs:
       - name: Use npm 11 (the lock files are written by npm 11)
         run: npm install -g npm@11
 
+      # The Tauri CLI (a dev dependency) signs the manifest and updater feed
+      # with the same minisign key that signed the bundles.
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: installers
@@ -476,6 +503,71 @@ jobs:
           npm sbom --sbom-format spdx --package-lock-only > ../sbom-desktop.spdx.json
           ls -la ../sbom-desktop.*.json
 
+      # The manifest is derived from what was actually built: digests from
+      # SHA256SUMS.txt, signatures from the .sig files Tauri wrote, sizes from
+      # the files themselves. A build with no updater signatures (an unsigned
+      # draft) has nothing to describe, so the step reports that and skips.
+      - name: Generate release manifest and updater feed
+        id: manifest
+        shell: bash
+        working-directory: desktop
+        run: |
+          set -euo pipefail
+          if ! compgen -G "../installers/*.sig" >/dev/null; then
+            echo "::warning::No updater signatures were produced by this build (unsigned draft); skipping release manifest generation."
+            echo "generated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          VERSION="$(node -p "require('./package.json').version")"
+          node scripts/run-python.mjs scripts/generate-release-manifest.py \
+            --checksums ../SHA256SUMS.txt \
+            --artifacts-dir ../installers \
+            --version "$VERSION" \
+            --channel stable \
+            --notes-url "https://dirgha.ai/releases/desktop-v${VERSION}" \
+            --download-base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}" \
+            --required-platforms macos-arm64,windows-x64,linux-x64 \
+            --manifest-out ../release-manifest.json \
+            --feed-out ../latest.json
+          echo "generated=true" >> "$GITHUB_OUTPUT"
+
+      - name: Validate the manifest against the shipped schema
+        if: steps.manifest.outputs.generated == 'true'
+        working-directory: desktop
+        run: |
+          node ../scripts/desktop-release-dry-run.mjs \
+            --manifest ../release-manifest.json --feed ../latest.json
+
+      # Proves the same thing the updater proves at install time: every bundle
+      # verifies against the committed updater public key.
+      - name: Verify updater signatures against the committed public key
+        if: steps.manifest.outputs.generated == 'true'
+        working-directory: desktop
+        run: |
+          node scripts/verify-updater-signature.mjs \
+            --manifest ../release-manifest.json \
+            --feed ../latest.json \
+            --artifacts-dir ../installers
+
+      # The manifest and feed are signed with the same minisign key that signs
+      # the bundles, so the feed itself cannot be swapped out.
+      - name: Sign the release manifest and updater feed
+        if: steps.manifest.outputs.generated == 'true'
+        shell: bash
+        working-directory: desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY is required to sign the release manifest."
+            exit 1
+          fi
+          npx --no-install tauri signer sign ../release-manifest.json
+          npx --no-install tauri signer sign ../latest.json
+          ls -la ../release-manifest.json ../release-manifest.json.sig ../latest.json ../latest.json.sig
+
       # This job only attaches checksums to the draft. If the release was
       # already promoted by a human, refuse to mutate it.
       - name: Refuse to finalize a non-draft release
@@ -498,12 +590,29 @@ jobs:
             SHA256SUMS.txt sbom-desktop.cdx.json sbom-desktop.spdx.json \
             --repo "$GITHUB_REPOSITORY" --clobber
 
+      # release-manifest.json (+ .sig) is the feed the desktop update card
+      # validates; latest.json (+ .sig) is what the Tauri updater polls. The
+      # public key is published alongside so the signatures can be checked by
+      # anyone who downloads the release.
+      - name: Attach release manifest, updater feed and public key
+        if: steps.manifest.outputs.generated == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            release-manifest.json release-manifest.json.sig \
+            latest.json latest.json.sig \
+            desktop/src-tauri/updater.pubkey \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
       - name: Manual promotion note
         run: |
           {
             echo "## Desktop release $RELEASE_TAG"
             echo ""
             echo "Installers were verified and checksums attached to a **draft** release."
+            echo "When the build produced updater signatures, the signed \`release-manifest.json\`,"
+            echo "\`latest.json\` and the updater \`updater.pubkey\` are attached too."
             echo "Promotion is manual only:"
             echo '```bash'
             echo "gh release edit $RELEASE_TAG --repo $GITHUB_REPOSITORY --draft=false"

@@ -83,10 +83,23 @@ describe("desktop release config", () => {
     }
   });
 
-  it("keeps the checked-in updater config a placeholder with no fake URL", () => {
+  it("ships the release updater key and feed endpoint", () => {
     const conf = readJson("src-tauri/tauri.conf.json");
-    expect(conf.plugins.updater.pubkey).toBe("");
-    expect(conf.plugins.updater.endpoints).toEqual([]);
+    const publicKeyText = readFileSync(
+      join(desktopRoot, "src-tauri/updater.pubkey"),
+      "utf8",
+    );
+    expect(conf.plugins.updater.pubkey).toBe(
+      Buffer.from(publicKeyText, "utf8").toString("base64"),
+    );
+    const record = Buffer.from(publicKeyText.split(/\r?\n/)[1], "base64");
+    expect(record.length).toBe(42);
+    expect(record.subarray(0, 2).toString("latin1")).toBe("Ed");
+    expect(conf.plugins.updater.endpoints.length).toBeGreaterThan(0);
+    for (const endpoint of conf.plugins.updater.endpoints as string[]) {
+      expect(endpoint.startsWith("https://")).toBe(true);
+      expect(endpoint.endsWith("/latest.json")).toBe(true);
+    }
   });
 
   it("grants only least-privilege capabilities to the main window", () => {
@@ -116,12 +129,13 @@ describe("desktop release config", () => {
     );
   });
 
-  it("passes check-tauri-config and fails closed without a release updater overlay", () => {
+  it("passes check-tauri-config with or without a release updater overlay", () => {
     const ok = runScript("check-tauri-config.mjs");
     expect(ok.status, ok.stderr).toBe(0);
-    const missing = runScript("check-tauri-config.mjs", ["--require-updater"]);
-    expect(missing.status).not.toBe(0);
-    expect(missing.stderr).toMatch(/updater public key/i);
+    // The checked-in config carries the real release key and feed, so the
+    // updater is configured without waiting for a release-time overlay.
+    const checkedIn = runScript("check-tauri-config.mjs", ["--require-updater"]);
+    expect(checkedIn.status, checkedIn.stderr).toBe(0);
 
     const dir = mkdtempSync(join(tmpdir(), "dirgha-tauri-config-"));
     try {
@@ -187,6 +201,9 @@ describe("desktop release config", () => {
       "releaseDraft: true",
       "gh release upload",
       "create-release-config.py",
+      "generate-release-manifest.py",
+      "verify-updater-signature.mjs",
+      "latest.json",
     ]) {
       expect(workflow).toContain(fragment);
     }
