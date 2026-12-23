@@ -57,6 +57,14 @@
 
 ### Fixed
 
+- **The release validator falls back to the committed updater public key.**
+  `desktop-release.yml` passes `TAURI_UPDATER_PUBLIC_KEY` from the
+  `TAURI_UPDATER_PUBLIC_KEY` secret or variable; when neither is set, the
+  validate step now reads the committed `desktop/src-tauri/updater.pubkey`
+  (a public key already in the repository) instead of failing closed on a
+  missing variable. `create-release-config.py` already defaulted to the
+  same file.
+
 - **Settings → Git & PRs is backed everywhere, and says why it has no pull
   requests.** The section already rendered the Inspector's `GitPanel` over the
   local `git/status`, `git/branch/*`, `git/pull-request/list` and
