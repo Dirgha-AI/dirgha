@@ -166,6 +166,7 @@ export interface MethodParams {
   "turn/read": TurnReadParams;
   "turn/interrupt": TurnInterruptParams;
   "turn/retry": TurnRetryParams;
+  "gate/check": GateCheckParams;
   "workflow/start": WorkflowStartParams;
   "workflow/read": WorkflowRunParams;
   "workflow/list": ThreadReadParams;
@@ -721,6 +722,13 @@ export interface TurnRetryParams {
   turnId: string;
   useCurrentSelection?: boolean;
 }
+export interface GateCheckParams {
+  tool_name: string;
+  payload?: JsonValue;
+  safety_class?: "S0ReadOnly" | "S1Simulation" | "S2HardwareOrCritical";
+  human_signature_verified?: boolean;
+  approval_wait_ms?: number;
+}
 export interface WorkflowStartParams {
   threadId: string;
   kind: "paper2code";
@@ -1080,6 +1088,7 @@ export interface MethodResults {
     turn: Turn;
   };
   "turn/retry": TurnSnapshotResult;
+  "gate/check": GateCheckResult;
   "workflow/start": WorkflowSnapshotResult;
   "workflow/read": WorkflowSnapshotResult;
   "workflow/list": {
@@ -2489,6 +2498,14 @@ export interface TurnSteerResult {
   delivery: "current_turn";
   duplicate: boolean;
   turn: Turn;
+}
+export interface GateCheckResult {
+  allowed: boolean;
+  decision: "allow" | "deny" | "escalate" | "kernel_unavailable";
+  reason: string | null;
+  verdict: JsonValue;
+  auditEntry?: JsonValue;
+  kernel: string;
 }
 export interface WorkflowSnapshotResult {
   workflow: WorkflowRun;
