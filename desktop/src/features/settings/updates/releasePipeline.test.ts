@@ -187,7 +187,7 @@ describe("desktop release config", () => {
       "utf8",
     );
     for (const fragment of [
-      'tags: ["desktop-v*"]',
+      'tags: ["desktop-v*", "desktop-preview-v*"]',
       "workflow_dispatch:",
       "dry_run:",
       "os: macos-latest",
