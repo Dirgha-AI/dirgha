@@ -9,21 +9,58 @@ available the caller falls back to the local brief renderer.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import Any
 
+_KERNEL_BINARY = "dirgha-native-host"
+
+
+def _kernel_executable_name() -> str:
+    """The kernel binary's filename on this platform."""
+    return f"{_KERNEL_BINARY}.exe" if os.name == "nt" else _KERNEL_BINARY
+
+
+def _bundled_kernel_path() -> Path | None:
+    """The bundle-relative location written by ``desktop/scripts/build-sidecar.py``.
+
+    The release binary is copied beside the frozen sidecar executable (the
+    onedir root), which is the directory Tauri ships as the ``app-server/``
+    resource. ``None`` outside a frozen bundle: unpackaged runs must not
+    resolve a bundle path that does not exist.
+    """
+    if not getattr(sys, "frozen", False):
+        return None
+    return Path(sys.executable).resolve().parent / _kernel_executable_name()
+
+
+def _resolve_kernel_binary() -> str | None:
+    """Resolve the kernel binary: packaged copy, then PATH, then repo build."""
+    bundled = _bundled_kernel_path()
+    if bundled is not None and bundled.is_file():
+        return str(bundled)
+    on_path = shutil.which(_KERNEL_BINARY)
+    if on_path:
+        return on_path
+    # The repo build output, relative to this package: app_server/ → repo root.
+    candidate = (
+        Path(__file__).resolve().parent.parent
+        / "target"
+        / "release"
+        / _kernel_executable_name()
+    )
+    if candidate.is_file():
+        return str(candidate)
+    return None
+
 
 class KernelClient:
     def __init__(self, binary: str | None = None, timeout: float = 30.0) -> None:
-        resolved = binary or shutil.which("dirgha-native-host")
-        if not resolved:
-            # The repo build output, relative to this package: app_server/ → repo root.
-            candidate = Path(__file__).resolve().parent.parent / "target" / "release" / "dirgha-native-host"
-            if candidate.is_file():
-                resolved = str(candidate)
+        resolved = binary or _resolve_kernel_binary()
         self._timeout = timeout
         self._proc: subprocess.Popen[str] | None = None
         self._lock = threading.Lock()

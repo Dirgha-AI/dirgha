@@ -208,8 +208,7 @@ class WorkflowRunner:
             "from generated_solution import solve\n"
             "\n"
             "\n"
-            "def test_tokenize_words():\n"
-            f"    assert solve({source!r})\n"
+            f"assert solve({source!r})\n"
         )
         return {"generated_solution.py": module, "test_generated_solution.py": tests}
 
@@ -226,7 +225,7 @@ class WorkflowRunner:
             for name, body in codegen.get("files", {}).items():
                 (Path(tmp) / name).write_text(body, "utf-8")
             result = subprocess.run(
-                [sys.executable, "-m", "pytest", "-q", "test_generated_solution.py"],
+                [sys.executable, "test_generated_solution.py"],
                 cwd=tmp,
                 capture_output=True,
                 text=True,
