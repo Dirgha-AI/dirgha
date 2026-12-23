@@ -11,6 +11,8 @@ import type { PushTokenStore } from "../push/store.ts";
 import type { Router } from "./router.ts";
 import type { PairingDeps } from "../pairing/service.ts";
 import type { StepUpVerifier } from "../approvals/service.ts";
+import type { LoginLockout } from "../auth/lockout.ts";
+import type { ApprovalStepUpLockout } from "../approvals/stepup-lockout.ts";
 
 export interface AppContext {
   config: AppConfig;
@@ -38,6 +40,14 @@ export interface AppContext {
    * step-up; it can only add a requirement on top of the session check.
    */
   stepUpVerifier?: StepUpVerifier;
+  /**
+   * Process-wide login lockout shared by the login/step-up routes and the
+   * workspace administrative unlock route so an unlock also clears the
+   * in-memory bucket, not only the SQLite row.
+   */
+  loginLockout?: LoginLockout;
+  /** Process-wide approval step-up lockout shared by approval routes and unlock. */
+  approvalStepUpLockout?: ApprovalStepUpLockout;
 }
 
 export type Query = Record<string, string>;

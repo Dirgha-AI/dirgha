@@ -172,6 +172,25 @@ export class LoginLockout {
       this.reportOnce("clear", bucketKey, error);
     }
   }
+
+  /**
+   * Clear one bucket for an explicit administrative unlock and report whether
+   * the durable store accepted the delete. The in-memory state is always
+   * dropped, but a store failure returns `false` so the caller can fail the
+   * unlock instead of claiming a lockout was removed while the row remains.
+   */
+  clearDurable(bucketKey: string): boolean {
+    this.memory.delete(bucketKey);
+    this.hydrated.delete(bucketKey);
+    if (!this.store) return true;
+    try {
+      this.store.clear(bucketKey);
+      return true;
+    } catch (error) {
+      this.reportOnce("clear", bucketKey, error);
+      return false;
+    }
+  }
 }
 
 /** Repository-backed store; the repository owns the SQL, this is only the adapter. */
