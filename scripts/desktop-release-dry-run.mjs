@@ -414,7 +414,11 @@ if (manifestToValidate) {
 const workflowPath = resolve(repoRoot, ".github", "workflows", "desktop-release.yml");
 const workflow = readFileSync(workflowPath, "utf8");
 const workflowFragments = [
-  ["tag trigger", 'tags: ["desktop-v*"]'],
+  ["tag trigger", 'tags: ["desktop-v*", "desktop-preview-v*"]'],
+  ["preview tag trigger", "desktop-preview-v*"],
+  ["unsigned preview mode", "unsigned-preview"],
+  ["preview validator flag", "--preview"],
+  ["build provenance attestation", "attest-build-provenance"],
   ["workflow_dispatch", "workflow_dispatch:"],
   ["dry-run input", "dry_run:"],
   ["dry-run job", "desktop-release-dry-run.mjs"],

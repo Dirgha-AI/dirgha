@@ -113,10 +113,15 @@ npm run tauri:build   # Build standalone native installer (.msi / .exe)
 
 ## Release builds (Tauri)
 
-Releases are cut from a `desktop-v*` tag by `.github/workflows/desktop-release.yml`.
-The pipeline **fails closed**: a tag build never produces an unsigned installer.
-The full runbook (manifest/update-feed format, exact offline dry-run commands,
-secrets, proven-vs-unproven matrix and gap list) is in
+Releases are cut from a `desktop-v*` tag (production signed) or a
+`desktop-preview-v*` tag (unsigned preview with a signed updater manifest) by
+`.github/workflows/desktop-release.yml`. The production pipeline **fails
+closed**: a `desktop-v*` tag build never produces an unsigned installer.
+Unsigned previews are an explicit separate tag prefix that requires only the
+Tauri updater signing key; see the first-run and verification steps in
+[`docs/desktop/RELEASE.md`](../docs/desktop/RELEASE.md). The full runbook
+(manifest/update-feed format, exact offline dry-run commands, secrets,
+proven-vs-unproven matrix and gap list) is in
 [`docs/desktop/RELEASE.md`](../docs/desktop/RELEASE.md).
 
 ### Production prerequisites (exact secrets)
@@ -147,6 +152,32 @@ is deliberately excluded until Debian signing and verification are wired.
 > and validates the updater overlay and imports the Windows PFX into a
 > certificate-thumbprint overlay; those paths still require a credentialed
 > runner to prove them. See `docs/KNOWN-LIMITS.md` for remaining limits.
+
+### Unsigned preview releases (`desktop-preview-v*`)
+
+No paid certificates are required for a preview. `desktop/scripts/validate-release-environment.py --platform <macos|windows|linux> --preview`
+requires only `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_UPDATER_PUBLIC_KEY`; the
+platform certificate requirements (`APPLE_*`, `WINDOWS_CERTIFICATE*`,
+`LINUX_GPG_*`, `APPIMAGETOOL_SIGN_PASSPHRASE`) are skipped and the validator
+names what stays unsigned. The workflow still builds the sidecar, verifies the
+bundles, writes `SHA256SUMS.txt`, generates the manifest and updater feed, signs
+both with the updater key, and attaches them plus `updater.pubkey` and GitHub
+build provenance attestations to the draft release.
+
+Preview installers are **unsigned** (no Windows Authenticode, macOS Developer
+ID/notarization or Linux GPG/AppImage signature). First-run steps:
+
+- **Windows:** SmartScreen → **More info → Run anyway**.
+- **macOS:** right-click the app → **Open**, or
+  `xattr -d com.apple.quarantine /Applications/Dirgha.app`.
+
+Verify downloads with `sha256sum -c SHA256SUMS.txt` (or `shasum -a 256 -c`),
+the signed manifest via `node desktop/scripts/verify-updater-signature.mjs
+--manifest release-manifest.json --feed latest.json --artifacts-dir .`, and
+`gh attestation verify <installer> --repo Dirgha-AI/dirgha`. The signed
+`release-manifest.json` and `latest.json` are the feeds the desktop update card
+and Tauri updater verify against `updater.pubkey`. Full details:
+[`docs/desktop/RELEASE.md`](../docs/desktop/RELEASE.md).
 
 ### Unsigned drafts (manual runs only)
 
