@@ -228,6 +228,13 @@ boundaries and benchmark plan.
   manages a local roster in `~/.dirgha/avatars.json`;
   `dirgha avatar computer <id|name> [--dir <path>] [--json]` provisions a
   dedicated local working directory with `.dirgha-computer.json` metadata.
+  `dirgha team list|show|members|roles` reads workspace teams, their members
+  and the control-plane role matrix, and `dirgha team members invite|remove`
+  changes team membership; it connects with `--url`, `--token` and
+  `--workspace` (or `DIRGHA_CONTROL_PLANE_URL`, `DIRGHA_CONTROL_PLANE_TOKEN`,
+  `DIRGHA_WORKSPACE_ID`), and every write is the same route the console calls.
+  Team writes need workspace role `approver`; roles themselves have no write
+  route and `dirgha team roles` only prints the matrix.
 - **Web console:** the Avatars section lists and manages Avatars (create with
   template picker, edit instructions, pause/resume, delete); the Automations
   section binds a routine to an Avatar and shows run timelines from the durable
