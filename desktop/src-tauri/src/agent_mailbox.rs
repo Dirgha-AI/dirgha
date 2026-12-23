@@ -88,6 +88,20 @@ fn cli_executable_name() -> &'static str {
     }
 }
 
+/// Every bundled CLI filename on this platform, in resolution order.
+///
+/// A prebuilt single-file CLI is `dirgha.exe` on Windows; the bundled Node CLI
+/// ships a `dirgha.cmd` shim there (Node 24 has no single-file SEA builder) and
+/// a `dirgha` shell script elsewhere. `CreateProcess` runs the `.cmd` by path,
+/// so both spawn through the same `Command::new`.
+fn cli_executable_names() -> &'static [&'static str] {
+    if cfg!(windows) {
+        &["dirgha.exe", "dirgha.cmd"]
+    } else {
+        &["dirgha"]
+    }
+}
+
 /// `DIRGHA_CLI_PATH`, when it names something. An empty value means "unset",
 /// not "run the current directory", so it falls through to the other sources.
 fn explicit_cli_path() -> Option<PathBuf> {
@@ -104,28 +118,30 @@ fn explicit_cli_path() -> Option<PathBuf> {
 /// `Contents/MacOS`), and under `../lib/<product name>` on Linux, where the
 /// product name is the executable's own name lowercased.
 fn packaged_cli_candidates(executable: &Path) -> Vec<PathBuf> {
-    let name = cli_executable_name();
     let Some(dir) = executable.parent() else {
         return Vec::new();
     };
-    let mut candidates = vec![dir.join("app-server").join(name)];
-    if let Some(prefix) = dir.parent() {
-        candidates.push(prefix.join("Resources").join("app-server").join(name));
-        let product = executable
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().to_lowercase())
-            .filter(|stem| !stem.is_empty());
-        if let Some(product) = product {
-            candidates.push(
-                prefix
-                    .join("lib")
-                    .join(product)
-                    .join("app-server")
-                    .join(name),
-            );
+    let mut candidates = Vec::new();
+    for name in cli_executable_names() {
+        candidates.push(dir.join("app-server").join(name));
+        if let Some(prefix) = dir.parent() {
+            candidates.push(prefix.join("Resources").join("app-server").join(name));
+            let product = executable
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().to_lowercase())
+                .filter(|stem| !stem.is_empty());
+            if let Some(product) = product {
+                candidates.push(
+                    prefix
+                        .join("lib")
+                        .join(product)
+                        .join("app-server")
+                        .join(name),
+                );
+            }
         }
+        candidates.push(dir.join("Resources").join("app-server").join(name));
     }
-    candidates.push(dir.join("Resources").join("app-server").join(name));
     candidates
 }
 
@@ -240,6 +256,26 @@ mod tests {
 
         assert_eq!(resolved, bundled.to_string_lossy().into_owned());
         assert_ne!(resolved, CLI_BINARY);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// D-14: the bundled Node CLI is a `dirgha.cmd` shim on Windows and the
+    /// `dirgha` script elsewhere; the resolver must find that launcher when no
+    /// prebuilt single-file executable sits beside it.
+    #[test]
+    fn bundled_node_launcher_is_resolved_beside_the_app_server() {
+        let dir = scratch_dir("node-launcher");
+        let executable = dir.join("Dirgha");
+        let expected = executable
+            .parent()
+            .expect("executable dir")
+            .join("app-server")
+            .join(cli_executable_names().last().expect("a launcher name"));
+        fs::create_dir_all(expected.parent().expect("app-server dir"))
+            .expect("app-server directory");
+        fs::write(&expected, b"@echo off\r\n").expect("launcher stand-in");
+
+        assert_eq!(first_existing(&executable), Some(expected));
         let _ = fs::remove_dir_all(&dir);
     }
 
