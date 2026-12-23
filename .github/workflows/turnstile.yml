@@ -1,0 +1,103 @@
+# Turnstile — one heavy job at a time, on GitHub Actions.
+#
+# Replaces the dirgha-server flock turnstile while the server is down. Heavy
+# jobs (cargo build, tauri build, e2e, npm ci, full suites) are dispatched
+# here; light edits never queue.
+#
+# Dispatch:
+#   gh workflow run turnstile.yml -R Dirgha-AI/dirgha \
+#     -f job=dirgha-ts-tests-sanc116 -f ref=<branch-or-sha> -f kind=node \
+#     -f command='npm ci && npm test'
+#
+# Queue rule: the concurrency group keeps one run in progress and one pending.
+# A third dispatch cancels the pending one, so dispatch the next heavy job only
+# once the previous run shows "in progress" (or "completed"):
+#   gh run list -R Dirgha-AI/dirgha -w turnstile.yml --limit 5
+#
+# kind picks the setup: node (node 24 + npm 11), rust (stable toolchain),
+# tauri (rust + Linux webkit/gtk prerequisites), e2e (tauri + xvfb + tauri-driver).
+
+name: Turnstile
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Job label (run name and log header)"
+        required: true
+        type: string
+      ref:
+        description: "Git ref to check out (branch, tag or sha)"
+        required: true
+        type: string
+      kind:
+        description: "Setup profile"
+        required: true
+        default: node
+        type: choice
+        options:
+          - node
+          - rust
+          - tauri
+          - e2e
+      command:
+        description: "Shell command to run"
+        required: true
+        type: string
+      timeout_minutes:
+        description: "Job timeout in minutes (max 120)"
+        required: false
+        default: "45"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: turnstile
+  cancel-in-progress: false
+
+jobs:
+  run:
+    name: ${{ inputs.job }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ fromJSON(inputs.timeout_minutes) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: inputs.kind != 'rust'
+        with:
+          node-version: 24
+      - name: Use npm 11
+        if: inputs.kind != 'rust'
+        run: npm install -g npm@11
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: inputs.kind != 'node'
+      - name: Install Linux native prerequisites
+        if: inputs.kind == 'tauri' || inputs.kind == 'e2e'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config libssl-dev libgtk-3-dev librsvg2-dev \
+            libayatana-appindicator3-dev libwebkit2gtk-4.1-dev \
+            webkit2gtk-driver xvfb
+      - name: Install tauri-driver
+        if: inputs.kind == 'e2e'
+        run: cargo install tauri-driver --locked
+      - name: Run job
+        env:
+          TURNSTILE_JOB: ${{ inputs.job }}
+          TURNSTILE_REF: ${{ inputs.ref }}
+          TURNSTILE_COMMAND: ${{ inputs.command }}
+          DIRGHA_NO_UPDATE_CHECK: '1'
+          DIRGHA_TELEMETRY: '0'
+        run: |
+          echo "== turnstile job: $TURNSTILE_JOB"
+          echo "== ref: $TURNSTILE_REF"
+          echo "== kind: ${{ inputs.kind }}"
+          echo "== started: $(date -u +%FT%TZ)"
+          bash -euo pipefail -c "$TURNSTILE_COMMAND"
+          echo "== finished: $(date -u +%FT%TZ)"
