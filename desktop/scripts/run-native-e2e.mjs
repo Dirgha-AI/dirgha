@@ -21,7 +21,13 @@ import { fileURLToPath } from "node:url";
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const artifactsRoot = join(desktopRoot, "test-results", "native");
 const harnessPath = join(desktopRoot, "e2e", "nativeHarness.ts");
-const appBinary = join(desktopRoot, "src-tauri", "target", "release", "dirgha-desktop");
+const appBinary = join(
+  desktopRoot,
+  "src-tauri",
+  "target",
+  "release",
+  process.platform === "win32" ? "dirgha-desktop.exe" : "dirgha-desktop",
+);
 const playwrightCli = join(
   desktopRoot,
   "node_modules",
@@ -40,19 +46,24 @@ const skipBuild = args.has("--skip-build");
 if (args.has("--help")) {
   console.log(`Usage: node scripts/run-native-e2e.mjs [--rebuild] [--skip-build]
 
-Runs the Linux-native Tauri WebKitWebDriver smoke. The script builds the web
-frontend and release binary when missing, starts tauri-driver, runs the Playwright
-native project, and writes JSON/screenshots under desktop/test-results/native/.
+Runs the native Tauri smoke (WebKitWebDriver on Linux, msedgedriver on Windows).
+The script builds the web frontend and release binary when missing, starts
+tauri-driver, runs the Playwright native project, and writes JSON/screenshots
+under desktop/test-results/native/.
 
 Options:
   --rebuild       Force npm run build:web and npm run tauri -- build --no-bundle.
-  --skip-build    Reuse desktop/src-tauri/target/release/dirgha-desktop.
+  --skip-build    Reuse desktop/src-tauri/target/release/dirgha-desktop(.exe).
   --stub-self-test  Validate only the local stdio stub (never a native pass).
 
 Linux prerequisites: Node 22.6+, npm, Rust, tauri-driver, WebKitWebDriver,
 webkit2gtk development libraries, and xvfb-run when no display is available.
 Install tauri-driver with: cargo install tauri-driver --locked
 Debian/Ubuntu packages: webkit2gtk-driver xvfb libwebkit2gtk-4.1-dev
+
+Windows prerequisites: Node 22.6+, npm, Rust, tauri-driver, the WebView2
+runtime, and msedgedriver matching the WebView2 version (set MSEDGEDRIVER to
+msedgedriver.exe, or place it on PATH).
 `);
   process.exit(0);
 }
@@ -80,7 +91,12 @@ function executable(name, environmentVariable) {
   });
   if (!located.error && located.status === 0 && located.stdout.trim()) return name;
   if (name === "tauri-driver") {
-    const cargoBinary = join(homedir(), ".cargo", "bin", "tauri-driver");
+    const cargoBinary = join(
+      homedir(),
+      ".cargo",
+      "bin",
+      process.platform === "win32" ? "tauri-driver.exe" : "tauri-driver",
+    );
     if (existsSync(cargoBinary)) return cargoBinary;
   }
   return null;
@@ -102,9 +118,10 @@ function commandOutput(command, args, cwd) {
 function prerequisites() {
   const blockers = [];
   const versions = { platform: process.platform };
-  if (process.platform !== "linux") {
+  if (process.platform !== "linux" && process.platform !== "win32") {
     blockers.push(
-      "this native harness requires Linux (tauri-driver + WebKitWebDriver); " +
+      "this native harness supports Linux (tauri-driver + WebKitWebDriver) " +
+        "and Windows (tauri-driver + msedgedriver); " +
         "a web-host Playwright run is not a substitute",
     );
   }
@@ -122,17 +139,29 @@ function prerequisites() {
   if (!versions.npm) blockers.push("npm is unavailable");
   if (!versions.cargo) blockers.push("cargo is unavailable");
   versions.tauriDriver = executable("tauri-driver", "TAURI_DRIVER");
-  versions.webKitWebDriver = executable(
-    "WebKitWebDriver",
-    "WEBKIT_WEB_DRIVER",
-  );
-  if (!versions.tauriDriver) {
-    blockers.push("tauri-driver is unavailable (cargo install tauri-driver --locked)");
-  }
-  if (!versions.webKitWebDriver) {
-    blockers.push(
-      "WebKitWebDriver is unavailable (Debian/Ubuntu: apt-get install webkit2gtk-driver)",
+  if (process.platform === "win32") {
+    versions.edgeDriver = executable("msedgedriver", "MSEDGEDRIVER");
+    if (!versions.tauriDriver) {
+      blockers.push("tauri-driver is unavailable (cargo install tauri-driver --locked)");
+    }
+    if (!versions.edgeDriver) {
+      blockers.push(
+        "msedgedriver is unavailable (set MSEDGEDRIVER to msedgedriver.exe matching WebView2)",
+      );
+    }
+  } else {
+    versions.webKitWebDriver = executable(
+      "WebKitWebDriver",
+      "WEBKIT_WEB_DRIVER",
     );
+    if (!versions.tauriDriver) {
+      blockers.push("tauri-driver is unavailable (cargo install tauri-driver --locked)");
+    }
+    if (!versions.webKitWebDriver) {
+      blockers.push(
+        "WebKitWebDriver is unavailable (Debian/Ubuntu: apt-get install webkit2gtk-driver)",
+      );
+    }
   }
   if (process.platform === "linux") {
     const pkgConfig = executable("pkg-config");
@@ -231,10 +260,11 @@ async function runNative() {
     if (rebuild || (!skipBuild && (!existsSync(appBinary) || !existsSync(join(desktopRoot, "dist", "index.html"))))) {
       if (skipBuild) throw new Error("--skip-build was set but the release app is missing");
       commands.push("npm run build:web");
+      const webBuild = npmInvocation(["run", "build:web"]);
       const webBuildStatus = await runLogged(
         "build-web",
-        "npm",
-        ["run", "build:web"],
+        webBuild.command,
+        webBuild.args,
         desktopRoot,
         process.env,
         15 * 60_000,
@@ -259,10 +289,11 @@ async function runNative() {
         throw new Error(`prepare-sidecar.mjs failed with exit code ${sidecarStatus}`);
       }
       commands.push("npm run tauri -- build --no-bundle");
+      const tauriBuild = npmInvocation(["run", "tauri", "--", "build", "--no-bundle"]);
       const tauriBuildStatus = await runLogged(
         "build-tauri",
-        "npm",
-        ["run", "tauri", "--", "build", "--no-bundle"],
+        tauriBuild.command,
+        tauriBuild.args,
         desktopRoot,
         process.env,
         15 * 60_000,
@@ -279,7 +310,9 @@ async function runNative() {
     let nativePort = await freePort();
     while (nativePort === Number(new URL(driverUrl).port)) nativePort = await freePort();
     const driverArgs = ["--port", new URL(driverUrl).port, "--native-port", String(nativePort)];
-    if (process.env.WEBKIT_WEB_DRIVER) {
+    if (process.platform === "win32") {
+      driverArgs.push("--native-driver", checks.versions.edgeDriver);
+    } else if (process.env.WEBKIT_WEB_DRIVER) {
       driverArgs.push("--native-driver", process.env.WEBKIT_WEB_DRIVER);
     }
     const driverCommand = checks.versions.tauriDriver;
@@ -392,7 +425,11 @@ function preparePaths(runDir) {
     artifactDir: join(runDir, "evidence"),
     statePath: join(runDir, "stub-state.json"),
     requestLog: join(runDir, "stub-requests.jsonl"),
-    wrapper: join(runDir, "bin", "native-stub"),
+    wrapper: join(
+      runDir,
+      "bin",
+      process.platform === "win32" ? "native-stub.cmd" : "native-stub",
+    ),
   };
   for (const directory of [
     paths.home,
@@ -406,17 +443,37 @@ function preparePaths(runDir) {
     join(paths.workspace, "README.md"),
     "Isolated workspace for the Dirgha native Tauri smoke.\n",
   );
-  writeFileSync(
-    paths.wrapper,
-    `#!/bin/sh\nexec ${shellQuote(process.execPath)} --experimental-strip-types ${shellQuote(harnessPath)} --stub\n`,
-  );
-  chmodSync(paths.wrapper, 0o755);
+  if (process.platform === "win32") {
+    writeFileSync(
+      paths.wrapper,
+      `@echo off\r\n"${process.execPath}" --experimental-strip-types "${harnessPath}" --stub\r\n`,
+    );
+  } else {
+    writeFileSync(
+      paths.wrapper,
+      `#!/bin/sh\nexec ${shellQuote(process.execPath)} --experimental-strip-types ${shellQuote(harnessPath)} --stub\n`,
+    );
+    chmodSync(paths.wrapper, 0o755);
+  }
   return paths;
 }
 
 function runtimeEnv(paths) {
+  const windowsHome = {
+    ...(process.platform === "win32"
+      ? {
+          USERPROFILE: paths.home,
+          APPDATA: join(paths.home, "AppData", "Roaming"),
+          LOCALAPPDATA: join(paths.home, "AppData", "Local"),
+        }
+      : {}),
+  };
+  for (const directory of Object.values(windowsHome)) {
+    mkdirSync(directory, { recursive: true });
+  }
   return {
     ...process.env,
+    ...windowsHome,
     HOME: paths.home,
     XDG_CONFIG_HOME: join(paths.home, ".config"),
     XDG_DATA_HOME: join(paths.home, ".local", "share"),
@@ -440,6 +497,17 @@ function runtimeEnv(paths) {
 
 function shellQuote(value) {
   return `'${value.replaceAll(`'`, `'\\''`)}'`;
+}
+
+function npmInvocation(args) {
+  if (process.platform === "win32") {
+    const npmCli = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+    if (existsSync(npmCli)) {
+      return { command: process.execPath, args: [npmCli, ...args] };
+    }
+    return { command: "cmd.exe", args: ["/d", "/s", "/c", "npm", ...args] };
+  }
+  return { command: "npm", args };
 }
 
 async function freePort() {
@@ -499,28 +567,33 @@ async function startDriver(
   throw new Error(`tauri-driver did not become ready: ${logTail(logPath)}`);
 }
 
+function killProcessTree(child, signal) {
+  if (!child?.pid) return;
+  if (process.platform === "win32") {
+    spawnSync("taskkill.exe", ["/pid", String(child.pid), "/T", "/F"], {
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    return;
+  }
+  process.kill(-child.pid, signal);
+}
+
 async function stopProcess(child, logPath) {
   if (!child || child.exitCode !== null) return;
   try {
-    if (process.platform !== "win32" && child.pid) {
-      process.kill(-child.pid, "SIGTERM");
-    } else {
-      child.kill("SIGTERM");
-    }
+    killProcessTree(child, "SIGTERM");
   } catch {
     // Already gone.
   }
+  if (child.exitCode !== null) return;
   const exited = await Promise.race([
     new Promise((resolveExit) => child.once("exit", resolveExit)),
     new Promise((resolveTimeout) => setTimeout(resolveTimeout, 5000)),
   ]);
   if (exited === undefined && child.exitCode === null) {
     try {
-      if (process.platform !== "win32" && child.pid) {
-        process.kill(-child.pid, "SIGKILL");
-      } else {
-        child.kill("SIGKILL");
-      }
+      killProcessTree(child, "SIGKILL");
     } catch {
       // Already gone.
     }
@@ -566,11 +639,7 @@ function runLogged(
       if (settled) return;
       settled = true;
       try {
-        if (process.platform !== "win32" && child.pid) {
-          process.kill(-child.pid, "SIGKILL");
-        } else {
-          child.kill("SIGKILL");
-        }
+        killProcessTree(child, "SIGKILL");
       } catch {
         // Already gone.
       }

@@ -307,10 +307,47 @@ fn apply_linux_memory_env_defaults() {
     }
 }
 
+/// wry's default WebView2 arguments, which are dropped when `additionalBrowserArgs`
+/// is set explicitly (see tauri-utils `WindowConfig::additional_browser_args`).
+#[cfg(any(target_os = "windows", test))]
+const WRY_DEFAULT_WEBVIEW2_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+
+/// Merge `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` into the window's WebView2 browser
+/// arguments. msedgedriver injects `--remote-debugging-port` through that variable,
+/// but WebView2 Runtime 150+ ignores it in elevated host processes (GitHub-hosted
+/// Windows runners); arguments passed through the WebView2 API still apply.
+#[cfg(any(target_os = "windows", test))]
+fn merge_windows_browser_args(
+    configured: Option<&str>,
+    environment: Option<&str>,
+) -> Option<String> {
+    let environment = environment?.trim();
+    if environment.is_empty() {
+        return None;
+    }
+    let configured = configured.map(str::trim).filter(|value| !value.is_empty());
+    Some(match configured {
+        Some(configured) => format!("{configured} {environment}"),
+        None => format!("{WRY_DEFAULT_WEBVIEW2_ARGS} {environment}"),
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
     apply_linux_memory_env_defaults();
+
+    let mut context = tauri::generate_context!();
+    #[cfg(target_os = "windows")]
+    if let Some(environment) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok() {
+        for window in &mut context.config_mut().app.windows {
+            window.additional_browser_args = merge_windows_browser_args(
+                window.additional_browser_args.as_deref(),
+                Some(environment.as_str()),
+            );
+        }
+    }
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -368,7 +405,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to build DeepCode desktop");
 
     app.run(|app_handle, event| {
@@ -395,5 +432,19 @@ mod tests {
         for (key, _) in defaults {
             assert!(!key.starts_with("WEBKIT_"), "unexpected WebKit override: {key}");
         }
+    }
+
+    #[test]
+    fn windows_browser_args_forward_webview2_automation_flags() {
+        let env = "--allow-pre-commit-input --remote-debugging-port=0 --test-type=webdriver";
+        let merged = merge_windows_browser_args(None, Some(env)).expect("merged");
+        assert!(merged.starts_with(WRY_DEFAULT_WEBVIEW2_ARGS));
+        assert!(merged.ends_with(env));
+        assert_eq!(
+            merge_windows_browser_args(Some("--existing"), Some(env)).as_deref(),
+            Some(format!("--existing {env}").as_str())
+        );
+        assert_eq!(merge_windows_browser_args(None, Some("   ")), None);
+        assert_eq!(merge_windows_browser_args(Some("--existing"), None), None);
     }
 }
