@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **The CLI telemetry page now matches the senders, and a gate keeps it that way.**
+  `docs/privacy/CLI-TELEMETRY.md` and `docs/security/DATA-FLOW.md` corrected: audit
+  sync is a real egress (on while logged in, ignores the telemetry toggle, carries
+  permission payloads with tool, action, resource path, decision, rules and masked
+  inputs) where `DATA-FLOW.md` had claimed "No automatic telemetry upload"; the
+  crash report never included doctor output; `tools/telemetry/` is documented but
+  does not exist. `scripts/check-telemetry-docs.mjs` fails on drift in both
+  directions — an undocumented sender, a claim outliving its sender, an omitted or
+  over-documented field, a dead call site, a dropped event, a page-only or
+  code-only host, a dead backticked path — with 10 failing fixtures and one
+  passing case. Docs only: nothing about what is collected changed.
+
 ### Added
 
 - **`dirgha team` CLI for workspace teams, members and roles.** `team list`
