@@ -3386,7 +3386,7 @@ mod tests {
             );
             if is_sidecar_tool && resp.error.is_some() {
                 let message = resp.error.as_ref().unwrap()["message"].as_str().unwrap();
-                assert!(message.contains("sidecar_") || message.contains("not found") || message.contains("DIRGHA_SAT_TRUSTED_PUBLIC_KEY"), "Unexpected sidecar error: {message}");
+                assert!(message.contains("sidecar_") || message.contains("not found") || message.contains("not_found") || message.contains("DIRGHA_SAT_TRUSTED_PUBLIC_KEY"), "Unexpected sidecar error: {message}");
                 continue;
             }
             let res = resp.result.expect("Expected result payload");
