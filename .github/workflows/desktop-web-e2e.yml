@@ -40,7 +40,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install app server runtime dependencies
-        run: python -m pip install --disable-pip-version-check loguru pydantic pydantic-settings pyyaml httpx aiohttp mcp json-repair
+        run: python -m pip install --disable-pip-version-check loguru pydantic pydantic-settings pyyaml httpx aiohttp mcp json-repair openai
       - name: Install desktop dependencies
         working-directory: desktop
         run: npm ci
