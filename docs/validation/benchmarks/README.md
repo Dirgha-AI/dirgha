@@ -190,10 +190,10 @@ What is still **not** wired: a real memory soak. The `smoke-scripts` job runs
 `node scripts/soak-memory.mjs --self-test` only, and no soak report is committed
 under this directory. The desktop memory ratchet
 (`desktop/scripts/check-memory-budget.mjs`) runs in
-`.github/workflows/desktop-memory.yml` on a self-hosted Linux host with the
-desktop already running (opt-in via `DESKTOP_MEMORY_GATE=1`); it gates
-regressions past the measured baseline, not the 250/350 MB targets, which
-remain ungated.
+`.github/workflows/desktop-memory.yml` on a hosted `ubuntu-latest` runner, which
+builds the binary, launches it under `xvfb-run` with the stdio stub sidecar and
+measures the live tree; it gates regressions past the measured baseline, not the
+250/350 MB targets, which remain ungated.
 
 ## Memory soak / leak sampler
 

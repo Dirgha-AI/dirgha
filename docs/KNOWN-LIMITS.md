@@ -272,11 +272,13 @@ records roughly 471 MB idle and 520–576 MB active against targets of 250 MB
 idle / 350 MB active. `scripts/soak-memory.mjs` can sample the desktop process
 tree for drift, but CI runs only its `--self-test`
 (`.github/workflows/ci.yml` `smoke-scripts`) and no soak report is committed.
-The memory ratchet (`desktop/scripts/check-memory-budget.mjs`) runs only on a
-self-hosted Linux host with the desktop already running
-(`.github/workflows/desktop-memory.yml`, opt-in via `DESKTOP_MEMORY_GATE=1`), and
-it fails regressions past the measured baseline (471/576 MB +10%), not the
-250/350 MB targets. The targets themselves stay ungated.
+The memory ratchet (`desktop/scripts/check-memory-budget.mjs`) runs on hosted
+`ubuntu-latest` in `.github/workflows/desktop-memory.yml`, which builds the
+binary, launches it under `xvfb-run` with the stdio stub sidecar and measures
+the live tree; it fails regressions past the measured baseline (471/576 MB
++10%), not the 250/350 MB targets. The targets themselves stay ungated, and a
+hosted measurement (stub sidecar, software rendering) is a floor on the
+recorded baseline rather than the same tree.
 
 ## Evaluation and benchmarks
 
