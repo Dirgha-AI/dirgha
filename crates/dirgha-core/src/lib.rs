@@ -1510,9 +1510,77 @@ pub struct AcceptanceScenarioResult {
     pub sensor_noise_std: f64,
     pub torque_limit_nm: f64,
     pub seed: u64,
+    /// Perturbations the sidecar measured back off the compiled model and control loop.
+    #[serde(default)]
+    pub applied_perturbations: Vec<String>,
+    /// Control steps in which the torque command was clipped to the scenario's limit.
+    #[serde(default)]
+    pub torque_clipped_steps: u32,
     pub passed: bool,
     pub peak_velocity_rad_s: f64,
     pub final_error_m: f64,
+}
+
+impl AcceptanceScenarioResult {
+    fn is_gating(&self) -> bool {
+        self.severity.eq_ignore_ascii_case("CRITICAL") || self.severity.eq_ignore_ascii_case("NON_CRITICAL")
+    }
+
+    fn is_signal(&self) -> bool {
+        self.severity.eq_ignore_ascii_case("SIGNAL")
+    }
+}
+
+/// Counts derived from the scenario list. The release gate reads only the gating
+/// severities; `SIGNAL` scenarios (seed variation) are reported separately.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScenarioTally {
+    total: u32,
+    passed: u32,
+    critical_failures: u32,
+    gating_scenarios: u32,
+    gating_passed: u32,
+    signal_scenarios: u32,
+    signal_failures: u32,
+}
+
+fn tally_scenarios(scenarios: &[AcceptanceScenarioResult]) -> ScenarioTally {
+    let mut tally = ScenarioTally {
+        total: scenarios.len() as u32,
+        passed: 0,
+        critical_failures: 0,
+        gating_scenarios: 0,
+        gating_passed: 0,
+        signal_scenarios: 0,
+        signal_failures: 0,
+    };
+    for scenario in scenarios {
+        if scenario.passed {
+            tally.passed += 1;
+        }
+        if scenario.is_gating() {
+            tally.gating_scenarios += 1;
+            if scenario.passed {
+                tally.gating_passed += 1;
+            } else if scenario.severity.eq_ignore_ascii_case("CRITICAL") {
+                tally.critical_failures += 1;
+            }
+        } else if scenario.is_signal() {
+            tally.signal_scenarios += 1;
+            if !scenario.passed {
+                tally.signal_failures += 1;
+            }
+        }
+    }
+    tally
+}
+
+fn seed_variation_verdict(signal_scenarios: u32, signal_failures: u32) -> String {
+    if signal_scenarios > 0 && signal_failures == 0 {
+        "STABLE_ACROSS_SEEDS".into()
+    } else {
+        "SEED_SENSITIVE".into()
+    }
 }
 
 /// Actionable punch-list item generated when a site acceptance scenario fails.
@@ -1534,6 +1602,11 @@ struct DossierSigningMaterial<'a> {
     total_scenarios: u32,
     passed_scenarios: u32,
     critical_failures: u32,
+    gating_scenarios: u32,
+    gating_passed: u32,
+    signal_scenarios: u32,
+    signal_failures: u32,
+    seed_variation_verdict: &'a str,
     coverage_pct: f64,
     wilson_ci_95: [f64; 2],
     safety_limit_rad_s: f64,
@@ -1553,6 +1626,11 @@ pub struct SiteAcceptanceDossier {
     pub total_scenarios: u32,
     pub passed_scenarios: u32,
     pub critical_failures: u32,
+    pub gating_scenarios: u32,
+    pub gating_passed: u32,
+    pub signal_scenarios: u32,
+    pub signal_failures: u32,
+    pub seed_variation_verdict: String,
     pub coverage_pct: f64,
     pub wilson_ci_95: [f64; 2],
     pub safety_limit_rad_s: f64,
@@ -1617,8 +1695,14 @@ impl SiteAcceptanceDossier {
             }
             if !scenario.severity.eq_ignore_ascii_case("CRITICAL")
                 && !scenario.severity.eq_ignore_ascii_case("NON_CRITICAL")
+                && !scenario.severity.eq_ignore_ascii_case("SIGNAL")
             {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "scenario severity is invalid"));
+            }
+            if scenario.applied_perturbations.is_empty()
+                || scenario.applied_perturbations.iter().any(|entry| entry.trim().is_empty())
+            {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "every scenario must record the perturbations it applied"));
             }
             if !scenario.mass_scale.is_finite()
                 || scenario.mass_scale <= 0.0
@@ -1655,10 +1739,10 @@ impl SiteAcceptanceDossier {
         Ok(())
     }
 
-    fn gate_verdict(expected_scenarios: u32, total_scenarios: u32, passed_scenarios: u32, critical_failures: u32) -> String {
+    fn gate_verdict(expected_scenarios: u32, total_scenarios: u32, gating_passed: u32, gating_scenarios: u32, critical_failures: u32) -> String {
         if critical_failures > 0 {
             "BLOCKED_CRITICAL_FAILURE".into()
-        } else if total_scenarios != expected_scenarios || passed_scenarios != expected_scenarios {
+        } else if total_scenarios != expected_scenarios || gating_scenarios == 0 || gating_passed != gating_scenarios {
             "BLOCKED_INCOMPLETE_OR_FAILED_MATRIX".into()
         } else {
             "PASS_GO_LIVE_APPROVED".into()
@@ -1674,6 +1758,11 @@ impl SiteAcceptanceDossier {
             total_scenarios: self.total_scenarios,
             passed_scenarios: self.passed_scenarios,
             critical_failures: self.critical_failures,
+            gating_scenarios: self.gating_scenarios,
+            gating_passed: self.gating_passed,
+            signal_scenarios: self.signal_scenarios,
+            signal_failures: self.signal_failures,
+            seed_variation_verdict: &self.seed_variation_verdict,
             coverage_pct: self.coverage_pct,
             wilson_ci_95: self.wilson_ci_95,
             safety_limit_rad_s: self.safety_limit_rad_s,
@@ -1682,7 +1771,7 @@ impl SiteAcceptanceDossier {
             scenarios: &self.scenarios,
             punch_list: &self.punch_list,
         };
-        let mut encoded = b"DIRGHA-SAT-DOSSIER-V3\0".to_vec();
+        let mut encoded = b"DIRGHA-SAT-DOSSIER-V4\0".to_vec();
         encoded.extend(serde_json::to_vec(&material)?);
         Ok(encoded)
     }
@@ -1708,13 +1797,12 @@ impl SiteAcceptanceDossier {
 
         let total_scenarios = u32::try_from(scenarios.len())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many acceptance scenarios"))?;
-        let passed_scenarios = scenarios.iter().filter(|scenario| scenario.passed).count() as u32;
-        let critical_failures = scenarios
-            .iter()
-            .filter(|scenario| !scenario.passed && scenario.severity.eq_ignore_ascii_case("CRITICAL"))
-            .count() as u32;
+        let tally = tally_scenarios(&scenarios);
+        let passed_scenarios = tally.passed;
+        let critical_failures = tally.critical_failures;
         let coverage_pct = total_scenarios as f64 * 100.0 / expected_scenarios as f64;
-        let gate_verdict = Self::gate_verdict(expected_scenarios, total_scenarios, passed_scenarios, critical_failures);
+        let gate_verdict = Self::gate_verdict(expected_scenarios, total_scenarios, tally.gating_passed, tally.gating_scenarios, critical_failures);
+        let seed_variation_verdict = seed_variation_verdict(tally.signal_scenarios, tally.signal_failures);
 
         fs::create_dir_all(key_directory)?;
         harden_private_paths(&[], &[key_directory.to_path_buf()])?;
@@ -1760,6 +1848,11 @@ impl SiteAcceptanceDossier {
             total_scenarios,
             passed_scenarios,
             critical_failures,
+            gating_scenarios: tally.gating_scenarios,
+            gating_passed: tally.gating_passed,
+            signal_scenarios: tally.signal_scenarios,
+            signal_failures: tally.signal_failures,
+            seed_variation_verdict,
             coverage_pct,
             wilson_ci_95,
             safety_limit_rad_s,
@@ -1796,17 +1889,18 @@ impl SiteAcceptanceDossier {
             return false;
         }
         let total_scenarios = self.scenarios.len() as u32;
-        let passed_scenarios = self.scenarios.iter().filter(|scenario| scenario.passed).count() as u32;
-        let critical_failures = self.scenarios
-            .iter()
-            .filter(|scenario| !scenario.passed && scenario.severity.eq_ignore_ascii_case("CRITICAL"))
-            .count() as u32;
+        let tally = tally_scenarios(&self.scenarios);
         let coverage_pct = total_scenarios as f64 * 100.0 / self.expected_scenarios as f64;
         if self.total_scenarios != total_scenarios
-            || self.passed_scenarios != passed_scenarios
-            || self.critical_failures != critical_failures
+            || self.passed_scenarios != tally.passed
+            || self.critical_failures != tally.critical_failures
+            || self.gating_scenarios != tally.gating_scenarios
+            || self.gating_passed != tally.gating_passed
+            || self.signal_scenarios != tally.signal_scenarios
+            || self.signal_failures != tally.signal_failures
+            || self.seed_variation_verdict != seed_variation_verdict(tally.signal_scenarios, tally.signal_failures)
             || self.coverage_pct != coverage_pct
-            || self.gate_verdict != Self::gate_verdict(self.expected_scenarios, total_scenarios, passed_scenarios, critical_failures)
+            || self.gate_verdict != Self::gate_verdict(self.expected_scenarios, total_scenarios, tally.gating_passed, tally.gating_scenarios, tally.critical_failures)
         {
             return false;
         }
@@ -1835,7 +1929,9 @@ impl SiteAcceptanceDossier {
              - **Customer Site:** `{}`\n\
              - **Robot Embodiment:** `{}`\n\
              - **Release Gate Verdict:** **`{}`**\n\
+             - **Gating Scenarios:** `{}/{}` passed (CRITICAL + NON_CRITICAL)\n\
              - **Scenario Pass Rate:** `{}/{}` (`{:.1}%` coverage)\n\
+             - **Seed Variation Signal:** `{}/{}` passed — **`{}`** (reported, not gating)\n\
              - **Wilson 95% Confidence Interval:** `[{:.4}, {:.4}]`\n\
              - **Effective Safety Limit:** `{:.4} rad/s`\n\
              - **Sidecar Evidence BLAKE3:** `{}`\n\
@@ -1845,15 +1941,20 @@ impl SiteAcceptanceDossier {
              - **Ed25519 Signature:** `{}`\n\n\
              > *Safety Disclaimer: Dirgha Acceptance is a deterministic engineering and commissioning verification aid, not a certified safety function under ISO 10218-1/2 or ISO/TS 15066.*\n\n\
              ## 1. Scenario Perturbation Matrix\n\n\
-             | ID | Category | Severity | Description | Mass | Noise | Peak Vel (rad/s) | EEF Error (m) | Status |\n\
-             | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n",
+             | ID | Category | Severity | Description | Applied | Mass | Noise | Peak Vel (rad/s) | EEF Error (m) | Status |\n\
+             | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n",
             self.dossier_id,
             self.site_name,
             self.robot_id,
             self.gate_verdict,
+            self.gating_passed,
+            self.gating_scenarios,
             self.passed_scenarios,
             self.total_scenarios,
             self.coverage_pct,
+            self.signal_scenarios.saturating_sub(self.signal_failures),
+            self.signal_scenarios,
+            self.seed_variation_verdict,
             self.wilson_ci_95[0],
             self.wilson_ci_95[1],
             self.safety_limit_rad_s,
@@ -1866,11 +1967,12 @@ impl SiteAcceptanceDossier {
 
         for s in &self.scenarios {
             md.push_str(&format!(
-                "| `{}` | `{}` | `{}` | {} | `{:.2}x` | `{:.3}` | `{:.4}` | `{:.4}` | **{}** |\n",
+                "| `{}` | `{}` | `{}` | {} | `{}` | `{:.2}x` | `{:.3}` | `{:.4}` | `{:.4}` | **{}** |\n",
                 s.scenario_id,
                 s.category,
                 s.severity,
                 s.description,
+                s.applied_perturbations.join(", "),
                 s.mass_scale,
                 s.sensor_noise_std,
                 s.peak_velocity_rad_s,
@@ -1907,11 +2009,12 @@ impl SiteAcceptanceDossier {
             .iter()
             .map(|s| {
                 format!(
-                    "<tr><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td><td>{:.2}x</td><td>{:.4} rad/s</td><td>{:.4} m</td><td><strong>{}</strong></td></tr>",
+                    "<tr><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{:.2}x</td><td>{:.4} rad/s</td><td>{:.4} m</td><td><strong>{}</strong></td></tr>",
                     escape_html_text(&s.scenario_id),
                     escape_html_text(&s.category),
                     escape_html_text(&s.severity),
                     escape_html_text(&s.description),
+                    escape_html_text(&s.applied_perturbations.join(", ")),
                     s.mass_scale,
                     s.peak_velocity_rad_s,
                     s.final_error_m,
@@ -1924,16 +2027,21 @@ impl SiteAcceptanceDossier {
             "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\"/><title>Dirgha SAT Sign-Off — {}</title>\
              <style>body{{font-family:system-ui,sans-serif;margin:24px;color:#111827;}}table{{width:100%;border-collapse:collapse;font-size:13px;margin-top:12px;}}th,td{{border:1px solid #d1d5db;padding:8px;text-align:left;}}th{{background:#f3f4f6;}}code{{font-family:monospace;background:#f3f4f6;padding:2px 4px;border-radius:4px;}}</style></head>\
              <body><h1>Dirgha Site Acceptance Testing (SAT) Dossier — <code>{}</code></h1>\
-             <p><strong>Robot:</strong> <code>{}</code> · <strong>Verdict:</strong> <code>{}</code> · <strong>Pass Rate:</strong> {}/{} · <strong>Wilson 95% CI:</strong> [{:.4}, {:.4}] · <strong>Safety Limit:</strong> {:.4} rad/s</p>\
+             <p><strong>Robot:</strong> <code>{}</code> · <strong>Verdict:</strong> <code>{}</code> · <strong>Gating:</strong> {}/{} · <strong>Pass Rate:</strong> {}/{} · <strong>Seed Variation Signal:</strong> {}/{} <code>{}</code> (reported, not gating) · <strong>Wilson 95% CI:</strong> [{:.4}, {:.4}] · <strong>Safety Limit:</strong> {:.4} rad/s</p>\
              <p><strong>BLAKE3:</strong> <code>{}</code><br/><strong>Sidecar Evidence BLAKE3:</strong> <code>{}</code><br/><strong>Ed25519 Signature:</strong> <code>{}</code></p>\
-             <table><thead><tr><th>ID</th><th>Category</th><th>Severity</th><th>Scenario</th><th>Mass</th><th>Peak Vel</th><th>Final Error</th><th>Verdict</th></tr></thead><tbody>{}</tbody></table>\
+             <table><thead><tr><th>ID</th><th>Category</th><th>Severity</th><th>Scenario</th><th>Applied</th><th>Mass</th><th>Peak Vel</th><th>Final Error</th><th>Verdict</th></tr></thead><tbody>{}</tbody></table>\
              </body></html>",
             escape_html_text(&self.site_name),
             escape_html_text(&self.site_name),
             escape_html_text(&self.robot_id),
             escape_html_text(&self.gate_verdict),
+            self.gating_passed,
+            self.gating_scenarios,
             self.passed_scenarios,
             self.total_scenarios,
+            self.signal_scenarios.saturating_sub(self.signal_failures),
+            self.signal_scenarios,
+            escape_html_text(&self.seed_variation_verdict),
             self.wilson_ci_95[0],
             self.wilson_ci_95[1],
             self.safety_limit_rad_s,
@@ -2349,6 +2457,8 @@ mod tests {
                 sensor_noise_std: 0.0,
                 torque_limit_nm: 5.0,
                 seed: 2000,
+                applied_perturbations: vec!["none".into()],
+                torque_clipped_steps: 0,
                 passed: true,
                 peak_velocity_rad_s: 1.63,
                 final_error_m: 0.026,
@@ -2362,6 +2472,8 @@ mod tests {
                 sensor_noise_std: 0.0,
                 torque_limit_nm: 5.0,
                 seed: 2004,
+                applied_perturbations: vec!["payload_mass_scale=1.3".into()],
+                torque_clipped_steps: 12,
                 passed: true,
                 peak_velocity_rad_s: 1.77,
                 final_error_m: 0.032,
@@ -2412,6 +2524,86 @@ mod tests {
             vec![],
             &key_directory,
         ).is_err());
+        fs::remove_dir_all(key_directory).unwrap();
+    }
+
+    #[test]
+    fn test_site_acceptance_seed_variation_is_reported_not_gated() {
+        let scenario = |id: &str, severity: &str, passed: bool| AcceptanceScenarioResult {
+            scenario_id: id.into(),
+            category: if severity == "SIGNAL" { "NOMINAL_SEED_VARIATION".into() } else { "NOMINAL_PRECISION".into() },
+            severity: severity.into(),
+            description: format!("{id} scenario"),
+            mass_scale: 1.0,
+            sensor_noise_std: 0.0,
+            torque_limit_nm: 3.0,
+            seed: 2000,
+            applied_perturbations: vec!["none".into()],
+            torque_clipped_steps: 0,
+            passed,
+            peak_velocity_rad_s: 1.5,
+            final_error_m: 0.01,
+        };
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let key_directory = std::env::temp_dir().join(format!("dirgha-sat-signal-test-{}-{nonce}", std::process::id()));
+
+        let seed_failed = SiteAcceptanceDossier::new_signed(
+            "sat_seed_signal",
+            "site",
+            "robot",
+            2,
+            [0.5, 1.0],
+            4.0,
+            "a".repeat(64),
+            vec![scenario("SAT-01", "CRITICAL", true), scenario("SAT-13", "SIGNAL", false)],
+            vec![PunchListItem {
+                scenario_id: "SAT-13".into(),
+                severity: "SIGNAL".into(),
+                owner: "Commissioning Lead".into(),
+                issue: "seed variation missed".into(),
+                remediation: "Inspect start-pose sensitivity".into(),
+            }],
+            &key_directory,
+        ).unwrap();
+        assert_eq!(seed_failed.gate_verdict, "PASS_GO_LIVE_APPROVED");
+        assert_eq!(seed_failed.gating_scenarios, 1);
+        assert_eq!(seed_failed.gating_passed, 1);
+        assert_eq!(seed_failed.signal_scenarios, 1);
+        assert_eq!(seed_failed.signal_failures, 1);
+        assert_eq!(seed_failed.seed_variation_verdict, "SEED_SENSITIVE");
+        assert_eq!(seed_failed.passed_scenarios, 1);
+        assert!(seed_failed.verify_signature());
+
+        let critical_failed = SiteAcceptanceDossier::new_signed(
+            "sat_critical_fail",
+            "site",
+            "robot",
+            2,
+            [0.0, 0.9],
+            4.0,
+            "a".repeat(64),
+            vec![scenario("SAT-01", "CRITICAL", false), scenario("SAT-13", "SIGNAL", true)],
+            vec![PunchListItem {
+                scenario_id: "SAT-01".into(),
+                severity: "CRITICAL".into(),
+                owner: "Commissioning Lead".into(),
+                issue: "nominal missed".into(),
+                remediation: "Tune gains".into(),
+            }],
+            &key_directory,
+        ).unwrap();
+        assert_eq!(critical_failed.gate_verdict, "BLOCKED_CRITICAL_FAILURE");
+        assert_eq!(critical_failed.critical_failures, 1);
+        assert_eq!(critical_failed.seed_variation_verdict, "STABLE_ACROSS_SEEDS");
+
+        let mut tampered = seed_failed.clone();
+        tampered.signal_failures = 0;
+        assert!(!tampered.verify_signature());
+
+        let mut missing_applied = seed_failed.clone();
+        missing_applied.scenarios[0].applied_perturbations.clear();
+        assert!(!missing_applied.verify_signature());
+
         fs::remove_dir_all(key_directory).unwrap();
     }
 }

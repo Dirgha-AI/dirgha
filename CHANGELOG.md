@@ -2,7 +2,58 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **The robotics acceptance matrix now applies the perturbation its labels claim.**
+  `origin/main` applied one fixed procedure to all 20 scenarios (single target, 600
+  steps, `kp=65`, `kd=1.8`, a random start pose from `seed = 2000 + idx`, `body_mass
+  *= mass_scale` on every link, `ctrl = clip(tau, ±torque_clip)` against a ±3.0 N·m
+  actuator ceiling). `SAT-17`/`SAT-18` (`ACTUATOR_DROOP`) never applied droop because
+  the 4.25 N·m clip sat above the ceiling; `SAT-05..08` (`PAYLOAD_MASS_PLUS_30PCT`)
+  scaled every link instead of adding a payload at the eef; `SAT-09..12`
+  (`SENSOR_NOISE_PERTURBATION`) applied task-space position noise rather than encoder
+  noise. Six seed-variation scenarios were `CRITICAL` and could block go-live; they
+  are now `SIGNAL`, reported in a separate `seed_variation` block and never gating.
+  `coverage_pct` is no longer hard-coded to `100.0`, and `gate_verdict` no longer
+  requires `passed_count == 20`. A label-consistency test compiles every scenario on
+  both bundled arms and asserts no label problems, with a broken control that feeds
+  four wrong-label scenarios and asserts each is rejected.
+- **Breaking for signed dossiers:** the signing domain moves `DIRGHA-SAT-DOSSIER-V3`
+  → `V4` (`crates/dirgha-core/src/lib.rs`) because the signed material changed.
+  Dossiers signed before this change do not verify under the new code.
+
+### Changed
+
+- **The CLI telemetry page now matches the senders, and a gate keeps it that way.**
+  `docs/privacy/CLI-TELEMETRY.md` and `docs/security/DATA-FLOW.md` corrected: audit
+  sync is a real egress (on while logged in, ignores the telemetry toggle, carries
+  permission payloads with tool, action, resource path, decision, rules and masked
+  inputs) where `DATA-FLOW.md` had claimed "No automatic telemetry upload"; the
+  crash report never included doctor output; `tools/telemetry/` is documented but
+  does not exist. `scripts/check-telemetry-docs.mjs` fails on drift in both
+  directions — an undocumented sender, a claim outliving its sender, an omitted or
+  over-documented field, a dead call site, a dropped event, a page-only or
+  code-only host, a dead backticked path — with 10 failing fixtures and one
+  passing case. Docs only: nothing about what is collected changed.
+
 ### Added
+
+- **`dirgha robot replay` — trace-checked episode replay.** `dirgha robot replay
+  --dataset <path> [--episode <n>] [--robot <model>] [--json]` reads one episode
+  of a LeRobot v2.x dataset, recomputes the BLAKE3 trace over the recorded
+  `observation.state`/`action` stream (each frame is
+  `float32le(state || action)`, hashed as a rolling chain), compares it with the
+  trace the dataset stores, and replays the recorded actions in MuJoCo through a
+  PD position servo. The report carries `trace_match` with both hashes, the
+  first mismatching frame, the replay's state-stream hash and its largest joint
+  error. Exit codes: 0 verified, 1 trace mismatch or replay drift, 2 usage or
+  malformed dataset, 3 no stored trace (indeterminate), 4 replay unavailable
+  with a named reason — a missing interpreter, dependency or model is a refusal,
+  never a quiet skip. The bundled dataset episode is regenerated as a real v2.x
+  parquet by `plugins/robotics-physical-ai/scripts/make_lerobot_episode.py`; it
+  is synthetic and says so in its README. Covered by
+  `src/cli/subcommands/__tests__/robot-replay.test.ts` and
+  `plugins/robotics-physical-ai/tests/test_lerobot_replay.py`.
 
 - **`dirgha team` CLI for workspace teams, members and roles.** `team list`
   prints every team in the workspace with member count, lead Avatar, budget
