@@ -28,6 +28,53 @@ caller cannot create a community plan row for another workspace by reading its
 quota. The response reports the caller's hosted-message usage together with the
 authorized workspace's plan.
 
+## Plan enforcement quotas
+
+Two families of quota exist, and they refuse differently on purpose.
+
+- **Capacity** (`members`, `apiTokens`, `TENANCY`'s trace and approval caps)
+  bounds stored rows. Crossing it is `403 quota_exceeded`; waiting does not help.
+- **Enforcement** (`requestsPerDay`, `runsPerDay`, `concurrentJobs`,
+  `storageBytes`) bounds work the workspace asks the control plane to do.
+  Crossing it is `429 plan_quota_exceeded` and the response carries a
+  `Retry-After` header plus `details.resetsAt`, the instant the daily window
+  rolls. Concurrency and storage are levels rather than rates; their refusals
+  carry `resetsAt: null` and no `Retry-After`, because waiting is not what frees
+  them.
+
+Limits are stated per plan in `packages/control-plane/src/workspaces/quotas.ts`
+and every one is finite, including enterprise. An unknown plan name falls back
+to the community numbers, never to an unlimited tier.
+
+Usage is counted from rows at the moment of the check, never cached: runs from
+`automation_runs`, jobs in flight from `automation_runs.status = 'running'`,
+stored bytes from the payload columns of `published_artifacts`,
+`evidence_bundles`, `desktop_evidence` and `run_records`, and requests from the
+durable per-day counter in `workspace_request_usage`. A restart does not hand a
+runaway client a fresh window. The trace ledger is not counted twice: the
+`tracesPerDay` cap already bounds what a workspace may add, so trace bundles are
+excluded from the storage figure.
+
+Enforcement points, all of them existing paths rather than new endpoints:
+
+- The authenticated request path: `attributeRequestWorkspace` spends one unit of
+  `requestsPerDay` after the workspace's authority is proven and before the
+  route handler runs, so an over-limit workspace is refused before any read or
+  write. A request context is counted once even when two guards attribute it.
+- `GET /api/v1/billing/status`, `GET /api/v1/chat/quota` and the health routes
+  are exempt: a customer being refused must be able to read why, and an operator
+  probe must not spend the allowance it measures.
+- Automation run admission: the manual trigger and the webhook hook refuse with
+  `429` before queueing anything. The scheduler skips a due occurrence whose
+  workspace is over its allowance, advances the schedule so it does not retry
+  the same occurrence every tick, and counts the skip. Relay legs and timers are
+  continuations of already-admitted work and are not refused mid-flight.
+- Artifact publish refuses when the incoming bytes would cross `storageBytes`.
+
+`GET /api/v1/billing/status` reports the current window, limits, usage,
+remaining amounts and any dimension already at its limit, so the console's Usage
+view can report the server's own numbers instead of computing them.
+
 ## Published artifacts
 
 - Publishing and deleting artifacts require the `admin` or `owner` role.

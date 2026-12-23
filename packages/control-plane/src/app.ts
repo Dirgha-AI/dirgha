@@ -238,7 +238,7 @@ const ctx: AppContext = {
       }
     } catch (error) {
       if (error instanceof ApiError) {
-        if (!res.writableEnded) sendJson(res, error.status, error.toJSON());
+        if (!res.writableEnded) sendJson(res, error.status, error.toJSON(), error.headers ?? {});
         return;
       }
       const message = error instanceof Error ? error.message : String(error);
