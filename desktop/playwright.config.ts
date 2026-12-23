@@ -1,6 +1,27 @@
 import { defineConfig } from "@playwright/test";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 
 import { harnessEnv } from "./e2e/harnessEnv";
+
+function installedChromium(): string | undefined {
+  const root = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  if (!root || !existsSync(root)) return undefined;
+  const builds = readdirSync(root)
+    .filter((name) => /^chromium-\d+$/.test(name))
+    .sort()
+    .reverse();
+  for (const build of builds) {
+    for (const dir of ["chrome-linux64", "chrome-linux"]) {
+      const candidate = join(root, build, dir, "chrome");
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return undefined;
+}
+
+const chromePath =
+  harnessEnv("DIRGHA_CHROME_PATH") ?? installedChromium();
 
 export default defineConfig({
   testDir: "./e2e",
@@ -24,9 +45,7 @@ export default defineConfig({
     viewport: { width: 1440, height: 1000 },
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
-    launchOptions: harnessEnv("DIRGHA_CHROME_PATH")
-      ? { executablePath: harnessEnv("DIRGHA_CHROME_PATH") }
-      : {},
+    launchOptions: chromePath ? { executablePath: chromePath } : {},
   },
   projects: [
     {
