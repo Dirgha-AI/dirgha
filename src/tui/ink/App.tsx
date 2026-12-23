@@ -79,6 +79,7 @@ import {
 import { ToolBox } from "./components/ToolBox.js";
 import { ToolGroup, type ToolItem } from "./components/ToolGroup.js";
 import { InputBox } from "./components/InputBox.js";
+import { resolveKeymap } from "./input/keymap.js";
 import { PromptQueueIndicator } from "./components/PromptQueueIndicator.js";
 import { RecommendationCards } from "./components/RecommendationCards.js";
 import {
@@ -210,6 +211,12 @@ export interface AppProps {
 
 export function App(props: AppProps): React.JSX.Element {
   const { exit } = useApp();
+  // Resolved once per config object: InputBox matches every key against it,
+  // so a new `keymap` block must keep its identity stable across renders.
+  const keymap = React.useMemo(
+    () => resolveKeymap(props.config.keymap),
+    [props.config.keymap],
+  );
   const sessionIdRef = React.useRef<string>(randomUUID());
   const historyRef = React.useRef<Message[]>(initialHistory(props));
   const abortRef = React.useRef<AbortController | null>(null);
@@ -1935,6 +1942,8 @@ export function App(props: AppProps): React.JSX.Element {
             onSubmit={handleSubmit}
             busy={busy}
             vimMode={props.config.vimMode === true}
+            keymap={keymap}
+            pasteCollapse={props.config.input?.pasteCollapse}
             onAtQueryChange={overlays.setAtQuery}
             onSlashQueryChange={overlays.setSlashQuery}
             onRequestOverlay={overlays.openOverlay}

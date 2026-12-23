@@ -16,6 +16,9 @@
  *   - Ctrl+M and Ctrl+H bubble up via `onRequestOverlay` so App can
  *     mount the appropriate modal without InputBox knowing about them.
  *   - `?` on an empty buffer also bubbles up, mirroring the README.
+ *   - Configurable keymap (`input/keymap.ts`): every shortcut except Ctrl+C,
+ *     Enter and Esc-in-vim resolves through the resolved keymap, so a
+ *     `keymap` block in config.json rebinds or disables it.
  */
 
 import * as React from "react";
@@ -32,10 +35,15 @@ import {
 import {
   detectPaste,
   PasteCollapseView,
-  PASTE_CHAR_THRESHOLD,
-  PASTE_LINE_THRESHOLD,
+  resolvePasteThresholds,
   type PasteSegment,
 } from "./PasteCollapse.js";
+import {
+  DEFAULT_KEYMAP,
+  KeymapEngine,
+  type InputMode,
+  type ResolvedKeymap,
+} from "../input/keymap.js";
 
 export interface InputBoxProps {
   value: string;
@@ -69,6 +77,10 @@ export interface InputBoxProps {
   onRequestSteerToggle?: () => void;
   /** Move the last queued message by `delta` slots (Alt+Up / Alt+Down). */
   onQueueReorder?: (delta: number) => void;
+  /** Resolved keymap (see `input/keymap.ts`); defaults to the built-in bindings. */
+  keymap?: ResolvedKeymap;
+  /** `input.pasteCollapse` from config.json; omitted values use the defaults. */
+  pasteCollapse?: { charThreshold?: unknown; lineThreshold?: unknown };
 }
 
 const CTRL_C_TIMEOUT_MS = 1500;
@@ -231,6 +243,11 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
 
   // Wrap onChange so we can detect paste bursts, strip raw DEL/BS chars,
   // and strip pending `@` updates.
+  const pasteThresholds = React.useMemo(
+    () => resolvePasteThresholds(props.pasteCollapse),
+    [props.pasteCollapse],
+  );
+
   const handleChange = React.useCallback(
     (next: string): void => {
       const prev = prevValueRef.current;
@@ -243,10 +260,10 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
       // match PasteCollapse.tsx's detectPaste thresholds so the guard
       // only arms for actual multi-tick pastes, not ordinary typing.
       const isPasteDelta =
-        deltaChars >= PASTE_CHAR_THRESHOLD ||
+        deltaChars >= pasteThresholds.charThreshold ||
         (deltaChars > 0 &&
           (next.split("\n").length - prev.split("\n").length) >=
-            PASTE_LINE_THRESHOLD);
+            pasteThresholds.lineThreshold);
       // Arm the paste guard: for 100ms after any paste-sized delta,
       // keep suppressing DEL/BS stripping so multi-tick pastes from
       // slow terminals aren't corrupted.
@@ -273,7 +290,7 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
         sanitized = result;
       }
       prevValueRef.current = sanitized;
-      const seg = detectPaste(prev, sanitized);
+      const seg = detectPaste(prev, sanitized, pasteThresholds);
       if (seg !== null) {
         // Multi-tick paste: when a follow-up chunk arrives during the
         // paste guard window, merge it into the existing segment so the
@@ -297,97 +314,127 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
       }
       props.onChange(sanitized);
     },
-    [props.onChange],
+    [props.onChange, pasteThresholds],
   );
 
-  // Always-active: Ctrl+Y must work even while agent is busy.
-  // Also handles up-arrow dequeue-for-edit while busy — that key event can
-  // never arrive in the focus-gated useInput below because focus=!busy.
-  useInput(
-    (_ch, key) => {
-      if (key.ctrl && _ch === "y") {
-        if (props.onRequestYoloToggle) props.onRequestYoloToggle();
-        return;
+  // The engine carries leader-chord state between key events, so it is built
+  // once per resolved keymap instead of on every render.
+  const keymap = props.keymap ?? DEFAULT_KEYMAP;
+  const engineRef = React.useRef<KeymapEngine>(new KeymapEngine(keymap));
+  React.useEffect(() => {
+    engineRef.current = new KeymapEngine(keymap);
+  }, [keymap]);
+
+  // Up/down prompt-history recall. Reached through the `history.prev` /
+  // `history.next` commands so the arrows stay rebindable.
+  const recallHistory = (direction: 1 | -1): void => {
+    if (props.busy) return;
+    if (direction === 1) {
+      if (history.length === 0) return;
+      const nextIdx = historyIdx === null ? 0 : historyIdx + 1;
+      if (nextIdx >= history.length) return; // At oldest entry, no-op.
+      // Save current text before moving.
+      historyCacheRef.current.set(historyIdx ?? -1, props.value);
+      setHistoryIdx(nextIdx);
+      const cached = historyCacheRef.current.get(nextIdx);
+      const val = cached ?? history[nextIdx] ?? "";
+      prevValueRef.current = val;
+      props.onChange(val);
+    } else {
+      if (historyIdx === null) return;
+      historyCacheRef.current.set(historyIdx, props.value);
+      const nextIdx = historyIdx - 1;
+      if (nextIdx < -1) return; // Past cache bottom — shouldn't happen.
+      if (nextIdx === -1) {
+        // Restore original unsubmitted input and exit history mode.
+        setHistoryIdx(null);
+        const original = historyCacheRef.current.get(-1) ?? "";
+        historyCacheRef.current.delete(-1);
+        prevValueRef.current = original;
+        props.onChange(original);
+      } else {
+        setHistoryIdx(nextIdx);
+        const cached = historyCacheRef.current.get(nextIdx) ?? history[nextIdx] ?? "";
+        prevValueRef.current = cached;
+        props.onChange(cached);
       }
-      // Ctrl+T toggles whether the next submission steers the running turn
-      // or waits for it to finish. Always active so it works while busy.
-      if (key.ctrl && _ch === "t") {
-        if (props.onRequestSteerToggle) props.onRequestSteerToggle();
+    }
+    setPasteSegment(null);
+    setPasteExpanded(false);
+    setTextInputKey((k) => k + 1);
+  };
+
+  // Commands reachable from the keymap. Each keeps the guards the hard-coded
+  // shortcut had, so rebinding a key never widens when the command applies.
+  const runCommand = (command: string): void => {
+    switch (command) {
+      case "prompt.yolo":
+        props.onRequestYoloToggle?.();
         return;
-      }
-      // Alt+Up / Alt+Down reorder the most recently queued message. Only
-      // meaningful while a turn is running and something is queued.
-      if (
-        key.meta &&
-        (key.upArrow || key.downArrow) &&
-        props.busy &&
-        (props.queueLength ?? 0) > 0
-      ) {
-        if (props.onQueueReorder) props.onQueueReorder(key.upArrow ? -1 : 1);
+      case "prompt.steer":
+        props.onRequestSteerToggle?.();
         return;
-      }
-      // Up arrow on empty input while busy: pull last queued message back for
-      // editing. Must live here (isActive: true) because the focus-gated handler
-      // below is inactive whenever busy=true.
-      if (
-        key.upArrow &&
-        props.busy &&
-        props.value === "" &&
-        (props.queueLength ?? 0) > 0
-      ) {
+      case "prompt.upgrade":
+        props.onRequestUpgrade?.();
+        return;
+      case "overlay.models":
+        props.onRequestOverlay?.("models");
+        return;
+      case "overlay.help":
+        props.onRequestOverlay?.("help");
+        return;
+      case "paste.toggle":
+        // Bump the key so ink-text-input remounts with the cursor at
+        // value.length (its internal cursorOffset can drift otherwise).
+        if (pasteSegment === null) return;
+        setPasteExpanded((v) => !v);
+        setTextInputKey((k) => k + 1);
+        return;
+      case "queue.editLast":
+        if (!props.busy || props.value !== "" || (props.queueLength ?? 0) === 0) {
+          return;
+        }
         if (props.onDequeueForEdit) {
           props.onDequeueForEdit();
           setTextInputKey((k) => k + 1);
         }
-      }
-    },
-    { isActive: true },
-  );
+        return;
+      case "queue.reorderUp":
+      case "queue.reorderDown":
+        if (!props.busy || (props.queueLength ?? 0) === 0) return;
+        props.onQueueReorder?.(command === "queue.reorderUp" ? -1 : 1);
+        return;
+      case "history.prev":
+        recallHistory(1);
+        return;
+      case "history.next":
+        recallHistory(-1);
+        return;
+      default:
+        return;
+    }
+  };
 
+  // One handler for every key: `useInput` stays active so keymap-bound keys
+  // and the two-press Ctrl+C work while a turn streams, while anything that
+  // edits the buffer is gated on focus exactly as before.
   useInput(
     (inputCh, key) => {
-      // Up/down arrow cycle through prompt history (matching bash/zsh
-      // muscle memory). Cache preserves every visited level including the
-      // original unsubmitted input at index -1. While busy the always-active
-      // handler (above) dequeues from the prompt queue instead.
-      if (key.upArrow && !props.busy && history.length > 0) {
-        const nextIdx = historyIdx === null ? 0 : historyIdx + 1;
-        if (nextIdx >= history.length) return; // At oldest entry, no-op.
-        // Save current text before moving.
-        historyCacheRef.current.set(historyIdx ?? -1, props.value);
-        setHistoryIdx(nextIdx);
-        // Restore cached text at target index, or load from history array.
-        const cached = historyCacheRef.current.get(nextIdx);
-        const val = cached ?? history[nextIdx];
-        prevValueRef.current = val;
-        props.onChange(val);
-        setPasteSegment(null);
-        setPasteExpanded(false);
-        setTextInputKey((k) => k + 1);
+      // Most specific scope first: while a turn streams, `busy` keys (queue
+      // editing) win over `insert` ones, and both still see `global` bindings.
+      const modes: InputMode[] = props.busy
+        ? focus
+          ? ["busy", "insert", "global"]
+          : ["busy", "global"]
+        : focus
+          ? ["insert", "global"]
+          : ["global"];
+      const shot = engineRef.current.press({ input: inputCh, key }, modes);
+      if (shot.consumed) {
+        if (shot.command !== null) runCommand(shot.command);
         return;
       }
-      if (key.downArrow && !props.busy && historyIdx !== null) {
-        historyCacheRef.current.set(historyIdx, props.value);
-        const nextIdx = historyIdx - 1;
-        if (nextIdx < -1) return; // Past cache bottom — shouldn't happen.
-        if (nextIdx === -1) {
-          // Restore original unsubmitted input and exit history mode.
-          setHistoryIdx(null);
-          const original = historyCacheRef.current.get(-1) ?? "";
-          historyCacheRef.current.delete(-1);
-          prevValueRef.current = original;
-          props.onChange(original);
-        } else {
-          setHistoryIdx(nextIdx);
-          const cached = historyCacheRef.current.get(nextIdx) ?? history[nextIdx];
-          prevValueRef.current = cached;
-          props.onChange(cached);
-        }
-        setPasteSegment(null);
-        setPasteExpanded(false);
-        setTextInputKey((k) => k + 1);
-        return;
-      }
+      if (!focus) return;
 
       // Paste-collapsed mode special keys.
       if (pasteSegment !== null && !pasteExpanded) {
@@ -446,33 +493,15 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
         return;
       }
 
-      // Ctrl+U — trigger self-upgrade.
-      if (key.ctrl && inputCh === "u") {
-        if (props.onRequestUpgrade) props.onRequestUpgrade();
-        return;
-      }
-
-      // Overlay hotkeys bubble up to App.
-      if (props.onRequestOverlay) {
-        if (key.ctrl && inputCh === "m") {
-          props.onRequestOverlay("models");
-          return;
-        }
-        if (key.ctrl && inputCh === "h") {
-          props.onRequestOverlay("help");
-          return;
-        }
-        if (inputCh === "?" && props.value === "" && !key.ctrl && !key.meta) {
-          props.onRequestOverlay("help");
-          return;
-        }
-      }
-
-      // Paste-collapse toggle — bump key so ink-text-input remounts with
-      // cursor at value.length (internal cursorOffset can drift otherwise).
-      if (key.ctrl && inputCh === "e" && pasteSegment !== null) {
-        setPasteExpanded((v) => !v);
-        setTextInputKey((k) => k + 1);
+      // `?` on an empty buffer opens the help overlay.
+      if (
+        props.onRequestOverlay &&
+        inputCh === "?" &&
+        props.value === "" &&
+        !key.ctrl &&
+        !key.meta
+      ) {
+        props.onRequestOverlay("help");
         return;
       }
 
@@ -521,7 +550,7 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
         }
       }
     },
-    { isActive: focus },
+    { isActive: true },
   );
 
   const promptColour = props.busy ? palette.brand : palette.accent;

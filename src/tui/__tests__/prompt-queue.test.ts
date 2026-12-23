@@ -136,3 +136,52 @@ describe("queue control commands", () => {
     expect(out.output).toContain("position 5");
   });
 });
+
+describe("prompt queue cancellation", () => {
+  it("removes a cancelled message without disturbing delivery order", () => {
+    const q = enqueuePrompt(enqueuePrompt(enqueuePrompt([], a), b), c);
+    const cancelled = removeQueued(q, b.id);
+    expect(cancelled.map((x) => x.text)).toEqual(["first", "third"]);
+    expect(drainForRun(cancelled).map((x) => x.id)).toEqual(["a", "c"]);
+  });
+
+  it("cancels the head and still delivers the rest in submission order", () => {
+    const cancelled = removeQueued([a, b, c], a.id);
+    expect(drainForRun(cancelled).map((x) => x.id)).toEqual(["b", "c"]);
+  });
+
+  it("cancels by position through /queue rm while a turn runs", () => {
+    const command = parseQueueCommand("/queue rm 2");
+    expect(command).toEqual({ kind: "remove", index: 1 });
+    const out = applyQueueCommand([a, b, c], command!);
+    expect(out.output).toContain("Removed message 2.");
+    expect(drainForRun(out.queue).map((x) => x.id)).toEqual(["a", "c"]);
+  });
+
+  it("cancels everything through /queue clear", () => {
+    const out = applyQueueCommand([a, b, c], { kind: "clear" });
+    expect(out.queue).toEqual([]);
+    expect(out.output).toContain("Cleared 3 queued message(s).");
+  });
+
+  it("delivers steers at the step boundary in submission order", () => {
+    const q = [
+      item("s1", "steer one", "steer"),
+      item("q1", "after one"),
+      item("s2", "steer two", "steer"),
+    ];
+    expect(pendingSteers(q).map((x) => x.id)).toEqual(["s1", "s2"]);
+    expect(drainSteers(q).map((x) => x.id)).toEqual(["q1"]);
+  });
+
+  it("cancelling a steer stops it reaching the running turn", () => {
+    const q = [
+      item("s1", "steer one", "steer"),
+      item("s2", "steer two", "steer"),
+      item("q1", "after"),
+    ];
+    const cancelled = removeQueued(q, "s1");
+    expect(pendingSteers(cancelled).map((x) => x.id)).toEqual(["s2"]);
+    expect(drainForRun(cancelled).map((x) => x.id)).toEqual(["s2", "q1"]);
+  });
+});

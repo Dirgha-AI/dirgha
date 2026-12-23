@@ -4,6 +4,57 @@
 
 ### Added
 
+- **Runner job leases in the control plane.** `runner_jobs` gives every queued
+  automation run a single claim: `leaseRunnerJob` reclaims expired leases and
+  takes the oldest queued job inside one write transaction, stores only the
+  SHA-256 of a 32-byte random token, and increments an attempt counter. A result
+  is accepted only for the identical lease and status — a replay returns
+  `replayed: true` and writes nothing, and every other caller gets `409
+  lease_conflict` with a stable `details.reason`. The migration is additive and
+  forward-only (`user_version` 48 → 49), rehearsed on a populated database with
+  existing rows intact and no foreign-key violations.
+
+### Changed
+
+- **README names the product in the first screen and maps the modules.** The opening
+  paragraph says what Dirgha is and what is installed before the feature list, the
+  supported-provider sentence keeps only the OpenAI-compatible endpoint and the offline
+  local option, the "Eval harness" section is now "Evaluation", and the module table
+  lists Dirgha Receipts and Dirgha Avatars beside Dirgha and Dirgha Lab. The same-gate
+  sentence points at `docs/architecture/SECURITY-ARCHITECTURE.md` for what is
+  implemented instead of claiming every module is already governed.
+
+### Added
+
+- **`hero-demo` prints each step as it completes.** The seven-step offline proof now
+  streams its progress instead of going quiet until the summary, so a recording shows
+  the work happening and a slow first step no longer looks like a hang. The final
+  PASS/FAIL line and the exit code are unchanged.
+
+- **Configurable CLI keymap and paste-collapse threshold.** Interactive-TUI shortcuts
+  now come from a `keymap` block in `config.json`: a `leader` key plus `bindings`
+  entries that rebind, scope to one mode (`global` / `insert` / `busy`) or disable any
+  of eleven commands (`prompt.yolo`, `prompt.steer`, `prompt.upgrade`,
+  `overlay.models`, `overlay.help`, `paste.toggle`, `queue.editLast`,
+  `queue.reorderUp`, `queue.reorderDown`, `history.prev`, `history.next`), including
+  two-step leader chords such as `"leader h"`. Defaults reproduce the previous keys
+  exactly, a rebind takes the command's old key away, and a binding that does not
+  parse is rejected with a `[dirgha] warn: keymap:` line while the built-in key keeps
+  working; Ctrl+C, Enter and Esc in vim mode stay fixed. `input.pasteCollapse` sets
+  the `charThreshold` / `lineThreshold` that decide when a single-tick buffer jump
+  collapses behind `[Pasted N lines]` (defaults 50 characters / 2 lines, clamped to a
+  usable range). Documented in `docs/CLI-INPUT.md`.
+
+### Fixed
+
+- **`hero-demo` runs on Windows under Node 24.** The register hook is loaded through
+  `pathToFileURL()` instead of a bare path, so `node --import` accepts it where a drive
+  letter would otherwise be read as a URL scheme; the Node 24 reporter's `ℹ` prefix is
+  accepted by the test's assertion and its timeout is 300 s. The demo runbook now counts
+  ten audit entries.
+
+### Added
+
 - **`dirgha redteam archive` CLI for the self-modification archive.**
   `archive list <dir>` prints entry metadata only (sequence, ids, event, kind,
   status, effective status, score, delta, reference/rollback ids, entry hash
@@ -209,6 +260,14 @@
   as skipped), and `builtin-secret-scanner`, the TypeScript built-in secret
   scanner's rules, redaction, suppressions and directory limits. Docs:
   `docs/REDTEAM.md`, `docs/validation/evidence/README.md`.
+- **Bundled skill `llm-training-and-inference`.** A fifth built-in pack that
+  answers pre-training, fine-tuning and inference questions from the
+  pretrain-index v0.5.0 corpus (354 technique specs, 1,450 typed lite-graph
+  edges, 39 milestone recipes, 24 lab dossiers, 1,104 verified sources). The
+  skill leads with the static API artifacts, documents the local CLI and MCP
+  server for the worker-backed routes, and carries the tier and scale-regime
+  rules that stop a lore claim being quoted as a controlled result. The
+  built-in-skills test now asserts all five packs.
 
 - **Persisted session and compaction reads now pass the memory content gate.**
   `Session.replay`/`replayAll`/`messages`, `SessionStore.listSummaries` titles,
