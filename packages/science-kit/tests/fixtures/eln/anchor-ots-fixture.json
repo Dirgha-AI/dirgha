@@ -1,0 +1,28 @@
+{
+  "anchor": {
+    "kind": "fixture",
+    "label": "offline-fixture"
+  },
+  "bundle_sha256": "8c116911a7bb076adcfdf2d41d03725118e1a06bb275db846cf394dd07ed8b16",
+  "calendar": "offline-fixture-calendar",
+  "fixture": true,
+  "hash_algorithm": "sha256",
+  "merkle_root": "a206af1b2e2456c50bada685bb293c161e816a8c15bd7126e00cd3547201dcbd",
+  "message_sha256": "f0852a277230ad57750953013e6aa8e5433423d92a714cd2f8b7b0a8d9e61119",
+  "note": "offline structural fixture; not a calendar-attested timestamp",
+  "ops": [
+    {
+      "op": "sha256"
+    },
+    {
+      "op": "append",
+      "value": "4f5453"
+    },
+    {
+      "op": "sha256"
+    }
+  ],
+  "proof_sha256": "9c431a65b38ca1ef3fe636a8ecec3230509751978a59cd78e78eca7f362fe2b2",
+  "scheme": "ots-fixture",
+  "version": 1
+}

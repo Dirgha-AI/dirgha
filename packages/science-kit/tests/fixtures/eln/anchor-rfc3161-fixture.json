@@ -1,0 +1,14 @@
+{
+  "bundle_sha256": "8c116911a7bb076adcfdf2d41d03725118e1a06bb275db846cf394dd07ed8b16",
+  "fixture": true,
+  "gen_time": "2026-01-01T00:00:00Z",
+  "hash_algorithm": "sha256",
+  "message_imprint": "f0852a277230ad57750953013e6aa8e5433423d92a714cd2f8b7b0a8d9e61119",
+  "note": "offline structural fixture; not a cryptographic TSA signature",
+  "policy": "offline-fixture-policy",
+  "proof_sha256": "cac5c084a3e9b278fb0bb1a218a881e9084cbf0aed5861d3eba366b5db00a8d3",
+  "scheme": "rfc3161-fixture",
+  "serial": "0001",
+  "tsa": "offline-fixture-tsa",
+  "version": 1
+}

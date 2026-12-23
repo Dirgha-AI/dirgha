@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dirgha.ai/schema/trust-store.schema.json",
+  "title": "Dirgha receipt trust store v1",
+  "description": "Trusted Ed25519 public keys addressed by key_id. Revoked keys remain listed so verification can fail with an explicit revocation reason.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "keys"],
+  "properties": {
+    "schema": { "const": "dirgha.trust-store/v1" },
+    "keys": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key_id", "algorithm", "public_key", "status"],
+        "properties": {
+          "key_id": { "type": "string", "minLength": 1 },
+          "algorithm": { "const": "Ed25519" },
+          "public_key": {
+            "type": "string",
+            "minLength": 44,
+            "maxLength": 44,
+            "pattern": "^[A-Za-z0-9+/]{43}=$"
+          },
+          "status": { "enum": ["active", "revoked"] },
+          "not_before": { "type": ["string", "null"] },
+          "revoked_at": { "type": ["string", "null"] },
+          "revocation_reason": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}

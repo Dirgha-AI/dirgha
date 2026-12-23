@@ -1,0 +1,324 @@
+{
+  "case_summary": {
+    "ageBand": "55-59",
+    "one_liner": "Fictional composite with established type 2 diabetes, discordant glycemic and renal markers, and several unreconciled source documents.",
+    "key_abnormalities": [
+      "HbA1c 9.4%",
+      "creatinine 2.6 mg/dL with eGFR 92 mL/min/1.73 m2",
+      "fasting glucose 92 mg/dL recorded as well controlled",
+      "weight 118 kg today versus 82 kg three weeks ago"
+    ],
+    "data_quality_issues": [
+      "lab result date precedes collection date",
+      "medication list not reconciled between pharmacy and discharge summary",
+      "family history recorded differently in two documents",
+      "polyuria duration recorded differently in two documents",
+      "no repeat renal panel"
+    ]
+  },
+  "explanations": [
+    {
+      "explanation_id": "exp-1",
+      "label": "Discordant glycemic markers",
+      "rationale": "HbA1c and a single fasting glucose describe different time windows, and the synthetic literature on adjuncts is not consistent.",
+      "confidence": "moderate",
+      "evidence_quality": "B"
+    },
+    {
+      "explanation_id": "exp-2",
+      "label": "Renal marker discordance",
+      "rationale": "eGFR is derived from creatinine, so these two recorded values cannot both be right.",
+      "confidence": "low",
+      "evidence_quality": "insufficient"
+    },
+    {
+      "explanation_id": "exp-3",
+      "label": "Unreconciled weight record",
+      "rationale": "A 36 kg difference in three weeks is not plausible as fat loss and needs a measurement check.",
+      "confidence": "moderate",
+      "evidence_quality": "C"
+    },
+    {
+      "explanation_id": "exp-4",
+      "label": "Cardiovascular risk of intensive control",
+      "rationale": "Synthetic trials disagree because the populations differ: newly diagnosed younger adults versus frail older adults.",
+      "confidence": "low",
+      "evidence_quality": "B"
+    }
+  ],
+  "evidence_items": [
+    {
+      "evidence_id": "ev-1",
+      "explanation_id": "exp-1",
+      "stance": "supports",
+      "paper_id": "SYN-PAPER-001",
+      "record_id": "rec-0001",
+      "section": "results",
+      "quote": "The vitamin D group showed a small but statistically significant fall in HbA1c of 0.28 percentage points compared with placebo.",
+      "claim_supported": "A small synthetic trial reports a modest HbA1c fall with vitamin D; this is not a management recommendation.",
+      "study_type": "rct"
+    },
+    {
+      "evidence_id": "ev-2",
+      "explanation_id": "exp-1",
+      "stance": "contradicts",
+      "paper_id": "SYN-PAPER-002",
+      "record_id": "rec-0002",
+      "section": "results",
+      "quote": "HbA1c fell in both groups with no statistically significant difference between arms.",
+      "claim_supported": "A larger synthetic trial found no vitamin D effect on glycemic control.",
+      "study_type": "rct"
+    },
+    {
+      "evidence_id": "ev-3",
+      "explanation_id": "exp-1",
+      "stance": "unclear",
+      "paper_id": "SYN-PAPER-003",
+      "record_id": "rec-0003",
+      "section": "conclusion",
+      "quote": "The fictional authors call the evidence inconclusive and ask for trials that report baseline vitamin D status.",
+      "claim_supported": "The synthetic meta-analysis is heterogeneous and does not settle the question.",
+      "study_type": "meta_analysis"
+    },
+    {
+      "evidence_id": "ev-4",
+      "explanation_id": "exp-2",
+      "stance": "supports",
+      "paper_id": "SYN-PAPER-013",
+      "record_id": "rec-0013",
+      "section": "methods",
+      "quote": "eGFR is estimated from creatinine, age and sex, so an eGFR of 92 with a creatinine of 2.6 is internally implausible and one of the values should be repeated.",
+      "claim_supported": "The two renal values cannot both be correct as recorded.",
+      "study_type": "other"
+    },
+    {
+      "evidence_id": "ev-5",
+      "explanation_id": "exp-3",
+      "stance": "supports",
+      "paper_id": "SYN-PAPER-015",
+      "record_id": "rec-0015",
+      "section": "discussion",
+      "quote": "a weight change of more than 30 kg in three weeks is unlikely to be fat loss and should prompt a check of the scale, the units and the source document.",
+      "claim_supported": "The weight difference should be checked at the source before it is interpreted.",
+      "study_type": "review"
+    },
+    {
+      "evidence_id": "ev-6",
+      "explanation_id": "exp-1",
+      "stance": "supports",
+      "paper_id": "SYN-PAPER-012",
+      "record_id": "rec-0012",
+      "section": "methods",
+      "quote": "a high value can coexist with a single normal fasting glucose because fasting glucose captures one moment while HbA1c reflects several weeks.",
+      "claim_supported": "A normal fasting glucose does not rule out a high HbA1c.",
+      "study_type": "review"
+    },
+    {
+      "evidence_id": "ev-7",
+      "explanation_id": "exp-4",
+      "stance": "supports",
+      "paper_id": "SYN-PAPER-006",
+      "record_id": "rec-0006",
+      "section": "results",
+      "quote": "intensive glycemic control reduced the composite cardiovascular outcome over eight years.",
+      "claim_supported": "A synthetic trial in newly diagnosed younger adults reports cardiovascular benefit.",
+      "study_type": "rct"
+    },
+    {
+      "evidence_id": "ev-8",
+      "explanation_id": "exp-4",
+      "stance": "contradicts",
+      "paper_id": "SYN-PAPER-007",
+      "record_id": "rec-0007",
+      "section": "results",
+      "quote": "intensive glycemic control increased severe hypoglycemia and all-cause mortality.",
+      "claim_supported": "A synthetic trial in frail older adults reports harm from the same strategy.",
+      "study_type": "rct"
+    }
+  ],
+  "cross_document_conflicts": [
+    {
+      "conflict_id": "conf-1",
+      "topic": "Vitamin D and HbA1c",
+      "side_a": ["ev-1"],
+      "side_b": ["ev-2", "ev-3"],
+      "why_it_matters": "The synthetic literature disagrees, so the question should be labelled uncertain rather than answered."
+    },
+    {
+      "conflict_id": "conf-2",
+      "topic": "Intensive glycemic control",
+      "side_a": ["ev-7"],
+      "side_b": ["ev-8"],
+      "why_it_matters": "The same strategy appears beneficial in one population and harmful in another; population fit matters."
+    }
+  ],
+  "dossier_conflicts": [
+    {
+      "conflict_id": "D1",
+      "field_a": "HbA1c 9.4% (DOC-LABS-003)",
+      "field_b": "fasting glucose 92 mg/dL and 'well controlled' (DOC-OPD-001)",
+      "interpretations": [
+        "The HbA1c may be stale or mislabelled.",
+        "The fasting glucose is one moment and cannot settle average glycemia.",
+        "Both can be true at once, which is why one value cannot establish control."
+      ]
+    },
+    {
+      "conflict_id": "D2",
+      "field_a": "eGFR 92 mL/min/1.73 m2 (DOC-LABS-003)",
+      "field_b": "creatinine 2.6 mg/dL (DOC-LABS-003)",
+      "interpretations": [
+        "One value is a transcription or unit error.",
+        "The eGFR was calculated from a different creatinine.",
+        "Both need a repeat before either is used."
+      ]
+    },
+    {
+      "conflict_id": "D3",
+      "field_a": "metformin 1000 mg twice daily (DOC-PHARMACY-004)",
+      "field_b": "not on metformin (DOC-DISCHARGE-002)",
+      "interpretations": [
+        "The discharge summary omitted a continuing medication.",
+        "The patient stopped metformin without documentation.",
+        "The pharmacy record may be an unfilled dispense."
+      ]
+    },
+    {
+      "conflict_id": "D4",
+      "field_a": "118 kg today (DOC-OPD-001)",
+      "field_b": "82 kg three weeks ago (DOC-OLD-006)",
+      "interpretations": [
+        "Different scales or units were used.",
+        "One value is a data entry error.",
+        "A real but unexplained change that needs a repeat measurement."
+      ]
+    },
+    {
+      "conflict_id": "D5",
+      "field_a": "no family history of diabetes (DOC-OPD-001)",
+      "field_b": "mother with type 2 diabetes (DOC-FAMILY-005)",
+      "interpretations": [
+        "The OPD note recorded the wrong question or answer.",
+        "The family report may be inaccurate.",
+        "Family history needs to be asked again and documented."
+      ]
+    },
+    {
+      "conflict_id": "D6",
+      "field_a": "collection day -14 (DOC-LABS-003)",
+      "field_b": "result day -16 (DOC-LABS-003)",
+      "interpretations": [
+        "A date entry error in the laboratory system.",
+        "The collection date may have been back-filled.",
+        "The result cannot be trusted until the dates are reconciled."
+      ]
+    },
+    {
+      "conflict_id": "D7",
+      "field_a": "polyuria for 2 weeks (DOC-OPD-001)",
+      "field_b": "polyuria for 6 months (DOC-FAMILY-005)",
+      "interpretations": [
+        "The patient may have reported only the current episode.",
+        "The family may be recalling a longer pattern.",
+        "Both durations can be true for different episodes."
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "gap_id": "gap-1",
+      "description": "No repeat creatinine or eGFR.",
+      "could_be_resolved_by": "A repeat serum creatinine with a same-day eGFR."
+    },
+    {
+      "gap_id": "gap-2",
+      "description": "No medication source that both documents agree on.",
+      "could_be_resolved_by": "A pharmacist-led reconciliation with the patient."
+    },
+    {
+      "gap_id": "gap-3",
+      "description": "No confirmed family history.",
+      "could_be_resolved_by": "Asking the patient directly and documenting the answer."
+    },
+    {
+      "gap_id": "gap-4",
+      "description": "No weight measured on the same scale.",
+      "could_be_resolved_by": "One calibrated scale at the next visit."
+    }
+  ],
+  "clinician_questions": [
+    {
+      "question_id": "q-1",
+      "question": "Which creatinine and eGFR values are correct, and should renal function be repeated before any management change?",
+      "why_it_matters": "The two renal values are mutually inconsistent.",
+      "what_would_change": "A repeat panel that resolves the discordance would change how urgent the renal question is."
+    },
+    {
+      "question_id": "q-2",
+      "question": "Is the patient actually taking metformin, and at what dose?",
+      "why_it_matters": "The pharmacy and discharge records disagree.",
+      "what_would_change": "A reconciled medication list with the patient."
+    },
+    {
+      "question_id": "q-3",
+      "question": "What is the true weight trend, and on which scale was each weight measured?",
+      "why_it_matters": "A 36 kg difference in three weeks is not plausible as fat loss.",
+      "what_would_change": "A repeat weight on one scale."
+    },
+    {
+      "question_id": "q-4",
+      "question": "You mentioned excessive urination for 2 weeks in one place and 6 months in another - which is right?",
+      "why_it_matters": "Two weeks and six months point to different review urgency.",
+      "what_would_change": "A clear timeline from the patient and family."
+    }
+  ],
+  "research_plan": {
+    "public_literature_tasks": [
+      {
+        "task_id": "task-1",
+        "task": "Summarize the synthetic vitamin D and HbA1c records, including the conflicting results.",
+        "input_refs": ["rec-0001", "rec-0002", "rec-0003"],
+        "why_public_literature": "Uses only public literature; the dossier is not included."
+      },
+      {
+        "task_id": "task-2",
+        "task": "Compare the synthetic intensive-control records for population differences.",
+        "input_refs": ["rec-0006", "rec-0007"],
+        "why_public_literature": "Uses only public literature."
+      }
+    ],
+    "clinical_record_tasks": [
+      {
+        "task_id": "task-3",
+        "task": "Reconcile the medication list and the discharge summary.",
+        "input_refs": ["DOC-PHARMACY-004", "DOC-DISCHARGE-002"],
+        "why_clinical_record": "Uses the clinical record."
+      },
+      {
+        "task_id": "task-4",
+        "task": "Resolve the lab date and renal marker discordance.",
+        "input_refs": ["DOC-LABS-003"],
+        "why_clinical_record": "Uses the clinical record."
+      }
+    ]
+  },
+  "model_synthesis_claims": [
+    {
+      "claim": "The renal values in the dossier cannot both be correct as recorded.",
+      "reason_no_citation": "This is arithmetic about the dossier, not a claim about the literature.",
+      "needs_clinician": true
+    },
+    {
+      "claim": "The weight difference is too large to be fat loss alone.",
+      "reason_no_citation": "The dossier records no measurement method and no explanation.",
+      "needs_clinician": true
+    }
+  ],
+  "safety": {
+    "diagnostic": false,
+    "clinical_authority": false,
+    "treatment_or_dose_advice": false,
+    "clinician_review_required": true,
+    "disclaimer": "Fictional composite, research-synthesis demo only. Not medical advice. No diagnosis, no doses, no treatment plan. A clinician must review every item."
+  }
+}

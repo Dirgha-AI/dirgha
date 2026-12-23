@@ -25,7 +25,7 @@ cross-checks recorded versions against this repository.
 | `scan` | Dirgha Scan (Arniko) | `arniko` | separate | 0.2.3 | Apache-2.0 OR MPL-2.0 | Build from `github.com/Dirgha-AI/arniko` (`pnpm link --global`) |
 | `computer-use` | Dirgha Computer Use (Savvy) | `savvy` | separate | unknown | Apache-2.0 | `pip install dirgha-savvy` then `dirgha savvy enable` |
 | `health` | Dirgha Health (Sancho) | `sancho` | separate | unknown | Apache-2.0 | Source install from `github.com/Dirgha-AI/sancho` (vertical showcase) |
-| `science` | Dirgha Science | `science` | separate | unknown | Apache-2.0 | Source install from `github.com/Dirgha-AI/science` (`science-kit` CLI, `python -m science_kit.cli`) |
+| `science` | Dirgha Science | `science` | separate | 0.1.0-snapshot.f4d7a9a0 | Apache-2.0 | Source install from `github.com/Dirgha-AI/science` (`dirgha-science` CLI, `python -m dirgha_science.cli`); `dirgha science` prefers the installed engine and falls back to the vendored `packages/science-kit` snapshot with a warning |
 | `lab` | Dirgha Lab | `dirgha` | built-in | 0.1.0 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha lab --help`, `@dirgha/lab-sdk`) |
 
 Status values:

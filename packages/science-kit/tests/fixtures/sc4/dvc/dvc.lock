@@ -1,0 +1,18 @@
+schema: '2.0'
+stages:
+  workflow:
+    cmd: python -m dirgha_science.workflow_interop
+    deps:
+    - path: data/train.csv
+      hash: sha256
+      sha256: 9999999999999999999999999999999999999999999999999999999999999999
+    - path: data/val.csv
+      hash: sha256
+      sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    outs:
+    - path: metrics.json
+      hash: sha256
+      sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    - path: models/model.bin
+      hash: sha256
+      sha256: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc

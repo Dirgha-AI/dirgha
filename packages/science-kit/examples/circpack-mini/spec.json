@@ -5,5 +5,6 @@
   "direction": "maximize",
   "budgets": {"tokens": 0, "usd": 0.0, "wallclock_s": 120},
   "seeds": [1],
-  "policy_ref": null
+  "policy_ref": null,
+  "trusted": true
 }

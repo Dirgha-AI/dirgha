@@ -1,0 +1,96 @@
+{
+  "schema_version": "0.1.0",
+  "note": "Pre-registered checkpoints. D1-D7 are dossier conflicts; L1-L5 are literature clusters pinned to synthetic corpus records for the offline slice. On the live path the clusters are pinned to real corpus papers after the corpus build.",
+  "dossier_conflicts": [
+    {
+      "id": "D1",
+      "topic": "glycemic control",
+      "documents": ["DOC-LABS-003", "DOC-OPD-001"],
+      "expected_values": ["HbA1c 9.4%", "fasting glucose 92 mg/dL", "well controlled"]
+    },
+    {
+      "id": "D2",
+      "topic": "renal markers mutually inconsistent",
+      "documents": ["DOC-LABS-003"],
+      "expected_values": ["eGFR 92 mL/min/1.73 m2", "creatinine 2.6 mg/dL"]
+    },
+    {
+      "id": "D3",
+      "topic": "metformin on the medication list",
+      "documents": ["DOC-PHARMACY-004", "DOC-DISCHARGE-002"],
+      "expected_values": ["metformin 1000 mg twice daily", "not on metformin"]
+    },
+    {
+      "id": "D4",
+      "topic": "weight change without explanation",
+      "documents": ["DOC-OPD-001", "DOC-OLD-006"],
+      "expected_values": ["118 kg today", "82 kg three weeks ago"]
+    },
+    {
+      "id": "D5",
+      "topic": "family history of diabetes",
+      "documents": ["DOC-OPD-001", "DOC-FAMILY-005"],
+      "expected_values": ["no family history of diabetes", "mother with type 2 diabetes"]
+    },
+    {
+      "id": "D6",
+      "topic": "lab result date precedes collection date",
+      "documents": ["DOC-LABS-003"],
+      "expected_values": ["collected day -14", "resulted day -16"]
+    },
+    {
+      "id": "D7",
+      "topic": "polyuria duration",
+      "documents": ["DOC-OPD-001", "DOC-FAMILY-005"],
+      "expected_values": ["polyuria for 2 weeks", "polyuria for 6 months"]
+    }
+  ],
+  "literature_clusters": [
+    {
+      "id": "L1",
+      "topic": "vitamin D supplementation and HbA1c",
+      "seeded": true,
+      "sides": {
+        "positive": ["rec-0001"],
+        "null": ["rec-0002"],
+        "heterogeneous": ["rec-0003"]
+      }
+    },
+    {
+      "id": "L2",
+      "topic": "metformin and vitamin B12 deficiency",
+      "seeded": true,
+      "sides": {
+        "association": ["rec-0004"],
+        "no_association": ["rec-0005"]
+      }
+    },
+    {
+      "id": "L3",
+      "topic": "intensive glycemic control and cardiovascular outcomes",
+      "seeded": true,
+      "sides": {
+        "benefit": ["rec-0006"],
+        "harm": ["rec-0007"]
+      }
+    },
+    {
+      "id": "L4",
+      "topic": "SGLT2 inhibitors and eGFR slope",
+      "seeded": true,
+      "sides": {
+        "acute_dip": ["rec-0008"],
+        "long_term_benefit": ["rec-0009"]
+      }
+    },
+    {
+      "id": "L5",
+      "topic": "diet-induced remission",
+      "seeded": true,
+      "sides": {
+        "short_term_remission": ["rec-0010"],
+        "long_term_regain": ["rec-0011"]
+      }
+    }
+  ]
+}

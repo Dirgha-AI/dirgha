@@ -1,0 +1,163 @@
+{
+  "_disclaimer": "FICTIONAL COMPOSITE. Generated for a research-synthesis demo. Not a real person. No real identifiers.",
+  "dossier_id": "COMPOSITE-001",
+  "schema_version": "0.1.0",
+  "fictional": true,
+  "composite": true,
+  "no_real_person": true,
+  "provenance": "Hand-written composite for the Sancho Context Desk demo. Every value is invented; the hospital is fictional. No real person or record contributed to it.",
+  "demographics": {
+    "display_name": "A. Demo",
+    "age_band": "55-59",
+    "sex": "female",
+    "height_cm": 160,
+    "weight_kg": 118,
+    "bmi": 46.1,
+    "contact": null
+  },
+  "encounter": {
+    "setting": "Demo District Hospital (fictional), outpatient diabetes clinic",
+    "presenting_concerns": ["thirst", "polyuria", "fatigue"],
+    "timeline_days": {
+      "old_note": -21,
+      "lab_collection": -14,
+      "lab_result": -16,
+      "discharge": -7,
+      "pharmacy_refill": -3,
+      "family_interview": -2,
+      "today": 0
+    },
+    "vitals": [
+      {"day": 0, "blood_pressure": "148/92 mmHg", "pulse": 88, "weight_kg": 118},
+      {"day": -21, "blood_pressure": "138/86 mmHg", "pulse": 82, "weight_kg": 82}
+    ]
+  },
+  "history": {
+    "past_medical_history": ["type 2 diabetes (established)", "hypertension"],
+    "family_history_as_recorded": {
+      "opd_note": "no family history of diabetes",
+      "family_interview": "mother with type 2 diabetes"
+    },
+    "social_history": ["non-smoker", "sedentary desk work"],
+    "allergies": ["none recorded"],
+    "immunisations": ["tetanus booster, year not recorded"]
+  },
+  "medications": [
+    {
+      "name": "metformin",
+      "strength": "1000 mg",
+      "frequency": "twice daily",
+      "source_document": "DOC-PHARMACY-004",
+      "as_recorded": true
+    },
+    {
+      "name": "amlodipine",
+      "strength": "5 mg",
+      "frequency": "once daily",
+      "source_document": "DOC-PHARMACY-004",
+      "as_recorded": true
+    }
+  ],
+  "labs": [
+    {
+      "analyte": "HbA1c",
+      "value": 9.4,
+      "unit": "%",
+      "reference_range": "<7.0",
+      "collection_day": -14,
+      "result_day": -13,
+      "source_document": "DOC-LABS-003",
+      "flag": "high"
+    },
+    {
+      "analyte": "eGFR",
+      "value": 92,
+      "unit": "mL/min/1.73 m2",
+      "reference_range": ">60",
+      "collection_day": -14,
+      "result_day": -16,
+      "source_document": "DOC-LABS-003",
+      "flag": "normal"
+    },
+    {
+      "analyte": "creatinine",
+      "value": 2.6,
+      "unit": "mg/dL",
+      "reference_range": "0.6-1.1",
+      "collection_day": -14,
+      "result_day": -16,
+      "source_document": "DOC-LABS-003",
+      "flag": "high"
+    },
+    {
+      "analyte": "potassium",
+      "value": 4.2,
+      "unit": "mmol/L",
+      "reference_range": "3.5-5.0",
+      "collection_day": -14,
+      "result_day": -13,
+      "source_document": "DOC-LABS-003",
+      "flag": "normal"
+    }
+  ],
+  "exams_and_tests": {
+    "exam": "No foot ulcer seen. Reduced vibration sense at the left great toe, recorded once.",
+    "ecg": "Sinus rhythm, no acute change.",
+    "imaging": "No imaging in this episode."
+  },
+  "documents": [
+    {
+      "doc_id": "DOC-OPD-001",
+      "day": 0,
+      "type": "OPD note",
+      "author_role": "outpatient clinician (fictional)",
+      "text": "A. Demo, age band 55-59, established type 2 diabetes. Reports polyuria for 2 weeks. Weight 118 kg today. Recorded fasting glucose 92 mg/dL. Impression: well controlled. Family history: no family history of diabetes. No doses or treatment changes are recorded here."
+    },
+    {
+      "doc_id": "DOC-DISCHARGE-002",
+      "day": -7,
+      "type": "discharge summary",
+      "author_role": "ward clinician (fictional)",
+      "text": "Medication reconciliation on discharge: not on metformin. Continue amlodipine 5 mg once daily. Renal markers flagged for repeat. Follow-up in the outpatient clinic."
+    },
+    {
+      "doc_id": "DOC-LABS-003",
+      "day": -14,
+      "type": "laboratory report",
+      "author_role": "laboratory (fictional)",
+      "text": "HbA1c 9.4% (high). eGFR 92 mL/min/1.73 m2. Recorded creatinine 2.6 mg/dL (high). Potassium 4.2 mmol/L. Specimen collected day -14; report resulted day -16."
+    },
+    {
+      "doc_id": "DOC-PHARMACY-004",
+      "day": -3,
+      "type": "pharmacy record",
+      "author_role": "pharmacist (fictional)",
+      "text": "Dispensed: metformin 1000 mg twice daily. Dispensed: amlodipine 5 mg once daily. Refill recorded three days before the visit."
+    },
+    {
+      "doc_id": "DOC-FAMILY-005",
+      "day": -2,
+      "type": "family interview",
+      "author_role": "family member (fictional)",
+      "text": "Family reports mother with type 2 diabetes. Family reports polyuria for 6 months. Family is unsure about the current medication list."
+    },
+    {
+      "doc_id": "DOC-OLD-006",
+      "day": -21,
+      "type": "old note",
+      "author_role": "outpatient clinician (fictional)",
+      "text": "Weight 82 kg three weeks ago. No explanation recorded for any later weight. Blood pressure 138/86 mmHg."
+    }
+  ],
+  "data_quality": {
+    "known_gaps": [
+      "DOC-LABS-003 result day precedes collection day",
+      "no repeat creatinine or eGFR",
+      "weight recorded from two different scales",
+      "medication list not reconciled between pharmacy and discharge summary",
+      "family history recorded differently in two documents",
+      "polyuria duration reported differently by patient and family"
+    ],
+    "planted_conflict_ids": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"]
+  }
+}

@@ -1,7 +1,7 @@
 # Interop proof — Sakana Agentic Scientist v3 circpack (5 Dec 2026)
 
 Real third-party task (github.com/SakanaAI/AI-Scientist-v3, examples/circpack),
-sparse-cloned and imported unmodified by `science_kit.interop.import_sakana_task`.
+sparse-cloned and imported unmodified by `dirgha_science.interop.import_sakana_task`.
 
 ## What their task actually looks like
 - `task.md` (goal: maximize sum of radii, n=26, unit square)

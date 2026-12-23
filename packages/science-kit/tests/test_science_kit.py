@@ -8,10 +8,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from science_kit import cli
-from science_kit.envelope import verify_run
-from science_kit.evidence import validate_pack
-from science_kit.task import check_conformance, load_task
+from dirgha_science import cli
+from dirgha_science.envelope import verify_run
+from dirgha_science.evidence import validate_pack
+from dirgha_science.task import check_conformance, load_task
 
 EXAMPLE = ROOT / "examples" / "circpack-mini"
 FIXTURE = ROOT / "examples" / "quantum-pack" / "evidence-input.json"

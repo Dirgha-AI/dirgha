@@ -6,8 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from science_kit.interop import import_sakana_task
-from science_kit.task import check_conformance, load_task, run_evaluator
+from dirgha_science.interop import import_sakana_task
+from dirgha_science.task import check_conformance, load_task, run_evaluator
 
 SRC = Path(".tmp-test/sakana/examples/circpack")
 DEST = Path(".tmp-test/sakana-imported")
