@@ -20,6 +20,7 @@ tauri-build = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
+png = "0.18"
 # Single shared launcher/AppImage env-scrub implementation
 # (`dirgha_core::exec_env`), pinned by fixtures/exec-env/launcher-scrub-v1.json.
 # This crate keeps its own `[workspace]`; the path dependency is resolved as a
@@ -33,9 +34,9 @@ tauri-plugin-process = "2.4.0"
 tauri-plugin-updater = "2.14.1"
 
 # Native PNG capture for the browser-use child webview (WebKitGTK snapshot).
+# `png` is a plain dependency: the encoder and its tests compile on every target.
 [target.'cfg(target_os = "linux")'.dependencies]
 cairo-rs = "0.22"
-png = "0.18"
 webkit2gtk = "3.1"
 
 # Release profile: smaller, faster shipping binary at the cost of build time.
