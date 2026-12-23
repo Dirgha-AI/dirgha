@@ -19,10 +19,38 @@ from .browser_proof import list_proofs, read_proof
 from .errors import UNSUPPORTED_METHOD_CODE, RpcError
 from .git_hunk import apply_hunk
 from . import git_panel
-from .kernel import KernelClient
+from .kernel import KernelClient, KernelToolError, KernelUnavailable, run_gate_check
 from .plugins import PluginCatalog
 from .store import ArtifactStore
 from .workflow import Notifier, WorkflowRunner
+
+
+def _gate_decision(verdict: Any, allowed: Any) -> tuple[str, str | None]:
+    if isinstance(verdict, dict):
+        if isinstance(verdict.get("Allow"), dict):
+            return "allow", verdict["Allow"].get("rule_checked")
+        if isinstance(verdict.get("Deny"), dict):
+            body = verdict["Deny"]
+            return "deny", body.get("reason") or body.get("rule_id")
+        if isinstance(verdict.get("DenyTimeout"), dict):
+            body = verdict["DenyTimeout"]
+            waited = body.get("waited_ms")
+            reason = (
+                f"timed out waiting for approval after {waited} ms"
+                if waited is not None
+                else "timed out waiting for approval"
+            )
+            return "escalate", reason
+        if isinstance(verdict.get("DissentFreeze"), dict):
+            body = verdict["DissentFreeze"]
+            count = body.get("dissenting_verifiers")
+            reason = (
+                f"{count} verifier(s) dissented"
+                if count is not None
+                else "verifier dissent"
+            )
+            return "escalate", reason
+    return ("allow" if allowed is True else "deny"), None
 
 MAX_FRAME_BYTES = 4 * 1024 * 1024
 
@@ -138,7 +166,8 @@ class AppServer:
         self._store = store
         self._sink = sink or sys.stdout
         self._plugins = plugins or PluginCatalog(Path("plugins"))
-        self._runner = WorkflowRunner(store, plugins=self._plugins, kernel=kernel)
+        self._kernel = kernel or KernelClient()
+        self._runner = WorkflowRunner(store, plugins=self._plugins, kernel=self._kernel)
         self._enable_upstream = bool(enable_upstream)
         self._state_dir = (
             Path(state_dir)
@@ -186,6 +215,74 @@ class AppServer:
             message,
             {"code": code, "retryable": False},
         )
+
+    _GATE_PARAMS = frozenset(
+        {
+            "tool_name",
+            "payload",
+            "safety_class",
+            "human_signature_verified",
+            "approval_wait_ms",
+        }
+    )
+    _SAFETY_CLASSES = frozenset(
+        {"S0ReadOnly", "S1Simulation", "S2HardwareOrCritical"}
+    )
+
+    def _gate_check(self, params: dict[str, Any]) -> dict[str, Any]:
+        unknown = sorted(set(params) - self._GATE_PARAMS)
+        if unknown:
+            raise RpcError(-32602, f"gate/check unknown parameter: {unknown[0]}")
+        tool_name = params.get("tool_name")
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            raise RpcError(-32602, "gate/check requires tool_name")
+        raw_payload = params.get("payload", {})
+        if isinstance(raw_payload, str):
+            payload = raw_payload
+        elif isinstance(raw_payload, (dict, list, bool, int, float)) or raw_payload is None:
+            payload = json.dumps(raw_payload, separators=(",", ":"), sort_keys=True)
+        else:
+            raise RpcError(-32602, "gate/check payload must be a JSON value or string")
+        safety_class = params.get("safety_class", "S0ReadOnly")
+        if safety_class not in self._SAFETY_CLASSES:
+            raise RpcError(-32602, "gate/check safety_class is invalid")
+        verified = params.get("human_signature_verified", False)
+        if not isinstance(verified, bool):
+            raise RpcError(-32602, "gate/check human_signature_verified must be a boolean")
+        wait_ms = params.get("approval_wait_ms", 0)
+        if not isinstance(wait_ms, int) or isinstance(wait_ms, bool) or wait_ms < 0:
+            raise RpcError(-32602, "gate/check approval_wait_ms must be a non-negative integer")
+        proposal = {
+            "tool_name": tool_name.strip(),
+            "payload": payload,
+            "safety_class": safety_class,
+            "human_signature_verified": verified,
+            "approval_wait_ms": wait_ms,
+        }
+        try:
+            result = run_gate_check(self._kernel, proposal)
+        except KernelUnavailable as error:
+            raise self._typed_error(
+                "kernel_unavailable",
+                f"kernel unavailable for gate/check: {error}",
+                -32005,
+            ) from error
+        except KernelToolError as error:
+            raise self._typed_error(
+                "gate_check_failed", f"gate/check failed: {error}", -32005
+            ) from error
+        if not isinstance(result, dict):
+            result = {"verdict": result}
+        verdict = result.get("verdict")
+        decision, reason = _gate_decision(verdict, result.get("allowed"))
+        return {
+            "allowed": decision == "allow" if result.get("allowed") is None else bool(result.get("allowed")),
+            "decision": decision,
+            "reason": reason,
+            "verdict": verdict,
+            "auditEntry": result.get("audit_entry"),
+            "kernel": "dirgha-native-host",
+        }
 
     def _apply_hunk(self, params: dict[str, Any]) -> dict[str, Any]:
         thread_id = params.get("threadId")
@@ -585,8 +682,21 @@ class AppServer:
                     -32602, "savvy/set-enabled requires a boolean enabled"
                 )
             return savvy.set_savvy_enabled(enabled)
+        if method == "gate/check":
+            return self._gate_check(params)
         if method == "workflow/start":
-            return self._workflow(params)
+            snapshot = self._workflow(params)
+            workflow = snapshot.get("workflow") if isinstance(snapshot, dict) else None
+            if (
+                isinstance(workflow, dict)
+                and workflow.get("errorCode") == "kernel_unavailable"
+            ):
+                raise self._typed_error(
+                    "kernel_unavailable",
+                    workflow.get("errorMessage") or "kernel_unavailable",
+                    -32005,
+                )
+            return snapshot
         if method == "artifact/list":
             return {"artifacts": self._store.list(
                 params.get("threadId"), params.get("workflowRunId")
