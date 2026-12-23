@@ -1,6 +1,8 @@
 /**
  * Configurable keymap: spec parsing, config validation, resolution and
  * event matching. Everything here is pure — no Ink mount required.
+ *
+ * The user-facing contract for these bindings is docs/CLI-INPUT.md.
  */
 
 import { describe, expect, it } from "vitest";
