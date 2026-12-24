@@ -1,0 +1,22 @@
+{
+  "schema": "dirgha.robot_task/v1",
+  "id": "ribbon_cable_recovery_model_bundle",
+  "description": "The same ribbon-cable recovery played on the licensed model bundle data/robots/models/so101_rig_v1 rather than the builtin model id. Replays must match the same golden trace bit-for-bit, which is what makes the bundle path an interchangeable model source and not a second model.",
+  "dataset": "data/lerobot/dirgha-ai_so101-ribbon-cable-recoveries",
+  "episode": 0,
+  "robot": {
+    "model": "so101_6dof_arm",
+    "model_path": "data/robots/models/so101_rig_v1"
+  },
+  "expected_trace": {
+    "algorithm": "blake3",
+    "encoding": "frame = float32le(observation.state || action); rolling digest over frames 0..i",
+    "frames": 140,
+    "hash": "0f75bb6b6cf181a98d5ff9af6ee0ed6f962070894783bc09e81b49da87420ece"
+  },
+  "acceptance": {
+    "trace_match": true,
+    "state_match": true,
+    "max_abs_state_error_max": 0.0001
+  }
+}

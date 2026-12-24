@@ -16,10 +16,10 @@
   ],
   "counts": {
     "scannedFiles": 235,
-    "riskyFlows": 124,
+    "riskyFlows": 125,
     "dryRunCovered": 9,
-    "acceptedRisk": 115,
-    "acceptedRiskFromDefaults": 96,
+    "acceptedRisk": 116,
+    "acceptedRiskFromDefaults": 97,
     "unclassified": 0
   },
   "flows": [
@@ -513,6 +513,19 @@
         "mutation"
       ],
       "entryPoint": "release.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:robot",
+      "file": "src/cli/subcommands/robot.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "robot.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."

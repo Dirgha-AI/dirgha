@@ -10,9 +10,9 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
 - Scanned files: **235**
-- Risky flows: **124**
+- Risky flows: **125**
 - Dry-run covered: **9**
-- Accepted risk: **115** (96 from documented root defaults)
+- Accepted risk: **116** (97 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -70,6 +70,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:redteam` | dirgha redteam campaign (local throwaway fixture repository) | git-write | The only git write is a local commit in a throwaway fixture repository under the campaign output directory; it never commits or pushes to the caller's repository. The redteam CLI has no dry-run flag yet. | registry-entry |
 | `cli:register` | register.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:release` | release.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:robot` | robot.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:savvy` | savvy.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:scaffold` | scaffold.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:scan` | scan.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |

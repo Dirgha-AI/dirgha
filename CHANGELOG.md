@@ -165,6 +165,24 @@
 
 ### Added
 
+- **Robot replays are named tasks, and a model cannot be replayed without its
+  licence.** `dirgha robot replay --task <id>` reads
+  `data/robots/tasks/<id>.json` — the dataset, the episode, the MuJoCo model and
+  the BLAKE3 trace the recording must reproduce — so a replay is a name in the
+  repository instead of a pile of flags. `--model-path <dir>` loads a model from
+  `data/robots/models/<name>/`, which must carry `LICENSE` and a
+  `provenance.json` recording the licence id, the source and the SHA-256 of every
+  file; a bundle without them is refused with `model_licence_missing` /
+  `model_provenance_missing` instead of being replayed on unclear terms, and a
+  file edited after import is `model_provenance_invalid`.
+  `dirgha robot model import` writes such a bundle and `dirgha robot model list`
+  shows what is installed with any licence or provenance gap. The MCP verbs
+  `dirgha_sim_reset` and `dirgha_sim_step` accept `task` and `model_path` and
+  resolve them before the sidecar starts (`model_path_not_allowed` when the path
+  escapes `data/robots/models/`). The default task replays episode 0 to the
+  unchanged golden trace `0f75bb6b…20ece` over 140 frames, on the builtin model
+  and on the checked-in `so101_rig_v1` bundle alike.
+
 - **`dirgha robot replay` — trace-checked episode replay.** `dirgha robot replay
   --dataset <path> [--episode <n>] [--robot <model>] [--json]` reads one episode
   of a LeRobot v2.x dataset, recomputes the BLAKE3 trace over the recorded

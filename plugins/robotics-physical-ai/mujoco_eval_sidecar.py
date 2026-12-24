@@ -225,6 +225,8 @@ def step_stateful_session(
     seed: int = 1000,
     state_file: str = "",
     safety_limit_rad_s: float = 4.0,
+    mjcf_path: str = "",
+    model_id: str = "",
 ):
     safety_limit_rad_s = validate_safety_limit(safety_limit_rad_s)
     if not state_file:
@@ -233,7 +235,9 @@ def step_stateful_session(
     if os.path.realpath(os.path.dirname(session_file)) != os.path.realpath("data/sim-sessions"):
         raise ValueError("state file must be inside data/sim-sessions")
     os.makedirs(os.path.dirname(session_file), exist_ok=True)
-    model, resolved_id = load_mujoco_model(robot_id)
+    model, resolved_id = load_mujoco_model(robot_id, mjcf_path)
+    if model_id:
+        resolved_id = model_id
     data = mujoco.MjData(model)
 
     saved = None
@@ -1710,6 +1714,7 @@ def main():
     parser.add_argument("--action", default="")
     parser.add_argument("--state-file", default="")
     parser.add_argument("--replay-html-path", default="")
+    parser.add_argument("--model-id", default="")
     parser.add_argument("--policy", default="")
     parser.add_argument("--policy-module", default="")
     parser.add_argument("--observation", default="{}")
@@ -1798,6 +1803,8 @@ def main():
                     seed=args.seed,
                     state_file=args.state_file,
                     safety_limit_rad_s=args.safety_limit,
+                    mjcf_path=args.mjcf_path,
+                    model_id=args.model_id,
                 )
             )
         )

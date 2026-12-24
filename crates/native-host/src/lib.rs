@@ -33,6 +33,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 pub mod robot_episode;
+pub mod robot_task;
 pub use robot_episode::{
     evaluate_episode_action, load_trusted_receipt_key, valid_episode_id, verify_receipt_bytes,
     RobotEpisodeReceipt, RobotEpisodeStep, RobotEpisodeSummary, RobotPolicyContract,
@@ -862,13 +863,13 @@ impl NativeHostDaemon {
                 },
                 {
                     "name": "dirgha_sim_reset",
-                    "description": "[L3 Robotics Plugin] Reset a MuJoCo simulation session to the initial state with a deterministic seed.",
-                    "inputSchema": { "type": "object", "required": ["session_id"], "properties": { "session_id": { "type": "string" }, "seed": { "type": "integer" } } }
+                    "description": "[L3 Robotics Plugin] Reset a MuJoCo simulation session to the initial state with a deterministic seed, optionally on a named task and a licence-checked model bundle.",
+                    "inputSchema": { "type": "object", "required": ["session_id"], "properties": { "session_id": { "type": "string" }, "seed": { "type": "integer" }, "robot": { "type": "string" }, "task": { "type": "string", "description": "task id under data/robots/tasks" }, "model_path": { "type": "string", "description": "licensed model bundle under data/robots/models" } } }
                 },
                 {
                     "name": "dirgha_sim_step",
                     "description": "[L3 Robotics Plugin] Apply an action to a simulation session for one or more physics steps.",
-                    "inputSchema": { "type": "object", "required": ["session_id", "action"], "properties": { "session_id": { "type": "string" }, "action": { "type": "object" } } }
+                    "inputSchema": { "type": "object", "required": ["session_id", "action"], "properties": { "session_id": { "type": "string" }, "action": { "type": "object" }, "robot": { "type": "string" }, "task": { "type": "string" }, "model_path": { "type": "string" } } }
                 },
                 {
                     "name": "dirgha_sim_observe",
@@ -1226,11 +1227,22 @@ impl NativeHostDaemon {
             }
             "dirgha_sim_reset" => {
                 let session_id = req.params.get("session_id").and_then(Value::as_str).unwrap_or("sim_01");
-                let robot = req.params.get("robot").and_then(Value::as_str).unwrap_or("dirgha_2dof_reacher");
                 let seed = req.params.get("seed").and_then(Value::as_u64).unwrap_or(1000).to_string();
                 if let Err(error) = validate_identifier(session_id, "session_id") {
                     return Self::error_resp(req.id, -32602, &error);
                 }
+                // A named task or a model bundle is resolved here, before the sidecar
+                // runs: a model without a licence or a provenance record never starts.
+                let target = match robot_task::resolve_sim_target(
+                    &self.workspace,
+                    req.params.get("robot").and_then(Value::as_str),
+                    req.params.get("task").and_then(Value::as_str),
+                    req.params.get("model_path").and_then(Value::as_str),
+                ) {
+                    Ok(target) => target,
+                    Err(error) => return Self::error_resp(req.id, -32602, &error),
+                };
+                let robot = target.robot.as_str();
                 let safety_limit = match effective_safety_limit(&req.params) {
                     Ok(limit) => limit,
                     Err(error) => return Self::error_resp(req.id, -32602, &error),
@@ -1243,7 +1255,15 @@ impl NativeHostDaemon {
                             Err(error) => return Self::error_resp(req.id, -32602, &error.to_string()),
                         };
                         let state_arg = sidecar_path_argument(&state_path);
-                        match self.run_sidecar(&["--mode", "reset", "--session-id", session_id, "--robot", robot, "--seed", &seed, "--state-file", &state_arg, "--safety-limit", &safety_arg]) {
+                        let mut arguments = vec!["--mode", "reset", "--session-id", session_id, "--robot", robot, "--seed", &seed, "--state-file", &state_arg, "--safety-limit", &safety_arg];
+                        let model_xml = target.bundle.as_ref().map(|bundle| sidecar_path_argument(&bundle.model_xml));
+                        if let Some(model_xml) = model_xml.as_deref() {
+                            arguments.push("--mjcf-path");
+                            arguments.push(model_xml);
+                            arguments.push("--model-id");
+                            arguments.push(robot);
+                        }
+                        match self.run_sidecar(&arguments) {
                             Ok(state) => {
                                 let valid = state["execution_succeeded"].as_bool() == Some(true)
                                     && state["state_committed"].as_bool() == Some(true)
@@ -1254,7 +1274,7 @@ impl NativeHostDaemon {
                                 if !valid {
                                     return Self::error_resp(req.id, -32006, "sidecar_invalid_output: reset state or safety telemetry is invalid");
                                 }
-                                JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": true, "data": state })), error: None }
+                                JsonRpcResponse { jsonrpc: "2.0".into(), id: req.id, result: Some(json!({ "ok": true, "data": state, "sim_target": target.describe() })), error: None }
                             }
                             Err((code, error)) => Self::error_resp(req.id, code, &error),
                         }
@@ -1265,10 +1285,19 @@ impl NativeHostDaemon {
             }
             "dirgha_sim_step" => {
                 let session_id = req.params.get("session_id").and_then(Value::as_str).unwrap_or("sim_01");
-                let robot = req.params.get("robot").and_then(Value::as_str).unwrap_or("dirgha_2dof_reacher");
                 if let Err(error) = validate_identifier(session_id, "session_id") {
                     return Self::error_resp(req.id, -32602, &error);
                 }
+                let target = match robot_task::resolve_sim_target(
+                    &self.workspace,
+                    req.params.get("robot").and_then(Value::as_str),
+                    req.params.get("task").and_then(Value::as_str),
+                    req.params.get("model_path").and_then(Value::as_str),
+                ) {
+                    Ok(target) => target,
+                    Err(error) => return Self::error_resp(req.id, -32602, &error),
+                };
+                let robot = target.robot.as_str();
                 let Some(tau) = req.params["action"]["tau"].as_array() else {
                     return Self::error_resp(req.id, -32602, "action.tau must be an array");
                 };
@@ -1288,7 +1317,15 @@ impl NativeHostDaemon {
                             Err(error) => return Self::error_resp(req.id, -32602, &error.to_string()),
                         };
                         let state_arg = sidecar_path_argument(&state_path);
-                        let step_out = match self.run_sidecar(&["--mode", "step", "--session-id", session_id, "--robot", robot, "--action", &action_json, "--state-file", &state_arg, "--safety-limit", &safety_arg]) {
+                        let mut arguments = vec!["--mode", "step", "--session-id", session_id, "--robot", robot, "--action", &action_json, "--state-file", &state_arg, "--safety-limit", &safety_arg];
+                        let model_xml = target.bundle.as_ref().map(|bundle| sidecar_path_argument(&bundle.model_xml));
+                        if let Some(model_xml) = model_xml.as_deref() {
+                            arguments.push("--mjcf-path");
+                            arguments.push(model_xml);
+                            arguments.push("--model-id");
+                            arguments.push(robot);
+                        }
+                        let step_out = match self.run_sidecar(&arguments) {
                             Ok(value) => value,
                             Err((code, error)) => return Self::error_resp(req.id, code, &error),
                         };
