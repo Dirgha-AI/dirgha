@@ -228,6 +228,7 @@ impl RobotEpisodeReceipt {
                 reason: reason.map(str::to_string),
             });
         }
+        fs::create_dir_all(key_directory)?;
         let key_bytes = load_or_create_persistent_key(&key_directory.join(SAT_DOSSIER_KEY_FILE))?;
         let signing_key = SigningKey::from_bytes(&key_bytes);
         let verifying_key = signing_key.verifying_key();
@@ -373,7 +374,10 @@ pub fn verify_receipt_bytes(raw: &[u8], trusted_key: Option<&VerifyingKey>) -> R
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
 
     fn fixture_path() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("data").join("robots").join("receipts").join("robot_episode_v1.fixture.json")
@@ -383,9 +387,22 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("data").join("robots").join("policies").join("scripted_reacher").join("policy.json")
     }
 
-    fn temp_key_directory() -> PathBuf {
+    fn temp_directory_nonce() -> String {
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-        std::env::temp_dir().join(format!("dirgha-robot-episode-keys-{}-{nonce}", std::process::id()))
+        let sequence = NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed);
+        format!("{}-{nonce}-{sequence}", std::process::id())
+    }
+
+    fn temp_key_directory() -> PathBuf {
+        std::env::temp_dir().join(format!("dirgha-robot-episode-keys-{}", temp_directory_nonce()))
+    }
+
+    #[test]
+    fn test_temp_key_directories_are_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..64 {
+            assert!(seen.insert(temp_key_directory()), "parallel tests must get distinct key directories");
+        }
     }
 
     fn load_contract() -> RobotPolicyContract {
@@ -473,8 +490,7 @@ mod tests {
 
     #[test]
     fn test_trusted_receipt_key_inside_workspace_is_refused_by_name() {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-        let root = std::env::temp_dir().join(format!("dirgha-robot-episode-workspace-{}-{nonce}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("dirgha-robot-episode-workspace-{}", temp_directory_nonce()));
         let workspace = root.join("workspace");
         let outside = root.join("outside");
         fs::create_dir_all(&workspace).unwrap();

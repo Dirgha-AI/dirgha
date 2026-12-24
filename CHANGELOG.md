@@ -77,6 +77,8 @@
 
 ### Fixed
 
+- **Robot episode receipt tests pass on Windows.** `RobotEpisodeReceipt::gate_and_sign` now creates the SAT dossier key directory before loading or writing the key and anchor files, and the robot episode test helpers add a process-wide atomic sequence to their temporary directory names, so parallel tests never share a key directory and remove each other's files. Fixes the `Rust kernel (windows-latest)` panic (`Os { code: 3, kind: NotFound }`).
+
 - **The release validator falls back to the committed updater public key.**
   `desktop-release.yml` passes `TAURI_UPDATER_PUBLIC_KEY` from the
   `TAURI_UPDATER_PUBLIC_KEY` secret or variable; when neither is set, the
