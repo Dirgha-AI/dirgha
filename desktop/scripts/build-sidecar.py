@@ -123,20 +123,22 @@ EXCLUDED_MODULES = (
     "setuptools",
 )
 
-# --- Optional Rust `dirgha-hostd` sidecar binary -------------------------------
-# `app_server/env_scrub.py` can run `dirgha-hostd scrub-env` behind the
-# `DIRGHA_RUST_EXEC_ENV` flag. In a packaged build it resolves that binary from
-# the frozen bundle, so the release artifact has to be copied into the onedir
-# root (beside the sidecar executable) by this script.
+# --- Rust `dirgha-hostd` sidecar binary ----------------------------------------
+# `app_server/env_scrub.py` runs `dirgha-hostd scrub-env` by default. In a
+# packaged build it resolves that binary from the frozen bundle, so the release
+# artifact has to be copied into the onedir root (beside the sidecar executable)
+# by this script.
 #
 # The Python sidecar stays buildable without a Rust toolchain, but bundling is
 # never silent: `DIRGHA_BUNDLE_HOSTD` selects the behaviour and every outcome is
-# printed. A requested bundle that cannot be produced fails the build instead of
-# shipping a frozen bundle whose flag can only fall back.
+# printed. `auto` (default) builds when cargo exists and otherwise prints why
+# and continues (a packaged build then falls back to the Python env scrub); a
+# requested bundle (`1`/`required`) that cannot be produced fails the build
+# instead of shipping a frozen bundle without the binary it asks for.
 HOSTD_PACKAGE = "dirgha-hostd"
 HOSTD_BINARY = "dirgha-hostd"
-#: `off` (default): do not bundle. `auto`: build when cargo exists, otherwise
-#: print why and continue. `1`/`required`: build or fail. A path is copied as a
+#: `auto` (default): build when cargo exists, otherwise print why and continue.
+#: `off`: do not bundle. `1`/`required`: build or fail. A path is copied as a
 #: prebuilt artifact and fails when it is missing.
 BUNDLE_HOSTD_ENV = "DIRGHA_BUNDLE_HOSTD"
 #: Explicit prebuilt binary path; implies bundling regardless of the mode above.
@@ -315,16 +317,16 @@ def hostd_bundle_path(target: str) -> Path:
 
 
 def bundle_hostd_mode() -> str:
-    """Read ``DIRGHA_BUNDLE_HOSTD`` and return ``off``, ``auto`` or ``required``."""
+    """Read ``DIRGHA_BUNDLE_HOSTD`` and return ``auto``, ``off`` or ``required``."""
     raw = (os.environ.get(BUNDLE_HOSTD_ENV) or "").strip().lower()
-    if raw in ("", "0", "false", "no", "off"):
+    if raw in ("0", "false", "no", "off"):
         return "off"
     if raw in ("1", "true", "yes", "on", "required", "require"):
         return "required"
-    if raw == "auto":
+    if raw in ("", "auto"):
         return "auto"
     raise RuntimeError(
-        f"invalid {BUNDLE_HOSTD_ENV}={raw!r}: use off, auto, required, "
+        f"invalid {BUNDLE_HOSTD_ENV}={raw!r}: use auto, off, required, "
         f"or put a prebuilt binary path in {HOSTD_PREBUILT_ENV}"
     )
 
@@ -406,15 +408,15 @@ def bundle_hostd(target: str) -> Path | None:
 
     Returns the bundled path, or ``None`` when bundling is not requested. A
     requested bundle that cannot be produced raises instead of leaving the
-    packaged sidecar without the binary the flag needs.
+    packaged sidecar without the binary it asks for.
     """
     prebuilt = (os.environ.get(HOSTD_PREBUILT_ENV) or "").strip()
     mode = bundle_hostd_mode()
     if mode == "off" and not prebuilt:
         print(
             f"[hostd] not bundled ({BUNDLE_HOSTD_ENV} is off); a packaged build "
-            f"will fall back to the Python env scrub even with "
-            f"DIRGHA_RUST_EXEC_ENV set. Set {BUNDLE_HOSTD_ENV}=1 to bundle it."
+            f"will fall back to the Python env scrub. Set {BUNDLE_HOSTD_ENV}=1 "
+            "to bundle it."
         )
         return None
 

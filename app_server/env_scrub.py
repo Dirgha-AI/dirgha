@@ -10,19 +10,22 @@ processes see the host environment.
 
 The rules live in two places while the Rust conversion is in flight:
 
-* this module's local Python implementation (the default), and
+* this module's local Python implementation (the fail-closed fallback), and
 * ``dirgha-hostd scrub-env`` (``crates/dirgha-hostd``), driven by
   ``dirgha-core``'s ``scrub_launcher_env`` and pinned by the shared fixture
   ``fixtures/exec-env/launcher-scrub-v1.json``.
 
-Setting ``DIRGHA_RUST_EXEC_ENV`` opts into the Rust CLI: the value is either a
-path to the ``dirgha-hostd`` binary or ``1``/``auto`` to resolve it from the
-frozen sidecar bundle (the directory holding the frozen sidecar executable,
-which is where ``desktop/scripts/build-sidecar.py`` copies it), then ``PATH``,
-then the repo release build. The Python implementation stays the default, and
-it is also the fallback: a missing binary, non-zero exit, unparseable output,
-or a delta that disagrees with the local implementation all fall back to
-Python with one logged reason instead of applying a wrong delta.
+The Rust CLI is used by default. ``DIRGHA_RUST_EXEC_ENV`` selects the source:
+unset or empty behaves like ``auto`` (as do ``1`` and ``auto``), resolving the
+``dirgha-hostd`` binary from the frozen sidecar bundle (the directory holding
+the frozen sidecar executable, which is where
+``desktop/scripts/build-sidecar.py`` copies it), then ``PATH``, then the repo
+release build. Any other value is treated as a path to the binary. Setting
+``DIRGHA_RUST_EXEC_ENV=0`` (also ``off``/``false``) forces the local Python
+implementation. The Python implementation is also the fallback: a missing
+binary, non-zero exit, unparseable output, or a delta that disagrees with the
+local implementation all fall back to Python with one logged reason instead of
+applying a wrong delta.
 """
 
 from __future__ import annotations
@@ -39,7 +42,7 @@ from typing import Any, Mapping, MutableMapping
 
 _LOGGER = logging.getLogger(__name__)
 
-#: Opt-in flag selecting the Rust ``dirgha-hostd scrub-env`` implementation.
+#: Flag selecting the Rust ``dirgha-hostd scrub-env`` implementation.
 RUST_EXEC_ENV_FLAG = "DIRGHA_RUST_EXEC_ENV"
 
 #: Wire schema shared with ``dirgha.exec-env/v1`` in ``crates/dirgha-core``.
@@ -49,6 +52,7 @@ _HOSTD_BINARY = "dirgha-hostd"
 _HOSTD_SUBCOMMAND = "scrub-env"
 _NATIVE_TIMEOUT_SECONDS = 10.0
 _AUTO_FLAG_VALUES = frozenset({"1", "auto"})
+_OFF_FLAG_VALUES = frozenset({"0", "false", "off"})
 
 _INTERPRETER_VARS = ("PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP")
 
@@ -72,8 +76,9 @@ class ScrubOutcome:
 
     ``source`` is ``"rust"`` only when the ``dirgha-hostd scrub-env`` delta was
     validated against the local implementation and applied. ``fallback_reason``
-    is set exactly when the opt-in flag was on but the Rust path was not used;
-    it is never silent.
+    is set exactly when the Rust path was attempted (default or explicit) but
+    could not be used; it is never silent. Forcing Python with
+    ``DIRGHA_RUST_EXEC_ENV=0`` is not a fallback and leaves it ``None``.
     """
 
     source: str
@@ -190,7 +195,7 @@ def _resolve_hostd(flag: str) -> str | None:
     copy inside a frozen sidecar first (packaged builds must prefer the binary
     that shipped with them), then ``PATH``, then the repo release build.
     """
-    if flag not in _AUTO_FLAG_VALUES:
+    if flag.lower() not in _AUTO_FLAG_VALUES:
         candidate = Path(flag)
         if candidate.is_file():
             return str(candidate)
@@ -285,28 +290,33 @@ def scrub_launcher_env(
 ) -> ScrubOutcome:
     """Remove interpreter/AppImage paths from ``env`` (defaults to os.environ).
 
-    Uses the local Python implementation unless ``DIRGHA_RUST_EXEC_ENV`` opts
-    into the Rust CLI. Any Rust-path failure applies the Python delta instead
-    and reports why through the returned :class:`ScrubOutcome` and one warning
-    log line.
+    Uses ``dirgha-hostd scrub-env`` by default, resolving the binary from the
+    frozen sidecar bundle, then ``PATH``, then the repo release build.
+    ``DIRGHA_RUST_EXEC_ENV=0`` (also ``off``/``false``) forces the local Python
+    implementation; an explicit path selects that binary. Any Rust-path failure
+    applies the Python delta instead and reports why through the returned
+    :class:`ScrubOutcome` and one warning log line.
     """
     target = os.environ if env is None else env
     appdir = target.get("APPDIR", "")
     separator = os.pathsep
     remove, updated = _launcher_delta(target, appdir, separator)
 
-    flag = os.environ.get(RUST_EXEC_ENV_FLAG, "").strip()
-    if not flag:
+    raw_flag = os.environ.get(RUST_EXEC_ENV_FLAG, "").strip()
+    lowered = raw_flag.lower()
+    if lowered in _OFF_FLAG_VALUES:
         _apply_delta(target, remove, updated)
         return ScrubOutcome(source="python")
 
+    flag = raw_flag if raw_flag and lowered not in _AUTO_FLAG_VALUES else "auto"
+    flag_desc = repr(raw_flag) if raw_flag else "unset (default auto)"
     binary = _resolve_hostd(flag)
     if binary is None:
         return _fall_back(
             target,
             remove,
             updated,
-            f"{RUST_EXEC_ENV_FLAG}={flag!r}: {_HOSTD_BINARY} binary not found "
+            f"{RUST_EXEC_ENV_FLAG}={flag_desc}: {_HOSTD_BINARY} binary not found "
             f"(searched {_searched_hostd_locations()}); using the Python scrub",
         )
 
@@ -314,7 +324,7 @@ def scrub_launcher_env(
         native_remove, native_updated = _native_delta(binary, target, appdir, separator)
     except _NativeScrubError as error:
         return _fall_back(
-            target, remove, updated, f"{RUST_EXEC_ENV_FLAG}={flag!r}: {error}"
+            target, remove, updated, f"{RUST_EXEC_ENV_FLAG}={flag_desc}: {error}"
         )
 
     if (native_remove, native_updated) != (remove, updated):
@@ -322,7 +332,7 @@ def scrub_launcher_env(
             target,
             remove,
             updated,
-            f"{RUST_EXEC_ENV_FLAG}={flag!r}: {_HOSTD_BINARY} {_HOSTD_SUBCOMMAND} "
+            f"{RUST_EXEC_ENV_FLAG}={flag_desc}: {_HOSTD_BINARY} {_HOSTD_SUBCOMMAND} "
             "delta disagreed with the local parity implementation",
         )
 

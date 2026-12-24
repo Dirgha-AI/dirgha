@@ -132,6 +132,15 @@
   encrypted), `desktop/src-tauri/updater.pubkey` now carries the new public key
   (key id `C970BF482DC96673`), and the repository secrets hold the encrypted key and
   its password. No release shipped with the previous key.
+- **The Rust exec-env scrub and `dirgha-hostd` bundling are now the desktop defaults.**
+  `app_server/env_scrub.py` runs `dirgha-hostd scrub-env` by default: with
+  `DIRGHA_RUST_EXEC_ENV` unset or empty (also `1`/`auto`) it resolves the bundled
+  binary first, then `PATH`, then the repo release build, and falls back to the local
+  Python implementation with one logged reason on a missing binary, non-zero exit,
+  invalid output or parity disagreement. `DIRGHA_RUST_EXEC_ENV=0` (also `off`/`false`)
+  forces the Python implementation. `desktop/scripts/build-sidecar.py` now defaults
+  `DIRGHA_BUNDLE_HOSTD` to `auto` (build when cargo exists, otherwise print why and
+  continue); `off` still bundles nothing. No RPC, protocol or new dependency changes.
 
 - **The CLI telemetry page now matches the senders, and a gate keeps it that way.**
   `docs/privacy/CLI-TELEMETRY.md` and `docs/security/DATA-FLOW.md` corrected: audit
