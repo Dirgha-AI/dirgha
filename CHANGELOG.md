@@ -96,6 +96,22 @@
 
 ### Fixed
 
+- **The sensitive-path denylist no longer blocks public keys, CA bundles and env templates.**
+  `SENSITIVE_PATH_PATTERNS` matched `.env.example`, `.env.local`, `cacert.pem` and
+  `id_rsa.pub` through its broad `*/.env.*`, `*.pem` and `*id_rsa*` patterns, so the
+  Python permission engine denied ordinary reads of template and public files. A narrow
+  `_SENSITIVE_PATH_ALLOWLIST` in `app_server/_upstream/core/harness/permissions.py` now
+  exempts env templates (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`,
+  `.env.defaults`, `.env.local`, and the `*.example`/`*.sample`/`*.template`/`*.dist`
+  variants), public CA bundles (`cacert.pem`, `ca-bundle.pem`, `ca-certificates.pem`)
+  and public keys (`*.pub`). The allowlist exempts only the name patterns and is
+  checked per candidate path, so a symlink with an allowlisted name still resolves to
+  its secret target and is denied there; protected locations (`~/.aws`, `~/.gnupg`,
+  `~/.ssh` except public `*.pub` keys) still win, and `.env`, other `.env.*` files,
+  private keys and the rest of the denylist are unchanged. Regression tests are in
+  `app_server/test_sensitive_paths.py`; the frozen policy-decision parity corpus and
+  evidence are unchanged.
+
 - **The macOS preview build produces the updater bundle the release manifest needs.**
   The `desktop-preview-v*` release run built macOS with `--bundles dmg` only, so no
   `*.app.tar.gz` updater artifact (or its `.sig`) was produced and the manifest job
