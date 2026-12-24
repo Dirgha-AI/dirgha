@@ -1,9 +1,9 @@
 //! `dirgha-hostd` CLI: `init`, `serve`, `host`, `head`, `anchor`, `fingerprint`, `pair`, `connect`,
-//! `rotate-key`, `revoke`, `scrub-env`.
+//! `rotate-key`, `revoke`, `scrub-env`, `policy-decision`.
 //!
 //! `serve` is loopback only. `connect` is dial-out only: it opens one outbound connection and no
-//! listening socket. `scrub-env` is a pure JSON transform on stdin/stdout (no state directory).
-//! No privileges, no configuration beyond a state directory.
+//! listening socket. `scrub-env` and `policy-decision` are pure JSON transforms on stdin/stdout
+//! (no state directory). No privileges, no configuration beyond a state directory.
 
 use dirgha_hostd::dialout::{dial_out, DialOutConfig};
 use dirgha_hostd::session::ReconnectPolicy;
@@ -190,6 +190,7 @@ fn main() {
             }
         }
         "scrub-env" => run_scrub_env(),
+        "policy-decision" => run_policy_decision(),
         "anchor" => {
             let heads: Vec<dirgha_core::segment::SegmentHead> = args
                 .iter()
@@ -304,9 +305,39 @@ fn scrub_env_fail(message: &str) -> ! {
     std::process::exit(2);
 }
 
+/// CLI Subcommand: `dirgha-hostd policy-decision` (pure JSON transform: stdin request -> stdout decision).
+fn run_policy_decision() {
+    let mut raw = String::new();
+    let mut stdin = std::io::stdin();
+    if let Err(error) = stdin.read_to_string(&mut raw) {
+        policy_decision_fail(&format!("cannot read stdin: {error}"));
+    }
+    let decision = match lokahi_gate::policy_decision::evaluate_policy_decision_json(&raw) {
+        Ok(decision) => decision,
+        Err(error) => policy_decision_fail(&error.to_string()),
+    };
+    match serde_json::to_string(&decision) {
+        Ok(json) => println!("{json}"),
+        Err(error) => policy_decision_fail(&format!("cannot serialise decision: {error}")),
+    }
+}
+
+fn policy_decision_fail(message: &str) -> ! {
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "error": {
+                "code": "INVALID_POLICY_DECISION_REQUEST",
+                "message": message,
+            }
+        })
+    );
+    std::process::exit(2);
+}
+
 fn usage() {
     eprintln!(
-        "usage:\n  dirgha-hostd init  [--state <dir>] [--port <n>]\n  dirgha-hostd serve [--state <dir>] [--port <n>]\n  dirgha-hostd host  [--state <dir>]\n  dirgha-hostd fingerprint [--state <dir>]\n  dirgha-hostd pair  [--state <dir>] --fingerprint <orch-fingerprint> [--label <name>]\n  dirgha-hostd connect [--state <dir>] --relay <host:port> --slot <hex> [--pair] [--expect <fingerprint>] [--allow-remote] [--reconnect-attempts <n>] [--queue <n>] [--backoff-ms <n>]\n  dirgha-hostd rotate-key [--state <dir>]\n  dirgha-hostd revoke [--state <dir>] --fingerprint <peer-fingerprint> [--reason <text>]\n  dirgha-hostd scrub-env  # read {{env, appdir?, pathSeparator?}} JSON on stdin, write {{remove, set}} delta on stdout"
+        "usage:\n  dirgha-hostd init  [--state <dir>] [--port <n>]\n  dirgha-hostd serve [--state <dir>] [--port <n>]\n  dirgha-hostd host  [--state <dir>]\n  dirgha-hostd fingerprint [--state <dir>]\n  dirgha-hostd pair  [--state <dir>] --fingerprint <orch-fingerprint> [--label <name>]\n  dirgha-hostd connect [--state <dir>] --relay <host:port> --slot <hex> [--pair] [--expect <fingerprint>] [--allow-remote] [--reconnect-attempts <n>] [--queue <n>] [--backoff-ms <n>]\n  dirgha-hostd rotate-key [--state <dir>]\n  dirgha-hostd revoke [--state <dir>] --fingerprint <peer-fingerprint> [--reason <text>]\n  dirgha-hostd scrub-env  # read {{env, appdir?, pathSeparator?}} JSON on stdin, write {{remove, set}} delta on stdout\n  dirgha-hostd policy-decision  # read a dirgha.policy-decision.request/v1 JSON on stdin, write a dirgha.policy-decision/v1 JSON on stdout"
     );
 }
 

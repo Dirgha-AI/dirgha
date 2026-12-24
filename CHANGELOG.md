@@ -4,6 +4,25 @@
 
 ### Added
 
+- **Policy decision contract and advisory `lokahi-gate` parity (Rust runtime phase 2, slice 1).**
+  `docs/architecture/POLICY-DECISION-CONTRACT.md` and `specs/POLICY_DECISION_SCHEMA.json`
+  define the shared input (`dirgha.policy-decision.request/v1`) and decision
+  (`dirgha.policy-decision/v1`) contract between the Rust `lokahi-gate` crate
+  (`crates/lokahi-gate/src/policy_decision.rs`) and the Python permission engine
+  (`app_server/policy_decision.py`). `dirgha-hostd policy-decision` is a pure JSON
+  stdin/stdout seam that evaluates a request with the gate's content and S2 rules and
+  always emits `advisory: true`. The Python engine gains `PermissionEngine.evaluate_detailed`
+  (same decision and reason as `evaluate`/`evaluate_tool`, plus the deciding rule id) and
+  an optional advisory evaluator/sink that `build_permission_engine` attaches only when
+  `DIRGHA_RUST_POLICY_DECISION` is set; the flag is off by default, the Python decision is
+  never changed, and any missing binary, non-zero exit, timeout or malformed output is
+  logged and ignored. A frozen 72-case parity corpus
+  (`fixtures/policy-decision/parity-v1.json`) is evaluated by both engines, with evidence
+  in `docs/validation/evidence/policy-decision-parity-python.json` and
+  `docs/validation/evidence/policy-decision-parity-rust.json` and tests in
+  `app_server/test_policy_decision.py`, `crates/lokahi-gate/tests/policy_decision_parity.rs`
+  and `crates/dirgha-hostd/tests/policy_decision.rs`. No decision changes by default.
+
 - **Desktop sidecar bundles the Node CLI (`@dirgha/code`) with a Node runtime (D-14).**
   `desktop/scripts/build-sidecar.py` now ships the built `@dirgha/code` package
   (`bin/dirgha.mjs`, `dist/cli/main.js` and its installed runtime dependency

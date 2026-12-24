@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dirgha.dev/schemas/policy-decision/v1.json",
+  "title": "Dirgha policy decision contract v1",
+  "description": "Shared input and decision contract between lokahi-gate (Rust) and the Python permission engine. A document is either a request (dirgha.policy-decision.request/v1) or a decision (dirgha.policy-decision/v1); see docs/architecture/POLICY-DECISION-CONTRACT.md. Unknown fields are rejected on both sides.",
+  "oneOf": [
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/decision" }
+  ],
+  "$defs": {
+    "effect": {
+      "type": "string",
+      "enum": ["allow", "ask", "deny"],
+      "description": "Three-valued policy effect shared by both engines."
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "tool", "arguments", "target"],
+      "properties": {
+        "schema": { "const": "dirgha.policy-decision.request/v1" },
+        "tool": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Tool or action name the call invokes."
+        },
+        "arguments": {
+          "type": "object",
+          "description": "Tool arguments exactly as proposed by the model."
+        },
+        "target": {
+          "type": "string",
+          "description": "Security-relevant string derived from the call: the shell command, the first path-like argument, or the canonical key=value summary. Python matches its rules against it; lokahi-gate scans it as the gate payload."
+        },
+        "cwd": {
+          "type": "string",
+          "default": "",
+          "description": "Workspace root used to resolve relative paths; empty means the process working directory."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["default", "plan", "full_auto"],
+          "default": "default"
+        },
+        "rules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/rule" },
+          "default": [],
+          "description": "Ordered permission rules; later matches win per command or path, and project rules can only make the decision stricter."
+        },
+        "read_only_tools": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Extra tool names treated as read-only by the Python engine."
+        },
+        "approval_policy": {
+          "type": "string",
+          "enum": ["on_request", "never"],
+          "default": "on_request"
+        },
+        "protect_sensitive_paths": { "type": "boolean", "default": true },
+        "enforce_read_only": { "type": "boolean", "default": false },
+        "bypass_origin_approval": { "type": "boolean", "default": false },
+        "protect_hook_configs": { "type": "boolean", "default": true },
+        "safety_class": {
+          "type": "string",
+          "enum": ["S0ReadOnly", "S1Simulation", "S2HardwareOrCritical"],
+          "default": "S1Simulation"
+        },
+        "read_only": {
+          "type": ["boolean", "null"],
+          "default": null,
+          "description": "Optional read-only override from tool metadata (MCP origin gate)."
+        },
+        "approval_mode": {
+          "type": ["string", "null"],
+          "default": null,
+          "description": "Optional MCP origin approval mode (auto, approve, prompt, writes; unknown values fail closed)."
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["permission", "pattern", "action"],
+      "properties": {
+        "permission": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "pattern": { "type": "string" },
+        "action": { "type": "string", "enum": ["allow", "ask", "deny"] },
+        "source": { "type": "string", "enum": ["user", "project"], "default": "user" }
+      }
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "effect", "reason", "rule_id", "engine", "advisory"],
+      "properties": {
+        "schema": { "const": "dirgha.policy-decision/v1" },
+        "effect": { "$ref": "#/$defs/effect" },
+        "reason": {
+          "type": "string",
+          "description": "Human- and model-readable explanation of the decision."
+        },
+        "rule_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Stable identifier of the deciding rule or boundary (SEC-*, RULE-*, Lokahi-18-PASS, or a Python boundary name such as sensitive_path or mode_default)."
+        },
+        "engine": {
+          "type": "string",
+          "enum": ["lokahi-gate", "python-permission-engine"]
+        },
+        "advisory": {
+          "type": "boolean",
+          "description": "True when the decision is advisory only and must be recorded rather than enforced. lokahi-gate decisions are advisory in phase 2 slice 1; Python permission-engine decisions are enforcing."
+        }
+      }
+    }
+  }
+}
