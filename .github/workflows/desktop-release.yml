@@ -158,8 +158,8 @@ jobs:
             os: macos-latest
             target: aarch64-apple-darwin
             validator_platform: macos
-            tauri_args: "--target aarch64-apple-darwin --bundles dmg"
-            verify_bundles: "dmg"
+            tauri_args: "--target aarch64-apple-darwin --bundles dmg,app"
+            verify_bundles: "dmg app"
           - label: linux-x64
             os: ubuntu-22.04
             target: ""
@@ -547,6 +547,17 @@ jobs:
                -o -name '*.msi' -o -name '*.exe' -o -name '*.tar.gz' \
                -o -name '*.sig' \) \
             -exec cp -f {} installers/ \;
+          # Tauri names the macOS updater archive after the app bundle
+          # (Dirgha.app.tar.gz, no version or arch); the release manifest
+          # classifies macos-arm64 by the aarch64 token, so stage it under the
+          # versioned name the manifest and the release tests expect.
+          if [ "${{ matrix.label }}" = "macos-aarch64" ] && [ -f installers/Dirgha.app.tar.gz ]; then
+            VERSION="$(node -p "require('./desktop/package.json').version")"
+            mv installers/Dirgha.app.tar.gz "installers/Dirgha_${VERSION}_aarch64.app.tar.gz"
+            if [ -f installers/Dirgha.app.tar.gz.sig ]; then
+              mv installers/Dirgha.app.tar.gz.sig "installers/Dirgha_${VERSION}_aarch64.app.tar.gz.sig"
+            fi
+          fi
           ls -la installers
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
