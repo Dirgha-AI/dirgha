@@ -118,6 +118,28 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     "*id_ed25519*",
 )
 
+# Public keys, CA bundles and env templates that match a broad name pattern
+# above but carry no secret. Checked per candidate path before the denylist,
+# so a symlink with an allowlisted name still resolves to its target and is
+# judged there. Kept explicit: adding a name here is a deliberate policy
+# change, not a wildcard.
+_SENSITIVE_PATH_ALLOWLIST: tuple[str, ...] = (
+    ".env.example",
+    ".env.sample",
+    ".env.template",
+    ".env.dist",
+    ".env.defaults",
+    ".env.local",
+    ".env.*.example",
+    ".env.*.sample",
+    ".env.*.template",
+    ".env.*.dist",
+    "cacert.pem",
+    "ca-bundle.pem",
+    "ca-certificates.pem",
+    "*.pub",
+)
+
 # The stores above that sit at fixed places in the home directory. The OS
 # sandbox cannot match patterns, so bash and code mode are kept out of these
 # paths instead. Name patterns (.env, *.pem, *.key …) stay with the tools:
@@ -314,11 +336,21 @@ def _names_sensitive_path(path: str) -> bool:
     """Whether the absolute ``path``, as given, matches a protected pattern.
 
     Case is ignored, and a variant with trailing dots and spaces stripped from
-    each component is tried too (see :func:`is_sensitive_path`).
+    each component is tried too (see :func:`is_sensitive_path`). Public keys,
+    CA bundles and env templates on ``_SENSITIVE_PATH_ALLOWLIST`` are not
+    secrets and are exempt from the name patterns.
     """
     probe = path.replace(os.sep, "/").casefold()
     # Keep "." and ".." components intact (rstrip would blank them).
-    for variant in {probe, "/".join(p.rstrip(" .") or p for p in probe.split("/"))}:
+    variants = {probe, "/".join(p.rstrip(" .") or p for p in probe.split("/"))}
+    for variant in variants:
+        name = variant.rsplit("/", 1)[-1]
+        if any(
+            fnmatch.fnmatchcase(name, pattern)
+            for pattern in _SENSITIVE_PATH_ALLOWLIST
+        ):
+            return False
+    for variant in variants:
         name = variant.rsplit("/", 1)[-1]
         for pattern in SENSITIVE_PATH_PATTERNS:
             if fnmatch.fnmatchcase(variant, pattern) or fnmatch.fnmatchcase(
