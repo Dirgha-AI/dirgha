@@ -17,7 +17,9 @@ from pathlib import Path
 from app_server._upstream.core.harness.permissions import (
     PermissionDecision,
     PermissionEngine,
+    confirmation_reason,
     is_sensitive_path,
+    is_shell_tool,
     shell_command_symlink_alias,
 )
 
@@ -27,7 +29,6 @@ ALLOWED_NAMES = (
     ".env.template",
     ".env.dist",
     ".env.defaults",
-    ".env.local",
     ".env.production.example",
     ".env.local.sample",
     "cacert.pem",
@@ -40,6 +41,7 @@ ALLOWED_NAMES = (
 
 BLOCKED_NAMES = (
     ".env",
+    ".env.local",
     ".env.production",
     ".env.development",
     ".env.staging",
@@ -147,7 +149,6 @@ class SensitivePathAllowlistTests(unittest.TestCase):
             engine = PermissionEngine(cwd=directory)
             allowed = (
                 ".env.example",
-                ".env.local",
                 "cacert.pem",
                 "id_rsa.pub",
             )
@@ -159,7 +160,7 @@ class SensitivePathAllowlistTests(unittest.TestCase):
                     self.assertEqual(decision, PermissionDecision.ALLOW)
                     self.assertEqual(rule_id, "mode_default")
 
-            for name in (".env", ".env.local.bak", "server.pem", "id_rsa"):
+            for name in (".env", ".env.local", ".env.local.bak", "server.pem", "id_rsa"):
                 with self.subTest(read=name):
                     decision, _reason, rule_id = engine.evaluate_detailed(
                         "read_file", {"file_path": name}
@@ -178,6 +179,34 @@ class SensitivePathAllowlistTests(unittest.TestCase):
             )
             self.assertEqual(decision, PermissionDecision.DENY)
             self.assertEqual(rule_id, "sensitive_path")
+
+    def test_shell_tool_detection_is_case_insensitive(self) -> None:
+        for name in ("bash", "Bash", "BASH", "execute_bash", "Execute_Bash", "mcp_server_bash"):
+            with self.subTest(name=name):
+                self.assertTrue(is_shell_tool(name))
+        for name in ("read_file", "Bashful", "not_a_shell", ""):
+            with self.subTest(name=name):
+                self.assertFalse(is_shell_tool(name))
+        self.assertEqual(
+            confirmation_reason("Bash"), "Running a command needs your approval."
+        )
+
+    def test_bash_symlink_alias_is_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            secret = root / ".env"
+            secret.write_text("TOKEN=not-a-real-secret\n", encoding="utf-8")
+            link = root / "video.mp4"
+            try:
+                os.symlink(secret, link)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are not available on this host")
+            engine = PermissionEngine(cwd=directory)
+            decision, _reason, rule_id = engine.evaluate_detailed(
+                "Bash", {"command": f"cat {link.name}"}
+            )
+            self.assertEqual(decision, PermissionDecision.ASK)
+            self.assertEqual(rule_id, "symlink_alias")
 
 
 if __name__ == "__main__":

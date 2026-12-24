@@ -138,7 +138,6 @@ _SENSITIVE_PATH_ALLOWLIST: tuple[str, ...] = (
     ".env.template",
     ".env.dist",
     ".env.defaults",
-    ".env.local",
     ".env.*.example",
     ".env.*.sample",
     ".env.*.template",
@@ -557,8 +556,9 @@ _SHELL_TOOL_NAMES = ("bash", "exec", "execute_bash", "execute_commands")
 
 
 def _is_shell_tool(tool_name: str) -> bool:
-    return tool_name in _SHELL_TOOL_NAMES or any(
-        tool_name.endswith(f"_{name}") for name in _SHELL_TOOL_NAMES
+    name = tool_name.casefold()
+    return name in _SHELL_TOOL_NAMES or any(
+        name.endswith(f"_{shell}") for shell in _SHELL_TOOL_NAMES
     )
 
 
