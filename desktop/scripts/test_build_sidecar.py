@@ -317,7 +317,7 @@ class BuildVerifierTest(unittest.TestCase):
 
 
 class HostdBundlingTest(unittest.TestCase):
-    """The optional Rust `dirgha-hostd` copied into the frozen sidecar bundle."""
+    """The Rust `dirgha-hostd` copied into the frozen sidecar bundle (auto by default)."""
 
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -367,13 +367,16 @@ class HostdBundlingTest(unittest.TestCase):
             self._real_hostd_bundle_path("x86_64-pc-windows-msvc"),
         )
 
-    def test_mode_defaults_off_and_rejects_nonsense(self) -> None:
-        self.assertEqual(build.bundle_hostd_mode(), "off")
+    def test_mode_defaults_auto_and_rejects_nonsense(self) -> None:
+        self.assertEqual(build.bundle_hostd_mode(), "auto")
         for value, expected in (
             ("0", "off"),
             ("false", "off"),
+            ("off", "off"),
+            ("", "auto"),
             ("auto", "auto"),
             ("1", "required"),
+            ("required", "required"),
             ("true", "required"),
         ):
             with self.subTest(value=value), mock.patch.dict(
@@ -385,10 +388,15 @@ class HostdBundlingTest(unittest.TestCase):
                 build.bundle_hostd_mode()
 
     def test_off_bundles_nothing_and_does_not_build(self) -> None:
-        with mock.patch.object(build, "build_hostd", side_effect=AssertionError):
-            with mock.patch.object(build, "verify_hostd", side_effect=AssertionError):
-                self.assertIsNone(build.bundle_hostd("x86_64-unknown-linux-gnu"))
-        self.assertFalse(self.destination.exists())
+        for value in ("off", "0", "false"):
+            with self.subTest(value=value), mock.patch.dict(
+                os.environ, {build.BUNDLE_HOSTD_ENV: value}
+            ), redirect_stdout(io.StringIO()) as out:
+                with mock.patch.object(build, "build_hostd", side_effect=AssertionError):
+                    with mock.patch.object(build, "verify_hostd", side_effect=AssertionError):
+                        self.assertIsNone(build.bundle_hostd("x86_64-unknown-linux-gnu"))
+            self.assertIn("not bundled", out.getvalue())
+            self.assertFalse(self.destination.exists())
 
     def test_required_without_cargo_fails_the_build(self) -> None:
         with mock.patch.dict(os.environ, {build.BUNDLE_HOSTD_ENV: "1"}), mock.patch.object(
@@ -398,10 +406,19 @@ class HostdBundlingTest(unittest.TestCase):
                 build.bundle_hostd("x86_64-unknown-linux-gnu")
         self.assertIn("cargo is not on PATH", str(caught.exception))
 
-    def test_auto_without_cargo_skips_with_an_explicit_reason(self) -> None:
+    def test_auto_without_cargo_continues_with_an_explicit_reason(self) -> None:
         with mock.patch.dict(os.environ, {build.BUNDLE_HOSTD_ENV: "auto"}), mock.patch.object(
             build.shutil, "which", return_value=None
         ), redirect_stdout(io.StringIO()) as out:
+            self.assertIsNone(build.bundle_hostd("x86_64-unknown-linux-gnu"))
+        self.assertIn("cargo is not on PATH", out.getvalue())
+        self.assertFalse(self.destination.exists())
+
+    def test_default_without_cargo_continues_with_an_explicit_reason(self) -> None:
+        # setUp removed DIRGHA_BUNDLE_HOSTD: the default mode is auto.
+        with mock.patch.object(build.shutil, "which", return_value=None), redirect_stdout(
+            io.StringIO()
+        ) as out:
             self.assertIsNone(build.bundle_hostd("x86_64-unknown-linux-gnu"))
         self.assertIn("cargo is not on PATH", out.getvalue())
         self.assertFalse(self.destination.exists())
@@ -498,8 +515,6 @@ print(json.dumps({"remove": delta[0], "set": delta[1]}))
 """
 
     def setUp(self) -> None:
-        if os.name != "posix":
-            self.skipTest("the hostd stand-in is a POSIX shebang script")
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -646,6 +661,43 @@ print(json.dumps({"remove": delta[0], "set": delta[1]}))
         # One invocation for the build-time smoke check, one for the launch.
         self.assertGreaterEqual(self._invocations().count("scrub-env"), 2)
 
+    def test_env_scrub_default_flag_uses_the_bundled_copy(self) -> None:
+        os.environ[build.HOSTD_PREBUILT_ENV] = str(self._hostd(self.VALID_TAIL))
+        with redirect_stdout(io.StringIO()):
+            bundled = build.bundle_hostd(self.TARGET)
+        self.assertTrue(bundled.is_file())
+
+        poison = self.root / "path-bin"
+        self._write(poison / "dirgha-hostd", "#!/bin/sh\necho poisoned >&2\nexit 3")
+
+        initial = {
+            "APPDIR": "/tmp/.mount_dirghaXYZ",
+            "PATH": "/usr/bin:/bin",
+            "PYTHONHOME": "/opt/python",
+            "KEEP": "1",
+        }
+        expected = dict(initial)
+        remove, updated = self.scrub._launcher_delta(
+            expected, expected["APPDIR"], os.pathsep
+        )
+        self.scrub._apply_delta(expected, remove, updated)
+
+        env = dict(initial)
+        with mock.patch.multiple(
+            sys, frozen=True, executable=str(self.sidecar), create=True
+        ), mock.patch.dict(
+            os.environ,
+            {"PATH": str(poison) + os.pathsep + os.environ.get("PATH", "")},
+            clear=False,
+        ):
+            os.environ.pop(self.scrub.RUST_EXEC_ENV_FLAG, None)
+            outcome = self.scrub.scrub_launcher_env(env)
+
+        self.assertEqual(outcome.source, "rust")
+        self.assertIsNone(outcome.fallback_reason)
+        self.assertEqual(env, expected)
+        self.assertNotIn("PYTHONHOME", env)
+
     def test_required_without_cargo_fails_closed(self) -> None:
         os.environ[build.BUNDLE_HOSTD_ENV] = "required"
         with mock.patch.object(build.shutil, "which", return_value=None):
@@ -656,6 +708,17 @@ print(json.dumps({"remove": delta[0], "set": delta[1]}))
 
     def test_auto_without_cargo_continues_with_an_explicit_reason(self) -> None:
         os.environ[build.BUNDLE_HOSTD_ENV] = "auto"
+        stdout = io.StringIO()
+        with mock.patch.object(
+            build.shutil, "which", return_value=None
+        ), redirect_stdout(stdout):
+            self.assertIsNone(build.bundle_hostd(self.TARGET))
+        self.assertIn("[hostd] not bundled:", stdout.getvalue())
+        self.assertIn("cargo is not on PATH", stdout.getvalue())
+        self.assertFalse(self.destination.exists())
+
+    def test_default_without_cargo_continues_with_an_explicit_reason(self) -> None:
+        # setUp removed DIRGHA_BUNDLE_HOSTD: the default mode is auto.
         stdout = io.StringIO()
         with mock.patch.object(
             build.shutil, "which", return_value=None
@@ -799,7 +862,7 @@ class NativeHostBundlingTest(unittest.TestCase):
                 build.bundle_native_host(self.TARGET)
         self.assertIn("cargo is not on PATH", str(caught.exception))
 
-    def test_auto_without_cargo_skips_with_an_explicit_reason(self) -> None:
+    def test_auto_without_cargo_continues_with_an_explicit_reason(self) -> None:
         with mock.patch.object(build.shutil, "which", return_value=None), redirect_stdout(
             io.StringIO()
         ) as out:
@@ -1071,7 +1134,7 @@ class CliBundlingTest(unittest.TestCase):
                     self.assertIsNone(build.bundle_cli(self.TARGET))
         self.assertFalse(self.destination.exists())
 
-    def test_auto_without_a_built_node_cli_skips_with_an_explicit_reason(self) -> None:
+    def test_auto_without_a_built_node_cli_continues_with_an_explicit_reason(self) -> None:
         # The published CLI is the Node package `@dirgha/code`, so a checkout
         # whose `dist/cli/main.js` is not built has nothing to bundle; `auto`
         # must say so instead of failing or claiming a bundle it did not make.
@@ -1365,9 +1428,6 @@ class NodeCliBundlingTest(unittest.TestCase):
         self.assertFalse((self.app_server / "dirgha").exists())
 
 
-@unittest.skipIf(
-    os.name == "nt", "shebang stand-ins for the CLI smoke need a POSIX host"
-)
 class NodeCliCleanInstallTest(unittest.TestCase):
     """A clean install: the launcher beside the app-server resolves and runs."""
 
@@ -1453,9 +1513,6 @@ class NodeCliCleanInstallTest(unittest.TestCase):
         self.assertFalse((self.app_server / build.CLI_NODE_DIR).exists())
 
 
-@unittest.skipIf(
-    os.name == "nt", "shebang stand-ins for the CLI smoke need a POSIX host"
-)
 class CliBundleEndToEndTest(unittest.TestCase):
     """Offline end-to-end proof of the frozen-bundle `dirgha` CLI copy."""
 
