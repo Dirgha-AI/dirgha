@@ -77,6 +77,15 @@
 
 ### Fixed
 
+- **The macOS preview build produces the updater bundle the release manifest needs.**
+  The `desktop-preview-v*` release run built macOS with `--bundles dmg` only, so no
+  `*.app.tar.gz` updater artifact (or its `.sig`) was produced and the manifest job
+  failed with `no updater artifact found for macos-arm64`. The macOS matrix entry now
+  builds `--bundles dmg,app` and verifies both bundles (`verify_bundles: "dmg app"`),
+  and the stage step renames Tauri's `Dirgha.app.tar.gz` (+ `.sig`) to
+  `Dirgha_<version>_aarch64.app.tar.gz` (+ `.sig`), the name the manifest classifies
+  as `macos-arm64`.
+
 - **Robot episode receipt tests pass on Windows.** `RobotEpisodeReceipt::gate_and_sign` now creates the SAT dossier key directory before loading or writing the key and anchor files, and the robot episode test helpers add a process-wide atomic sequence to their temporary directory names, so parallel tests never share a key directory and remove each other's files. Fixes the `Rust kernel (windows-latest)` panic (`Os { code: 3, kind: NotFound }`).
 
 - **The release validator falls back to the committed updater public key.**
