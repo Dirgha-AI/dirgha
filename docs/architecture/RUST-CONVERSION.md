@@ -53,7 +53,7 @@ not the same as the desktop runtime using it.
 | Rank | Primitive | Existing Rust target(s) | Current owner(s) | Readiness | Leverage |
 |---|---|---|---|---|---|
 | 1 | **Sandbox / exec env** | `dirgha-core` (`crates/dirgha-core/src/exec_env.rs`, the single Rust env-policy implementation), `dirgha-hostd` (`scrub-env` JSON CLI), `native-host` (stdio surface), `desktop/src-tauri/src/sidecar.rs` (applies the shared delta). Sandbox backends would later target `dirgha-hostd` / `lokahi-gate`. | Launcher env scrub has one Rust implementation (`dirgha_core::exec_env`, delta contract pinned by `fixtures/exec-env/launcher-scrub-v1.json`). The Tauri host depends on `dirgha-core` by path and applies that delta; the Python sidecar checks itself against `dirgha-hostd scrub-env` behind `DIRGHA_RUST_EXEC_ENV` (default off) and keeps `app_server/env_scrub.py` as the fallback (fixture test in `app_server/test_env_scrub.py`). Sandboxing lives in TS `src/safety/sandbox/` and Python `app_server/_upstream/core/harness/sandbox.py`; `dirgha-hostd` honestly declares `CONTAINMENT_NONE`. | **Env scrub: mature** (one Rust implementation, shared fixture across Rust module, Tauri and Python; the Python consumer switch is opt-in). **Full sandbox: not mature in Rust** (no Rust bwrap/Seatbelt/Landlock/Windows backend crate). | Medium: runs at every sidecar launch and every child spawn; small code, but creates the Rust↔Python seam. |
-| 2 | **Policy decision** | `lokahi-gate` (gate + signed audit ledger + WASM C-ABI), `native-host` (`dirgha_gate_check` tool already exists). | Rust gate is consumed by TS via `extensions/firefox-mv3/lokahi_gate.wasm` (`src/safety/policy.ts` `evaluateLokahiGateSync`) and has 39 unit tests in `crates/lokahi-gate/src/lib.rs`. Desktop policy is still Python: `execution_security_policy.py`, `harness/policy.py`, `harness/permissions.py`, `harness/exec_policy.py`, `harness/command_guard.py`; TS rules live in `src/safety/permission-rules.ts`. | **Gate mature; policy decision not unified.** Rust gate and Python permission engine are different rule systems with different inputs. | High: evaluated before every tool call; needed for the "one approval model" goal. |
+| 2 | **Policy decision** | `lokahi-gate` (gate + signed audit ledger + WASM C-ABI), `native-host` (`dirgha_gate_check` tool already exists). | Rust gate is consumed by TS via `extensions/firefox-mv3/lokahi_gate.wasm` (`src/safety/policy.ts` `evaluateLokahiGateSync`) and has 39 unit tests in `crates/lokahi-gate/src/lib.rs`. Desktop policy is still Python: `execution_security_policy.py`, `harness/policy.py`, `harness/permissions.py`, `harness/exec_policy.py`, `harness/command_guard.py`; TS rules live in `src/safety/permission-rules.ts`. | **Gate mature; policy decision not unified.** Rust gate and Python permission engine are different rule systems with different inputs. The shared policy-decision contract and advisory parity corpus landed in phase-2 slice 1 (see below); the engines still implement different rule sets. | High: evaluated before every tool call; needed for the "one approval model" goal. |
 | 3 | **Receipt chain / ledger** | `dirgha-core` (receipt chain `dirgha.host.receipt/v1`, segment anchors, RFC 8785 JCS, canonical `dirgha.receipt/v1` verification with kind binding, trust-store ingestion/resolver, clock and freshness policy, replay/`expected`, chain/Merkle/checkpoints, legacy dialects and pure S2 ticket verifiers), `dirgha-hostd` (append-only fsynced ledger), `native-host`. | TS `src/receipts/` is mature for `dirgha.receipt/v1` with chain, Merkle checkpoints, trust store and frozen vectors (`src/receipts/vectors/receipts-v1.json`, `src/receipts/__tests__/vectors.test.ts`). Rust verifies its own `dirgha.host.receipt/v1` schema (`crates/dirgha-core/src/host.rs`) and has parity for the canonical `dirgha.receipt/v1` envelope, JCS, kind/payload markers, trust store, key clock, freshness, replay/`expected`, chain/Merkle checkpoints, legacy dialects and S2 ticket verifiers against shared frozen corpora. | **Mature separately, not unified.** Different schemas. Cross-language parity corpora cover JCS, canonical receipts, kind binding, trust store, clock, freshness, chain/Merkle, replay/`expected`, legacy dialects and S2 tickets; the host schema, async anchor publishing, legacy audit/decision chain adapters and legacy replay token shapes remain TS-only, and schema unification is not done. | Medium-high: offline verification without Node/Python and one chain across surfaces. |
 | 4 | **Approvals state** | `lokahi-gate` (S2 approval tickets/grants, `GrantStore`), `dirgha-core` (S2 action digests plus Rust mirrors of `verifyS2ApprovalToken` and `verifyVoteTicket`). No Rust runtime approval store. | TS `src/approvals/model.ts` + `src/approvals/store.ts` (JSONL hash-chained queue, statuses `pending/approved/denied/expired/cancelled`). Python upstream `domain/approval.py` + `application/approval_service.py` (SQLite, statuses `pending/approved_once/approved_session/denied/cancelled/expired`; desktop `approval/respond` delegates upstream). | **Not mature.** Two divergent state machines and persistence formats; Rust covers S2 gate tickets and the two pure S2 ticket verifiers against a shared corpus (first slice below), not the runtime queue. | High for the unified-approvals goal, but requires model unification first. |
 | 5 | **Session / turn store** | `agent-loop` (bounded turn stepper + `SessionEvent` log, only referenced by `crates/native-host/Cargo.toml`), `dirgha-core`. Root `Cargo.toml` declares no SQLite dependency. | Python upstream SQLite single-writer (`persistence/database.py`, `migrations.py`, `execution_repository.py`, `thread_repository.py`) plus JSONL session store (`sessions/store.py`); TS kernel has its own event stream and goal state (`src/kernel/event-stream.ts`, `src/kernel/goal-loop.ts`). | **Not mature.** Rust `agent-loop` is a standalone stepper, not the desktop store; schema/migrations are Python-only. | Very high (hot writes, largest runtime surface) and highest risk. |
@@ -87,6 +87,29 @@ The comparison is pinned to real verdicts, not a table: the test asserts
 `read.inside-relative` allows with `Lokahi-18-PASS`, and `boundary.critical-read` denies
 with `RULE-18-S2-HARDWARE-GATE`, and that the corpus contains both allow and deny
 outcomes.
+
+### Rank 2 second slice: policy decision contract, advisory-only (24 December 2026)
+
+Phase-2 slice 1 of §5 item 1. This slice defines the input/decision contract shared by
+`lokahi-gate` and the Python permission engine, then runs `lokahi-gate` advisory-only
+behind an off-by-default flag with a frozen parity corpus. No decision changes by
+default; the full contract is in
+[POLICY-DECISION-CONTRACT.md](POLICY-DECISION-CONTRACT.md).
+
+| Piece | Status | Where |
+| --- | --- | --- |
+| Contract document | **Implemented** — input `dirgha.policy-decision.request/v1`, decision `dirgha.policy-decision/v1`, target derivation, engine mapping, advisory flag, corpus classes, honest limits, rollback | `docs/architecture/POLICY-DECISION-CONTRACT.md` |
+| JSON Schema | **Implemented** — draft 2020-12, `$defs.request` / `$defs.decision`, unknown fields rejected | `specs/POLICY_DECISION_SCHEMA.json` |
+| Rust types and evaluator | **Implemented** — `PolicyDecisionRequest` / `PolicyDecision` / `PolicyEffect`, `evaluate_policy_decision` and `evaluate_policy_decision_json`; maps `GateVerdict` to allow/deny and always emits `advisory: true` | `crates/lokahi-gate/src/policy_decision.rs` |
+| One-shot CLI seam | **Implemented** — `dirgha-hostd policy-decision` reads a request on stdin, writes a decision on stdout, exits 2 with error JSON on malformed input | `crates/dirgha-hostd/src/main.rs`, `crates/dirgha-hostd/tests/policy_decision.rs` |
+| Python contract module | **Implemented** — request/decision dataclasses, `parse_request`, `engine_from_request`, `python_decision_for_request`, `request_from_engine`, advisory client and sink | `app_server/policy_decision.py` |
+| Python engine rule ids | **Implemented (additive)** — `PermissionEngine.evaluate_detailed` returns the deciding rule id; `evaluate` and `evaluate_tool` keep their `(decision, reason)` return values | `app_server/_upstream/core/harness/permissions.py`, `app_server/_upstream/PROVENANCE.json` |
+| Advisory flag | **Implemented, off by default** — `DIRGHA_RUST_POLICY_DECISION`; when on, `build_permission_engine` attaches the advisory evaluator, which records the Rust decision and never changes the Python decision; any failure is logged and ignored | `app_server/_upstream/core/harness/policy.py`, `app_server/policy_decision.py` |
+| Frozen parity corpus | **Implemented** — 72 cases across reads, exec, writes, network, boundary and defaults; each case declares `scope` (`shared`, `rust`, `python`, `composed`); no expected verdicts stored | `fixtures/policy-decision/parity-v1.json` |
+| Python runner and evidence | **Implemented** — evaluates the corpus with the Python engine, pins the corpus by JCS SHA-256, renders `docs/validation/evidence/policy-decision-parity-python.json`, cross-checks the Rust artifact, and tests the advisory flag with stub binaries | `app_server/test_policy_decision.py` |
+| Rust runner and evidence | **Implemented** — evaluates the corpus with `evaluate_policy_decision`, compares against the Python evidence, classifies parity, renders `docs/validation/evidence/policy-decision-parity-rust.json` | `crates/lokahi-gate/tests/policy_decision_parity.rs` |
+| CI | **Implemented** — `cargo test --workspace` runs the Rust parity and CLI tests; the `app-server-python` job runs `app_server.test_policy_decision` | `.github/workflows/ci.yml` |
+| Enforcement | **Not in scope** — `lokahi-gate` cannot deny yet; the corpus names the Python-only boundaries (`sensitive_path`, `read_only_preset`, `permission_rule`, `mode_default`, `hook_config`, `user_settings_path`, `approval_policy_never`, MCP origin gate) that must close before it can | `docs/architecture/POLICY-DECISION-CONTRACT.md` §6 |
 
 ### Rank 3 first slice: JCS canonicalization parity (22 December 2026)
 
@@ -584,9 +607,15 @@ No new workflow is required for the Rust gate.
 
 Only after phase 1's fixture/flag/packaging seam is green:
 
-1. **Policy decision** — first define the input/decision contract shared by
-   `lokahi-gate` and the Python permission engine, then run `lokahi-gate` advisory-only
-   behind a flag with a parity corpus before it can deny.
+1. **Policy decision** — the input/decision contract is defined
+   ([POLICY-DECISION-CONTRACT.md](POLICY-DECISION-CONTRACT.md)) and
+   `lokahi-gate` runs advisory-only behind `DIRGHA_RUST_POLICY_DECISION` with
+   a frozen 72-case parity corpus (`fixtures/policy-decision/parity-v1.json`)
+   and evidence in
+   `docs/validation/evidence/policy-decision-parity-python.json` and
+   `docs/validation/evidence/policy-decision-parity-rust.json`. Remaining:
+   close the Python-only boundaries the corpus names, expand the corpus, and
+   only then let `lokahi-gate` deny.
 2. **Receipt verification parity** — canonical `dirgha.receipt/v1` verification,
    RFC 8785 canonicalization, kind/payload marker binding,
    `dirgha.trust-store/v1` document parsing and resolver policy, key clock and
