@@ -104,10 +104,11 @@
   exempts env templates (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`,
   `.env.defaults`, `.env.local`, and the `*.example`/`*.sample`/`*.template`/`*.dist`
   variants), public CA bundles (`cacert.pem`, `ca-bundle.pem`, `ca-certificates.pem`)
-  and public keys (`*.pub`). The allowlist is checked per candidate path before the
-  denylist, so a symlink with an allowlisted name still resolves to its secret target
-  and is denied there; `.env`, other `.env.*` files, private keys, `~/.ssh`, `~/.aws`
-  and the rest of the denylist are unchanged. Regression tests are in
+  and public keys (`*.pub`). The allowlist exempts only the name patterns and is
+  checked per candidate path, so a symlink with an allowlisted name still resolves to
+  its secret target and is denied there; protected locations (`~/.aws`, `~/.gnupg`,
+  `~/.ssh` except public `*.pub` keys) still win, and `.env`, other `.env.*` files,
+  private keys and the rest of the denylist are unchanged. Regression tests are in
   `app_server/test_sensitive_paths.py`; the frozen policy-decision parity corpus and
   evidence are unchanged.
 

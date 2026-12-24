@@ -59,10 +59,14 @@ BLOCKED_PATHS = (
     "/home/u/.ssh/id_rsa",
     "/home/u/.ssh/config",
     "/home/u/.ssh/authorized_keys",
+    "/home/u/.ssh/cacert.pem",
+    "/home/u/.ssh/.env.example",
     "/home/u/.aws/credentials",
+    "/home/u/.aws/cacert.pem",
     "/home/u/.config/gcloud/credentials.db",
     "/home/u/.azure/accessTokens.json",
     "/home/u/.gnupg/secring.gpg",
+    "/home/u/.gnupg/foo.pub",
     "/home/u/.docker/config.json",
     "/home/u/.kube/config",
     "/home/u/.netrc",
@@ -107,15 +111,35 @@ class SensitivePathAllowlistTests(unittest.TestCase):
             root = Path(directory)
             secret = root / ".env"
             secret.write_text("TOKEN=not-a-real-secret\n", encoding="utf-8")
+            key = root / "id_rsa"
+            key.write_text("not-a-real-key\n", encoding="utf-8")
             link = root / "cacert.pem"
+            key_link = root / "deploy.pub"
             try:
                 os.symlink(secret, link)
+                os.symlink(key, key_link)
             except (OSError, NotImplementedError):
                 self.skipTest("symlinks are not available on this host")
             self.assertTrue(is_sensitive_path(str(link)))
+            self.assertTrue(is_sensitive_path(str(key_link)))
             self.assertEqual(
                 shell_command_symlink_alias(f"cat {link.name}", cwd=directory),
                 (link.name, str(secret)),
+            )
+
+    def test_symlink_to_template_is_not_an_alias(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            template = root / ".env.example"
+            template.write_text("TOKEN=example\n", encoding="utf-8")
+            link = root / "local-env"
+            try:
+                os.symlink(template, link)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are not available on this host")
+            self.assertFalse(is_sensitive_path(str(link)))
+            self.assertIsNone(
+                shell_command_symlink_alias(f"cat {link.name}", cwd=directory)
             )
 
     def test_engine_allows_template_reads_and_denies_secrets(self) -> None:
@@ -135,7 +159,7 @@ class SensitivePathAllowlistTests(unittest.TestCase):
                     self.assertEqual(decision, PermissionDecision.ALLOW)
                     self.assertEqual(rule_id, "mode_default")
 
-            for name in (".env", "server.pem", "id_rsa"):
+            for name in (".env", ".env.local.bak", "server.pem", "id_rsa"):
                 with self.subTest(read=name):
                     decision, _reason, rule_id = engine.evaluate_detailed(
                         "read_file", {"file_path": name}

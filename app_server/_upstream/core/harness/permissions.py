@@ -90,7 +90,11 @@ class PermissionMode(str, Enum):
 # ``*/.ssh/*`` should catch any depth). Kept deliberately small and auditable.
 # A credential directory is listed by itself too, since a search given the
 # directory reads everything in it.
-SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
+#
+# Location patterns protect a directory or fixed store; name patterns protect
+# files by their name. The split matters for the allowlist below: a public
+# file name does not make a file inside ~/.aws or ~/.gnupg safe to read.
+_SENSITIVE_LOCATION_PATTERNS: tuple[str, ...] = (
     "*/.ssh",
     "*/.ssh/*",
     "*/.aws",
@@ -110,6 +114,8 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     "*/.deepcode/credentials*",
     "*/deepcode_config.json",
     "*/secrets.json",
+)
+_SENSITIVE_NAME_PATTERNS: tuple[str, ...] = (
     "*/.env",
     "*/.env.*",
     "*.pem",
@@ -117,12 +123,15 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     "*id_rsa*",
     "*id_ed25519*",
 )
+SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
+    _SENSITIVE_LOCATION_PATTERNS + _SENSITIVE_NAME_PATTERNS
+)
 
 # Public keys, CA bundles and env templates that match a broad name pattern
-# above but carry no secret. Checked per candidate path before the denylist,
-# so a symlink with an allowlisted name still resolves to its target and is
-# judged there. Kept explicit: adding a name here is a deliberate policy
-# change, not a wildcard.
+# above but carry no secret. Checked per candidate path before the name
+# patterns only (a protected location still wins), so a symlink with an
+# allowlisted name still resolves to its target and is judged there. Kept
+# explicit: adding a name here is a deliberate policy change, not a wildcard.
 _SENSITIVE_PATH_ALLOWLIST: tuple[str, ...] = (
     ".env.example",
     ".env.sample",
@@ -338,21 +347,35 @@ def _names_sensitive_path(path: str) -> bool:
     Case is ignored, and a variant with trailing dots and spaces stripped from
     each component is tried too (see :func:`is_sensitive_path`). Public keys,
     CA bundles and env templates on ``_SENSITIVE_PATH_ALLOWLIST`` are not
-    secrets and are exempt from the name patterns.
+    secrets and are exempt from the name patterns; a protected location
+    (``~/.aws``, ``~/.gnupg`` ...) still wins, except for public keys inside
+    ``~/.ssh`` (``*.pub``), which ssh itself treats as non-secret.
     """
     probe = path.replace(os.sep, "/").casefold()
     # Keep "." and ".." components intact (rstrip would blank them).
     variants = {probe, "/".join(p.rstrip(" .") or p for p in probe.split("/"))}
+    if any(
+        fnmatch.fnmatchcase(variant, "*/.ssh/*")
+        and fnmatch.fnmatchcase(variant.rsplit("/", 1)[-1], "*.pub")
+        for variant in variants
+    ):
+        return False
     for variant in variants:
         name = variant.rsplit("/", 1)[-1]
-        if any(
-            fnmatch.fnmatchcase(name, pattern)
-            for pattern in _SENSITIVE_PATH_ALLOWLIST
-        ):
-            return False
+        for pattern in _SENSITIVE_LOCATION_PATTERNS:
+            if fnmatch.fnmatchcase(variant, pattern) or fnmatch.fnmatchcase(
+                name, pattern
+            ):
+                return True
+    if any(
+        fnmatch.fnmatchcase(variant.rsplit("/", 1)[-1], pattern)
+        for variant in variants
+        for pattern in _SENSITIVE_PATH_ALLOWLIST
+    ):
+        return False
     for variant in variants:
         name = variant.rsplit("/", 1)[-1]
-        for pattern in SENSITIVE_PATH_PATTERNS:
+        for pattern in _SENSITIVE_NAME_PATTERNS:
             if fnmatch.fnmatchcase(variant, pattern) or fnmatch.fnmatchcase(
                 name, pattern
             ):
