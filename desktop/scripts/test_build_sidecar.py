@@ -961,7 +961,12 @@ class CliBundlingTest(unittest.TestCase):
         self.destination = self.root / "app-server" / "dirgha"
         self._saved = {
             name: os.environ.pop(name, None)
-            for name in (build.BUNDLE_CLI_ENV, build.CLI_PREBUILT_ENV)
+            for name in (
+                build.BUNDLE_CLI_ENV,
+                build.CLI_PREBUILT_ENV,
+                build.CLI_SOURCE_ENV,
+                build.CLI_NODE_ENV,
+            )
         }
         self.addCleanup(self._restore_env)
         # Keep the real resolver for the placement assertion.
@@ -1015,6 +1020,29 @@ class CliBundlingTest(unittest.TestCase):
             self._real_cli_bundle_path("x86_64-pc-windows-msvc"),
         )
 
+    def test_node_launcher_name_is_a_cmd_shim_on_windows(self) -> None:
+        # The Node CLI bundle needs a launcher the OS can execute directly: a
+        # shell script on POSIX, a command-script shim on Windows (Node 24 has
+        # no single-file SEA builder, so `dirgha.exe` is the prebuilt path).
+        self.assertEqual(
+            build.cli_launcher_name("x86_64-pc-windows-msvc"), "dirgha.cmd"
+        )
+        self.assertEqual(
+            build.cli_launcher_name("x86_64-unknown-linux-gnu"), "dirgha"
+        )
+        self.assertEqual(build.cli_launcher_name("aarch64-apple-darwin"), "dirgha")
+        self.assertEqual(
+            build.cli_launcher_path("x86_64-unknown-linux-gnu"),
+            build.APP_SERVER_ROOT / "dirgha",
+        )
+        self.assertEqual(
+            build.cli_launcher_path("x86_64-pc-windows-msvc"),
+            build.APP_SERVER_ROOT / "dirgha.cmd",
+        )
+        self.assertEqual(
+            build.cli_node_bundle_path(), build.APP_SERVER_ROOT / "dirgha-cli"
+        )
+
     def test_mode_defaults_auto_and_rejects_nonsense(self) -> None:
         self.assertEqual(build.bundle_cli_mode(), "auto")
         for value, expected in (
@@ -1038,41 +1066,52 @@ class CliBundlingTest(unittest.TestCase):
 
     def test_off_bundles_nothing_and_does_not_build(self) -> None:
         with mock.patch.dict(os.environ, {build.BUNDLE_CLI_ENV: "off"}):
-            with mock.patch.object(build, "build_cli", side_effect=AssertionError):
+            with mock.patch.object(build, "node_cli_source", side_effect=AssertionError):
                 with mock.patch.object(build, "verify_cli", side_effect=AssertionError):
                     self.assertIsNone(build.bundle_cli(self.TARGET))
         self.assertFalse(self.destination.exists())
 
-    def test_auto_without_a_cli_crate_skips_with_an_explicit_reason(self) -> None:
-        # The published CLI is the Node package, so a checkout without a
-        # `dirgha-cli` crate has nothing to build; `auto` must say so instead
-        # of failing or claiming a bundle it did not make.
+    def test_auto_without_a_built_node_cli_skips_with_an_explicit_reason(self) -> None:
+        # The published CLI is the Node package `@dirgha/code`, so a checkout
+        # whose `dist/cli/main.js` is not built has nothing to bundle; `auto`
+        # must say so instead of failing or claiming a bundle it did not make.
         with mock.patch.object(
-            build, "cli_crate_manifest", return_value=None
+            build, "node_cli_source", return_value=None
         ), redirect_stdout(io.StringIO()) as out:
             self.assertIsNone(build.bundle_cli(self.TARGET))
         self.assertIn("not bundled", out.getvalue())
+        self.assertIn(build.CLI_SOURCE_ENV, out.getvalue())
         self.assertIn(build.CLI_PREBUILT_ENV, out.getvalue())
         self.assertFalse(self.destination.exists())
 
-    def test_required_without_a_cli_crate_fails_the_build(self) -> None:
+    def test_required_without_a_built_node_cli_fails_the_build(self) -> None:
         with mock.patch.dict(
             os.environ, {build.BUNDLE_CLI_ENV: "1"}
-        ), mock.patch.object(build, "cli_crate_manifest", return_value=None):
+        ), mock.patch.object(build, "node_cli_source", return_value=None):
             with self.assertRaises(RuntimeError) as caught:
                 build.bundle_cli(self.TARGET)
-        self.assertIn(build.CLI_PACKAGE, str(caught.exception))
-        self.assertIn(build.CLI_PREBUILT_ENV, str(caught.exception))
+        message = str(caught.exception)
+        self.assertIn(str(build.CLI_DIST_ENTRY), message)
+        self.assertIn(build.CLI_SOURCE_ENV, message)
+        self.assertIn(build.CLI_PREBUILT_ENV, message)
+        self.assertFalse(self.destination.exists())
 
-    def test_required_without_cargo_fails_the_build(self) -> None:
-        with mock.patch.dict(
-            os.environ, {build.BUNDLE_CLI_ENV: "1"}
-        ), mock.patch.object(
-            build, "cli_crate_manifest", return_value=Path("crates/dirgha-cli/Cargo.toml")
-        ), mock.patch.object(build.shutil, "which", return_value=None):
-            with self.assertRaises(RuntimeError) as caught:
-                build.bundle_cli(self.TARGET)
-        self.assertIn("cargo is not on PATH", str(caught.exception))
+    def test_required_without_node_runtime_fails_the_build(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            (source / build.CLI_BIN_ENTRY).parent.mkdir(parents=True)
+            (source / build.CLI_BIN_ENTRY).write_text("// cli\n", encoding="utf-8")
+            (source / build.CLI_DIST_ENTRY).parent.mkdir(parents=True)
+            (source / build.CLI_DIST_ENTRY).write_text("// main\n", encoding="utf-8")
+            with mock.patch.dict(
+                os.environ, {build.BUNDLE_CLI_ENV: "1"}
+            ), mock.patch.object(
+                build, "node_cli_source", return_value=source
+            ), mock.patch.object(build.shutil, "which", return_value=None):
+                with self.assertRaises(RuntimeError) as caught:
+                    build.bundle_cli(self.TARGET)
+        self.assertIn("node is not on PATH", str(caught.exception))
+        self.assertFalse(self.destination.exists())
 
     def test_missing_prebuilt_path_fails_closed(self) -> None:
         with mock.patch.dict(
@@ -1145,6 +1184,273 @@ class CliBundlingTest(unittest.TestCase):
             with self.assertRaises(RuntimeError) as caught:
                 build.verify_cli(Path("dirgha"))
         self.assertIn("cannot run", str(caught.exception))
+
+
+class NodeCliBundlingTest(unittest.TestCase):
+    """The Node `@dirgha/code` CLI bundled with a Node runtime (D-14)."""
+
+    TARGET = "x86_64-unknown-linux-gnu"
+    WINDOWS_TARGET = "x86_64-pc-windows-msvc"
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.app_server = self.root / "app-server"
+        self.node_bundle = self.app_server / build.CLI_NODE_DIR
+        self._saved = {
+            name: os.environ.pop(name, None)
+            for name in (
+                build.BUNDLE_CLI_ENV,
+                build.CLI_PREBUILT_ENV,
+                build.CLI_SOURCE_ENV,
+                build.CLI_NODE_ENV,
+            )
+        }
+        self.addCleanup(self._restore_env)
+        # The bundle root is patched so no run can touch desktop/build/sidecar.
+        patcher = mock.patch.object(build, "APP_SERVER_ROOT", self.app_server)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _restore_env(self) -> None:
+        for name, value in self._saved.items():
+            if value is not None:
+                os.environ[name] = value
+
+    def _source(self) -> Path:
+        source = self.root / "cli-package"
+        (source / "bin").mkdir(parents=True)
+        (source / "dist" / "cli").mkdir(parents=True)
+        nested = source / "node_modules" / "ink" / "node_modules" / "ansi"
+        nested.mkdir(parents=True)
+        dev = source / "node_modules" / "vitest"
+        dev.mkdir(parents=True)
+        (source / "package.json").write_text(
+            json.dumps(
+                {
+                    "name": "@dirgha/code",
+                    "version": "2.2.8",
+                    "dependencies": {"ink": "^7.0.0"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        (source / build.CLI_BIN_ENTRY).write_text("// bin\n", encoding="utf-8")
+        (source / build.CLI_DIST_ENTRY).write_text("// main\n", encoding="utf-8")
+        (source / "node_modules" / "ink" / "package.json").write_text(
+            json.dumps({"name": "ink", "dependencies": {"ansi": "^1.0.0"}}),
+            encoding="utf-8",
+        )
+        (nested / "package.json").write_text(
+            json.dumps({"name": "ansi"}), encoding="utf-8"
+        )
+        (dev / "package.json").write_text(
+            json.dumps({"name": "vitest"}), encoding="utf-8"
+        )
+        return source
+
+    def _runtime(self, script: str | None = None) -> Path:
+        runtime = self.root / "runtime" / "node"
+        runtime.parent.mkdir(parents=True, exist_ok=True)
+        body = script or f"#!{sys.executable}\nprint('@dirgha/code 2.2.8')\n"
+        # Pad past the runtime floor so truncation detection is not what fails.
+        runtime.write_text(body + "#" * build.CLI_NODE_MIN_BYTES, encoding="utf-8")
+        if os.name != "nt":
+            runtime.chmod(0o755)
+        return runtime
+
+    def _bundle(self, target: str, runtime: Path | None = None) -> Path:
+        os.environ[build.CLI_SOURCE_ENV] = str(self._source())
+        os.environ[build.CLI_NODE_ENV] = str(runtime or self._runtime())
+        with mock.patch.object(
+            build, "verify_cli", return_value="2.2.8"
+        ) as verify, redirect_stdout(io.StringIO()):
+            bundled = build.bundle_cli(target)
+        verify.assert_called_once_with(build.cli_launcher_path(target))
+        return bundled
+
+    def test_bundles_bin_dist_runtime_deps_and_node_beside_the_sidecar(self) -> None:
+        bundled = self._bundle(self.TARGET)
+        launcher = self.app_server / "dirgha"
+        self.assertEqual(bundled, launcher)
+        self.assertTrue(launcher.is_file())
+        self.assertTrue((self.node_bundle / "package.json").is_file())
+        self.assertTrue((self.node_bundle / build.CLI_BIN_ENTRY).is_file())
+        self.assertTrue((self.node_bundle / build.CLI_DIST_ENTRY).is_file())
+        self.assertTrue((self.node_bundle / "node_modules" / "ink" / "package.json").is_file())
+        self.assertTrue(
+            (
+                self.node_bundle
+                / "node_modules"
+                / "ink"
+                / "node_modules"
+                / "ansi"
+                / "package.json"
+            ).is_file()
+        )
+        self.assertFalse((self.node_bundle / "node_modules" / "vitest").exists())
+        self.assertTrue((self.node_bundle / "node").is_file())
+        if os.name != "nt":
+            self.assertTrue(os.access(launcher, os.X_OK))
+        body = launcher.read_text(encoding="utf-8")
+        self.assertIn(f"{build.CLI_NODE_DIR}/node", body)
+        self.assertIn(f"{build.CLI_NODE_DIR}/{build.CLI_BIN_ENTRY.as_posix()}", body)
+        self.assertIn('"$@"', body)
+
+    def test_windows_target_gets_a_cmd_shim_and_node_exe(self) -> None:
+        bundled = self._bundle(self.WINDOWS_TARGET)
+        launcher = self.app_server / "dirgha.cmd"
+        self.assertEqual(bundled, launcher)
+        self.assertTrue(launcher.is_file())
+        self.assertFalse((self.app_server / "dirgha.exe").exists())
+        self.assertTrue((self.node_bundle / "node.exe").is_file())
+        body = launcher.read_text(encoding="utf-8")
+        self.assertIn(f"{build.CLI_NODE_DIR}\\node.exe", body)
+        self.assertIn("bin\\dirgha.mjs", body)
+        self.assertIn("%*", body)
+
+    def test_runtime_dependencies_follow_the_nested_closure_only(self) -> None:
+        packages = build.node_cli_runtime_packages(self._source())
+        names = {package.name for package in packages}
+        # The nested `ansi` package is reached through `ink`, not through the
+        # manifest; the dev-only `vitest` is never bundled.
+        self.assertEqual(names, {"ink", "ansi"})
+
+    def test_missing_runtime_dependency_fails_closed(self) -> None:
+        source = self._source()
+        (source / "node_modules" / "ink" / "package.json").write_text(
+            json.dumps({"name": "ink", "dependencies": {"ansi": "^1.0.0", "gap": "^1"}}),
+            encoding="utf-8",
+        )
+        os.environ[build.BUNDLE_CLI_ENV] = "1"
+        os.environ[build.CLI_SOURCE_ENV] = str(source)
+        os.environ[build.CLI_NODE_ENV] = str(self._runtime())
+        with self.assertRaises(RuntimeError) as caught:
+            build.bundle_cli(self.TARGET)
+        self.assertIn("gap", str(caught.exception))
+        self.assertFalse((self.app_server / "dirgha").exists())
+
+    def test_explicit_cli_dir_without_a_build_fails_closed(self) -> None:
+        os.environ[build.CLI_SOURCE_ENV] = str(self.root / "unbuilt")
+        with mock.patch.dict(os.environ, {build.BUNDLE_CLI_ENV: "1"}):
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_cli(self.TARGET)
+        self.assertIn(str(build.CLI_BIN_ENTRY), str(caught.exception))
+        with mock.patch.dict(os.environ, {build.BUNDLE_CLI_ENV: "auto"}), redirect_stdout(
+            io.StringIO()
+        ) as out:
+            self.assertIsNone(build.bundle_cli(self.TARGET))
+        self.assertIn("not bundled", out.getvalue())
+
+    def test_explicit_node_bin_that_is_missing_fails_closed(self) -> None:
+        os.environ[build.CLI_SOURCE_ENV] = str(self._source())
+        os.environ[build.CLI_NODE_ENV] = str(self.root / "absent-node")
+        with mock.patch.dict(os.environ, {build.BUNDLE_CLI_ENV: "1"}):
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_cli(self.TARGET)
+        self.assertIn(f"{build.CLI_NODE_ENV} does not exist", str(caught.exception))
+
+    def test_truncated_node_runtime_is_rejected(self) -> None:
+        runtime = self.root / "runtime" / "tiny"
+        runtime.parent.mkdir(parents=True)
+        runtime.write_bytes(b"\0" * 16)
+        os.environ[build.CLI_SOURCE_ENV] = str(self._source())
+        os.environ[build.CLI_NODE_ENV] = str(runtime)
+        with mock.patch.object(build, "verify_cli") as verify:
+            with self.assertRaises(RuntimeError) as caught:
+                build.bundle_cli(self.TARGET)
+        self.assertIn("below the", str(caught.exception))
+        verify.assert_not_called()
+        self.assertFalse((self.app_server / "dirgha").exists())
+
+
+@unittest.skipIf(
+    os.name == "nt", "shebang stand-ins for the CLI smoke need a POSIX host"
+)
+class NodeCliCleanInstallTest(unittest.TestCase):
+    """A clean install: the launcher beside the app-server resolves and runs."""
+
+    TARGET = "x86_64-unknown-linux-gnu"
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.install = self.root / "install"
+        self.executable = self.install / "Dirgha"
+        self.executable.parent.mkdir(parents=True)
+        self.executable.write_text("", encoding="utf-8")
+        self.app_server = self.executable.parent / "app-server"
+        self._saved = {
+            name: os.environ.pop(name, None)
+            for name in (
+                build.BUNDLE_CLI_ENV,
+                build.CLI_PREBUILT_ENV,
+                build.CLI_SOURCE_ENV,
+                build.CLI_NODE_ENV,
+            )
+        }
+        self.addCleanup(self._restore_env)
+        patcher = mock.patch.object(build, "APP_SERVER_ROOT", self.app_server)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _restore_env(self) -> None:
+        for name, value in self._saved.items():
+            if value is not None:
+                os.environ[name] = value
+
+    def _source(self) -> Path:
+        source = self.root / "cli-package"
+        (source / "dist" / "cli").mkdir(parents=True)
+        (source / "package.json").write_text(
+            json.dumps({"name": "@dirgha/code", "version": "2.2.8"}),
+            encoding="utf-8",
+        )
+        (source / build.CLI_BIN_ENTRY).parent.mkdir(parents=True)
+        (source / build.CLI_BIN_ENTRY).write_text("// bin\n", encoding="utf-8")
+        (source / build.CLI_DIST_ENTRY).write_text("// main\n", encoding="utf-8")
+        return source
+
+    def _fake_node(self, marker: str = "@dirgha/code 2.2.8") -> Path:
+        # Stands in for the bundled Node runtime: it gets the entry script as
+        # its first argument, exactly like `node <entry> --version`.
+        runtime = self.root / "runtime" / "node"
+        runtime.parent.mkdir(parents=True, exist_ok=True)
+        body = (
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "if '--version' not in sys.argv[1:]:\n"
+            "    sys.exit(2)\n"
+            f"print({marker!r})\n"
+        )
+        runtime.write_text(body + "#" * build.CLI_NODE_MIN_BYTES, encoding="utf-8")
+        runtime.chmod(0o755)
+        return runtime
+
+    def test_launcher_is_found_at_the_packaged_location_and_smokes(self) -> None:
+        os.environ[build.CLI_SOURCE_ENV] = str(self._source())
+        os.environ[build.CLI_NODE_ENV] = str(self._fake_node())
+        os.environ[build.BUNDLE_CLI_ENV] = "1"
+        with redirect_stdout(io.StringIO()):
+            bundled = build.bundle_cli(self.TARGET)
+        # The Tauri resolver looks in `<exe dir>/app-server/dirgha`; that is
+        # exactly where the bundle puts the launcher.
+        resolved = self.executable.parent / "app-server" / "dirgha"
+        self.assertEqual(bundled, resolved)
+        self.assertTrue(resolved.is_file())
+        self.assertEqual(build.verify_cli(resolved), "2.2.8")
+
+    def test_a_launcher_that_does_not_identify_the_cli_is_rejected_and_removed(self) -> None:
+        os.environ[build.CLI_SOURCE_ENV] = str(self._source())
+        os.environ[build.CLI_NODE_ENV] = str(self._fake_node("something else 1.0"))
+        os.environ[build.BUNDLE_CLI_ENV] = "1"
+        with self.assertRaises(RuntimeError) as caught:
+            build.bundle_cli(self.TARGET)
+        self.assertIn(build.CLI_VERSION_MARKER, str(caught.exception))
+        self.assertFalse((self.app_server / "dirgha").exists())
+        self.assertFalse((self.app_server / build.CLI_NODE_DIR).exists())
 
 
 @unittest.skipIf(
