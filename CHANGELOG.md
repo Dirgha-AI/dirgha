@@ -97,20 +97,27 @@
 ### Fixed
 
 - **The sensitive-path denylist no longer blocks public keys, CA bundles and env templates.**
-  `SENSITIVE_PATH_PATTERNS` matched `.env.example`, `.env.local`, `cacert.pem` and
-  `id_rsa.pub` through its broad `*/.env.*`, `*.pem` and `*id_rsa*` patterns, so the
-  Python permission engine denied ordinary reads of template and public files. A narrow
+  `SENSITIVE_PATH_PATTERNS` matched `.env.example`, `cacert.pem` and `id_rsa.pub`
+  through its broad `*/.env.*`, `*.pem` and `*id_rsa*` patterns, so the Python
+  permission engine denied ordinary reads of template and public files. A narrow
   `_SENSITIVE_PATH_ALLOWLIST` in `app_server/_upstream/core/harness/permissions.py` now
   exempts env templates (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`,
-  `.env.defaults`, `.env.local`, and the `*.example`/`*.sample`/`*.template`/`*.dist`
-  variants), public CA bundles (`cacert.pem`, `ca-bundle.pem`, `ca-certificates.pem`)
-  and public keys (`*.pub`). The allowlist exempts only the name patterns and is
-  checked per candidate path, so a symlink with an allowlisted name still resolves to
-  its secret target and is denied there; protected locations (`~/.aws`, `~/.gnupg`,
-  `~/.ssh` except public `*.pub` keys) still win, and `.env`, other `.env.*` files,
-  private keys and the rest of the denylist are unchanged. Regression tests are in
+  `.env.defaults`, and the `*.example`/`*.sample`/`*.template`/`*.dist` variants),
+  public CA bundles (`cacert.pem`, `ca-bundle.pem`, `ca-certificates.pem`) and public
+  keys (`*.pub`). `.env.local` is a gitignored secrets file, not a template, and stays
+  blocked. The allowlist exempts only the name patterns and is checked per candidate
+  path, so a symlink with an allowlisted name still resolves to its secret target and
+  is denied there; protected locations (`~/.aws`, `~/.gnupg`, `~/.ssh` except public
+  `*.pub` keys) still win, and `.env`, other `.env.*` files, private keys and the rest
+  of the denylist are unchanged. Regression tests are in
   `app_server/test_sensitive_paths.py`; the frozen policy-decision parity corpus and
   evidence are unchanged.
+
+- **Shell tool detection is case-insensitive.** `_is_shell_tool` now casefolds the tool
+  name, so Claude Code's `Bash` is treated as a shell tool like `bash` and
+  `execute_bash`: it gets the command approval reason, the shell symlink-alias check
+  and the command-policy path instead of the generic mutating-tool path. Regression
+  tests are in `app_server/test_sensitive_paths.py`.
 
 - **The macOS preview build produces the updater bundle the release manifest needs.**
   The `desktop-preview-v*` release run built macOS with `--bundles dmg` only, so no
