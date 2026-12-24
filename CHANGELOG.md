@@ -123,6 +123,16 @@
 
 ### Changed
 
+- **Updater signing key rotated to a password-encrypted key.** The preview release
+  workflow failed in the Tauri bundler with `incorrect updater private key password:
+  Key is not encrypted`: `tauri-cli` always passes a password to the minisign decoder
+  in CI (the `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` value, or an empty string when it
+  is unset), and the decoder rejects an unencrypted key whenever a password is
+  supplied. The keypair was regenerated with `tauri signer generate -p` (scrypt
+  encrypted), `desktop/src-tauri/updater.pubkey` now carries the new public key
+  (key id `C970BF482DC96673`), and the repository secrets hold the encrypted key and
+  its password. No release shipped with the previous key.
+
 - **The CLI telemetry page now matches the senders, and a gate keeps it that way.**
   `docs/privacy/CLI-TELEMETRY.md` and `docs/security/DATA-FLOW.md` corrected: audit
   sync is a real egress (on while logged in, ignores the telemetry toggle, carries
