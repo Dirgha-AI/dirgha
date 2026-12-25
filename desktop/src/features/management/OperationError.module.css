@@ -93,8 +93,12 @@
   outline-offset: 3px;
 }
 
-.retry:hover:not(:disabled) {
+.retry:hover:not([aria-disabled="true"]) {
   background: var(--surface-hover);
+}
+
+.retry[aria-disabled="true"] {
+  cursor: wait;
 }
 
 .spinner {

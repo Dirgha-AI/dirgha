@@ -14,12 +14,49 @@ afterEach(async () => {
 });
 
 describe("operation error presentation", () => {
+  it("does not infer a retry from an unrelated busy operation", () => {
+    const view = (failed: boolean, busy: boolean) => (
+      <>
+        <button type="button">Origin</button>
+        <button type="button">Reload</button>
+        {failed ? <OperationError error="host offline" retrying={busy} /> : null}
+      </>
+    );
+    const { rerender } = render(view(true, false));
+    const reload = screen.getByRole("button", { name: "Reload" });
+    reload.focus();
+    rerender(view(true, true));
+    rerender(view(false, false));
+    expect(document.activeElement).toBe(reload);
+  });
+
+  it("does not steal focus from a live control after a retry", () => {
+    const retry = vi.fn();
+    const view = (failed: boolean, retrying: boolean) => (
+      <>
+        <button type="button">Origin</button>
+        <button type="button">Reload</button>
+        {failed ? <OperationError error="host offline" onRetry={retry} retrying={retrying} /> : null}
+      </>
+    );
+    const { rerender } = render(view(false, false));
+    screen.getByRole("button", { name: "Origin" }).focus();
+    rerender(view(true, false));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retry).toHaveBeenCalledOnce();
+    rerender(view(true, true));
+    const reload = screen.getByRole("button", { name: "Reload" });
+    reload.focus();
+    rerender(view(false, false));
+    expect(document.activeElement).toBe(reload);
+  });
+
   it("separates recovery from technical detail and prevents duplicate retries", () => {
     render(<OperationError error="upstream unavailable" onRetry={vi.fn()} retrying />);
     const alert = screen.getByRole("alert");
     expect(alert.getAttribute("aria-busy")).toBe("true");
-    expect(screen.getByRole("button", { name: "Retrying…" })).toHaveProperty("disabled", true);
-    expect(document.activeElement).toBe(alert);
+    const pending = screen.getByRole("button", { name: "Retrying…" });
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
     const details = alert.querySelector("details");
     expect(details).toBeTruthy();
     expect(details).not.toHaveProperty("open", true);
@@ -50,7 +87,9 @@ describe("operation error presentation", () => {
     expect(alert.getAttribute("aria-busy")).toBe("true");
     const pending = screen.getByRole("button", { name: "Retrying…" });
     expect(pending).toBe(retryButton);
-    expect(pending).toHaveProperty("disabled", true);
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(pending);
+    expect(retry).toHaveBeenCalledOnce();
     expect(document.activeElement).toBe(pending);
 
     rerender(view(false, false));

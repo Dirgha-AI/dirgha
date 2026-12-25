@@ -45,11 +45,8 @@ export function OperationError({
   const returnFocus = useRef<HTMLElement | null>(null);
   const retryRequested = useRef(false);
   useEffect(() => {
-    if (retrying) retryRequested.current = true;
-  }, [retrying]);
-  useEffect(() => {
-    // Move keyboard and screen-reader users to a newly revealed failure, not
-    // to the raw error string hidden inside the details disclosure. A modal
+    // Move users to a newly revealed failure, not to the technical details.
+    // A modal
     // above this alert owns focus until it closes.
     if (!focus) return;
     const active = document.activeElement;
@@ -60,13 +57,23 @@ export function OperationError({
     ) returnFocus.current = active;
     panelRef.current?.focus();
   }, [message, focus]);
-  useEffect(() => () => {
-    // Successful retries remove the alert. Do not strand focus on the document
-    // body; restore a still-mounted initiating control, such as the row switch.
-    if (retryRequested.current && returnFocus.current?.isConnected) {
-      returnFocus.current.focus();
-    }
+  useEffect(() => {
+    // Passive cleanup runs after React detaches this ref; retain the mounted
+    // alert so an outside control is never mistaken for its departing focus.
+    const panel = panelRef.current;
+    return () => {
+      if (!retryRequested.current || !returnFocus.current?.isConnected) return;
+      const active = document.activeElement;
+      if (!active || active === document.body || panel?.contains(active)) {
+        returnFocus.current.focus();
+      }
+    };
   }, []);
+  const retry = () => {
+    if (!onRetry || retrying || retryRequested.current) return;
+    retryRequested.current = true;
+    void onRetry();
+  };
   return (
     <section
       ref={panelRef}
@@ -105,8 +112,12 @@ export function OperationError({
           <button
             className={styles.retry}
             type="button"
-            onClick={() => void onRetry()}
-            disabled={retrying}
+            onClick={retry}
+            // Native disabled blurs a focused button in Chromium before any
+            // effect can recover it. aria-disabled plus a click/keyboard guard
+            // keeps the pending action operable to assistive technology and
+            // preserves the same focused element through the request.
+            aria-disabled={retrying || undefined}
           >
             <RefreshCw size={14} aria-hidden={true} className={retrying ? styles.spinner : undefined} />
             {retrying

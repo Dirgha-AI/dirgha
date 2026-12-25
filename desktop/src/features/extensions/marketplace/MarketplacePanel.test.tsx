@@ -136,7 +136,8 @@ describe("MarketplacePanel states", () => {
     retry.focus();
     fireEvent.click(retry);
     const pending = within(alert).getByRole("button", { name: "Retrying…" });
-    expect(pending).toHaveProperty("disabled", true);
+    expect(pending.hasAttribute("disabled")).toBe(false);
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
     expect(alert.getAttribute("aria-busy")).toBe("true");
     expect(document.activeElement).toBe(pending);
     expect(screen.getByRole("button", { name: /Review tools/ })).toBeTruthy();
@@ -214,7 +215,8 @@ describe("MarketplacePanel detail and install", () => {
     retry.focus();
     fireEvent.click(retry);
     const pending = within(alert).getByRole("button", { name: "Retrying…" });
-    expect(pending).toHaveProperty("disabled", true);
+    expect(pending.hasAttribute("disabled")).toBe(false);
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
     expect(alert.getAttribute("aria-busy")).toBe("true");
     expect(document.activeElement).toBe(pending);
     expect(installButton).toHaveProperty("disabled", true);
@@ -278,7 +280,8 @@ describe("MarketplacePanel detail and install", () => {
     retry.focus();
     fireEvent.click(retry);
     const pending = within(alert).getByRole("button", { name: "Retrying…" });
-    expect(pending).toHaveProperty("disabled", true);
+    expect(pending.hasAttribute("disabled")).toBe(false);
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
     expect(alert.getAttribute("aria-busy")).toBe("true");
     expect(document.activeElement).toBe(pending);
     finishRetry();

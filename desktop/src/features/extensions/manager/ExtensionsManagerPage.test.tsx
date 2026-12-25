@@ -364,7 +364,8 @@ describe("permissions and enable/disable", () => {
     fireEvent.click(retry);
 
     const pending = within(alert).getByRole("button", { name: "Retrying…" });
-    expect(pending).toHaveProperty("disabled", true);
+    expect(pending.hasAttribute("disabled")).toBe(false);
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
     expect(alert.getAttribute("aria-busy")).toBe("true");
     expect(document.activeElement).toBe(pending);
     expect(screen.getByRole("switch", { name: "Enable Review tools" })).toHaveProperty("disabled", true);
@@ -508,7 +509,8 @@ describe("offline and error states", () => {
     retry.focus();
     fireEvent.click(retry);
     const pending = within(alert).getByRole("button", { name: "Retrying…" });
-    expect(pending).toHaveProperty("disabled", true);
+    expect(pending.hasAttribute("disabled")).toBe(false);
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
     expect(alert.getAttribute("aria-busy")).toBe("true");
     expect(document.activeElement).toBe(pending);
     expect(screen.getByText("Review tools")).toBeTruthy();

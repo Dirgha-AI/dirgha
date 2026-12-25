@@ -90,6 +90,41 @@ describe("operable control border contrast", () => {
         rule?.[1],
         `${file} ${selector} must consume --border-emphasis`,
       ).toMatch(/border(?:-color)?\s*:[^;]*var\(--border-emphasis\)/);
+      // Base-token compliance is insufficient if hover/focus/active silently
+      // restore the lower-contrast decorative tokens. Match owned variants,
+      // including the existing disabled- and active-state selectors.
+      const variants = css.matchAll(new RegExp(
+        `(?:^|\\n)${escaped}(?::hover(?::not\\(:disabled\\))?|:focus(?::visible)?|:active)\\s*\\{([^}]*)\\}`,
+        "g",
+      ));
+      for (const variant of variants) {
+        expect(
+          variant[1],
+          `${file} ${selector} interactive state must not revert to a decorative border`,
+        ).not.toMatch(/border(?:-color)?\s*:[^;}]*var\(--border-(?:subtle|strong)\)/);
+      }
+    }
+  });
+
+  it("keeps composite selector hover and active borders above the same floor", async () => {
+    const fromRoot = resolve(process.cwd(), "desktop/src");
+    const sourceRoot = existsSync(fromRoot) ? fromRoot : resolve(process.cwd(), "src");
+    const states = [
+      ["features/scope/ScopeSelector.module.css", ".trigger:hover"],
+      ["features/extensions/marketplace/MarketplacePanel.module.css", ".entry:hover"],
+      ["features/settings/SettingsDialog.module.css", ".documentAction:hover:not(:disabled)"],
+      ["features/settings/SettingsDialog.module.css", ".resultOption:hover"],
+      ["features/settings/SettingsDialog.module.css", '.resultOption[data-active="true"]'],
+    ] as const;
+    for (const [file, selector] of states) {
+      const css = await readFile(resolve(sourceRoot, file), "utf8");
+      // Selector lists must be parsed as a header, not treated as one selector
+      // immediately followed by a declaration block.
+      const variant = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((match) =>
+        match[1]?.split(",").map((header) => header.trim()).includes(selector),
+      );
+      expect(variant?.[2], `${file} ${selector}`)
+        .toMatch(/border(?:-color)?\s*:[^;]*var\(--border-emphasis\)/);
     }
   });
 });

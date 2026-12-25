@@ -83,7 +83,7 @@
 }
 
 .documentAction:hover:not(:disabled) {
-  border-color: var(--border-strong);
+  border-color: var(--border-emphasis);
   color: var(--text-primary);
 }
 
@@ -349,7 +349,7 @@
 
 .resultOption:hover,
 .resultOption[data-active="true"] {
-  border-color: var(--border-subtle);
+  border-color: var(--border-emphasis);
   background: var(--surface-hover);
 }
 
