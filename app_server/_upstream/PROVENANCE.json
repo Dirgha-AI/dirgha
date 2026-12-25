@@ -5,6 +5,7 @@
   "license": "MIT",
   "importRewrite": "Absolute app_server/core/workflows/cli imports are namespaced under app_server._upstream.",
   "filesRewritten": 286,
+  "localRpcParity": "The 70 desktop RPC handlers in app_server/rpc/ are derived from the pinned upstream app-server dispatcher's request validation and handler logic (MIT) and call the vendored core services. The upstream app-server dispatcher no longer serves any called desktop method; only the initialize/shutdown lifecycle stays on it.",
   "postRewritePatches": [
     {
       "path": "core/mcp/presets.py",

@@ -819,8 +819,10 @@ dependencies = [
 name = "dirgha-desktop"
 version = "2.2.8"
 dependencies = [
+ "cairo-rs",
  "dirgha-core",
  "libc",
+ "png",
  "serde",
  "serde_json",
  "tauri",
@@ -830,6 +832,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+ "webkit2gtk",
 ]
 
 [[package]]

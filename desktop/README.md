@@ -5,8 +5,10 @@ Dirgha Desktop is the native **Tauri v2 workbench** for Dirgha. It provides an i
 Desktop is a visual client that connects directly to the Dirgha daemon and native Rust kernel (`crates/native-host`).
 
 > **Support scope:** the Linux native launch-to-receipt smoke is proven
-> (`docs/release/desktop-native-e2e.md`). Full desktop RPC parity is still in
-> progress; see `docs/KNOWN-LIMITS.md` for the measured coverage.
+> (`docs/release/desktop-native-e2e.md`). The desktop app-server implements all
+> 85 called RPC methods locally (`app_server/rpc/` for the 70 previously
+> delegated methods); the vendored core services remain the state/execution
+> engine. See `docs/KNOWN-LIMITS.md` for the measured coverage.
 
 ---
 

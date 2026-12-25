@@ -131,7 +131,7 @@ Module sources:
 **Current scope and scheduled milestones:**
 
 - **RPC coverage.** 87 of 128 declared RPC methods are wired to clients; the remaining 41 are on the client roadmap. The counted list is in `docs/`.
-- **Desktop memory.** Current footprint is ~471 MB idle (520 to 576 MB active); reducing idle memory toward 250 MB is scheduled.
+- **Desktop memory.** Hosted-gate idle measurement is 193.9–207.3 MB on the dock device (WebKitGTK 2.54.5, stub sidecar excluded; 235.1 MB before the 25 Dec GL-probe change); the full tree with the Python sidecar is 286.6 MB, and the 21 Dec full-session baseline was ~471 MB idle (520 to 576 MB active). Reducing full-session idle memory toward 250 MB is scheduled.
 - **Installers are preview builds.** Windows, macOS and Linux preview builds are unsigned; signed installers are scheduled.
 - **Single host today.** The control plane uses SQLite on one machine; multi-node high availability is planned.
 - **Approval quorum.** Dirgha currently routes single-approver digest-bound consent; multi-approver k-of-n wiring from Dirgha Guard is scheduled.
