@@ -60,9 +60,13 @@
 
 .destinations {
   display: grid;
+  min-height: 0;
   gap: 2px;
   margin: 8px 0 10px;
   padding-bottom: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 76%, transparent);
 }
 
@@ -70,7 +74,7 @@
   position: relative;
   display: grid;
   min-height: 30px;
-  grid-template-columns: 18px minmax(0, 1fr);
+  grid-template-columns: 18px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   padding: 0 9px;
@@ -430,6 +434,8 @@
 
 .shortcutHint {
   margin-left: auto;
+  justify-self: end;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   color: var(--text-tertiary);

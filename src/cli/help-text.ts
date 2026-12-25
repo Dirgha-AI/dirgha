@@ -53,7 +53,8 @@ Subcommands:
   history [query]                     Browse + search local chat history
   hunks [patch-file]                  Review a diff hunk by hunk, apply a subset
   undo [n] [--session <id>]           Roll back the last N turns of a session
-cost [today|week|all|ledger] [--json] Token spend from the audit log; ledger
+  cost [today|week|all|ledger] [--json]
+                                      Token spend from the audit log; ledger
                                       exports per-run/per-session cost summary
   spend <status|authorize|commit|release|verify|...>
                                       Shared spend ledger (dry-run default)

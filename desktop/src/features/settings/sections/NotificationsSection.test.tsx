@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DESKTOP_SETTINGS_KEY } from "../../../app/settings/store";
+import styles from "../../management/ManagementWorkspace.module.css";
 import {
   DEFAULT_NOTIFICATION_PREFS,
   DEFAULT_QUIET_HOURS,
@@ -29,6 +30,24 @@ describe("NotificationsSection", () => {
     expect(screen.getByLabelText(/Silence desktop alerts/)).toHaveProperty("checked", false);
     expect(screen.getByLabelText(/From/)).toHaveProperty("disabled", true);
     expect(screen.getByLabelText(/To/)).toHaveProperty("disabled", true);
+
+    for (const name of [
+      /Approval requests/,
+      /Run finished/,
+      /Errors/,
+      /Sound/,
+    ]) {
+      expect(
+        screen.getByLabelText(name).closest("label")?.classList.contains(
+          styles.checkboxField,
+        ),
+      ).toBe(true);
+    }
+    const quietHoursLabel = screen
+      .getByLabelText(/Silence desktop alerts/)
+      .closest("label");
+    expect(quietHoursLabel?.classList.contains(styles.checkboxField)).toBe(true);
+    expect(quietHoursLabel?.classList.contains(styles.wideField)).toBe(true);
   });
 
   it("persists a toggle and reads it back on remount", () => {

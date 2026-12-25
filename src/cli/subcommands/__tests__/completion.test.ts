@@ -71,7 +71,11 @@ describe("dirgha completion", () => {
       }
       if (!inSection) continue;
       if (line.trim() === "") break;
-      if (!line.startsWith("  ") || line.startsWith("   ")) continue;
+      expect(
+        line.startsWith("  "),
+        `indented help command or continuation: ${line}`,
+      ).toBe(true);
+      if (line.startsWith("   ")) continue;
       const first = line.trim().split(/\s+/)[0] ?? "";
       for (const token of first.split("/")) {
         if (/^[a-z][a-z0-9-]*$/.test(token)) {
@@ -79,6 +83,18 @@ describe("dirgha completion", () => {
         }
       }
     }
+  });
+
+  it("aligns the cost command description and continuation", () => {
+    const lines = CLI_HELP.split("\n");
+    const command = lines.findIndex((line) =>
+      line.startsWith("  cost [today|week|all|ledger] [--json]"),
+    );
+    expect(command).toBeGreaterThanOrEqual(0);
+    expect(lines[command + 1]?.indexOf("Token spend")).toBeGreaterThan(0);
+    expect(lines[command + 1]?.indexOf("Token spend")).toBe(
+      lines[command + 2]?.indexOf("exports per-run/per-session"),
+    );
   });
 
   it("bash script wires the dirgha completion function", async () => {
