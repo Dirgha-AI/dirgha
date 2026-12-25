@@ -240,17 +240,48 @@ class KernelResolutionTest(unittest.TestCase):
     def test_explicit_binary_overrides_resolution(self) -> None:
         with mock.patch.object(
             kernel_module, "_resolve_kernel_binary", side_effect=AssertionError
-        ), mock.patch.object(kernel_module.subprocess, "Popen") as popen:
+        ), mock.patch.object(kernel_module.subprocess, "Popen") as popen, mock.patch.dict(
+            kernel_module.os.environ, {"DIRGHA_INSTALL_ROOT": ""}
+        ):
             popen.return_value = mock.MagicMock()
             client = KernelClient(binary="/explicit/dirgha-native-host")
         self.assertTrue(client.available)
-        popen.assert_called_once_with(
-            ["/explicit/dirgha-native-host", "--mcp"],
-            stdin=kernel_module.subprocess.PIPE,
-            stdout=kernel_module.subprocess.PIPE,
-            text=True,
+        popen.assert_called_once()
+        self.assertEqual(
+            popen.call_args.args[0], ["/explicit/dirgha-native-host", "--mcp"]
         )
+        kwargs = popen.call_args.kwargs
+        self.assertEqual(kwargs["stdin"], kernel_module.subprocess.PIPE)
+        self.assertEqual(kwargs["stdout"], kernel_module.subprocess.PIPE)
+        self.assertIs(kwargs["text"], True)
+        self.assertEqual(
+            kwargs["env"]["DIRGHA_INSTALL_ROOT"],
+            str(Path("/explicit/dirgha-native-host").resolve().parent),
+        )
+        self.assertNotIn("cwd", kwargs)
         client.close()
+
+    def test_workspace_sets_cwd_and_install_root(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary) / "kernel"
+            with mock.patch.object(
+                kernel_module.subprocess, "Popen"
+            ) as popen, mock.patch.dict(
+                kernel_module.os.environ, {"DIRGHA_INSTALL_ROOT": ""}
+            ):
+                popen.return_value = mock.MagicMock()
+                client = KernelClient(
+                    binary="/explicit/dirgha-native-host", workspace=workspace
+                )
+            self.assertTrue(client.available)
+            self.assertTrue(workspace.is_dir())
+            kwargs = popen.call_args.kwargs
+            self.assertEqual(kwargs["cwd"], str(workspace.resolve()))
+            self.assertEqual(
+                kwargs["env"]["DIRGHA_INSTALL_ROOT"],
+                str(Path("/explicit/dirgha-native-host").resolve().parent),
+            )
+            client.close()
 
 
 if __name__ == "__main__":

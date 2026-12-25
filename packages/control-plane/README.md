@@ -92,6 +92,19 @@ summary — skips are counted separately, never silently absorbed into passes.
 | `OIDC_WORKSPACE` | *(none)* | Workspace slug SSO grants membership into. Unset leaves membership to the workspace API. |
 | `OIDC_EMAIL_VERIFIED_CLAIM` | `email_verified` | Claim that must be boolean-true before an email may link an account. See the Entra ID note. |
 | `OIDC_DISCOVERY_TTL_SECONDS` | `300` | How long the discovery document and JWKS are cached before a refetch. |
+| `SAML_ENTITY_ID` | *(none)* | Service-provider entity id, e.g. `https://console.example.com/api/auth/saml/metadata`. Required with the ACS URL and IdP metadata before `saml` appears in `/api/v1/auth/providers`. |
+| `SAML_ACS_URL` | *(none)* | Service-provider Assertion Consumer Service URL, e.g. `https://console.example.com/api/auth/saml/acs`. Must be https (loopback http is accepted for local development). |
+| `SAML_IDP_METADATA_URL` | *(none)* | IdP metadata XML URL. Fetched lazily and cached for `SAML_METADATA_TTL_SECONDS`. |
+| `SAML_IDP_METADATA_XML` | *(none)* | Inline IdP metadata XML; takes precedence over the URL when both are set. |
+| `SAML_IDP_CERTIFICATE` | metadata signing certificate | IdP signing certificate as PEM or base64 DER (multiple certificates accepted for rotation). Overrides the metadata certificate when set. |
+| `SAML_GROUP_ATTRIBUTE` | `groups` | Attribute carrying group names (matched by `Name` or `FriendlyName`). |
+| `SAML_EMAIL_ATTRIBUTE` | *(auto)* | Attribute carrying the email address; common names and an email-shaped NameID are tried when unset. |
+| `SAML_NAME_ATTRIBUTE` | *(auto)* | Attribute carrying the display name; common names and the email local part are tried when unset. |
+| `SAML_ROLE_MAP` | `{}` | JSON object of group name to `admin`, `approver` or `viewer`. `owner` is refused. |
+| `SAML_DEFAULT_ROLE` | `viewer` | Role for an account whose groups match nothing. Only `approver` or `viewer` are accepted. |
+| `SAML_REQUIRED_GROUPS` | *(none)* | Comma-separated groups a user must belong to for SSO-owned access; a user outside all of them loses SSO-owned access. |
+| `SAML_WORKSPACE` | *(none)* | Workspace slug or id SSO grants membership into. Unset leaves membership to the workspace API. |
+| `SAML_METADATA_TTL_SECONDS` | `300` | IdP metadata cache lifetime. |
 | `RESEND_API_KEY` | *(none)* | Enables the lead confirmation email. Unset means the send is skipped and recorded as skipped on the row. |
 | `RESEND_FROM` | `Dirgha <hello@dirgha.ai>` | Sender address for that confirmation. |
 | `LEADS_NOTIFY_TO` | *(none)* | Optional comma-separated owner recipients for a new-lead notification. Unset, or no valid address, disables it. At most 5 valid addresses are used; malformed and duplicate entries are dropped rather than sent. Best-effort: it also needs `RESEND_API_KEY`, it cannot fail the request, it never changes the public lead response, and its outcome is logged only when `DIRGHA_CP_DEBUG=1`. |
@@ -122,8 +135,11 @@ local stand-in provider over real HTTP.
 
 The control plane is an OpenID Connect **relying party**, not an integration with
 one vendor. Every endpoint comes from the provider's discovery document, so the
-same code runs against Keycloak, Microsoft Entra ID and Okta. SAML and SCIM are
-not part of this slice.
+same code runs against Keycloak, Microsoft Entra ID and Okta. SAML 2.0 is a
+separate service-provider slice documented in
+[docs/security/SAML-SSO.md](../../docs/security/SAML-SSO.md); SCIM provisioning
+is documented in [docs/AGENT-INTEGRATION.md](../../docs/AGENT-INTEGRATION.md)
+§3.3.
 
 ### The flow
 
@@ -277,7 +293,23 @@ keys.
 - No implicit flow, no password grant, no token in a URL fragment.
 - No account is ever linked by an unverified email address.
 - No `owner` from a claim, and no default role that escalates.
-- SAML 2.0 and SCIM provisioning are not implemented in this slice.
+- No SAML single logout, IdP-initiated SSO, encrypted assertions or SP-signed
+  AuthnRequests (see [docs/security/SAML-SSO.md](../../docs/security/SAML-SSO.md)).
+
+## Enterprise SSO (SAML 2.0)
+
+The control plane is also a SAML 2.0 service provider for SP-initiated Web
+Browser SSO. `GET /api/auth/saml/metadata` serves SP metadata,
+`GET /api/auth/saml` redirects with an HTTP-Redirect AuthnRequest, and
+`POST /api/auth/saml/acs` validates a signed Response/Assertion (XML signature
+against the configured IdP certificate, Conditions/NotBefore/NotOnOrAfter,
+Audience, InResponseTo, single-use assertion ID) and issues the same session
+cookies as password and OIDC login. Configuration is environment-only
+(`SAML_ENTITY_ID`, `SAML_ACS_URL`, `SAML_IDP_METADATA_URL` or
+`SAML_IDP_METADATA_XML`, `SAML_IDP_CERTIFICATE`, role and attribute mapping)
+and the provider fails closed when unconfigured. Full setup, validation rules,
+error codes and limits are in
+[docs/security/SAML-SSO.md](../../docs/security/SAML-SSO.md).
 
 ## Endpoints
 
@@ -402,7 +434,7 @@ What it does **not** cover, deliberately: `traces`, `evidence_bundles`,
 `desktop_evidence`, `scans`, `run_records`, `published_artifacts`, the
 append-only audit chains (`approval_audit`, `approval_votes`,
 `shared_project_audit`, `billing_reconciliation_audit`), billing orders and
-pilot records, SCIM/OIDC grants, users, policies, or the retention journal
+pilot records, SCIM/OIDC/SAML grants, users, policies, or the retention journal
 itself. Those are evidence, financial or audit records and are removed only by
 tenant/workspace deletion or the explicit pilot retention purge. There is no
 legal hold and no operator preview; trace retention remains the deployment's
@@ -495,7 +527,7 @@ member's bucket everywhere. There is no unlock UI in this package.
 Coverage: password login, the password and TOTP step-up methods, and
 control-plane approval decision step-up proofs on approve (including an
 injected `StepUpVerifier`), under separate `email:`/`ip:` and
-`approval-stepup:<userId>` buckets. Non-coverage: OAuth/OIDC/SCIM logins are
+`approval-stepup:<userId>` buckets. Non-coverage: OAuth/OIDC/SAML/SCIM logins are
 not counted here, approval proofs have no IP bucket, the local CLI approval
 store is not rate-limited, the passkey verifier has no browser-authenticator
 test in CI, there is no unlock UI (only the admin unlock API above), IP
@@ -1023,5 +1055,5 @@ ring the historic server-signed vote path is unchanged: the server signs the
 vote with the workspace key and no approver ticket is verified. An approver
 mints a ticket with `dirgha policy approve --tool=<tool> --input='<json>'
 --key=<approver.private.pem> --approver=<approver-id>`. Non-coverage:
-no in-tree ticket minting UI, SAML, passkey sign-in, HA and encryption-at-rest
+no in-tree ticket minting UI, passkey sign-in, HA and encryption-at-rest
 remain out of scope.

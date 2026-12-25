@@ -27,7 +27,7 @@ interface DiscoveryBody {
   product: string;
   version: string;
   api: { base: string; openapi: string };
-  auth: { oidc: boolean; scim: boolean; device: boolean; token: boolean };
+  auth: { oidc: boolean; saml: boolean; scim: boolean; device: boolean; token: boolean };
   features: { billing: boolean; evidence: boolean; desktopEvidence: boolean };
   links: { health: string; docs: string };
 }
@@ -59,6 +59,7 @@ describe("discovery", () => {
     // capabilities are true.
     assert.deepEqual(result.body.auth, {
       oidc: false,
+      saml: false,
       scim: scimConfig() !== null,
       device: false,
       token: true,

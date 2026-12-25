@@ -4,6 +4,83 @@
 
 ### Added
 
+- **Real app-server tool steps now carry a Lokahi gate verdict and canonical decision receipt (#479).**
+  The desktop app-server's real agent path (`AppServer` → `UpstreamRuntime` →
+  `DeepCodeApplication` → `AgentSession` → `AgentRunner`) now evaluates every
+  tool call through the bundled `dirgha-native-host` kernel before the
+  permission engine runs. `app_server/gate.py` extracts the security-relevant
+  target (command, path, patch paths, URL, query or canonical arguments),
+  calls `lokahi_verify_action`, normalises `Allow`/`Deny`/`DenyTimeout`/
+  `DissentFreeze`, and wraps the kernel's signed audit entry in a canonical
+  `dirgha.decision-receipt/1` record (`receiptId` = `sha256:…` of the unsigned
+  receipt). A missing kernel, kernel error, malformed response, missing audit
+  entry or invalid audit chain fails closed with an `UNMEASURABLE` step and no
+  receipt. The gate record travels with the tool event into the SQLite `items`
+  payload (`verdict`, `decision`, `reason`, `actionDigest`, `receipt`,
+  `receiptHash`, `gate`, `approval`), so the desktop shows `ALLOW · recorded
+  sha256:…` instead of `not recorded · no receipt`. Approval semantics are
+  unchanged: the approval card still offers Allow once / Allow for Session /
+  Deny, and now shows the kernel verdict from `request.kernelGate`; a human
+  denial marks the step refused while keeping the gate's receipt. `KernelClient`
+  now starts the kernel in a writable workspace under the app-server state
+  directory with `DIRGHA_INSTALL_ROOT` set, so the packaged sidecar can reach
+  the gate. `app_server/test_gate.py` covers the real app-server RPC path with
+  a scripted provider and kernel double (allow, gate deny, kernel unavailable,
+  human deny, SQLite payload) plus real-binary allow/deny tests that run when
+  `dirgha-native-host` is built; CI's `app-server-python` job runs the module.
+  `desktop/src/features/governance/verdict.ts` reads canonical receipt
+  signatures and issuers, with tests in `verdict.test.ts` and
+  `ApprovalCard.test.tsx`.
+
+- **SAML 2.0 service-provider SSO in the control plane (C1.7 / G-07).**
+  `packages/control-plane` is now a dependency-free SAML 2.0 service provider
+  alongside OIDC: `GET /api/auth/saml/metadata` serves SP metadata,
+  `GET /api/auth/saml` starts SP-initiated Web Browser SSO with an HTTP-Redirect
+  AuthnRequest and a single-use state cookie, and `POST /api/auth/saml/acs`
+  consumes the HTTP-POST Response. Validation is implemented in-tree
+  (`src/auth/saml-xml.ts`, `saml.ts`): the XML parser rejects DTD/ENTITY
+  declarations, XMLDSig verification requires RSA or ECDSA with SHA-256 or
+  stronger (SHA-1 refused), supports enveloped-signature and exclusive/inclusive C14N
+  transforms, rejects duplicate IDs, and checks Issuer, Status, Conditions
+  NotBefore/NotOnOrAfter, Audience, SubjectConfirmationData
+  InResponseTo/Recipient/NotOnOrAfter, and assertion replay through the new
+  `saml_assertions` table. Group attributes map to roles via `SAML_ROLE_MAP`,
+  `SAML_DEFAULT_ROLE` and `SAML_REQUIRED_GROUPS` (never `owner`) and reuse the
+  OIDC session and step-up path. Configured with `SAML_ENTITY_ID`,
+  `SAML_ACS_URL`, `SAML_IDP_METADATA_URL` or `SAML_IDP_METADATA_XML` /
+  `SAML_IDP_CERTIFICATE`, `SAML_EMAIL_ATTRIBUTE`, `SAML_NAME_ATTRIBUTE`,
+  `SAML_GROUP_ATTRIBUTE`, `SAML_WORKSPACE` and `SAML_METADATA_TTL_SECONDS`;
+  discovery advertises `auth.saml`. Limits: SP-initiated Web Browser SSO only;
+  no IdP-initiated SSO, single logout, encrypted assertions or SP-signed
+  AuthnRequests. `test/saml.test.ts` covers 47 cases with runtime-generated
+  self-signed IdP certificates; `docs/security/SAML-SSO.md` and the README,
+  env, security and architecture docs describe setup and limits.
+
+- **Desktop RPC parity: all 70 previously delegated methods implemented locally (C1.3).**
+  `app_server/rpc/` now owns the desktop RPC surface that used to delegate to the
+  pinned upstream app-server dispatcher: `RpcHandlers` implements the 70
+  `RUNTIME_METHODS` (projects, settings, providers/models, presets, skills, hooks,
+  MCP, diagnostics, automations, threads, turns, workflows, approvals, events,
+  files, git, terminals, tests and dictation) with local `Params` validation,
+  application-error mapping and shared view rendering over the vendored core
+  services. `app_server/server.py` routes each method explicitly, `UPSTREAM_METHODS`
+  is empty, and `app_server/upstream.py` routes the runtime-backed methods through
+  the local dispatcher while keeping the handshake gate for them and the legacy
+  pre-`initialize` availability for the 24 Dirgha-local methods. The executable
+  inventory moves from 27 implemented / 70 upstream-delegated to **97 implemented /
+  0 upstream-delegated** (85 called, 0 gaps, 0 overlaps). `app_server/test_rpc_parity.py`
+  drives the same requests through the local handlers and the pinned upstream
+  dispatcher on separate state directories and asserts identical results, error
+  codes, messages, `data.code`, `retryable` and `details` (70 unknown-parameter
+  cases, the workspace/project/thread/file/git/preset/skills/hooks/MCP/diagnostics/
+  automation flow, and 15 domain-error cases). CI's `app-server-python` job runs
+  `app_server.test_inventory` and `app_server.test_rpc_parity` alongside the
+  existing stdlib tests. `docs/PROTOCOL.md`, `docs/KNOWN-LIMITS.md`,
+  `docs/architecture/RUST-CONVERSION.md`, `desktop/README.md`,
+  `THIRD_PARTY_NOTICES.md` and `app_server/_upstream/PROVENANCE.json` record the
+  new boundary: the vendored core services remain the state/execution engine, and
+  moving them into Dirgha-owned code is the next parity step.
+
 - **Policy decision contract and advisory `lokahi-gate` parity (Rust runtime phase 2, slice 1).**
   `docs/architecture/POLICY-DECISION-CONTRACT.md` and `specs/POLICY_DECISION_SCHEMA.json`
   define the shared input (`dirgha.policy-decision.request/v1`) and decision
@@ -104,6 +181,19 @@
   while retaining useful cached content. Retry preserves the exact original
   operation and consent; it never infers permission denial from prose. New
   regression tests cover those states and scoped zh-CN copy.
+  Repeated failed retries preserve eventual focus restoration; cached typed
+  authorization failures retain last-known rows without a misleading retry.
+
+- **The release checksum file and updater manifest now name the published assets.**
+  The checksum job's stage step copied the `linuxdeploy*` bundler AppImages into
+  `installers/` and renamed the macOS updater archive to
+  `Dirgha_<version>_aarch64.app.tar.gz`, while tauri-action uploaded
+  `Dirgha_aarch64.app.tar.gz` (and never uploaded the bundler tools). As a result
+  `sha256sum -c SHA256SUMS.txt` failed on four missing files and
+  `verify-updater-signature.mjs` failed with `ENOENT` on the macOS artifact because
+  `release-manifest.json` and `latest.json` pointed at the renamed file. The stage
+  step now excludes `linuxdeploy*` and keeps the staged names identical to the
+  uploaded assets; `test_build_stages_updater_bundles_and_signatures` pins both.
 
 - **Desktop form and navigation layouts, empty-state icons, and CLI help alignment.**
   `desktop/src/features/management/ManagementWorkspace.module.css` keeps checkbox
@@ -223,6 +313,27 @@
 
 ### Changed
 
+- **Desktop memory: GL probing skipped on X11 hosts without a GPU render node.**
+  `desktop/src-tauri/src/lib.rs` now sets `GDK_GL=disable` (unless the user
+  already set it) when the host has no Wayland session and no DRM render node
+  (`/dev/dri/renderD*`). On WebKitGTK 2.54+ it also sets
+  `__EGL_VENDOR_LIBRARY_FILENAMES=/dev/null`, so GTK's GLX probe and WebKitGTK's
+  EGL probe fail fast instead of loading Mesa's llvmpipe and LLVM (~37 MB RSS
+  in `dirgha-desktop`); WebKitGTK 2.52 (Ubuntu 26.04) keeps EGL and sets
+  `WEBKIT_DISABLE_COMPOSITING_MODE=1` instead, because 2.52 aborts the web
+  process when EGL is unavailable. Hosts with a GPU render node and Wayland
+  sessions keep GL. On the dock device (WebKitGTK 2.54.5) the hosted-gate
+  launch (stdio stub sidecar excluded, software rendering) measured
+  **193.9–207.3 MB** idle (median 197.2 MB) across five runs, down from
+  235.1 MB on the same harness;
+  the full tree with the Python sidecar was 286.6 MB (sidecar 97.2 MB), so the
+  full-session idle target (≤250 MB) is still unmet and the active state was not
+  re-measured. `desktop/evidence/perf/README.md`, `memory-budget.json`,
+  `docs/KNOWN-LIMITS.md`, `docs/architecture/RUST-CONVERSION.md`,
+  `docs/experience/INDUSTRY-STANDARDS.md`, `docs/product/01-WHAT-DIRGHA-IS-NOW.md`,
+  `docs/validation/desktop-gap-matrix.json` and `README.md` record the numbers
+  and the hosted-vs-full-session basis; the recorded ceilings stay 471/576 MB
+  until the 21 Dec host is re-measured.
 - **Updater signing key rotated to a password-encrypted key.** The preview release
   workflow failed in the Tauri bundler with `incorrect updater private key password:
   Key is not encrypted`: `tauri-cli` always passes a password to the minisign decoder

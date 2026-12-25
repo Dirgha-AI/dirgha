@@ -2814,6 +2814,30 @@ export class Repository {
     }));
   }
 
+  // ── SAML assertion replay ledger ─────────────────────────────────────────
+  /**
+   * Claim a SAML assertion ID exactly once. Returns `false` when the ID was
+   * already consumed, so a replayed assertion can never mint a second session.
+   * Expired rows are pruned first: an assertion past its own NotOnOrAfter is
+   * refused by validation anyway, so its ID no longer needs to be retained.
+   */
+  claimSamlAssertion(input: {
+    assertionId: string;
+    issuer: string;
+    subject: string | null;
+    expiresAt: string;
+    consumedAt: string;
+  }): boolean {
+    this.db.prepare("DELETE FROM saml_assertions WHERE expires_at <= ?").run(input.consumedAt);
+    const result = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO saml_assertions (assertion_id, issuer, subject, expires_at, consumed_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(input.assertionId, input.issuer, input.subject, input.expiresAt, input.consumedAt);
+    return Number(result.changes) > 0;
+  }
+
   // ── settings ─────────────────────────────────────────────────────────────
   userSettings(userId: string): UserSettingsRow | undefined {
     const row = this.db.prepare("SELECT * FROM user_settings WHERE user_id = ?").get(userId) as Row | undefined;

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 from pathlib import Path
+from typing import Any
 
 from app_server._upstream.core.application.agent_adapter import (
     AgentSessionFactory,
@@ -82,6 +83,7 @@ class DeepCodeApplication:
         run_automation_scheduler: bool = False,
         event_relay_poll_interval: float = DEFAULT_RELAY_POLL_INTERVAL,
         event_relay_batch_size: int = DEFAULT_RELAY_BATCH_SIZE,
+        gate_checker: Any | None = None,
     ) -> None:
         self.database = database
         self.run_automation_scheduler = run_automation_scheduler
@@ -110,6 +112,8 @@ class DeepCodeApplication:
                 self.plugins.host.mcp_servers,
                 revision_provider=lambda: self.plugins.host.snapshot().revision,
             )
+            if gate_checker is not None:
+                effective_session_factory.configure_gate_checker(gate_checker)
         self.skills = SkillService(self.projects, self.skill_hosts)
         self.extensions = ExtensionService(self.projects, self.skills)
         self.mcp = McpService(
@@ -283,6 +287,7 @@ class DeepCodeApplication:
         run_automation_scheduler: bool = False,
         event_relay_poll_interval: float = DEFAULT_RELAY_POLL_INTERVAL,
         event_relay_batch_size: int = DEFAULT_RELAY_BATCH_SIZE,
+        gate_checker: Any | None = None,
     ) -> DeepCodeApplication:
         database = Database(database_path)
         lease = ApplicationLease.acquire(database.path)
@@ -310,6 +315,7 @@ class DeepCodeApplication:
                 run_automation_scheduler=run_automation_scheduler,
                 event_relay_poll_interval=event_relay_poll_interval,
                 event_relay_batch_size=event_relay_batch_size,
+                gate_checker=gate_checker,
             )
             application._application_lease = lease
             if database.restore_recovery_marker.exists():

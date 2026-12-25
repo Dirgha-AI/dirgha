@@ -240,4 +240,30 @@ describe("ApprovalCard", () => {
       "Kernel gate unavailable (kernel_unavailable): dirgha-native-host is not available",
     );
   });
+
+  it("shows the gate verdict carried by the approval request", () => {
+    render(
+      <ApprovalCard
+        approval={approval({
+          toolName: "write",
+          arguments: { file_path: "native-smoke.txt", content: "hello" },
+          reason: "Changing files needs your approval.",
+          kernelGate: {
+            allowed: true,
+            decision: "allow",
+            label: "ALLOW",
+            reason: "Lokahi-18-PASS",
+            verdict: { Allow: { rule_checked: "Lokahi-18-PASS" } },
+          },
+        })}
+        busy={false}
+        onRespond={vi.fn()}
+      />,
+    );
+    const gate = screen.getByRole("status");
+    expect(gate.getAttribute("data-kernel-gate")).toBe("allow");
+    expect(gate.textContent).toBe("Kernel gate: allow: Lokahi-18-PASS");
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
+  });
 });

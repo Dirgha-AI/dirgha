@@ -63,12 +63,17 @@ class UpstreamRuntime:
     """
 
     def __init__(
-        self, state_dir: Path, *, max_message_bytes: int | None = None
+        self,
+        state_dir: Path,
+        *,
+        max_message_bytes: int | None = None,
+        gate_checker: Any | None = None,
     ) -> None:
         self.state_dir = Path(state_dir).resolve()
         self.state_dir.mkdir(parents=True, exist_ok=True)
         (self.state_dir / "deepcode-home").mkdir(parents=True, exist_ok=True)
         self.max_message_bytes = max_message_bytes
+        self.gate_checker = gate_checker
         # Set before any upstream import: the pinned runtime reads
         # DEEPCODE_HOME when it resolves its home directory.
         self._previous_home = os.environ.get("DEEPCODE_HOME")
@@ -78,6 +83,7 @@ class UpstreamRuntime:
         self._host: Any = None
         self._connection: Any = None
         self._dispatcher: Any = None
+        self._peer: Any = None
         self._closed = False
 
     def _load(self) -> None:
@@ -99,6 +105,7 @@ class UpstreamRuntime:
                 self.state_dir / "deepcode.sqlite3",
                 host_surface="dirgha-desktop",
                 session_store=session_store,
+                gate_checker=self.gate_checker,
             )
         except BaseException:
             self.close()
@@ -173,28 +180,50 @@ class UpstreamRuntime:
             send,
             service_info={"instanceId": "dirgha-desktop", "transport": "stdio"},
         )
-        for method in LOCAL_METHODS:
+        # The 70 methods implemented in app_server/rpc/ are routed to the local
+        # dispatcher too, so the pinned upstream app-server dispatcher no longer
+        # serves any called desktop method (only the initialize/shutdown
+        # lifecycle stays on it).
+        from .rpc import RUNTIME_METHODS
+
+        local_methods = tuple(LOCAL_METHODS) + tuple(sorted(RUNTIME_METHODS))
+        for method in local_methods:
             peer.dispatcher._handlers[method] = _handler(method)
+        self._peer = peer
 
         # Dirgha's local methods were available before the upstream handshake
-        # existed. Keep that compatibility for local callers only; every
-        # upstream method still goes through Dispatcher's initialized gate.
+        # existed. Keep that compatibility for local callers only; the
+        # runtime-backed methods (app_server/rpc/) and every lifecycle method
+        # still go through Dispatcher's initialized gate.
         upstream_dispatch = peer.dispatcher.dispatch
-        local_methods = frozenset(LOCAL_METHODS)
+        pre_handshake_methods = frozenset(LOCAL_METHODS)
 
         def dispatch(request):
-            if request.method in local_methods and not peer.connection.initialized:
+            if (
+                request.method in pre_handshake_methods
+                and not peer.connection.initialized
+            ):
                 return peer.dispatcher._handlers[request.method](Params(request.params))
             return upstream_dispatch(request)
 
         peer.dispatcher.dispatch = dispatch
         return peer
 
+    def client_surface(self) -> Any:
+        """The client surface of the active connection (peer or direct)."""
+        connection = self._peer.connection if self._peer is not None else self._connection
+        if connection is None:
+            from app_server._upstream.core.domain.message_provenance import ClientSurface
+
+            return ClientSurface.APP_SERVER
+        return connection.client_surface
+
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
         try:
+            self._peer = None
             if self._connection is not None:
                 self._connection.close()
             if self._host is not None:

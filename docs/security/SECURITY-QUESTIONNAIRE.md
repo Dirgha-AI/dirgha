@@ -25,7 +25,7 @@ Companion pages: `docs/security/OVERVIEW.md`, `docs/security/QUESTIONNAIRE.md`,
 | 4 | Policy enforcement and approvals | Verified-with-file core; Partial limits |
 | 5 | Sandboxing | Partial (Linux bwrap verified; other tiers limited or unavailable) |
 | 6 | Receipts, audit evidence and offline verification | Verified-with-file core; Partial retention/anchoring limits |
-| 7 | Access control, authentication, MFA, SSO | Partial (RBAC/OIDC/SCIM/TOTP, session step-up and lockout verified; no SAML/passkeys) |
+| 7 | Access control, authentication, MFA, SSO | Partial (RBAC/OIDC/SAML/SCIM/TOTP, session step-up and lockout verified; no passkey sign-in) |
 | 8 | Tenancy and high availability | Partial tenancy; Gap HA |
 | 9 | Dependency and supply-chain security | Partial |
 | 10 | Vulnerability disclosure | Verified-with-file (targets published; no support window) |
@@ -605,44 +605,50 @@ the same OS user is inside the trust boundary.
 | Bearer token | `Authorization: Bearer drg_live_…`; only SHA-256 stored; plaintext once in mint response; revoke not delete | Verified-with-file |
 | GitHub / Google OAuth | Authorization-code flow with PKCE (S256) only; 32-byte single-use `state` (SHA-256 stored, consumed atomically) pinned to browser in short-lived HttpOnly `dirgha_oauth` cookie; unverified provider email refused `403 oauth_email_unverified` | Verified-with-file |
 | Generic OIDC SSO | Discovery document, JWKS signature check, `iss`/`aud`/`azp`/`exp`/`iat`/`nbf`/`nonce`, 60 s skew; boolean-true `email_verified` required (claim name configurable, e.g. Entra ID `xms_edov`); group claims map to roles (`OIDC_ROLE_MAP`), `owner` refused from claims, default role `viewer`/`approver` never escalates; back-channel logout served only when the provider advertises support, otherwise 404 and the session ends by logout or expiry | Verified-with-file |
+| SAML 2.0 SSO | Service-provider Web Browser SSO: SP metadata (`/api/auth/saml/metadata`), HTTP-Redirect AuthnRequest (`/api/auth/saml`), HTTP-POST ACS (`/api/auth/saml/acs`); XMLDSig against the configured IdP certificate (SHA-256+, SHA-1 refused), Conditions/NotBefore/NotOnOrAfter, Audience, InResponseTo, Recipient, single-use assertion ID, 60 s skew; group attributes map to roles (`SAML_ROLE_MAP`), `owner` refused; same session/CSRF cookies and step-up semantics as password/OIDC login; disabled until `SAML_ENTITY_ID`, `SAML_ACS_URL` and IdP metadata are configured; no IdP-initiated SSO, single logout, encrypted assertions or SP-signed AuthnRequests | Verified-with-file |
 | Inbound SCIM 2.0 | `/scim/v2/…` Users and Groups scoped to one configured workspace (`DIRGHA_SCIM_WORKSPACE_ID` + `DIRGHA_SCIM_BEARER_TOKEN`; `503` until both set); can never grant `owner`; deprovision (`active=false`) removes membership, drops SSO grant and revokes live sessions; no outbound SCIM client | Verified-with-file |
 | TOTP MFA | Optional per-user RFC 6238 TOTP (`/api/v1/auth/mfa/enroll|activate|status|disable`, `/api/v1/auth/login/mfa`); secret sealed AES-256-GCM with `DIRGHA_MASTER_KEY`; recovery codes SHA-256 hashed; single-use 5-minute challenge, 5 attempts; `503 master_key_unconfigured` without master key; login unchanged for users without MFA | Verified-with-file |
 | Session step-up | `POST /api/v1/auth/step-up` accepts exactly one of the account password or a fresh TOTP code (`totpCode`, or `method=totp` + `code`), persists `sessions.step_up_at`, and high-risk approval approves (`high`/`critical` default, 300 s TTL) fail closed with `403 step_up_required` without fresh browser-session re-authentication; deny decisions are never blocked; failed password/TOTP attempts count toward the login lockout buckets | Verified-with-file |
-| Failed-login and approval step-up lockout | Persistent SQLite `login_lockouts`: per normalized email and per client IP buckets (`DIRGHA_AUTH_LOCKOUT_*`; default enabled, 5 per email, 20 per IP, 900 s window and lockout) plus a separate per-user `approval-stepup:<userId>` bucket; the Nth failure is `429 account_locked` with `Retry-After`; a store read failure fails closed (`429 lockout_unavailable`); an admin/owner can clear a workspace member's email and approval step-up buckets via `POST /api/v1/workspaces/:workspaceId/lockouts/unlock` (no unlock UI; IP buckets are never cleared); not covered: OAuth/OIDC/SCIM logins, local CLI approvals, account-unlock UI and IP-bucket unlock | Verified-with-file |
+| Failed-login and approval step-up lockout | Persistent SQLite `login_lockouts`: per normalized email and per client IP buckets (`DIRGHA_AUTH_LOCKOUT_*`; default enabled, 5 per email, 20 per IP, 900 s window and lockout) plus a separate per-user `approval-stepup:<userId>` bucket; the Nth failure is `429 account_locked` with `Retry-After`; a store read failure fails closed (`429 lockout_unavailable`); an admin/owner can clear a workspace member's email and approval step-up buckets via `POST /api/v1/workspaces/:workspaceId/lockouts/unlock` (no unlock UI; IP buckets are never cleared); not covered: OAuth/OIDC/SAML/SCIM logins, local CLI approvals, account-unlock UI and IP-bucket unlock | Verified-with-file |
 
 **Status:** Verified-with-file (for the methods listed)
 
 **Evidence:** `packages/control-plane/src/auth/passwords.ts`,
 `sessions.ts`, `oauth.ts`, `oidc-routes.ts`, `oidc-discovery.ts`,
-`oidc-tokens.ts`, `oidc-roles.ts`, `scim.ts`, `scim-routes.ts`, `mfa.ts`,
+`oidc-tokens.ts`, `oidc-roles.ts`, `saml.ts`, `saml-routes.ts`,
+`saml-config.ts`, `saml-xml.ts`, `scim.ts`, `scim-routes.ts`, `mfa.ts`,
 `routes.ts`, `lockout.ts`; `packages/control-plane/src/approvals/step-up.ts`,
 `stepup-lockout.ts`, `totp-stepup.ts`;
 `packages/control-plane/test/mfa.test.ts`,
 `packages/control-plane/test/auth-lockout.test.ts`,
 `packages/control-plane/test/auth-lockout-unlock.test.ts`,
-`packages/control-plane/test/approval-step-up.test.ts`; `docs/deploy/env.md`;
-`docs/security/OVERVIEW.md` §2.1; `docs/AGENT-INTEGRATION.md` §3.3;
-`docs/APPROVALS.md`.
+`packages/control-plane/test/approval-step-up.test.ts`,
+`packages/control-plane/test/saml.test.ts`; `docs/deploy/env.md`;
+`docs/security/OVERVIEW.md` §2.1; `docs/security/SAML-SSO.md`;
+`docs/AGENT-INTEGRATION.md` §3.3; `docs/APPROVALS.md`.
 
 ### Q7.3 — Which identity features are absent?
-**Answer.** The remaining identity gaps are SAML 2.0, WebAuthn/passkeys,
+**Answer.** The remaining identity gaps are WebAuthn passkey sign-in
+(passkeys are an env-gated approval step-up verifier, not a login ceremony),
 SSO-enforced MFA, session-anomaly detection, an account-unlock UI (a workspace
 admin/owner can unlock a member's email and approval step-up buckets through
 `POST /api/v1/workspaces/:workspaceId/lockouts/unlock`, but there is no UI),
 and a generic privileged-action re-authentication beyond the approval step-up.
-Session-level step-up re-authentication is implemented for high-risk
-control-plane approvals (`packages/control-plane/src/approvals/step-up.ts`;
-`POST /api/v1/auth/step-up` accepts the account password or TOTP), and
-persistent failed-login and approval step-up lockout is implemented
+SAML 2.0 SP-initiated SSO is implemented (`docs/security/SAML-SSO.md`); SAML
+single logout, IdP-initiated SSO, encrypted assertions and SP-signed
+AuthnRequests are not. Session-level step-up re-authentication is implemented
+for high-risk control-plane approvals
+(`packages/control-plane/src/approvals/step-up.ts`; `POST /api/v1/auth/step-up`
+accepts the account password or TOTP), and persistent failed-login and
+approval step-up lockout is implemented
 (`packages/control-plane/src/auth/lockout.ts`,
 `packages/control-plane/src/approvals/stepup-lockout.ts`; SQLite
 `login_lockouts`; defaults 5 per email / 20 per IP, 900 s window and
 lockout). For approval `stepUp` methods other than the built-in TOTP verifier
-(`packages/control-plane/src/approvals/totp-stepup.ts`), the default hook is
-a presence/shape check (method + ≥8-character proof), not a real WebAuthn
-verifier; no WebAuthn/passkey verifier ships in-tree. Password policy is
-length-only; formal complexity/reuse/expiry must be enforced at the IdP if
-required.
+(`packages/control-plane/src/approvals/totp-stepup.ts`), an env-gated in-tree
+WebAuthn assertion verifier is available (`DIRGHA_WEBAUTHN_STEP_UP_ENABLED=1`);
+passkey sign-in is not implemented. Password policy is length-only; formal
+complexity/reuse/expiry must be enforced at the IdP if required.
 
 **Status:** Gap
 
@@ -655,7 +661,7 @@ approval step-up"; `docs/security/QUESTIONNAIRE.md` rows 2, 7.
 **Answer.** Four ordered roles — `owner` > `admin` > `approver` > `viewer` —
 enforced per endpoint. Examples: a `viewer` is read-only on the pilot queue;
 anonymous callers get `401`; a member of another workspace gets `403` with no
-hint that the row exists. OIDC group mappings are rewritten into
+hint that the row exists. OIDC and SAML group mappings are rewritten into
 `workspace_members` at each sign-in only for SSO-granted memberships recorded
 in `oidc_role_grants`, so hand-set roles are not quietly undone. Workspace API
 tokens are scoped to their workspace and require the creator to remain a member
@@ -935,11 +941,11 @@ wording"; `docs/security/SOC2-GAP.md`; `docs/safety.md` "Limits";
 **Answer.** `SOC2-GAP.md` records current evidence and gaps per family
 (Security CC1–CC7, Availability A1, Confidentiality C1, Processing Integrity
 PI1, Privacy P1–P8). Documented evidence includes pinned release change
-control, OIDC/OAuth/SCIM/RBAC, hashed credential storage, digest-bound
+control, OIDC/OAuth/SAML/SCIM/RBAC, hashed credential storage, digest-bound
 approvals, the fail-closed WASM gate, offline-verifiable signed receipts,
 persistent failed-login and approval step-up lockout, high-risk approval
 session step-up, scan evidence ingest and an advisory register. Documented
-gaps include missing WebAuthn/SAML, SSO-enforced MFA, session-anomaly
+gaps include missing WebAuthn passkey sign-in, SSO-enforced MFA, session-anomaly
 detection and an account-unlock UI (the API-level admin unlock for workspace
 members exists; no UI), pattern-based gate without an independent
 assessment, no HA, application-level encryption absent for DB/volume/backups,

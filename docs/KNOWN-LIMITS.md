@@ -5,34 +5,44 @@ listed here as covered by a proof-backed claim (checked by
 `dirgha demo --check`) should be read as out of scope until a proof ID says
 otherwise. [proof:G16.C7]
 
-Last reviewed against the repository: 21 December 2026.
+Last reviewed against the repository: 25 December 2026.
 
 ## Desktop RPC surface
 
-The desktop contract is larger than the local Python app-server. Production
-now delegates the missing desktop domains to a pinned upstream runtime. The
+All 85 methods the desktop calls are implemented by the app server. The
 executable inventory (`python app_server/inventory_methods.py`, see
-[`docs/PROTOCOL.md`](PROTOCOL.md)) measured on 2026-12-17:
+[`docs/PROTOCOL.md`](PROTOCOL.md)) measured on 2026-12-25:
 
-- 115 quoted declared methods (plus the unquoted `initialize` / `shutdown`
+- 127 quoted declared methods (plus the unquoted `initialize` / `shutdown`
   lifecycle methods),
-- 80 detected call sites in non-test desktop sources,
-- 15 local app-server methods,
-- 70 detected called methods delegated to the pinned upstream runtime,
+- 85 detected called methods in non-test desktop sources,
+- 97 implemented app-server methods,
+- 0 detected called methods delegated to the pinned upstream app-server
+  dispatcher,
 - 0 detected called methods explicitly unsupported,
 - 0 detected called methods missing a disposition,
 - 0 undeclared dispositions and 0 overlapping dispositions.
 
-The local methods are artifact storage, browser proofs, plugins, checkpoints,
-and `workflow/start`. Production `serve()` uses upstream `ServiceHost` and
-`RpcPeer`, so notifications, retry policy, timeouts, and stable error data come
-from the same runtime that implements the delegated methods. Each AppServer
-owns a distinct upstream database and explicit session store.
+The 24 Dirgha-local methods are artifact storage, browser proofs, plugins,
+checkpoints, editor completion, `workflow/start`, the git panel/worktree reads,
+Savvy and telemetry consent. The 70 methods that used to delegate to the pinned upstream
+app-server dispatcher are implemented in `app_server/rpc/` over the vendored
+core services (`app_server/_upstream/core`), with local parameter validation,
+error mapping and view rendering; `app_server/test_rpc_parity.py` checks them
+against the pinned upstream dispatcher. Production `serve()` still uses the
+upstream `ServiceHost` and `RpcPeer` for transport (notifications, retry policy,
+timeouts, stable error data). Each AppServer owns a distinct upstream database
+and explicit session store.
 
-`enable_upstream=False` preserves the legacy local fallback: delegated methods
-return `UNSUPPORTED_METHOD: <method> — not implemented by the desktop
-app-server` with no result and no subsystem side effects. Unknown methods return
-`-32601`.
+The vendored core services remain the state/execution engine for the
+runtime-backed domains (projects, threads, turns, providers, skills, MCP,
+automations, terminals, workflows). Moving those services into Dirgha-owned
+code is the next parity step; the RPC surface itself is no longer delegated.
+
+`enable_upstream=False` preserves the legacy local fallback: the 70
+runtime-backed methods return `UNSUPPORTED_METHOD: <method> — not implemented by
+the desktop app-server` with no result and no subsystem side effects. Unknown
+methods return `-32601`.
 
 The scan is deliberately conservative: it counts double-quoted two-segment
 `ns/method` literals only, so three-segment calls such as `browser/proof/list`
@@ -268,17 +278,26 @@ is timed on the host it runs on (see the pilot transcript); there is no
 universal SLA behind these numbers.
 
 Memory is a known miss, not a met budget: `desktop/evidence/perf/README.md`
-records roughly 471 MB idle and 520–576 MB active against targets of 250 MB
-idle / 350 MB active. `scripts/soak-memory.mjs` can sample the desktop process
-tree for drift, but CI runs only its `--self-test`
-(`.github/workflows/ci.yml` `smoke-scripts`) and no soak report is committed.
-The memory ratchet (`desktop/scripts/check-memory-budget.mjs`) runs on hosted
-`ubuntu-latest` in `.github/workflows/desktop-memory.yml`, which builds the
-binary, launches it under `xvfb-run` with the stdio stub sidecar and measures
-the live tree; it fails regressions past the measured baseline (471/576 MB
-+10%), not the 250/350 MB targets. The targets themselves stay ungated, and a
-hosted measurement (stub sidecar, software rendering) is a floor on the
-recorded baseline rather than the same tree.
+records roughly 471 MB idle and 520–576 MB active on the 21 Dec host against
+targets of 250 MB idle / 350 MB active. A 25 Dec re-measurement on the dock
+device (hosted-gate launch, stdio stub sidecar excluded, WebKitGTK 2.54.5)
+measured 193.9–207.3 MB idle after skipping GL probing on X11 hosts without a
+DRM render node (`desktop/src-tauri/src/lib.rs`), down from 235.1 MB on the same
+harness; WebKitGTK 2.52 (Ubuntu 26.04) keeps EGL and disables accelerated
+compositing instead because 2.52 aborts the web process when EGL is
+unavailable. The full tree with the Python sidecar was 286.6 MB there, so the
+full-session idle target is still unmet and the active state was not
+re-measured.
+`scripts/soak-memory.mjs` can sample the desktop process tree for drift, but CI
+runs only its `--self-test` (`.github/workflows/ci.yml` `smoke-scripts`) and no
+soak report is committed. The memory ratchet
+(`desktop/scripts/check-memory-budget.mjs`) runs on hosted `ubuntu-latest` in
+`.github/workflows/desktop-memory.yml`, which builds the binary, launches it
+under `xvfb-run` with the stdio stub sidecar and measures the live tree; it
+fails regressions past the recorded baseline (471/576 MB +10%), not the
+250/350 MB targets. The targets themselves stay ungated, and a hosted
+measurement (stub sidecar, software rendering) is a floor on the recorded
+baseline rather than the same tree.
 
 ## Evaluation and benchmarks
 

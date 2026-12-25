@@ -7,7 +7,7 @@ import pytest
 
 from app_server import AppServer, ArtifactStore, PluginCatalog, RpcError
 from app_server.errors import UNSUPPORTED_METHOD_CODE
-from app_server.server import UNSUPPORTED_METHODS, UPSTREAM_METHODS
+from app_server.server import RUNTIME_METHODS, UNSUPPORTED_METHODS, UPSTREAM_METHODS
 
 
 @pytest.fixture()
@@ -115,7 +115,7 @@ def test_no_explicitly_unsupported_methods():
     assert UNSUPPORTED_METHODS == frozenset()
 
 
-@pytest.mark.parametrize("method", sorted(UPSTREAM_METHODS))
+@pytest.mark.parametrize("method", sorted(RUNTIME_METHODS | UPSTREAM_METHODS))
 def test_unsupported_methods_return_typed_error_without_side_effects(
     store, tmp_path, method
 ):

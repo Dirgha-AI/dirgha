@@ -1,13 +1,14 @@
 # Protocol — desktop app-server contract
 
-Status: **schema live; desktop RPC delegated to a pinned runtime**. The JSON
-Schema is committed and `desktop/src/generated/app-server.ts` is generated from
-it (2026-12-16), guarded byte-for-byte by `npm run protocol:check` in CI. Of the
-84 methods the desktop calls, 14 remain in the local Python server and 70
-delegate to the pinned upstream app-server (the local server implements 21
-methods in total, including uncalled desktop additions). `initialize` and
-`shutdown` also delegate in production. No called method relies on an explicit
-unsupported response.
+Status: **schema live; desktop RPC implemented locally**. The JSON Schema is
+committed and `desktop/src/generated/app-server.ts` is generated from it
+(2026-12-16), guarded byte-for-byte by `npm run protocol:check` in CI. All 85
+methods the desktop calls are implemented by the app server: 24 Dirgha-local
+methods in `app_server/server.py` and the 70 methods that used to delegate to
+the pinned upstream app-server dispatcher now live in `app_server/rpc/` over
+the vendored core services (the server implements 97 methods in total,
+including uncalled desktop additions and the `initialize`/`shutdown` lifecycle).
+No called method is delegated or explicitly unsupported.
 
 ## What exists
 
@@ -17,9 +18,10 @@ unsupported response.
 | Generator | `desktop/scripts/generate-protocol.mjs` | **Live.** Compiles the schema to `desktop/src/generated/app-server.ts` with `json-schema-to-typescript`; `--check` fails on byte drift |
 | Generator dependency | `json-schema-to-typescript` (16.x) | Declared in `desktop/package.json` devDependencies |
 | Desktop contract types | `desktop/src/generated/app-server.ts` | **Auto-generated** from the schema (`AUTO-GENERATED` banner). Consumed by `desktop/src/rpc/contracts.ts` (`MethodParams`, `MethodResults`, `Notifications`). Never hand-edit; edit the schema and regenerate |
-| Local server | `app_server/server.py` | **In-tree.** `AppServer._dispatch` implements the 21 Dirgha-local methods and delegates the 70 `UPSTREAM_METHODS` plus lifecycle calls when upstream is enabled |
-| Pinned upstream runtime | `app_server/_upstream/` | **Vendored.** Pinned MIT runtime at commit `54f8a5d97aac1a9bd59ec8e3560adca80788cb9e`; provenance and local patches are recorded in `app_server/_upstream/PROVENANCE.json` |
-| Runtime bridge | `app_server/upstream.py` | **In-tree.** Owns one upstream application, an explicit per-instance `SessionStore`, the service host, and peer integration |
+| Local server | `app_server/server.py` | **In-tree.** `AppServer._dispatch` implements the 24 Dirgha-local methods and routes the 70 `RUNTIME_METHODS` to `app_server/rpc/`; `initialize`/`shutdown` delegate to the pinned runtime when upstream is enabled |
+| Local RPC handlers | `app_server/rpc/` | **In-tree.** `RpcHandlers` implements the 70 previously delegated methods (parameter validation, error mapping, view rendering) over the vendored core services; parity-tested against the pinned upstream dispatcher in `app_server/test_rpc_parity.py` |
+| Pinned upstream runtime | `app_server/_upstream/` | **Vendored.** Pinned MIT runtime at commit `54f8a5d97aac1a9bd59ec8e3560adca80788cb9e`; provenance and local patches are recorded in `app_server/_upstream/PROVENANCE.json`. Its core services remain the state/execution engine; its app-server dispatcher no longer serves any called desktop method |
+| Runtime bridge | `app_server/upstream.py` | **In-tree.** Owns one upstream application, an explicit per-instance `SessionStore`, the service host, and peer integration; routes the local and runtime-backed methods to `AppServer._dispatch` |
 | Drift guards | `protocol:check` in the desktop CI job, `desktop/src/rpc/contract-inventory.test.ts`, and `app_server/inventory_methods.py --check` | **Live.** The first two guard schema/declared/called drift; the Python guard fails on missing, undeclared, or overlapping method dispositions |
 
 ## Runtime behavior
@@ -34,7 +36,19 @@ live at `<state>/deepcode-home/sessions`; the bridge constructs that
 `SessionStore` explicitly instead of using upstream's process-global default
 cache. `DEEPCODE_HOME` is set before upstream imports and restored when the
 runtime closes. Local methods retain their legacy pre-`initialize`
-availability; upstream methods remain handshake-gated.
+availability; the runtime-backed methods and lifecycle calls remain
+handshake-gated.
+
+The 70 runtime-backed methods (`app_server/rpc/handlers.py`) are the desktop
+domains that used to delegate to the pinned upstream app-server dispatcher:
+projects, settings, providers/models, presets, skills, hooks, MCP, diagnostics,
+automations, threads, turns, workflows, approvals, events, files, git,
+terminals, tests and dictation. Each handler validates its parameters with the
+local `Params` helper, calls the vendored core service and renders the shared
+view; application errors map to the same numeric code, stable `data.code`,
+`retryable` flag and `details` as before. `app_server/test_rpc_parity.py` drives
+the same requests through the local handlers and the pinned upstream dispatcher
+on separate state directories and asserts identical results and errors.
 
 These methods stay local so existing Dirgha proofs, artifact versioning,
 plugin policy, checkpoints, and workflow behavior do not change:
@@ -64,13 +78,13 @@ plugin policy, checkpoints, and workflow behavior do not change:
 - `workflow/start`
 
 The `editor` settings root (`editor.inlineCompletions` and `editor.nextEdit`,
-both default off) is accepted and persisted by the delegated `settings/update`
+both default off) is accepted and persisted by the local `settings/update`
 handler with schema validation; unknown roots/fields are rejected.
 
 With `enable_upstream=False`, the same server keeps its legacy local fallback:
-the 70 `UPSTREAM_METHODS` return the typed `-32004` unsupported error without
-invoking upstream. This mode is for isolated local tests and tools. Unknown
-methods return `-32601` in both modes.
+the 70 `RUNTIME_METHODS` return the typed `-32004` unsupported error without
+invoking the vendored runtime. This mode is for isolated local tests and tools.
+Unknown methods return `-32601` in both modes.
 
 ## Commands
 
@@ -86,7 +100,7 @@ To change the contract: edit `protocol/app-server.schema.json`, run
 `npm run protocol:generate`, and commit schema and regenerated file together.
 There is no hand-maintenance path anymore; if `protocol:check` fails, regenerate.
 
-## Inventory (measured 2026-12-20)
+## Inventory (measured 2026-12-25)
 
 The executable source of truth is
 [`app_server/inventory_methods.py`](../app_server/inventory_methods.py). Run it
@@ -99,13 +113,13 @@ the declared inventory; or when dispositions overlap.
 
 | Set | Count |
 |---|---:|
-| `declared` | 126 |
+| `declared` | 127 |
 | `called` | 85 |
-| `implemented` | 26 |
-| `upstream_delegated` | 70 |
+| `implemented` | 97 |
+| `upstream_delegated` | 0 |
 | `explicitly_unsupported` | 0 |
 | `called_not_implemented` | 0 |
-| `declared_not_called` | 41 |
+| `declared_not_called` | 42 |
 | `implemented_not_declared` | 2 |
 | `upstream_not_declared` | 0 |
 | `unsupported_not_declared` | 0 |
@@ -121,49 +135,52 @@ method assigned to more than one disposition.
 **Scope note:** the existing drift guard counts quoted top-level keys only.
 `initialize` and `shutdown` are unquoted top-level keys in both generated
 interfaces, so they are declared by the TypeScript contract but fall outside
-the guard's 126-method quoted-key inventory. The script preserves that exact
+the guard's 127-method quoted-key inventory. The script preserves that exact
 guard scope and therefore reports those two lifecycle methods in
 `implemented_not_declared`. Tests verify that both keys exist in both generated
 interfaces; `--check` exempts exactly those two lifecycle keys from the
 undeclared-disposition gate.
 
-**implemented (26):** `artifact/list`, `artifact/read`,
-`browser/proof/list`, `browser/proof/read`, `checkpoint/delete`,
-`checkpoint/list`, `checkpoint/read`, `checkpoint/restore`, `editor/complete`,
-`git/apply-hunk`, `git/branch/checkout`, `git/branch/list`,
-`git/pull-request/files`, `git/pull-request/list`, `git/worktree/list`,
-`initialize`, `plugins/add`, `plugins/list`, `plugins/remove`,
-`plugins/set-enabled`, `savvy/set-enabled`, `savvy/status`, `shutdown`,
-`telemetry/consent/get`, `telemetry/consent/set`, `workflow/start`.
+**implemented (97):** `approval/respond`, `artifact/list`, `artifact/read`,
+`automation/create`, `automation/list`, `automation/remove`, `automation/run`,
+`automation/runs`, `automation/update`, `browser/proof/list`,
+`browser/proof/read`, `checkpoint/delete`, `checkpoint/list`,
+`checkpoint/read`, `checkpoint/restore`, `diagnostics/read`,
+`dictation/status`, `dictation/transcribe`, `directory/list`,
+`editor/complete`, `event/replay`, `file/list`, `file/read`, `file/write`,
+`gate/check`, `git/apply-hunk`, `git/branch/checkout`, `git/branch/list`,
+`git/diff`, `git/discard`, `git/pull-request/files`, `git/pull-request/list`,
+`git/status`, `git/worktree/list`, `hooks/list`, `initialize`, `mcp/list`,
+`mcp/presets`, `mcp/probe`, `mcp/remove`, `mcp/set-enabled`, `mcp/upsert`,
+`model/list`, `plugins/add`, `plugins/list`, `plugins/remove`,
+`plugins/set-enabled`, `preset/current`, `preset/list`, `preset/select`,
+`project/add`, `project/list`, `project/update`, `provider/discover`,
+`provider/list`, `provider/logout`, `provider/remove`, `provider/test`,
+`provider/upsert`, `savvy/set-enabled`, `savvy/status`, `settings/read`,
+`settings/update`, `shutdown`, `skill/read`, `skills/delete`, `skills/import`,
+`skills/list`, `skills/set-enabled`, `telemetry/consent/get`,
+`telemetry/consent/set`, `terminal/close`, `terminal/create`, `terminal/list`,
+`terminal/read`, `terminal/resize`, `terminal/write`, `test/discover`,
+`test/run`, `thread/archive`, `thread/delete`, `thread/fork`, `thread/list`,
+`thread/model`, `thread/rename`, `thread/resume`, `thread/start`,
+`turn/enqueue`, `turn/interrupt`, `turn/read`, `turn/retry`, `turn/start`,
+`turn/steer`, `workflow/interrupt`, `workflow/respond`, `workflow/retry`,
+`workflow/start`.
 
-**upstream_delegated (70):** `approval/respond`, `automation/create`,
-`automation/list`, `automation/remove`, `automation/run`, `automation/runs`,
-`automation/update`, `diagnostics/read`, `dictation/status`,
-`dictation/transcribe`, `directory/list`, `event/replay`, `file/list`,
-`file/read`, `file/write`, `git/diff`, `git/discard`, `git/status`,
-`hooks/list`, `mcp/list`, `mcp/presets`, `mcp/probe`, `mcp/remove`,
-`mcp/set-enabled`, `mcp/upsert`, `model/list`, `preset/current`,
-`preset/list`, `preset/select`, `project/add`, `project/list`,
-`project/update`, `provider/discover`, `provider/list`, `provider/logout`,
-`provider/remove`, `provider/test`, `provider/upsert`, `settings/read`,
-`settings/update`, `skill/read`, `skills/delete`, `skills/import`,
-`skills/list`, `skills/set-enabled`, `terminal/close`, `terminal/create`,
-`terminal/list`, `terminal/read`, `terminal/resize`, `terminal/write`,
-`test/discover`, `test/run`, `thread/archive`, `thread/delete`,
-`thread/fork`, `thread/list`, `thread/model`, `thread/rename`,
-`thread/resume`, `thread/start`, `turn/enqueue`, `turn/interrupt`,
-`turn/read`, `turn/retry`, `turn/start`, `turn/steer`,
-`workflow/interrupt`, `workflow/respond`, `workflow/retry`.
+**upstream_delegated (0):** none. The 70 methods that used to delegate to the
+pinned upstream app-server dispatcher are implemented in `app_server/rpc/`
+(`RUNTIME_METHODS` in `app_server/server.py`).
 
 **explicitly_unsupported (0):** none.
 
 **called_not_implemented (0):** none.
 
-**declared_not_called (37):** `browser/proof/list`,
-`browser/proof/read`, `git/worktree/create`, `git/worktree/list`,
-`git/worktree/remove`, `hooks/approve`, `mcp/oauth/cancel`,
-`mcp/oauth/logout`, `mcp/oauth/start`, `mcp/preset/add`, `model/reasoning`,
-`project/read`, `project/remove`, `provider/login/cancel`,
+**declared_not_called (42):** `browser/proof/list`, `browser/proof/read`,
+`gate/check`, `git/branch/checkout`, `git/branch/list`,
+`git/pull-request/files`, `git/pull-request/list`, `git/worktree/create`,
+`git/worktree/list`, `git/worktree/remove`, `hooks/approve`,
+`mcp/oauth/cancel`, `mcp/oauth/logout`, `mcp/oauth/start`, `mcp/preset/add`,
+`model/reasoning`, `project/read`, `project/remove`, `provider/login/cancel`,
 `provider/login/poll`, `provider/login/start`, `skills/reload`,
 `telemetry/consent/get`, `telemetry/consent/set`, `thread/context/clear`,
 `thread/context/compact`, `thread/execution/read`,
@@ -188,11 +205,11 @@ UNSUPPORTED_METHOD: <method> — not implemented by the desktop app-server
 ```
 
 That set is empty in the production facade. The same response remains the
-fallback for each `UPSTREAM_METHODS` entry when `enable_upstream=False`; it
+fallback for each `RUNTIME_METHODS` entry when `enable_upstream=False`; it
 contains no result and exposes no request parameters, local paths, or session
 details. Notifications remain silent. Unknown methods that are not declared in
-any disposition return `-32601`; upstream errors carry their stable `data.code`,
-retryability, and correlation ID.
+any disposition return `-32601`; runtime-backed errors carry their stable
+`data.code`, retryability, and correlation ID.
 
 `inventory_methods.py --check` passing means every detected called method has a
 disposition. It does not by itself prove platform support or native end-to-end
@@ -219,12 +236,15 @@ the existing desktop test remains the declared/called drift guard.
 
 ## Remaining work
 
-1. Exercise the complete desktop UI against the delegated runtime on each
+1. Exercise the complete desktop UI against the runtime-backed handlers on each
    supported platform and record native end-to-end evidence.
 2. Retain the packaged Windows ConPTY smoke and native end-to-end flow in release
    CI.
-3. Re-run the upstream integration suite whenever the pinned commit or the three
-   recorded local patches change.
+3. Re-run the upstream integration suite and `app_server/test_rpc_parity.py`
+   whenever the pinned commit or the recorded local patches change.
+4. The vendored core services (`app_server/_upstream/core`) remain the engine
+   for stateful domains; moving those services into Dirgha-owned code is the
+   next parity step (tracked in `docs/architecture/RUST-CONVERSION.md`).
 
 ## Control-plane boundary (for contrast)
 
