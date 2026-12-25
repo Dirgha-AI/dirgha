@@ -1,0 +1,114 @@
+.panel {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 0 18px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--danger) 60%, var(--border-emphasis));
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--danger);
+}
+
+.panel[data-kind="permission"] {
+  border-color: color-mix(in srgb, var(--attention) 65%, var(--border-emphasis));
+  color: var(--attention);
+}
+
+.panel:focus {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.panel > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.content {
+  min-width: 0;
+  flex: 1;
+}
+
+.content h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  line-height: 1.4;
+}
+
+.content p {
+  max-width: 70ch;
+  margin: 5px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.details {
+  margin-top: 9px;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.details summary {
+  min-height: 28px;
+  width: fit-content;
+  cursor: pointer;
+}
+
+.details pre {
+  max-width: 100%;
+  margin: 4px 0 0;
+  padding: 10px;
+  overflow-x: auto;
+  border-radius: var(--radius-xs);
+  background: var(--surface-code);
+  color: var(--text-secondary);
+  font: var(--text-2xs)/1.6 var(--font-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.retry {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  padding: 0 12px;
+  border: 1px solid var(--border-emphasis);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+}
+
+.retry:focus,
+.details summary:focus {
+  outline: 2px solid var(--signal);
+  outline-offset: 3px;
+}
+
+.retry:hover:not([aria-disabled="true"]) {
+  background: var(--surface-hover);
+}
+
+.retry[aria-disabled="true"] {
+  cursor: wait;
+}
+
+.spinner {
+  animation: operation-error-spin 1s linear infinite;
+}
+
+@keyframes operation-error-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
+}

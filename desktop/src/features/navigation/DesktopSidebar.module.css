@@ -103,7 +103,7 @@
   gap: 8px;
   margin: 8px 0 5px;
   padding: 0 9px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
   color: var(--text-primary);
@@ -113,7 +113,7 @@
 }
 
 .newThread:hover:not(:disabled) {
-  border-color: var(--border-strong);
+  border-color: var(--border-emphasis);
 }
 
 .newThread kbd,
@@ -155,6 +155,34 @@
 
 .search input::placeholder {
   color: var(--text-tertiary);
+}
+
+.search input:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: -1px;
+}
+
+.destinationGroup {
+  display: grid;
+  gap: 1px;
+}
+
+.destinationGroup + .destinationGroup {
+  margin-top: 8px;
+}
+
+.destinationHeading {
+  margin: 0;
+  padding: 5px 10px 4px;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.6;
+}
+
+.destinations button:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: -2px;
 }
 
 .sectionHeading {

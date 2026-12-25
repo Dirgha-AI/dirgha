@@ -112,7 +112,7 @@
   justify-content: center;
   gap: 6px;
   padding: 0 11px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-xs);
   background: var(--surface-raised);
   color: var(--text-secondary);
@@ -132,7 +132,7 @@
 }
 
 .dangerButton {
-  border-color: color-mix(in srgb, var(--danger) 45%, var(--border-strong)) !important;
+  border-color: var(--border-emphasis) !important;
   color: var(--danger) !important;
 }
 
@@ -143,13 +143,18 @@
   background: transparent !important;
 }
 
+.toggle:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 3px;
+}
+
 .toggleTrack {
   position: relative;
   display: inline-block;
   width: 34px;
   height: 19px;
   flex: none;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-pill);
   background: var(--surface-sunken);
   transition: background 120ms ease, border-color 120ms ease;
@@ -193,7 +198,7 @@
 .fileField input {
   min-height: 34px;
   padding: 6px 8px;
-  border: 1px dashed var(--border-strong);
+  border: 1px dashed var(--border-emphasis);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
   color: var(--text-secondary);
@@ -203,7 +208,7 @@
 .manifestField textarea {
   width: 100%;
   padding: 10px 12px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-sm);
   background: var(--surface-code);
   color: var(--text-primary);

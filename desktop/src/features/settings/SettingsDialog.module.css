@@ -38,6 +38,14 @@
   font-weight: var(--weight-display, 650);
 }
 
+.header h1:focus {
+  /* A noninteractive, programmatically focused heading must remain visible
+   * even when the preceding pointer gesture suppresses :focus-visible. */
+  outline: var(--focus-ring);
+  outline-offset: 4px;
+  border-radius: var(--radius-xs);
+}
+
 .headerActions {
   display: flex;
   align-items: center;
@@ -54,7 +62,7 @@
 
 .scope select {
   padding: 4px 8px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
   color: var(--text-primary);
@@ -66,7 +74,7 @@
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-emphasis);
   border-radius: 999px;
   background: var(--surface-raised);
   color: var(--text-secondary);
@@ -75,7 +83,7 @@
 }
 
 .documentAction:hover:not(:disabled) {
-  border-color: var(--border-strong);
+  border-color: var(--border-emphasis);
   color: var(--text-primary);
 }
 
@@ -209,14 +217,14 @@
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
   color: var(--text-tertiary);
 }
 
 .searchField:focus-within {
-  border-color: var(--border-strong);
+  border-color: var(--signal);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--signal) 25%, transparent);
 }
 
@@ -228,6 +236,12 @@
   color: var(--text-primary);
   font-size: var(--text-sm);
   outline: none;
+}
+
+.searchInput:focus {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
 }
 
 .searchInput::placeholder {
@@ -335,7 +349,7 @@
 
 .resultOption:hover,
 .resultOption[data-active="true"] {
-  border-color: var(--border-subtle);
+  border-color: var(--border-emphasis);
   background: var(--surface-hover);
 }
 

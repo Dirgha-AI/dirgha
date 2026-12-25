@@ -188,6 +188,26 @@ describe("EnterpriseSurfacesPage", () => {
     expect(screen.getByText("1 valid · 1 invalid · 2 shown")).toBeTruthy();
   });
 
+  it("presents a cached authorization failure without a transport retry", async () => {
+    const policies = vi
+      .fn<EnterpriseClient["policies"]>()
+      .mockResolvedValueOnce({ policies: [] })
+      .mockRejectedValueOnce(new EnterpriseError("forbidden", "This role cannot read policies."));
+    renderPage(makeClient({ policies }));
+    expect(await screen.findByText("owner@example.com")).toBeTruthy();
+    openTab("Policy");
+    expect(await screen.findByText("0 signed · 0 draft · 0 tool rules")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByRole("heading", { name: "Permission required" })).toBeTruthy();
+    expect(within(alert).getByText(/last successful response is retained below/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByTestId("enterprise-stale")).toBeNull();
+    expect(screen.getByText("0 signed · 0 draft · 0 tool rules")).toBeTruthy();
+    expect(policies).toHaveBeenCalledTimes(2);
+  });
+
   it("says explicitly when pending invites are not readable for this role", async () => {
     renderPage(makeClient({ members: vi.fn(async () => ({ ...members, invites: null, seats: null })) }));
     openTab("Members");
@@ -200,7 +220,7 @@ describe("EnterpriseSurfacesPage", () => {
     render(<EnterpriseSurfacesPage client={null} workspaceId="wsp_1" />);
     const notice = await screen.findByTestId("enterprise-offline");
     expect(within(notice).getByText(/no control-plane connection/)).toBeTruthy();
-    expect(within(notice).getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(within(notice).getByRole("button", { name: "Try again" })).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
   });
 
@@ -228,7 +248,7 @@ describe("EnterpriseSurfacesPage", () => {
       renderPage(offline(method));
       openTab(name);
       const notice = await screen.findByTestId("enterprise-offline");
-      expect(within(notice).getByRole("button", { name: "Retry" })).toBeTruthy();
+      expect(within(notice).getByRole("button", { name: "Try again" })).toBeTruthy();
       expect(within(notice).getByText(/did not answer/)).toBeTruthy();
       expect(screen.queryByRole("table")).toBeNull();
     },
@@ -252,7 +272,7 @@ describe("EnterpriseSurfacesPage", () => {
     openTab(name);
     const notice = await screen.findByTestId("enterprise-offline");
     fail = false;
-    fireEvent.click(within(notice).getByRole("button", { name: "Retry" }));
+    fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.queryByTestId("enterprise-offline")).toBeNull());
     expect(screen.queryAllByRole("table").length).toBeGreaterThan(0);
   });
@@ -278,6 +298,22 @@ describe("EnterpriseSurfacesPage", () => {
     fireEvent.click(within(stale).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByTestId("enterprise-stale")).toBeNull());
     expect(screen.getByText("owner@example.com")).toBeTruthy();
+  });
+
+  it.each([
+    ["unauthorized", 401],
+    ["forbidden", 403],
+  ] as const)("presents typed %s failures as permission recovery without retry", async (kind, status) => {
+    renderPage(makeClient({
+      identity: vi.fn(async () => {
+        throw new EnterpriseError(kind, "The workspace role cannot read this surface.", status);
+      }),
+    }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.dataset.kind).toBe("permission");
+    expect(within(alert).getByText(/workspace administrator/)).toBeTruthy();
+    expect(within(alert).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(within(alert).getByText("The workspace role cannot read this surface.")).toBeTruthy();
   });
 
   it("moves the selected tab with the arrow, Home and End keys", async () => {

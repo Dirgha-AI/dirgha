@@ -173,6 +173,17 @@
 
 ### Fixed
 
+- **Round 2 desktop contrast, navigation, recovery and focus.** All seven
+  palettes now provide at least 3:1 functional-control borders against every
+  opaque palette surface. Destinations are grouped without changing existing
+  shortcuts, Settings restores its trigger focus, and Marketplace, Extensions
+  and Enterprise distinguish loading, transport and typed permission failures
+  while retaining useful cached content. Retry preserves the exact original
+  operation and consent; it never infers permission denial from prose. New
+  regression tests cover those states and scoped zh-CN copy.
+  Repeated failed retries preserve eventual focus restoration; cached typed
+  authorization failures retain last-known rows without a misleading retry.
+
 - **Linux AppImage app-server state resolves to a per-user data directory (#477).**
   The app-server state directory was cwd-relative (`.dirgha`), so the Linux
   AppImage failed on the read-only `$APPDIR/usr` mount (`PermissionError` at

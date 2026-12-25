@@ -707,6 +707,33 @@ describe("Settings search and navigation (D2)", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("starts on the dialog heading, contains Tab, and restores the opener on close", async () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Open Settings";
+    document.body.append(opener);
+    opener.focus();
+    try {
+      const dialog = await renderDialog();
+      expect(document.activeElement).toBe(
+        within(dialog).getByRole("heading", { name: "Settings" }),
+      );
+
+      const scope = within(dialog).getByRole("combobox", { name: "Write to" });
+      scope.focus();
+      fireEvent.keyDown(scope, { key: "Tab", shiftKey: true });
+      const wrappedLast = document.activeElement;
+      expect(wrappedLast).not.toBe(scope);
+      expect(dialog.contains(wrappedLast)).toBe(true);
+      fireEvent.keyDown(wrappedLast as HTMLElement, { key: "Tab" });
+      expect(document.activeElement).toBe(scope);
+
+      cleanup();
+      expect(document.activeElement).toBe(opener);
+    } finally {
+      opener.remove();
+    }
+  });
+
   it("focuses search on / unless the user is typing in a control", async () => {
     const dialog = await renderDialog();
     const search = within(dialog).getByRole("combobox", {
@@ -727,14 +754,17 @@ describe("Settings search and navigation (D2)", () => {
     const dialog = await renderDialog();
     const search = within(dialog).getByRole("combobox", {
       name: "Search settings",
-    });
+    }) as HTMLInputElement;
     const close = within(dialog).getByRole("button", {
       name: "Close settings",
     });
 
+    fireEvent.change(search, { target: { value: "agent" } });
     close.focus();
     fireEvent.keyDown(window, { key: ",", ctrlKey: true });
     expect(document.activeElement).toBe(search);
+    expect(search.selectionStart).toBe(0);
+    expect(search.selectionEnd).toBe(5);
 
     close.focus();
     fireEvent.keyDown(window, { key: ",", metaKey: true });
