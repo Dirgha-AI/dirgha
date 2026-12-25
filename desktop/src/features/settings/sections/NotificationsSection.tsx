@@ -76,7 +76,7 @@ export function NotificationsSection() {
         </div>
       </header>
       <div className={styles.formGrid}>
-        <label>
+        <label className={styles.checkboxField}>
           <input
             type="checkbox"
             checked={prefs.approvals}
@@ -84,7 +84,7 @@ export function NotificationsSection() {
           />{" "}
           {t("settings.notifications.approvals", "Approval requests")}
         </label>
-        <label>
+        <label className={styles.checkboxField}>
           <input
             type="checkbox"
             checked={prefs.taskComplete}
@@ -92,7 +92,7 @@ export function NotificationsSection() {
           />{" "}
           {t("settings.notifications.taskComplete", "Run finished")}
         </label>
-        <label>
+        <label className={styles.checkboxField}>
           <input
             type="checkbox"
             checked={prefs.errors}
@@ -100,7 +100,7 @@ export function NotificationsSection() {
           />{" "}
           {t("settings.notifications.errors", "Errors")}
         </label>
-        <label>
+        <label className={styles.checkboxField}>
           <input
             type="checkbox"
             checked={prefs.sound}
@@ -113,7 +113,7 @@ export function NotificationsSection() {
         <legend>
           {t("settings.notifications.quietHours", "Quiet hours")}
         </legend>
-        <label>
+        <label className={`${styles.checkboxField} ${styles.wideField}`}>
           <input
             type="checkbox"
             checked={prefs.quietHours.enabled}

@@ -96,6 +96,17 @@
 
 ### Fixed
 
+- **Desktop form and navigation layouts, empty-state icons, and CLI help alignment.**
+  `desktop/src/features/management/ManagementWorkspace.module.css` keeps checkbox
+  controls native-sized and on the same row as their labels, restores the Extensions
+  empty-state mask, and suppresses the redundant Science placeholder square.
+  `desktop/src/features/navigation/DesktopSidebar.module.css` lets overflowing
+  destinations scroll on short windows and keeps the Command palette shortcut in its
+  label row. `desktop/src/features/settings/sections/NotificationsSection.tsx` aligns
+  quiet-hours fields, `RepositoriesSection.tsx` separates its availability status from
+  the explanation, and `src/cli/help-text.ts` restores the `cost` command indent.
+  CSS layout contracts and notification/completion regression tests cover these repairs.
+
 - **The sensitive-path denylist no longer blocks public keys, CA bundles and env templates.**
   `SENSITIVE_PATH_PATTERNS` matched `.env.example`, `cacert.pem` and `id_rsa.pub`
   through its broad `*/.env.*`, `*.pem` and `*id_rsa*` patterns, so the Python

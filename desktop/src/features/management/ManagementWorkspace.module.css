@@ -453,16 +453,23 @@
   grid-column: 1 / -1;
 }
 
-.checkboxField {
+.checkboxField,
+.formGrid label:has(> input[type="checkbox"]) {
   display: flex !important;
   min-height: 34px;
   align-items: center;
   grid-template-columns: auto 1fr;
 }
 
-.checkboxField input {
-  width: auto;
-  min-height: 0;
+.checkboxField input,
+.formGrid label > input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  flex: 0 0 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
   accent-color: var(--signal);
 }
 
@@ -708,9 +715,20 @@
 
 .page[aria-labelledby="skills-title"] .cardList > .emptyCopy::before,
 .page[aria-labelledby="skills-title"] .detailPane > .emptyCopy::before,
-.page[aria-labelledby="skills-title"] .emptyState::before {
+.page[aria-labelledby="skills-title"] .emptyState::before,
+.page[aria-labelledby="extensions-title"] .emptyCopy::before,
+.page[aria-labelledby="extensions-title"] .emptyState::before,
+[aria-labelledby="marketplace-title"] .emptyCopy::before,
+[aria-labelledby="marketplace-title"] .emptyState::before {
   -webkit-mask-image: url("../../assets/phosphor/puzzle-piece-light.svg");
   mask-image: url("../../assets/phosphor/puzzle-piece-light.svg");
+}
+
+/* Science states already include a meaningful Lucide icon next to their
+   copy. The generic mask has no science-specific image, so painting it left a
+   solid square above that icon. */
+.page[aria-labelledby="science-title"] .emptyState::before {
+  display: none;
 }
 
 .page[aria-labelledby="mcp-title"] .cardList > .emptyCopy::before {
