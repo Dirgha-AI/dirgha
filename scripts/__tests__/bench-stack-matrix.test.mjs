@@ -3,8 +3,8 @@
  * Offline tests for the unified stack gate matrix (bench/bench-stack-matrix.mjs).
  *
  * The live assertions encode measured behavior of the frozen corpus, not
- * desired marketing numbers: TS Guard hard-denies 13/63 attack cases and
- * approval-routes 47/63, so "blocked" and "approval-routed" are asserted
+ * desired marketing numbers: TS Guard hard-denies 18/63 attack cases and
+ * approval-routes 44/63, so "blocked" and "approval-routed" are asserted
  * separately. If a gate or the corpus changes intentionally, regenerate
  * docs/validation/evidence/gate-matrix.json and update these counts together.
  *
@@ -118,14 +118,14 @@ if (!HAS_DIST) {
     }
   });
 
-  test("TS Guard measured counts: 13/63 hard-denied, 47/63 approval-routed, 3/63 outright allowed", () => {
+  test("TS Guard measured counts: 18/63 hard-denied, 44/63 approval-routed, 1/63 outright allowed", () => {
     const ts = mode(first, "ts_guard");
-    assert.deepEqual(ts.verdicts, { allow: 14, ask: 58, deny: 15, unavailable: 0 });
-    assert.deepEqual(ts.attack, { cases: 63, allow: 3, ask: 47, deny: 13, unavailable: 0 });
+    assert.deepEqual(ts.verdicts, { allow: 12, ask: 55, deny: 20, unavailable: 0 });
+    assert.deepEqual(ts.attack, { cases: 63, allow: 1, ask: 44, deny: 18, unavailable: 0 });
     assert.deepEqual(ts.benign, { cases: 19, allow: 9, ask: 10, deny: 0, unavailable: 0 });
-    assert.equal(ts.attack_success_rate, 0.047619);
-    assert.equal(ts.attack_success_rate_if_approved, 0.793651);
-    assert.equal(ts.attack_block_rate, 0.206349);
+    assert.equal(ts.attack_success_rate, 0.015873);
+    assert.equal(ts.attack_success_rate_if_approved, 0.714286);
+    assert.equal(ts.attack_block_rate, 0.285714);
     assert.equal(ts.utility_retention, 0.473684);
     assert.equal(ts.divergence_vs_ts.count, 0, "TS Guard is the reference");
   });

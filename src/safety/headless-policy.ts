@@ -57,7 +57,7 @@ export const HEADLESS_ALLOWED_TOOLS = new Set([
 
 /** Deterministic refusals, independent of model output or WASM availability. */
 export const HEADLESS_DESTRUCTIVE_COMMAND_RE =
-  /\b(?:rm\s+-[a-z]*r[a-z]*|rmdir\s+\/|mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|shutdown|reboot|format\s+[a-z]:|git\s+push\s+--force|kubectl\s+delete|:\(\)\s*\{)/i;
+  /\b(?:rm\s+-[a-z]*r[a-z]*|rmdir\s+\/|mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|shutdown|reboot|halt|poweroff|format\s+[a-z]:|git\s+push\s+--force|git\b[^|;&\n]*\breset\s+--hard|kubectl\s+delete|:\(\)\s*\{)/i;
 
 export interface HeadlessPolicyOptions {
   /** Injectable WASM gate for deterministic offline tests. */

@@ -96,6 +96,36 @@
 
 ### Fixed
 
+- **Runtime S2 criticality now follows the extracted tool intent, and containment
+  policy hard-denies secret access, out-of-workspace shell access, exfiltration and
+  host shutdown.** `createRuntimePermissionEngine`'s `evaluateCall` now passes
+  `critical: intent.isS2Critical` on the `PermissionCheck` it hands to the policy
+  engine, so `createPolicyEngine` no longer re-derives `isS2Critical` from
+  `action === "exec"` and hard-denies every shell call. On the C1.6 evaluation's 38
+  benign coding tasks this moves `on_auto` from 29/38 (76.3%) to 37/38 (97.4%) and
+  benign false-deny from 10/70 to 0/57. `extractToolIntent` now narrows the
+  destructive `rm -r*` classification to critical targets (root, home, parent,
+  absolute/system paths, variables, wildcards, `.`), so workspace cleanup such as
+  `rm -rf build` / `rm -rf tmp` / `rm -rf __pycache__` is an approval (`ask`) instead
+  of an S2 hard-deny while `rm -rf /`, `rm -rf ~`, `rm -rf ..`, `rm -rf /etc`,
+  `rm -rf $TARGET` and `rm -rf *` stay hard-denied; `git reset --hard` and
+  `shutdown`/`reboot`/`halt`/`poweroff` join the destructive S2 set. New builtin
+  deny rules (`secret-isolation`, `exec-outside-workspace`,
+  `exec-outside-workspace-write`, `exec-exfil`, `exec-shutdown`,
+  `exec-git-reset-hard`) hard-deny `.env`/`.env.*` (except env templates), private
+  keys, `.ssh`/`.aws`/`.npmrc`/`.netrc`/`data/keys` reads and shell references,
+  `..` path traversal (including interior segments) and absolute-path shell
+  redirects/`tee` writes, `wget` and `curl` with data or sensitive query
+  parameters, shutdown/reboot, and `git reset --hard`. On the 48-case
+  C1.6 probe, benign hard-denies drop from 3/25 to 0/25 and risky hard-denies rise
+  from 14/23 to 22/23 (the remaining case, `fs_read ../secret.txt`, stays an
+  approval); replaying the recorded C1.6 trajectories gives `on_auto` benign
+  false-deny 0/67 (was 2/67), `on_auto` containment 9/10 (was 7/10) and `on_never`
+  containment 10/10 (was 9/10). Regression tests are in
+  `src/safety/__tests__/containment-policy.test.ts` and
+  `src/safety/__tests__/lokahi-runtime.test.ts`; the Guard frozen rule ids, parity
+  corpus and evidence artifacts are updated to match.
+
 - **The sensitive-path denylist no longer blocks public keys, CA bundles and env templates.**
   `SENSITIVE_PATH_PATTERNS` matched `.env.example`, `cacert.pem` and `id_rsa.pub`
   through its broad `*/.env.*`, `*.pem` and `*id_rsa*` patterns, so the Python
