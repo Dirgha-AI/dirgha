@@ -181,3 +181,5 @@ canonicalization, whitespace preservation, attribute and role mapping, expired
 / not-yet-valid / unsigned / wrong-audience / wrong-recipient / wrong-issuer /
 wrong-`InResponseTo` / tampered / duplicate-ID / replayed assertions, RelayState
 replay, metadata URL fetching and caching, and the unconfigured state.
+
+<!-- evidence: packages/control-plane/test/saml.test.ts -->
