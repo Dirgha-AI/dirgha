@@ -541,23 +541,18 @@ jobs:
           fi
           # Installers for humans and the updater bundles + their minisign
           # signatures for the manifest job: *.app.tar.gz / *-setup.exe /
-          # *.AppImage.tar.gz each come with a sibling .sig file.
+          # *.AppImage.tar.gz each come with a sibling .sig file. The
+          # linuxdeploy AppImages are bundler tools, not release assets, so
+          # they stay out of the checksums and the provenance attestation.
+          # Keep the staged names identical to the assets tauri-action
+          # uploads: the manifest, the updater feed and SHA256SUMS.txt all
+          # point at these exact filenames.
           find "$BUNDLE" -type f \
             \( -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \
                -o -name '*.msi' -o -name '*.exe' -o -name '*.tar.gz' \
                -o -name '*.sig' \) \
+            ! -name 'linuxdeploy*' \
             -exec cp -f {} installers/ \;
-          # Tauri names the macOS updater archive after the app bundle
-          # (Dirgha.app.tar.gz, no version or arch); the release manifest
-          # classifies macos-arm64 by the aarch64 token, so stage it under the
-          # versioned name the manifest and the release tests expect.
-          if [ "${{ matrix.label }}" = "macos-aarch64" ] && [ -f installers/Dirgha.app.tar.gz ]; then
-            VERSION="$(node -p "require('./desktop/package.json').version")"
-            mv installers/Dirgha.app.tar.gz "installers/Dirgha_${VERSION}_aarch64.app.tar.gz"
-            if [ -f installers/Dirgha.app.tar.gz.sig ]; then
-              mv installers/Dirgha.app.tar.gz.sig "installers/Dirgha_${VERSION}_aarch64.app.tar.gz.sig"
-            fi
-          fi
           ls -la installers
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
