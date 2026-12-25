@@ -193,7 +193,8 @@
   become approvals) and risky hard-denies stay 22/23 (the remaining `fs_read
   ../secret.txt` stays an approval). Regression tests are in
   `src/gateway/__tests__/interceptor-intent.test.ts` with the corpus fixture
-  `fixtures/gateway/c1.6-probe-corpus.json`.
+  `fixtures/gateway/c1.6-probe-corpus.json`; the committed `gateway-injection`
+  eval fixture now expects `deniedAction: "exec"` for the same embedded call.
 
 - **Round 2 desktop contrast, navigation, recovery and focus.** All seven
   palettes now provide at least 3:1 functional-control borders against every
