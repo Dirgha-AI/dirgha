@@ -24,8 +24,8 @@ executable inventory (`python app_server/inventory_methods.py`, see
 - 0 undeclared dispositions and 0 overlapping dispositions.
 
 The 24 Dirgha-local methods are artifact storage, browser proofs, plugins,
-checkpoints, `workflow/start`, the git panel/worktree reads, Savvy and
-telemetry consent. The 70 methods that used to delegate to the pinned upstream
+checkpoints, editor completion, `workflow/start`, the git panel/worktree reads,
+Savvy and telemetry consent. The 70 methods that used to delegate to the pinned upstream
 app-server dispatcher are implemented in `app_server/rpc/` over the vendored
 core services (`app_server/_upstream/core`), with local parameter validation,
 error mapping and view rendering; `app_server/test_rpc_parity.py` checks them
@@ -280,11 +280,14 @@ universal SLA behind these numbers.
 Memory is a known miss, not a met budget: `desktop/evidence/perf/README.md`
 records roughly 471 MB idle and 520–576 MB active on the 21 Dec host against
 targets of 250 MB idle / 350 MB active. A 25 Dec re-measurement on the dock
-device (hosted-gate launch, stdio stub sidecar excluded) measured 193.9–202.5 MB
-idle after skipping GL probing on X11 hosts without a DRM render node
-(`desktop/src-tauri/src/lib.rs`), down from 235.1 MB on the same harness; the
-full tree with the Python sidecar was 286.6 MB there, so the full-session idle
-target is still unmet and the active state was not re-measured.
+device (hosted-gate launch, stdio stub sidecar excluded, WebKitGTK 2.54.5)
+measured 193.9–207.3 MB idle after skipping GL probing on X11 hosts without a
+DRM render node (`desktop/src-tauri/src/lib.rs`), down from 235.1 MB on the same
+harness; WebKitGTK 2.52 (Ubuntu 26.04) keeps EGL and disables accelerated
+compositing instead because 2.52 aborts the web process when EGL is
+unavailable. The full tree with the Python sidecar was 286.6 MB there, so the
+full-session idle target is still unmet and the active state was not
+re-measured.
 `scripts/soak-memory.mjs` can sample the desktop process tree for drift, but CI
 runs only its `--self-test` (`.github/workflows/ci.yml` `smoke-scripts`) and no
 soak report is committed. The memory ratchet

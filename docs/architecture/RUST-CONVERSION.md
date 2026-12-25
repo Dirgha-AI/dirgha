@@ -38,9 +38,11 @@ From [`desktop/evidence/perf/README.md`](../../desktop/evidence/perf/README.md):
 The same evidence records idle CPU ~0% (memory-bound, not CPU-bound) and states plainly
 that these are single-session numbers, not a bound. Budget targets are idle ≤250 MB and
 active ≤350 MB; they are targets, not current results. A 25 Dec 2026 re-measurement on the
-dock device (hosted-gate launch, stdio stub sidecar excluded) measured 193.9–202.5 MB idle
-after `desktop/src-tauri/src/lib.rs` skipped GL probing on X11 hosts without a DRM render
-node, down from 235.1 MB on the same harness; the full tree with the Python sidecar was
+dock device (hosted-gate launch, stdio stub sidecar excluded, WebKitGTK 2.54.5) measured
+193.9–207.3 MB idle after `desktop/src-tauri/src/lib.rs` skipped GL probing on X11 hosts
+without a DRM render node, down from 235.1 MB on the same harness; WebKitGTK 2.52
+(Ubuntu 26.04) keeps EGL and disables accelerated compositing instead because 2.52 aborts
+the web process when EGL is unavailable. The full tree with the Python sidecar was
 286.6 MB (sidecar 97.2 MB). The 21 Dec host was not re-measured, so the memory ratchet
 records the 21 Dec cost (471/576 MB) in `desktop/evidence/perf/memory-budget.json` and runs
 in `.github/workflows/desktop-memory.yml` on a hosted `ubuntu-latest` runner, which builds

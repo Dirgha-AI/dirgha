@@ -21,6 +21,7 @@ from typing import Any
 from app_server import AppServer, ArtifactStore
 from app_server.errors import RpcError
 from app_server.rpc import RUNTIME_METHODS, RpcHandlers
+from app_server.server import RUNTIME_METHODS as SERVER_RUNTIME_METHODS
 from app_server.server import UPSTREAM_METHODS
 from app_server.upstream import UpstreamRuntime
 
@@ -313,7 +314,43 @@ class RpcParityTests(unittest.TestCase):
     def test_runtime_methods_cover_the_former_upstream_surface(self):
         self.assertEqual(len(RUNTIME_METHODS), 70)
         self.assertEqual(UPSTREAM_METHODS, frozenset())
-        self.assertEqual(RpcHandlers(None).methods, tuple(sorted(RUNTIME_METHODS)))
+        self.assertEqual(SERVER_RUNTIME_METHODS, RUNTIME_METHODS)
+        handlers = RpcHandlers(None)
+        self.assertEqual(handlers.methods, tuple(sorted(RUNTIME_METHODS)))
+        self.assertEqual(set(handlers._handlers), set(RUNTIME_METHODS))
+
+    def test_runtime_methods_require_initialize_like_upstream(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            local = AppServer(
+                ArtifactStore(root / "local-artifacts"),
+                io.StringIO(),
+                state_dir=root / "local-state",
+            )
+            try:
+                response = local.handle_request(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "project/list",
+                        "params": {},
+                    }
+                )
+            finally:
+                local.close()
+            upstream = UpstreamRuntime(root / "upstream-state")
+            try:
+                with self.assertRaises(RpcError) as caught:
+                    upstream.dispatch("project/list", {})
+            finally:
+                upstream.close()
+            error = response["error"]
+            self.assertEqual(error["code"], caught.exception.code)
+            self.assertEqual(error["message"], str(caught.exception))
+            self.assertEqual(error["data"]["code"], caught.exception.data["code"])
+            self.assertEqual(
+                error["data"]["retryable"], caught.exception.data["retryable"]
+            )
 
     def test_unknown_parameter_errors_match_upstream_for_every_method(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -933,6 +933,17 @@ class AppServer:
             )
         runtime = self._runtime()
         runtime._load()
+        connection = (
+            runtime._peer.connection
+            if runtime._peer is not None
+            else runtime._connection
+        )
+        if connection is not None and not connection.initialized:
+            raise RpcError(
+                -32002,
+                "initialize must be called first",
+                {"code": "NOT_INITIALIZED", "retryable": False},
+            )
         from .rpc import RpcHandlers
 
         handlers = RpcHandlers(

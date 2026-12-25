@@ -200,15 +200,18 @@
 ### Changed
 
 - **Desktop memory: GL probing skipped on X11 hosts without a GPU render node.**
-  `desktop/src-tauri/src/lib.rs` now sets `GDK_GL=disable` and
-  `__EGL_VENDOR_LIBRARY_FILENAMES=/dev/null` (unless the user already set them)
-  when the host has no Wayland session and no DRM render node
-  (`/dev/dri/renderD*`), so GTK's GLX probe and WebKitGTK's EGL probe fail fast
-  instead of loading Mesa's llvmpipe and LLVM (~37 MB RSS in `dirgha-desktop`).
-  Hosts with a GPU render node and Wayland sessions keep GL; no `WEBKIT_*`
-  overrides are added. On the dock device the hosted-gate launch (stdio stub
-  sidecar excluded, software rendering) measured **193.9–202.5 MB** idle
-  (median 195.7 MB) across four runs, down from 235.1 MB on the same harness;
+  `desktop/src-tauri/src/lib.rs` now sets `GDK_GL=disable` (unless the user
+  already set it) when the host has no Wayland session and no DRM render node
+  (`/dev/dri/renderD*`). On WebKitGTK 2.54+ it also sets
+  `__EGL_VENDOR_LIBRARY_FILENAMES=/dev/null`, so GTK's GLX probe and WebKitGTK's
+  EGL probe fail fast instead of loading Mesa's llvmpipe and LLVM (~37 MB RSS
+  in `dirgha-desktop`); WebKitGTK 2.52 (Ubuntu 26.04) keeps EGL and sets
+  `WEBKIT_DISABLE_COMPOSITING_MODE=1` instead, because 2.52 aborts the web
+  process when EGL is unavailable. Hosts with a GPU render node and Wayland
+  sessions keep GL. On the dock device (WebKitGTK 2.54.5) the hosted-gate
+  launch (stdio stub sidecar excluded, software rendering) measured
+  **193.9–207.3 MB** idle (median 197.2 MB) across five runs, down from
+  235.1 MB on the same harness;
   the full tree with the Python sidecar was 286.6 MB (sidecar 97.2 MB), so the
   full-session idle target (≤250 MB) is still unmet and the active state was not
   re-measured. `desktop/evidence/perf/README.md`, `memory-budget.json`,
