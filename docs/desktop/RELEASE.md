@@ -153,6 +153,16 @@ prints what stays unsigned:
 - **macOS:** right-click the application and choose **Open**, or clear the
   quarantine flag after copying it to Applications:
   `xattr -d com.apple.quarantine /Applications/Dirgha.app`.
+- **Linux:** the AppImage mounts itself with FUSE 2, so it needs `fusermount`
+  from `libfuse2` (on Debian 13 trixie the package is `libfuse2t64`). Without
+  it the AppImage exits before the app starts with
+  `No suitable fusermount binary found on the $PATH` or
+  `Cannot mount AppImage, please check your FUSE setup.` Install the FUSE 2
+  package, or run the AppImage without mounting it:
+  `./Dirgha_2.2.8_amd64.AppImage --appimage-extract-and-run`. The app-server
+  state lives in the per-user data directory
+  (`${XDG_DATA_HOME:-~/.local/share}/ai.dirgha.desktop/state`), so it persists
+  across launches in both modes.
 
 ### Verify a preview release
 

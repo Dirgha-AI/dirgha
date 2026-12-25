@@ -22,6 +22,7 @@ from . import git_panel
 from .kernel import KernelClient, KernelToolError, KernelUnavailable, run_gate_check
 from .plugins import PluginCatalog
 from .store import ArtifactStore
+from .state_dir import resolve_state_paths
 from .workflow import Notifier, WorkflowRunner
 
 
@@ -171,10 +172,6 @@ class AppServer:
     ) -> None:
         self._store = store
         self._sink = sink or sys.stdout
-        self._plugins = plugins or PluginCatalog(Path("plugins"))
-        self._kernel = kernel or KernelClient()
-        self._runner = WorkflowRunner(store, plugins=self._plugins, kernel=self._kernel)
-        self._enable_upstream = bool(enable_upstream)
         self._state_dir = (
             Path(state_dir)
             if state_dir is not None
@@ -182,6 +179,18 @@ class AppServer:
             if store is not None
             else Path(".dirgha")
         )
+        if plugins is None:
+            plugin_state = os.environ.get("DIRGHA_PLUGIN_STATE")
+            plugins = PluginCatalog(
+                Path("plugins"),
+                state_path=Path(plugin_state)
+                if plugin_state
+                else self._state_dir / "plugins-state.json",
+            )
+        self._plugins = plugins
+        self._kernel = kernel or KernelClient()
+        self._runner = WorkflowRunner(store, plugins=self._plugins, kernel=self._kernel)
+        self._enable_upstream = bool(enable_upstream)
         self._upstream: Any = None
 
     def _runtime(self) -> Any:
@@ -1024,8 +1033,8 @@ def main() -> int:
     from .env_scrub import scrub_launcher_env
 
     scrub_launcher_env()
-    root = Path(os.environ.get("DIRGHA_ARTIFACT_DIR", ".dirgha/artifacts"))
-    server = AppServer(ArtifactStore(root))
+    paths = resolve_state_paths()
+    server = AppServer(ArtifactStore(paths.artifact_dir), state_dir=paths.state_dir)
     try:
         server.serve()
     finally:

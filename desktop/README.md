@@ -172,6 +172,11 @@ ID/notarization or Linux GPG/AppImage signature). First-run steps:
 - **Windows:** SmartScreen → **More info → Run anyway**.
 - **macOS:** right-click the app → **Open**, or
   `xattr -d com.apple.quarantine /Applications/Dirgha.app`.
+- **Linux:** the AppImage needs FUSE 2 (`fusermount` from `libfuse2`; on
+  Debian 13 trixie the package is `libfuse2t64`). Without it, run
+  `./Dirgha_2.2.8_amd64.AppImage --appimage-extract-and-run`. The app-server
+  state lives in `${XDG_DATA_HOME:-~/.local/share}/ai.dirgha.desktop/state`
+  and persists across launches in both modes.
 
 Verify downloads with `sha256sum -c SHA256SUMS.txt` (or `shasum -a 256 -c`),
 the signed manifest via `node desktop/scripts/verify-updater-signature.mjs
