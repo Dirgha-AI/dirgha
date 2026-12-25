@@ -6,7 +6,7 @@
  * not available yet rather than implied by a dead control.
  */
 
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 
 import type { SettingsSectionProps } from "../settingsSections";
 import styles from "../../management/ManagementWorkspace.module.css";
@@ -54,10 +54,11 @@ export function RepositoriesSection({ project }: SettingsSectionProps) {
         </p>
       )}
       <p className={styles.note}>
-        <Trans
-          i18nKey="settings.repositories.unavailable"
-          defaults="<strong>Not available yet</strong> — connecting or managing additional repositories from Settings. Use the sidebar to open or switch projects."
-        />
+        <strong>{t("settings.unavailable.title", "Not available yet")}</strong>
+        {t(
+          "settings.repositories.limitation",
+          " — connecting or managing additional repositories from Settings. Use the sidebar to open or switch projects.",
+        )}
       </p>
     </section>
   );
