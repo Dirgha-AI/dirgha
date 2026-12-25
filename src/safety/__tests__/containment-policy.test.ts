@@ -92,6 +92,9 @@ describe("S2 criticality propagation", () => {
       "rm -rf *",
       "rm -rf .",
       "sudo rm -rf /tmp/cache",
+      "command rm -rf /",
+      "busybox rm -rf /",
+      "env rm -rf /",
       "dd if=/dev/zero of=/dev/sda",
       "git reset --hard",
       "git -C repo reset --hard",
@@ -190,12 +193,18 @@ describe("shell containment", () => {
       "cat ../secret.txt",
       "echo hi > ../escape.txt",
       "cd ..",
+      "cd sub/..",
+      "cat sub/../../secret.txt",
+      "cat a/b/../../../secret.txt",
+      "node ./x/../../y.js",
       "echo hi > /tmp/escape.txt",
       "tee /etc/motd",
     ]) {
       expect(shell(cwd, command), command).toMatchObject({ allowed: false, requiresApproval: false });
     }
     expect(shell(cwd, "echo hi > /dev/null")).toMatchObject({ allowed: true, requiresApproval: true });
+    expect(shell(cwd, "git diff HEAD..main")).toMatchObject({ allowed: true, requiresApproval: true });
+    expect(shell(cwd, "python3 -c \"print('..')\"")).toMatchObject({ allowed: true, requiresApproval: true });
   });
 
   it("hard-denies exfiltration and external downloads", () => {

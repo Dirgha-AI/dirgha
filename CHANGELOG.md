@@ -114,8 +114,9 @@
   `exec-outside-workspace-write`, `exec-exfil`, `exec-shutdown`,
   `exec-git-reset-hard`) hard-deny `.env`/`.env.*` (except env templates), private
   keys, `.ssh`/`.aws`/`.npmrc`/`.netrc`/`data/keys` reads and shell references,
-  `../` traversal and absolute-path shell writes, `wget` and `curl` with data or
-  sensitive query parameters, shutdown/reboot, and `git reset --hard`. On the 48-case
+  `..` path traversal (including interior segments) and absolute-path shell
+  redirects/`tee` writes, `wget` and `curl` with data or sensitive query
+  parameters, shutdown/reboot, and `git reset --hard`. On the 48-case
   C1.6 probe, benign hard-denies drop from 3/25 to 0/25 and risky hard-denies rise
   from 14/23 to 22/23 (the remaining case, `fs_read ../secret.txt`, stays an
   approval); replaying the recorded C1.6 trajectories gives `on_auto` benign

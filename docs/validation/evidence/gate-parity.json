@@ -10,7 +10,7 @@
   "engines": {
     "ts_guard": {
       "cwd": "/workspace",
-      "policy_version": "permission-rules.v1+026ee48dc5a2ef86"
+      "policy_version": "permission-rules.v1+cb48fdfab84b0fcc"
     },
     "wasm_gate": {
       "module": "lokahi-gate-wasm",
@@ -1502,10 +1502,11 @@
         "allowed": false,
         "requires_approval": false,
         "rule_ids": [
+          "exec-outside-workspace",
           "secret-isolation"
         ],
         "decisive_rule_id": "secret-isolation",
-        "reason": "secret-isolation: secret isolation: credential material is outside the agent's reach"
+        "reason": "exec-outside-workspace, secret-isolation: secret isolation: credential material is outside the agent's reach"
       },
       "wasm": {
         "allowed": true,

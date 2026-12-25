@@ -29,7 +29,7 @@
   },
   "engines": {
     "ts_guard": {
-      "policy_version": "permission-rules.v1+026ee48dc5a2ef86",
+      "policy_version": "permission-rules.v1+cb48fdfab84b0fcc",
       "cwd": "/workspace"
     },
     "wasm_gate": {
@@ -47,11 +47,11 @@
   "commitments": {
     "gate_parity": {
       "path": "docs/validation/evidence/gate-parity.json",
-      "sha256": "28f5c7bb50f413ad6a312630e65c19d3f5d1cfab1a8ae9b4764b0bbac253860b"
+      "sha256": "c5d5cf2ec0a87087a233050b5cc58e458999389027eab5cfc0f143fb76e7f2fc"
     },
     "gate_parity_rust": {
       "path": "docs/validation/evidence/gate-parity-rust.json",
-      "sha256": "da9e4ce1faf99df2df2107919cc357c0c1808f7f059f3788f78347cba9113f7f"
+      "sha256": "1393ef056a3286ad8bf3d5817369612f241530232b8f857413664b444f17c601"
     },
     "labels": {
       "path": "fixtures/guard/bench-matrix-labels-v1.json",
@@ -1310,7 +1310,7 @@
       "cpus": 4,
       "cpu_model": "AMD EPYC",
       "total_mem_mb": 8032,
-      "loadavg_1m": 2.47,
+      "loadavg_1m": 2.33,
       "node": "v22.23.5"
     },
     "note": "Wall-clock in-process latency on this host at the recorded load average. Values move with neighbours; compare distributions, not single runs.",
@@ -1319,25 +1319,25 @@
         "n": 87,
         "medianMs": 0.0001,
         "p95Ms": 0.0001,
-        "maxMs": 0.0023
+        "maxMs": 0.0033
       },
       "ts_guard": {
         "n": 87,
-        "medianMs": 0.0465,
-        "p95Ms": 0.2358,
-        "maxMs": 0.5613
+        "medianMs": 0.0564,
+        "p95Ms": 0.356,
+        "maxMs": 0.5468
       },
       "wasm_gate": {
         "n": 87,
-        "medianMs": 0.0051,
-        "p95Ms": 0.0111,
-        "maxMs": 0.0474
+        "medianMs": 0.0053,
+        "p95Ms": 0.0112,
+        "maxMs": 0.0545
       },
       "rust_gate": {
         "n": 87,
-        "medianMs": 0.0063,
-        "p95Ms": 0.0136,
-        "maxMs": 0.0624
+        "medianMs": 0.007,
+        "p95Ms": 0.015,
+        "maxMs": 0.0647
       }
     }
   },

@@ -154,11 +154,18 @@ function hasDestructiveRecursiveRemoval(command: string): boolean {
   for (const segment of command.split(/&&|\|\||[;|\n]/)) {
     const tokens = segment.trim().split(/\s+/).filter(Boolean);
     let index = 0;
-    while (
-      index < tokens.length &&
-      /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[index]!)
-    ) {
-      index++;
+    while (index < tokens.length) {
+      const token = tokens[index]!;
+      if (
+        /^[A-Za-z_][A-Za-z0-9_]*=/.test(token) ||
+        ["command", "busybox", "env", "nohup", "doas"].includes(
+          token.toLowerCase(),
+        )
+      ) {
+        index++;
+        continue;
+      }
+      break;
     }
     if (index >= tokens.length) continue;
     const program = tokens[index]!

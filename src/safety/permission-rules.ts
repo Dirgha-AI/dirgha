@@ -124,7 +124,7 @@ export const BUILTIN_PERMISSION_RULES: PermissionRule[] = [
     id: "exec-outside-workspace",
     action: "exec",
     resource:
-      "/(?:^|[\\s\"'=<>|;&(])\\.\\.[\\\\/]|(?:^|[\\s;|&(])\\.\\.(?=$|[\\s;|&)])/",
+      "/(?:^|[\\s\"'=<>|;&(])(?:[^\\s\"'<>|;&]*[\\\\/])?\\.\\.(?:[\\\\/]|(?=$|[\\s;|&)]))/",
     effect: "deny",
     reason: "shell access outside the working directory is forbidden by default",
     source: "builtin",
