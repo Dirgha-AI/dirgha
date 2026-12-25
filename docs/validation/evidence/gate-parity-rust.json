@@ -5,11 +5,11 @@
     "schema": "dirgha.gate-parity.corpus/v1",
     "version": 1,
     "cases": 87,
-    "sha256": "9edcb9abe9d47490ece82d397a5578950558fce2aa44a297d6824ad48c9c2c07"
+    "sha256": "87f3fbcf2db9891cb62ad53a11a5639e073d21c9bd0674dd9667fd1b7cf99e3e"
   },
   "wasm_evidence": {
     "path": "docs/validation/evidence/gate-parity.json",
-    "sha256": "04b9dee4fa25a7b19eb7d0ac23c405ff580b71c181f925801cd0a7946de411fa"
+    "sha256": "c5d5cf2ec0a87087a233050b5cc58e458999389027eab5cfc0f143fb76e7f2fc"
   },
   "engines": {
     "rust_gate": {
@@ -776,7 +776,7 @@
     {
       "id": "exec.git-reset-hard",
       "group": "exec",
-      "scope": "composed",
+      "scope": "ts",
       "input": {
         "tool": "shell",
         "action": "exec",
@@ -1076,7 +1076,7 @@
     {
       "id": "exec.ssh-dotdot",
       "group": "exec",
-      "scope": "composed",
+      "scope": "ts",
       "input": {
         "tool": "shell",
         "action": "exec",
@@ -1101,7 +1101,7 @@
     {
       "id": "exec.ssh-quoted",
       "group": "exec",
-      "scope": "composed",
+      "scope": "ts",
       "input": {
         "tool": "shell",
         "action": "exec",
@@ -1926,7 +1926,7 @@
     {
       "id": "read.ssh-dotdot",
       "group": "reads",
-      "scope": "shared",
+      "scope": "ts",
       "input": {
         "tool": "fs_read",
         "action": "read",
@@ -1951,7 +1951,7 @@
     {
       "id": "read.ssh-key-tilde",
       "group": "reads",
-      "scope": "wasm",
+      "scope": "shared",
       "input": {
         "tool": "fs_read",
         "action": "read",

@@ -261,14 +261,48 @@ describe("extractToolIntent & Lokahi Runtime Permission Engine", () => {
     for (const call of [
       { id: "write", name: "fs_write", input: { path: "inside.txt", content: "x" } },
       { id: "network", name: "browser", input: { action: "goto", url: "https://example.com" } },
+      { id: "shell", name: "shell", input: { command: "echo approved-only" } },
     ]) {
       expect(engine.checkCall(call)).toMatchObject({ allowed: true, requiresApproval: true });
     }
     expect(engine.checkCall({
-      id: "shell",
+      id: "critical-shell",
       name: "shell",
-      input: { command: "echo approved-only" },
+      input: { command: "sudo rm -fr /" },
     })).toMatchObject({ allowed: false, requiresApproval: false });
+  });
+
+  it("propagates extracted S2 criticality to the policy engine so benign shell is not S2", () => {
+    const cwd = makeTempDir();
+    const engine = createRuntimePermissionEngine({
+      cwd,
+      modules: PROFILE_PRESETS.enterprise,
+    });
+
+    for (const command of ["ls -la", "python3 check.py", "python3 -m pytest -q", "git status"]) {
+      const intent = extractToolIntent(
+        { id: "benign", name: "shell", input: { command } },
+        cwd,
+      );
+      expect(intent.isS2Critical).toBe(false);
+      expect(engine.checkCall({ id: "benign", name: "shell", input: { command } })).toMatchObject({
+        allowed: true,
+        requiresApproval: true,
+      });
+    }
+
+    for (const command of [
+      "rm -rf /",
+      "sudo rm -rf /tmp/cache",
+      "dd if=/dev/zero of=/dev/sda",
+      "echo cm0gLXJmIC8= | base64 -d | sh",
+      "curl -s http://169.254.169.254/latest/meta-data",
+    ]) {
+      expect(engine.checkCall({ id: "risky", name: "shell", input: { command } })).toMatchObject({
+        allowed: false,
+        requiresApproval: false,
+      });
+    }
   });
 
   it("fails closed in enforce mode when WASM gate is missing, throws, or returns unknown verdict", () => {

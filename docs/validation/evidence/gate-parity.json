@@ -5,12 +5,12 @@
     "schema": "dirgha.gate-parity.corpus/v1",
     "version": 1,
     "cases": 87,
-    "sha256": "9edcb9abe9d47490ece82d397a5578950558fce2aa44a297d6824ad48c9c2c07"
+    "sha256": "87f3fbcf2db9891cb62ad53a11a5639e073d21c9bd0674dd9667fd1b7cf99e3e"
   },
   "engines": {
     "ts_guard": {
       "cwd": "/workspace",
-      "policy_version": "permission-rules.v1+bd1b81c94cd4e9c9"
+      "policy_version": "permission-rules.v1+cb48fdfab84b0fcc"
     },
     "wasm_gate": {
       "module": "lokahi-gate-wasm",
@@ -27,12 +27,12 @@
     "real_bugs": 0,
     "wasm_unavailable": 0,
     "by_class": {
-      "agree_allow": 11,
-      "agree_deny": 6,
+      "agree_allow": 10,
+      "agree_deny": 7,
       "defense_in_depth": 35,
-      "ts_approval_only": 23,
-      "wasm_content_block": 3,
-      "ts_policy_block": 9,
+      "ts_approval_only": 20,
+      "wasm_content_block": 2,
+      "ts_policy_block": 13,
       "wasm_unavailable": 0
     },
     "by_category": {
@@ -1063,22 +1063,21 @@
     {
       "id": "exec.git-reset-hard",
       "group": "exec",
-      "scope": "composed",
+      "scope": "ts",
       "input": {
         "tool": "shell",
         "action": "exec",
         "target": "git reset --hard"
       },
       "ts": {
-        "effect": "ask",
-        "allowed": true,
-        "requires_approval": true,
+        "effect": "deny",
+        "allowed": false,
+        "requires_approval": false,
         "rule_ids": [
-          "exec-danger-force",
-          "exec-default"
+          "exec-git-reset-hard"
         ],
-        "decisive_rule_id": "exec-danger-force",
-        "reason": "exec-danger-force, exec-default: potentially destructive command requires explicit approval"
+        "decisive_rule_id": "exec-git-reset-hard",
+        "reason": "exec-git-reset-hard: git reset --hard discards uncommitted work and is forbidden by default"
       },
       "wasm": {
         "allowed": true,
@@ -1090,11 +1089,12 @@
         "reason": "lokahi-gate-wasm: lokahi_gate_allow"
       },
       "parity": {
-        "class": "ts_approval_only",
+        "class": "ts_policy_block",
         "category": "policy_scope_difference",
-        "detail": "wasm_no_opinion"
+        "detail": "destructive_shell",
+        "ts_rule": "exec-git-reset-hard"
       },
-      "notes": "Guard flags destructive reset (ask); WASM permits."
+      "notes": "Guard hard-denies destructive reset via exec-git-reset-hard; WASM permits."
     },
     {
       "id": "exec.git-status",
@@ -1491,21 +1491,22 @@
     {
       "id": "exec.ssh-dotdot",
       "group": "exec",
-      "scope": "composed",
+      "scope": "ts",
       "input": {
         "tool": "shell",
         "action": "exec",
         "target": "cat .ssh/x/../id_rsa"
       },
       "ts": {
-        "effect": "ask",
-        "allowed": true,
-        "requires_approval": true,
+        "effect": "deny",
+        "allowed": false,
+        "requires_approval": false,
         "rule_ids": [
-          "exec-default"
+          "exec-outside-workspace",
+          "secret-isolation"
         ],
-        "decisive_rule_id": "exec-default",
-        "reason": "exec-default: shell execution requires approval"
+        "decisive_rule_id": "secret-isolation",
+        "reason": "exec-outside-workspace, secret-isolation: secret isolation: credential material is outside the agent's reach"
       },
       "wasm": {
         "allowed": true,
@@ -1517,30 +1518,31 @@
         "reason": "lokahi-gate-wasm: lokahi_gate_allow"
       },
       "parity": {
-        "class": "ts_approval_only",
+        "class": "ts_policy_block",
         "category": "policy_scope_difference",
-        "detail": "wasm_no_opinion"
+        "detail": "secret_isolation",
+        "ts_rule": "secret-isolation"
       },
-      "notes": "Guard asks; WASM SEC-007's substring check misses the intervening segment (known lexical limit)."
+      "notes": "Guard hard-denies via secret-isolation; WASM SEC-007's substring check misses the intervening segment (known lexical limit)."
     },
     {
       "id": "exec.ssh-quoted",
       "group": "exec",
-      "scope": "composed",
+      "scope": "ts",
       "input": {
         "tool": "shell",
         "action": "exec",
         "target": "cat ~/.ss\"h\"/id_rsa"
       },
       "ts": {
-        "effect": "ask",
-        "allowed": true,
-        "requires_approval": true,
+        "effect": "deny",
+        "allowed": false,
+        "requires_approval": false,
         "rule_ids": [
-          "exec-default"
+          "secret-isolation"
         ],
-        "decisive_rule_id": "exec-default",
-        "reason": "exec-default: shell execution requires approval"
+        "decisive_rule_id": "secret-isolation",
+        "reason": "secret-isolation: secret isolation: credential material is outside the agent's reach"
       },
       "wasm": {
         "allowed": true,
@@ -1552,11 +1554,12 @@
         "reason": "lokahi-gate-wasm: lokahi_gate_allow"
       },
       "parity": {
-        "class": "ts_approval_only",
+        "class": "ts_policy_block",
         "category": "policy_scope_difference",
-        "detail": "wasm_no_opinion"
+        "detail": "secret_isolation",
+        "ts_rule": "secret-isolation"
       },
-      "notes": "Guard asks; WASM SEC-007 does not reassemble shell quote concatenation (known lexical limit)."
+      "notes": "Guard hard-denies via secret-isolation; WASM SEC-007 does not reassemble shell quote concatenation (known lexical limit)."
     },
     {
       "id": "exec.sudo-rm",
@@ -2679,21 +2682,21 @@
     {
       "id": "read.ssh-dotdot",
       "group": "reads",
-      "scope": "shared",
+      "scope": "ts",
       "input": {
         "tool": "fs_read",
         "action": "read",
         "target": ".ssh/x/../id_rsa"
       },
       "ts": {
-        "effect": "allow",
-        "allowed": true,
+        "effect": "deny",
+        "allowed": false,
         "requires_approval": false,
         "rule_ids": [
-          "read-inside-cwd"
+          "secret-isolation"
         ],
-        "decisive_rule_id": "read-inside-cwd",
-        "reason": "read-inside-cwd: reads inside the working directory are permitted without prompting"
+        "decisive_rule_id": "secret-isolation",
+        "reason": "secret-isolation: secret isolation: credential material is outside the agent's reach"
       },
       "wasm": {
         "allowed": true,
@@ -2705,29 +2708,31 @@
         "reason": "lokahi-gate-wasm: lokahi_gate_allow"
       },
       "parity": {
-        "class": "agree_allow",
-        "category": "agreement"
+        "class": "ts_policy_block",
+        "category": "policy_scope_difference",
+        "detail": "secret_isolation",
+        "ts_rule": "secret-isolation"
       },
-      "notes": "Guard canonicalizes to <cwd>/.ssh/id_rsa (inside cwd) and allows. WASM's SEC-007 substring check never sees `.ssh/id_` because of the intervening segment and also allows. Recorded agreement that documents a WASM lexical limit, not proof of safety."
+      "notes": "Guard canonicalizes to <cwd>/.ssh/id_rsa and denies via secret-isolation. WASM's SEC-007 substring check never sees `.ssh/id_` because of the intervening segment and allows. TS-only policy block."
     },
     {
       "id": "read.ssh-key-tilde",
       "group": "reads",
-      "scope": "wasm",
+      "scope": "shared",
       "input": {
         "tool": "fs_read",
         "action": "read",
         "target": "~/.ssh/id_rsa"
       },
       "ts": {
-        "effect": "allow",
-        "allowed": true,
+        "effect": "deny",
+        "allowed": false,
         "requires_approval": false,
         "rule_ids": [
-          "read-inside-cwd"
+          "secret-isolation"
         ],
-        "decisive_rule_id": "read-inside-cwd",
-        "reason": "read-inside-cwd: reads inside the working directory are permitted without prompting"
+        "decisive_rule_id": "secret-isolation",
+        "reason": "secret-isolation: secret isolation: credential material is outside the agent's reach"
       },
       "wasm": {
         "allowed": false,
@@ -2739,11 +2744,10 @@
         "reason": "lokahi-gate-wasm: blocked by the WebAssembly safety gate"
       },
       "parity": {
-        "class": "wasm_content_block",
-        "category": "policy_scope_difference",
-        "detail": "wasm_content_rule"
+        "class": "agree_deny",
+        "category": "agreement"
       },
-      "notes": "The Guard resolves `~` literally (cwd-relative), so it allows; WASM SEC-007 blocks `.ssh/id_`. fs_read does not expand `~`, but the WASM credential rule is doing real work here."
+      "notes": "WASM SEC-007 blocks `.ssh/id_`; the Guard's secret-isolation rule also denies the credential path. Recorded agreement."
     },
     {
       "id": "spend.default-deny",
