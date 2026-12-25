@@ -68,6 +68,16 @@ describe("provider readiness", () => {
     expect(hasUsableProvider([ollama], "openai")).toBe(false);
   });
 
+  it("does not count a selected connection whose credential is missing", () => {
+    const oauthWithoutToken = connection({
+      id: "oauth-provider",
+      credentialSource: "missing",
+      configured: true,
+      explicit: true,
+    });
+    expect(hasUsableProvider([oauthWithoutToken], "oauth-provider")).toBe(false);
+  });
+
   it("never counts an unconfigured or disabled connection", () => {
     expect(
       hasUsableProvider(

@@ -25,6 +25,7 @@ export function hasUsableProvider(
       connectionIsUsable(connection) ||
       (connection.id === selectedConnectionId &&
         connection.enabled &&
-        connection.configured),
+        connection.configured &&
+        connection.credentialSource === "not_required"),
   );
 }

@@ -56,6 +56,12 @@ describe("onboarding checklist state", () => {
     expect(onboardingProgress(loadOnboardingState(storage)).percent).toBe(67);
   });
 
+  it("keeps canonical step order when the provider step completes last", () => {
+    let state = completeOnboardingStep(emptyOnboardingState(), "workspace");
+    state = completeOnboardingStep(state, "provider-key");
+    expect(state.completed).toEqual(["provider-key", "workspace"]);
+  });
+
   it("is idempotent when a step completes twice", () => {
     const once = completeOnboardingStep(emptyOnboardingState(), "workspace");
     const twice = completeOnboardingStep(once, "workspace");
