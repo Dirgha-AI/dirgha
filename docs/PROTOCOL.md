@@ -39,6 +39,16 @@ runtime closes. Local methods retain their legacy pre-`initialize`
 availability; the runtime-backed methods and lifecycle calls remain
 handshake-gated.
 
+`<state>` is resolved independently of the process working directory
+(`app_server/state_dir.py`): `DIRGHA_STATE_DIR` when set; otherwise the parent
+of `DIRGHA_ARTIFACT_DIR` when set (the legacy contract); otherwise
+`<cwd>/.dirgha` for an existing source checkout that already has a writable
+`.dirgha` directory and is not running from an AppImage; otherwise
+`${XDG_DATA_HOME:-~/.local/share}/ai.dirgha.desktop/state` on Linux
+(`~/Library/Application Support/ai.dirgha.desktop/state` on macOS,
+`%APPDATA%\ai.dirgha.desktop\state` on Windows). Artifacts default to
+`<state>/artifacts` and plugin state to `<state>/plugins-state.json`.
+
 The 70 runtime-backed methods (`app_server/rpc/handlers.py`) are the desktop
 domains that used to delegate to the pinned upstream app-server dispatcher:
 projects, settings, providers/models, presets, skills, hooks, MCP, diagnostics,

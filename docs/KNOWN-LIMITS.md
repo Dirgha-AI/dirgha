@@ -417,6 +417,14 @@ sidecar (`desktop/src-tauri/src/sidecar.rs`, `scrub_launcher_env`), mirroring
 fixes environment leakage, not signing: the AppImage signing path is still
 unproven.
 
+The Linux AppImage needs FUSE 2 (`fusermount` from `libfuse2`; on Debian 13
+trixie the package is `libfuse2t64`) to mount itself; without it, run the
+AppImage with `--appimage-extract-and-run`. The app-server state directory
+resolves to the per-user data directory
+(`${XDG_DATA_HOME:-~/.local/share}/ai.dirgha.desktop/state`) rather than the
+process cwd (`app_server/state_dir.py`), so the sidecar starts from the
+read-only AppImage mount and state persists across launches.
+
 The release SBOM covers the locked desktop npm dependency graph only. Rust
 crate SBOMs are not generated (no `cargo-cyclonedx` on the runner), so the
 Rust/Tauri dependency set remains a supply-chain gap
