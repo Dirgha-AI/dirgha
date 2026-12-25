@@ -11,8 +11,8 @@
   AuthnRequest and a single-use state cookie, and `POST /api/auth/saml/acs`
   consumes the HTTP-POST Response. Validation is implemented in-tree
   (`src/auth/saml-xml.ts`, `saml.ts`): the XML parser rejects DTD/ENTITY
-  declarations, XMLDSig verification requires RSA-SHA256 or ECDSA-SHA256
-  (SHA-1 refused), supports enveloped-signature and exclusive/inclusive C14N
+  declarations, XMLDSig verification requires RSA or ECDSA with SHA-256 or
+  stronger (SHA-1 refused), supports enveloped-signature and exclusive/inclusive C14N
   transforms, rejects duplicate IDs, and checks Issuer, Status, Conditions
   NotBefore/NotOnOrAfter, Audience, SubjectConfirmationData
   InResponseTo/Recipient/NotOnOrAfter, and assertion replay through the new
@@ -24,7 +24,7 @@
   `SAML_GROUP_ATTRIBUTE`, `SAML_WORKSPACE` and `SAML_METADATA_TTL_SECONDS`;
   discovery advertises `auth.saml`. Limits: SP-initiated Web Browser SSO only;
   no IdP-initiated SSO, single logout, encrypted assertions or SP-signed
-  AuthnRequests. `test/saml.test.ts` covers 39 cases with runtime-generated
+  AuthnRequests. `test/saml.test.ts` covers 47 cases with runtime-generated
   self-signed IdP certificates; `docs/security/SAML-SSO.md` and the README,
   env, security and architecture docs describe setup and limits.
 

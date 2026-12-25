@@ -43,7 +43,7 @@ certificate disables the provider rather than guessing.
 | `SAML_NAME_ATTRIBUTE` | no | Attribute carrying the display name. When unset, `displayName`, `name`, `cn`, the `urn:oid:2.16.840.1.113730.3.1.241` OID and the WS-Federation name claim are tried, then the email local part. |
 | `SAML_ROLE_MAP` | no | JSON object of group name to `admin`, `approver` or `viewer`. `owner` is refused. Default `{}`. |
 | `SAML_DEFAULT_ROLE` | no | Role when no mapped group matches. Only `approver` or `viewer` are accepted; default `viewer`. |
-| `SAML_REQUIRED_GROUPS` | no | Comma-separated groups outside which SSO-owned access is removed. |
+| `SAML_REQUIRED_GROUPS` | no | Comma-separated groups a user must belong to for SSO-owned access; a user outside all of them loses SSO-owned access. |
 | `SAML_WORKSPACE` | no | Workspace slug or id SSO grants membership into. Unset leaves membership to the workspace API. |
 | `SAML_METADATA_TTL_SECONDS` | no | Metadata cache lifetime. Default `300`. |
 
@@ -75,7 +75,9 @@ Register the SP with the IdP using the metadata endpoint:
   email attribute or an email-shaped NameID is required to resolve the account).
 - **Signing:** sign the Assertion, the Response, or both. At least one must be
   signed; unsigned assertions are refused. SHA-256 (or stronger) is required;
-  SHA-1 signatures and digests are refused.
+  SHA-1 signatures and digests are refused. The SP metadata advertises
+  `WantAssertionsSigned="false"` because either a signed Assertion or a signed
+  Response is accepted.
 - **Attributes:** send an email attribute, a display-name attribute and a
   groups attribute (or configure the attribute names above).
 
@@ -112,14 +114,16 @@ Every check fails closed; no account or session is created on a refusal.
 7. **Single-use assertion ID.** The assertion ID is inserted into
    `saml_assertions` with a primary key before the account is resolved. A
    second assertion with the same ID — even inside a fresh Response with a new
-   `InResponseTo` — is refused with `401 saml_assertion_replayed`. Expired rows
-   are pruned when the next assertion is claimed.
+   `InResponseTo` — is refused with `401 saml_assertion_replayed`. The ledger
+   row is kept until the assertion's acceptance window closes (its
+   `NotOnOrAfter` plus the 60-second clock skew); expired rows are pruned when
+   the next assertion is claimed.
 8. **Account and role mapping.** The account is resolved by the SAML identity
    (`provider = "saml"`, `provider_user_id = "<IdP entity id>#<NameID>"`), then
    by verified email, then created. Group values map to `admin`, `approver` or
    `viewer` through `SAML_ROLE_MAP`; `owner` is never granted from a claim, a
    hand-set role is never overwritten, and `SAML_REQUIRED_GROUPS` removes
-   SSO-owned access when a user leaves every required group. The membership
+   SSO-owned access when a user is outside every required group. The membership
    grant is recorded in the same `oidc_role_grants` table OIDC uses.
 9. **Session and step-up.** The session is issued through the same
    `issueSession` path as password and OIDC login, with the same
@@ -143,14 +147,14 @@ on the cross-site POST and the ACS refuses with `400`. Local development on
 | Status | Code | Meaning |
 |---|---|---|
 | 404 | `not_found` | SAML is not configured on this deployment. |
-| 400 | `saml_request_invalid` / `bad_request` | Missing `SAMLResponse`/`RelayState`, RelayState/cookie mismatch, or unknown/used/expired state. |
-| 400 | `saml_response_invalid` | Malformed base64/XML, non-Response payload, non-success status, missing/multiple Assertions, or a Response-level field problem. `details.reason` names the check. |
-| 401 | `saml_assertion_invalid` | Signature, digest, issuer, audience, destination, recipient, `InResponseTo`, validity window, duplicate ID or algorithm refusal. `details.reason` is one of `unsigned`, `signature_invalid`, `digest_mismatch`, `reference_mismatch`, `duplicate_id`, `expired`, `not_yet_valid`, `audience_mismatch`, `in_response_to_mismatch`, `recipient_mismatch`, `destination_mismatch`, `issuer_mismatch`, `unsupported_algorithm`, `malformed_signature`, `malformed_assertion`. |
+| 400 | `invalid_request` | Missing `SAMLResponse`/`RelayState`, RelayState/cookie mismatch, unknown/used/expired state, state issued for another provider, or state without a request id. |
+| 400 | `saml_response_invalid` | Malformed base64/XML, non-Response payload, non-success status, missing/multiple Assertions, or a Response-level field problem. `details.reason` is one of `malformed_base64`, `too_large`, `malformed_xml`, `not_a_response`, `malformed_response`, `issue_instant_in_future`, `status_not_success`, `no_assertion`, `multiple_assertions`. |
+| 401 | `saml_assertion_invalid` | Signature, digest, issuer, audience, destination, recipient, `InResponseTo`, validity window, duplicate ID or algorithm refusal. `details.reason` is one of `unsigned`, `signature_invalid`, `digest_mismatch`, `reference_mismatch`, `duplicate_id`, `expired`, `not_yet_valid`, `audience_missing`, `audience_mismatch`, `in_response_to_missing`, `in_response_to_mismatch`, `recipient_missing`, `recipient_mismatch`, `destination_mismatch`, `issuer_mismatch`, `subject_missing`, `subject_confirmation_missing`, `subject_confirmation_invalid`, `issue_instant_in_future`, `unsupported_algorithm`, `malformed_signature`, `malformed_assertion`. |
 | 401 | `saml_assertion_replayed` | The assertion ID was already consumed. |
 | 403 | `saml_email_missing` | The assertion carries no usable email address. |
 | 409 | `saml_workspace_missing` | `SAML_WORKSPACE` does not name an existing workspace. |
 | 502 | `saml_provider_unavailable` | Metadata fetch/parse failed, no signing certificate is available, or the IdP metadata is unusable. |
-| 429 | `rate_limited` | Start or ACS rate limit exceeded (20 starts/min and 60 responses/min per client address). |
+| 429 | `rate_limited` | Start or ACS rate limit exceeded (20 starts/min and 60 responses/min per TCP peer address). Behind a reverse proxy all clients share the proxy's bucket unless the proxy preserves client addresses. |
 
 ## What is not implemented
 
@@ -177,9 +181,12 @@ npm run typecheck
 The suite generates a throwaway self-signed IdP certificate at runtime (no key
 material is committed) and covers the happy path, Response-signed and
 Assertion-signed assertions, RSA and ECDSA signatures, inclusive and exclusive
-canonicalization, whitespace preservation, attribute and role mapping, expired
-/ not-yet-valid / unsigned / wrong-audience / wrong-recipient / wrong-issuer /
-wrong-`InResponseTo` / tampered / duplicate-ID / replayed assertions, RelayState
-replay, metadata URL fetching and caching, and the unconfigured state.
+canonicalization, whitespace preservation, attribute and role mapping,
+`SAML_REQUIRED_GROUPS`, expired / not-yet-valid / unsigned / wrong-audience /
+wrong-recipient / wrong-issuer / wrong-`InResponseTo` / tampered / duplicate-ID
+/ replayed assertions (including replay inside the clock-skew window),
+reference and transform refusals, RelayState replay, secure state-cookie flags,
+metadata URL fetching, redirect refusal, TTL refresh and stale grace, certificate
+rotation, and the unconfigured state.
 
 <!-- evidence: packages/control-plane/test/saml.test.ts -->

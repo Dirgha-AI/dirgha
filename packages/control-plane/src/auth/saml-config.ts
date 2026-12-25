@@ -263,11 +263,15 @@ async function fetchMetadataXml(url: string): Promise<string> {
   try {
     response = await fetch(url, {
       headers: { accept: "application/samlmetadata+xml, application/xml, text/xml" },
+      redirect: "manual",
       signal: AbortSignal.timeout(METADATA_FETCH_TIMEOUT_MS),
     });
   } catch (error) {
     const reason = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network_error";
     throw metadataError(`The SAML IdP metadata endpoint is unreachable (${reason})`);
+  }
+  if (response.status >= 300 && response.status < 400) {
+    throw metadataError("The SAML IdP metadata endpoint redirected; redirects are not followed");
   }
   const text = await response.text();
   if (!response.ok) throw metadataError(`The SAML IdP metadata endpoint returned HTTP ${response.status}`);

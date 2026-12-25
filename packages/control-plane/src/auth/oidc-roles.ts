@@ -41,13 +41,13 @@ export interface AppliedRole {
  */
 export function mapGroupsToRole(groups: string[], config: RoleMappingConfig): RoleMapping {
   const present = new Set(groups);
+  if (config.requiredGroups.length > 0 && !config.requiredGroups.some((group) => present.has(group))) {
+    return { role: null, group: null };
+  }
   let best: { role: Role; group: string } | null = null;
   for (const [group, role] of Object.entries(config.roleMap)) {
     if (!present.has(group)) continue;
     if (best === null || ROLE_RANK[role] > ROLE_RANK[best.role]) best = { role, group };
-  }
-  if (best === null && config.requiredGroups.length > 0 && !groups.some((group) => config.requiredGroups.includes(group))) {
-    return { role: null, group: null };
   }
   return best ?? { role: config.defaultRole, group: null };
 }

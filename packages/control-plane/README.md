@@ -102,7 +102,7 @@ summary — skips are counted separately, never silently absorbed into passes.
 | `SAML_NAME_ATTRIBUTE` | *(auto)* | Attribute carrying the display name; common names and the email local part are tried when unset. |
 | `SAML_ROLE_MAP` | `{}` | JSON object of group name to `admin`, `approver` or `viewer`. `owner` is refused. |
 | `SAML_DEFAULT_ROLE` | `viewer` | Role for an account whose groups match nothing. Only `approver` or `viewer` are accepted. |
-| `SAML_REQUIRED_GROUPS` | *(none)* | Comma-separated groups outside which SSO-owned access is removed. |
+| `SAML_REQUIRED_GROUPS` | *(none)* | Comma-separated groups a user must belong to for SSO-owned access; a user outside all of them loses SSO-owned access. |
 | `SAML_WORKSPACE` | *(none)* | Workspace slug or id SSO grants membership into. Unset leaves membership to the workspace API. |
 | `SAML_METADATA_TTL_SECONDS` | `300` | IdP metadata cache lifetime. |
 | `RESEND_API_KEY` | *(none)* | Enables the lead confirmation email. Unset means the send is skipped and recorded as skipped on the row. |

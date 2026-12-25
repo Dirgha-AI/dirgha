@@ -15,6 +15,7 @@ import { X509Certificate } from "node:crypto";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  SamlProvider,
   loadSamlConfig,
   parseIdpMetadata,
   samlEnabled,
@@ -289,7 +290,7 @@ describe("saml: configuration and metadata", () => {
     assert.equal(parsed.attributes.find((attribute) => attribute.localName === "entityID")?.value, SP_ENTITY_ID);
     assert.match(xml, /AssertionConsumerService/);
     assert.match(xml, /urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST/);
-    assert.match(xml, /WantAssertionsSigned="true"/);
+    assert.match(xml, /WantAssertionsSigned="false"/);
     assert.ok(xml.includes(ACS_URL));
 
     const providers = await api<{ saml: boolean }>(server.baseUrl, "GET", "/api/v1/auth/providers");
@@ -334,6 +335,103 @@ describe("saml: configuration and metadata", () => {
     await server.close();
     stub.closeAllConnections();
     await new Promise<void>((resolve) => stub.close(() => resolve()));
+  });
+
+  it("refuses a metadata URL that redirects", async () => {
+    const key = makeTestKey();
+    const metadataXml = makeIdpMetadataXml({
+      entityId: IDP_ENTITY_ID,
+      ssoUrl: IDP_SSO_URL,
+      certificateBase64: key.certificateBase64,
+    });
+    const stub: Server = createServer((req, res) => {
+      if (req.url === "/redirect") {
+        res.writeHead(302, { location: "/metadata", connection: "close" });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/samlmetadata+xml", connection: "close" });
+      res.end(metadataXml);
+    });
+    await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", () => resolve()));
+    const baseUrl = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+    const saml = loadSamlConfig({
+      SAML_ENTITY_ID: SP_ENTITY_ID,
+      SAML_ACS_URL: ACS_URL,
+      SAML_IDP_METADATA_URL: `${baseUrl}/redirect`,
+    } as NodeJS.ProcessEnv);
+    const server = await startTestServer({ saml });
+    const response = await fetch(`${server.baseUrl}/api/auth/saml`, { redirect: "manual" });
+    assert.equal(response.status, 502);
+    const body = await response.json();
+    assert.equal(errorCode(body), "saml_provider_unavailable");
+    assert.match(errorMessage(body), /redirect/i);
+    await server.close();
+    stub.closeAllConnections();
+    await new Promise<void>((resolve) => stub.close(() => resolve()));
+  });
+
+  it("refreshes metadata after the TTL and serves stale metadata only within the grace window", async () => {
+    const key = makeTestKey();
+    const metadataXml = makeIdpMetadataXml({
+      entityId: IDP_ENTITY_ID,
+      ssoUrl: IDP_SSO_URL,
+      certificateBase64: key.certificateBase64,
+    });
+    let fetches = 0;
+    let fail = false;
+    const stub: Server = createServer((_req, res) => {
+      fetches += 1;
+      if (fail) {
+        res.writeHead(503, { connection: "close" });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/samlmetadata+xml", connection: "close" });
+      res.end(metadataXml);
+    });
+    await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", () => resolve()));
+    const baseUrl = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+    const provider = new SamlProvider(
+      loadSamlConfig({
+        SAML_ENTITY_ID: SP_ENTITY_ID,
+        SAML_ACS_URL: ACS_URL,
+        SAML_IDP_METADATA_URL: `${baseUrl}/metadata`,
+        SAML_METADATA_TTL_SECONDS: "1",
+      } as NodeJS.ProcessEnv),
+    );
+
+    const first = await provider.metadata(1_000);
+    assert.equal(first.entityId, IDP_ENTITY_ID);
+    assert.equal(fetches, 1);
+    await provider.metadata(1_500);
+    assert.equal(fetches, 1, "metadata inside the TTL is cached");
+
+    fail = true;
+    const stale = await provider.metadata(2_000);
+    assert.equal(stale.entityId, IDP_ENTITY_ID);
+    assert.equal(fetches, 2, "metadata is refetched after the TTL");
+    await assert.rejects(() => provider.metadata(1_000 + 3_600_001), /unavailable|HTTP 503/);
+
+    stub.closeAllConnections();
+    await new Promise<void>((resolve) => stub.close(() => resolve()));
+  });
+
+  it("accepts a signature from either configured certificate during rotation", async () => {
+    const oldKey = makeTestKey();
+    const newKey = makeTestKey();
+    const saml = loadSamlConfig({
+      SAML_ENTITY_ID: SP_ENTITY_ID,
+      SAML_ACS_URL: ACS_URL,
+      SAML_IDP_METADATA_XML: makeIdpMetadataXml({ entityId: IDP_ENTITY_ID, ssoUrl: IDP_SSO_URL }),
+      SAML_IDP_CERTIFICATE: `${oldKey.certificatePem}\n${newKey.certificatePem}`,
+    } as NodeJS.ProcessEnv);
+    const server = await startTestServer({ saml });
+    const first = await signIn(server, oldKey);
+    assert.equal(first.finished.status, 303, JSON.stringify(first.finished.body));
+    const second = await signIn(server, newKey);
+    assert.equal(second.finished.status, 303, JSON.stringify(second.finished.body));
+    await server.close();
   });
 
   it("fails closed when the metadata URL is unreachable", async () => {
@@ -513,6 +611,19 @@ describe("saml: happy path", () => {
     await server.close();
   });
 
+  it("sets the state cookie SameSite=None and Secure when secure cookies are enabled", async () => {
+    const key = makeTestKey();
+    const server = await startTestServer({ saml: configuredSaml(key), secureCookies: true });
+    const response = await fetch(`${server.baseUrl}/api/auth/saml`, { redirect: "manual" });
+    assert.equal(response.status, 303);
+    const cookie = response.headers.getSetCookie?.().find((header) => header.startsWith("dirgha_oauth="));
+    assert.ok(cookie);
+    assert.match(cookie, /HttpOnly/);
+    assert.match(cookie, /Secure/);
+    assert.match(cookie, /SameSite=None/);
+    await server.close();
+  });
+
   it("maps groups to roles and re-applies them on the next sign-in", async () => {
     const key = makeTestKey();
     const server = await startTestServer({ saml: configuredSaml(key, { workspaceSlug: "acme" }) });
@@ -533,6 +644,30 @@ describe("saml: happy path", () => {
     assert.equal(third.finished.status, 303, JSON.stringify(third.finished.body));
     assert.equal(server.repo.memberRole(workspaceId, user.id), "viewer");
 
+    await server.close();
+  });
+
+  it("removes SSO-owned access when a user is outside SAML_REQUIRED_GROUPS", async () => {
+    const key = makeTestKey();
+    const server = await startTestServer({
+      saml: configuredSaml(key, { workspaceSlug: "acme", requiredGroups: ["dirgha-approvers"] }),
+    });
+    const owner = await registerUser(server, "owner@example.com");
+    const workspaceId = await createWorkspaceFor(server, owner, "Acme", "acme");
+
+    const denied = await signIn(server, key, { groups: ["dirgha-admins"] });
+    assert.equal(denied.finished.status, 303, JSON.stringify(denied.finished.body));
+    const user = server.repo.userByEmail("ada@example.com");
+    assert.ok(user);
+    assert.equal(server.repo.memberRole(workspaceId, user.id), undefined);
+
+    const allowed = await signIn(server, key, { groups: ["dirgha-approvers"] });
+    assert.equal(allowed.finished.status, 303, JSON.stringify(allowed.finished.body));
+    assert.equal(server.repo.memberRole(workspaceId, user.id), "approver");
+
+    const removed = await signIn(server, key, { groups: ["dirgha-admins"] });
+    assert.equal(removed.finished.status, 303, JSON.stringify(removed.finished.body));
+    assert.equal(server.repo.memberRole(workspaceId, user.id), undefined);
     await server.close();
   });
 
@@ -753,6 +888,56 @@ describe("saml: assertion validation", () => {
     await server.close();
   });
 
+  it("rejects a replay inside the clock-skew window after NotOnOrAfter", async () => {
+    const key = makeTestKey();
+    const server = await startTestServer({ saml: configuredSaml(key) });
+    const now = Date.now();
+    const expiredBy30s = new Date(now - 30_000).toISOString();
+    const options = {
+      assertionId: "_skew_replay_assertion",
+      conditionsNotBefore: new Date(now - 120_000).toISOString(),
+      conditionsNotOnOrAfter: expiredBy30s,
+      subjectNotOnOrAfter: expiredBy30s,
+    };
+    const first = await signIn(server, key, options);
+    assert.equal(first.finished.status, 303, JSON.stringify(first.finished.body));
+    const second = await signIn(server, key, options);
+    assert.equal(second.finished.status, 401);
+    assert.equal(errorCode(second.finished.body), "saml_assertion_replayed");
+    await server.close();
+  });
+
+  it("refuses a signature that references another element or uses an unknown transform", async () => {
+    const key = makeTestKey();
+    const server = await startTestServer({ saml: configuredSaml(key) });
+    const reference = await signIn(server, key, {
+      tamper: (xml) => xml.replace(/URI="#_assertion_[^"]+"/, 'URI="#_other"'),
+    });
+    assert.equal(reference.finished.status, 401);
+    assert.equal(errorReason(reference.finished.body), "reference_mismatch");
+
+    const transform = await signIn(server, key, {
+      tamper: (xml) =>
+        xml.replace(
+          "http://www.w3.org/2000/09/xmldsig#enveloped-signature",
+          "http://www.w3.org/2001/10/xml-exc-c14n#WithComments",
+        ),
+    });
+    assert.equal(transform.finished.status, 401);
+    assert.equal(errorReason(transform.finished.body), "unsupported_algorithm");
+
+    const comments = await signIn(server, key, {
+      tamper: (xml) =>
+        xml.replace(
+          "http://www.w3.org/2001/10/xml-exc-c14n#",
+          "http://www.w3.org/2001/10/xml-exc-c14n#WithComments",
+        ),
+    });
+    assert.equal(comments.finished.status, 401);
+    assert.equal(errorReason(comments.finished.body), "unsupported_algorithm");
+    await server.close();
+  });
+
   it("consumes RelayState once and requires the browser cookie to match", async () => {
     const key = makeTestKey();
     const server = await startTestServer({ saml: configuredSaml(key) });
@@ -805,6 +990,13 @@ describe("saml: XML parser, canonicalizer and XMLDSig", () => {
       /DTD or entity/,
     );
     assert.throws(() => parseXml("<foo>&unknown;</foo>"), /Unknown XML entity/);
+  });
+
+  it("normalizes literal attribute whitespace but keeps character references", () => {
+    const parsed = parseXml(`<foo a="x\ty\nz" b="x&#x9;y&#xA;z"/>`);
+    const value = (name: string) => parsed.attributes.find((attribute) => attribute.name === name)?.value;
+    assert.equal(value("a"), "x y z");
+    assert.equal(value("b"), "x\ty\nz");
   });
 
   it("canonicalizes attributes and namespaces deterministically", () => {

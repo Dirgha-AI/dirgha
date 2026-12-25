@@ -95,7 +95,7 @@ export function buildSpMetadataXml(input: { entityId: string; acsUrl: string }):
   return (
     `<?xml version="1.0" encoding="UTF-8"?>` +
     `<md:EntityDescriptor xmlns:md="${SAML_METADATA_NS}" entityID="${escapeXmlAttribute(input.entityId)}">` +
-    `<md:SPSSODescriptor AuthnRequestsSigned="false" WantAssertionsSigned="true"` +
+    `<md:SPSSODescriptor AuthnRequestsSigned="false" WantAssertionsSigned="false"` +
     ` protocolSupportEnumeration="${SAML_PROTOCOL_NS}">` +
     `<md:NameIDFormat>${SAML_NAMEID_EMAIL}</md:NameIDFormat>` +
     `<md:AssertionConsumerService Binding="${SAML_BINDING_POST}"` +
@@ -117,12 +117,13 @@ function parseSamlTimestamp(
   value: string | undefined,
   label: string,
   error: (reason: string, message: string) => ApiError,
+  malformedReason: string,
 ): number {
   if (!value || !SAML_TIME_PATTERN.test(value)) {
-    throw error("malformed_assertion", `${label} is not a valid SAML timestamp`);
+    throw error(malformedReason, `${label} is not a valid SAML timestamp`);
   }
   const parsed = Date.parse(value);
-  if (!Number.isFinite(parsed)) throw error("malformed_assertion", `${label} is not a valid SAML timestamp`);
+  if (!Number.isFinite(parsed)) throw error(malformedReason, `${label} is not a valid SAML timestamp`);
   return parsed;
 }
 
@@ -233,7 +234,12 @@ export function validateSamlResponse(input: ValidateSamlResponseInput): Validate
   }
   const responseIssueInstant = attributeValue(response, "IssueInstant");
   if (!responseIssueInstant) throw responseInvalid("malformed_response", "The SAML Response has no IssueInstant");
-  const responseIssuedMs = parseSamlTimestamp(responseIssueInstant, "Response IssueInstant", responseInvalid);
+  const responseIssuedMs = parseSamlTimestamp(
+    responseIssueInstant,
+    "Response IssueInstant",
+    responseInvalid,
+    "malformed_response",
+  );
   if (responseIssuedMs > nowMs + skewMs) {
     throw responseInvalid("issue_instant_in_future", "The SAML Response was issued in the future");
   }
@@ -300,7 +306,12 @@ export function validateSamlResponse(input: ValidateSamlResponseInput): Validate
   }
   const assertionIssueInstant = attributeValue(assertion, "IssueInstant");
   if (!assertionIssueInstant) throw assertionInvalid("malformed_assertion", "The SAML Assertion has no IssueInstant");
-  const assertionIssuedMs = parseSamlTimestamp(assertionIssueInstant, "Assertion IssueInstant", assertionInvalid);
+  const assertionIssuedMs = parseSamlTimestamp(
+    assertionIssueInstant,
+    "Assertion IssueInstant",
+    assertionInvalid,
+    "malformed_assertion",
+  );
   if (assertionIssuedMs > nowMs + skewMs) {
     throw assertionInvalid("issue_instant_in_future", "The SAML Assertion was issued in the future");
   }
@@ -342,11 +353,17 @@ export function validateSamlResponse(input: ValidateSamlResponseInput): Validate
         attributeValue(data, "NotOnOrAfter"),
         "SubjectConfirmationData NotOnOrAfter",
         assertionInvalid,
+        "malformed_assertion",
       );
       if (nowMs >= notOnOrAfter + skewMs) throw assertionInvalid("expired", "The SAML Assertion has expired");
       const notBeforeRaw = attributeValue(data, "NotBefore");
       if (notBeforeRaw !== undefined) {
-        const notBefore = parseSamlTimestamp(notBeforeRaw, "SubjectConfirmationData NotBefore", assertionInvalid);
+        const notBefore = parseSamlTimestamp(
+          notBeforeRaw,
+          "SubjectConfirmationData NotBefore",
+          assertionInvalid,
+          "malformed_assertion",
+        );
         if (nowMs + skewMs < notBefore) throw assertionInvalid("not_yet_valid", "The SAML Assertion is not valid yet");
       }
       confirmationExpiryMs = notOnOrAfter;
@@ -367,13 +384,18 @@ export function validateSamlResponse(input: ValidateSamlResponseInput): Validate
   const conditions = singleAssertionChild(assertion, "Conditions", assertionInvalid);
   const notBeforeRaw = attributeValue(conditions, "NotBefore");
   if (notBeforeRaw !== undefined) {
-    const notBefore = parseSamlTimestamp(notBeforeRaw, "Conditions NotBefore", assertionInvalid);
+    const notBefore = parseSamlTimestamp(notBeforeRaw, "Conditions NotBefore", assertionInvalid, "malformed_assertion");
     if (nowMs + skewMs < notBefore) throw assertionInvalid("not_yet_valid", "The SAML Assertion is not valid yet");
   }
   const conditionsNotOnOrAfterRaw = attributeValue(conditions, "NotOnOrAfter");
   let conditionsExpiryMs: number | null = null;
   if (conditionsNotOnOrAfterRaw !== undefined) {
-    conditionsExpiryMs = parseSamlTimestamp(conditionsNotOnOrAfterRaw, "Conditions NotOnOrAfter", assertionInvalid);
+    conditionsExpiryMs = parseSamlTimestamp(
+      conditionsNotOnOrAfterRaw,
+      "Conditions NotOnOrAfter",
+      assertionInvalid,
+      "malformed_assertion",
+    );
     if (nowMs >= conditionsExpiryMs + skewMs) throw assertionInvalid("expired", "The SAML Assertion has expired");
   }
   const restrictions = childElements(conditions, SAML_ASSERTION_NS, "AudienceRestriction");
@@ -386,7 +408,7 @@ export function validateSamlResponse(input: ValidateSamlResponseInput): Validate
       throw assertionInvalid("audience_mismatch", "The SAML Assertion audience does not include this service provider");
     }
   }
-  const expiresAtMs = Math.max(confirmationExpiryMs, conditionsExpiryMs ?? confirmationExpiryMs);
+  const expiresAtMs = Math.max(confirmationExpiryMs, conditionsExpiryMs ?? confirmationExpiryMs) + skewMs;
 
   const authnStatements = childElements(assertion, SAML_ASSERTION_NS, "AuthnStatement");
   const sessionIndex = authnStatements.length > 0 ? attributeValue(authnStatements[0] as XmlElement, "SessionIndex") ?? null : null;

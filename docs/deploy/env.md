@@ -89,7 +89,7 @@ id, the ACS URL and either an IdP metadata URL or inline metadata XML exist; see
 | `SAML_NAME_ATTRIBUTE` | no | auto | no | Attribute carrying the display name. |
 | `SAML_ROLE_MAP` | no | `{}` | no | JSON object of group name to `admin`, `approver` or `viewer`. `owner` is refused. |
 | `SAML_DEFAULT_ROLE` | no | `viewer` | no | Role when no mapped group matches; only `approver` or `viewer`. |
-| `SAML_REQUIRED_GROUPS` | no | none | no | Comma-separated groups outside which SSO-owned access is removed. |
+| `SAML_REQUIRED_GROUPS` | no | none | no | Comma-separated groups a user must belong to for SSO-owned access; a user outside all of them loses SSO-owned access. |
 | `SAML_WORKSPACE` | no | none | no | Workspace slug or id SSO grants membership into. |
 | `SAML_METADATA_TTL_SECONDS` | no | `300` | no | IdP metadata cache lifetime. |
 

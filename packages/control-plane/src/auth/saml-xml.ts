@@ -307,7 +307,10 @@ class XmlParser {
       const rawValue = this.input.slice(this.index, end);
       if (rawValue.includes("<")) throw new XmlSecurityError("invalid_xml", `Attribute ${attrName} contains "<"`);
       this.index = end + 1;
-      rawAttrs.push({ name: attrName, value: decodeEntities(normalizeLineEndings(rawValue)) });
+      rawAttrs.push({
+        name: attrName,
+        value: decodeEntities(normalizeLineEndings(rawValue).replace(/[\t\n]/g, " ")),
+      });
     }
 
     const rawNames = new Set<string>();
