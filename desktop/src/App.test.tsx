@@ -14,6 +14,7 @@ import type {
   Approval,
   Automation,
   AutomationRun,
+  ConnectionInfo,
   DiagnosticsSnapshot,
   Event,
   ExecutionSecurityProfile,
@@ -150,6 +151,101 @@ const desktopSettings: SettingsSnapshot = {
   ],
 };
 
+const defaultProviderConnections: ConnectionInfo[] = [
+  {
+    id: "openai",
+    label: "OpenAI",
+    providerName: "openai",
+    adapter: "openai_compat",
+    apiBase: "https://api.openai.com/v1",
+    apiKeyEnv: "OPENAI_API_KEY",
+    modelCatalog: "openai",
+    manualModels: [],
+    manualModelEntries: [],
+    configured: true,
+    credentialSource: "environment",
+    local: false,
+    enabled: true,
+    explicit: false,
+  },
+  {
+    id: "anthropic",
+    label: "Anthropic",
+    providerName: "anthropic",
+    adapter: "anthropic",
+    apiBase: "https://api.anthropic.com",
+    apiKeyEnv: "ANTHROPIC_API_KEY",
+    modelCatalog: "anthropic",
+    manualModels: [],
+    manualModelEntries: [],
+    configured: false,
+    credentialSource: "missing",
+    local: false,
+    enabled: true,
+    explicit: false,
+  },
+];
+
+const freshProviderConnections: ConnectionInfo[] = [
+  {
+    id: "openai",
+    label: "OpenAI",
+    providerName: "openai",
+    adapter: "openai_compat",
+    apiBase: "https://api.openai.com/v1",
+    apiKeyEnv: "OPENAI_API_KEY",
+    modelCatalog: "openai",
+    manualModels: [],
+    manualModelEntries: [],
+    configured: false,
+    credentialSource: "missing",
+    local: false,
+    enabled: true,
+    explicit: false,
+  },
+  {
+    id: "ollama",
+    label: "Ollama",
+    providerName: "ollama",
+    adapter: "openai_compat",
+    apiBase: "http://localhost:11434/v1",
+    apiKeyEnv: "OLLAMA_API_KEY",
+    modelCatalog: "auto",
+    manualModels: [],
+    manualModelEntries: [],
+    configured: true,
+    credentialSource: "not_required",
+    local: true,
+    enabled: true,
+    explicit: false,
+  },
+];
+
+const freshSettingsState: SettingsSnapshot = {
+  ...desktopSettings,
+  providers: [
+    {
+      id: "openai",
+      name: "openai",
+      label: "OpenAI",
+      configured: false,
+      credentialSource: "missing",
+      apiBase: null,
+      local: false,
+    },
+    {
+      id: "ollama",
+      name: "ollama",
+      label: "Ollama",
+      configured: true,
+      credentialSource: "not_required",
+      apiBase: "http://localhost:11434/v1",
+      local: true,
+    },
+  ],
+  models: desktopSettings.models.map((model) => ({ ...model })),
+};
+
 const SKILL_ID = "sk_0123456789abcdef01234567";
 const VERIFY_SKILL_ID = "sk_89abcdef0123456701234567";
 const CREATOR_SKILL_ID = "sk_111111111111111111111111";
@@ -264,6 +360,9 @@ class TestRuntime implements ClientRuntime {
     providers: desktopSettings.providers.map((provider) => ({ ...provider })),
     models: desktopSettings.models.map((model) => ({ ...model })),
   };
+  providerConnections: ConnectionInfo[] = defaultProviderConnections.map(
+    (connection) => ({ ...connection }),
+  );
   private automationStatus: Automation["status"] = "enabled";
   private goalState: Goal | null;
   private goalOutcomeState: GoalOutcome | null;
@@ -302,40 +401,7 @@ class TestRuntime implements ClientRuntime {
     switch (method) {
       case "provider/list":
         return {
-          connections: [
-            {
-              id: "openai",
-              label: "OpenAI",
-              providerName: "openai",
-              adapter: "openai_compat",
-              apiBase: "https://api.openai.com/v1",
-              apiKeyEnv: "OPENAI_API_KEY",
-              modelCatalog: "openai",
-              manualModels: [],
-              manualModelEntries: [],
-              configured: true,
-              credentialSource: "environment",
-              local: false,
-              enabled: true,
-              explicit: false,
-            },
-            {
-              id: "anthropic",
-              label: "Anthropic",
-              providerName: "anthropic",
-              adapter: "anthropic",
-              apiBase: "https://api.anthropic.com",
-              apiKeyEnv: "ANTHROPIC_API_KEY",
-              modelCatalog: "anthropic",
-              manualModels: [],
-              manualModelEntries: [],
-              configured: false,
-              credentialSource: "missing",
-              local: false,
-              enabled: true,
-              explicit: false,
-            },
-          ],
+          connections: this.providerConnections,
           templates: [
             {
               name: "openai",
@@ -407,46 +473,41 @@ class TestRuntime implements ClientRuntime {
       case "provider/upsert": {
         const request = params as MethodParams["provider/upsert"];
         const connection = request.connection;
+        const saved: ConnectionInfo = {
+          id: connection.id,
+          label: connection.label ?? connection.id,
+          providerName: connection.template ?? "custom",
+          adapter: connection.adapter ?? "openai_compat",
+          apiBase: connection.apiBase ?? null,
+          apiKeyEnv: connection.apiKeyEnv ?? null,
+          modelCatalog:
+            connection.modelCatalog === "auto" ||
+            connection.modelCatalog === undefined
+              ? "openrouter"
+              : connection.modelCatalog,
+          manualModels: (connection.manualModels ?? []).map((entry) =>
+            typeof entry === "string" ? entry : entry.id,
+          ),
+          manualModelEntries: [],
+          configured: Boolean(connection.apiKey || connection.apiKeyEnv),
+          credentialSource: connection.apiKey
+            ? "credential_store"
+            : "environment",
+          local: false,
+          enabled: connection.enabled ?? true,
+          explicit: true,
+        };
+        const index = this.providerConnections.findIndex(
+          (candidate) => candidate.id === saved.id,
+        );
+        this.providerConnections =
+          index === -1
+            ? [...this.providerConnections, saved]
+            : this.providerConnections.map((candidate, position) =>
+                position === index ? saved : candidate,
+              );
         return {
-          connections: [
-            {
-              id: "openai",
-              label: "OpenAI",
-              providerName: "openai",
-              adapter: "openai_compat",
-              apiBase: "https://api.openai.com/v1",
-              apiKeyEnv: "OPENAI_API_KEY",
-              modelCatalog: "openai",
-              manualModels: [],
-              manualModelEntries: [],
-              configured: true,
-              credentialSource: "environment",
-              local: false,
-              enabled: true,
-              explicit: false,
-            },
-            {
-              id: connection.id,
-              label: connection.label ?? connection.id,
-              providerName: connection.template ?? "custom",
-              adapter: connection.adapter ?? "openai_compat",
-              apiBase: connection.apiBase ?? null,
-              apiKeyEnv: connection.apiKeyEnv ?? null,
-              modelCatalog:
-                connection.modelCatalog === "auto" ||
-                connection.modelCatalog === undefined
-                  ? "openrouter"
-                  : connection.modelCatalog,
-              manualModels: connection.manualModels ?? [],
-              configured: Boolean(connection.apiKey || connection.apiKeyEnv),
-              credentialSource: connection.apiKey
-                ? "credential_store"
-                : "environment",
-              local: false,
-              enabled: connection.enabled ?? true,
-              explicit: true,
-            },
-          ],
+          connections: this.providerConnections,
           templates: [],
           configPath: "/tmp/deepcode_config.json",
           credentialPath: "/tmp/credentials.json",
@@ -992,17 +1053,36 @@ class TestRuntime implements ClientRuntime {
       }
       case "turn/retry": {
         const request = params as MethodParams["turn/retry"];
+        const original =
+          this.events
+            .map((event) => event.payload.turn as unknown as Turn | undefined)
+            .find((candidate) => candidate?.id === request.turnId) ??
+          failedTurn;
+        const currentThread = this.threadState.find(
+          (candidate) => candidate.id === original.threadId,
+        );
+        const frozen = original.executionProfile;
+        const resolved =
+          request.useCurrentSelection && currentThread && frozen
+            ? {
+                ...frozen,
+                connectionId:
+                  currentThread.connectionId ?? frozen.connectionId,
+                modelId: currentThread.model ?? frozen.modelId,
+              }
+            : frozen;
         return {
           turn: {
-            ...failedTurn,
+            ...original,
             id: "turn-retry",
-            ordinal: failedTurn.ordinal + 1,
+            ordinal: original.ordinal + 1,
             status: "queued",
             stopReason: null,
             errorCode: null,
             errorMessage: null,
             startedAt: null,
             completedAt: null,
+            ...(resolved ? { executionProfile: resolved } : {}),
           },
           items: [],
           approvals: [],
@@ -1685,6 +1765,40 @@ const failedRecoveryEvents: Event[] = [
   },
 ];
 
+const failedProviderTurn: Turn = {
+  ...failedTurn,
+  id: "turn-failed-provider",
+  status: "failed",
+  stopReason: "error",
+  errorCode: "AGENT_EXECUTION_ERROR",
+  errorMessage: "LLM connection 'openai' is disabled or has no credential",
+  executionProfile: {
+    connectionId: "openai",
+    providerName: "openai",
+    adapter: "openai_compat",
+    modelId: "openai/gpt-4o-mini",
+    contextWindow: 128000,
+    maxOutputTokens: 16384,
+    maxTokens: 8192,
+    temperature: 0.1,
+    reasoningEffort: null,
+    configRevision: "rev-test-1",
+  },
+};
+
+const failedProviderEvents: Event[] = [
+  {
+    eventId: "event-failed-provider",
+    sequence: 1,
+    type: "turn.recovered",
+    threadId: thread.id,
+    turnId: failedProviderTurn.id,
+    itemId: null,
+    timestamp: failedProviderTurn.completedAt ?? "2026-07-16T00:00:04Z",
+    payload: { turn: failedProviderTurn as unknown as JsonValue },
+  },
+];
+
 const runningEvents: Event[] = [
   {
     eventId: "event-running-turn",
@@ -1879,13 +1993,15 @@ describe("desktop command center", () => {
   it("mounts the first-run checklist with persisted skip and keeps the main UI usable", async () => {
     const runtime = new TestRuntime();
     runtime.settingsState = {
-      ...runtime.settingsState,
-      providers: runtime.settingsState.providers.map((provider) => ({
+      ...freshSettingsState,
+      providers: freshSettingsState.providers.map((provider) => ({
         ...provider,
-        configured: false,
       })),
-      models: [],
+      models: freshSettingsState.models.map((model) => ({ ...model })),
     };
+    runtime.providerConnections = freshProviderConnections.map((connection) => ({
+      ...connection,
+    }));
     const { unmount } = render(<App runtime={runtime} />);
 
     expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
@@ -1963,6 +2079,81 @@ describe("desktop command center", () => {
     await waitFor(() =>
       expect(screen.queryByText("Get to your first Turn")).toBeNull(),
     );
+  });
+
+  it("does not mark the provider step done on a fresh profile with no usable provider", async () => {
+    const runtime = new TestRuntime();
+    runtime.settingsState = {
+      ...freshSettingsState,
+      providers: freshSettingsState.providers.map((provider) => ({
+        ...provider,
+      })),
+      models: freshSettingsState.models.map((model) => ({ ...model })),
+    };
+    runtime.providerConnections = freshProviderConnections.map((connection) => ({
+      ...connection,
+    }));
+    render(<App runtime={runtime} />);
+
+    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+    expect(screen.getByText("0 of 3")).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", {
+        name: "Connect a model or Ollama to begin.",
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Done")).toBeNull();
+  });
+
+  it("marks the provider step done once a credential is configured", async () => {
+    const runtime = new TestRuntime();
+    runtime.settingsState = {
+      ...freshSettingsState,
+      providers: freshSettingsState.providers.map((provider) => ({
+        ...provider,
+      })),
+      models: freshSettingsState.models.map((model) => ({ ...model })),
+    };
+    runtime.providerConnections = freshProviderConnections.map((connection) => ({
+      ...connection,
+    }));
+    render(<App runtime={runtime} />);
+    expect(await screen.findByText("0 of 3")).toBeTruthy();
+    await waitFor(() => expect(runtime.calls).toContain("provider/list"));
+    expect(screen.getByText("0 of 3")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 15_000 },
+    );
+    runtime.providerConnections = freshProviderConnections.map((connection) =>
+      connection.id === "openai"
+        ? {
+            ...connection,
+            configured: true,
+            credentialSource: "credential_store",
+            explicit: true,
+          }
+        : { ...connection },
+    );
+    runtime.settingsState = {
+      ...runtime.settingsState,
+      configRevision: "rev-test-2",
+    };
+    act(() =>
+      runtime.notifications.forEach((receive) =>
+        receive({
+          jsonrpc: "2.0",
+          method: "settings.changed",
+          params: { configRevision: "rev-test-2" },
+        }),
+      ),
+    );
+
+    await waitFor(() => expect(screen.getByText("1 of 3")).toBeTruthy());
+    expect(screen.getByText("Done")).toBeTruthy();
   });
 
   it("reaches the updates card from the App shell settings dialog", async () => {
@@ -3845,8 +4036,56 @@ describe("desktop command center", () => {
         ?.params,
     ).toEqual({
       turnId: failedTurn.id,
-      useCurrentSelection: false,
+      useCurrentSelection: true,
     });
+  });
+
+  it("retries a failed provider turn with the Session's current model", async () => {
+    const runtime = new TestRuntime([project], [thread], failedProviderEvents);
+    runtime.providerConnections = [
+      ...defaultProviderConnections.map((connection) => ({ ...connection })),
+      { ...freshProviderConnections[1] },
+    ];
+    render(<App runtime={runtime} />);
+
+    expect(
+      await screen.findByText(
+        "LLM connection 'openai' is disabled or has no credential",
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Session model/ }),
+    );
+    fireEvent.change(await screen.findByLabelText("Connection"), {
+      target: { value: "ollama" },
+    });
+    fireEvent.click(
+      await screen.findByRole("option", { name: /gpt-5-mini/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => {
+      expect(
+        runtime.requests.find(
+          (request) => request.method === "thread/execution/update",
+        )?.params,
+      ).toMatchObject({
+        threadId: thread.id,
+        connectionId: "ollama",
+        model: "gpt-5-mini",
+      });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(runtime.calls).toContain("turn/retry"));
+    expect(
+      runtime.requests.find((request) => request.method === "turn/retry")
+        ?.params,
+    ).toEqual({
+      turnId: failedProviderTurn.id,
+      useCurrentSelection: true,
+    });
+    expect(await screen.findByText("ollama")).toBeTruthy();
   });
 
   it("presents legacy Turn items in their durable ordinal order", async () => {

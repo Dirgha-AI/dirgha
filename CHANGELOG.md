@@ -173,6 +173,24 @@
 
 ### Fixed
 
+- **First-run provider step no longer reports Done without a usable provider, and Retry uses the Session's current model (#478).**
+  The desktop checklist derived provider readiness from the legacy
+  `settings/read` provider/model view, whose model catalog is always populated
+  and whose built-in local templates (Ollama, vLLM) report `configured: true`
+  even when nothing is listening; a fresh profile therefore showed
+  "Connect a model provider — Done" and "Open a folder to begin." before its
+  first Turn failed with `LLM connection 'openai' is disabled or has no
+  credential`. `desktop/src/features/onboarding/providerReadiness.ts` now reads
+  the connection catalog (`provider/list`) and counts a connection only when it
+  has a stored, environment, legacy-config or OAuth credential, is an
+  explicitly saved local connection, or is the local connection the Session
+  selected; the launchpad prompts to connect a model until then.
+  `turn/retry` now sends `useCurrentSelection: true`, so Retry after
+  configuring a provider or picking a model resolves the Session's current
+  selection instead of replaying the failed Turn's frozen profile. Regression
+  tests cover the fresh profile, configuring a credential, the readiness
+  helper and the Retry request.
+
 - **Round 2 desktop contrast, navigation, recovery and focus.** All seven
   palettes now provide at least 3:1 functional-control borders against every
   opaque palette surface. Destinations are grouped without changing existing

@@ -115,9 +115,27 @@ export function createScreenshotRuntime(scene: ScreenshotScene): ClientRuntime {
           return respond({ proofs: [] });
         case "provider/list":
           return respond({
-            connections: [],
+            connections: data.settings.providers.map((provider) => ({
+              id: provider.id ?? provider.name,
+              label: provider.label,
+              providerName: provider.name,
+              adapter: "openai_compat",
+              apiBase: provider.apiBase,
+              apiKeyEnv: null,
+              modelCatalog: "auto",
+              manualModels: [],
+              manualModelEntries: [],
+              configured: provider.configured,
+              credentialSource:
+                provider.credentialSource === "config"
+                  ? "credential_store"
+                  : provider.credentialSource,
+              local: provider.local,
+              enabled: true,
+              explicit: false,
+            })),
             templates: [],
-            configPath: settings.configPath,
+            configPath: data.settings.configPath,
             credentialPath: "/home/dirgha/.dirgha/credentials.json",
           });
         case "savvy/status":

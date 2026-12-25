@@ -109,6 +109,31 @@ export class FakeShellRuntime implements ClientRuntime {
       }
       case "settings/read":
         return { settings: this.settingsState } as MethodResults[M];
+      case "provider/list":
+        return {
+          connections: this.settingsState.providers.map((provider) => ({
+            id: provider.id ?? provider.name,
+            label: provider.label,
+            providerName: provider.name,
+            adapter: "openai_compat",
+            apiBase: provider.apiBase,
+            apiKeyEnv: null,
+            modelCatalog: "auto",
+            manualModels: [],
+            manualModelEntries: [],
+            configured: provider.configured,
+            credentialSource:
+              provider.credentialSource === "config"
+                ? "credential_store"
+                : provider.credentialSource,
+            local: provider.local,
+            enabled: true,
+            explicit: false,
+          })),
+          templates: [],
+          configPath: this.settingsState.configPath,
+          credentialPath: "/tmp/dirgha-desktop-e2e-credentials.json",
+        } as unknown as MethodResults[M];
       case "settings/update":
         return { settings: this.settingsState } as MethodResults[M];
       case "diagnostics/read":
