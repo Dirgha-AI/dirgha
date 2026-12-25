@@ -379,7 +379,50 @@ describe("permissions and enable/disable", () => {
       ["tools:provide", "filesystem:read"],
       ["tools:provide", "filesystem:read"],
     ]);
-    expect(screen.getByRole("switch", { name: "Disable Review tools" })).toBe(document.activeElement);
+    await waitFor(() => expect(
+      screen.getByRole("switch", { name: "Disable Review tools" }),
+    ).toBe(document.activeElement));
+  });
+
+  it("replays the same enable consent after a retry itself fails", async () => {
+    const registry = new FakeRegistry();
+    registry.extensions = [installed()];
+    registry.enableError = new Error("initial host failure");
+    await renderPage(registry);
+    const trigger = screen.getByRole("switch", { name: "Enable Review tools" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const confirm = within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Enable extension" });
+    confirm.focus();
+    fireEvent.click(confirm);
+    const alert = await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement).toBe(alert));
+
+    registry.enableError = new Error("retry host failure");
+    const failedRetry = within(alert).getByRole("button", { name: "Try again" });
+    failedRetry.focus();
+    fireEvent.click(failedRetry);
+    await screen.findByText(/Enabling “Review tools” failed: retry host failure/);
+    // An explicit Retry replays the original acknowledgement, not a new consent dialog.
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => expect(failedRetry.getAttribute("aria-disabled")).toBeNull());
+    expect(document.activeElement).toBe(failedRetry);
+
+    registry.enableError = null;
+    const retry = within(screen.getByRole("alert")).getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(registry.calls.filter((call) => call === "set-enabled:acme.review-tools:true")).toHaveLength(3);
+    expect(registry.acknowledged).toEqual([
+      ["tools:provide", "filesystem:read"],
+      ["tools:provide", "filesystem:read"],
+      ["tools:provide", "filesystem:read"],
+    ]);
+    await waitFor(() => expect(
+      screen.getByRole("switch", { name: "Disable Review tools" }),
+    ).toBe(document.activeElement));
   });
 
   it("does not infer permission denial from registry host unavailability", async () => {
@@ -516,7 +559,7 @@ describe("offline and error states", () => {
     expect(screen.getByText("Review tools")).toBeTruthy();
     finishRetry();
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    expect(document.activeElement).toBe(reload);
+    await waitFor(() => expect(document.activeElement).toBe(reload));
     expect(registry.calls).toEqual(["list", "list", "list"]);
     expect(screen.getByText("Review tools")).toBeTruthy();
   });

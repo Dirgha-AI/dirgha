@@ -321,6 +321,18 @@ function OfflineNotice({
 
 function StaleBanner({ error, onRetry }: { error: EnterpriseError | null; onRetry: () => void }) {
   const { t } = useTranslation();
+  if (error?.kind === "forbidden" || error?.kind === "unauthorized") {
+    return (
+      <OperationError
+        error={error}
+        permissionDenied
+        permissionExplanation={t(
+          "enterprise.stalePermissionBody",
+          "Ask a workspace administrator to grant the required permission. Your last successful response is retained below; it may not include newer changes.",
+        )}
+      />
+    );
+  }
   return (
     <div className={styles.stale} role="status" data-testid="enterprise-stale">
       <p>

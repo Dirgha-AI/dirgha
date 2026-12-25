@@ -2,7 +2,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { __setLocaleForTests, initI18n } from "../../app/i18n";
 import { OperationError } from "./OperationError";
 
@@ -95,6 +95,61 @@ describe("operation error presentation", () => {
     rerender(view(false, false));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(document.activeElement).toBe(origin);
+  });
+
+  it("allows a subsequent retry after a failed retry keeps the alert mounted", async () => {
+    let attempt = 0;
+    const retry = vi.fn(() => {
+      attempt += 1;
+      const current = attempt;
+      return Promise.resolve().then(() => {
+        if (current < 3) throw new Error(`attempt ${current} failed`);
+      });
+    });
+    const view = (message: string | null) => (
+      <>
+        <button type="button">Origin</button>
+        {message === null ? null : <OperationError error={message} onRetry={retry} />}
+      </>
+    );
+    const { rerender } = render(view(null));
+    screen.getByRole("button", { name: "Origin" }).focus();
+    rerender(view("attempt 0 failed"));
+    const button = screen.getByRole("button", { name: "Try again" });
+    button.focus();
+    fireEvent.click(button);
+    expect(retry).toHaveBeenCalledOnce();
+    fireEvent.click(button);
+    expect(retry).toHaveBeenCalledOnce();
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    rerender(view("attempt 1 failed"));
+    await waitFor(() => expect(button.getAttribute("aria-disabled")).toBeNull());
+    fireEvent.click(button);
+    rerender(view("attempt 2 failed"));
+    expect(retry).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(button.getAttribute("aria-disabled")).toBeNull());
+    fireEvent.click(button);
+    rerender(view(null));
+    expect(retry).toHaveBeenCalledTimes(3);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Origin" }));
+  });
+
+  it("blocks a second attempt until the current retry settles", async () => {
+    let release!: () => void;
+    const retry = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
+    render(<OperationError error="host offline" onRetry={retry} />);
+    const button = screen.getByRole("button", { name: "Try again" });
+    button.focus();
+    fireEvent.click(button);
+    expect(retry).toHaveBeenCalledOnce();
+    expect(button.textContent).toBe("Retrying…");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    expect(retry).toHaveBeenCalledOnce();
+    release();
+    await waitFor(() => expect(button.getAttribute("aria-disabled")).toBeNull());
+    expect(button.textContent).toBe("Try again");
   });
 
   it("uses explicit permission guidance without offering a bypass retry", async () => {

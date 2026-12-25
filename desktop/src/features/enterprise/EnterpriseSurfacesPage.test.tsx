@@ -188,6 +188,26 @@ describe("EnterpriseSurfacesPage", () => {
     expect(screen.getByText("1 valid · 1 invalid · 2 shown")).toBeTruthy();
   });
 
+  it("presents a cached authorization failure without a transport retry", async () => {
+    const policies = vi
+      .fn<EnterpriseClient["policies"]>()
+      .mockResolvedValueOnce({ policies: [] })
+      .mockRejectedValueOnce(new EnterpriseError("forbidden", "This role cannot read policies."));
+    renderPage(makeClient({ policies }));
+    expect(await screen.findByText("owner@example.com")).toBeTruthy();
+    openTab("Policy");
+    expect(await screen.findByText("0 signed · 0 draft · 0 tool rules")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByRole("heading", { name: "Permission required" })).toBeTruthy();
+    expect(within(alert).getByText(/last successful response is retained below/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByTestId("enterprise-stale")).toBeNull();
+    expect(screen.getByText("0 signed · 0 draft · 0 tool rules")).toBeTruthy();
+    expect(policies).toHaveBeenCalledTimes(2);
+  });
+
   it("says explicitly when pending invites are not readable for this role", async () => {
     renderPage(makeClient({ members: vi.fn(async () => ({ ...members, invites: null, seats: null })) }));
     openTab("Members");

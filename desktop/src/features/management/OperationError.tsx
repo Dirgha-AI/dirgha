@@ -6,7 +6,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 import { CircleAlert, RefreshCw, ShieldAlert } from "lucide-react";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import styles from "./OperationError.module.css";
@@ -43,7 +43,11 @@ export function OperationError({
   const denied = permissionDenied === true;
   const message = errorMessage(error);
   const returnFocus = useRef<HTMLElement | null>(null);
+  // Exit intent survives a replaced error message and a settled promise.
+  // Duplicate-click protection has the independent, request-scoped lifetime.
   const retryRequested = useRef(false);
+  const retryLock = useRef<Promise<unknown> | null>(null);
+  const [retryPending, setRetryPending] = useState(false);
   useEffect(() => {
     // Move users to a newly revealed failure, not to the technical details.
     // A modal
@@ -55,7 +59,7 @@ export function OperationError({
       active !== document.body &&
       !panelRef.current?.contains(active)
     ) returnFocus.current = active;
-    panelRef.current?.focus();
+    if (!panelRef.current?.contains(active)) panelRef.current?.focus();
   }, [message, focus]);
   useEffect(() => {
     // Passive cleanup runs after React detaches this ref; retain the mounted
@@ -70,9 +74,26 @@ export function OperationError({
     };
   }, []);
   const retry = () => {
-    if (!onRetry || retrying || retryRequested.current) return;
+    if (!onRetry || retrying || retryLock.current !== null) return;
     retryRequested.current = true;
-    void onRetry();
+    setRetryPending(true);
+    let attempt: Promise<unknown>;
+    try {
+      // Start the action synchronously, but do not clear focus intent when
+      // its promise settles: parent state may remove this alert afterward.
+      attempt = Promise.resolve(onRetry());
+    } catch {
+      retryLock.current = null;
+      setRetryPending(false);
+      return;
+    }
+    retryLock.current = attempt;
+    const release = () => {
+      if (retryLock.current !== attempt) return;
+      retryLock.current = null;
+      setRetryPending(false);
+    };
+    void attempt.then(release, release);
   };
   return (
     <section
@@ -84,7 +105,7 @@ export function OperationError({
       role="alert"
       aria-labelledby={titleId}
       aria-describedby={explanationId}
-      aria-busy={retrying}
+      aria-busy={retrying || retryPending}
     >
       {denied ? <ShieldAlert size={20} aria-hidden={true} /> : <CircleAlert size={20} aria-hidden={true} />}
       <div className={styles.content}>
@@ -117,10 +138,10 @@ export function OperationError({
             // effect can recover it. aria-disabled plus a click/keyboard guard
             // keeps the pending action operable to assistive technology and
             // preserves the same focused element through the request.
-            aria-disabled={retrying || undefined}
+            aria-disabled={retrying || retryPending || undefined}
           >
-            <RefreshCw size={14} aria-hidden={true} className={retrying ? styles.spinner : undefined} />
-            {retrying
+            <RefreshCw size={14} aria-hidden={true} className={retrying || retryPending ? styles.spinner : undefined} />
+            {retrying || retryPending
               ? t("management.error.retrying", "Retrying…")
               : t("management.error.retry", "Try again")}
           </button>

@@ -143,7 +143,8 @@ describe("MarketplacePanel states", () => {
     expect(screen.getByRole("button", { name: /Review tools/ })).toBeTruthy();
     finishRetry();
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    expect(document.activeElement).toBe(reload);
+    // Restoration is passive-effect cleanup, which follows DOM removal.
+    await waitFor(() => expect(document.activeElement).toBe(reload));
     expect(client.calls).toEqual(["list", "list", "list"]);
   });
 
@@ -224,7 +225,7 @@ describe("MarketplacePanel detail and install", () => {
 
     const status = await screen.findByRole("status");
     expect(status.textContent).toMatch(/Review tools 1\.2\.0 was installed disabled/);
-    expect(document.activeElement).toBe(installButton);
+    await waitFor(() => expect(document.activeElement).toBe(installButton));
     expect(install).toHaveBeenCalledTimes(2);
   });
 
