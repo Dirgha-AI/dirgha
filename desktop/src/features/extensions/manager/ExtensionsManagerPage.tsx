@@ -17,6 +17,7 @@ import { NARROW_LAYOUT } from "../../../app/layout";
 import { useMediaQuery } from "../../../app/useMediaQuery";
 import { confirmAction } from "../../../platform/confirmAction";
 import page from "../../management/ManagementWorkspace.module.css";
+import { OperationError } from "../../management/OperationError";
 import { desktopExtensionRegistry } from "./desktopExtensionRegistry";
 import { ExtensionPermissionPrompt } from "./ExtensionPermissionPrompt";
 import {
@@ -143,6 +144,7 @@ export function ExtensionsManagerPage({
       className={page.page}
       data-narrow={narrow}
       aria-labelledby="extensions-title"
+      aria-busy={busy}
     >
       <header className={page.pageHeader}>
         <div>
@@ -167,7 +169,7 @@ export function ExtensionsManagerPage({
           <button
             className={page.primaryButton}
             type="button"
-            disabled={unavailable}
+            disabled={busy || unavailable}
             onClick={() => setInstallOpen(true)}
           >
             <FileUp size={14} />
@@ -182,10 +184,21 @@ export function ExtensionsManagerPage({
           {extensions.unavailableReason}
         </p>
       ) : null}
-      {extensions.error ? (
-        <p className={page.errorBanner} role="alert">
-          {extensions.error}
-        </p>
+      {extensions.error || extensions.operation ? (
+        <OperationError
+          error={extensions.operation ?? extensions.error}
+          title={extensions.operation
+            ? t("extensions.errors.operationTitle", "The extension change could not be completed")
+            : t("extensions.errors.loadTitle", "Extensions could not be loaded")}
+          explanation={extensions.operation
+            ? t("extensions.errors.operationExplanation", "Check the extension host and try again. The requested change was not confirmed.")
+            : t("extensions.errors.loadExplanation", "Check the extension host connection and try again. Your installed snapshot is retained when it is available.")}
+          onRetry={extensions.operation
+            ? (extensions.canRetryOperation ? extensions.retryOperation : undefined)
+            : extensions.refresh}
+          retrying={busy}
+          focus={!pendingEnable}
+        />
       ) : null}
 
       {installOpen ? (
@@ -208,6 +221,7 @@ export function ExtensionsManagerPage({
             <input
               type="file"
               accept=".json,application/json"
+              disabled={busy || unavailable}
               onChange={(event) => void loadManifestFile(event.target.files?.[0])}
             />
           </label>
@@ -218,6 +232,7 @@ export function ExtensionsManagerPage({
               value={manifestText}
               rows={8}
               spellCheck={false}
+              disabled={busy || unavailable}
               placeholder={'{"schema": "dirgha.extension/1", "id": "…"}'}
               onChange={(event) => setManifestText(event.target.value)}
             />
@@ -255,8 +270,9 @@ export function ExtensionsManagerPage({
         </form>
       ) : null}
 
-      {busy && extensions.extensions.length === 0 ? (
-        <p className={page.emptyState}>
+      {busy && extensions.extensions.length === 0 && !extensions.error && !extensions.operation ? (
+        <p className={page.emptyState} role="status">
+          <RefreshCw size={16} className={page.spinner} aria-hidden={true} />
           {t("extensions.loading", "Reading installed extensions…")}
         </p>
       ) : extensions.extensions.length > 0 ? (

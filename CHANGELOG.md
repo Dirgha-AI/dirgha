@@ -96,6 +96,15 @@
 
 ### Fixed
 
+- **Round 2 desktop contrast, navigation, recovery and focus.** All seven
+  palettes now provide at least 3:1 functional-control borders against every
+  opaque palette surface. Destinations are grouped without changing existing
+  shortcuts, Settings restores its trigger focus, and Marketplace, Extensions
+  and Enterprise distinguish loading, transport and typed permission failures
+  while retaining useful cached content. Retry preserves the exact original
+  operation and consent; it never infers permission denial from prose. New
+  regression tests cover those states and scoped zh-CN copy.
+
 - **Desktop form and navigation layouts, empty-state icons, and CLI help alignment.**
   `desktop/src/features/management/ManagementWorkspace.module.css` keeps checkbox
   controls native-sized and on the same row as their labels, restores the Extensions

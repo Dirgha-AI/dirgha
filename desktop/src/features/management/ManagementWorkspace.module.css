@@ -65,7 +65,7 @@
   justify-content: center;
   gap: 6px;
   padding: 0 11px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-xs);
   background: var(--surface-raised);
   color: var(--text-secondary);
@@ -127,7 +127,7 @@
 .scopeBar select {
   min-height: 34px;
   padding: 0 32px 0 11px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-sm);
   background-color: var(--surface-raised);
   color: var(--text-primary);
@@ -421,7 +421,7 @@
   min-width: 0;
   min-height: 36px;
   padding: 7px 11px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-sm);
   outline: 0;
   /* background-color, not the shorthand: the shorthand also resets
@@ -876,7 +876,7 @@
   align-items: center;
   gap: 7px;
   padding: 0 10px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
   color: var(--text-tertiary);
@@ -948,7 +948,7 @@
   align-items: center;
   gap: 6px;
   padding: 0 10px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   font-size: var(--text-2xs);

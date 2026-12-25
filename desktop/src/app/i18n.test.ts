@@ -27,8 +27,10 @@ const SCOPED_PREFIXES = [
   "automations.",
   "wiki.",
   "settings.telemetry.",
+  "management.",
   "notifications.",
   "settings.notifications.",
+  "marketplace.errors.",
   "handoff.",
   "sidebar.",
   "session.",
@@ -78,7 +80,7 @@ function literalAt(text: string): string | null {
     .join("");
 }
 
-/** Extract `t("key", "English")` and `t("key", { defaultValue: "English" })`. */
+// Extract `t("key", "English")` and `t("key", { defaultValue: "English" })`.
 function sourceEnglish(): Record<string, string> {
   const dictionary: Record<string, string> = {};
   for (const file of walk(SRC_ROOT).sort()) {
@@ -107,9 +109,30 @@ function sourceEnglish(): Record<string, string> {
 /**
  * English defaults for keys whose copy is table-driven (SSO error codes,
  * automation intervals, session status tokens), stale UI keys still present in
- * the dictionary, and the handoff surface whose branch is not merged yet.
+ * the dictionary, and the shared recovery surface. Navigation's existing
+ * literal t() keys are checked in DesktopSidebar.test.tsx.
  */
 const EXTRA_EN: Record<string, string> = {
+  "sidebar.agents": "Agent inbox",
+  "sidebar.automations": "Automations",
+  "sidebar.controlPlane": "Control plane",
+  "sidebar.enterprise": "Enterprise",
+  "sidebar.evidence": "Evidence",
+  "sidebar.extensions": "Extensions",
+  "sidebar.issues": "Issues",
+  "sidebar.lanes": "Worktree lanes",
+  "sidebar.mcp": "MCP",
+  "sidebar.notifications": "Notifications",
+  "sidebar.plugins": "Plugins",
+  "sidebar.science": "Science runs",
+  "sidebar.skills": "Skills",
+  "sidebar.tasks": "Task manager",
+  "sidebar.threads": "Sessions",
+  "sidebar.wiki": "Repo wiki",
+  "sidebar.groups.work": "Work",
+  "sidebar.groups.build": "Build",
+  "sidebar.groups.knowledge": "Knowledge",
+  "sidebar.groups.workspace": "Workspace",
   "sidebar.showMore": "Show {{count}} more",
   "session.status.idle": "idle",
   "session.status.running": "running",
@@ -194,6 +217,8 @@ const EXTRA_EN: Record<string, string> = {
 const IDENTICAL_TO_EN_ALLOWLIST = new Set<string>([
   // Protocol proper nouns used verbatim.
   "sidebar.mcp",
+  // Control plane remains the branded English destination in every locale.
+  "sidebar.controlPlane",
   "mcp.category.api",
   "mcp.transport.http",
   "mcp.transport.sse",
@@ -346,5 +371,8 @@ describe("desktop i18n catalog contract (partial by design)", () => {
     expect(i18n.t("scope.trigger", "Scope: {{scope}}", { scope: "Acme" })).toBe(
       "范围：Acme",
     );
+    expect(document.documentElement.lang).toBe("zh-CN");
+    await __setLocaleForTests("en");
+    expect(document.documentElement.lang).toBe("en");
   });
 });

@@ -73,7 +73,7 @@ export const LIGHT_IMPORTED_THEME_BASE: ImportedThemeTokens = {
   "--text-on-accent": "#ffffff",
   "--border-subtle": "#e8dfd0",
   "--border-strong": "#d8cdbc",
-  "--border-emphasis": "#a99e8c",
+  "--border-emphasis": "#827765",
   "--signal": "#963d2b",
   "--signal-strong": "#7c3021",
   "--signal-soft": "rgb(150 61 43 / 12%)",

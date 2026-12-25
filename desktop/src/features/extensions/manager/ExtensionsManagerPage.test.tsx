@@ -9,9 +9,10 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ExtensionManifest } from "./extensionManifest";
-import type {
-  ExtensionRegistryClient,
-  InstalledExtension,
+import {
+  ExtensionRegistryUnavailableError,
+  type ExtensionRegistryClient,
+  type InstalledExtension,
 } from "./extensionRegistry";
 import { ExtensionsManagerPage } from "./ExtensionsManagerPage";
 
@@ -46,6 +47,7 @@ class FakeRegistry implements ExtensionRegistryClient {
   acknowledged: string[][] = [];
   listError: Error | null = null;
   installError: Error | null = null;
+  enableError: Error | null = null;
 
   async list() {
     this.calls.push("list");
@@ -81,6 +83,7 @@ class FakeRegistry implements ExtensionRegistryClient {
   ) {
     this.calls.push(`set-enabled:${extensionId}:${enabled}`);
     this.acknowledged.push([...acknowledgedCapabilities]);
+    if (this.enableError) throw this.enableError;
     this.extensions = this.extensions.map((extension) =>
       extension.id === extensionId ? { ...extension, enabled } : extension,
     );
@@ -170,8 +173,12 @@ describe("installed list", () => {
   it("reloads the list from the Reload button", async () => {
     const registry = new FakeRegistry();
     await renderPage(registry);
-    fireEvent.click(button("Reload"));
+    const reload = button("Reload");
+    reload.focus();
+    fireEvent.click(reload);
     await waitFor(() => expect(registry.calls).toEqual(["list", "list"]));
+    await waitFor(() => expect(reload).toBe(document.activeElement));
+    expect(document.activeElement).not.toBe(document.body);
   });
 });
 
@@ -220,6 +227,7 @@ describe("install", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toMatch(/unsupported capability "shell:root"/);
+    expect(within(alert).queryByRole("button", { name: "Try again" })).toBeNull();
     expect(registry.calls).toEqual(["list"]);
   });
 
@@ -298,6 +306,116 @@ describe("permissions and enable/disable", () => {
     ).toBe("false");
   });
 
+  it("keeps keyboard focus on the enable switch while the operation completes", async () => {
+    const registry = new FakeRegistry();
+    registry.extensions = [installed()];
+    await renderPage(registry);
+    const setEnabled = registry.setEnabled.bind(registry);
+    let allowCompletion!: () => void;
+    vi.spyOn(registry, "setEnabled").mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => { allowCompletion = resolve; });
+      return setEnabled(...args);
+    });
+    const trigger = screen.getByRole("switch", { name: "Enable Review tools" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const prompt = await screen.findByRole("alertdialog");
+    const confirm = within(prompt).getByRole("button", { name: "Enable extension" });
+    confirm.focus();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(confirm).toHaveProperty("disabled", true));
+
+    allowCompletion();
+    await waitFor(() => expect(
+      screen.getByRole("switch", { name: "Disable Review tools" }),
+    ).toBe(document.activeElement));
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("keeps the installed row and retries the exact failed enable with the same consent", async () => {
+    const registry = new FakeRegistry();
+    registry.extensions = [installed()];
+    registry.enableError = new Error("registry mutation failed");
+    await renderPage(registry);
+
+    const trigger = screen.getByRole("switch", { name: "Enable Review tools" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const prompt = await screen.findByRole("alertdialog");
+    fireEvent.click(within(prompt).getByRole("button", { name: "Enable extension" }));
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByRole("heading", {
+      name: "The extension change could not be completed",
+    })).toBeTruthy();
+    expect(screen.getByText("Review tools")).toBeTruthy();
+    expect(alert.contains(document.activeElement)).toBe(false);
+
+    fireEvent.click(within(prompt).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement).toBe(alert));
+    const completeEnable = registry.setEnabled.bind(registry);
+    let finishRetry!: () => void;
+    vi.spyOn(registry, "setEnabled").mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => { finishRetry = resolve; });
+      return completeEnable(...args);
+    });
+    registry.enableError = null;
+    const retry = within(alert).getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+
+    const pending = within(alert).getByRole("button", { name: "Retrying…" });
+    expect(pending).toHaveProperty("disabled", true);
+    expect(alert.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(pending);
+    expect(screen.getByRole("switch", { name: "Enable Review tools" })).toHaveProperty("disabled", true);
+    finishRetry();
+
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(registry.calls.filter((call) => call === (
+      "set-enabled:acme.review-tools:true"
+    ))).toHaveLength(2);
+    expect(registry.acknowledged).toEqual([
+      ["tools:provide", "filesystem:read"],
+      ["tools:provide", "filesystem:read"],
+    ]);
+    expect(screen.getByRole("switch", { name: "Disable Review tools" })).toBe(document.activeElement);
+  });
+
+  it("does not infer permission denial from registry host unavailability", async () => {
+    const registry = new FakeRegistry();
+    registry.extensions = [installed()];
+    registry.enableError = new ExtensionRegistryUnavailableError(
+      "The extension host disconnected",
+    );
+    await renderPage(registry);
+
+    fireEvent.click(screen.getByRole("switch", { name: "Enable Review tools" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Enable extension" }));
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByRole("heading", { name: "The extension change could not be completed" })).toBeTruthy();
+    expect(within(alert).queryByRole("heading", { name: "Permission required" })).toBeNull();
+    expect(screen.getByText("Review tools")).toBeTruthy();
+    expect(within(alert).getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("clears a failed enable retry when a subsequent manifest is invalid", async () => {
+    const registry = new FakeRegistry();
+    registry.extensions = [installed()];
+    registry.enableError = new Error("registry mutation failed");
+    await renderPage(registry);
+    fireEvent.click(screen.getByRole("switch", { name: "Enable Review tools" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Enable extension" }));
+    await screen.findByRole("alert");
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: /^(Cancel|取消)$/ }));
+    fireEvent.click(button("Install from manifest"));
+    fireEvent.change(screen.getByLabelText("Manifest JSON"), { target: { value: "not valid JSON" } });
+    fireEvent.click(button("Install"));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("The manifest is not valid JSON");
+    expect(within(alert).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(registry.acknowledged).toHaveLength(1);
+  });
+
   it("does not offer enable for a failed activation", async () => {
     const registry = new FakeRegistry();
     registry.extensions = [installed({ error: "could not load index.mjs" })];
@@ -364,6 +482,56 @@ describe("offline and error states", () => {
     expect(
       screen.getByText(/No extensions can be listed because no extension host is connected/),
     ).toBeTruthy();
+  });
+
+  it("retains a successful snapshot when refresh fails and retries the list read", async () => {
+    const registry = new FakeRegistry();
+    registry.extensions = [installed()];
+    await renderPage(registry);
+
+    registry.listError = new Error("refresh offline");
+    const reload = button("Reload");
+    reload.focus();
+    fireEvent.click(reload);
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByRole("heading", { name: "Extensions could not be loaded" })).toBeTruthy();
+    expect(screen.getByText("Review tools")).toBeTruthy();
+
+    const retryList = registry.list.bind(registry);
+    let finishRetry!: () => void;
+    vi.spyOn(registry, "list").mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => { finishRetry = resolve; });
+      return retryList();
+    });
+    registry.listError = null;
+    const retry = within(alert).getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+    const pending = within(alert).getByRole("button", { name: "Retrying…" });
+    expect(pending).toHaveProperty("disabled", true);
+    expect(alert.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(pending);
+    expect(screen.getByText("Review tools")).toBeTruthy();
+    finishRetry();
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(document.activeElement).toBe(reload);
+    expect(registry.calls).toEqual(["list", "list", "list"]);
+    expect(screen.getByText("Review tools")).toBeTruthy();
+  });
+
+  it("separates the initial loading status from an empty installed list", async () => {
+    const registry = new FakeRegistry();
+    let resolveList!: (value: { extensions: InstalledExtension[] }) => void;
+    vi.spyOn(registry, "list").mockImplementationOnce(() => new Promise((resolve) => {
+      resolveList = resolve;
+    }));
+    render(<ExtensionsManagerPage client={registry} />);
+    expect(await screen.findByRole("status")).toHaveProperty("textContent", "Reading installed extensions…");
+    expect(screen.queryByText(/No extensions installed/)).toBeNull();
+
+    resolveList({ extensions: [] });
+    await screen.findByText(/No extensions installed/);
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("surfaces a read failure instead of pretending the list is empty", async () => {

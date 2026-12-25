@@ -57,6 +57,7 @@ import {
   type EnterpriseLoader,
   type EnterpriseResource,
 } from "./useEnterpriseResource";
+import { OperationError } from "../management/OperationError";
 import styles from "./EnterpriseSurfaces.module.css";
 
 export type EnterpriseTab = "identity" | "policy" | "members" | "billing" | "activity" | "audit";
@@ -296,22 +297,24 @@ function OfflineNotice({
   title,
   detail,
   onRetry,
+  permissionDenied = false,
+  retrying = false,
 }: {
   title: string;
   detail: string;
   onRetry?: () => void;
+  permissionDenied?: boolean;
+  retrying?: boolean;
 }) {
-  const { t } = useTranslation();
   return (
-    <div className={styles.offline} role="alert" data-testid="enterprise-offline">
-      <h2>{title}</h2>
-      <p>{detail}</p>
-      {onRetry ? (
-        <button className={styles.secondaryButton} type="button" onClick={onRetry}>
-          <RefreshCw size={14} />
-          {t("enterprise.retry", "Retry")}
-        </button>
-      ) : null}
+    <div data-testid="enterprise-offline">
+      <OperationError
+        error={detail}
+        title={title}
+        permissionDenied={permissionDenied}
+        onRetry={onRetry}
+        retrying={retrying}
+      />
     </div>
   );
 }
@@ -362,6 +365,8 @@ function ViewShell<T>({
           "This desktop has no usable control-plane address and token, so there is nothing to read. No rows are shown rather than sample ones.",
         )}
         onRetry={source.reconnect}
+        permissionDenied={source.identity.error?.kind === "forbidden"}
+        retrying={source.identity.phase === "loading"}
       />
     );
   }
@@ -375,6 +380,7 @@ function ViewShell<T>({
           t("enterprise.offline.body", "The control plane did not answer. Nothing is shown rather than guessing.")
         }
         onRetry={resource.reload}
+        permissionDenied={resource.error?.kind === "forbidden" || resource.error?.kind === "unauthorized"}
       />
     );
   }
@@ -392,6 +398,7 @@ function ViewShell<T>({
             )
           }
           onRetry={source.identity.reload}
+          permissionDenied={source.identity.error?.kind === "forbidden" || source.identity.error?.kind === "unauthorized"}
         />
       );
     }
@@ -426,6 +433,7 @@ function ViewShell<T>({
         title={t("enterprise.offline.title", "{{view}} could not be read", { view: title })}
         detail={resource.error?.message ?? t("enterprise.offline.body", "The control plane did not answer.")}
         onRetry={resource.reload}
+        permissionDenied={resource.error?.kind === "forbidden" || resource.error?.kind === "unauthorized"}
       />
     );
   }

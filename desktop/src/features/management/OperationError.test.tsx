@@ -1,0 +1,80 @@
+/**
+ * Licensed under the Apache License, Version 2.0.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { __setLocaleForTests, initI18n } from "../../app/i18n";
+import { OperationError } from "./OperationError";
+
+initI18n();
+beforeEach(async () => { await __setLocaleForTests("en"); });
+afterEach(async () => {
+  cleanup();
+  await __setLocaleForTests("en");
+});
+
+describe("operation error presentation", () => {
+  it("separates recovery from technical detail and prevents duplicate retries", () => {
+    render(<OperationError error="upstream unavailable" onRetry={vi.fn()} retrying />);
+    const alert = screen.getByRole("alert");
+    expect(alert.getAttribute("aria-busy")).toBe("true");
+    expect(screen.getByRole("button", { name: "Retrying…" })).toHaveProperty("disabled", true);
+    expect(document.activeElement).toBe(alert);
+    const details = alert.querySelector("details");
+    expect(details).toBeTruthy();
+    expect(details).not.toHaveProperty("open", true);
+    expect(screen.getByText("upstream unavailable")).toBeTruthy();
+  });
+
+  it("keeps the alert and focus through retry, then restores the initiating control", () => {
+    const retry = vi.fn();
+    const view = (failed: boolean, retrying: boolean) => (
+      <>
+        <button type="button">Origin</button>
+        {failed ? <OperationError error="host offline" onRetry={retry} retrying={retrying} /> : null}
+      </>
+    );
+    const { rerender } = render(view(false, false));
+    const origin = screen.getByRole("button", { name: "Origin" });
+    origin.focus();
+
+    rerender(view(true, false));
+    const alert = screen.getByRole("alert");
+    expect(document.activeElement).toBe(alert);
+    const retryButton = screen.getByRole("button", { name: "Try again" });
+    retryButton.focus();
+    fireEvent.click(retryButton);
+    rerender(view(true, true));
+
+    expect(screen.getByRole("alert")).toBe(alert);
+    expect(alert.getAttribute("aria-busy")).toBe("true");
+    const pending = screen.getByRole("button", { name: "Retrying…" });
+    expect(pending).toBe(retryButton);
+    expect(pending).toHaveProperty("disabled", true);
+    expect(document.activeElement).toBe(pending);
+
+    rerender(view(false, false));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.activeElement).toBe(origin);
+  });
+
+  it("uses explicit permission guidance without offering a bypass retry", async () => {
+    render(<OperationError error="403" permissionDenied onRetry={vi.fn()} />);
+    expect(screen.getByRole("heading", { name: "Permission required" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByRole("alert").dataset.kind).toBe("permission");
+    expect(screen.getByText(/workspace administrator/)).toBeTruthy();
+  });
+
+  it("does not infer permission from arbitrary message text", () => {
+    render(<OperationError error="connection refused" />);
+    expect(screen.getByRole("alert").dataset.kind).toBe("error");
+  });
+
+  it("renders the new recovery guidance in zh-CN", async () => {
+    await __setLocaleForTests("zh-CN");
+    render(<OperationError error="连接已关闭" />);
+    expect(screen.getByRole("heading", { name: "无法完成此操作" })).toBeTruthy();
+    expect(screen.getByRole("alert").dataset.kind).toBe("error");
+  });
+});

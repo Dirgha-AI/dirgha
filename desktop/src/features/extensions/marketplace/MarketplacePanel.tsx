@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 import { NARROW_LAYOUT } from "../../../app/layout";
 import { useMediaQuery } from "../../../app/useMediaQuery";
 import page from "../../management/ManagementWorkspace.module.css";
+import { OperationError } from "../../management/OperationError";
 import { desktopExtensionRegistry } from "../manager/desktopExtensionRegistry";
 import { capabilityLabel } from "../manager/extensionPresentation";
 import type { ExtensionRegistryClient } from "../manager/extensionRegistry";
@@ -51,6 +52,7 @@ export function MarketplacePanel({ client, registry }: MarketplacePanelProps) {
       className={styles.panel}
       data-narrow={narrow}
       aria-labelledby="marketplace-title"
+      aria-busy={busy || catalog.detailLoading}
     >
       <header className={page.pageHeader}>
         <div>
@@ -84,13 +86,18 @@ export function MarketplacePanel({ client, registry }: MarketplacePanelProps) {
         </p>
       ) : null}
       {catalog.error ? (
-        <p className={page.errorBanner} role="alert">
-          {catalog.error}
-        </p>
+        <OperationError
+          error={catalog.error}
+          title={t("marketplace.errors.loadTitle", "The extension catalog could not be loaded")}
+          explanation={t("marketplace.errors.loadExplanation", "Check the catalog connection and try again. Existing catalog entries are retained when available.")}
+          onRetry={catalog.refresh}
+          retrying={catalog.loading}
+        />
       ) : null}
 
-      {catalog.loading && catalog.entries.length === 0 ? (
-        <p className={page.emptyState}>
+      {catalog.loading && catalog.entries.length === 0 && !catalog.error ? (
+        <p className={page.emptyState} role="status">
+          <RefreshCw size={16} className={page.spinner} aria-hidden={true} />
           {t("marketplace.loading", "Reading the marketplace catalog…")}
         </p>
       ) : catalog.entries.length > 0 ? (
@@ -132,16 +139,21 @@ export function MarketplacePanel({ client, registry }: MarketplacePanelProps) {
             ))}
           </ul>
 
-          <div className={styles.detail} aria-live="polite">
-            {catalog.detailLoading ? (
-              <p className={page.emptyCopy}>
+          <div className={styles.detail} aria-busy={catalog.detailLoading || catalog.installing}>
+            {catalog.detailError ? (
+              <OperationError
+                error={catalog.detailError}
+                title={t("marketplace.errors.detailTitle", "Extension details could not be loaded")}
+                explanation={t("marketplace.errors.detailExplanation", "Check the catalog connection and reopen this entry to try again.")}
+                onRetry={() => { if (catalog.selectedId) void catalog.select(catalog.selectedId); }}
+                retrying={catalog.detailLoading}
+              />
+            ) : catalog.detailLoading ? (
+              <p className={page.emptyCopy} role="status">
+                <RefreshCw size={16} className={page.spinner} aria-hidden={true} />
                 {t("marketplace.detailLoading", "Reading {{name}}…", {
                   name: selected?.name ?? catalog.selectedId ?? "",
                 })}
-              </p>
-            ) : catalog.detailError ? (
-              <p className={page.errorBanner} role="alert">
-                {catalog.detailError}
               </p>
             ) : catalog.detail ? (
               <article
@@ -193,15 +205,16 @@ export function MarketplacePanel({ client, registry }: MarketplacePanelProps) {
                     {t("marketplace.install", "Install")}
                   </button>
                 </div>
-                {catalog.installMessage ? (
-                  <p
-                    className={
-                      catalog.installMessage.tone === "error"
-                        ? page.errorBanner
-                        : page.warningBlock
-                    }
-                    role={catalog.installMessage.tone === "error" ? "alert" : "status"}
-                  >
+                {catalog.installMessage?.tone === "error" ? (
+                  <OperationError
+                    error={catalog.installMessage.text}
+                    title={t("marketplace.errors.installTitle", "The extension could not be installed")}
+                    explanation={t("marketplace.errors.installExplanation", "Check the extension host and try again. No installation was confirmed.")}
+                    onRetry={catalog.install}
+                    retrying={catalog.installing}
+                  />
+                ) : catalog.installMessage ? (
+                  <p className={page.warningBlock} role="status">
                     {catalog.installMessage.text}
                   </p>
                 ) : null}

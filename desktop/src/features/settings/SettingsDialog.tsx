@@ -112,6 +112,7 @@ export function SettingsDialog({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const listboxId = useId();
   // The dialog can stay mounted while the command palette selects another
@@ -352,9 +353,10 @@ export function SettingsDialog({
       labelledBy="settings-dialog-title"
       onClose={onClose}
       returnFocus={returnFocus}
+      initialFocus={titleRef}
     >
       <header className={styles.header}>
-        <h1 id="settings-dialog-title">{t("settings.title", "Settings")}</h1>
+        <h1 id="settings-dialog-title" ref={titleRef} tabIndex={-1}>{t("settings.title", "Settings")}</h1>
         <div className={styles.headerActions}>
           <label className={styles.scope}>
             {t("settings.writeTo", "Write to")}
