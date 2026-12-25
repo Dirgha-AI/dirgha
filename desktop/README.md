@@ -8,7 +8,10 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 > (`docs/release/desktop-native-e2e.md`). The desktop app-server implements all
 > 85 called RPC methods locally (`app_server/rpc/` for the 70 previously
 > delegated methods); the vendored core services remain the state/execution
-> engine. See `docs/KNOWN-LIMITS.md` for the measured coverage.
+> engine. Real app-server tool steps are evaluated by the bundled
+> `dirgha-native-host` gate and carry a canonical `dirgha.decision-receipt/1`
+> receipt on the item; the native e2e stub remains simulated test evidence.
+> See `docs/KNOWN-LIMITS.md` for the measured coverage.
 
 ---
 
