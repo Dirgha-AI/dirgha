@@ -5,9 +5,9 @@ not need the optional Python runtime dependencies. Production stdio serving
 uses the upstream peer, preserving its notifications, retry policy, and error
 model.
 
-State lives under the artifact store's parent directory (for example
-``.dirgha/deepcode.sqlite3`` and ``.dirgha/deepcode-home``), and
-``DEEPCODE_HOME`` is set before the upstream imports and restored on close.
+State lives in the resolved state directory (``app_server/state_dir.py``; for
+example ``deepcode.sqlite3`` and ``deepcode-home`` under the per-user data
+directory), and ``DEEPCODE_HOME`` is set before the upstream imports and restored on close.
 The vendored terminal service includes a Windows ConPTY adapter; terminal
 creation fails closed if that adapter or its dependency is unavailable.
 """

@@ -184,6 +184,30 @@
   Repeated failed retries preserve eventual focus restoration; cached typed
   authorization failures retain last-known rows without a misleading retry.
 
+- **Linux AppImage app-server state resolves to a per-user data directory (#477).**
+  The app-server state directory was cwd-relative (`.dirgha`), so the Linux
+  AppImage failed on the read-only `$APPDIR/usr` mount (`PermissionError` at
+  `app_server/upstream.py:69`, "Local service unavailable — the App Server
+  exited unexpectedly") and lost state under `--appimage-extract-and-run`.
+  `app_server/state_dir.py` now resolves `DIRGHA_STATE_DIR` first, then the
+  legacy `DIRGHA_ARTIFACT_DIR` parent, then an existing source checkout's
+  writable `.dirgha` (not under an AppImage), and otherwise the desktop app's
+  per-user data directory
+  (`${XDG_DATA_HOME:-~/.local/share}/ai.dirgha.desktop/state` on Linux,
+  `~/Library/Application Support/ai.dirgha.desktop/state` on macOS,
+  `%APPDATA%\ai.dirgha.desktop\state` on Windows). Artifacts default to
+  `<state>/artifacts` and plugin state to `<state>/plugins-state.json`;
+  `app_server/server.py` `main()` uses the resolved paths.
+  `app_server/test_state_dir.py` covers the precedence, platform paths,
+  read-only AppImage cwd and `main()` wiring, and runs in the
+  `app-server-python` CI job.
+- **Linux AppImage first-run docs: FUSE 2 requirement and `--appimage-extract-and-run` fallback (#480).**
+  `docs/desktop/RELEASE.md`, `desktop/README.md`,
+  `docs/release/RELEASE-NOTES.md` and `docs/KNOWN-LIMITS.md` now state that the
+  AppImage needs FUSE 2 (`fusermount` from `libfuse2`; on Debian 13 trixie the
+  package is `libfuse2t64`) and document `--appimage-extract-and-run` as the
+  fallback when FUSE 2 is absent, including where app-server state is stored.
+
 - **The release checksum file and updater manifest now name the published assets.**
   The checksum job's stage step copied the `linuxdeploy*` bundler AppImages into
   `installers/` and renamed the macOS updater archive to
