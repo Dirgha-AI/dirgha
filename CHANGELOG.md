@@ -145,6 +145,17 @@
 
 ### Fixed
 
+- **The release checksum file and updater manifest now name the published assets.**
+  The checksum job's stage step copied the `linuxdeploy*` bundler AppImages into
+  `installers/` and renamed the macOS updater archive to
+  `Dirgha_<version>_aarch64.app.tar.gz`, while tauri-action uploaded
+  `Dirgha_aarch64.app.tar.gz` (and never uploaded the bundler tools). As a result
+  `sha256sum -c SHA256SUMS.txt` failed on four missing files and
+  `verify-updater-signature.mjs` failed with `ENOENT` on the macOS artifact because
+  `release-manifest.json` and `latest.json` pointed at the renamed file. The stage
+  step now excludes `linuxdeploy*` and keeps the staged names identical to the
+  uploaded assets; `test_build_stages_updater_bundles_and_signatures` pins both.
+
 - **Desktop form and navigation layouts, empty-state icons, and CLI help alignment.**
   `desktop/src/features/management/ManagementWorkspace.module.css` keeps checkbox
   controls native-sized and on the same row as their labels, restores the Extensions
