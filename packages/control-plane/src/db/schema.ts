@@ -2168,6 +2168,20 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS webauthn_challenges_expires_idx ON webauthn_challenges(expires_at);
   `,
+  `
+  -- SAML 2.0 single-use assertion IDs. The primary key makes the claim atomic:
+  -- a replayed assertion (same ID, even inside a fresh Response) inserts zero
+  -- rows and is refused. Expired rows are pruned when the next assertion is
+  -- claimed. Additive and forward-only.
+  CREATE TABLE IF NOT EXISTS saml_assertions (
+    assertion_id TEXT PRIMARY KEY,
+    issuer       TEXT NOT NULL,
+    subject      TEXT,
+    expires_at   TEXT NOT NULL,
+    consumed_at  TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS saml_assertions_expiry_idx ON saml_assertions(expires_at);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

@@ -244,24 +244,27 @@ dirgha ask "hello"
 dirgha verify "summarise the auth flow" --accept "npm test"
 ```
 
-### 3.3 Identity: OIDC and SCIM
+### 3.3 Identity: OIDC, SAML and SCIM
 
 Point the deployment at your identity provider. The control plane is an OpenID
-Connect relying party, not a single-vendor integration: the same code runs
-against Keycloak, Microsoft Entra ID, and Okta. Group claims map to roles
-(`admin`, `approver`, `viewer`) and membership is rewritten at each sign-in;
-no role can escalate to `owner` from a claim. SAML is not implemented in this
-tree.
+Connect relying party and a SAML 2.0 service provider, not a single-vendor
+integration: the same code runs against Keycloak, Microsoft Entra ID, and Okta.
+Group claims or SAML group attributes map to roles (`admin`, `approver`,
+`viewer`) and membership is rewritten at each sign-in; no role can escalate to
+`owner` from a claim. SAML 2.0 supports SP-initiated Web Browser SSO
+(HTTP-Redirect AuthnRequest, HTTP-POST ACS, signed Response/Assertion
+validation, single-use assertion IDs); setup and limits are in
+[`security/SAML-SSO.md`](security/SAML-SSO.md).
 
 Inbound SCIM provisioning (`/scim/v2/...`) exists separately and is scoped to
 one configured workspace. It stays disabled with a `503` until
 `DIRGHA_SCIM_WORKSPACE_ID` and `DIRGHA_SCIM_BEARER_TOKEN` are set, supports
 Users and Groups, and can never grant `owner`.
 
-Environment variables for both paths, the Entra ID and Okta claim notes, and
-the Keycloak proof deployment are listed in
+Environment variables for all three paths, the Entra ID and Okta claim notes,
+and the Keycloak proof deployment are listed in
 [`../packages/control-plane/README.md`](../packages/control-plane/README.md)
-(Enterprise SSO) and in
+(Enterprise SSO), [`security/SAML-SSO.md`](security/SAML-SSO.md), and in
 [privacy/DATA-RESIDENCY.md](privacy/DATA-RESIDENCY.md). Do not put the
 client secret or the SCIM bearer token on a command line; supply them through
 the environment or the container's `environment` block, as shown in

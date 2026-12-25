@@ -11,7 +11,15 @@
 import { ROLE_RANK, type Role } from "../types.ts";
 import type { Repository } from "../db/repository.ts";
 import { ApiError } from "../http/errors.ts";
-import { OIDC_MAPPABLE_ROLES, type OidcConfig } from "./oidc-config.ts";
+import { OIDC_MAPPABLE_ROLES } from "./oidc-config.ts";
+
+/** The role-mapping fields shared by the OIDC and SAML configurations. */
+export interface RoleMappingConfig {
+  roleMap: Record<string, Role>;
+  defaultRole: Role;
+  requiredGroups: string[];
+  workspaceSlug: string | null;
+}
 
 export interface RoleMapping {
   /** `null` when required-group policy denies access. */
@@ -31,15 +39,15 @@ export interface AppliedRole {
  * "admins" is an admin regardless of claim order. No match falls back to the
  * configured default, which is never admin.
  */
-export function mapGroupsToRole(groups: string[], config: OidcConfig): RoleMapping {
+export function mapGroupsToRole(groups: string[], config: RoleMappingConfig): RoleMapping {
   const present = new Set(groups);
+  if (config.requiredGroups.length > 0 && !config.requiredGroups.some((group) => present.has(group))) {
+    return { role: null, group: null };
+  }
   let best: { role: Role; group: string } | null = null;
   for (const [group, role] of Object.entries(config.roleMap)) {
     if (!present.has(group)) continue;
     if (best === null || ROLE_RANK[role] > ROLE_RANK[best.role]) best = { role, group };
-  }
-  if (best === null && config.requiredGroups.length > 0 && !groups.some((group) => config.requiredGroups.includes(group))) {
-    return { role: null, group: null };
   }
   return best ?? { role: config.defaultRole, group: null };
 }
@@ -54,12 +62,15 @@ function assertMappable(role: Role): Role {
  */
 export function applyRoleMapping(input: {
   repo: Repository;
-  config: OidcConfig;
+  config: RoleMappingConfig;
   userId: string;
   mapping: RoleMapping;
   nowIso: string;
+  /** Error code when the configured workspace no longer exists; defaults to the OIDC code. */
+  workspaceMissingCode?: string;
 }): AppliedRole[] {
   const { repo, config, userId, mapping, nowIso } = input;
+  const workspaceMissingCode = input.workspaceMissingCode ?? "oidc_workspace_missing";
   if (mapping.role === null) {
     const removed: AppliedRole[] = [];
     for (const grant of repo.listOidcRoleGrants(userId)) {
@@ -103,7 +114,8 @@ export function applyRoleMapping(input: {
   if (config.workspaceSlug && !granted.has(config.workspaceSlug)) {
     const workspace = repo.workspaceBySlug(config.workspaceSlug) ?? repo.workspaceById(config.workspaceSlug);
     if (!workspace) {
-      throw new ApiError(409, "oidc_workspace_missing", `OIDC_WORKSPACE "${config.workspaceSlug}" does not name a workspace`);
+      const label = workspaceMissingCode === "oidc_workspace_missing" ? "OIDC_WORKSPACE" : "SAML_WORKSPACE";
+      throw new ApiError(409, workspaceMissingCode, `${label} "${config.workspaceSlug}" does not name a workspace`);
     }
     const current = repo.memberRole(workspace.id, userId);
     if (current === undefined) {
