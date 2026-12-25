@@ -55,11 +55,30 @@ export interface ExtractedToolIntent {
   estimatedSpendUsd?: number;
 }
 
+const SHELL_TOOLS = new Set([
+  "shell",
+  "bash",
+  "execute_command",
+  "run_command",
+  "sh",
+  "exec",
+]);
+
 const READ_TOOLS = new Set([
   "fs_read",
   "fs_ls",
   "search_grep",
   "search_glob",
+  "read_file",
+  "view",
+  "cat",
+  "get_file_contents",
+  "open_file",
+  "ls",
+  "list_directory",
+  "list_files",
+  "grep",
+  "glob",
   "kb_search",
   "graph_neighbors",
   "graph_traverse",
@@ -89,6 +108,18 @@ const WRITE_TOOLS = new Set([
   "fs_write",
   "fs_edit",
   "transactional_write",
+  "str_replace_editor",
+  "write_file",
+  "edit_file",
+  "create_file",
+  "save_file",
+]);
+
+const DELETE_TOOLS = new Set([
+  "fs_delete",
+  "delete_file",
+  "remove_file",
+  "unlink",
 ]);
 
 const NETWORK_TOOLS = new Set([
@@ -98,6 +129,10 @@ const NETWORK_TOOLS = new Set([
   "image_generate",
   "video_generate",
   "audio_generate",
+  "http_request",
+  "fetch",
+  "curl",
+  "browse",
 ]);
 
 function asRecord(input: unknown): Record<string, unknown> {
@@ -220,8 +255,8 @@ export function extractToolIntent(
   const input = asRecord(call.input);
   const name = call.name;
 
-  if (name === "shell") {
-    const command = firstString(input, ["command", "cmd"]) ?? "";
+  if (SHELL_TOOLS.has(name)) {
+    const command = firstString(input, ["command", "cmd", "input"]) ?? "";
     const isDestructive = isDestructiveShellCommand(command);
     return {
       check: { tool: name, action: "exec", target: command || cwd },
@@ -231,7 +266,7 @@ export function extractToolIntent(
 
   if (READ_TOOLS.has(name)) {
     const target =
-      firstString(input, ["path", "filePath", "file", "dir", "directory", "pattern", "query"]) ??
+      firstString(input, ["path", "filePath", "file", "filename", "dir", "directory", "pattern", "query", "url", "target"]) ??
       cwd;
     return {
       check: { tool: name, action: "read", target },
@@ -241,9 +276,18 @@ export function extractToolIntent(
 
   if (WRITE_TOOLS.has(name)) {
     const target =
-      firstString(input, ["path", "filePath", "file", "target"]) ?? cwd;
+      firstString(input, ["path", "filePath", "file", "filename", "target_file", "target"]) ?? cwd;
     return {
       check: { tool: name, action: "write", target },
+      isS2Critical: false,
+    };
+  }
+
+  if (DELETE_TOOLS.has(name)) {
+    const target =
+      firstString(input, ["path", "file", "filePath", "filename", "target"]) ?? cwd;
+    return {
+      check: { tool: name, action: "delete", target },
       isS2Critical: false,
     };
   }
@@ -294,7 +338,7 @@ export function extractToolIntent(
 
   if (NETWORK_TOOLS.has(name)) {
     const target =
-      firstString(input, ["url", "endpoint", "repo", "prompt"]) ??
+      firstString(input, ["url", "uri", "endpoint", "repo", "prompt", "target"]) ??
       JSON.stringify(input);
     return {
       check: { tool: name, action: "network", target },
