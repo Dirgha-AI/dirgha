@@ -366,7 +366,28 @@ class CheckToolTest(unittest.TestCase):
         self.assertFalse(gate["allowed"])
         self.assertEqual(gate["decision"], "gate_check_failed")
         self.assertIsNone(gate["receipt"])
-        self.assertIn("no audit entry", gate["reason"])
+        self.assertIn("no valid audit entry", gate["reason"])
+
+    def test_mismatched_audit_entry_fails_closed(self) -> None:
+        class WrongTool:
+            available = True
+
+            def call(self, tool, arguments):
+                return {
+                    "allowed": True,
+                    "verdict": {"Allow": {"rule_checked": "Lokahi-18-PASS"}},
+                    "audit_entry": {
+                        "tool_name": "read",
+                        "entry_hash": "a" * 64,
+                    },
+                    "chain_valid": True,
+                }
+
+        gate = check_tool(WrongTool(), "write", {"file_path": "a.txt"})
+        self.assertFalse(gate["allowed"])
+        self.assertEqual(gate["decision"], "gate_check_failed")
+        self.assertIsNone(gate["receipt"])
+        self.assertIn("does not match", gate["reason"])
 
     def test_invalid_audit_chain_fails_closed(self) -> None:
         gate = check_tool(
@@ -587,6 +608,60 @@ class AppServerGateIntegrationTest(unittest.TestCase):
             self.assertIn(key, stored)
         self.assertEqual(stored["verdict"], "ALLOW")
         self.assertEqual(stored["receipt"]["schema"], RECEIPT_SCHEMA)
+
+    def test_approved_session_turn_records_gate_and_approval(self) -> None:
+        kernel = FakeGateKernel()
+        server, _root, workspace, _state_dir, thread = self._server(kernel)
+        provider = ScriptedProvider(
+            [
+                _tool_call(
+                    "write",
+                    {
+                        "file_path": "session-approved.txt",
+                        "content": "approved for session",
+                    },
+                ),
+                LLMResponse(content="Done.", finish_reason="stop"),
+            ]
+        )
+        with mock.patch(
+            "app_server._upstream.core.agent_setup.get_workflow_provider",
+            return_value=(provider, None),
+        ):
+            turn_id = self._start_turn(
+                server, thread["id"], provider, "Create session-approved.txt"
+            )
+            snapshot = self._wait(
+                server, turn_id, lambda s: self._pending_approval(s) is not None
+            )
+            approval = self._pending_approval(snapshot)
+            assert approval is not None
+            self.assertEqual(approval["request"]["kernelGate"]["decision"], "allow")
+            _rpc(
+                server,
+                "approval/respond",
+                {"approvalId": approval["id"], "decision": "approved_session"},
+            )
+            snapshot = self._wait(server, turn_id, self._terminal)
+
+        self.assertEqual(snapshot["turn"]["status"], "completed")
+        self.assertEqual(
+            (workspace / "session-approved.txt").read_text(encoding="utf-8"),
+            "approved for session",
+        )
+        item = next(
+            item for item in snapshot["items"] if item["kind"] == "file_change"
+        )
+        payload = item["payload"]
+        self.assertEqual(payload["verdict"], "ALLOW")
+        self.assertEqual(payload["decision"], "ALLOW")
+        self.assertEqual(payload["approval"], "approved")
+        self.assertEqual(payload["approvalStatus"], "approved")
+        self.assertEqual(payload["receipt"]["decision"], "ALLOW")
+        resolved = next(
+            entry for entry in snapshot["approvals"] if entry["id"] == approval["id"]
+        )
+        self.assertEqual(resolved["status"], "approved_session")
 
     def test_gate_deny_fails_closed_without_running_the_tool(self) -> None:
         kernel = FakeGateKernel(

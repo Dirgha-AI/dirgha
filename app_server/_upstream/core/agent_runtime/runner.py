@@ -1940,6 +1940,11 @@ class AgentRunner:
             )
         if not isinstance(outcome, dict) or "allowed" not in outcome:
             return self._gate_failure("gate returned a malformed result")
+        if outcome.get("allowed") is True and (
+            outcome.get("decision") != "allow"
+            or not isinstance(outcome.get("receipt"), dict)
+        ):
+            return self._gate_failure("gate returned an incomplete allow result")
         return outcome
 
     @staticmethod

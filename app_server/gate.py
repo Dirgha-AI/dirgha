@@ -72,7 +72,13 @@ _MUTATING_MISC_TOOLS = frozenset(
 
 def canonical_json(value: Any) -> str:
     """Deterministic JSON used for digests and receipt ids."""
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+    )
 
 
 def _first_string(arguments: dict[str, Any], keys: tuple[str, ...]) -> str | None:
@@ -402,16 +408,31 @@ def check_tool(
 
     audit_entry = result.get("audit_entry")
     chain_valid = result.get("chain_valid") is True
-    if not isinstance(audit_entry, dict) or not isinstance(
-        audit_entry.get("entry_hash"), str
+    entry_hash = (
+        audit_entry.get("entry_hash") if isinstance(audit_entry, dict) else None
+    )
+    if (
+        not isinstance(audit_entry, dict)
+        or not isinstance(entry_hash, str)
+        or len(entry_hash) != 64
+        or any(char not in "0123456789abcdef" for char in entry_hash.lower())
     ):
         return _failure(
             action_digest_value=digest,
             decision="gate_check_failed",
-            reason="gate returned no audit entry",
+            reason="gate returned no valid audit entry",
             safety_class=resolved_safety,
             error_code="gate_check_failed",
-            error_message="gate returned no audit entry",
+            error_message="gate returned no valid audit entry",
+        )
+    if audit_entry.get("tool_name") != tool_name:
+        return _failure(
+            action_digest_value=digest,
+            decision="gate_check_failed",
+            reason="gate audit entry does not match this tool call",
+            safety_class=resolved_safety,
+            error_code="gate_check_failed",
+            error_message="gate audit entry does not match this tool call",
         )
     if not chain_valid:
         return _failure(

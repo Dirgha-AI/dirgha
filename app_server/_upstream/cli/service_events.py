@@ -336,6 +336,11 @@ class ServiceEventRenderer:
                 preview = data.get("resultPreview", "")
                 if data.get("interrupted") and not preview:
                     preview = "Interrupted"
+                gate = data.get("gate")
+                verdict = data.get("verdict")
+                detail = data.get("detail", "")
+                if gate or verdict:
+                    detail = data.get("reason") or detail
                 return [
                     ToolCompleted(
                         data["callId"],
@@ -344,13 +349,13 @@ class ServiceEventRenderer:
                         preview,
                         # Only a refusal declines a tool item.
                         denied=item["status"] == "declined",
-                        gate=data.get("gate"),
+                        gate=gate,
                         approval=data.get("approval"),
                         refused=(
                             item["status"] == "declined"
-                            or data.get("verdict") in {"FORBIDDEN", "ESCALATE"}
+                            or verdict in {"FORBIDDEN", "ESCALATE"}
                         ),
-                        detail=data.get("reason") or data.get("detail", ""),
+                        detail=detail,
                     )
                 ]
         if kind == "error":

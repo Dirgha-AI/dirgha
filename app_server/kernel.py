@@ -58,6 +58,20 @@ def _resolve_kernel_binary() -> str | None:
     return None
 
 
+def _default_install_root(resolved: str) -> str:
+    """Install root for the kernel: repo root for repo builds, else binary dir."""
+    binary_parent = Path(resolved).expanduser().resolve().parent
+    repo_root = Path(__file__).resolve().parent.parent
+    try:
+        binary_parent.relative_to(repo_root / "target")
+    except ValueError:
+        return str(binary_parent)
+    sidecar = repo_root / "plugins" / "robotics-physical-ai" / "mujoco_eval_sidecar.py"
+    if sidecar.is_file():
+        return str(repo_root)
+    return str(binary_parent)
+
+
 class KernelUnavailable(RuntimeError):
     """The kernel process is missing, exited, or did not answer."""
 
@@ -132,9 +146,7 @@ class KernelClient:
                     self._workspace.mkdir(parents=True, exist_ok=True)
                 env = os.environ.copy()
                 if not env.get("DIRGHA_INSTALL_ROOT"):
-                    env["DIRGHA_INSTALL_ROOT"] = str(
-                        Path(resolved).expanduser().resolve().parent
-                    )
+                    env["DIRGHA_INSTALL_ROOT"] = _default_install_root(resolved)
                 if not env.get("HOME") and not env.get("USERPROFILE"):
                     home = (
                         self._workspace / "home"
