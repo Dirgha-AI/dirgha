@@ -63,12 +63,17 @@ class UpstreamRuntime:
     """
 
     def __init__(
-        self, state_dir: Path, *, max_message_bytes: int | None = None
+        self,
+        state_dir: Path,
+        *,
+        max_message_bytes: int | None = None,
+        gate_checker: Any | None = None,
     ) -> None:
         self.state_dir = Path(state_dir).resolve()
         self.state_dir.mkdir(parents=True, exist_ok=True)
         (self.state_dir / "deepcode-home").mkdir(parents=True, exist_ok=True)
         self.max_message_bytes = max_message_bytes
+        self.gate_checker = gate_checker
         # Set before any upstream import: the pinned runtime reads
         # DEEPCODE_HOME when it resolves its home directory.
         self._previous_home = os.environ.get("DEEPCODE_HOME")
@@ -100,6 +105,7 @@ class UpstreamRuntime:
                 self.state_dir / "deepcode.sqlite3",
                 host_surface="dirgha-desktop",
                 session_store=session_store,
+                gate_checker=self.gate_checker,
             )
         except BaseException:
             self.close()

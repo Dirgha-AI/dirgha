@@ -4,6 +4,34 @@
 
 ### Added
 
+- **Real app-server tool steps now carry a Lokahi gate verdict and canonical decision receipt (#479).**
+  The desktop app-server's real agent path (`AppServer` → `UpstreamRuntime` →
+  `DeepCodeApplication` → `AgentSession` → `AgentRunner`) now evaluates every
+  tool call through the bundled `dirgha-native-host` kernel before the
+  permission engine runs. `app_server/gate.py` extracts the security-relevant
+  target (command, path, patch paths, URL, query or canonical arguments),
+  calls `lokahi_verify_action`, normalises `Allow`/`Deny`/`DenyTimeout`/
+  `DissentFreeze`, and wraps the kernel's signed audit entry in a canonical
+  `dirgha.decision-receipt/1` record (`receiptId` = `sha256:…` of the unsigned
+  receipt). A missing kernel, kernel error, malformed response, missing audit
+  entry or invalid audit chain fails closed with an `UNMEASURABLE` step and no
+  receipt. The gate record travels with the tool event into the SQLite `items`
+  payload (`verdict`, `decision`, `reason`, `actionDigest`, `receipt`,
+  `receiptHash`, `gate`, `approval`), so the desktop shows `ALLOW · recorded
+  sha256:…` instead of `not recorded · no receipt`. Approval semantics are
+  unchanged: the approval card still offers Allow once / Allow for Session /
+  Deny, and now shows the kernel verdict from `request.kernelGate`; a human
+  denial marks the step refused while keeping the gate's receipt. `KernelClient`
+  now starts the kernel in a writable workspace under the app-server state
+  directory with `DIRGHA_INSTALL_ROOT` set, so the packaged sidecar can reach
+  the gate. `app_server/test_gate.py` covers the real app-server RPC path with
+  a scripted provider and kernel double (allow, gate deny, kernel unavailable,
+  human deny, SQLite payload) plus real-binary allow/deny tests that run when
+  `dirgha-native-host` is built; CI's `app-server-python` job runs the module.
+  `desktop/src/features/governance/verdict.ts` reads canonical receipt
+  signatures and issuers, with tests in `verdict.test.ts` and
+  `ApprovalCard.test.tsx`.
+
 - **SAML 2.0 service-provider SSO in the control plane (C1.7 / G-07).**
   `packages/control-plane` is now a dependency-free SAML 2.0 service provider
   alongside OIDC: `GET /api/auth/saml/metadata` serves SP metadata,

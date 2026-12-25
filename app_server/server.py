@@ -172,8 +172,6 @@ class AppServer:
         self._store = store
         self._sink = sink or sys.stdout
         self._plugins = plugins or PluginCatalog(Path("plugins"))
-        self._kernel = kernel or KernelClient()
-        self._runner = WorkflowRunner(store, plugins=self._plugins, kernel=self._kernel)
         self._enable_upstream = bool(enable_upstream)
         self._state_dir = (
             Path(state_dir)
@@ -182,14 +180,20 @@ class AppServer:
             if store is not None
             else Path(".dirgha")
         )
+        self._owns_kernel = kernel is None
+        self._kernel = kernel or KernelClient(workspace=self._state_dir / "kernel")
+        self._runner = WorkflowRunner(store, plugins=self._plugins, kernel=self._kernel)
         self._upstream: Any = None
 
     def _runtime(self) -> Any:
         if self._upstream is None:
+            from .gate import make_gate_checker
             from .upstream import UpstreamRuntime
 
             self._upstream = UpstreamRuntime(
-                self._state_dir, max_message_bytes=MAX_FRAME_BYTES
+                self._state_dir,
+                max_message_bytes=MAX_FRAME_BYTES,
+                gate_checker=make_gate_checker(lambda: self._kernel),
             )
         return self._upstream
 
@@ -199,6 +203,8 @@ class AppServer:
                 self._upstream.close()
             finally:
                 self._upstream = None
+        if self._owns_kernel:
+            self._kernel.close()
 
     def _notify(self) -> Notifier:
         def send(method: str, payload: dict[str, Any]) -> None:

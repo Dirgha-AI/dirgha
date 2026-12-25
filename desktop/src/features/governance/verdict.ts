@@ -399,16 +399,21 @@ function receiptVerified(record: Record<string, unknown>): boolean {
   );
 }
 
+function receiptSignature(record: Record<string, unknown>): string | null {
+  const raw = record.signature;
+  if (typeof raw === "string" && raw.trim()) return raw.trim();
+  if (isRecord(raw)) {
+    const value = raw.value;
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return stringField(record, ["signatureValue", "sig", "proof"]);
+}
+
 function receiptFromRecord(
   record: Record<string, unknown>,
   verified: boolean,
 ): StepReceipt {
-  const signature = stringField(record, [
-    "signature",
-    "signatureValue",
-    "sig",
-    "proof",
-  ]);
+  const signature = receiptSignature(record);
   const ref = stringField(record, [
     "hash",
     "digest",
@@ -417,20 +422,27 @@ function receiptFromRecord(
     "id",
     "receiptId",
   ]);
+  const signatureRecord = isRecord(record.signature) ? record.signature : null;
   return {
     // Verified needs both halves: a signature to check and a recorded answer
     // saying the check was done and held. A "verified" flag on an unsigned
     // reference is still only a recorded reference.
     state: signature ? (verified ? "verified" : "signed") : "recorded",
     ref,
-    signer: stringField(record, [
-      "signer",
-      "signerFingerprint",
-      "signerKeyFingerprint",
-      "keyId",
-      "publicKeyFingerprint",
-    ]),
-    method: stringField(record, ["algorithm", "alg", "schema", "schemaVersion", "type"]),
+    signer:
+      stringField(record, [
+        "signer",
+        "signerFingerprint",
+        "signerKeyFingerprint",
+        "keyId",
+        "publicKeyFingerprint",
+        "issuer",
+      ]) ??
+      (signatureRecord ? stringField(signatureRecord, ["kid"]) : null),
+    method:
+      stringField(record, ["algorithm", "alg"]) ??
+      (signatureRecord ? stringField(signatureRecord, ["alg"]) : null) ??
+      stringField(record, ["schema", "schemaVersion", "type"]),
   };
 }
 

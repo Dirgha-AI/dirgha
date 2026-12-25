@@ -24,6 +24,13 @@ class ToolEvent(_ToolEventBase, total=False):
     # Where hook context begins in the result, when there is any: a character
     # offset in text, the index of its first block in a list of content blocks.
     hook_context_at: int
+    # The gate decision and canonical receipt for this call, when a gate is
+    # attached to the session.
+    gate: dict[str, Any]
+    # "not_requested", "approved" or "refused" — what the approval layer said.
+    approval: str
+    # True when the call was refused before it ran (gate, policy, hook, human).
+    refused: bool
 
 
 @dataclass(slots=True)

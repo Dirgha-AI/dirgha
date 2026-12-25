@@ -106,6 +106,16 @@ UI rather than filled with plausible data. Treat this as a gap, not a design.
   states exactly what the gateway ledger, the Rust host receipt and the policy
   trace each emit, and that their verdict vocabularies and key encodings differ.
   They are not interchangeable, and no proof transfers between them.
+- **Desktop tool receipts.** The real desktop app-server evaluates every tool
+  call through the bundled `dirgha-native-host` gate before the permission
+  engine and attaches a canonical `dirgha.decision-receipt/1` record to the
+  tool item (`verdict`, `decision`, `receipt`, `receiptHash`, `gate`,
+  `approval`). The receipt is unsigned (`signature: null`, `issuer: null`) and
+  carries the kernel's signed audit entry in `policy.auditEntry`; the UI shows
+  `ALLOW · recorded sha256:…`. A missing kernel, kernel error, missing audit
+  entry or invalid audit chain fails closed with `UNMEASURABLE` and no receipt.
+  The native e2e stub's `dirgha.native-e2e-receipt/1` remains simulated test
+  evidence, not a production receipt.
 
 A valid signature proves integrity and authorship. It does not prove that a
 decision was wise, and Dirgha is not the auditor — it produces evidence an

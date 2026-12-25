@@ -344,6 +344,13 @@ class ServiceEventRenderer:
                         preview,
                         # Only a refusal declines a tool item.
                         denied=item["status"] == "declined",
+                        gate=data.get("gate"),
+                        approval=data.get("approval"),
+                        refused=(
+                            item["status"] == "declined"
+                            or data.get("verdict") in {"FORBIDDEN", "ESCALATE"}
+                        ),
+                        detail=data.get("reason") or data.get("detail", ""),
                     )
                 ]
         if kind == "error":

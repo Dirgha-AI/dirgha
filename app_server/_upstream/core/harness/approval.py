@@ -72,6 +72,7 @@ class TerminalApprover:
         tool_name: str,
         arguments: Mapping[str, Any] | None = None,
         reason: str | None = None,
+        gate: Mapping[str, Any] | None = None,
     ) -> bool:
         arguments = arguments or {}
         if tool_name in self._always_allow:
@@ -116,7 +117,10 @@ class TerminalApprover:
             tool_name: str,
             arguments: Mapping[str, Any] | None = None,
             reason: str | None = None,
+            gate: Mapping[str, Any] | None = None,
         ) -> bool:
-            return await asyncio.to_thread(self.__call__, tool_name, arguments, reason)
+            return await asyncio.to_thread(
+                self.__call__, tool_name, arguments, reason, gate
+            )
 
         return _acall
