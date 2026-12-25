@@ -31,6 +31,41 @@ unavailable), so shared pages are not double-counted, but no single number here
 is a guaranteed upper or lower bound across machines, WebKit versions or model
 sizes.
 
+## Re-measurement (25 Dec 2026, dock device)
+
+The hosted-gate launch (release binary under `xvfb-run`, stdio stub sidecar,
+`LIBGL_ALWAYS_SOFTWARE=1`, `WEBKIT_DISABLE_DMABUF_RENDERER=1`) was re-measured
+on the dock device (Debian 13, webkit2gtk 2.54.5, 4 vCPU, no `/dev/dri`):
+
+| Run | Total | dirgha-desktop | WebKitWebProcess | WebKitNetworkProcess |
+|---|---|---|---|---|
+| Before (same harness, no GL change) | 235.1 MB | 92.5 MB | 119.7 MB | 22.9 MB |
+| After, run 1 | 202.5 MB | 64.2 MB | 117.0 MB | 23.2 MB |
+| After, run 2 | 194.2 MB | 63.6 MB | 107.3 MB | 23.3 MB |
+| After, run 3 | 193.9 MB | 63.6 MB | 107.1 MB | 23.2 MB |
+| After, run 4 | 197.2 MB | 63.7 MB | 110.3 MB | 23.2 MB |
+
+After range: **193.9–202.5 MB** (median 195.7 MB), a 32.6–41.2 MB reduction on
+the same harness. The change is in `desktop/src-tauri/src/lib.rs`: on Linux X11
+hosts with no DRM render node (`/dev/dri/renderD*`) and no Wayland session,
+`apply_linux_memory_env_defaults()` sets `GDK_GL=disable` and
+`__EGL_VENDOR_LIBRARY_FILENAMES=/dev/null` (unless the user already set them).
+GTK's GLX probe and WebKitGTK's EGL probe then fail fast, so the UI process
+takes the software rendering path without loading Mesa's llvmpipe and LLVM
+(~37 MB RSS in `dirgha-desktop`). Hosts with a GPU render node and Wayland
+sessions keep GL. No `WEBKIT_*` environment overrides are set.
+
+Full tree with the Python app server (source virtualenv, `python -m app_server`,
+same launch, empty stub workspace): **286.6 MB** — dirgha-desktop 61.6 MB,
+WebKitWebProcess 105.0 MB, WebKitNetworkProcess 22.8 MB, sidecar 97.2 MB. The
+sidecar is the largest single process; it loads the vendored upstream runtime
+at startup. The full-session idle target (≤250 MB) is therefore **not met** on
+this device, and the active model session (520–576 MB baseline) was not
+re-measured here (no model session in the sandbox). The hosted-gate number
+(stub sidecar excluded, software rendering) is below 250 MB on this device;
+the 21 Dec host baseline (471 MB idle / 520–576 MB active) was not
+re-measured, so the recorded ceilings stay at 471/576 MB.
+
 ## How to run
 
 Headless, straight from a built checkout (this is what CI runs — it launches
@@ -84,6 +119,11 @@ and fails above 10% (the same bands as the bundle-size gate). The ceiling is a
 ratchet, not a goal: it must be lowered in a reviewed change when memory
 improves, and never raised without fresh evidence committed beside it.
 
+The 25 Dec re-measurement moved the hosted-gate idle number below 250 MB on the
+dock device (193.9–202.5 MB) while the full tree with the Python sidecar is
+286.6 MB; the full-session target stays unmet and the ceilings stay the 21 Dec
+desktop-session measurements until that host is re-measured.
+
 ```sh
 # Measure now (desktop must be running) and compare against the budget:
 node desktop/scripts/check-memory-budget.mjs check --state idle
@@ -106,10 +146,13 @@ so CI cannot silently prove nothing.
 - **Idle: ≤ 250 MB** total
 - **Active model session: ≤ 350 MB** total
 
-Both are well below today's measurements (~471 MB idle, ~520–576 MB active), so
-they are targets for the lean-desktop effort, not a pass/fail claim about the
-current build. The ratchet above deliberately does **not** enforce them: it only
-stops regressions past the current baseline.
+Both are well below the 21 Dec full-session measurements (~471 MB idle,
+~520–576 MB active), so they are targets for the lean-desktop effort, not a
+pass/fail claim about the current build. The 25 Dec hosted-gate measurement
+(stub sidecar excluded, software rendering) is below the idle target on the
+dock device (193.9–202.5 MB), but the full tree with the Python sidecar is
+286.6 MB there. The ratchet above deliberately does **not** enforce the
+targets: it only stops regressions past the current baseline.
 
 ## CI wiring
 

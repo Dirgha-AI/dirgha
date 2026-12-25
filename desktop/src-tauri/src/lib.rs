@@ -278,7 +278,7 @@ async fn sso_cancel(
         .map_err(|error| BridgeError::new("BRIDGE_TASK_FAILED", format!("SSO cancel task failed: {error}"), true))?
 }
 
-/// Host-side glibc tuning applied before Tauri/WebKit start on Linux.
+/// Host-side memory tuning applied before Tauri/WebKit start on Linux.
 ///
 /// `MALLOC_ARENA_MAX=2` caps glibc's per-thread malloc arenas (default: up to
 /// 8 * cores). Each arena reserves a 64 MiB address-space chunk and retains
@@ -286,12 +286,40 @@ async fn sso_cancel(
 /// threads (Tauri async runtime, sidecar bridge, LSP/SSO workers). Two arenas
 /// keep contention low while bounding that bloat.
 ///
-/// This is low-risk: it only affects glibc's allocator, not WebKit rendering
-/// (deliberately no `WEBKIT_*` overrides here). The effect is unmeasured until
-/// the memory harness runs on a rebuilt AppImage
-/// (`desktop/scripts/measure-memory.mjs`).
-fn linux_memory_env_defaults() -> &'static [(&'static str, &'static str)] {
-    &[("MALLOC_ARENA_MAX", "2")]
+/// On X11 hosts with no DRM render node (headless CI, Xvfb, software-only
+/// VMs) WebKitGTK's UI process still probes GLX/EGL at startup, which loads
+/// Mesa's llvmpipe and LLVM (~37 MB RSS) only to fall back to software
+/// rendering. `GDK_GL=disable` skips GTK's GLX probe and an empty glvnd
+/// vendor list (`__EGL_VENDOR_LIBRARY_FILENAMES=/dev/null`) makes WebKit's
+/// EGL probe fail fast, so the UI process takes the software path without
+/// loading Mesa. Hosts with a GPU (`/dev/dri/renderD*`) and Wayland sessions
+/// keep GL. No `WEBKIT_*` overrides are set here.
+fn linux_memory_env_defaults(software_gl_only: bool) -> Vec<(&'static str, &'static str)> {
+    let mut defaults = vec![("MALLOC_ARENA_MAX", "2")];
+    if software_gl_only {
+        defaults.push(("GDK_GL", "disable"));
+        defaults.push(("__EGL_VENDOR_LIBRARY_FILENAMES", "/dev/null"));
+    }
+    defaults
+}
+
+/// True when GL probing can only reach a software renderer: no Wayland
+/// session and no DRM render node on the host.
+fn linux_software_gl_only(wayland_display: bool, has_render_node: bool) -> bool {
+    !wayland_display && !has_render_node
+}
+
+#[cfg(target_os = "linux")]
+fn host_has_drm_render_node() -> bool {
+    let Ok(entries) = std::fs::read_dir("/dev/dri") else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("renderD")
+    })
 }
 
 /// Apply Linux memory defaults only when the user has not already set them.
@@ -301,7 +329,11 @@ fn linux_memory_env_defaults() -> &'static [(&'static str, &'static str)] {
 /// LSPs) inherit the value.
 #[cfg(target_os = "linux")]
 fn apply_linux_memory_env_defaults() {
-    for (key, value) in linux_memory_env_defaults() {
+    let software_gl_only = linux_software_gl_only(
+        std::env::var_os("WAYLAND_DISPLAY").is_some(),
+        host_has_drm_render_node(),
+    );
+    for (key, value) in linux_memory_env_defaults(software_gl_only) {
         if std::env::var_os(key).is_none() {
             std::env::set_var(key, value);
         }
@@ -433,13 +465,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn linux_memory_env_defaults_caps_glibc_arenas_only() {
-        let defaults = linux_memory_env_defaults();
-        assert_eq!(defaults, &[("MALLOC_ARENA_MAX", "2")]);
+    fn linux_memory_env_defaults_caps_glibc_arenas_and_skips_gl_probe_without_gpu() {
+        assert_eq!(linux_memory_env_defaults(false), vec![("MALLOC_ARENA_MAX", "2")]);
+        assert_eq!(
+            linux_memory_env_defaults(true),
+            vec![
+                ("MALLOC_ARENA_MAX", "2"),
+                ("GDK_GL", "disable"),
+                ("__EGL_VENDOR_LIBRARY_FILENAMES", "/dev/null"),
+            ]
+        );
         // Guard against accidental WebKit rendering overrides creeping in.
-        for (key, _) in defaults {
+        for (key, _) in linux_memory_env_defaults(true) {
             assert!(!key.starts_with("WEBKIT_"), "unexpected WebKit override: {key}");
         }
+    }
+
+    #[test]
+    fn linux_software_gl_only_requires_no_wayland_and_no_render_node() {
+        assert!(linux_software_gl_only(false, false));
+        assert!(!linux_software_gl_only(false, true));
+        assert!(!linux_software_gl_only(true, false));
+        assert!(!linux_software_gl_only(true, true));
     }
 
     #[test]

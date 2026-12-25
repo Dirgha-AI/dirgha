@@ -4,6 +4,31 @@
 
 ### Added
 
+- **Desktop RPC parity: all 70 previously delegated methods implemented locally (C1.3).**
+  `app_server/rpc/` now owns the desktop RPC surface that used to delegate to the
+  pinned upstream app-server dispatcher: `RpcHandlers` implements the 70
+  `RUNTIME_METHODS` (projects, settings, providers/models, presets, skills, hooks,
+  MCP, diagnostics, automations, threads, turns, workflows, approvals, events,
+  files, git, terminals, tests and dictation) with local `Params` validation,
+  application-error mapping and shared view rendering over the vendored core
+  services. `app_server/server.py` routes each method explicitly, `UPSTREAM_METHODS`
+  is empty, and `app_server/upstream.py` routes the runtime-backed methods through
+  the local dispatcher while keeping the handshake gate for them and the legacy
+  pre-`initialize` availability for the 24 Dirgha-local methods. The executable
+  inventory moves from 27 implemented / 70 upstream-delegated to **97 implemented /
+  0 upstream-delegated** (85 called, 0 gaps, 0 overlaps). `app_server/test_rpc_parity.py`
+  drives the same requests through the local handlers and the pinned upstream
+  dispatcher on separate state directories and asserts identical results, error
+  codes, messages, `data.code`, `retryable` and `details` (70 unknown-parameter
+  cases, the workspace/project/thread/file/git/preset/skills/hooks/MCP/diagnostics/
+  automation flow, and 15 domain-error cases). CI's `app-server-python` job runs
+  `app_server.test_inventory` and `app_server.test_rpc_parity` alongside the
+  existing stdlib tests. `docs/PROTOCOL.md`, `docs/KNOWN-LIMITS.md`,
+  `docs/architecture/RUST-CONVERSION.md`, `desktop/README.md`,
+  `THIRD_PARTY_NOTICES.md` and `app_server/_upstream/PROVENANCE.json` record the
+  new boundary: the vendored core services remain the state/execution engine, and
+  moving them into Dirgha-owned code is the next parity step.
+
 - **Policy decision contract and advisory `lokahi-gate` parity (Rust runtime phase 2, slice 1).**
   `docs/architecture/POLICY-DECISION-CONTRACT.md` and `specs/POLICY_DECISION_SCHEMA.json`
   define the shared input (`dirgha.policy-decision.request/v1`) and decision
@@ -174,6 +199,24 @@
 
 ### Changed
 
+- **Desktop memory: GL probing skipped on X11 hosts without a GPU render node.**
+  `desktop/src-tauri/src/lib.rs` now sets `GDK_GL=disable` and
+  `__EGL_VENDOR_LIBRARY_FILENAMES=/dev/null` (unless the user already set them)
+  when the host has no Wayland session and no DRM render node
+  (`/dev/dri/renderD*`), so GTK's GLX probe and WebKitGTK's EGL probe fail fast
+  instead of loading Mesa's llvmpipe and LLVM (~37 MB RSS in `dirgha-desktop`).
+  Hosts with a GPU render node and Wayland sessions keep GL; no `WEBKIT_*`
+  overrides are added. On the dock device the hosted-gate launch (stdio stub
+  sidecar excluded, software rendering) measured **193.9–202.5 MB** idle
+  (median 195.7 MB) across four runs, down from 235.1 MB on the same harness;
+  the full tree with the Python sidecar was 286.6 MB (sidecar 97.2 MB), so the
+  full-session idle target (≤250 MB) is still unmet and the active state was not
+  re-measured. `desktop/evidence/perf/README.md`, `memory-budget.json`,
+  `docs/KNOWN-LIMITS.md`, `docs/architecture/RUST-CONVERSION.md`,
+  `docs/experience/INDUSTRY-STANDARDS.md`, `docs/product/01-WHAT-DIRGHA-IS-NOW.md`,
+  `docs/validation/desktop-gap-matrix.json` and `README.md` record the numbers
+  and the hosted-vs-full-session basis; the recorded ceilings stay 471/576 MB
+  until the 21 Dec host is re-measured.
 - **Updater signing key rotated to a password-encrypted key.** The preview release
   workflow failed in the Tauri bundler with `incorrect updater private key password:
   Key is not encrypted`: `tauri-cli` always passes a password to the minisign decoder

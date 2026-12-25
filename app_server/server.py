@@ -57,11 +57,13 @@ MAX_FRAME_BYTES = 4 * 1024 * 1024
 PROTOCOL_NAME = "dirgha.rpc"
 SERVER_INFO = {"name": "dirgha-app-server", "version": "2.0.4"}
 
-# Methods dispatched to the pinned upstream runtime (see provenance in
-# app_server/_upstream/PROVENANCE.json). With enable_upstream=False they
-# return the legacy typed unsupported error instead; with upstream enabled
-# they run the real pinned implementation.
-UPSTREAM_METHODS: frozenset[str] = frozenset(
+# Methods the desktop app-server implements locally in app_server/rpc/ over the
+# vendored core services (see provenance in app_server/_upstream/PROVENANCE.json).
+# They are the 70 methods the desktop app calls that were previously delegated
+# to the pinned upstream app-server dispatcher. With enable_upstream=False they
+# return the legacy typed unsupported error instead; with upstream enabled they
+# run the local handlers.
+RUNTIME_METHODS: frozenset[str] = frozenset(
     {
         "approval/respond",
         "automation/create",
@@ -136,8 +138,12 @@ UPSTREAM_METHODS: frozenset[str] = frozenset(
     }
 )
 
-# Explicit fallback for genuinely unsupported methods (currently none: the
-# 70 called-but-locally-unimplemented methods are all delegated upstream).
+# No called desktop method is delegated to the pinned upstream app-server
+# dispatcher any more. Kept as an empty frozen set so the inventory guard and
+# the legacy enable_upstream=False fallback keep one disposition shape.
+UPSTREAM_METHODS: frozenset[str] = frozenset()
+
+# Explicit fallback for genuinely unsupported methods (currently none).
 # Unknown methods not in either set return -32601.
 UNSUPPORTED_METHODS: frozenset[str] = frozenset()
 
@@ -760,6 +766,149 @@ class AppServer:
             return self._git_panel(params, method)
         if method == "git/pull-request/files":
             return self._git_panel(params, method)
+        # Desktop RPC parity: the 70 methods that used to delegate to the
+        # pinned upstream app-server dispatcher are implemented locally in
+        # app_server/rpc/ over the vendored core services.
+        if method == "approval/respond":
+            return self._runtime_rpc(method, params)
+        if method == "automation/create":
+            return self._runtime_rpc(method, params)
+        if method == "automation/list":
+            return self._runtime_rpc(method, params)
+        if method == "automation/remove":
+            return self._runtime_rpc(method, params)
+        if method == "automation/run":
+            return self._runtime_rpc(method, params)
+        if method == "automation/runs":
+            return self._runtime_rpc(method, params)
+        if method == "automation/update":
+            return self._runtime_rpc(method, params)
+        if method == "diagnostics/read":
+            return self._runtime_rpc(method, params)
+        if method == "dictation/status":
+            return self._runtime_rpc(method, params)
+        if method == "dictation/transcribe":
+            return self._runtime_rpc(method, params)
+        if method == "directory/list":
+            return self._runtime_rpc(method, params)
+        if method == "event/replay":
+            return self._runtime_rpc(method, params)
+        if method == "file/list":
+            return self._runtime_rpc(method, params)
+        if method == "file/read":
+            return self._runtime_rpc(method, params)
+        if method == "file/write":
+            return self._runtime_rpc(method, params)
+        if method == "git/diff":
+            return self._runtime_rpc(method, params)
+        if method == "git/discard":
+            return self._runtime_rpc(method, params)
+        if method == "git/status":
+            return self._runtime_rpc(method, params)
+        if method == "hooks/list":
+            return self._runtime_rpc(method, params)
+        if method == "mcp/list":
+            return self._runtime_rpc(method, params)
+        if method == "mcp/presets":
+            return self._runtime_rpc(method, params)
+        if method == "mcp/probe":
+            return self._runtime_rpc(method, params)
+        if method == "mcp/remove":
+            return self._runtime_rpc(method, params)
+        if method == "mcp/set-enabled":
+            return self._runtime_rpc(method, params)
+        if method == "mcp/upsert":
+            return self._runtime_rpc(method, params)
+        if method == "model/list":
+            return self._runtime_rpc(method, params)
+        if method == "preset/current":
+            return self._runtime_rpc(method, params)
+        if method == "preset/list":
+            return self._runtime_rpc(method, params)
+        if method == "preset/select":
+            return self._runtime_rpc(method, params)
+        if method == "project/add":
+            return self._runtime_rpc(method, params)
+        if method == "project/list":
+            return self._runtime_rpc(method, params)
+        if method == "project/update":
+            return self._runtime_rpc(method, params)
+        if method == "provider/discover":
+            return self._runtime_rpc(method, params)
+        if method == "provider/list":
+            return self._runtime_rpc(method, params)
+        if method == "provider/logout":
+            return self._runtime_rpc(method, params)
+        if method == "provider/remove":
+            return self._runtime_rpc(method, params)
+        if method == "provider/test":
+            return self._runtime_rpc(method, params)
+        if method == "provider/upsert":
+            return self._runtime_rpc(method, params)
+        if method == "settings/read":
+            return self._runtime_rpc(method, params)
+        if method == "settings/update":
+            return self._runtime_rpc(method, params)
+        if method == "skill/read":
+            return self._runtime_rpc(method, params)
+        if method == "skills/delete":
+            return self._runtime_rpc(method, params)
+        if method == "skills/import":
+            return self._runtime_rpc(method, params)
+        if method == "skills/list":
+            return self._runtime_rpc(method, params)
+        if method == "skills/set-enabled":
+            return self._runtime_rpc(method, params)
+        if method == "terminal/close":
+            return self._runtime_rpc(method, params)
+        if method == "terminal/create":
+            return self._runtime_rpc(method, params)
+        if method == "terminal/list":
+            return self._runtime_rpc(method, params)
+        if method == "terminal/read":
+            return self._runtime_rpc(method, params)
+        if method == "terminal/resize":
+            return self._runtime_rpc(method, params)
+        if method == "terminal/write":
+            return self._runtime_rpc(method, params)
+        if method == "test/discover":
+            return self._runtime_rpc(method, params)
+        if method == "test/run":
+            return self._runtime_rpc(method, params)
+        if method == "thread/archive":
+            return self._runtime_rpc(method, params)
+        if method == "thread/delete":
+            return self._runtime_rpc(method, params)
+        if method == "thread/fork":
+            return self._runtime_rpc(method, params)
+        if method == "thread/list":
+            return self._runtime_rpc(method, params)
+        if method == "thread/model":
+            return self._runtime_rpc(method, params)
+        if method == "thread/rename":
+            return self._runtime_rpc(method, params)
+        if method == "thread/resume":
+            return self._runtime_rpc(method, params)
+        if method == "thread/start":
+            return self._runtime_rpc(method, params)
+        if method == "turn/enqueue":
+            return self._runtime_rpc(method, params)
+        if method == "turn/interrupt":
+            return self._runtime_rpc(method, params)
+        if method == "turn/read":
+            return self._runtime_rpc(method, params)
+        if method == "turn/retry":
+            return self._runtime_rpc(method, params)
+        if method == "turn/start":
+            return self._runtime_rpc(method, params)
+        if method == "turn/steer":
+            return self._runtime_rpc(method, params)
+        if method == "workflow/interrupt":
+            return self._runtime_rpc(method, params)
+        if method == "workflow/respond":
+            return self._runtime_rpc(method, params)
+        if method == "workflow/retry":
+            return self._runtime_rpc(method, params)
         if isinstance(method, str) and (
             method in UPSTREAM_METHODS or method in UNSUPPORTED_METHODS
         ):
@@ -768,6 +917,28 @@ class AppServer:
                 f"UNSUPPORTED_METHOD: {method} — not implemented by the desktop app-server",
             )
         raise RpcError(-32601, f"method not found: {method}")
+
+    def _runtime_rpc(self, method: str, params: Any) -> Any:
+        """Run one locally implemented RPC method over the vendored core services."""
+        if not self._enable_upstream:
+            raise RpcError(
+                UNSUPPORTED_METHOD_CODE,
+                f"UNSUPPORTED_METHOD: {method} — not implemented by the desktop app-server",
+            )
+        if not isinstance(params, dict):
+            raise RpcError(
+                -32602,
+                "params must be an object",
+                {"code": "INVALID_REQUEST", "retryable": False},
+            )
+        runtime = self._runtime()
+        runtime._load()
+        from .rpc import RpcHandlers
+
+        handlers = RpcHandlers(
+            runtime._application, client_surface=runtime.client_surface()
+        )
+        return handlers.dispatch(method, params)
 
     # -- stdio loop -------------------------------------------------------
 

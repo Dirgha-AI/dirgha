@@ -71,7 +71,7 @@ dirgha doctor   # exits 0 when CLI + WASM gate are healthy
 
 | Measurement | Value | Source |
 |---|---|---|
-| Desktop memory (Linux AppImage) | idle ~471 MB; active ~520–576 MB | `desktop/evidence/perf/README.md` (21 Dec 2026, single-session baseline) |
+| Desktop memory (Linux AppImage) | hosted-gate idle 193.9–202.5 MB (stub sidecar excluded); full tree with Python sidecar 286.6 MB; 21 Dec full-session baseline ~471 MB idle / ~520–576 MB active | `desktop/evidence/perf/README.md` (25 Dec 2026 re-measurement; 21 Dec 2026 baseline) |
 | Desktop shell ready (web bundle, headless Chromium) | 854 ms median (n=5) | `desktop/evidence/benchmarks/desktop-bench-2026-12-20T13-25-35-159Z.md` |
 | Desktop bundle (gzip total) | 1.48 MB | `desktop/bundle-budget.json` |
 | Design conformance | 7 palettes, 518 contrast pairs, 604 files, 6 documented exceptions | `scripts/design-conformance.mjs --check` |

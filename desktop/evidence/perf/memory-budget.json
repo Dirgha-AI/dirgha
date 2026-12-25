@@ -1,6 +1,6 @@
 {
   "schema": "dirgha.desktop.memory-budget/v1",
-  "recorded_from": "desktop/evidence/perf/README.md (single Linux host, 21 Dec 2026)",
+  "recorded_from": "desktop/evidence/perf/README.md (single Linux host, 21 Dec 2026; hosted-gate re-measurement on the dock device, 25 Dec 2026)",
   "method": "Sum of per-process Pss across the desktop process tree (VmRSS when Pss is unavailable), in MB = 1024^2 bytes, rounded to 0.1.",
   "thresholds": {
     "warnPct": 5,
@@ -9,28 +9,93 @@
   "states": {
     "idle": {
       "ceiling_mb": 471,
-      "ceiling_basis": "measured idle baseline (WebKitWebProcess 188 + dirgha-desktop 148 + sidecar 86 + WebKitNetworkProcess 49) - the ratchet fail line, not a target",
-      "measured_range_mb": [471, 471],
+      "ceiling_basis": "measured idle baseline (WebKitWebProcess 188 + dirgha-desktop 148 + sidecar 86 + WebKitNetworkProcess 49) - the ratchet fail line, not a target. Re-measured 25 Dec 2026 on the dock device (hosted-gate launch, stub sidecar excluded): 193.9-202.5 MB after skipping GL probing on X11 hosts without a DRM render node; full tree with the Python sidecar 286.6 MB. The 21 Dec host was not re-measured, so the ceiling stays the 21 Dec desktop-session measurement.",
+      "measured_range_mb": [
+        471,
+        471
+      ],
       "target_mb": 250,
       "target_met": false,
-      "target_note": "lean-desktop target (idle <=250 MB); NOT met by the current build"
+      "target_note": "lean-desktop target (idle <=250 MB); the hosted-gate measurement (stub sidecar excluded, software rendering) is below 250 MB on the dock device (193.9-202.5 MB, 25 Dec 2026), but the full tree with the Python sidecar is 286.6 MB there and the 21 Dec full-session baseline is 471 MB, so the full-session target is NOT met"
     },
     "active": {
       "ceiling_mb": 576,
       "ceiling_basis": "top of the measured active model-session range (520-576 MB) - the ratchet fail line, not a target",
-      "measured_range_mb": [520, 576],
+      "measured_range_mb": [
+        520,
+        576
+      ],
       "target_mb": 350,
       "target_met": false,
-      "target_note": "lean-desktop target (active <=350 MB); NOT met by the current build"
+      "target_note": "lean-desktop target (active <=350 MB); NOT met by the current build and not re-measured on 25 Dec 2026 (no model session in the sandbox)"
     }
   },
   "hosted_runner_gate": {
     "workflow": ".github/workflows/desktop-memory.yml",
     "launch": "ubuntu-latest, xvfb-run, release binary, deterministic stdio stub as the app-server sidecar (desktop/scripts/run-memory-gate.mjs)",
-    "measured_scope": ["dirgha-desktop", "WebKitWebProcess", "WebKitNetworkProcess"],
+    "measured_scope": [
+      "dirgha-desktop",
+      "WebKitWebProcess",
+      "WebKitNetworkProcess"
+    ],
     "excluded_from_total": "the Node stub sidecar - not the Python app server, so a hosted total runs roughly 60-90 MB below the same tree with a Python sidecar and is a floor on top of these ceilings, not a replay of them",
     "rendering": "software rendering (LIBGL_ALWAYS_SOFTWARE=1) on a hosted runner, not a GPU-backed desktop session",
-    "baseline_status": "ceilings below stay the 21 Dec desktop-session measurements; a hosted measurement outside this band is recorded beside them (measured_range_mb, ceiling_basis) in a reviewed change, never applied by quietly raising the ceiling"
+    "baseline_status": "ceilings below stay the 21 Dec desktop-session measurements; a hosted measurement outside this band is recorded beside them (measured_range_mb, ceiling_basis) in a reviewed change, never applied by quietly raising the ceiling",
+    "measurements": {
+      "ci_baseline_2026_12_24": {
+        "run": "51575458975",
+        "idle_mb": 267.2,
+        "roles": {
+          "desktop": 95.3,
+          "webkit-web": 142.8,
+          "webkit-network": 29.1
+        }
+      },
+      "device_before_2026_12_25": {
+        "idle_mb": 235.1,
+        "roles": {
+          "desktop": 92.5,
+          "webkit-web": 119.7,
+          "webkit-network": 22.9
+        }
+      },
+      "device_after_2026_12_25": {
+        "idle_range_mb": [
+          193.9,
+          202.5
+        ],
+        "runs_mb": [
+          202.5,
+          194.2,
+          193.9,
+          197.2
+        ],
+        "roles": {
+          "desktop": [
+            62.6,
+            64.2
+          ],
+          "webkit-web": [
+            107.1,
+            117.0
+          ],
+          "webkit-network": [
+            23.1,
+            23.3
+          ]
+        }
+      },
+      "device_full_tree_with_python_sidecar_2026_12_25": {
+        "idle_mb": 286.6,
+        "roles": {
+          "desktop": 61.6,
+          "webkit-web": 105.0,
+          "webkit-network": 22.8,
+          "sidecar": 97.2
+        }
+      }
+    },
+    "change": "desktop/src-tauri/src/lib.rs: on Linux X11 hosts with no DRM render node (/dev/dri/renderD*) and no Wayland session, set GDK_GL=disable and __EGL_VENDOR_LIBRARY_FILENAMES=/dev/null (unless already set) so GTK/WebKitGTK GL probes fail fast instead of loading Mesa llvmpipe + LLVM (~37 MB RSS in dirgha-desktop). Hosts with a GPU render node and Wayland sessions keep GL; no WEBKIT_* overrides."
   },
   "ratchet_policy": [
     "check warns when a measurement exceeds ceiling_mb by more than warnPct (5%) and fails above failPct (10%).",
