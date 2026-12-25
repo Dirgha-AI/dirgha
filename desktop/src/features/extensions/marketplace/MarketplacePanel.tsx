@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 import { NARROW_LAYOUT } from "../../../app/layout";
 import { useMediaQuery } from "../../../app/useMediaQuery";
 import page from "../../management/ManagementWorkspace.module.css";
+import { BusyButton } from "../../../components/BusyButton";
 import { OperationError } from "../../management/OperationError";
 import { desktopExtensionRegistry } from "../manager/desktopExtensionRegistry";
 import { capabilityLabel } from "../manager/extensionPresentation";
@@ -67,15 +68,16 @@ export function MarketplacePanel({ client, registry }: MarketplacePanelProps) {
           </p>
         </div>
         <div className={page.formActions}>
-          <button
+          <BusyButton
             className={page.secondaryButton}
-            type="button"
-            disabled={busy || unavailable}
-            onClick={() => void catalog.refresh()}
+            busy={catalog.loading}
+            busyLabel={t("marketplace.reloading", "Reloading catalog…")}
+            disabled={unavailable}
+            onAsync={catalog.refresh}
           >
             <RefreshCw size={14} />
             {t("marketplace.reload", "Reload catalog")}
-          </button>
+          </BusyButton>
         </div>
       </header>
 
@@ -195,15 +197,16 @@ export function MarketplacePanel({ client, registry }: MarketplacePanelProps) {
                   )}
                 </p>
                 <div className={page.formActions}>
-                  <button
+                  <BusyButton
                     className={page.primaryButton}
-                    type="button"
-                    disabled={busy || unavailable}
-                    onClick={() => void catalog.install()}
+                    busy={catalog.installing}
+                    busyLabel={t("marketplace.installing", "Installing…")}
+                    disabled={unavailable}
+                    onAsync={catalog.install}
                   >
                     <Download size={14} />
                     {t("marketplace.install", "Install")}
-                  </button>
+                  </BusyButton>
                 </div>
                 {catalog.installMessage?.tone === "error" ? (
                   <OperationError

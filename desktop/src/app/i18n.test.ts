@@ -19,6 +19,8 @@ const SRC_ROOT = path.resolve(
 );
 
 const SCOPED_PREFIXES = [
+  "app.start.",
+  "onboarding.",
   "scope.",
   "identity.",
   "sso.",
@@ -259,8 +261,8 @@ describe("desktop i18n zh-CN dictionary", () => {
     for (const key of Object.keys(EN_SCOPED).sort()) {
       const zh = ZH_SCOPED[key];
       if (typeof zh !== "string") continue;
-      const enPlaceholders = placeholders(EN_SCOPED[key]);
-      const zhPlaceholders = placeholders(zh);
+      const enPlaceholders = [...placeholders(EN_SCOPED[key])].sort();
+      const zhPlaceholders = [...placeholders(zh)].sort();
       if (JSON.stringify(enPlaceholders) !== JSON.stringify(zhPlaceholders)) {
         mismatches.push({
           key,
@@ -299,12 +301,12 @@ describe("desktop i18n zh-CN dictionary", () => {
  * without translations raises the count and fails here, which is the point.
  *
  * Backlog on 21 Dec 2026, by surface: avatars 277, controlPlane 148,
- * enterprise 110, science 70, agents 58, tasks 48, settings 46, inspector 41,
+ * enterprise 107, science 70, agents 58, tasks 48, settings 46, inspector 41,
  * browser 35, windows 35, git 32, verify 27, evidence 26, computer 23, plan 22,
- * inlineChat 18, issues 18, governance 15, marketplace 15, app 10, approval 8,
+ * inlineChat 18, issues 18, governance 15, approval 8,
  * commandPalette 7 (palette chrome; the footer's `↑↓ navigate` / `↵ select` /
  * `esc close` are still hard-coded in CommandPalette.tsx, not in a catalog),
- * onboarding 7, recommendations 4, turn 3, confirm 2, thread 2.
+ * recommendations 4, turn 3, confirm 2, thread 2.
  */
 const KNOWN_UNTRANSLATED_KEYS = 1100;
 

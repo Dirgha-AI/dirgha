@@ -18,10 +18,10 @@
 
 .eyebrow {
   margin: 0 0 2px;
+  color: var(--text-secondary);
   font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  opacity: 0.65;
 }
 
 .header h2 {
@@ -32,9 +32,9 @@
 
 .count {
   flex: none;
+  color: var(--text-secondary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  opacity: 0.7;
 }
 
 .track {
@@ -105,8 +105,8 @@
 }
 
 .copy span {
+  color: var(--text-secondary);
   font-size: 12px;
-  opacity: 0.68;
 }
 
 .action {
@@ -134,8 +134,8 @@
 
 .doneLabel {
   flex: none;
+  color: var(--text-secondary);
   font-size: 11px;
-  opacity: 0.55;
 }
 
 .footer {
@@ -144,19 +144,21 @@
 }
 
 .skip {
+  min-height: 32px;
   padding: 4px 6px;
   border: 0;
   background: transparent;
-  color: inherit;
+  color: var(--text-secondary);
   font-size: 12px;
-  opacity: 0.65;
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
-.skip:hover {
-  opacity: 1;
+.action:focus-visible,
+.skip:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 3px;
 }
 
 @media (max-width: 620px) {

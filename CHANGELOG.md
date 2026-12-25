@@ -173,6 +173,16 @@
 
 ### Fixed
 
+- **Round 3 desktop async controls and first-run localization.** Connection
+  verification, catalog reload/install, Extension actions, and Enterprise
+  refresh keep keyboard focus and suppress repeated activation while their
+  actual operation is pending. Unavailable actions remain natively disabled.
+  Onboarding step labels and descriptions use the locale catalog, and their
+  secondary text and focus indicators use high-contrast presentation tokens.
+  Ink modal shortcuts stay scoped to the active dialog, and muted palette text
+  has unit-tested contrast against declared backgrounds. Existing
+  provider-readiness, failed-turn model choice, and retry semantics are
+  unchanged.
 - **Round 2 desktop contrast, navigation, recovery and focus.** All seven
   palettes now provide at least 3:1 functional-control borders against every
   opaque palette surface. Destinations are grouped without changing existing

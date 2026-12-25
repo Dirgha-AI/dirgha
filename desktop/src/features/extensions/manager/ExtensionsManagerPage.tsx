@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import { NARROW_LAYOUT } from "../../../app/layout";
 import { useMediaQuery } from "../../../app/useMediaQuery";
 import { confirmAction } from "../../../platform/confirmAction";
+import { BusyButton } from "../../../components/BusyButton";
 import page from "../../management/ManagementWorkspace.module.css";
 import { OperationError } from "../../management/OperationError";
 import { desktopExtensionRegistry } from "./desktopExtensionRegistry";
@@ -97,8 +98,7 @@ export function ExtensionsManagerPage({
 
   const toggle = (extension: InstalledExtension) => {
     if (extension.enabled) {
-      void extensions.setEnabled(extension, false);
-      return;
+      return extensions.setEnabled(extension, false);
     }
     setPendingEnable(extension);
   };
@@ -157,15 +157,16 @@ export function ExtensionsManagerPage({
           </p>
         </div>
         <div className={page.formActions}>
-          <button
+          <BusyButton
             className={page.secondaryButton}
-            type="button"
-            disabled={busy || unavailable}
-            onClick={() => void extensions.refresh()}
+            busy={busy}
+            busyLabel={t("extensions.reloading", "Reloading…")}
+            disabled={unavailable}
+            onAsync={extensions.refresh}
           >
             <RefreshCw size={14} />
             {t("extensions.reload", "Reload")}
-          </button>
+          </BusyButton>
           <button
             className={page.primaryButton}
             type="button"
@@ -259,13 +260,16 @@ export function ExtensionsManagerPage({
             >
               {t("extensions.cancel", "Cancel")}
             </button>
-            <button
+            <BusyButton
               className={page.primaryButton}
               type="submit"
-              disabled={busy || manifestText.trim() === ""}
+              busy={busy}
+              disabled={manifestText.trim() === ""}
+              // The form still owns submission and only closes on a real result.
+              onAsync={() => {}}
             >
               {t("extensions.installAction", "Install")}
-            </button>
+            </BusyButton>
           </footer>
         </form>
       ) : null}
@@ -315,7 +319,7 @@ export function ExtensionsManagerPage({
                   ) : null}
                 </div>
                 <div className={styles.rowActions}>
-                  <button
+                  <BusyButton
                     type="button"
                     role="switch"
                     aria-checked={extension.enabled}
@@ -326,8 +330,9 @@ export function ExtensionsManagerPage({
                     }
                     className={styles.toggle}
                     data-on={extension.enabled}
-                    disabled={busy || unavailable || Boolean(extension.error)}
-                    onClick={() => toggle(extension)}
+                    busy={busy}
+                    disabled={unavailable || Boolean(extension.error)}
+                    onAsync={() => toggle(extension)}
                   >
                     <span className={styles.toggleTrack} aria-hidden="true" />
                     <span className={styles.toggleText}>
@@ -335,7 +340,7 @@ export function ExtensionsManagerPage({
                         ? t("extensions.on", "On")
                         : t("extensions.off", "Off")}
                     </span>
-                  </button>
+                  </BusyButton>
                   <button
                     type="button"
                     className={page.secondaryButton}

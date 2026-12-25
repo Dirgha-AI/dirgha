@@ -306,6 +306,32 @@ describe("permissions and enable/disable", () => {
     ).toBe("false");
   });
 
+  it("keeps focus on the switch and blocks repeated disable requests", async () => {
+    const registry = new FakeRegistry();
+    registry.extensions = [installed({ enabled: true })];
+    await renderPage(registry);
+    const originalSetEnabled = registry.setEnabled.bind(registry);
+    let finishDisable!: () => void;
+    vi.spyOn(registry, "setEnabled").mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => { finishDisable = resolve; });
+      return originalSetEnabled(...args);
+    });
+    const trigger = screen.getByRole("switch", { name: "Disable Review tools" });
+    trigger.focus();
+    fireEvent.click(trigger, { detail: 0 });
+    expect(trigger.getAttribute("aria-busy")).toBe("true");
+    expect(trigger).toHaveProperty("disabled", false);
+    expect(document.activeElement).toBe(trigger);
+    await waitFor(() => expect(registry.setEnabled).toHaveBeenCalledTimes(1));
+    fireEvent.click(trigger, { detail: 0 });
+    expect(registry.setEnabled).toHaveBeenCalledTimes(1);
+    finishDisable();
+    await screen.findByRole("switch", { name: "Enable Review tools" });
+    await waitFor(() => expect(registry.calls.filter((call) => call === "set-enabled:acme.review-tools:false")).toHaveLength(1));
+    expect(document.activeElement).toBe(trigger);
+    expect(registry.acknowledged).toEqual([[]]);
+  });
+
   it("keeps keyboard focus on the enable switch while the operation completes", async () => {
     const registry = new FakeRegistry();
     registry.extensions = [installed()];
@@ -368,7 +394,8 @@ describe("permissions and enable/disable", () => {
     expect(pending.getAttribute("aria-disabled")).toBe("true");
     expect(alert.getAttribute("aria-busy")).toBe("true");
     expect(document.activeElement).toBe(pending);
-    expect(screen.getByRole("switch", { name: "Enable Review tools" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("switch", { name: "Enable Review tools" })).toHaveProperty("disabled", false);
+    expect(screen.getByRole("switch", { name: "Enable Review tools" }).getAttribute("aria-disabled")).toBe("true");
     finishRetry();
 
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());

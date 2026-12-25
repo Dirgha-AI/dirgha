@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { initI18n } from "../../app/i18n";
+import { __setLocaleForTests, initI18n } from "../../app/i18n";
 import { OnboardingChecklist } from "./OnboardingChecklist";
 import {
   ONBOARDING_STATE_KEY,
@@ -39,6 +39,20 @@ describe("OnboardingChecklist", () => {
         .getAllByRole("button", { name: /:/ })
         .every((button) => (button as HTMLButtonElement).disabled),
     ).toBe(true);
+  });
+
+  it("localizes all three steps and preserves genuine unavailable-action disabling", async () => {
+    await __setLocaleForTests("zh-CN");
+    try {
+      render(<OnboardingChecklist storage={memoryStorage()} />);
+      expect(screen.getByRole("button", { name: "配置提供方: 连接模型提供方" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "打开文件夹: 打开工作区" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "编写消息: 发送你的第一条消息" })).toBeTruthy();
+      expect(screen.getByText("添加 API 密钥，或连接本地模型服务器。")).toBeTruthy();
+      expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("0");
+    } finally {
+      await __setLocaleForTests("en");
+    }
   });
 
   it("persists a completed step across a remount", () => {
@@ -97,5 +111,17 @@ describe("OnboardingChecklist", () => {
     });
     const { container } = render(<OnboardingChecklist storage={storage} />);
     expect(container.firstChild).toBeNull();
+  });
+
+  it("localizes the zero-provider presentation without deciding provider readiness", async () => {
+    await __setLocaleForTests("zh-CN");
+    try {
+      render(<OnboardingChecklist storage={memoryStorage()} signals={{ "provider-key": false }} />);
+      expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("0");
+      expect(screen.queryByText("已完成")).toBeNull();
+      expect(screen.getByRole("button", { name: "配置提供方: 连接模型提供方" })).toBeTruthy();
+    } finally {
+      await __setLocaleForTests("en");
+    }
   });
 });

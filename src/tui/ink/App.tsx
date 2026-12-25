@@ -1480,22 +1480,17 @@ export function App(props: AppProps): React.JSX.Element {
     })();
   }, [busy, promptQueue, handleSubmit]);
 
-  // Global Esc handler. Priority order:
-  //   1. If an overlay (other than @-file) is open → close it.
+  // Global Esc handler. Focused overlays own Esc themselves so one key event
+  // cannot both clear a picker filter and close its parent overlay. Their
+  // cancel callbacks also preserve model-stage navigation. With no overlay:
+  //   1. If recommendations are visible → dismiss them.
   //   2. If a turn is streaming → abort it (cancels the in-flight LLM
   //      request via the AbortController plumbed through runAgentLoop).
   //   3. If the input box has draft text → clear it.
   //   (step 3 is skipped when vimMode is on — InputBox's own handler
   //    enters NORMAL mode; clearing here would destroy the text.)
-  // Always active so Esc behaves like the user expects regardless of
-  // which surface they're looking at. The atfile overlay handles its
-  // own Esc (cancel completion) so we skip step 1 there.
   useInput((_ch, key) => {
-    if (!key.escape) return;
-    if (overlays.active !== null && overlays.active !== "atfile") {
-      overlays.closeOverlay();
-      return;
-    }
+    if (!key.escape || overlays.active !== null) return;
     // Recommendation cards are the innermost dismissible surface when idle.
     if (!busy && recommendations.length > 0) {
       setRecommendations([]);

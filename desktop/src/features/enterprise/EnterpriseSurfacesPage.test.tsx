@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { initI18n } from "../../app/i18n";
+import { initI18n, __setLocaleForTests } from "../../app/i18n";
 import {
   EnterpriseError,
   type ActivitySnapshot,
@@ -186,6 +186,47 @@ describe("EnterpriseSurfacesPage", () => {
     openTab("Audit log");
     expect(await screen.findByText("gateway")).toBeTruthy();
     expect(screen.getByText("1 valid · 1 invalid · 2 shown")).toBeTruthy();
+  });
+
+  it("keeps Refresh focused and prevents duplicate reads while a real request is pending", async () => {
+    let finishRefresh!: () => void;
+    const identityRead = vi.fn<EnterpriseClient["identity"]>()
+      .mockResolvedValue(identity);
+    renderPage(makeClient({ identity: identityRead }));
+    expect(await screen.findByText("owner@example.com")).toBeTruthy();
+    // The page and its Identity view each perform their own initial read.
+    await waitFor(() => expect(identityRead).toHaveBeenCalledTimes(2));
+    identityRead.mockImplementationOnce(() => new Promise((resolve) => {
+      finishRefresh = () => resolve(identity);
+    }));
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    refresh.focus();
+    fireEvent.click(refresh);
+    await waitFor(() => expect(identityRead).toHaveBeenCalledTimes(3));
+    const pending = screen.getByRole("button", { name: "Refreshing…" });
+    expect(pending).toBe(refresh);
+    expect(pending).toHaveProperty("disabled", false);
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(refresh);
+    fireEvent.click(pending, { detail: 0 });
+    expect(identityRead).toHaveBeenCalledTimes(3);
+    finishRefresh();
+    await screen.findByRole("button", { name: "Refresh" });
+    expect(document.activeElement).toBe(refresh);
+  });
+
+  it("localizes provider availability without changing identifiers or account data", async () => {
+    await __setLocaleForTests("zh-CN");
+    try {
+      renderPage(makeClient());
+      expect(await screen.findByText("密码: 已提供")).toBeTruthy();
+      expect(screen.getByText("GitHub: 已提供")).toBeTruthy();
+      expect(screen.getByText("Google: 未提供")).toBeTruthy();
+      expect(screen.getByText("SSO (OIDC): 已提供")).toBeTruthy();
+      expect(screen.getByText("owner@example.com")).toBeTruthy();
+    } finally {
+      await __setLocaleForTests("en");
+    }
   });
 
   it("presents a cached authorization failure without a transport retry", async () => {

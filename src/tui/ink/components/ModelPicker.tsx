@@ -101,6 +101,10 @@ function ModelPickerInner(props: ModelPickerProps): React.JSX.Element {
   const pinned = props.pinnedFamilies ?? DEFAULT_PINNED_FAMILIES;
 
   const [filter, setFilter] = React.useState("");
+  // Read the committed filter synchronously: an Escape can arrive before
+  // Ink's passive useInput effect event has refreshed its captured state.
+  const filterRef = React.useRef(filter);
+  filterRef.current = filter;
 
   const filtered = React.useMemo(() => {
     const sorted = sortByPinnedFamilies(props.models, pinned);
@@ -128,7 +132,8 @@ function ModelPickerInner(props: ModelPickerProps): React.JSX.Element {
   useInput(
     (ch, key) => {
       if (key.escape) {
-        if (filter.length > 0) {
+        if (filterRef.current.length > 0) {
+          filterRef.current = "";
           setFilter("");
           return;
         }
