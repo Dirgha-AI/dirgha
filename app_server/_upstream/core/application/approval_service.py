@@ -76,6 +76,7 @@ class ApprovalService:
         tool_name: str,
         arguments: dict[str, Any],
         reason: str | None,
+        gate: dict[str, Any] | None = None,
     ) -> bool:
         loop = asyncio.get_running_loop()
         decision_future: asyncio.Future[ApprovalStatus] = loop.create_future()
@@ -106,6 +107,7 @@ class ApprovalService:
                     "toolName": tool_name,
                     "arguments": arguments,
                     "reason": reason,
+                    **({"kernelGate": gate} if gate is not None else {}),
                 },
                 created_at=now,
                 updated_at=now,
@@ -123,6 +125,7 @@ class ApprovalService:
                     # What "always allow" covers, so every client can say so
                     # and the grant is exactly what was shown.
                     "sessionScope": scope.to_payload(),
+                    **({"kernelGate": gate} if gate is not None else {}),
                 },
                 requested_at=now,
             )

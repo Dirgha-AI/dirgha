@@ -58,6 +58,20 @@ def _resolve_kernel_binary() -> str | None:
     return None
 
 
+def _default_install_root(resolved: str) -> str:
+    """Install root for the kernel: repo root for repo builds, else binary dir."""
+    binary_parent = Path(resolved).expanduser().resolve().parent
+    repo_root = Path(__file__).resolve().parent.parent
+    try:
+        binary_parent.relative_to(repo_root / "target")
+    except ValueError:
+        return str(binary_parent)
+    sidecar = repo_root / "plugins" / "robotics-physical-ai" / "mujoco_eval_sidecar.py"
+    if sidecar.is_file():
+        return str(repo_root)
+    return str(binary_parent)
+
+
 class KernelUnavailable(RuntimeError):
     """The kernel process is missing, exited, or did not answer."""
 
@@ -112,21 +126,45 @@ def run_gate_check(
 
 
 class KernelClient:
-    def __init__(self, binary: str | None = None, timeout: float = 30.0) -> None:
+    def __init__(
+        self,
+        binary: str | None = None,
+        timeout: float = 30.0,
+        *,
+        workspace: str | Path | None = None,
+    ) -> None:
         resolved = binary or _resolve_kernel_binary()
         self._timeout = timeout
         self._proc: subprocess.Popen[str] | None = None
         self._lock = threading.Lock()
         self._next_id = 0
         self.available = False
+        self._workspace = Path(workspace).expanduser().resolve() if workspace else None
         if resolved:
             try:
-                self._proc = subprocess.Popen(
-                    [resolved, "--mcp"],
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    text=True,
-                )
+                if self._workspace is not None:
+                    self._workspace.mkdir(parents=True, exist_ok=True)
+                env = os.environ.copy()
+                if not env.get("DIRGHA_INSTALL_ROOT"):
+                    env["DIRGHA_INSTALL_ROOT"] = _default_install_root(resolved)
+                if not env.get("HOME") and not env.get("USERPROFILE"):
+                    home = (
+                        self._workspace / "home"
+                        if self._workspace is not None
+                        else Path.cwd() / ".dirgha-home"
+                    )
+                    home.mkdir(parents=True, exist_ok=True)
+                    env["HOME"] = str(home)
+                    env["USERPROFILE"] = str(home)
+                popen_kwargs: dict[str, Any] = {
+                    "stdin": subprocess.PIPE,
+                    "stdout": subprocess.PIPE,
+                    "text": True,
+                    "env": env,
+                }
+                if self._workspace is not None:
+                    popen_kwargs["cwd"] = str(self._workspace)
+                self._proc = subprocess.Popen([resolved, "--mcp"], **popen_kwargs)
                 self.available = True
             except OSError:
                 self._proc = None
@@ -188,10 +226,26 @@ class KernelClient:
         return self.invoke(tool, arguments)
 
     def close(self) -> None:
-        if self._proc:
+        proc = self._proc
+        self._proc = None
+        self.available = False
+        if proc is None:
+            return
+        for stream in (proc.stdin, proc.stdout):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=2)
+        except Exception:  # noqa: BLE001 - best-effort child cleanup
             try:
-                self._proc.terminate()
-            except OSError:
+                proc.kill()
+                proc.wait(timeout=2)
+            except Exception:  # noqa: BLE001 - best-effort child cleanup
                 pass
-            self._proc = None
-            self.available = False

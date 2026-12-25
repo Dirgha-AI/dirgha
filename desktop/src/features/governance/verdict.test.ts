@@ -247,6 +247,220 @@ describe("stepGovernance", () => {
     });
   });
 
+  it("reads the real app-server canonical receipt as recorded with its sha256 ref", () => {
+    const receiptId = `sha256:${"a".repeat(64)}`;
+    const actionDigest = `sha256:${"b".repeat(64)}`;
+    const receipt = {
+      schema: "dirgha.decision-receipt/1",
+      receiptId,
+      actionId: "write:call_1",
+      actionDigest,
+      decision: "ALLOW",
+      reasonCode: "Lokahi-18-PASS",
+      policy: {
+        engine: "lokahi",
+        kernel: "dirgha-native-host",
+        tool: "write",
+        safetyClass: "S1Simulation",
+        verdict: { Allow: { rule_checked: "Lokahi-18-PASS" } },
+        allowed: true,
+        decision: "ALLOW",
+        reason: "Lokahi-18-PASS",
+        ruleId: "Lokahi-18-PASS",
+        actionDigest,
+        kernelActionDigest: "c".repeat(64),
+        auditEntryHash: "d".repeat(64),
+        auditSeq: 0,
+        chainValid: true,
+        auditEntry: {
+          hash_version: 3,
+          seq: 0,
+          tool_name: "write",
+          action_digest: "c".repeat(64),
+          safety_class: "S1Simulation",
+          verdict: { Allow: { rule_checked: "Lokahi-18-PASS" } },
+          prev_hash: "0".repeat(64),
+          entry_hash: "d".repeat(64),
+          ed25519_pubkey_hex: "e".repeat(64),
+          ed25519_sig_hex: "f".repeat(128),
+        },
+      },
+      approvals: [],
+      obligations: [],
+      evidenceRefs: [],
+      outcomeRef: null,
+      issuedAt: "2026-12-25T07:33:26.004Z",
+      issuer: null,
+      signature: null,
+    };
+    const governance = stepGovernance(
+      step(
+        {
+          verdict: "ALLOW",
+          decision: "ALLOW",
+          reason: "Lokahi-18-PASS",
+          approval: "approved",
+          approvalStatus: "approved",
+          actionDigest,
+          receipt,
+          receiptHash: receiptId,
+          gate: {
+            allowed: true,
+            decision: "allow",
+            label: "ALLOW",
+            reason: "Lokahi-18-PASS",
+            verdict: { Allow: { rule_checked: "Lokahi-18-PASS" } },
+            receipt,
+            receiptHash: receiptId,
+          },
+        },
+        "file_change",
+      ),
+    );
+    expect(governance?.verdict).toEqual({
+      label: "ALLOW",
+      tone: "allow",
+      source: "ALLOW",
+      reason: "Lokahi-18-PASS",
+      bound: null,
+      approval: "approved",
+    });
+    expect(governance?.receipt).toEqual({
+      state: "recorded",
+      ref: receiptId,
+      signer: null,
+      method: "dirgha.decision-receipt/1",
+    });
+  });
+
+  it("reads a signed canonical receipt with its issuer and Ed25519 method", () => {
+    const receiptId = `sha256:${"1".repeat(64)}`;
+    const issuer = `key:sha256:${"2".repeat(64)}`;
+    const governance = stepGovernance(
+      step({
+        verdict: "ALLOW",
+        receipt: {
+          schema: "dirgha.decision-receipt/1",
+          receiptId,
+          actionId: "write:call_1",
+          actionDigest: `sha256:${"3".repeat(64)}`,
+          decision: "ALLOW",
+          reasonCode: "Lokahi-18-PASS",
+          policy: {},
+          approvals: [],
+          obligations: [],
+          evidenceRefs: [],
+          outcomeRef: null,
+          issuedAt: "2026-12-25T07:33:26.004Z",
+          issuer,
+          signature: { alg: "Ed25519", kid: "kernel-1", value: "c2ln" },
+        },
+      }),
+    );
+    expect(governance?.receipt).toEqual({
+      state: "signed",
+      ref: receiptId,
+      signer: issuer,
+      method: "Ed25519",
+    });
+  });
+
+  it("reads a denied gate receipt on a refused command step", () => {
+    const receiptId = `sha256:${"4".repeat(64)}`;
+    const receipt = {
+      schema: "dirgha.decision-receipt/1",
+      receiptId,
+      actionId: "bash:call_denied",
+      actionDigest: `sha256:${"5".repeat(64)}`,
+      decision: "DENY",
+      reasonCode: "SEC-001",
+      policy: {},
+      approvals: [],
+      obligations: [],
+      evidenceRefs: [],
+      outcomeRef: null,
+      issuedAt: "2026-12-25T07:33:26.004Z",
+      issuer: null,
+      signature: null,
+    };
+    const governance = stepGovernance(
+      step(
+        {
+          verdict: "FORBIDDEN",
+          decision: "DENY",
+          reason: "Indirect prompt injection or untrusted boundary escape detected",
+          approval: "not_requested",
+          receipt,
+          receiptHash: receiptId,
+          gate: {
+            allowed: false,
+            decision: "deny",
+            label: "FORBIDDEN",
+            reason: "Indirect prompt injection or untrusted boundary escape detected",
+            verdict: {
+              Deny: {
+                rule_id: "SEC-001",
+                reason: "Indirect prompt injection or untrusted boundary escape detected",
+              },
+            },
+            receipt,
+            receiptHash: receiptId,
+          },
+        },
+        "command_execution",
+      ),
+    );
+    expect(governance?.verdict?.label).toBe("FORBIDDEN");
+    expect(governance?.verdict?.tone).toBe("forbidden");
+    expect(governance?.receipt.state).toBe("recorded");
+    expect(governance?.receipt.ref).toBe(receiptId);
+  });
+
+  it("reads a human-refused step as a refusal while keeping the gate receipt", () => {
+    const receiptId = `sha256:${"6".repeat(64)}`;
+    const receipt = {
+      schema: "dirgha.decision-receipt/1",
+      receiptId,
+      actionId: "write:call_1",
+      actionDigest: `sha256:${"7".repeat(64)}`,
+      decision: "ALLOW",
+      reasonCode: "Lokahi-18-PASS",
+      policy: {},
+      approvals: [],
+      obligations: [],
+      evidenceRefs: [],
+      outcomeRef: null,
+      issuedAt: "2026-12-25T07:33:26.004Z",
+      issuer: null,
+      signature: null,
+    };
+    const governance = stepGovernance(
+      step(
+        {
+          verdict: "FORBIDDEN",
+          decision: "DENY",
+          reason: "user rejected: Changing files needs your approval.",
+          approval: "refused",
+          receipt,
+          receiptHash: receiptId,
+          gate: {
+            allowed: true,
+            decision: "allow",
+            label: "ALLOW",
+            reason: "Lokahi-18-PASS",
+            receipt,
+            receiptHash: receiptId,
+          },
+        },
+        "file_change",
+      ),
+    );
+    expect(governance?.verdict?.approval).toBe("refused");
+    expect(isRefusalVerdict(governance!.verdict!)).toBe(true);
+    expect(governance?.receipt.state).toBe("recorded");
+    expect(governance?.receipt.ref).toBe(receiptId);
+  });
+
   it("stands in front of tool steps only", () => {
     expect(isGatedStep(step({}, "command_execution"))).toBe(true);
     expect(isGatedStep(step({}, "tool_call"))).toBe(true);

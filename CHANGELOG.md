@@ -4,6 +4,34 @@
 
 ### Added
 
+- **Real app-server tool steps now carry a Lokahi gate verdict and canonical decision receipt (#479).**
+  The desktop app-server's real agent path (`AppServer` → `UpstreamRuntime` →
+  `DeepCodeApplication` → `AgentSession` → `AgentRunner`) now evaluates every
+  tool call through the bundled `dirgha-native-host` kernel before the
+  permission engine runs. `app_server/gate.py` extracts the security-relevant
+  target (command, path, patch paths, URL, query or canonical arguments),
+  calls `lokahi_verify_action`, normalises `Allow`/`Deny`/`DenyTimeout`/
+  `DissentFreeze`, and wraps the kernel's signed audit entry in a canonical
+  `dirgha.decision-receipt/1` record (`receiptId` = `sha256:…` of the unsigned
+  receipt). A missing kernel, kernel error, malformed response, missing audit
+  entry or invalid audit chain fails closed with an `UNMEASURABLE` step and no
+  receipt. The gate record travels with the tool event into the SQLite `items`
+  payload (`verdict`, `decision`, `reason`, `actionDigest`, `receipt`,
+  `receiptHash`, `gate`, `approval`), so the desktop shows `ALLOW · recorded
+  sha256:…` instead of `not recorded · no receipt`. Approval semantics are
+  unchanged: the approval card still offers Allow once / Allow for Session /
+  Deny, and now shows the kernel verdict from `request.kernelGate`; a human
+  denial marks the step refused while keeping the gate's receipt. `KernelClient`
+  now starts the kernel in a writable workspace under the app-server state
+  directory with `DIRGHA_INSTALL_ROOT` set, so the packaged sidecar can reach
+  the gate. `app_server/test_gate.py` covers the real app-server RPC path with
+  a scripted provider and kernel double (allow, gate deny, kernel unavailable,
+  human deny, SQLite payload) plus real-binary allow/deny tests that run when
+  `dirgha-native-host` is built; CI's `app-server-python` job runs the module.
+  `desktop/src/features/governance/verdict.ts` reads canonical receipt
+  signatures and issuers, with tests in `verdict.test.ts` and
+  `ApprovalCard.test.tsx`.
+
 - **SAML 2.0 service-provider SSO in the control plane (C1.7 / G-07).**
   `packages/control-plane` is now a dependency-free SAML 2.0 service provider
   alongside OIDC: `GET /api/auth/saml/metadata` serves SP metadata,
@@ -168,6 +196,18 @@
   AppImage needs FUSE 2 (`fusermount` from `libfuse2`; on Debian 13 trixie the
   package is `libfuse2t64`) and document `--appimage-extract-and-run` as the
   fallback when FUSE 2 is absent, including where app-server state is stored.
+
+- **The release checksum file and updater manifest now name the published assets.**
+  The checksum job's stage step copied the `linuxdeploy*` bundler AppImages into
+  `installers/` and renamed the macOS updater archive to
+  `Dirgha_<version>_aarch64.app.tar.gz`, while tauri-action uploaded
+  `Dirgha_aarch64.app.tar.gz` (and never uploaded the bundler tools). As a result
+  `sha256sum -c SHA256SUMS.txt` failed on four missing files and
+  `verify-updater-signature.mjs` failed with `ENOENT` on the macOS artifact because
+  `release-manifest.json` and `latest.json` pointed at the renamed file. The stage
+  step now excludes `linuxdeploy*` and keeps the staged names identical to the
+  uploaded assets; `test_build_stages_updater_bundles_and_signatures` pins both.
+
 - **Desktop form and navigation layouts, empty-state icons, and CLI help alignment.**
   `desktop/src/features/management/ManagementWorkspace.module.css` keeps checkbox
   controls native-sized and on the same row as their labels, restores the Extensions

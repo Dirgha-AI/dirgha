@@ -109,6 +109,27 @@ the divergences are documented limitations, not silent gaps.
   which `verifyBundle` rejects (no `receipts` array). Same tag, different
   shape — always check the shape before choosing a verifier.
 
+## 6. Desktop app-server tool receipts
+
+- Code: `app_server/gate.py` (`check_tool`), projected by
+  `app_server/_upstream/core/application/turn_projection.py` into the SQLite
+  `items` payload.
+- Record: a canonical `dirgha.decision-receipt/1` receipt with
+  `receiptId: "sha256:<hex>"` over the unsigned receipt, `actionId`
+  `"<tool>:<callId>"`, `actionDigest: "sha256:<hex>"` over the canonical tool
+  arguments, `decision` `ALLOW|DENY|ESCALATE`, `reasonCode` from the kernel
+  rule, `policy` carrying the kernel verdict and signed `auditEntry`,
+  `approvals: []`, `obligations: []`, `evidenceRefs: []`, `outcomeRef: null`,
+  `issuer: null`, `signature: null`.
+- The receipt is unsigned by the app-server: the kernel's Ed25519 signature
+  covers its audit entry, not this receipt. The desktop therefore shows
+  `recorded`, not `signed` or `verified`. A missing kernel, kernel error,
+  missing audit entry or invalid audit chain fails closed with
+  `UNMEASURABLE` and no receipt.
+- The native e2e stub's `dirgha.native-e2e-receipt/1` (`simulated: true`,
+  `source: "native-e2e-stub"`) remains simulated test evidence and is not a
+  production receipt.
+
 ## Known limitations (accepted, documented)
 
 1. Four verdict vocabularies coexist (`DENY` canonical, `REFUSE` in the
