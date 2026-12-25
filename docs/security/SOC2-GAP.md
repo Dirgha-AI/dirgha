@@ -36,8 +36,10 @@
 **Gaps (missing work before an audit could succeed).**
 
 1. TOTP MFA exists (optional per user, sealed with `DIRGHA_MASTER_KEY`,
-   5-minute challenge, 5 attempts) but WebAuthn/passkeys and SAML are absent,
-   and SSO-enforced MFA is not shipped. Session-level step-up
+   5-minute challenge, 5 attempts); an env-gated WebAuthn/passkey approval
+   step-up verifier exists, and SAML 2.0 SP-initiated SSO is implemented
+   (`docs/security/SAML-SSO.md`), but passkey sign-in and SSO-enforced MFA are
+   not shipped. Session-level step-up
    re-authentication is implemented for high-risk control-plane approvals
    (browser-session password or TOTP, default `high`/`critical`, 300 s TTL;
    `packages/control-plane/src/approvals/step-up.ts`), and persistent

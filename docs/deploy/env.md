@@ -47,7 +47,9 @@ set the flag, keeps the development defaults below, and is unchanged.
 
 OAuth is offered only when both halves of a provider's credential pair exist.
 OIDC SSO is offered only when an issuer (or explicit discovery URL), a client id
-and a client secret all exist.
+and a client secret all exist. SAML 2.0 SSO is offered only when the SP entity
+id, the ACS URL and either an IdP metadata URL or inline metadata XML exist; see
+`docs/security/SAML-SSO.md` for the full setup and validation rules.
 
 | Variable | Required | Default | Secret | Meaning |
 |---|---|---|---|---|
@@ -77,6 +79,19 @@ and a client secret all exist.
 | `OIDC_WORKSPACE` | no | none | no | Workspace slug SSO grants membership into. |
 | `OIDC_EMAIL_VERIFIED_CLAIM` | no | `email_verified` | no | Claim that must be boolean-true before an email may link an account. Entra ID uses `xms_edov`. |
 | `OIDC_DISCOVERY_TTL_SECONDS` | no | `300` | no | Discovery and JWKS cache lifetime. |
+| `SAML_ENTITY_ID` | no | none | no | Service-provider entity id. Required with `SAML_ACS_URL` and IdP metadata before SAML is offered. |
+| `SAML_ACS_URL` | no | none | no | Service-provider Assertion Consumer Service URL; https (loopback http for local development). |
+| `SAML_IDP_METADATA_URL` | no | none | no | IdP metadata XML URL; fetched lazily and cached. |
+| `SAML_IDP_METADATA_XML` | no | none | no | Inline IdP metadata XML; takes precedence over the URL. |
+| `SAML_IDP_CERTIFICATE` | no | metadata signing certificate | no | IdP signing certificate as PEM or base64 DER; overrides the metadata certificate. |
+| `SAML_GROUP_ATTRIBUTE` | no | `groups` | no | Attribute carrying group names. |
+| `SAML_EMAIL_ATTRIBUTE` | no | auto | no | Attribute carrying the email address. |
+| `SAML_NAME_ATTRIBUTE` | no | auto | no | Attribute carrying the display name. |
+| `SAML_ROLE_MAP` | no | `{}` | no | JSON object of group name to `admin`, `approver` or `viewer`. `owner` is refused. |
+| `SAML_DEFAULT_ROLE` | no | `viewer` | no | Role when no mapped group matches; only `approver` or `viewer`. |
+| `SAML_REQUIRED_GROUPS` | no | none | no | Comma-separated groups outside which SSO-owned access is removed. |
+| `SAML_WORKSPACE` | no | none | no | Workspace slug or id SSO grants membership into. |
+| `SAML_METADATA_TTL_SECONDS` | no | `300` | no | IdP metadata cache lifetime. |
 
 ## Email and contact
 

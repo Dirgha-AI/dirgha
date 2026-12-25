@@ -4,6 +4,7 @@
  */
 
 import { loadOidcConfig, type OidcConfig } from "./auth/oidc-config.ts";
+import { loadSamlConfig, type SamlConfig } from "./auth/saml-config.ts";
 import { RETENTION_MAX_DAYS } from "./pilot/retention.ts";
 import {
   DEFAULT_ACCESS_RETENTION_DAYS,
@@ -171,6 +172,8 @@ export interface AppConfig {
   oauth: OAuthConfig;
   /** Enterprise SSO by generic OIDC. Disabled unless issuer, client id and secret all exist. */
   oidc: OidcConfig;
+  /** Enterprise SSO by SAML 2.0. Disabled unless entity id, ACS URL and IdP metadata all exist. */
+  saml: SamlConfig;
   resend: ResendConfig;
   leads: LeadsConfig;
   contact: ContactConfig;
@@ -486,6 +489,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       : null,
     staticDir: strFromEnv(env.STATIC_DIR),
     oidc: loadOidcConfig(env),
+    saml: loadSamlConfig(env),
     oauth: {
       redirectBase: strFromEnv(env.OAUTH_REDIRECT_BASE)?.replace(/\/+$/, "") ?? null,
       successPath: strFromEnv(env.OAUTH_SUCCESS_PATH),

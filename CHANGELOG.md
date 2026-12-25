@@ -4,6 +4,30 @@
 
 ### Added
 
+- **SAML 2.0 service-provider SSO in the control plane (C1.7 / G-07).**
+  `packages/control-plane` is now a dependency-free SAML 2.0 service provider
+  alongside OIDC: `GET /api/auth/saml/metadata` serves SP metadata,
+  `GET /api/auth/saml` starts SP-initiated Web Browser SSO with an HTTP-Redirect
+  AuthnRequest and a single-use state cookie, and `POST /api/auth/saml/acs`
+  consumes the HTTP-POST Response. Validation is implemented in-tree
+  (`src/auth/saml-xml.ts`, `saml.ts`): the XML parser rejects DTD/ENTITY
+  declarations, XMLDSig verification requires RSA-SHA256 or ECDSA-SHA256
+  (SHA-1 refused), supports enveloped-signature and exclusive/inclusive C14N
+  transforms, rejects duplicate IDs, and checks Issuer, Status, Conditions
+  NotBefore/NotOnOrAfter, Audience, SubjectConfirmationData
+  InResponseTo/Recipient/NotOnOrAfter, and assertion replay through the new
+  `saml_assertions` table. Group attributes map to roles via `SAML_ROLE_MAP`,
+  `SAML_DEFAULT_ROLE` and `SAML_REQUIRED_GROUPS` (never `owner`) and reuse the
+  OIDC session and step-up path. Configured with `SAML_ENTITY_ID`,
+  `SAML_ACS_URL`, `SAML_IDP_METADATA_URL` or `SAML_IDP_METADATA_XML` /
+  `SAML_IDP_CERTIFICATE`, `SAML_EMAIL_ATTRIBUTE`, `SAML_NAME_ATTRIBUTE`,
+  `SAML_GROUP_ATTRIBUTE`, `SAML_WORKSPACE` and `SAML_METADATA_TTL_SECONDS`;
+  discovery advertises `auth.saml`. Limits: SP-initiated Web Browser SSO only;
+  no IdP-initiated SSO, single logout, encrypted assertions or SP-signed
+  AuthnRequests. `test/saml.test.ts` covers 39 cases with runtime-generated
+  self-signed IdP certificates; `docs/security/SAML-SSO.md` and the README,
+  env, security and architecture docs describe setup and limits.
+
 - **Desktop RPC parity: all 70 previously delegated methods implemented locally (C1.3).**
   `app_server/rpc/` now owns the desktop RPC surface that used to delegate to the
   pinned upstream app-server dispatcher: `RpcHandlers` implements the 70

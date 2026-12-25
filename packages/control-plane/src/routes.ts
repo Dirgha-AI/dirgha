@@ -8,6 +8,7 @@ import type { AppContext } from "./http/context.ts";
 import { registerAuthRoutes } from "./auth/routes.ts";
 import { registerOAuthRoutes } from "./auth/oauth-routes.ts";
 import { registerOidcRoutes } from "./auth/oidc-routes.ts";
+import { registerSamlRoutes } from "./auth/saml-routes.ts";
 import { registerWorkspaceRoutes } from "./workspaces/routes.ts";
 import { registerWorkspaceFileRoutes } from "./workspaces/files.ts";
 import { registerTokenRoutes } from "./tokens/routes.ts";
@@ -57,6 +58,7 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   registerAuthRoutes(router, ctx);
   registerOAuthRoutes(router, ctx);
   registerOidcRoutes(router, ctx);
+  registerSamlRoutes(router, ctx);
   registerWorkspaceRoutes(router, ctx);
   registerWorkspaceFileRoutes(router, ctx);
   registerTokenRoutes(router, ctx);
