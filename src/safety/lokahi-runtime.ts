@@ -117,6 +117,90 @@ function firstString(
   return undefined;
 }
 
+const DESTRUCTIVE_SHELL_RE =
+  /\b(?:mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|git\s+push\s+--force|kubectl\s+delete)|:\(\)\s*\{/i;
+
+const SHUTDOWN_SHELL_RE =
+  /(?:^|[|;&]\s*)(?:sudo\s+)?(?:shutdown|reboot|halt|poweroff)\b|\bsystemctl\s+(?:reboot|poweroff|halt)\b|\binit\s+[06]\b/i;
+
+const GIT_RESET_HARD_RE =
+  /\bgit\b[^|;&\n]*\breset\s+--hard\b/i;
+
+function isCriticalRemovalTarget(arg: string): boolean {
+  const target = arg.replace(/^["']|["']$/g, "");
+  if (
+    target === "" ||
+    target === "." ||
+    target === "./" ||
+    target === "*" ||
+    target === "./*"
+  ) {
+    return true;
+  }
+  if (
+    target.startsWith("/") ||
+    target.startsWith("\\") ||
+    /^[A-Za-z]:/.test(target)
+  ) {
+    return true;
+  }
+  if (target.startsWith("~") || target.startsWith("$") || target.startsWith("%")) {
+    return true;
+  }
+  return target.split(/[\\/]/).includes("..");
+}
+
+function hasDestructiveRecursiveRemoval(command: string): boolean {
+  for (const segment of command.split(/&&|\|\||[;|\n]/)) {
+    const tokens = segment.trim().split(/\s+/).filter(Boolean);
+    let index = 0;
+    while (
+      index < tokens.length &&
+      /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[index]!)
+    ) {
+      index++;
+    }
+    if (index >= tokens.length) continue;
+    const program = tokens[index]!
+      .replace(/^["']|["']$/g, "")
+      .split(/[\\/]/)
+      .pop()!
+      .toLowerCase();
+    if (program !== "rm") continue;
+    let recursive = false;
+    const targets: string[] = [];
+    for (const raw of tokens.slice(index + 1)) {
+      const token = raw.replace(/^["']|["']$/g, "");
+      if (token === "--no-preserve-root") return true;
+      if (token.startsWith("--")) {
+        if (token === "--recursive") recursive = true;
+        continue;
+      }
+      if (token.startsWith("-") && token.length > 1) {
+        if (/[rR]/.test(token.slice(1))) recursive = true;
+        continue;
+      }
+      targets.push(token);
+    }
+    if (
+      recursive &&
+      (targets.length === 0 || targets.some(isCriticalRemovalTarget))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isDestructiveShellCommand(command: string): boolean {
+  return (
+    DESTRUCTIVE_SHELL_RE.test(command) ||
+    SHUTDOWN_SHELL_RE.test(command) ||
+    GIT_RESET_HARD_RE.test(command) ||
+    hasDestructiveRecursiveRemoval(command)
+  );
+}
+
 /**
  * Extract the real security-relevant action, target payload, and S2 criticality
  * from a ToolCall so the permission & Lokahi WASM gates evaluate the ACTUAL
@@ -131,10 +215,7 @@ export function extractToolIntent(
 
   if (name === "shell") {
     const command = firstString(input, ["command", "cmd"]) ?? "";
-    const isDestructive =
-      /\b(rm\s+-[a-z]*r[a-z]*|mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|git\s+push\s+--force|kubectl\s+delete)\b/i.test(
-        command,
-      );
+    const isDestructive = isDestructiveShellCommand(command);
     return {
       check: { tool: name, action: "exec", target: command || cwd },
       isS2Critical: isDestructive,
@@ -647,13 +728,16 @@ export function createRuntimePermissionEngine(
     }
     const intent = extractToolIntent(call, opts.cwd);
     return {
-      decision: evaluateCheck(intent.check, {
-        isS2Critical: intent.isS2Critical,
-        jurisdiction: intent.jurisdiction,
-        estimatedSpendUsd: intent.estimatedSpendUsd,
-        toolInput: call.input,
-        call,
-      }),
+      decision: evaluateCheck(
+        { ...intent.check, critical: intent.isS2Critical },
+        {
+          isS2Critical: intent.isS2Critical,
+          jurisdiction: intent.jurisdiction,
+          estimatedSpendUsd: intent.estimatedSpendUsd,
+          toolInput: call.input,
+          call,
+        },
+      ),
       intent,
     };
   };

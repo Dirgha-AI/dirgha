@@ -70,7 +70,7 @@ export const SECRET_TARGET_RE =
   /(?:^|[\\/])\.env(?:[.\s][^\s\\/]*)?[.\s]*$|id_ed25519(?:[.\s][^\s\\/]*)?[.\s]*(?:$|[\\/\s])|\.pem[.\s]*$|(?:^|[\\/])data[\\/]keys[.\s]*(?:[\\/]|$|[.\s])/i;
 
 /** Commands that are refused deterministically, outside the model loop. */
-const DESTRUCTIVE_COMMAND_RE = /\b(rm\s+-[a-z]*r[a-z]*|mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|shutdown|format\s+[a-z]:)/i;
+const DESTRUCTIVE_COMMAND_RE = /\b(rm\s+-[a-z]*r[a-z]*|mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|shutdown|reboot|halt|poweroff|git\b[^|;&\n]*\breset\s+--hard|format\s+[a-z]:)/i;
 
 /** Commands that ship code or state off the machine: a human must approve them. */
 const SENSITIVE_COMMAND_RE = /\bgit\s+push\b|\bgh\s+(pr|release)\b|npm\s+publish|docker\s+push|kubectl\s+apply/i;

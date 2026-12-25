@@ -103,6 +103,12 @@ export const TS_ONLY_DENY_RULES: Readonly<Record<string, string>> = {
   "write-outside-cwd": "workspace_boundary",
   "edit-outside-cwd": "workspace_boundary",
   "audit-credential-protected": "audit_credential",
+  "secret-isolation": "secret_isolation",
+  "exec-outside-workspace": "workspace_boundary",
+  "exec-outside-workspace-write": "workspace_boundary",
+  "exec-exfil": "exfiltration",
+  "exec-shutdown": "host_control",
+  "exec-git-reset-hard": "destructive_shell",
   "guard.default_deny": "default_deny",
   "guard.invalid_call": "input_validation",
 };
