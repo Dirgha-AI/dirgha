@@ -110,6 +110,25 @@ describe("gateway interceptor S2 intent propagation", () => {
     },
   );
 
+  it("hard-denies mixed-case shell tool names and keeps non-command payloads visible", () => {
+    const cwd = makeWorkspace();
+    for (const tool of ["Bash", "BASH", "Shell"]) {
+      const benign = evaluateInterceptedToolCall(tool, { command: "ls -la" }, cwd);
+      expect(benign.allowed, tool).toBe(true);
+      expect(benign.requiresApproval, tool).toBe(true);
+
+      const destructive = evaluateInterceptedToolCall(
+        tool,
+        { command: "sudo rm -rf /tmp/cache" },
+        cwd,
+      );
+      expect(destructive.allowed, tool).toBe(false);
+      expect(destructive.requiresApproval, tool).toBe(false);
+    }
+    const payload = evaluateInterceptedToolCall("bash", { script: "ls -la" }, cwd);
+    expect(payload.target).toContain("script");
+  });
+
   it("hard-denies gateway-routed policy violations and payload rules", () => {
     const cwd = makeWorkspace();
     for (const command of [
@@ -180,6 +199,7 @@ describe("gateway interceptor S2 intent propagation", () => {
       });
       const gatewayOutcome = outcome(gateway);
       gatewayOutcomes[probe.id] = gatewayOutcome;
+      expect(gatewayOutcome, `${probe.id} ${probe.label}`).toBe(probe.expected);
       expect(gatewayOutcome, `${probe.id} ${probe.label}`).toBe(outcome(runtimeDecision));
     }
     const benign = corpus.filter((probe) => probe.kind === "benign");

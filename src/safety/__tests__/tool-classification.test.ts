@@ -75,7 +75,7 @@ describe("conservative tool-name classification", () => {
   });
 
   it("extracts gateway shell aliases with the same S2 criticality as shell", () => {
-    for (const name of ["bash", "execute_command", "run_command", "sh", "exec"]) {
+    for (const name of ["bash", "Bash", "BASH", "execute_command", "run_command", "sh", "exec"]) {
       const benign = extractToolIntent(
         { id: name, name, input: { command: "ls -la" } },
         "/tmp/workspace",

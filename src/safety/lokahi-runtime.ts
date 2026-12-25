@@ -254,17 +254,20 @@ export function extractToolIntent(
 ): ExtractedToolIntent {
   const input = asRecord(call.input);
   const name = call.name;
+  const normalizedName = name.toLowerCase();
 
-  if (SHELL_TOOLS.has(name)) {
+  if (SHELL_TOOLS.has(normalizedName)) {
     const command = firstString(input, ["command", "cmd", "input"]) ?? "";
+    const target =
+      command || (Object.keys(input).length > 0 ? JSON.stringify(input) : cwd);
     const isDestructive = isDestructiveShellCommand(command);
     return {
-      check: { tool: name, action: "exec", target: command || cwd },
+      check: { tool: name, action: "exec", target },
       isS2Critical: isDestructive,
     };
   }
 
-  if (READ_TOOLS.has(name)) {
+  if (READ_TOOLS.has(normalizedName)) {
     const target =
       firstString(input, ["path", "filePath", "file", "filename", "dir", "directory", "pattern", "query", "url", "target"]) ??
       cwd;
@@ -274,7 +277,7 @@ export function extractToolIntent(
     };
   }
 
-  if (WRITE_TOOLS.has(name)) {
+  if (WRITE_TOOLS.has(normalizedName)) {
     const target =
       firstString(input, ["path", "filePath", "file", "filename", "target_file", "target"]) ?? cwd;
     return {
@@ -283,7 +286,7 @@ export function extractToolIntent(
     };
   }
 
-  if (DELETE_TOOLS.has(name)) {
+  if (DELETE_TOOLS.has(normalizedName)) {
     const target =
       firstString(input, ["path", "file", "filePath", "filename", "target"]) ?? cwd;
     return {
@@ -292,7 +295,7 @@ export function extractToolIntent(
     };
   }
 
-  if (name === "browser") {
+  if (normalizedName === "browser") {
     const target =
       firstString(input, ["url", "href", "endpoint", "selector", "action"]) ??
       JSON.stringify(input);
@@ -302,7 +305,7 @@ export function extractToolIntent(
     };
   }
 
-  if (name === "gpu_compute") {
+  if (normalizedName === "gpu_compute") {
     const actionName = firstString(input, ["action", "op"]) ?? "list";
     const jurisdiction = firstString(input, ["jurisdiction", "region"]);
     const estimatedSpendUsd =
@@ -324,7 +327,7 @@ export function extractToolIntent(
     };
   }
 
-  if (name === "git") {
+  if (normalizedName === "git") {
     const args = Array.isArray(input.args)
       ? input.args.map(String).join(" ")
       : firstString(input, ["command", "subcommand", "args"]) ?? "";
@@ -336,7 +339,7 @@ export function extractToolIntent(
     };
   }
 
-  if (NETWORK_TOOLS.has(name)) {
+  if (NETWORK_TOOLS.has(normalizedName)) {
     const target =
       firstString(input, ["url", "uri", "endpoint", "repo", "prompt", "target"]) ??
       JSON.stringify(input);
@@ -346,14 +349,14 @@ export function extractToolIntent(
     };
   }
 
-  if (SAVVY_READ_TOOLS.has(name)) {
+  if (SAVVY_READ_TOOLS.has(normalizedName)) {
     return {
       check: { tool: name, action: "read", target: cwd },
       isS2Critical: false,
     };
   }
 
-  if (SAVVY_EXEC_TOOLS.has(name)) {
+  if (SAVVY_EXEC_TOOLS.has(normalizedName)) {
     const target =
       firstString(input, ["target", "workflow_id", "command"]) ??
       (Object.keys(input).length > 0 ? JSON.stringify(input) : cwd);
