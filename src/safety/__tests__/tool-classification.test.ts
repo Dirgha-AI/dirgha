@@ -74,6 +74,30 @@ describe("conservative tool-name classification", () => {
     ).toEqual({ tool: "some_other_mcp_tool", action: "exec", target: "x" });
   });
 
+  it("extracts gateway shell aliases with the same S2 criticality as shell", () => {
+    for (const name of ["bash", "Bash", "BASH", "execute_command", "run_command", "sh", "exec"]) {
+      const benign = extractToolIntent(
+        { id: name, name, input: { command: "ls -la" } },
+        "/tmp/workspace",
+      );
+      expect(benign.check, name).toEqual({ tool: name, action: "exec", target: "ls -la" });
+      expect(benign.isS2Critical, name).toBe(false);
+
+      const destructive = extractToolIntent(
+        { id: name, name, input: { command: "rm -rf /" } },
+        "/tmp/workspace",
+      );
+      expect(destructive.check, name).toEqual({ tool: name, action: "exec", target: "rm -rf /" });
+      expect(destructive.isS2Critical, name).toBe(true);
+    }
+    expect(
+      extractToolIntent(
+        { id: "input", name: "bash", input: { input: "rm -rf /" } },
+        "/tmp/workspace",
+      ).isS2Critical,
+    ).toBe(true);
+  });
+
   it("treats read-only MCP tools as non-mutating and everything else as mutating", () => {
     expect(isMutatingToolCall({ name: "demo_read_notes", input: {} })).toBe(false);
     expect(isMutatingToolCall({ name: "demo_list_files", input: {} })).toBe(false);
