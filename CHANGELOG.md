@@ -4,6 +4,32 @@
 
 ### Added
 
+- **`evidence.release/1` signed release dossier and profile-driven offline completeness verifier.**
+  `src/evidence/release-dossier.ts` defines the `evidence.release/1` envelope
+  binding the exact source review diff and commit, build provenance and image
+  digest, test/scan/SBOM annex refs, policy digest/head, approver/deployment/
+  outcome identities, sensitivity manifest, customer acceptance, clause
+  declarations and a canonical ledger/checkpoint chain, signed with Ed25519
+  over RFC 8785 canonical JSON and verified against an out-of-band
+  `evidence.trust-store/1` trust store with key validity at the verification
+  time. `src/evidence/release-verify.ts` verifies signatures, hashes, byte
+  lengths, chain/checkpoint coverage, sensitivity coverage and profile
+  `expected` bindings, and evaluates an `evidence.release-profile/1` profile
+  into a report where `verified` and `complete` are separate fields and
+  `missing`, `unknown` and `not_applicable` clauses are reported separately;
+  `legal_conformance` is always `NOT_ASSESSED` and `trustedTime` is always
+  `false`. `dirgha evidence verify <dossier> --profile <profile.json>
+  --trust-store <trust.json> [--now <RFC3339>] [--out <report.json>] [--text]`
+  adds the offline CLI mode (exit 0 verified and complete, 1 verification or
+  completeness failure, 2 invalid input) without changing the legacy bundle
+  verify path. Deterministic fixtures under `src/evidence/fixtures/release-dossier/`
+  cover valid, wrong-policy, wrong-image, missing-clause, unknown-key,
+  expired-key, tamper-edit, tamper-annex, tamper-reorder and tamper-truncate
+  cases; tests are in `src/evidence/__tests__/release-dossier.test.ts` and
+  `src/cli/subcommands/__tests__/evidence-release.test.ts`; docs are in
+  `docs/evidence-release-dossier.md`. No legal conformance, certification or
+  trusted time is claimed.
+
 - **Lab console accessibility capture now produces required raw browser evidence.**
   The root capture workflow builds the local console, repairs its signed fixture
   to use the server's top-level `hmacKey` option, and proves verification through
