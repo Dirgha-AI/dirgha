@@ -1,0 +1,514 @@
+{
+  "schema": "dirgha.job-vectors/v1",
+  "valid_job": {
+    "schema": "dirgha.job.v1",
+    "job_id": "job_9f2a7c1e4b6d8f0a2c4e6b8d",
+    "revision": 1,
+    "created_at": "2026-12-27T10:00:00Z",
+    "expires_at": "2027-01-05T10:00:00Z",
+    "requester": {
+      "principal_id": "principal_requester_01",
+      "wallet_id": "wal_workshop_coop",
+      "approval_policy_id": "apol_standard_v1"
+    },
+    "worker_constraints": {
+      "party_types": [
+        "agent",
+        "human",
+        "robot",
+        "guild",
+        "factory"
+      ],
+      "required_capabilities": [
+        "digital.research"
+      ],
+      "jurisdictions": [
+        "NL"
+      ],
+      "max_price": {
+        "amount_minor": "100000",
+        "currency": "usd_cents"
+      },
+      "excluded_principal_ids": []
+    },
+    "fulfillment": {
+      "kind": "digital",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "report_ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_ref"
+        ],
+        "additionalProperties": false
+      },
+      "instruction_refs": [
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "output_visibility": "private",
+      "delivery_deadline": "2027-01-04T10:00:00Z",
+      "safety_policy_ref": null
+    },
+    "milestones": [
+      {
+        "milestone_id": "ms_1",
+        "title": "Agreed deliverable",
+        "amount": {
+          "amount_minor": "70000",
+          "currency": "usd_cents"
+        },
+        "verification": {
+          "method": "requester"
+        }
+      },
+      {
+        "milestone_id": "ms_2",
+        "title": "Final acceptance",
+        "amount": {
+          "amount_minor": "30000",
+          "currency": "usd_cents"
+        },
+        "verification": {
+          "method": "evidence-bundle"
+        }
+      }
+    ],
+    "payment": {
+      "rail": "simulated",
+      "escrow_policy": "full-reservation-before-start",
+      "zero_rake": true,
+      "third_party_cost_terms_ref": null,
+      "platform_fee_minor": "0"
+    },
+    "acceptance": {
+      "requester_release_required": true,
+      "review_deadline": "2027-01-06T10:00:00Z",
+      "dispute_policy_ref": "dsp_standard_v1"
+    },
+    "discovery": {
+      "visibility": "private",
+      "public_summary_ref": null
+    },
+    "terms_integrity": {
+      "canonicalization": "RFC8785",
+      "previous_revision_digest": null
+    }
+  },
+  "valid_job_canonical": "{\"acceptance\":{\"dispute_policy_ref\":\"dsp_standard_v1\",\"requester_release_required\":true,\"review_deadline\":\"2027-01-06T10:00:00Z\"},\"created_at\":\"2026-12-27T10:00:00Z\",\"discovery\":{\"public_summary_ref\":null,\"visibility\":\"private\"},\"expires_at\":\"2027-01-05T10:00:00Z\",\"fulfillment\":{\"delivery_deadline\":\"2027-01-04T10:00:00Z\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"topic\":{\"type\":\"string\"}},\"required\":[\"topic\"],\"type\":\"object\"},\"instruction_refs\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"kind\":\"digital\",\"output_schema\":{\"additionalProperties\":false,\"properties\":{\"report_ref\":{\"type\":\"string\"}},\"required\":[\"report_ref\"],\"type\":\"object\"},\"output_visibility\":\"private\",\"safety_policy_ref\":null},\"job_id\":\"job_9f2a7c1e4b6d8f0a2c4e6b8d\",\"milestones\":[{\"amount\":{\"amount_minor\":\"70000\",\"currency\":\"usd_cents\"},\"milestone_id\":\"ms_1\",\"title\":\"Agreed deliverable\",\"verification\":{\"method\":\"requester\"}},{\"amount\":{\"amount_minor\":\"30000\",\"currency\":\"usd_cents\"},\"milestone_id\":\"ms_2\",\"title\":\"Final acceptance\",\"verification\":{\"method\":\"evidence-bundle\"}}],\"payment\":{\"escrow_policy\":\"full-reservation-before-start\",\"platform_fee_minor\":\"0\",\"rail\":\"simulated\",\"third_party_cost_terms_ref\":null,\"zero_rake\":true},\"requester\":{\"approval_policy_id\":\"apol_standard_v1\",\"principal_id\":\"principal_requester_01\",\"wallet_id\":\"wal_workshop_coop\"},\"revision\":1,\"schema\":\"dirgha.job.v1\",\"terms_integrity\":{\"canonicalization\":\"RFC8785\",\"previous_revision_digest\":null},\"worker_constraints\":{\"excluded_principal_ids\":[],\"jurisdictions\":[\"NL\"],\"max_price\":{\"amount_minor\":\"100000\",\"currency\":\"usd_cents\"},\"party_types\":[\"agent\",\"human\",\"robot\",\"guild\",\"factory\"],\"required_capabilities\":[\"digital.research\"]}}",
+  "valid_job_digest": "bc0e68546afa59e16eb8238b0dfd5b14f514aa3de8f79b6d27df1dd6edc62cef",
+  "valid_job_terms_digest": "sha256:bc0e68546afa59e16eb8238b0dfd5b14f514aa3de8f79b6d27df1dd6edc62cef",
+  "valid_job_public_projection": {
+    "schema": "dirgha.job-public.v1",
+    "public_job_id": "pjob_7108838b0cef67c6897e1186",
+    "revision": 1,
+    "fulfillment_kind": "digital",
+    "party_types": [
+      "agent",
+      "human",
+      "robot",
+      "guild",
+      "factory"
+    ],
+    "required_capabilities": [
+      "digital.research"
+    ],
+    "jurisdictions": [
+      "NL"
+    ],
+    "max_price": {
+      "amount_minor": "100000",
+      "currency": "usd_cents"
+    },
+    "delivery_deadline": "2027-01-04T10:00:00Z",
+    "expires_at": "2027-01-05T10:00:00Z",
+    "visibility": "private",
+    "public_summary_ref": null,
+    "milestone_count": 2,
+    "verification_methods": [
+      "requester",
+      "evidence-bundle"
+    ],
+    "payment_rail": "simulated",
+    "zero_rake": true,
+    "platform_fee_minor": "0",
+    "terms_digest": "sha256:bc0e68546afa59e16eb8238b0dfd5b14f514aa3de8f79b6d27df1dd6edc62cef"
+  },
+  "gpu_job_document": {
+    "schemaVersion": "dirgha.gpu-job.v1",
+    "model": "meta-llama/Llama-3.1-8B-Instruct@main",
+    "taskClass": "batch-inference",
+    "inputRef": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "maxSpendUsd": 10,
+    "deadline": "2026-12-06T00:00:00.000Z",
+    "region": "IN",
+    "idempotencyKey": "job-0001-abcdef",
+    "estimatedGpuSeconds": 3600
+  },
+  "gpu_job_digest": "c8d9bdcccb99031563d5b2a23d845ede4f7dd722f18884c9e40e8b894024dd07",
+  "gpu_adapter_context": {
+    "requester": {
+      "principal_id": "principal_requester_01",
+      "wallet_id": "wal_workshop_coop",
+      "approval_policy_id": "apol_standard_v1"
+    },
+    "createdAt": "2026-12-05T00:00:00Z",
+    "expiresAt": "2026-12-06T00:00:00.000Z"
+  },
+  "adapted_job": {
+    "schema": "dirgha.job.v1",
+    "job_id": "gpu-c8d9bdcccb99031563d5b2a2",
+    "revision": 1,
+    "created_at": "2026-12-05T00:00:00Z",
+    "expires_at": "2026-12-06T00:00:00.000Z",
+    "requester": {
+      "principal_id": "principal_requester_01",
+      "wallet_id": "wal_workshop_coop",
+      "approval_policy_id": "apol_standard_v1"
+    },
+    "worker_constraints": {
+      "party_types": [
+        "agent",
+        "human",
+        "robot",
+        "guild",
+        "factory"
+      ],
+      "required_capabilities": [
+        "compute.gpu.batch-inference"
+      ],
+      "jurisdictions": [
+        "IN"
+      ],
+      "max_price": {
+        "amount_minor": "1000",
+        "currency": "usd_cents"
+      },
+      "excluded_principal_ids": []
+    },
+    "fulfillment": {
+      "kind": "compute",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "input_ref": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "input_ref"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object"
+      },
+      "instruction_refs": [
+        "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "output_visibility": "private",
+      "delivery_deadline": "2026-12-06T00:00:00.000Z",
+      "safety_policy_ref": null,
+      "compute": {
+        "model": "meta-llama/Llama-3.1-8B-Instruct@main",
+        "task_class": "batch-inference",
+        "estimated_gpu_seconds": 3600,
+        "idempotency_key": "job-0001-abcdef"
+      }
+    },
+    "milestones": [
+      {
+        "milestone_id": "ms_1",
+        "title": "GPU compute job",
+        "amount": {
+          "amount_minor": "1000",
+          "currency": "usd_cents"
+        },
+        "verification": {
+          "method": "requester"
+        }
+      }
+    ],
+    "payment": {
+      "rail": "simulated",
+      "escrow_policy": "full-reservation-before-start",
+      "zero_rake": true,
+      "third_party_cost_terms_ref": null,
+      "platform_fee_minor": "0"
+    },
+    "acceptance": {
+      "requester_release_required": true,
+      "review_deadline": "2026-12-06T00:00:00.000Z",
+      "dispute_policy_ref": "dsp_standard_v1"
+    },
+    "discovery": {
+      "visibility": "private",
+      "public_summary_ref": null
+    },
+    "terms_integrity": {
+      "canonicalization": "RFC8785",
+      "previous_revision_digest": null
+    },
+    "legacy": {
+      "schema": "dirgha.gpu-job.v1",
+      "job_digest": "c8d9bdcccb99031563d5b2a23d845ede4f7dd722f18884c9e40e8b894024dd07"
+    }
+  },
+  "adapted_job_digest": "de7d1e85965f5008318640a09aafe89af86c4cc45c59181c41727107611a7f5c",
+  "invalid_mutations": [
+    {
+      "name": "unknown_top_level_field",
+      "path": [
+        "extra"
+      ],
+      "value": true,
+      "expected_error": "unknown_field:extra"
+    },
+    {
+      "name": "float_money",
+      "path": [
+        "worker_constraints",
+        "max_price",
+        "amount_minor"
+      ],
+      "value": 1000,
+      "expected_error": "money_amount_invalid:worker_constraints.max_price.amount_minor"
+    },
+    {
+      "name": "platform_fee_nonzero",
+      "path": [
+        "payment",
+        "platform_fee_minor"
+      ],
+      "value": "10",
+      "expected_error": "platform_fee_must_be_zero"
+    },
+    {
+      "name": "zero_rake_false",
+      "path": [
+        "payment",
+        "zero_rake"
+      ],
+      "value": false,
+      "expected_error": "zero_rake_required"
+    },
+    {
+      "name": "shell_input_ref",
+      "path": [
+        "fulfillment",
+        "instruction_refs"
+      ],
+      "value": [
+        "rm -rf /"
+      ],
+      "expected_error": "instruction_ref_invalid:fulfillment.instruction_refs[0]"
+    },
+    {
+      "name": "milestone_sum_exceeds_max_price",
+      "path": [
+        "milestones",
+        0,
+        "amount",
+        "amount_minor"
+      ],
+      "value": "200000",
+      "expected_error": "milestone_sum_exceeds_max_price"
+    },
+    {
+      "name": "duplicate_milestone_id",
+      "path": [
+        "milestones",
+        1,
+        "milestone_id"
+      ],
+      "value": "ms_1",
+      "expected_error": "duplicate_milestone_id:ms_1"
+    },
+    {
+      "name": "public_without_summary",
+      "path": [
+        "discovery"
+      ],
+      "value": {
+        "visibility": "public",
+        "public_summary_ref": null
+      },
+      "expected_error": "public_summary_ref_required"
+    },
+    {
+      "name": "revision_2_without_previous_digest",
+      "path": [
+        "revision"
+      ],
+      "value": 2,
+      "expected_error": "previous_revision_digest_required"
+    },
+    {
+      "name": "non_nfc_title",
+      "path": [
+        "milestones",
+        0,
+        "title"
+      ],
+      "value": "Café deliverable",
+      "expected_error": "string_not_nfc:milestones[0].title"
+    },
+    {
+      "name": "unsupported_schema",
+      "path": [
+        "schema"
+      ],
+      "value": "dirgha.job.v2",
+      "expected_error": "schema_unsupported:dirgha.job.v2"
+    },
+    {
+      "name": "bad_verification_method",
+      "path": [
+        "milestones",
+        0,
+        "verification",
+        "method"
+      ],
+      "value": "model-vibes",
+      "expected_error": "verification_method_unsupported:milestones[0]"
+    },
+    {
+      "name": "past_expiry",
+      "path": [
+        "expires_at"
+      ],
+      "value": "2026-12-20T00:00:00Z",
+      "expected_error": "expires_at_not_after_created_at"
+    },
+    {
+      "name": "bad_currency",
+      "path": [
+        "worker_constraints",
+        "max_price",
+        "currency"
+      ],
+      "value": "usd_float",
+      "expected_error": "money_currency_invalid:worker_constraints.max_price.currency"
+    },
+    {
+      "name": "missing_requester_wallet",
+      "path": [
+        "requester",
+        "wallet_id"
+      ],
+      "value": "__DELETE__",
+      "expected_error": "requester_wallet_id_invalid"
+    },
+    {
+      "name": "unknown_nested_field",
+      "path": [
+        "fulfillment",
+        "command"
+      ],
+      "value": "rm -rf /",
+      "expected_error": "unknown_field:fulfillment.command"
+    },
+    {
+      "name": "compute_profile_on_digital",
+      "path": [
+        "fulfillment",
+        "compute"
+      ],
+      "value": {
+        "model": "org/model",
+        "task_class": "batch-inference",
+        "estimated_gpu_seconds": 60,
+        "idempotency_key": "job-0001-abcdef"
+      },
+      "expected_error": "compute_profile_only_allowed_for_compute_kind"
+    },
+    {
+      "name": "review_before_delivery",
+      "path": [
+        "acceptance",
+        "review_deadline"
+      ],
+      "value": "2027-01-03T10:00:00Z",
+      "expected_error": "review_deadline_before_delivery_deadline"
+    },
+    {
+      "name": "requester_release_false",
+      "path": [
+        "acceptance",
+        "requester_release_required"
+      ],
+      "value": false,
+      "expected_error": "requester_release_required_must_be_true"
+    },
+    {
+      "name": "oversized_schema",
+      "path": [
+        "fulfillment",
+        "input_schema"
+      ],
+      "value": {
+        "description": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "expected_error": "schema_too_large:fulfillment.input_schema"
+    }
+  ],
+  "price_vectors": [
+    {
+      "input": "250.00",
+      "currency": "usd_cents",
+      "amount_minor": "25000"
+    },
+    {
+      "input": "0.79",
+      "currency": "usd_cents",
+      "amount_minor": "79"
+    },
+    {
+      "input": "10",
+      "currency": "usd_cents",
+      "amount_minor": "1000"
+    },
+    {
+      "input": "1.5",
+      "currency": "micro_usdc",
+      "amount_minor": "1500000"
+    },
+    {
+      "input": "25000",
+      "currency": "sats",
+      "amount_minor": "25000"
+    }
+  ],
+  "invalid_price_vectors": [
+    {
+      "input": "250.001",
+      "currency": "usd_cents",
+      "expected_error": "price_too_precise"
+    },
+    {
+      "input": "-1",
+      "currency": "usd_cents",
+      "expected_error": "price_invalid"
+    },
+    {
+      "input": "1e3",
+      "currency": "usd_cents",
+      "expected_error": "price_invalid"
+    }
+  ]
+}

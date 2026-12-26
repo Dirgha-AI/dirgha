@@ -842,6 +842,33 @@
         },
         "telemetry/consent/set": {
           "$ref": "#/definitions/TelemetryConsentSetParams"
+        },
+        "marketplace/status": {
+          "$ref": "#/definitions/EmptyParams"
+        },
+        "marketplace/wallet": {
+          "$ref": "#/definitions/MarketplaceWalletParams"
+        },
+        "marketplace/jobs": {
+          "$ref": "#/definitions/MarketplaceJobsParams"
+        },
+        "marketplace/job": {
+          "$ref": "#/definitions/MarketplaceJobParams"
+        },
+        "marketplace/workers": {
+          "$ref": "#/definitions/MarketplaceWorkersParams"
+        },
+        "marketplace/receipts": {
+          "$ref": "#/definitions/MarketplaceReceiptsParams"
+        },
+        "marketplace/disputes": {
+          "$ref": "#/definitions/MarketplaceDisputesParams"
+        },
+        "marketplace/reputation": {
+          "$ref": "#/definitions/MarketplaceReputationParams"
+        },
+        "marketplace/command": {
+          "$ref": "#/definitions/MarketplaceCommandParams"
         }
       },
       "required": [
@@ -973,7 +1000,16 @@
         "workflow/retry",
         "workflow/start",
         "telemetry/consent/get",
-        "telemetry/consent/set"
+        "telemetry/consent/set",
+        "marketplace/status",
+        "marketplace/wallet",
+        "marketplace/jobs",
+        "marketplace/job",
+        "marketplace/workers",
+        "marketplace/receipts",
+        "marketplace/disputes",
+        "marketplace/reputation",
+        "marketplace/command"
       ]
     },
     "InitializeParams": {
@@ -5401,6 +5437,33 @@
         },
         "telemetry/consent/set": {
           "$ref": "#/definitions/TelemetryConsentResult"
+        },
+        "marketplace/status": {
+          "$ref": "#/definitions/MarketplaceStatusResult"
+        },
+        "marketplace/wallet": {
+          "$ref": "#/definitions/MarketplaceWalletResult"
+        },
+        "marketplace/jobs": {
+          "$ref": "#/definitions/MarketplaceJobListResult"
+        },
+        "marketplace/job": {
+          "$ref": "#/definitions/MarketplaceJobDetailResult"
+        },
+        "marketplace/workers": {
+          "$ref": "#/definitions/MarketplaceWorkersResult"
+        },
+        "marketplace/receipts": {
+          "$ref": "#/definitions/MarketplaceReceiptsResult"
+        },
+        "marketplace/disputes": {
+          "$ref": "#/definitions/MarketplaceDisputesResult"
+        },
+        "marketplace/reputation": {
+          "$ref": "#/definitions/MarketplaceReputationResult"
+        },
+        "marketplace/command": {
+          "$ref": "#/definitions/MarketplaceCommandResult"
         }
       },
       "required": [
@@ -5532,7 +5595,16 @@
         "workflow/retry",
         "workflow/start",
         "telemetry/consent/get",
-        "telemetry/consent/set"
+        "telemetry/consent/set",
+        "marketplace/status",
+        "marketplace/wallet",
+        "marketplace/jobs",
+        "marketplace/job",
+        "marketplace/workers",
+        "marketplace/receipts",
+        "marketplace/disputes",
+        "marketplace/reputation",
+        "marketplace/command"
       ]
     },
     "InitializeResult": {
@@ -13258,6 +13330,2208 @@
         "payloadVersion",
         "timestamp",
         "version"
+      ]
+    },
+    "MarketplaceFreshness": {
+      "type": "object",
+      "properties": {
+        "asOf": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "live",
+            "cached",
+            "stale",
+            "unavailable"
+          ]
+        },
+        "reconciliation": {
+          "type": "string",
+          "enum": [
+            "reconciled",
+            "pending",
+            "unknown"
+          ]
+        }
+      },
+      "description": "When the read was observed and whether the service reports it reconciled.",
+      "required": [
+        "asOf",
+        "reconciliation",
+        "source"
+      ]
+    },
+    "MarketplacePermissions": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "requester",
+            "worker",
+            "mediator",
+            "observer",
+            "admin",
+            "none"
+          ]
+        },
+        "canFund": {
+          "type": "boolean"
+        },
+        "canRelease": {
+          "type": "boolean"
+        },
+        "canVerify": {
+          "type": "boolean"
+        },
+        "canDispute": {
+          "type": "boolean"
+        },
+        "canApprove": {
+          "type": "boolean"
+        },
+        "canPublish": {
+          "type": "boolean"
+        },
+        "canInvite": {
+          "type": "boolean"
+        },
+        "canExport": {
+          "type": "boolean"
+        },
+        "canAppeal": {
+          "type": "boolean"
+        }
+      },
+      "description": "Server-provided role and action permissions; the UI never invents an action.",
+      "required": [
+        "canAppeal",
+        "canApprove",
+        "canDispute",
+        "canExport",
+        "canFund",
+        "canInvite",
+        "canPublish",
+        "canRelease",
+        "canVerify",
+        "role"
+      ]
+    },
+    "MarketplaceMoney": {
+      "type": "object",
+      "properties": {
+        "amountMinor": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        }
+      },
+      "description": "Exact decimal string in minor units; never a floating-point amount.",
+      "required": [
+        "amountMinor",
+        "currency"
+      ]
+    },
+    "MarketplaceParty": {
+      "type": "object",
+      "properties": {
+        "principalId": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "partyType": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "human",
+            "robot",
+            "guild",
+            "factory",
+            "organization"
+          ]
+        },
+        "walletId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "responsiblePrincipal": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "displayName",
+        "partyType",
+        "principalId",
+        "responsiblePrincipal",
+        "walletId"
+      ]
+    },
+    "MarketplaceJobSummary": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": [
+            "private",
+            "invite-only",
+            "public"
+          ]
+        },
+        "jobState": {
+          "type": "string"
+        },
+        "fundsState": {
+          "type": "string"
+        },
+        "executionState": {
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/definitions/MarketplaceMoney"
+        },
+        "requester": {
+          "$ref": "#/definitions/MarketplaceParty"
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MarketplaceParty"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextAction": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "pendingOperation": {
+          "type": "boolean"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "region": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "deadline": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "capabilities",
+        "createdAt",
+        "deadline",
+        "executionState",
+        "fundsState",
+        "jobId",
+        "jobState",
+        "nextAction",
+        "pendingOperation",
+        "region",
+        "requester",
+        "revision",
+        "title",
+        "updatedAt",
+        "visibility",
+        "worker"
+      ]
+    },
+    "MarketplaceMilestone": {
+      "type": "object",
+      "properties": {
+        "milestoneId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/definitions/MarketplaceMoney"
+        },
+        "verificationMethod": {
+          "type": "string",
+          "enum": [
+            "requester",
+            "deterministic",
+            "evidence-bundle"
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "deadline": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "reviewDeadline": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "deliveryDigest": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "amount",
+        "deadline",
+        "deliveryDigest",
+        "milestoneId",
+        "reviewDeadline",
+        "state",
+        "title",
+        "verificationMethod"
+      ]
+    },
+    "MarketplaceBid": {
+      "type": "object",
+      "properties": {
+        "bidId": {
+          "type": "string"
+        },
+        "worker": {
+          "$ref": "#/definitions/MarketplaceParty"
+        },
+        "amount": {
+          "$ref": "#/definitions/MarketplaceMoney"
+        },
+        "schedule": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "milestoneTerms": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "credentials": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "validityUntil": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "submitted",
+            "accepted",
+            "rejected",
+            "expired"
+          ]
+        },
+        "termsDigest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "bidId",
+        "credentials",
+        "milestoneTerms",
+        "schedule",
+        "status",
+        "termsDigest",
+        "validityUntil",
+        "worker"
+      ]
+    },
+    "MarketplaceActivityEvent": {
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "receiptRef": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "actor",
+        "at",
+        "eventId",
+        "receiptRef",
+        "summary"
+      ]
+    },
+    "MarketplaceDelivery": {
+      "type": "object",
+      "properties": {
+        "deliveryId": {
+          "type": "string"
+        },
+        "milestoneId": {
+          "type": "string"
+        },
+        "submittedAt": {
+          "type": "string"
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "executionReceiptRef": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "attestationRefs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "digest": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attestationRefs",
+        "deliveryId",
+        "digest",
+        "evidenceRefs",
+        "executionReceiptRef",
+        "milestoneId",
+        "status",
+        "submittedAt"
+      ]
+    },
+    "MarketplacePayment": {
+      "type": "object",
+      "properties": {
+        "paymentId": {
+          "type": "string"
+        },
+        "milestoneId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "reservation",
+            "release",
+            "refund",
+            "partial-release"
+          ]
+        },
+        "amount": {
+          "$ref": "#/definitions/MarketplaceMoney"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "settled",
+            "failed",
+            "unknown"
+          ]
+        },
+        "railState": {
+          "type": "string"
+        },
+        "receiptRef": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "at",
+        "kind",
+        "milestoneId",
+        "paymentId",
+        "railState",
+        "receiptRef",
+        "status"
+      ]
+    },
+    "MarketplaceDisputeSummary": {
+      "type": "object",
+      "properties": {
+        "disputeId": {
+          "type": "string"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "milestoneId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/definitions/MarketplaceMoney"
+        },
+        "openedAt": {
+          "type": "string"
+        },
+        "deadline": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "resolver": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "amount",
+        "deadline",
+        "disputeId",
+        "jobId",
+        "milestoneId",
+        "openedAt",
+        "resolver",
+        "status"
+      ]
+    },
+    "MarketplaceJobDetail": {
+      "type": "object",
+      "properties": {
+        "job": {
+          "$ref": "#/definitions/MarketplaceJobSummary"
+        },
+        "termsDigest": {
+          "type": "string"
+        },
+        "terms": {
+          "$ref": "#/definitions/JsonObject"
+        },
+        "milestones": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceMilestone"
+          }
+        },
+        "bids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceBid"
+          }
+        },
+        "activity": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceActivityEvent"
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceDelivery"
+          }
+        },
+        "payments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplacePayment"
+          }
+        },
+        "dispute": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MarketplaceDisputeSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextAllowedActions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "acceptedTermsDigest": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "acceptedTermsDigest",
+        "activity",
+        "bids",
+        "dispute",
+        "evidence",
+        "job",
+        "milestones",
+        "nextAllowedActions",
+        "payments",
+        "terms",
+        "termsDigest"
+      ]
+    },
+    "MarketplaceJobsParams": {
+      "type": "object",
+      "properties": {
+        "tab": {
+          "type": "string",
+          "enum": [
+            "buying",
+            "selling",
+            "public"
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "partyKind": {
+          "type": "string"
+        },
+        "capability": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "cursor": {
+          "type": "string"
+        }
+      }
+    },
+    "MarketplaceJobListResult": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceJobSummary"
+          }
+        },
+        "nextCursor": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "total": {
+          "type": "integer"
+        },
+        "freshness": {
+          "$ref": "#/definitions/MarketplaceFreshness"
+        },
+        "permissions": {
+          "$ref": "#/definitions/MarketplacePermissions"
+        }
+      },
+      "required": [
+        "freshness",
+        "items",
+        "nextCursor",
+        "permissions",
+        "total"
+      ]
+    },
+    "MarketplaceJobParams": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "jobId"
+      ]
+    },
+    "MarketplaceJobDetailResult": {
+      "type": "object",
+      "properties": {
+        "job": {
+          "$ref": "#/definitions/MarketplaceJobDetail"
+        },
+        "freshness": {
+          "$ref": "#/definitions/MarketplaceFreshness"
+        },
+        "permissions": {
+          "$ref": "#/definitions/MarketplacePermissions"
+        }
+      },
+      "required": [
+        "freshness",
+        "job",
+        "permissions"
+      ]
+    },
+    "MarketplaceWorkersParams": {
+      "type": "object",
+      "properties": {
+        "partyType": {
+          "type": "string"
+        },
+        "capability": {
+          "type": "string"
+        },
+        "jurisdiction": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "cursor": {
+          "type": "string"
+        }
+      }
+    },
+    "MarketplaceCapabilityCredential": {
+      "type": "object",
+      "properties": {
+        "capabilityId": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "issuedAt": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "signed",
+            "self-asserted",
+            "expired",
+            "revoked"
+          ]
+        }
+      },
+      "required": [
+        "capabilityId",
+        "expiresAt",
+        "issuedAt",
+        "issuer",
+        "label",
+        "status"
+      ]
+    },
+    "MarketplacePriceBasis": {
+      "type": "object",
+      "properties": {
+        "amountMinor": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "job",
+            "hour",
+            "day",
+            "item",
+            "unit"
+          ]
+        }
+      },
+      "required": [
+        "amountMinor",
+        "basis",
+        "currency"
+      ]
+    },
+    "MarketplaceReputationSummary": {
+      "type": "object",
+      "properties": {
+        "completed": {
+          "type": "integer"
+        },
+        "cancelled": {
+          "type": "integer"
+        },
+        "disputed": {
+          "type": "integer"
+        },
+        "samplePeriod": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "publicBadges": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "cancelled",
+        "completed",
+        "disputed",
+        "publicBadges",
+        "samplePeriod"
+      ]
+    },
+    "MarketplaceWorkerProfile": {
+      "type": "object",
+      "properties": {
+        "workerId": {
+          "type": "string"
+        },
+        "principal": {
+          "$ref": "#/definitions/MarketplaceParty"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceCapabilityCredential"
+          }
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "price": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MarketplacePriceBasis"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "availability": {
+          "type": "string",
+          "enum": [
+            "available",
+            "busy",
+            "unavailable"
+          ]
+        },
+        "region": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "reputation": {
+          "$ref": "#/definitions/MarketplaceReputationSummary"
+        },
+        "contactRoute": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "freshness": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "availability",
+        "capabilities",
+        "categories",
+        "contactRoute",
+        "displayName",
+        "freshness",
+        "price",
+        "principal",
+        "region",
+        "reputation",
+        "workerId"
+      ]
+    },
+    "MarketplaceOpenRequest": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "budget": {
+          "$ref": "#/definitions/MarketplaceMoney"
+        },
+        "deadline": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "region": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "visibility": {
+          "type": "string",
+          "enum": [
+            "public",
+            "invite-only"
+          ]
+        },
+        "publishedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "budget",
+        "capabilities",
+        "deadline",
+        "jobId",
+        "publishedAt",
+        "region",
+        "summary",
+        "title",
+        "visibility"
+      ]
+    },
+    "MarketplaceWorkersResult": {
+      "type": "object",
+      "properties": {
+        "workers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceWorkerProfile"
+          }
+        },
+        "openRequests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceOpenRequest"
+          }
+        },
+        "nextCursor": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "freshness": {
+          "$ref": "#/definitions/MarketplaceFreshness"
+        },
+        "permissions": {
+          "$ref": "#/definitions/MarketplacePermissions"
+        }
+      },
+      "required": [
+        "freshness",
+        "nextCursor",
+        "openRequests",
+        "permissions",
+        "workers"
+      ]
+    },
+    "MarketplaceReceiptSigner": {
+      "type": "object",
+      "properties": {
+        "keyId": {
+          "type": "string"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "expiresAt",
+        "issuer",
+        "keyId"
+      ]
+    },
+    "MarketplaceReceipt": {
+      "type": "object",
+      "properties": {
+        "receiptId": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "terms",
+            "policy-decision",
+            "execution",
+            "approval",
+            "payment-attempt",
+            "rail-settlement",
+            "dispute-resolution"
+          ]
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "milestoneId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "workerId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "issuedAt": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "verified",
+            "legacy-unchecked",
+            "failed"
+          ]
+        },
+        "signer": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MarketplaceReceiptSigner"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "digest": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "externalState": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "summary": {
+          "type": "string"
+        },
+        "bundle": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/JsonObject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "bundle",
+        "digest",
+        "externalState",
+        "issuedAt",
+        "jobId",
+        "kind",
+        "milestoneId",
+        "receiptId",
+        "signer",
+        "status",
+        "summary",
+        "workerId"
+      ]
+    },
+    "MarketplaceReceiptsParams": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string"
+        },
+        "workerId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "cursor": {
+          "type": "string"
+        }
+      }
+    },
+    "MarketplaceReceiptsResult": {
+      "type": "object",
+      "properties": {
+        "receipts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceReceipt"
+          }
+        },
+        "nextCursor": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "freshness": {
+          "$ref": "#/definitions/MarketplaceFreshness"
+        },
+        "permissions": {
+          "$ref": "#/definitions/MarketplacePermissions"
+        }
+      },
+      "required": [
+        "freshness",
+        "nextCursor",
+        "permissions",
+        "receipts"
+      ]
+    },
+    "MarketplaceDisputeClaim": {
+      "type": "object",
+      "properties": {
+        "claimId": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "submittedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "by",
+        "claimId",
+        "submittedAt",
+        "summary"
+      ]
+    },
+    "MarketplaceEvidenceGrant": {
+      "type": "object",
+      "properties": {
+        "grantId": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "grantedAt": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "expiresAt",
+        "grantId",
+        "grantedAt",
+        "scope",
+        "to"
+      ]
+    },
+    "MarketplaceAllocation": {
+      "type": "object",
+      "properties": {
+        "beneficiary": {
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/definitions/MarketplaceMoney"
+        }
+      },
+      "required": [
+        "amount",
+        "beneficiary"
+      ]
+    },
+    "MarketplaceDisputeApproval": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "principalId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "approved",
+            "rejected"
+          ]
+        },
+        "at": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "principalId",
+        "role",
+        "state"
+      ]
+    },
+    "MarketplaceResolutionOperation": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "succeeded",
+            "failed",
+            "unknown"
+          ]
+        },
+        "externalState": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "externalState",
+        "operationId",
+        "status"
+      ]
+    },
+    "MarketplaceDisputeResolver": {
+      "type": "object",
+      "properties": {
+        "principalId": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "neutral",
+            "arbiter",
+            "mediator"
+          ]
+        }
+      },
+      "required": [
+        "displayName",
+        "kind",
+        "principalId"
+      ]
+    },
+    "MarketplaceDisputeCase": {
+      "type": "object",
+      "properties": {
+        "disputeId": {
+          "type": "string"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "jobTitle": {
+          "type": "string"
+        },
+        "milestoneId": {
+          "type": "string"
+        },
+        "milestoneTitle": {
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/definitions/MarketplaceMoney"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "evidence",
+            "proposed",
+            "resolved",
+            "appealed",
+            "closed"
+          ]
+        },
+        "openedAt": {
+          "type": "string"
+        },
+        "responseDeadline": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "resolutionDeadline": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "parties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceParty"
+          }
+        },
+        "resolver": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MarketplaceDisputeResolver"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "claims": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceDisputeClaim"
+          }
+        },
+        "counterclaims": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceDisputeClaim"
+          }
+        },
+        "evidenceGrants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceEvidenceGrant"
+          }
+        },
+        "proposedAllocation": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceAllocation"
+          }
+        },
+        "approvals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceDisputeApproval"
+          }
+        },
+        "resolutionOperation": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MarketplaceResolutionOperation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "activity": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceActivityEvent"
+          }
+        }
+      },
+      "required": [
+        "activity",
+        "amount",
+        "approvals",
+        "claims",
+        "counterclaims",
+        "disputeId",
+        "evidenceGrants",
+        "jobId",
+        "jobTitle",
+        "milestoneId",
+        "milestoneTitle",
+        "openedAt",
+        "parties",
+        "proposedAllocation",
+        "resolutionDeadline",
+        "resolutionOperation",
+        "resolver",
+        "responseDeadline",
+        "status"
+      ]
+    },
+    "MarketplaceDisputesParams": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "cursor": {
+          "type": "string"
+        }
+      }
+    },
+    "MarketplaceDisputesResult": {
+      "type": "object",
+      "properties": {
+        "disputes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceDisputeCase"
+          }
+        },
+        "nextCursor": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "freshness": {
+          "$ref": "#/definitions/MarketplaceFreshness"
+        },
+        "permissions": {
+          "$ref": "#/definitions/MarketplacePermissions"
+        }
+      },
+      "required": [
+        "disputes",
+        "freshness",
+        "nextCursor",
+        "permissions"
+      ]
+    },
+    "MarketplaceReputationCapability": {
+      "type": "object",
+      "properties": {
+        "capabilityId": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "completed": {
+          "type": "integer"
+        },
+        "cancelled": {
+          "type": "integer"
+        },
+        "disputed": {
+          "type": "integer"
+        },
+        "samplePeriodStart": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "samplePeriodEnd": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "issuer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cancelled",
+        "capabilityId",
+        "completed",
+        "disputed",
+        "evidenceRefs",
+        "issuer",
+        "label",
+        "samplePeriodEnd",
+        "samplePeriodStart"
+      ]
+    },
+    "MarketplaceReputationProfile": {
+      "type": "object",
+      "properties": {
+        "principalId": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "partyType": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "human",
+            "robot",
+            "guild",
+            "factory",
+            "organization"
+          ]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": [
+            "private-aggregate",
+            "public-badges"
+          ]
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceReputationCapability"
+          }
+        },
+        "publicBadges": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "appealRoute": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "correctionRoute": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "appealRoute",
+        "capabilities",
+        "correctionRoute",
+        "displayName",
+        "partyType",
+        "principalId",
+        "publicBadges",
+        "updatedAt",
+        "visibility"
+      ]
+    },
+    "MarketplaceReputationParams": {
+      "type": "object",
+      "properties": {
+        "principalId": {
+          "type": "string"
+        }
+      }
+    },
+    "MarketplaceReputationResult": {
+      "type": "object",
+      "properties": {
+        "profiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceReputationProfile"
+          }
+        },
+        "freshness": {
+          "$ref": "#/definitions/MarketplaceFreshness"
+        },
+        "permissions": {
+          "$ref": "#/definitions/MarketplacePermissions"
+        }
+      },
+      "required": [
+        "freshness",
+        "permissions",
+        "profiles"
+      ]
+    },
+    "MarketplaceWalletParams": {
+      "type": "object",
+      "properties": {
+        "walletId": {
+          "type": "string"
+        }
+      }
+    },
+    "MarketplaceWalletBalance": {
+      "type": "object",
+      "properties": {
+        "currency": {
+          "type": "string"
+        },
+        "availableMinor": {
+          "type": "string"
+        },
+        "reservedMinor": {
+          "type": "string"
+        },
+        "pendingMinor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "availableMinor",
+        "currency",
+        "pendingMinor",
+        "reservedMinor"
+      ]
+    },
+    "MarketplaceWalletCap": {
+      "type": "object",
+      "properties": {
+        "capId": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "per-transaction",
+            "per-day",
+            "per-job"
+          ]
+        },
+        "limitMinor": {
+          "type": "string"
+        },
+        "remainingMinor": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "allowedWorkerCategories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowedJurisdictions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "validFrom": {
+          "type": "string"
+        },
+        "validUntil": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "minimumApprovals": {
+          "type": "integer"
+        },
+        "mandateDigest": {
+          "type": "string"
+        },
+        "policyRevision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "allowedJurisdictions",
+        "allowedWorkerCategories",
+        "capId",
+        "currency",
+        "limitMinor",
+        "mandateDigest",
+        "minimumApprovals",
+        "policyRevision",
+        "remainingMinor",
+        "scope",
+        "validFrom",
+        "validUntil"
+      ]
+    },
+    "MarketplaceApprovalSignature": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "principalId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "signed",
+            "rejected"
+          ]
+        },
+        "at": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "principalId",
+        "role",
+        "state"
+      ]
+    },
+    "MarketplaceApproval": {
+      "type": "object",
+      "properties": {
+        "approvalId": {
+          "type": "string"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "jobTitle": {
+          "type": "string"
+        },
+        "milestoneId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "milestoneTitle": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "amount": {
+          "$ref": "#/definitions/MarketplaceMoney"
+        },
+        "requester": {
+          "type": "string"
+        },
+        "beneficiary": {
+          "type": "string"
+        },
+        "acceptedTermsDigest": {
+          "type": "string"
+        },
+        "remainingCapMinor": {
+          "type": "string"
+        },
+        "requiredRole": {
+          "type": "string"
+        },
+        "signatures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceApprovalSignature"
+          }
+        },
+        "expiresAt": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "approved",
+            "rejected",
+            "expired"
+          ]
+        },
+        "revision": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "acceptedTermsDigest",
+        "amount",
+        "approvalId",
+        "beneficiary",
+        "expiresAt",
+        "jobId",
+        "jobTitle",
+        "milestoneId",
+        "milestoneTitle",
+        "remainingCapMinor",
+        "requester",
+        "requiredRole",
+        "revision",
+        "signatures",
+        "state"
+      ]
+    },
+    "MarketplaceWalletActivity": {
+      "type": "object",
+      "properties": {
+        "activityId": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "inflow",
+            "outflow",
+            "reservation",
+            "release",
+            "refund"
+          ]
+        },
+        "amount": {
+          "$ref": "#/definitions/MarketplaceMoney"
+        },
+        "jobId": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "settled",
+            "failed",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "activityId",
+        "amount",
+        "at",
+        "description",
+        "jobId",
+        "kind",
+        "status"
+      ]
+    },
+    "MarketplaceRailStatus": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "connected",
+            "simulated",
+            "unavailable",
+            "degraded"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "checkedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "checkedAt",
+        "label",
+        "state"
+      ]
+    },
+    "MarketplaceWalletResult": {
+      "type": "object",
+      "properties": {
+        "walletId": {
+          "type": "string"
+        },
+        "owner": {
+          "$ref": "#/definitions/MarketplaceParty"
+        },
+        "organization": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "balances": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceWalletBalance"
+          }
+        },
+        "caps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceWalletCap"
+          }
+        },
+        "approvals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceApproval"
+          }
+        },
+        "activity": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceWalletActivity"
+          }
+        },
+        "linkedJobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MarketplaceJobSummary"
+          }
+        },
+        "railStatus": {
+          "$ref": "#/definitions/MarketplaceRailStatus"
+        },
+        "simulation": {
+          "type": "boolean"
+        },
+        "freshness": {
+          "$ref": "#/definitions/MarketplaceFreshness"
+        },
+        "permissions": {
+          "$ref": "#/definitions/MarketplacePermissions"
+        }
+      },
+      "required": [
+        "activity",
+        "approvals",
+        "balances",
+        "caps",
+        "freshness",
+        "linkedJobs",
+        "organization",
+        "owner",
+        "permissions",
+        "railStatus",
+        "simulation",
+        "walletId"
+      ]
+    },
+    "MarketplaceStatusResult": {
+      "type": "object",
+      "properties": {
+        "configured": {
+          "type": "boolean"
+        },
+        "baseUrl": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "reachable": {
+          "type": "boolean"
+        },
+        "simulation": {
+          "type": "boolean"
+        },
+        "checkedAt": {
+          "type": "string"
+        },
+        "serviceVersion": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "message": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "baseUrl",
+        "checkedAt",
+        "configured",
+        "message",
+        "reachable",
+        "serviceVersion",
+        "simulation"
+      ]
+    },
+    "MarketplaceCommandParams": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "enum": [
+            "fund",
+            "verify",
+            "release",
+            "dispute",
+            "refund",
+            "approve",
+            "reject",
+            "deliver",
+            "accept-bid",
+            "publish",
+            "cancel"
+          ]
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "milestoneId": {
+          "type": "string"
+        },
+        "bidId": {
+          "type": "string"
+        },
+        "approvalId": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "type": "integer"
+        },
+        "idempotencyKey": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "rejected",
+            "changes-requested"
+          ]
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "amountMinor": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "expectedRevision",
+        "idempotencyKey",
+        "jobId"
+      ]
+    },
+    "MarketplaceCommandResult": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "jobState": {
+          "type": "string"
+        },
+        "fundsState": {
+          "type": "string"
+        },
+        "executionState": {
+          "type": "string"
+        },
+        "operationId": {
+          "type": "string"
+        },
+        "operationStatus": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "succeeded",
+            "failed",
+            "unknown"
+          ]
+        },
+        "externalState": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "receiptRefs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "nextAllowedActions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "message": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "executionState",
+        "externalState",
+        "fundsState",
+        "jobId",
+        "jobState",
+        "message",
+        "nextAllowedActions",
+        "operationId",
+        "operationStatus",
+        "receiptRefs",
+        "revision"
       ]
     }
   }

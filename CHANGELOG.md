@@ -4,6 +4,51 @@
 
 ### Added
 
+- **Jobs protocol Phase 0–1: `dirgha.job.v1`, GPU adapter, projections and the `jobs`/`wallet`/`market`/`receipts` CLI (#489).**
+  `src/jobs/` adds the canonical `dirgha.job.v1` job document (closed
+  allowlist, RFC 8785 canonicalization, exact minor-unit money, zero-rake
+  payment terms, revision chain), a lossless adapter for the existing
+  `dirgha.gpu-job.v1` routing document, strict public/private projections with
+  a derived public job id, deterministic worker hard filters and a GPU
+  provider compatibility projection, and the Abundance §2.4 service contract
+  with an HTTP client (`/api/v1/jobs`, `/api/v1/workers`, `/api/v1/wallet/*`)
+  plus a local simulated file-backed adapter (`simulated: true`) when no
+  service URL is configured. `job.execution` and `job.verification` are
+  registered canonical receipt kinds (TS registry, Rust mirror and the shared
+  kind-binding corpus), and payment status is derived separately from
+  execution so a delivered artifact never reads as paid. New CLI commands:
+  `dirgha jobs post|list|show|bid|accept|fund|deliver|verify|pay|dispute`,
+  `dirgha wallet balance|caps|approvals`, `dirgha market
+  workers|providers|worker show|reputation`, and `dirgha receipts
+  list|verify|export` (`dirgha receipt verify` stays canonical). Golden
+  vectors live in `src/jobs/vectors/job-v1-vectors.json`; docs are in
+  `docs/jobs-protocol.md`, `docs/MODULES.md` and
+  `docs/architecture/STACK-TAXONOMY.md`. No real rail is contacted and no
+  funds move.
+
+- **Desktop Phase 2 marketplace screens behind one Marketplace entry (#488).**
+  The desktop now has Wallet, Jobs/Orders, Marketplace hub, Receipts, Disputes
+  and Reputation surfaces under a single top-level **Marketplace** navigation
+  entry with sub-items, while the canonical `#/marketplace/...` routes and the
+  six top-level aliases (`#/wallet`, `#/jobs`, `#/orders`, `#/receipts`,
+  `#/disputes`, `#/reputation`) keep deep links working; the web build shares
+  the same shell and taxonomy. Nine `marketplace/*` RPC methods are declared in
+  `protocol/app-server.schema.json` and served by `app_server/marketplace.py`,
+  a stdlib-only HTTP bridge to the Abundance service contract (`/api/v1/*`)
+  configured by `DIRGHA_MARKETPLACE_API_URL`, `DIRGHA_MARKETPLACE_API_TOKEN`,
+  `DIRGHA_MARKETPLACE_SIMULATION` and `DIRGHA_MARKETPLACE_TIMEOUT_SECONDS`.
+  The bridge maps failures to typed `MARKETPLACE_*` errors, treats 202 as
+  pending and an absent operation status as unknown, and never logs the token;
+  there is no second ledger. Each screen covers loading, empty, no-match,
+  unauthorized, stale, offline, pending, error and retry states; actions are
+  gated by the server's `nextAllowedActions` and `permissions`, use two-step
+  confirmations with idempotency keys and lock while an operation is pending.
+  An unconfigured or unreachable service shows an honest blocked state with a
+  retry. The workspace is lazy-loaded so it does not grow the management chunk.
+  Covered by 63 marketplace component/client/route tests, sidebar and deep-link
+  tests, 31 Python bridge tests, and updated protocol inventory counts in
+  `docs/PROTOCOL.md`.
+
 - **Real app-server tool steps now carry a Lokahi gate verdict and canonical decision receipt (#479).**
   The desktop app-server's real agent path (`AppServer` → `UpstreamRuntime` →
   `DeepCodeApplication` → `AgentSession` → `AgentRunner`) now evaluates every

@@ -7,7 +7,7 @@
     "webBuild": {
       "path": "desktop/dist",
       "version": "2.5.0",
-      "buildId": "ed041807fa0bb2dc8ccc",
+      "buildId": "c2d9d8c16be69040d58e",
       "protocolVersion": "1.0",
       "note": "Built web shell served by vite preview without a backend; renders the real shell with the runtime connection-lost notice and the onboarding/empty state."
     },
@@ -2411,5 +2411,5 @@
   },
   "seriousOrCritical": 0,
   "semanticIncomplete": 0,
-  "artifactSha256": "a122314d7dfa00e7ebd13c5dba3c379e764dab3d403ed1a6b02f8e7709e20a53"
+  "artifactSha256": "48944a1eb02aea76747d4e2df810ddabbc117851274fe82246c07d1841517841"
 }

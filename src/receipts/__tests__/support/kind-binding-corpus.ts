@@ -154,6 +154,39 @@ export function buildKindBindingCorpus(): KindBindingCorpus {
     subject: "Release notice",
     outcome: "sent",
   });
+  add("job_execution", "job.execution", {
+    schema: "dirgha.job.execution-receipt/v1",
+    job_id: "job_9f2a7c1e4b6d8f0a2c4e6b8d",
+    milestone_id: "ms_1",
+    terms_digest: `sha256:${"a".repeat(64)}`,
+    worker_principal_id: "principal_worker_01",
+    worker_party_type: "agent",
+    authorized_tools: ["artifact.hash"],
+    limits: {
+      max_tokens: 0,
+      max_cost_minor: "70000",
+      currency: "usd_cents",
+      max_time_seconds: 3600,
+    },
+    artifact_digest: `sha256:${"b".repeat(64)}`,
+    artifact_bytes: 10,
+    artifact_files: 1,
+    result: "completed",
+    started_at: "2026-12-27T10:00:00Z",
+    ended_at: "2026-12-27T10:05:00Z",
+  });
+  add("job_verification", "job.verification", {
+    schema: "dirgha.job.verification-receipt/v1",
+    job_id: "job_9f2a7c1e4b6d8f0a2c4e6b8d",
+    milestone_id: "ms_1",
+    terms_digest: `sha256:${"a".repeat(64)}`,
+    execution_receipt_digest: `sha256:${"c".repeat(64)}`,
+    decision: "accepted",
+    verifier_principal_id: "principal_verifier_01",
+    reasons: ["artifact_digest_matches"],
+    evidence_refs: [`sha256:${"d".repeat(64)}`],
+    verified_at: "2026-12-27T10:06:00Z",
+  });
   add("guard_decision_log_head", "guard.decision-log.head", {
     count: 3,
     head: "a".repeat(64),

@@ -8,6 +8,10 @@ import { projectCanExecute } from "./app/projectPresentation";
 import { latestExecutingTurn } from "./app/interactiveTurnRouter";
 import { useAppearance } from "./app/useAppearance";
 import { useDesktopUi } from "./app/useDesktopUi";
+import {
+  marketplaceRouteHash,
+  parseMarketplaceRoute,
+} from "./features/marketplace/routes";
 import { useEscapeLayer } from "./app/escapeLayer";
 import { FLOATING_REVIEW } from "./app/layout";
 import { useFocusHandoff } from "./app/useFocusHandoff";
@@ -154,6 +158,52 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   // and exposed so appearance commands in the palette share the same store.
   const appearance = useAppearance();
   const ui = useDesktopUi();
+  // Marketplace deep links: `#/marketplace/...` (and the six top-level
+  // aliases) open the Marketplace destination on the matching sub-view.
+  const openMarketplaceRef = useRef(ui.openMarketplace);
+  openMarketplaceRef.current = ui.openMarketplace;
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const openFromHash = () => {
+      const parsed = parseMarketplaceRoute(window.location.hash);
+      if (parsed) void openMarketplaceRef.current(parsed);
+    };
+    openFromHash();
+    window.addEventListener("hashchange", openFromHash);
+    window.addEventListener("popstate", openFromHash);
+    return () => {
+      window.removeEventListener("hashchange", openFromHash);
+      window.removeEventListener("popstate", openFromHash);
+    };
+  }, []);
+  // Keep the hash in sync while Marketplace is open so every sub-view is a
+  // copyable deep link; clear it when leaving so another destination never
+  // inherits a Marketplace route.
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.history?.replaceState) return;
+    if (ui.settingsOpen) return;
+    if (ui.destination === "marketplace") {
+      const nextHash = marketplaceRouteHash(ui.marketplaceRoute);
+      if (window.location.hash === nextHash) return;
+      try {
+        window.history.replaceState(null, "", nextHash);
+      } catch {
+        // Deep-link hash sync is best-effort; navigation works without it.
+      }
+      return;
+    }
+    if (parseMarketplaceRoute(window.location.hash)) {
+      try {
+        window.history.replaceState(
+          null,
+          "",
+          `${window.location.pathname}${window.location.search}`,
+        );
+      } catch {
+        // Ignore environments that disallow history updates.
+      }
+    }
+  }, [ui.destination, ui.marketplaceRoute, ui.settingsOpen]);
   const openInNewWindow = useOpenInNewWindow();
   const windowTarget = useWindowTargetHydration({
     controller,
@@ -709,6 +759,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         busy={state.busy}
         runtime={state.runtime}
         destination={ui.destination}
+        marketplaceRoute={ui.marketplaceRoute}
         settingsOpen={ui.settingsOpen}
         onOpenCommandPalette={() => {
           closeNavigation();
@@ -716,7 +767,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         }}
         onDestination={(destination) => {
           closeNavigation();
-          void ui.navigateTo(destination);
+          if (destination === "marketplace") void ui.openMarketplace({ section: "hub" });
+          else void ui.navigateTo(destination);
+        }}
+        onMarketplaceSection={(section) => {
+          closeNavigation();
+          void ui.openMarketplace({ section });
         }}
         onOpenSettings={() => {
           closeNavigation();
@@ -1122,6 +1178,16 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 project={selectedProject}
                 projects={state.projects}
                 threadId={selectedThread?.id ?? null}
+                marketplaceRoute={ui.marketplaceRoute}
+                onMarketplaceRouteChange={ui.setMarketplaceRoute}
+                onSelectProject={(projectId) => {
+                  if (projectId === state.selectedProjectId) return;
+                  void (async () => {
+                    if (await ui.confirmDiscardInspectorDraft()) {
+                      await controller.selectProject(projectId);
+                    }
+                  })();
+                }}
                 onThreadCreated={controller.registerThread}
                 onOpenThread={(threadId) => {
                   void (async () => {

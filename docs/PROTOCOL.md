@@ -2,12 +2,13 @@
 
 Status: **schema live; desktop RPC implemented locally**. The JSON Schema is
 committed and `desktop/src/generated/app-server.ts` is generated from it
-(2026-12-16), guarded byte-for-byte by `npm run protocol:check` in CI. All 85
-methods the desktop calls are implemented by the app server: 24 Dirgha-local
-methods in `app_server/server.py` and the 70 methods that used to delegate to
-the pinned upstream app-server dispatcher now live in `app_server/rpc/` over
-the vendored core services (the server implements 97 methods in total,
-including uncalled desktop additions and the `initialize`/`shutdown` lifecycle).
+(2026-12-16), guarded byte-for-byte by `npm run protocol:check` in CI. All 94
+methods the desktop calls are implemented by the app server: 33 Dirgha-local
+methods in `app_server/server.py` (including the 9 `marketplace/*` methods in
+`app_server/marketplace.py`) and the 70 methods that used to delegate to the
+pinned upstream app-server dispatcher now live in `app_server/rpc/` over the
+vendored core services (the server implements 106 methods in total, including
+uncalled desktop additions and the `initialize`/`shutdown` lifecycle).
 No called method is delegated or explicitly unsupported.
 
 ## What exists
@@ -18,7 +19,8 @@ No called method is delegated or explicitly unsupported.
 | Generator | `desktop/scripts/generate-protocol.mjs` | **Live.** Compiles the schema to `desktop/src/generated/app-server.ts` with `json-schema-to-typescript`; `--check` fails on byte drift |
 | Generator dependency | `json-schema-to-typescript` (16.x) | Declared in `desktop/package.json` devDependencies |
 | Desktop contract types | `desktop/src/generated/app-server.ts` | **Auto-generated** from the schema (`AUTO-GENERATED` banner). Consumed by `desktop/src/rpc/contracts.ts` (`MethodParams`, `MethodResults`, `Notifications`). Never hand-edit; edit the schema and regenerate |
-| Local server | `app_server/server.py` | **In-tree.** `AppServer._dispatch` implements the 24 Dirgha-local methods and routes the 70 `RUNTIME_METHODS` to `app_server/rpc/`; `initialize`/`shutdown` delegate to the pinned runtime when upstream is enabled |
+| Local server | `app_server/server.py` | **In-tree.** `AppServer._dispatch` implements the 33 Dirgha-local methods (including the 9 `marketplace/*` methods bridged by `app_server/marketplace.py`) and routes the 70 `RUNTIME_METHODS` to `app_server/rpc/`; `initialize`/`shutdown` delegate to the pinned runtime when upstream is enabled |
+| Marketplace bridge | `app_server/marketplace.py` | **In-tree.** Typed HTTP bridge to the Abundance service contract (`/api/v1/jobs`, `/api/v1/workers`, `/api/v1/disputes`, `/api/v1/wallet`, `/api/v1/receipts`, `/api/v1/reputation`). Never keeps a second ledger; unconfigured or unreachable service returns a typed error so the screens show an honest offline state |
 | Local RPC handlers | `app_server/rpc/` | **In-tree.** `RpcHandlers` implements the 70 previously delegated methods (parameter validation, error mapping, view rendering) over the vendored core services; parity-tested against the pinned upstream dispatcher in `app_server/test_rpc_parity.py` |
 | Pinned upstream runtime | `app_server/_upstream/` | **Vendored.** Pinned MIT runtime at commit `54f8a5d97aac1a9bd59ec8e3560adca80788cb9e`; provenance and local patches are recorded in `app_server/_upstream/PROVENANCE.json`. Its core services remain the state/execution engine; its app-server dispatcher no longer serves any called desktop method |
 | Runtime bridge | `app_server/upstream.py` | **In-tree.** Owns one upstream application, an explicit per-instance `SessionStore`, the service host, and peer integration; routes the local and runtime-backed methods to `AppServer._dispatch` |
@@ -110,7 +112,7 @@ To change the contract: edit `protocol/app-server.schema.json`, run
 `npm run protocol:generate`, and commit schema and regenerated file together.
 There is no hand-maintenance path anymore; if `protocol:check` fails, regenerate.
 
-## Inventory (measured 2026-12-25)
+## Inventory (measured 2026-12-26)
 
 The executable source of truth is
 [`app_server/inventory_methods.py`](../app_server/inventory_methods.py). Run it
@@ -123,9 +125,9 @@ the declared inventory; or when dispositions overlap.
 
 | Set | Count |
 |---|---:|
-| `declared` | 127 |
-| `called` | 85 |
-| `implemented` | 97 |
+| `declared` | 136 |
+| `called` | 94 |
+| `implemented` | 106 |
 | `upstream_delegated` | 0 |
 | `explicitly_unsupported` | 0 |
 | `called_not_implemented` | 0 |
@@ -145,13 +147,13 @@ method assigned to more than one disposition.
 **Scope note:** the existing drift guard counts quoted top-level keys only.
 `initialize` and `shutdown` are unquoted top-level keys in both generated
 interfaces, so they are declared by the TypeScript contract but fall outside
-the guard's 127-method quoted-key inventory. The script preserves that exact
+the guard's 136-method quoted-key inventory. The script preserves that exact
 guard scope and therefore reports those two lifecycle methods in
 `implemented_not_declared`. Tests verify that both keys exist in both generated
 interfaces; `--check` exempts exactly those two lifecycle keys from the
 undeclared-disposition gate.
 
-**implemented (97):** `approval/respond`, `artifact/list`, `artifact/read`,
+**implemented (106):** `approval/respond`, `artifact/list`, `artifact/read`,
 `automation/create`, `automation/list`, `automation/remove`, `automation/run`,
 `automation/runs`, `automation/update`, `browser/proof/list`,
 `browser/proof/read`, `checkpoint/delete`, `checkpoint/list`,
@@ -162,6 +164,9 @@ undeclared-disposition gate.
 `git/diff`, `git/discard`, `git/pull-request/files`, `git/pull-request/list`,
 `git/status`, `git/worktree/list`, `hooks/list`, `initialize`, `mcp/list`,
 `mcp/presets`, `mcp/probe`, `mcp/remove`, `mcp/set-enabled`, `mcp/upsert`,
+`marketplace/command`, `marketplace/disputes`, `marketplace/job`,
+`marketplace/jobs`, `marketplace/receipts`, `marketplace/reputation`,
+`marketplace/status`, `marketplace/wallet`, `marketplace/workers`,
 `model/list`, `plugins/add`, `plugins/list`, `plugins/remove`,
 `plugins/set-enabled`, `preset/current`, `preset/list`, `preset/select`,
 `project/add`, `project/list`, `project/update`, `provider/discover`,
@@ -204,6 +209,45 @@ pinned upstream app-server dispatcher are implemented in `app_server/rpc/`
 
 **upstream_not_declared / unsupported_not_declared / undeclared / overlaps
 (0 each):** none.
+
+## Marketplace RPC (Phase 2)
+
+The desktop Marketplace section is one top-level navigation entry with six
+sub-views: Overview (workers and open requests), Jobs/Orders, Wallet, Receipts,
+Disputes and Reputation. Every sub-view is also a deep link under
+`#/marketplace/...`; the six top-level aliases (`#/wallet`, `#/jobs`,
+`#/receipts`, `#/disputes`, `#/reputation`) resolve to the same sub-views. The
+web build (`npm run build:web`) shares the same navigation and routes.
+
+The app-server never keeps a second wallet ledger or order store. The nine
+`marketplace/*` methods in `app_server/marketplace.py` forward to the Abundance
+service contract and normalize the responses into the schema types:
+
+| Method | Service call | Purpose |
+|---|---|---|
+| `marketplace/status` | `GET /api/v1/jobs?limit=1` | Connection, reachability, simulation flag and service version |
+| `marketplace/wallet` | `GET /api/v1/wallet` | Balances, caps/mandates, approvals, activity, linked jobs, rail status |
+| `marketplace/jobs` | `GET /api/v1/jobs` | Role-scoped order list with filters and pagination |
+| `marketplace/job` | `GET /api/v1/jobs/{jobId}` | Terms, milestones, bids, activity, evidence, payments, dispute |
+| `marketplace/workers` | `GET /api/v1/workers` (+ public jobs) | Worker directory and open requests |
+| `marketplace/receipts` | `GET /api/v1/jobs/{jobId}/receipts` or `/api/v1/receipts` | Receipts with explicit `verified` / `legacy-unchecked` / `failed` status |
+| `marketplace/disputes` | `GET /api/v1/disputes` | Scoped dispute cases |
+| `marketplace/reputation` | `GET /api/v1/reputation` | Capability-specific outcome profiles |
+| `marketplace/command` | `POST` to the §2.4 command route | Idempotent `fund`, `verify`, `release`, `dispute`, `refund`, `approve`, `reject`, `deliver`, `accept-bid`, `publish`, `cancel` |
+
+Configuration is environment-only and never logged or placed in a URL:
+`DIRGHA_MARKETPLACE_API_URL`, `DIRGHA_MARKETPLACE_API_TOKEN`,
+`DIRGHA_MARKETPLACE_SIMULATION` and `DIRGHA_MARKETPLACE_TIMEOUT_SECONDS`
+(1–30 s, default 8). Commands require `expectedRevision` and `idempotencyKey`;
+the bridge sends the key as `Idempotency-Key` and maps HTTP status to stable
+error codes: `MARKETPLACE_NOT_CONFIGURED`, `MARKETPLACE_UNREACHABLE`,
+`MARKETPLACE_TIMEOUT`, `MARKETPLACE_DENIED`, `MARKETPLACE_CONFLICT`,
+`MARKETPLACE_INVALID`, `MARKETPLACE_NOT_FOUND`, `MARKETPLACE_UNAVAILABLE` and
+`MARKETPLACE_INVALID_RESPONSE`. A `202` response is reported as
+`operationStatus: "pending"`; an absent operation status is `"unknown"`, never
+a fabricated success. The desktop screens render loading, empty, error with
+retry, offline/stale, denied and pending-operation states from these results
+and never synthesize rows.
 
 ## Unsupported and error responses
 

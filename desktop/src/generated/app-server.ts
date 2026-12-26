@@ -223,6 +223,15 @@ export interface MethodParams {
   "savvy/set-enabled": SavvySetEnabledParams;
   "telemetry/consent/get": EmptyParams;
   "telemetry/consent/set": TelemetryConsentSetParams;
+  "marketplace/status": EmptyParams;
+  "marketplace/wallet": MarketplaceWalletParams;
+  "marketplace/jobs": MarketplaceJobsParams;
+  "marketplace/job": MarketplaceJobParams;
+  "marketplace/workers": MarketplaceWorkersParams;
+  "marketplace/receipts": MarketplaceReceiptsParams;
+  "marketplace/disputes": MarketplaceDisputesParams;
+  "marketplace/reputation": MarketplaceReputationParams;
+  "marketplace/command": MarketplaceCommandParams;
 }
 export interface InitializeParams {
   protocolVersion: "1.0";
@@ -930,6 +939,72 @@ export interface TelemetryConsentSetParams {
   enabled: boolean;
   payloadVersion?: string;
 }
+export interface MarketplaceWalletParams {
+  walletId?: string;
+}
+export interface MarketplaceJobsParams {
+  tab?: "buying" | "selling" | "public";
+  state?: string;
+  partyKind?: string;
+  capability?: string;
+  currency?: string;
+  region?: string;
+  query?: string;
+  limit?: number;
+  cursor?: string;
+}
+export interface MarketplaceJobParams {
+  jobId: string;
+}
+export interface MarketplaceWorkersParams {
+  partyType?: string;
+  capability?: string;
+  jurisdiction?: string;
+  query?: string;
+  limit?: number;
+  cursor?: string;
+}
+export interface MarketplaceReceiptsParams {
+  jobId?: string;
+  workerId?: string;
+  status?: string;
+  kind?: string;
+  limit?: number;
+  cursor?: string;
+}
+export interface MarketplaceDisputesParams {
+  status?: string;
+  limit?: number;
+  cursor?: string;
+}
+export interface MarketplaceReputationParams {
+  principalId?: string;
+}
+export interface MarketplaceCommandParams {
+  command:
+    | "fund"
+    | "verify"
+    | "release"
+    | "dispute"
+    | "refund"
+    | "approve"
+    | "reject"
+    | "deliver"
+    | "accept-bid"
+    | "publish"
+    | "cancel";
+  jobId: string;
+  milestoneId?: string;
+  bidId?: string;
+  approvalId?: string;
+  expectedRevision: number;
+  idempotencyKey: string;
+  reason?: string;
+  decision?: "accepted" | "rejected" | "changes-requested";
+  evidenceRefs?: string[];
+  amountMinor?: string;
+  currency?: string;
+}
 export interface MethodResults {
   initialize: InitializeResult;
   shutdown: {
@@ -1217,6 +1292,15 @@ export interface MethodResults {
   "savvy/set-enabled": SavvyStatusResult;
   "telemetry/consent/get": TelemetryConsentResult;
   "telemetry/consent/set": TelemetryConsentResult;
+  "marketplace/status": MarketplaceStatusResult;
+  "marketplace/wallet": MarketplaceWalletResult;
+  "marketplace/jobs": MarketplaceJobListResult;
+  "marketplace/job": MarketplaceJobDetailResult;
+  "marketplace/workers": MarketplaceWorkersResult;
+  "marketplace/receipts": MarketplaceReceiptsResult;
+  "marketplace/disputes": MarketplaceDisputesResult;
+  "marketplace/reputation": MarketplaceReputationResult;
+  "marketplace/command": MarketplaceCommandResult;
 }
 export interface InitializeResult {
   protocolVersion: "1.0";
@@ -2825,6 +2909,409 @@ export interface TelemetryConsentRecord {
   enabled: boolean;
   payloadVersion: string;
   timestamp: null | string;
+}
+export interface MarketplaceStatusResult {
+  configured: boolean;
+  baseUrl: null | string;
+  reachable: boolean;
+  simulation: boolean;
+  checkedAt: string;
+  serviceVersion: null | string;
+  message: null | string;
+}
+export interface MarketplaceWalletResult {
+  walletId: string;
+  owner: MarketplaceParty;
+  organization: null | string;
+  balances: MarketplaceWalletBalance[];
+  caps: MarketplaceWalletCap[];
+  approvals: MarketplaceApproval[];
+  activity: MarketplaceWalletActivity[];
+  linkedJobs: MarketplaceJobSummary[];
+  railStatus: MarketplaceRailStatus;
+  simulation: boolean;
+  freshness: MarketplaceFreshness;
+  permissions: MarketplacePermissions;
+}
+export interface MarketplaceParty {
+  principalId: string;
+  displayName: string;
+  partyType: "agent" | "human" | "robot" | "guild" | "factory" | "organization";
+  walletId: null | string;
+  responsiblePrincipal: null | string;
+}
+export interface MarketplaceWalletBalance {
+  currency: string;
+  availableMinor: string;
+  reservedMinor: string;
+  pendingMinor: string;
+}
+export interface MarketplaceWalletCap {
+  capId: string;
+  scope: "per-transaction" | "per-day" | "per-job";
+  limitMinor: string;
+  remainingMinor: string;
+  currency: string;
+  allowedWorkerCategories: string[];
+  allowedJurisdictions: string[];
+  validFrom: string;
+  validUntil: null | string;
+  minimumApprovals: number;
+  mandateDigest: string;
+  policyRevision: string;
+}
+export interface MarketplaceApproval {
+  approvalId: string;
+  jobId: string;
+  jobTitle: string;
+  milestoneId: null | string;
+  milestoneTitle: null | string;
+  amount: MarketplaceMoney;
+  requester: string;
+  beneficiary: string;
+  acceptedTermsDigest: string;
+  remainingCapMinor: string;
+  requiredRole: string;
+  signatures: MarketplaceApprovalSignature[];
+  expiresAt: string;
+  state: "pending" | "approved" | "rejected" | "expired";
+  revision: number;
+}
+/**
+ * Exact decimal string in minor units; never a floating-point amount.
+ */
+export interface MarketplaceMoney {
+  amountMinor: string;
+  currency: string;
+}
+export interface MarketplaceApprovalSignature {
+  role: string;
+  principalId: string;
+  state: "pending" | "signed" | "rejected";
+  at: null | string;
+}
+export interface MarketplaceWalletActivity {
+  activityId: string;
+  at: string;
+  kind: "inflow" | "outflow" | "reservation" | "release" | "refund";
+  amount: MarketplaceMoney;
+  jobId: null | string;
+  description: string;
+  status: "pending" | "settled" | "failed" | "unknown";
+}
+export interface MarketplaceJobSummary {
+  jobId: string;
+  title: string;
+  revision: number;
+  visibility: "private" | "invite-only" | "public";
+  jobState: string;
+  fundsState: string;
+  executionState: string;
+  amount: MarketplaceMoney;
+  requester: MarketplaceParty;
+  worker: MarketplaceParty | null;
+  nextAction: null | string;
+  pendingOperation: boolean;
+  capabilities: string[];
+  region: null | string;
+  deadline: null | string;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface MarketplaceRailStatus {
+  state: "connected" | "simulated" | "unavailable" | "degraded";
+  label: string;
+  checkedAt: string;
+}
+/**
+ * When the read was observed and whether the service reports it reconciled.
+ */
+export interface MarketplaceFreshness {
+  asOf: string;
+  source: "live" | "cached" | "stale" | "unavailable";
+  reconciliation: "reconciled" | "pending" | "unknown";
+}
+/**
+ * Server-provided role and action permissions; the UI never invents an action.
+ */
+export interface MarketplacePermissions {
+  role: "requester" | "worker" | "mediator" | "observer" | "admin" | "none";
+  canFund: boolean;
+  canRelease: boolean;
+  canVerify: boolean;
+  canDispute: boolean;
+  canApprove: boolean;
+  canPublish: boolean;
+  canInvite: boolean;
+  canExport: boolean;
+  canAppeal: boolean;
+}
+export interface MarketplaceJobListResult {
+  items: MarketplaceJobSummary[];
+  nextCursor: null | string;
+  total: number;
+  freshness: MarketplaceFreshness;
+  permissions: MarketplacePermissions;
+}
+export interface MarketplaceJobDetailResult {
+  job: MarketplaceJobDetail;
+  freshness: MarketplaceFreshness;
+  permissions: MarketplacePermissions;
+}
+export interface MarketplaceJobDetail {
+  job: MarketplaceJobSummary;
+  termsDigest: string;
+  terms: JsonObject;
+  milestones: MarketplaceMilestone[];
+  bids: MarketplaceBid[];
+  activity: MarketplaceActivityEvent[];
+  evidence: MarketplaceDelivery[];
+  payments: MarketplacePayment[];
+  dispute: MarketplaceDisputeSummary | null;
+  nextAllowedActions: string[];
+  acceptedTermsDigest: null | string;
+}
+export interface MarketplaceMilestone {
+  milestoneId: string;
+  title: string;
+  amount: MarketplaceMoney;
+  verificationMethod: "requester" | "deterministic" | "evidence-bundle";
+  state: string;
+  deadline: null | string;
+  reviewDeadline: null | string;
+  deliveryDigest: null | string;
+}
+export interface MarketplaceBid {
+  bidId: string;
+  worker: MarketplaceParty;
+  amount: MarketplaceMoney;
+  schedule: null | string;
+  milestoneTerms: null | string;
+  credentials: string[];
+  validityUntil: null | string;
+  status: "submitted" | "accepted" | "rejected" | "expired";
+  termsDigest: string;
+}
+export interface MarketplaceActivityEvent {
+  eventId: string;
+  at: string;
+  actor: string;
+  action: string;
+  summary: string;
+  receiptRef: null | string;
+}
+export interface MarketplaceDelivery {
+  deliveryId: string;
+  milestoneId: string;
+  submittedAt: string;
+  evidenceRefs: string[];
+  executionReceiptRef: null | string;
+  attestationRefs: string[];
+  digest: null | string;
+  status: string;
+}
+export interface MarketplacePayment {
+  paymentId: string;
+  milestoneId: null | string;
+  kind: "reservation" | "release" | "refund" | "partial-release";
+  amount: MarketplaceMoney;
+  status: "pending" | "settled" | "failed" | "unknown";
+  railState: string;
+  receiptRef: null | string;
+  at: string;
+}
+export interface MarketplaceDisputeSummary {
+  disputeId: string;
+  jobId: string;
+  milestoneId: string;
+  status: string;
+  amount: MarketplaceMoney;
+  openedAt: string;
+  deadline: null | string;
+  resolver: null | string;
+}
+export interface MarketplaceWorkersResult {
+  workers: MarketplaceWorkerProfile[];
+  openRequests: MarketplaceOpenRequest[];
+  nextCursor: null | string;
+  freshness: MarketplaceFreshness;
+  permissions: MarketplacePermissions;
+}
+export interface MarketplaceWorkerProfile {
+  workerId: string;
+  principal: MarketplaceParty;
+  displayName: string;
+  capabilities: MarketplaceCapabilityCredential[];
+  categories: string[];
+  price: MarketplacePriceBasis | null;
+  availability: "available" | "busy" | "unavailable";
+  region: null | string;
+  reputation: MarketplaceReputationSummary;
+  contactRoute: null | string;
+  freshness: null | string;
+}
+export interface MarketplaceCapabilityCredential {
+  capabilityId: string;
+  label: string;
+  issuer: string;
+  issuedAt: string;
+  expiresAt: null | string;
+  status: "signed" | "self-asserted" | "expired" | "revoked";
+}
+export interface MarketplacePriceBasis {
+  amountMinor: string;
+  currency: string;
+  basis: "job" | "hour" | "day" | "item" | "unit";
+}
+export interface MarketplaceReputationSummary {
+  completed: number;
+  cancelled: number;
+  disputed: number;
+  samplePeriod: null | string;
+  publicBadges: string[];
+}
+export interface MarketplaceOpenRequest {
+  jobId: string;
+  title: string;
+  summary: string;
+  budget: MarketplaceMoney;
+  deadline: null | string;
+  region: null | string;
+  capabilities: string[];
+  visibility: "public" | "invite-only";
+  publishedAt: string;
+}
+export interface MarketplaceReceiptsResult {
+  receipts: MarketplaceReceipt[];
+  nextCursor: null | string;
+  freshness: MarketplaceFreshness;
+  permissions: MarketplacePermissions;
+}
+export interface MarketplaceReceipt {
+  receiptId: string;
+  kind:
+    | "terms"
+    | "policy-decision"
+    | "execution"
+    | "approval"
+    | "payment-attempt"
+    | "rail-settlement"
+    | "dispute-resolution";
+  jobId: string;
+  milestoneId: null | string;
+  workerId: null | string;
+  issuedAt: string;
+  status: "verified" | "legacy-unchecked" | "failed";
+  signer: MarketplaceReceiptSigner | null;
+  digest: null | string;
+  externalState: null | string;
+  summary: string;
+  bundle: JsonObject | null;
+}
+export interface MarketplaceReceiptSigner {
+  keyId: string;
+  issuer: string;
+  expiresAt: null | string;
+}
+export interface MarketplaceDisputesResult {
+  disputes: MarketplaceDisputeCase[];
+  nextCursor: null | string;
+  freshness: MarketplaceFreshness;
+  permissions: MarketplacePermissions;
+}
+export interface MarketplaceDisputeCase {
+  disputeId: string;
+  jobId: string;
+  jobTitle: string;
+  milestoneId: string;
+  milestoneTitle: string;
+  amount: MarketplaceMoney;
+  status: "open" | "evidence" | "proposed" | "resolved" | "appealed" | "closed";
+  openedAt: string;
+  responseDeadline: null | string;
+  resolutionDeadline: null | string;
+  parties: MarketplaceParty[];
+  resolver: MarketplaceDisputeResolver | null;
+  claims: MarketplaceDisputeClaim[];
+  counterclaims: MarketplaceDisputeClaim[];
+  evidenceGrants: MarketplaceEvidenceGrant[];
+  proposedAllocation: MarketplaceAllocation[];
+  approvals: MarketplaceDisputeApproval[];
+  resolutionOperation: MarketplaceResolutionOperation | null;
+  activity: MarketplaceActivityEvent[];
+}
+export interface MarketplaceDisputeResolver {
+  principalId: string;
+  displayName: string;
+  kind: "neutral" | "arbiter" | "mediator";
+}
+export interface MarketplaceDisputeClaim {
+  claimId: string;
+  by: string;
+  summary: string;
+  submittedAt: string;
+}
+export interface MarketplaceEvidenceGrant {
+  grantId: string;
+  to: string;
+  scope: string;
+  grantedAt: string;
+  expiresAt: null | string;
+}
+export interface MarketplaceAllocation {
+  beneficiary: string;
+  amount: MarketplaceMoney;
+}
+export interface MarketplaceDisputeApproval {
+  role: string;
+  principalId: string;
+  state: "pending" | "approved" | "rejected";
+  at: null | string;
+}
+export interface MarketplaceResolutionOperation {
+  operationId: string;
+  status: "pending" | "succeeded" | "failed" | "unknown";
+  externalState: null | string;
+}
+export interface MarketplaceReputationResult {
+  profiles: MarketplaceReputationProfile[];
+  freshness: MarketplaceFreshness;
+  permissions: MarketplacePermissions;
+}
+export interface MarketplaceReputationProfile {
+  principalId: string;
+  displayName: string;
+  partyType: "agent" | "human" | "robot" | "guild" | "factory" | "organization";
+  visibility: "private-aggregate" | "public-badges";
+  capabilities: MarketplaceReputationCapability[];
+  publicBadges: string[];
+  appealRoute: null | string;
+  correctionRoute: null | string;
+  updatedAt: string;
+}
+export interface MarketplaceReputationCapability {
+  capabilityId: string;
+  label: string;
+  completed: number;
+  cancelled: number;
+  disputed: number;
+  samplePeriodStart: null | string;
+  samplePeriodEnd: null | string;
+  evidenceRefs: string[];
+  issuer: string;
+}
+export interface MarketplaceCommandResult {
+  jobId: string;
+  revision: number;
+  jobState: string;
+  fundsState: string;
+  executionState: string;
+  operationId: string;
+  operationStatus: "pending" | "succeeded" | "failed" | "unknown";
+  externalState: null | string;
+  receiptRefs: string[];
+  nextAllowedActions: string[];
+  message: null | string;
 }
 export interface Notifications {
   "thread.updated": Event;
