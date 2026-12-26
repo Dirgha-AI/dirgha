@@ -1329,6 +1329,7 @@ export const ZH_CN: Record<string, string> = {
   "app.loading.review": "正在加载审查…",
   "app.startup.connecting": "正在连接本地应用服务器…",
   "app.reviewPanel": "审查面板",
+  "app.workspaceRegion": "工作区",
   // Confirm dialogs
   "confirm.fullAccess.title": "启用完全访问？",
   "confirm.fullAccess.message": "完全访问允许工具在此会话中无需审批、在工作区沙箱之外运行。Dirgha 可能读取、修改或执行你的账户可访问的任何文件。",

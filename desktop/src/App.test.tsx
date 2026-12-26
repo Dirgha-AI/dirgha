@@ -2671,6 +2671,59 @@ describe("desktop command center", () => {
     ).toMatchObject({ expectedGoalId: "goal-completed" });
   });
 
+  it("labels the startup workspace, then restores its thread heading", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    let markReady: () => void = () => {};
+    const ready = new Promise<void>((resolve) => {
+      markReady = resolve;
+    });
+    runtime.status = async () => {
+      await ready;
+      return readyStatus;
+    };
+    render(<App runtime={runtime} />);
+
+    await screen.findByText("Connecting to the local App Server…");
+    const workspace = document.querySelector("main > section");
+    expect(workspace?.getAttribute("aria-label")).toBe("Workspace");
+    expect(workspace?.hasAttribute("aria-labelledby")).toBe(false);
+    expect(document.getElementById("thread-title")).toBeNull();
+    expect(screen.getByText("Connecting to the local App Server…")).toBeTruthy();
+
+    await act(async () => {
+      markReady();
+      await ready;
+    });
+    const heading = await screen.findByRole("heading", { name: "Recovered task" });
+    expect(heading.id).toBe("thread-title");
+    expect(
+      screen.getByRole("region", { name: "Recovered task" }).getAttribute(
+        "aria-labelledby",
+      ),
+    ).toBe("thread-title");
+  });
+
+  it("keeps the workspace region labelled on thread and management destinations", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+
+    await screen.findByRole("heading", { name: "Recovered task" });
+    expect(
+      screen.getByRole("region", { name: "Recovered task" }).getAttribute(
+        "aria-labelledby",
+      ),
+    ).toBe("thread-title");
+
+    for (const destination of ["Control plane", "Evidence"]) {
+      fireEvent.click(screen.getByRole("button", { name: destination }));
+      const heading = await screen.findByRole("heading", { name: destination });
+      const workspace = heading.closest("main > section");
+      expect(workspace?.getAttribute("aria-label")).toBe("Workspace");
+      expect(workspace?.hasAttribute("aria-labelledby")).toBe(false);
+      expect(document.getElementById("thread-title")).toBeNull();
+    }
+  });
+
   it("opens MCP management without reviving the dormant Hooks surface", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);

@@ -9,9 +9,14 @@ and `CommandPalette` in jsdom and writes
 the real App shell states at 320/768/1440 with `color-contrast` enabled; it
 writes `desktop/evidence/a11y/axe-browser-report.json`. The S20 run reported
 **76 violation nodes (26 critical, 50 serious)** across three rules; S21 fixed
-all three rule groups (`d44811c5`, `ecf55c6a`, `f2e9682e`) and the regenerated
-artifact records **0 violations and 913 passes** across 33 runs. The
-lab-console browser sweep and the 203 incomplete nodes are still open; see §7.
+all three rule groups (`d44811c5`, `ecf55c6a`, `f2e9682e`). This C1.16
+follow-up fixes the six `aria-valid-attr-value` incompletes and fails the
+browser sweep on new non-contrast incomplete nodes. The regenerated artifact
+retains **197 incomplete raw `color-contrast` nodes**: axe reports 143 with
+gradient backgrounds, 48 with overlap/obscuring, and six with background
+images, which require a computed or manual contrast check; see §7. The
+lab-console browser sweep and the contrast nodes remain separate follow-up
+work.
 
 Related documents:
 [`docs/experience/KEYBOARD-AND-A11Y.md`](KEYBOARD-AND-A11Y.md) (P0-2 tracks
@@ -27,8 +32,8 @@ the axe evidence), [`docs/experience/INDUSTRY-STANDARDS.md`](INDUSTRY-STANDARDS.
 | `desktop/src/features/__tests__/a11y-axe.test.tsx` | Committed axe-core sweep for `SettingsDialog` and `CommandPalette`. Fails on any `serious` or `critical` violation. |
 | `desktop/evidence/a11y/axe-report.json` | Committed machine-readable artifact written by the test: axe-core version, per-component violation counts, rule ids, pass/incomplete/inapplicable counts, totals. No timestamp or other volatile field. |
 | `desktop/src/features/__tests__/a11y-semantics.test.tsx` | Existing dependency-free role/name test; still passes alongside the axe sweep. |
-| `desktop/scripts/a11y-browser-sweep.mjs` | S20 real-browser sweep script (Playwright Chromium + Vite preview/dev server). Fails if `axe-core` is missing or the web build is absent; exits 1 on serious/critical violations, page errors or failed states while still writing the artifact. Usage in `desktop/scripts/a11y-browser-sweep.README.md`. |
-| `desktop/evidence/a11y/axe-browser-report.json` | Committed browser artifact (`dirgha.desktop.a11y.axe-browser-report/1`), regenerated in S21-3: axe-core `4.14.1`, Chrome for Testing `160.0.8195.19`, 33 runs (11 states x 320/768/1440), **0 violation nodes** (0 critical/serious/moderate/minor), 913 passes, 203 incomplete, 1166 inapplicable, 0 page errors, 0 horizontal overflow; per-run counts, rule ids, node targets, no timestamps, deterministic `artifactSha256`. |
+| `desktop/scripts/a11y-browser-sweep.mjs` | S20 real-browser sweep script (Playwright Chromium + Vite preview/dev server). Fails if `axe-core` is missing or the web build is absent; exits 1 on serious/critical violations, non-contrast incomplete nodes such as broken ARIA references, page errors or failed states while still writing the artifact. Gradient-contrast incompletes remain review candidates, not passes. Usage in `desktop/scripts/a11y-browser-sweep.README.md`. |
+| `desktop/evidence/a11y/axe-browser-report.json` | Committed browser artifact (`dirgha.desktop.a11y.axe-browser-report/1`), regenerated for C1.16: axe-core `4.14.1`, Chromium `154.0.8037.57`, 33 runs (11 states x 320/768/1440), **0 violation nodes** (0 critical/serious/moderate/minor), 917 passes, 197 incomplete, 1162 inapplicable, 0 page errors, 0 horizontal overflow; per-run counts, rule ids, node targets, no timestamps, deterministic `artifactSha256`. The historical S21-3 result is preserved below. |
 | `scripts/capture-lab-console-screens.mjs` | Still optional (`findAxe()`): resolves `axe-core` from the repo root `node_modules`, `AXE_PATH`, or a Lighthouse path; otherwise logs `axe skipped (axe-core not found)` and does not fail. Installing `axe-core` under `desktop/` does not change that lookup unless `AXE_PATH` points at `desktop/node_modules/axe-core/axe.min.js`. It covers the lab console only and is unchanged in S20. |
 
 ### Harness reused by the axe test
@@ -126,10 +131,14 @@ a deterministic `artifactSha256` over its run data.
 
 ### Results (33 runs = 11 states x 3 viewports)
 
-The committed artifact is the S21-3 re-sweep. The S20 column is kept so the
-change is visible.
+The historical S20/S21 measurements are retained below. The S21 column records
+the preceding round, not the current C1.16 artifact.
 
-| Metric | S20 (2026-12-21) | S21 re-sweep (2026-12-22, committed) |
+**Current C1.16 artifact (Chromium `154.0.8037.57`, 2026-12-26): 33 runs,
+0 violations, 917 passes, 197 raw `color-contrast` incompletes, 1,162
+inapplicable, and 0 semantic incompletes, page errors or horizontal overflow.**
+
+| Metric | S20 (2026-12-21) | S21 re-sweep (2026-12-22, historical) |
 |---|---|---|
 | Violation nodes | **76** (critical 26, serious 50, moderate 0, minor 0) | **0** (0 critical, 0 serious, 0 moderate, 0 minor) |
 | Runs with serious/critical violations | 28 of 33 | 0 of 33 |
@@ -144,14 +153,15 @@ change is visible.
 | `aria-required-children` | critical | 19 / 19 (all widths) | `TabStrip` (`desktop/src/features/shell/TabStrip.tsx`) | `ecf55c6a`: `role="tablist"` sits on the tabs-only container and the new-tab `+` button is a sibling outside it (`ShellChrome.test.tsx:178`). |
 | `label-content-name-mismatch` | serious | 50 / 27 (all widths) | `DesktopSidebar` command-palette button, `ModelPicker` trigger, `SessionRow` button | `f2e9682e`: the accessible names now include the visible text (palette button relies on its visible label plus shortcut hint, `ModelPicker` names the model and effort it shows, `SessionRow` appends the badge text); tests updated in `App.test.tsx`, `ModelPicker.test.tsx`, `DesktopSidebar.test.tsx`, `SessionRow.test.tsx`, `SessionTree.test.tsx` and `lanesJourney.test.tsx`. |
 
-The committed S21 artifact records none of the three rules as a violation.
+The historical S21 artifact records none of the three rules as a violation.
 
-Honest contrast note: in the S21 re-sweep `color-contrast` ran with contrast
-enabled and produced **0 violations**, but **197 nodes were returned as
-`incomplete`** because axe could not determine the background colour under a
-CSS gradient (for example composer hints, empty-rail copy and inspector tab
-labels); 6 more `aria-valid-attr-value` nodes are incomplete. Those nodes are
-neither passes nor violations and still need a manual/computed check.
+Honest contrast note: the historical S21 re-sweep, with `color-contrast`
+enabled, produced **0 violations** but left 197 contrast nodes and six
+`aria-valid-attr-value` nodes incomplete. C1.16 retains **197 unresolved
+contrast nodes**: 143 gradient, 48 overlap/obscuring, and six
+background-image reasons. They are neither passes nor verified failures and
+still need a manual/computed check; the equivalent pending-thread startup
+reference is also fixed.
 
 ### Artifact shape (`desktop/evidence/a11y/axe-browser-report.json`)
 
@@ -162,8 +172,9 @@ neither passes nor violations and still need a manual/computed check.
 - `viewports`, `states`, and `runs` (state, target, viewport, violation counts,
   `seriousOrCritical`, `violationIds`, `incompleteIds`, `passes`, `incomplete`,
   `inapplicable`, `horizontalOverflow`, `details` with rule id/impact/help/node
-  targets/html/failure summary, `incompleteDetails`, `pageErrors`)
-- `totals`, `seriousOrCritical`, `artifactSha256`
+  targets/html/failure summary, `incompleteDetails`, `semanticIncomplete` on
+  successful sweeps (nodes not already needing a contrast review), `pageErrors`)
+- `totals`, `seriousOrCritical`, `semanticIncomplete` (aggregate non-contrast incomplete nodes), `artifactSha256`
 
 ## 5. What axe in jsdom covers — and what it cannot
 
@@ -210,14 +221,20 @@ should be triaged rather than silently ignored.
 ## 7. Remaining work — close the rest of P0-2
 
 S20 added the Desktop browser sweep for 11 states at 320/768/1440 px with
-contrast enabled; S21 fixed its three rule findings and the committed re-sweep
-reports 0 violations. Still open:
+contrast enabled; S21 fixed its three rule findings. This follow-up resolved
+its six invalid ARIA references without converting the unresolved
+colour-contrast backgrounds into apparent passes. Still open:
 
-1. **Resolve the 203 incomplete nodes** in
-   `desktop/evidence/a11y/axe-browser-report.json`: 197 `color-contrast`
-   nodes under gradient backgrounds need a computed contrast check or manual
-   review, and 6 `aria-valid-attr-value` nodes need review; none is a verified
-   pass.
+1. **Resolved: the six `aria-valid-attr-value` incompletes.** The workspace
+   region pointed to `thread-title` on six enterprise destination runs, where
+   the Threads heading is absent (`App.tsx`). The region now uses its localised
+   `Workspace` accessible name on those destinations and retains the Threads
+   heading association when visible. `App.test.tsx` also checks the pending
+   startup skeleton and its readiness transition alongside every enterprise
+   destination. The browser sweep fails on new
+   non-contrast incomplete nodes; the regenerated 197-node raw contrast backlog
+   below still needs a computed contrast check or manual review and is neither
+   a pass nor a violation.
 2. **Lab console browser sweep**: add a Chromium/Playwright axe pass over the
    lab console at 320/768/1440 with contrast enabled, commit its JSON, and make
    a missing axe-core a hard failure instead of the current

@@ -229,6 +229,14 @@
 
 ### Fixed
 
+- **Desktop workspace regions no longer reference a hidden Threads heading.**
+  Management destinations use a localised `Workspace` accessible name when
+  `thread-title` is absent, including the runtime-startup skeleton, and retains
+  the Threads heading association when it is visible. Startup and every
+  enterprise destination have regression-tested accessible names; the
+  real-browser sweep now fails on unresolved non-contrast nodes such as broken
+  ARIA references. The six affected runs no longer report
+  `aria-valid-attr-value`; the 197 unresolved contrast nodes remain unclaimed.
 - **Generated TypeScript SDK route types now match the control-plane OpenAPI document.**
   Regeneration adds the 10 previously committed admin-unlock, WebAuthn and SAML
   operations, bringing the generated client to 255 paths without changing or
