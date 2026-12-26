@@ -226,6 +226,10 @@
   real-browser sweep now fails on unresolved non-contrast nodes such as broken
   ARIA references. The six affected runs no longer report
   `aria-valid-attr-value`; the 197 unresolved contrast nodes remain unclaimed.
+- **Generated TypeScript SDK route types now match the control-plane OpenAPI document.**
+  Regeneration adds the 10 previously committed admin-unlock, WebAuthn and SAML
+  operations, bringing the generated client to 255 paths without changing or
+  removing any existing generated route declaration; `npm run sdk:check` is green.
 
 - **Round 3 desktop async controls and first-run localization.** Connection
   verification, catalog reload/install, Extension actions, and Enterprise
