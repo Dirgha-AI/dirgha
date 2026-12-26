@@ -148,6 +148,16 @@ export class FakeShellRuntime implements ClientRuntime {
           hint: null,
           warning: null,
         } as MethodResults[M];
+      case "marketplace/status":
+        return {
+          configured: false,
+          baseUrl: null,
+          reachable: false,
+          simulation: false,
+          checkedAt: "2026-12-26T00:00:00Z",
+          serviceVersion: null,
+          message: "The marketplace service is not configured in this test runtime.",
+        } as MethodResults[M];
       case "savvy/set-enabled": {
         const request = params as MethodParams["savvy/set-enabled"];
         return {

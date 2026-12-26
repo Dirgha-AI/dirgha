@@ -25,6 +25,24 @@ describe("Desktop UI review guard", () => {
     expect(result.current.inspectorOpen).toBe(false);
   });
 
+  it("opens Marketplace on a sub-view and keeps the route across navigation", async () => {
+    const { result } = renderHook(() => useDesktopUi());
+    await act(async () => {
+      expect(await result.current.openMarketplace({ section: "wallet", walletTab: "caps" })).toBe(
+        true,
+      );
+    });
+    expect(result.current.destination).toBe("marketplace");
+    expect(result.current.marketplaceRoute).toEqual({ section: "wallet", walletTab: "caps" });
+    act(() => result.current.setMarketplaceRoute({ section: "jobs", jobId: "job_1" }));
+    expect(result.current.marketplaceRoute).toEqual({ section: "jobs", jobId: "job_1" });
+    await act(async () => {
+      await result.current.navigateTo("threads");
+      await result.current.navigateTo("marketplace");
+    });
+    expect(result.current.marketplaceRoute).toEqual({ section: "jobs", jobId: "job_1" });
+  });
+
   it("does not close Review when the user keeps an unsaved editor draft", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(false);
     const { result } = renderHook(() => useDesktopUi());

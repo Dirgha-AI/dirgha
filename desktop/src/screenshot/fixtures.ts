@@ -148,6 +148,16 @@ export function createScreenshotRuntime(scene: ScreenshotScene): ClientRuntime {
             hint: null,
             warning: null,
           });
+        case "marketplace/status":
+          return respond({
+            configured: false,
+            baseUrl: null,
+            reachable: false,
+            simulation: false,
+            checkedAt: "2026-12-26T00:00:00Z",
+            serviceVersion: null,
+            message: "The marketplace service is not configured in this screenshot fixture.",
+          });
         case "terminal/list":
           return respond({ terminals: [] });
         default:
