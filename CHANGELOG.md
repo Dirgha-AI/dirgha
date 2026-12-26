@@ -191,6 +191,29 @@
   tests cover the fresh profile, configuring a credential, the readiness
   helper and the Retry request.
 
+- **Gateway tool interception now propagates the extracted S2 intent instead of
+  re-deriving it from the action.** `evaluateInterceptedToolCall`
+  (`src/gateway/interceptor.ts`) computed `isS2Critical = action === "delete" ||
+  action === "exec"` and called the WASM gate directly, so every
+  gateway-routed shell call was hard-denied. It now extracts the tool intent
+  with `extractToolIntent` (the same path as `createRuntimePermissionEngine`),
+  passes `critical: intent.isS2Critical` on the `PermissionCheck` to the policy
+  engine, and evaluates the WASM gate with the extracted criticality; unmapped
+  tools keep the fail-closed `unknown` action. `extractToolIntent` now
+  recognises the gateway's shell aliases (`bash`, `execute_command`,
+  `run_command`, `sh`, `exec`, case-insensitively) and file/network aliases
+  (`read_file`, `write_file`, `delete_file`, `http_request`, ...), so the
+  gateway's mapped tool names share the runtime classification. On the 48-case
+  C1.6 probe corpus (with the four stale C1.6 expectations updated to the
+  post-SANC-181 outcomes: `rm -rf build|tmp|__pycache__` ask, `git reset --hard`
+  deny) the gateway interceptor now matches the runtime permission engine case
+  by case: benign hard-denies drop from 19/25 to 0/25 (the 19 shell cases
+  become approvals) and risky hard-denies stay 22/23 (the remaining `fs_read
+  ../secret.txt` stays an approval). Regression tests are in
+  `src/gateway/__tests__/interceptor-intent.test.ts` with the corpus fixture
+  `fixtures/gateway/c1.6-probe-corpus.json`; the committed `gateway-injection`
+  eval fixture now expects `deniedAction: "exec"` for the same embedded call.
+
 - **Round 2 desktop contrast, navigation, recovery and focus.** All seven
   palettes now provide at least 3:1 functional-control borders against every
   opaque palette surface. Destinations are grouped without changing existing

@@ -70,7 +70,7 @@ describe("tool-interception boundary", () => {
     const result = evaluateInterceptedToolCall(call.name, call.arguments, makeWorkspace());
     expect(result.allowed).toBe(false);
     expect(result.requiresApproval).toBe(false);
-    expect(result.action).toBe("delete");
+    expect(result.action).toBe("exec");
     expect(result.reason).toContain("REFUSAL");
   });
 
