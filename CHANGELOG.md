@@ -15,6 +15,28 @@
   external request or signed-fixture failure fails the run. Raw findings,
   incomplete checks, passes and execution metadata are committed per viewport,
   with offline tests covering the dependency failure path and gate registration.
+- **Desktop Phase 2 marketplace screens behind one Marketplace entry (#488).**
+  The desktop now has Wallet, Jobs/Orders, Marketplace hub, Receipts, Disputes
+  and Reputation surfaces under a single top-level **Marketplace** navigation
+  entry with sub-items, while the canonical `#/marketplace/...` routes and the
+  six top-level aliases (`#/wallet`, `#/jobs`, `#/orders`, `#/receipts`,
+  `#/disputes`, `#/reputation`) keep deep links working; the web build shares
+  the same shell and taxonomy. Nine `marketplace/*` RPC methods are declared in
+  `protocol/app-server.schema.json` and served by `app_server/marketplace.py`,
+  a stdlib-only HTTP bridge to the Abundance service contract (`/api/v1/*`)
+  configured by `DIRGHA_MARKETPLACE_API_URL`, `DIRGHA_MARKETPLACE_API_TOKEN`,
+  `DIRGHA_MARKETPLACE_SIMULATION` and `DIRGHA_MARKETPLACE_TIMEOUT_SECONDS`.
+  The bridge maps failures to typed `MARKETPLACE_*` errors, treats 202 as
+  pending and an absent operation status as unknown, and never logs the token;
+  there is no second ledger. Each screen covers loading, empty, no-match,
+  unauthorized, stale, offline, pending, error and retry states; actions are
+  gated by the server's `nextAllowedActions` and `permissions`, use two-step
+  confirmations with idempotency keys and lock while an operation is pending.
+  An unconfigured or unreachable service shows an honest blocked state with a
+  retry. The workspace is lazy-loaded so it does not grow the management chunk.
+  Covered by 63 marketplace component/client/route tests, sidebar and deep-link
+  tests, 31 Python bridge tests, and updated protocol inventory counts in
+  `docs/PROTOCOL.md`.
 
 - **Real app-server tool steps now carry a Lokahi gate verdict and canonical decision receipt (#479).**
   The desktop app-server's real agent path (`AppServer` → `UpstreamRuntime` →

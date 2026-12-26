@@ -66,9 +66,11 @@ function renderSidebar(
     onCreateThread?: () => void;
     drawer?: "open" | "closed";
     onRevealDrawer?: () => void;
-    destination?: "threads" | "evidence";
+    destination?: "threads" | "evidence" | "marketplace";
+    marketplaceRoute?: { section: "hub" | "jobs" | "wallet" | "receipts" | "disputes" | "reputation" };
     settingsOpen?: boolean;
-    onDestination?: (destination: "threads" | "evidence") => void;
+    onDestination?: (destination: "threads" | "evidence" | "marketplace") => void;
+    onMarketplaceSection?: (section: "hub" | "jobs" | "wallet" | "receipts" | "disputes" | "reputation") => void;
     onOpenSettings?: () => void;
     includePalette?: boolean;
   } = {},
@@ -78,6 +80,7 @@ function renderSidebar(
   const onCreateThread = options.onCreateThread ?? vi.fn();
   const onRevealDrawer = options.onRevealDrawer ?? vi.fn();
   const onDestination = options.onDestination ?? vi.fn();
+  const onMarketplaceSection = options.onMarketplaceSection ?? vi.fn();
   const onOpenSettings = options.onOpenSettings ?? vi.fn();
 
   function Harness() {
@@ -95,12 +98,14 @@ function renderSidebar(
         busy={false}
         runtime={readyRuntime}
         destination={options.destination ?? "threads"}
+        marketplaceRoute={options.marketplaceRoute}
         settingsOpen={options.settingsOpen ?? false}
         drawer={options.drawer}
         inert={false}
         onRevealDrawer={onRevealDrawer}
         onOpenCommandPalette={options.includePalette === false ? undefined : palette}
         onDestination={onDestination}
+        onMarketplaceSection={onMarketplaceSection}
         onOpenSettings={onOpenSettings}
         onQueryChange={onQueryChange}
         onOpenProject={noop}
@@ -115,7 +120,15 @@ function renderSidebar(
   }
 
   render(<Harness />);
-  return { palette, onQueryChange, onCreateThread, onRevealDrawer, onDestination, onOpenSettings };
+  return {
+    palette,
+    onQueryChange,
+    onCreateThread,
+    onRevealDrawer,
+    onDestination,
+    onMarketplaceSection,
+    onOpenSettings,
+  };
 }
 
 beforeEach(async () => {
@@ -133,7 +146,7 @@ describe("DesktopSidebar keyboard routing", () => {
   it("groups every destination without losing labels, routes, or shortcut hints", () => {
     const { onDestination, onOpenSettings } = renderSidebar({ destination: "evidence" });
     const navigation = screen.getByRole("navigation", { name: "Dirgha destinations" });
-    expect(within(navigation).getAllByRole("button")).toHaveLength(18);
+    expect(within(navigation).getAllByRole("button")).toHaveLength(19);
     for (const label of ["Work", "Build", "Knowledge", "Workspace"]) {
       expect(within(navigation).getByRole("region", { name: label })).toBeTruthy();
     }
@@ -152,6 +165,40 @@ describe("DesktopSidebar keyboard routing", () => {
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: /Command palette/ }).textContent)
       .toContain(`${modKey()}K`);
+  });
+
+  it("keeps one top-level Marketplace entry and shows its sub-items only when open", () => {
+    const { onDestination, onMarketplaceSection } = renderSidebar({ destination: "evidence" });
+    const navigation = screen.getByRole("navigation", { name: "Dirgha destinations" });
+    const marketplace = within(navigation).getByRole("button", { name: "Marketplace" });
+    expect(marketplace.getAttribute("data-destination")).toBe("marketplace");
+    expect(marketplace.getAttribute("aria-expanded")).toBe("false");
+    expect(within(navigation).queryByRole("button", { name: "Jobs/Orders" })).toBeNull();
+    fireEvent.click(marketplace);
+    expect(onDestination).toHaveBeenCalledWith("marketplace");
+
+    cleanup();
+    const open = renderSidebar({
+      destination: "marketplace",
+      marketplaceRoute: { section: "wallet" },
+    });
+    const openNav = screen.getByRole("navigation", { name: "Dirgha destinations" });
+    const group = within(openNav).getByRole("group", { name: "Marketplace sections" });
+    expect(within(group).getAllByRole("button")).toHaveLength(5);
+    expect([...within(group).getAllByRole("button")].map((button) => button.textContent)).toEqual([
+      "Jobs/Orders",
+      "Wallet",
+      "Receipts",
+      "Disputes",
+      "Reputation",
+    ]);
+    const wallet = within(group).getByRole("button", { name: "Wallet" });
+    expect(wallet.getAttribute("aria-current")).toBe("page");
+    expect(
+      within(openNav).getByRole("button", { name: "Marketplace" }).getAttribute("aria-expanded"),
+    ).toBe("true");
+    fireEvent.click(within(group).getByRole("button", { name: "Disputes" }));
+    expect(open.onMarketplaceSection).toHaveBeenCalledWith("disputes");
   });
 
   it("reveals a deep-linked current destination without stealing focus", () => {

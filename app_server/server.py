@@ -14,7 +14,7 @@ from .checkpoints import (
     read_checkpoint,
     restore_checkpoint,
 )
-from . import savvy, telemetry_consent, worktree_list
+from . import marketplace, savvy, telemetry_consent, worktree_list
 from .browser_proof import list_proofs, read_proof
 from .errors import UNSUPPORTED_METHOD_CODE, RpcError
 from .git_hunk import apply_hunk
@@ -169,6 +169,7 @@ class AppServer:
         *,
         enable_upstream: bool = True,
         state_dir: Path | None = None,
+        marketplace_bridge: marketplace.MarketplaceBridge | None = None,
     ) -> None:
         self._store = store
         self._sink = sink or sys.stdout
@@ -192,7 +193,13 @@ class AppServer:
         self._owns_kernel = kernel is None
         self._kernel = kernel or KernelClient(workspace=self._state_dir / "kernel")
         self._runner = WorkflowRunner(store, plugins=self._plugins, kernel=self._kernel)
+        self._marketplace_bridge = marketplace_bridge
         self._upstream: Any = None
+
+    def _marketplace_service(self) -> marketplace.MarketplaceBridge:
+        if self._marketplace_bridge is None:
+            self._marketplace_bridge = marketplace.MarketplaceBridge.from_env()
+        return self._marketplace_bridge
 
     def _runtime(self) -> Any:
         if self._upstream is None:
@@ -703,6 +710,24 @@ class AppServer:
                     -32602, "savvy/set-enabled requires a boolean enabled"
                 )
             return savvy.set_savvy_enabled(enabled)
+        if method == "marketplace/status":
+            return self._marketplace_service().status(params)
+        if method == "marketplace/wallet":
+            return self._marketplace_service().wallet(params)
+        if method == "marketplace/jobs":
+            return self._marketplace_service().jobs(params)
+        if method == "marketplace/job":
+            return self._marketplace_service().job(params)
+        if method == "marketplace/workers":
+            return self._marketplace_service().workers(params)
+        if method == "marketplace/receipts":
+            return self._marketplace_service().receipts(params)
+        if method == "marketplace/disputes":
+            return self._marketplace_service().disputes(params)
+        if method == "marketplace/reputation":
+            return self._marketplace_service().reputation(params)
+        if method == "marketplace/command":
+            return self._marketplace_service().command(params)
         if method == "gate/check":
             return self._gate_check(params)
         if method == "workflow/start":
