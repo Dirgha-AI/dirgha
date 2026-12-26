@@ -51,6 +51,8 @@ import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingChecklist } from "./features/onboarding/OnboardingChecklist";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
+import { hasUsableProvider } from "./features/onboarding/providerReadiness";
+import { useProviderConnections } from "./features/onboarding/useProviderConnections";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
 import { useRecommendations } from "./features/recommendations/useRecommendations";
 import { SessionFolderContext } from "./features/thread/sessionFolder";
@@ -257,10 +259,20 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const activeWorkflow = latestWorkflow
     ? ["queued", "running", "waiting"].includes(latestWorkflow.status)
     : false;
-  const hasConfiguredModel = state.settings
-    ? state.settings.providers.some((provider) => provider.configured) ||
-      state.settings.models.length > 0
-    : true;
+  // Readiness comes from the connection catalog, not the legacy settings
+  // provider/model view: the model catalog is always populated, and a
+  // built-in local template reports configured even when nothing listens.
+  const providerConnections = useProviderConnections(
+    runtime,
+    state.settings !== null,
+    state.settings
+      ? `${state.settings.configRevision}:${ui.settingsOpen ? "open" : "closed"}`
+      : null,
+  );
+  const hasConfiguredModel = hasUsableProvider(
+    providerConnections,
+    selectedThread?.connectionId ?? null,
+  );
   const workspaceAvailable = projectCanExecute(selectedProject);
   const threadUnreadable =
     selectedThread !== null && state.unreadableThreadId === selectedThread.id;
