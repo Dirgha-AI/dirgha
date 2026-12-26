@@ -2115,7 +2115,9 @@ describe("desktop command center", () => {
         ).completed,
       ).toEqual(["provider-key", "workspace", "first-message"]),
     );
-    expect(screen.queryByText("Get to your first Turn")).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+    );
     unmount();
 
     render(<App runtime={runtime} />);
