@@ -403,6 +403,8 @@ The verifier understands every kind the security plane emits in this tree:
 | `redteam.archive` | `src/redteam/archive.ts` | `payload.schema: dirgha.redteam.archive-entry/1` |
 | `mail.send.decision` | `src/mail/mail-adapter.ts` | `source_schema: dirgha.mail.send-receipt-payload/v1`, no `outcome` |
 | `mail.send.outcome` | `src/mail/mail-adapter.ts` | same marker with `outcome` |
+| `job.execution` | `src/jobs/evidence.ts` | `schema: dirgha.job.execution-receipt/v1` |
+| `job.verification` | `src/jobs/evidence.ts` | `schema: dirgha.job.verification-receipt/v1` |
 | `decision`, `audit`, `run-record` | adapters / frozen vectors | free-form (signature-only) |
 
 A registered kind whose payload does not carry that kind's marker fails closed

@@ -42,7 +42,8 @@ Commands:
       Known canonical kinds: guard.decision, guard.rule-approved,
       guard.rule-applied, pay.spend.decision, pay.spend.outcome,
       heal.proposed, heal.applied, redteam.campaign, redteam.scope,
-      decision, audit, run-record (plus guard.decision-log.head pins).
+      job.execution, job.verification, decision, audit, run-record
+      (plus guard.decision-log.head pins).
       A registered kind whose payload does not carry that kind's marker
       fails closed with kind_payload_mismatch.
 
