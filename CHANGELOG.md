@@ -173,6 +173,15 @@
 
 ### Fixed
 
+- **Desktop workspace regions no longer reference a hidden Threads heading.**
+  Management destinations use a localised `Workspace` accessible name when
+  `thread-title` is absent, including the runtime-startup skeleton, and retains
+  the Threads heading association when it is visible. Startup and every
+  enterprise destination have regression-tested accessible names; the
+  real-browser sweep now fails on unresolved non-contrast nodes such as broken
+  ARIA references. The six affected runs no longer report
+  `aria-valid-attr-value`; the 197 unresolved contrast nodes remain unclaimed.
+
 - **Round 3 desktop async controls and first-run localization.** Connection
   verification, catalog reload/install, Extension actions, and Enterprise
   refresh keep keyboard focus and suppress repeated activation while their

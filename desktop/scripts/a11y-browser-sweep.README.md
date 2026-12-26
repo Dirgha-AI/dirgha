@@ -13,8 +13,10 @@
 
 It writes a deterministic artifact (no timestamps) to
 `desktop/evidence/a11y/axe-browser-report.json` and exits `1` on any
-serious/critical violation, page error or failed state. The artifact is
-written even when the exit code is non-zero.
+serious/critical violation, non-contrast incomplete nodes such as broken ARIA
+references, page error or failed state. The artifact is written even when the
+exit code is non-zero. `color-contrast` incompletes under gradients stay raw
+review candidates, not passes; they require computed or manual contrast review.
 
 ## Usage
 
@@ -23,6 +25,7 @@ Run on Linux/CI or `dirgha-server`, not the laptop (laptop policy). From
 
 ```bash
 npm ci
+node --test ../scripts/__tests__/a11y-semantic-incomplete.test.mjs
 npm run build:web
 node scripts/a11y-browser-sweep.mjs
 ```

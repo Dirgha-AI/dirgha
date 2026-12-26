@@ -788,7 +788,10 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
 
       <section
         className={styles.workspace}
-        aria-labelledby="thread-title"
+        aria-label={t("app.workspaceRegion", "Workspace")}
+        aria-labelledby={
+          showingThreads && !startupConnecting ? "thread-title" : undefined
+        }
         inert={navigationOpen || reviewFloating}
       >
         <button
