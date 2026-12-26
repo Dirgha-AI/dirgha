@@ -98,10 +98,13 @@ const selectedPalettes = new Set((process.env.DIRGHA_ROUND3_PROFILES ?? wallets.
 for (const palette of selectedPalettes) assert(wallets.includes(palette), `Unknown palette ${palette}`);
 const viewports = [{ width: 1440, height: 900 }, { width: 1280, height: 800 }];
 const productionFiles = [
-  "App.tsx", "App.module.css", "components/BusyButton.tsx", "features/settings/ConnectionProbe.tsx",
+  "App.tsx", "App.module.css", "components/BusyButton.tsx", "components/Dialog.tsx", "features/settings/ConnectionProbe.tsx",
   "features/management/ManagementWorkspace.tsx", "features/extensions/marketplace/MarketplacePanel.tsx",
   "features/extensions/marketplace/marketplaceClient.ts", "features/extensions/marketplace/marketplaceCatalog.ts",
-  "features/extensions/manager/ExtensionsManagerPage.tsx", "features/enterprise/EnterpriseSurfacesPage.tsx",
+  "features/extensions/manager/ExtensionPermissionPrompt.tsx", "features/extensions/manager/ExtensionPermissionPrompt.module.css",
+  "features/extensions/manager/ExtensionsManagerPage.tsx",
+  "features/extensions/manager/ExtensionsManagerPage.module.css", "features/extensions/manager/useExtensions.ts", "platform/confirmAction.ts",
+  "features/enterprise/EnterpriseSurfacesPage.tsx",
   "features/enterprise/useEnterpriseResource.ts",
   "features/onboarding/OnboardingChecklist.tsx", "features/onboarding/OnboardingChecklist.module.css",
   "features/onboarding/OnboardingLaunchpad.tsx", "features/onboarding/OnboardingLaunchpad.module.css",
@@ -305,7 +308,83 @@ async function extensionScenario(page, scope) {
     detail: () => capture(scope, page, "extensions-complete"),
   });
   check(scope, await page.getByRole("button", { name: "Install from manifest", exact: true }).isEnabled(), "extension panel remains operable after refresh");
+  await pendingCycle(scope, page, {
+    label: "Update", pendingLabel: "Update", key: "registry-update", name: "extensions-update-pending",
+    arm: () => page.evaluate(() => { window.__ROUND3_FIXTURE__.confirmationDecision = true; }),
+    getCount: () => page.evaluate(() => window.__ROUND3_FIXTURE__.counts["registry-update"]),
+    resolve: () => page.evaluate(() => window.__ROUND3_FIXTURE__.release("registry-update")),
+    detail: async () => {
+      const confirmation = await page.evaluate(() => window.__ROUND3_FIXTURE__.confirmations);
+      check(scope, confirmation.length === 1 && confirmation[0].message === "Update “Fixture local notes” from 1.0.0 to 1.1.0? The host replaces its files." && confirmation[0].options.confirmLabel === "Update", "update retains the real requested fixture confirmation", confirmation);
+      check(scope, await page.getByText("v1.1.0", { exact: true }).isVisible(), "fixture update result is rendered without claiming actual installation");
+      check(scope, await page.getByRole("button", { name: "Update", exact: true }).evaluate((button) => button.disabled), "updated fixture no longer offers a native-disabled Update action");
+    },
+  });
   await capture(scope, page, "extensions-and-marketplace-ready");
+  const enable = page.getByRole("switch", { name: "Enable Fixture local notes", exact: true });
+  await enable.scrollIntoViewIfNeeded();
+  await page.keyboard.press("Tab");
+  await enable.focus();
+  await enable.press("Enter");
+  const permission = page.getByRole("alertdialog", { name: "Allow “Fixture local notes” to run?", exact: true });
+  await permission.waitFor({ state: "visible" });
+  const cancel = permission.getByRole("button", { name: "Cancel", exact: true });
+  await expect.poll(() => cancel.evaluate((control) => document.activeElement === control)).toBe(true);
+  const confirm = permission.getByRole("button", { name: "Enable extension", exact: true });
+  await confirm.focus();
+  await confirm.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__ROUND3_FIXTURE__.counts["registry-setEnabled"])).toBe(1);
+  await styleCheck(scope, confirm);
+  await capture(scope, page, "extensions-permission-pending");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await cancel.focus();
+  await page.keyboard.press("Enter");
+  check(scope, await permission.isVisible() && await page.evaluate(() => window.__ROUND3_FIXTURE__.counts["registry-setEnabled"]) === 1, "pending consent prevents duplicate enable, Escape and Cancel");
+  await page.evaluate(() => window.__ROUND3_FIXTURE__.release("registry-setEnabled"));
+  await permission.waitFor({ state: "hidden" });
+  await page.getByRole("switch", { name: "Disable Fixture local notes", exact: true }).waitFor({ state: "visible" });
+  const consent = await page.evaluate(() => window.__ROUND3_FIXTURE__.registryMutations);
+  check(scope, consent.length === 1 && consent[0].id === "fixture-local-notes" && consent[0].enabled === true && consent[0].acknowledged.length === 1 && consent[0].acknowledged[0] === "filesystem:read", "fixture enable preserves the displayed original capability acknowledgement", consent);
+  await capture(scope, page, "extensions-permission-complete");
+  const manifest = JSON.stringify({ schema: "dirgha.extension/1", id: "fixture.manifest-preview", name: "Fixture manifest preview", version: "1.0.0", description: "Explicit fixture-only installation response; no real package was installed.", entry: "index.mjs", capabilities: ["filesystem:read"] });
+  await page.evaluate(() => {
+    const f = window.__ROUND3_FIXTURE__;
+    window.__ROUND3_EXTENSION_CLIENT__.installFromManifest = async (manifest) => {
+      const requestId = f.increment("registry-install");
+      const parsed = structuredClone(manifest);
+      const snapshot = f.registrySnapshot();
+      f.registryMutations.push({ method: "installFromManifest", requestId, manifest: parsed });
+      await f.hold("registry-install");
+      const installed = { id: parsed.id, name: parsed.name, version: parsed.version, description: parsed.description, enabled: false, capabilities: parsed.capabilities, source: "local", updateAvailable: null, error: null };
+      snapshot.extensions = [...snapshot.extensions, installed];
+      f.registryResults.push({ requestId, returned: structuredClone(snapshot) });
+      return structuredClone(snapshot);
+    };
+  });
+  await page.getByRole("button", { name: "Install from manifest", exact: true }).click();
+  await page.getByLabel("Manifest JSON", { exact: true }).fill(manifest);
+  await page.keyboard.press("Tab");
+  const install = page.getByRole("button", { name: "Install", exact: true });
+  await install.focus();
+  await install.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__ROUND3_FIXTURE__.counts["registry-install"])).toBe(1);
+  // Playwright polls this explicit wait until the form has left its initial,
+  // natively-disabled empty state. Pending focus itself must never move.
+  await expect.poll(() => install.evaluate((control) => getComputedStyle(control).opacity)).not.toBe("0.46");
+  await styleCheck(scope, install);
+  await install.press("Enter");
+  check(scope, await page.evaluate(() => window.__ROUND3_FIXTURE__.counts["registry-install"]) === 1 && await page.getByRole("form", { name: "Install extension", exact: true }).isVisible(), "form submission remains single-flight while the manifest form is mounted");
+  await capture(scope, page, "extensions-manifest-install-pending");
+  await page.evaluate(() => window.__ROUND3_FIXTURE__.release("registry-install"));
+  await install.waitFor({ state: "hidden" });
+  await page.getByText("Fixture manifest preview", { exact: true }).waitFor({ state: "visible" });
+  check(scope, await page.evaluate(() => {
+    const f = window.__ROUND3_FIXTURE__;
+    const call = f.registryMutations.find((item) => item.method === "installFromManifest");
+    return f.counts["registry-install"] === 1 && call?.requestId === 1 && call?.manifest.id === "fixture.manifest-preview" && call.manifest.entry === "index.mjs" && f.registryResults.length === 1 && f.registryResults[0].requestId === 1 && f.registryResults[0].returned.extensions.some((item) => item.id === "fixture.manifest-preview" && item.enabled === false && item.capabilities[0] === "filesystem:read");
+  }), "fixture manifest install returns a parsed result and closes the submitted form");
+  await capture(scope, page, "extensions-manifest-install-complete");
   await page.getByRole("heading", { name: "Extension marketplace", exact: true }).scrollIntoViewIfNeeded();
   await pendingCycle(scope, page, {
     label: "Reload catalog", pendingLabel: "Reloading catalog…", key: "marketplace-list", name: "marketplace-reload-pending",
@@ -660,6 +739,7 @@ try {
 import { createRoot } from "react-dom/client";
 import { initI18n, __setLocaleForTests } from "/src/app/i18n.ts";
 import { createTransportMarketplace } from "/src/features/extensions/marketplace/marketplaceClient.ts";
+import { setConfirmHandler } from "/src/platform/confirmAction.ts";
 import { App } from "/src/App.tsx";
 import "/src/styles/fonts.css";
 import "/src/styles/tokens.css";
@@ -669,6 +749,13 @@ const params = new URLSearchParams(window.location.search);
 const requestedScene = params.get("screen");
 const scene = isScreenshotScene(requestedScene) ? requestedScene : "chat-thread";
 const runtime = createScreenshotRuntime(scene);
+const f = window.__ROUND3_FIXTURE__;
+setConfirmHandler(async (message, options) => {
+  const requestId = f.increment("registry-confirmation");
+  f.confirmations.push({ requestId, message, options: structuredClone(options) });
+  if (f.confirmationPaused) await f.hold("extension-confirmation");
+  return f.confirmationDecision === true;
+});
 window.__ROUND3_FIXTURE__.runtime = runtime;
 window.__ROUND3_FIXTURE__.buildMarketplace(createTransportMarketplace);
 const base = runtime.request.bind(runtime);
@@ -738,13 +825,17 @@ createRoot(document.getElementById("root")!).render(<App runtime={runtime} />);
       localStorage.setItem("dirgha.desktop.onboarding.v1", JSON.stringify({ version: 1, completed: ["provider-key"], skipped: false }));
       const f = window.__ROUND3_FIXTURE__ = { counts: Object.create(null), pending: Object.create(null), providerResults: [], marketplaceResults: [], enterpriseResults: [], mode: "ready" };
       // Known counter keys start at an explicit zero; these are not requests.
-      Object.assign(f.counts, { "provider/test": 0, "extension-list": 0, "marketplace-list": 0, "enterprise-identity": 0 });
+      Object.assign(f.counts, { "provider/test": 0, "extension-list": 0, "registry-confirmation": 0, "registry-update": 0, "registry-setEnabled": 0, "registry-install": 0, "marketplace-list": 0, "enterprise-identity": 0 });
       f.increment = (key) => { f.counts[key] = (f.counts[key] ?? 0) + 1; return f.counts[key]; };
       f.hold = (key) => f.pending[key] ??= new Promise((resolve) => { f.pending[`${key}:release`] = resolve; });
       f.release = (key) => { f.pending[`${key}:release`]?.(); delete f.pending[key]; delete f.pending[`${key}:release`]; };
       const entry = { id: "fixture-catalog", name: "Fixture catalog helper", version: "1.2.3", description: "An explicit in-memory catalog entry. No live registry or installation.", publisher: "Round3 fixture", capabilities: [] };
-      const snapshot = { extensions: [{ id: "fixture-local-notes", name: "Fixture local notes", version: "1.0.0", description: "Explicit local extension metadata; not executable in this capture.", enabled: false, capabilities: ["filesystem:read"], source: "local", updateAvailable: null, error: null }] };
+      f.confirmations = [];
+      f.registryMutations = [];
+      f.registryResults = [];
+      const snapshot = { extensions: [{ id: "fixture-local-notes", name: "Fixture local notes", version: "1.0.0", description: "Explicit local extension metadata; not executable in this capture.", enabled: false, capabilities: ["filesystem:read"], source: "local", updateAvailable: { version: "1.1.0" }, error: null }] };
       const registry = window.__ROUND3_EXTENSION_CLIENT__ = { availability: { available: true } };
+      f.registrySnapshot = () => structuredClone(snapshot);
       registry.list = async () => {
         f.increment("extension-list");
         if (f.registryPaused) return f.hold("extension-list").then(() => structuredClone(snapshot));
@@ -753,6 +844,19 @@ createRoot(document.getElementById("root")!).render(<App runtime={runtime} />);
       for (const method of ["installFromManifest", "installFromPackage", "setEnabled", "update", "remove"]) {
         registry[method] = async () => { f.increment(`registry-${method}`); throw new Error(`Fixture intentionally did not perform ${method}`); };
       }
+      registry.update = async (id) => {
+        f.increment("registry-update");
+        await f.hold("registry-update");
+        snapshot.extensions = snapshot.extensions.map((item) => item.id === id ? { ...item, version: item.updateAvailable.version, updateAvailable: null } : item);
+        return structuredClone({ extensions: snapshot.extensions });
+      };
+      registry.setEnabled = async (id, enabled, acknowledged) => {
+        f.increment("registry-setEnabled");
+        f.registryMutations.push({ method: "setEnabled", id, enabled, acknowledged: structuredClone(acknowledged) });
+        await f.hold("registry-setEnabled");
+        snapshot.extensions = snapshot.extensions.map((item) => item.id === id ? { ...item, enabled } : item);
+        return structuredClone({ extensions: snapshot.extensions });
+      };
       // Capture the fixture data; the module harness invokes this with the real factory.
       f.buildMarketplace = (createTransportMarketplace) => {
         const marketplaceClient = createTransportMarketplace({

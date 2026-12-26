@@ -2014,19 +2014,20 @@ export function App(props: AppProps): React.JSX.Element {
           )}
           {overlays.active === "models" &&
             pickerStage === "provider" &&
-            (() => {
-              if (providerEntries.length === 0) {
-                // Fall through to flat ModelPicker if no providers (catalogue empty).
-                return null;
-              }
-              return (
-                <ProviderPicker
-                  providers={providerEntries}
-                  onPick={onPickProvider}
-                  onCancel={onCancelProvider}
-                />
-              );
-            })()}
+            (providerEntries.length > 0 ? (
+              <ProviderPicker
+                providers={providerEntries}
+                onPick={onPickProvider}
+                onCancel={onCancelProvider}
+              />
+            ) : (
+              <ModelPicker
+                models={modelPickerModels}
+                current={currentModel}
+                onPick={onPickModel}
+                onCancel={onCancelProvider}
+              />
+            ))}
           {overlays.active === "models" && pickerStage === "or-company" && (() => {
             // Build company entries from OpenRouter models
             const orModels = models.filter(m => m.provider === "openrouter");

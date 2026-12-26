@@ -112,11 +112,16 @@ function testTree(): React.JSX.Element {
   );
 }
 
-async function mountApp() {
+function emptyCatalogTree(): React.JSX.Element {
+  // The two-stage picker has nothing to choose when no providers exist.
+  return React.cloneElement(testTree(), { models: [] });
+}
+
+async function mountApp(tree = testTree()) {
   const stdin = new FakeTtyInput();
   const stdout = new Capture();
   const stderr = new Capture();
-  const ink = render(testTree(), {
+  const ink = render(tree, {
     stdout: stdout as unknown as NodeJS.WriteStream,
     stderr: stderr as unknown as NodeJS.WriteStream,
     stdin: stdin as unknown as NodeJS.ReadStream,
@@ -254,6 +259,21 @@ describe("complete App modal keyboard routing", () => {
       await app.key("\u001b");
       await app.waitFor((f) => f.includes("Pick a provider"), "provider picker after model cancel");
       expect(app.lastFrame()).not.toContain("Select model");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("lets an empty model catalogue close its flat picker with Escape", async () => {
+    const app = await mountApp(emptyCatalogTree());
+    try {
+      for (const ch of "/models") await app.key(ch);
+      await app.key("\r");
+      await app.waitFor((f) => f.includes("Select model") && f.includes("0 models"), "empty model picker");
+      expect(app.lastFrame()).not.toContain("Pick a provider");
+
+      await app.key("\u001b");
+      await app.waitFor((f) => !f.includes("Select model"), "empty model picker closed");
     } finally {
       await app.close();
     }

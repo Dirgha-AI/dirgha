@@ -143,6 +143,7 @@ describe("desktop feature journeys — extensions", () => {
 
     // Install from the pasted manifest.
     fireEvent.click(screen.getByRole("button", { name: "Install from manifest" }));
+    await screen.findByLabelText("Manifest JSON");
     fireEvent.change(screen.getByLabelText("Manifest JSON"), {
       target: { value: JSON.stringify(manifest) },
     });

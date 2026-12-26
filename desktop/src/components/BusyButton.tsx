@@ -1,5 +1,12 @@
 /** Licensed under the Apache License, Version 2.0. */
-import { useRef, useState, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from "react";
+import {
+  forwardRef,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 
 export interface BusyButtonProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick" | "children"> {
@@ -7,8 +14,9 @@ export interface BusyButtonProps
   busy?: boolean;
   busyLabel?: ReactNode;
   children?: ReactNode;
-  /** Errors remain owned by the operation's existing recovery presentation. */
-  onAsync: () => void | Promise<unknown>;
+  /** Errors remain owned by the operation's existing recovery presentation.
+   * A submit form may instead own its operation through the form's onSubmit. */
+  onAsync?: () => void | Promise<unknown>;
 }
 
 /**
@@ -17,7 +25,7 @@ export interface BusyButtonProps
  * blocks duplicate pointer/keyboard activation without stealing focus.
  * Genuine unavailability still belongs in the native `disabled` property.
  */
-export function BusyButton({
+export const BusyButton = forwardRef<HTMLButtonElement, BusyButtonProps>(function BusyButton({
   busy = false,
   busyLabel,
   children,
@@ -25,13 +33,14 @@ export function BusyButton({
   onAsync,
   type = "button",
   ...props
-}: BusyButtonProps) {
+}, ref) {
   const [pending, setPending] = useState(false);
   const latest = useRef(onAsync);
   latest.current = onAsync;
   const lock = useRef<Promise<unknown> | null>(null);
 
   const activate = (event: MouseEvent<HTMLButtonElement>) => {
+    if (onAsync === undefined) return;
     if (disabled || busy || lock.current !== null) {
       event.preventDefault();
       event.stopPropagation();
@@ -39,7 +48,7 @@ export function BusyButton({
     }
     // Promise chaining also settles synchronous throws; presentation of a
     // rejected operation stays with the feature rather than inventing success.
-    const attempt = Promise.resolve().then(() => latest.current());
+    const attempt = Promise.resolve().then(() => latest.current?.());
     lock.current = attempt;
     setPending(true);
     const release = () => {
@@ -52,6 +61,7 @@ export function BusyButton({
 
   return (
     <button
+      ref={ref}
       type={type}
       {...props}
       disabled={disabled}
@@ -62,4 +72,4 @@ export function BusyButton({
       {busy || pending ? (busyLabel ?? children) : children}
     </button>
   );
-}
+});

@@ -1,6 +1,6 @@
 /** Licensed under the Apache License, Version 2.0. */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { createRef, useState, type FormEvent } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BusyButton } from "./BusyButton";
@@ -8,6 +8,19 @@ import { BusyButton } from "./BusyButton";
 afterEach(cleanup);
 
 describe("BusyButton", () => {
+  it("forwards the real button ref and preserves native form submission", () => {
+    const ref = createRef<HTMLButtonElement>();
+    const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault());
+    render(
+      <form onSubmit={onSubmit}>
+        <BusyButton ref={ref} type="submit">Install</BusyButton>
+      </form>,
+    );
+    expect(ref.current).toBe(screen.getByRole("button", { name: "Install" }));
+    fireEvent.click(ref.current!);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
   it("retains focus and blocks repeated activation until the actual operation settles", async () => {
     let finish!: () => void;
     const operation = new Promise<void>((resolve) => { finish = resolve; });

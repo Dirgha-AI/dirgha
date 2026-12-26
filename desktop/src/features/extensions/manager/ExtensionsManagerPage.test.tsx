@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -15,6 +16,7 @@ import {
   type InstalledExtension,
 } from "./extensionRegistry";
 import { ExtensionsManagerPage } from "./ExtensionsManagerPage";
+import { setConfirmHandler } from "../../../platform/confirmAction";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -188,6 +190,7 @@ describe("install", () => {
     await renderPage(registry);
 
     fireEvent.click(button("Install from manifest"));
+    await screen.findByLabelText("Manifest JSON");
     fireEvent.change(screen.getByLabelText("Manifest JSON"), {
       target: { value: manifestText() },
     });
@@ -208,6 +211,7 @@ describe("install", () => {
     await screen.findByRole("heading", { name: "Extensions" });
 
     fireEvent.click(button("Install from manifest"));
+    await screen.findByLabelText("Manifest JSON");
     fireEvent.click(button("Install package…"));
 
     await screen.findByText("Packaged");
@@ -215,11 +219,86 @@ describe("install", () => {
     expect(registry.calls).toContain("install-package:/tmp/review-tools.zip");
   });
 
+  it("retains the package-install button and suppresses repeats across picking and installation", async () => {
+    const registry = new FakeRegistry();
+    let finishPick!: () => void;
+    const pickFile = vi.fn()
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => { finishPick = resolve; });
+        return "/tmp/review-tools.zip";
+      })
+      .mockResolvedValue("/tmp/review-tools.zip");
+    render(<ExtensionsManagerPage client={registry} runtime={{ pickFile }} />);
+    await waitFor(() => expect(registry.calls).toEqual(["list"]));
+    fireEvent.click(button("Install from manifest"));
+    await screen.findByLabelText("Manifest JSON");
+    const install = button("Install package…");
+    install.focus();
+    fireEvent.click(install, { detail: 0 });
+    await waitFor(() => expect(pickFile).toHaveBeenCalledTimes(1));
+    expect(install.getAttribute("aria-busy")).toBe("true");
+    expect(install.disabled).toBe(false);
+    expect(document.activeElement).toBe(install);
+    fireEvent.click(install, { detail: 0 });
+    expect(pickFile).toHaveBeenCalledTimes(1);
+    finishPick();
+
+    const installPackage = registry.installFromPackage.bind(registry);
+    let finishInstall!: () => void;
+    vi.spyOn(registry, "installFromPackage").mockImplementationOnce(async (path) => {
+      await new Promise<void>((resolve) => { finishInstall = resolve; });
+      return installPackage(path);
+    });
+    fireEvent.click(install, { detail: 0 });
+    await waitFor(() => expect(registry.installFromPackage).toHaveBeenCalledTimes(1));
+    expect(install.getAttribute("aria-busy")).toBe("true");
+    expect(install.disabled).toBe(false);
+    expect(document.activeElement).toBe(install);
+    fireEvent.click(install, { detail: 0 });
+    expect(registry.installFromPackage).toHaveBeenCalledTimes(1);
+    finishInstall();
+    await screen.findByText("Packaged");
+    await waitFor(() => expect(install.getAttribute("aria-busy")).toBeNull());
+    expect(document.activeElement).toBe(install);
+  });
+
+  it("keeps the form-owned manifest submission single-flight and focused", async () => {
+    const registry = new FakeRegistry();
+    const originalInstall = registry.installFromManifest.bind(registry);
+    let finish!: () => void;
+    vi.spyOn(registry, "installFromManifest").mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => { finish = resolve; });
+      return originalInstall(...args);
+    });
+    await renderPage(registry);
+    fireEvent.click(button("Install from manifest"));
+    await screen.findByLabelText("Manifest JSON");
+    fireEvent.change(screen.getByLabelText("Manifest JSON"), {
+      target: { value: manifestText() },
+    });
+    const install = button("Install");
+    install.focus();
+    fireEvent.submit(install.closest("form")!);
+    await waitFor(() => expect(registry.installFromManifest).toHaveBeenCalledTimes(1));
+    expect(install.getAttribute("aria-busy")).toBe("true");
+    expect(install.disabled).toBe(false);
+    expect(document.activeElement).toBe(install);
+    fireEvent.submit(install.closest("form")!);
+    fireEvent.click(install);
+    expect(registry.installFromManifest).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(); });
+    await screen.findByRole("switch", { name: "Enable Review tools" });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Install" })).toBeNull());
+    expect(screen.queryByRole("form", { name: "Install extension" })).toBeNull();
+    expect(registry.calls.filter((call) => call === "install:acme.review-tools")).toHaveLength(1);
+  });
+
   it("refuses an unknown capability and never calls install", async () => {
     const registry = new FakeRegistry();
     await renderPage(registry);
 
     fireEvent.click(button("Install from manifest"));
+    await screen.findByLabelText("Manifest JSON");
     fireEvent.change(screen.getByLabelText("Manifest JSON"), {
       target: { value: manifestText({ capabilities: ["shell:root"] }) },
     });
@@ -237,6 +316,7 @@ describe("install", () => {
     await renderPage(registry);
 
     fireEvent.click(button("Install from manifest"));
+    await screen.findByLabelText("Manifest JSON");
     fireEvent.change(screen.getByLabelText("Manifest JSON"), {
       target: { value: manifestText() },
     });
@@ -346,16 +426,28 @@ describe("permissions and enable/disable", () => {
     trigger.focus();
     fireEvent.click(trigger);
     const prompt = await screen.findByRole("alertdialog");
+    const cancel = within(prompt).getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
     const confirm = within(prompt).getByRole("button", { name: "Enable extension" });
     confirm.focus();
     fireEvent.click(confirm);
-    await waitFor(() => expect(confirm).toHaveProperty("disabled", true));
+    await waitFor(() => expect(registry.setEnabled).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(confirm.getAttribute("aria-busy")).toBe("true"));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("alertdialog")).toBe(prompt);
+    await waitFor(() => expect(confirm).toHaveProperty("disabled", false));
+    expect(confirm.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(confirm);
+    fireEvent.click(confirm);
+    fireEvent.click(cancel);
+    expect(registry.setEnabled).toHaveBeenCalledTimes(1);
 
     allowCompletion();
     await waitFor(() => expect(
       screen.getByRole("switch", { name: "Disable Review tools" }),
     ).toBe(document.activeElement));
     expect(document.activeElement).not.toBe(document.body);
+    expect(registry.acknowledged).toEqual([["tools:provide", "filesystem:read"]]);
   });
 
   it("keeps the installed row and retries the exact failed enable with the same consent", async () => {
@@ -479,6 +571,7 @@ describe("permissions and enable/disable", () => {
     await screen.findByRole("alert");
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: /^(Cancel|取消)$/ }));
     fireEvent.click(button("Install from manifest"));
+    await screen.findByLabelText("Manifest JSON");
     fireEvent.change(screen.getByLabelText("Manifest JSON"), { target: { value: "not valid JSON" } });
     fireEvent.click(button("Install"));
     const alert = await screen.findByRole("alert");
@@ -500,6 +593,72 @@ describe("permissions and enable/disable", () => {
 });
 
 describe("update and remove", () => {
+  it("holds an update throughout confirmation and mutation without repeat requests", async () => {
+    const registry = new FakeRegistry();
+    registry.extensions = [installed({ updateAvailable: { version: "1.3.0" } })];
+    await renderPage(registry);
+    let allowConfirmation!: (confirmed: boolean) => void;
+    const confirm = vi.fn(() => new Promise<boolean>((resolve) => { allowConfirmation = resolve; }));
+    const restoreConfirm = setConfirmHandler(confirm);
+    try {
+      const update = button("Update");
+      update.focus();
+      fireEvent.click(update, { detail: 0 });
+      await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+      expect(update.getAttribute("aria-busy")).toBe("true");
+      expect(update.disabled).toBe(false);
+      expect(document.activeElement).toBe(update);
+      fireEvent.click(update, { detail: 0 });
+      await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+      expect(registry.calls).toEqual(["list"]);
+      const completeUpdate = registry.update.bind(registry);
+      let finishUpdate!: () => void;
+      vi.spyOn(registry, "update").mockImplementationOnce(async (id) => {
+        await new Promise<void>((resolve) => { finishUpdate = resolve; });
+        return completeUpdate(id);
+      });
+      allowConfirmation(true);
+      await waitFor(() => expect(registry.update).toHaveBeenCalledTimes(1));
+      expect(update.getAttribute("aria-busy")).toBe("true");
+      expect(update.disabled).toBe(false);
+      expect(document.activeElement).toBe(update);
+      fireEvent.click(update, { detail: 0 });
+      expect(registry.update).toHaveBeenCalledTimes(1);
+      finishUpdate();
+      await screen.findByText("v1.3.0");
+      expect(registry.calls.filter((call) => call === "update:acme.review-tools")).toHaveLength(1);
+    } finally {
+      setConfirmHandler(restoreConfirm);
+    }
+  });
+
+  it("keeps the removal control focused while its confirmation is pending", async () => {
+    const registry = new FakeRegistry();
+    registry.extensions = [installed()];
+    await renderPage(registry);
+    let allowConfirmation!: (confirmed: boolean) => void;
+    const confirm = vi.fn(() => new Promise<boolean>((resolve) => { allowConfirmation = resolve; }));
+    const restoreConfirm = setConfirmHandler(confirm);
+    try {
+      const remove = button("Remove");
+      remove.focus();
+      fireEvent.click(remove, { detail: 0 });
+      await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+      expect(remove.getAttribute("aria-busy")).toBe("true");
+      expect(remove.disabled).toBe(false);
+      expect(document.activeElement).toBe(remove);
+      fireEvent.click(remove, { detail: 0 });
+      await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+      allowConfirmation(false);
+      await waitFor(() => expect(remove.getAttribute("aria-busy")).toBeNull());
+      expect(document.activeElement).toBe(remove);
+      expect(registry.calls).toEqual(["list"]);
+      expect(screen.getByText("Review tools")).toBeTruthy();
+    } finally {
+      setConfirmHandler(restoreConfirm);
+    }
+  });
+
   it("updates only after confirmation", async () => {
     const registry = new FakeRegistry();
     registry.extensions = [installed({ updateAvailable: { version: "1.3.0" } })];
@@ -507,7 +666,7 @@ describe("update and remove", () => {
 
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     fireEvent.click(button("Update"));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     expect(registry.calls).toEqual(["list"]);
 
     confirm.mockReturnValue(true);
@@ -531,7 +690,7 @@ describe("update and remove", () => {
 
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     fireEvent.click(button("Remove"));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     expect(registry.calls).toEqual(["list"]);
 
     confirm.mockReturnValue(true);
