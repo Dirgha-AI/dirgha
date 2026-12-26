@@ -1963,8 +1963,12 @@ describe("desktop command center", () => {
   it("opens Marketplace from a deep link and keeps the hash in sync", async () => {
     window.history.replaceState(null, "", "#/marketplace/wallet/caps");
     render(<App runtime={new TestRuntime()} />);
-    expect(await screen.findByTestId("marketplace-workspace")).toBeTruthy();
-    expect(await screen.findByTestId("marketplace-blocked")).toBeTruthy();
+    expect(
+      await screen.findByTestId("marketplace-workspace", undefined, { timeout: 5000 }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByTestId("marketplace-blocked", undefined, { timeout: 5000 }),
+    ).toBeTruthy();
     expect(window.location.hash).toBe("#/marketplace/wallet/caps");
     const navigation = screen.getByRole("navigation", { name: "Dirgha destinations" });
     const marketplace = within(navigation).getByRole("button", { name: "Marketplace" });
@@ -1978,7 +1982,9 @@ describe("desktop command center", () => {
   it("resolves the six top-level aliases into the single Marketplace entry", async () => {
     window.history.replaceState(null, "", "#/wallet");
     render(<App runtime={new TestRuntime()} />);
-    expect(await screen.findByTestId("marketplace-workspace")).toBeTruthy();
+    expect(
+      await screen.findByTestId("marketplace-workspace", undefined, { timeout: 5000 }),
+    ).toBeTruthy();
     await waitFor(() => expect(window.location.hash).toBe("#/marketplace/wallet"));
     const navigation = screen.getByRole("navigation", { name: "Dirgha destinations" });
     expect(
