@@ -468,3 +468,30 @@
   font-size: var(--text-micro);
   color: var(--text-tertiary);
 }
+
+.marketplaceGroup {
+  display: grid;
+  gap: 1px;
+}
+
+.marketplaceSubnav {
+  display: grid;
+  gap: 1px;
+  margin: 1px 0 4px 17px;
+  padding-left: 9px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.destinations button.marketplaceSubitem {
+  min-height: 28px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0 9px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+}
+
+.destinations button.marketplaceSubitem[data-active="true"] {
+  background: var(--signal-soft);
+  color: var(--signal-strong);
+  font-weight: var(--weight-medium);
+}

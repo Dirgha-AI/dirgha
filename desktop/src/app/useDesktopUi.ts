@@ -3,6 +3,10 @@ import { useTranslation } from "react-i18next";
 
 import { confirmAction } from "../platform/confirmAction";
 import type { SettingsSectionId } from "../features/settings/settingsSections";
+import {
+  defaultMarketplaceRoute,
+  type MarketplaceRoute,
+} from "../features/marketplace/routes";
 
 export type DesktopDestination =
   | "threads"
@@ -18,6 +22,7 @@ export type DesktopDestination =
   | "control-plane"
   | "enterprise"
   | "evidence"
+  | "marketplace"
   | "issues"
   | "notifications"
   | "lanes";
@@ -38,6 +43,8 @@ export type DesktopSidePaneTab = "overview" | "issues" | "file";
 
 export interface DesktopUiState {
   destination: DesktopDestination;
+  /** The active Marketplace sub-view and detail target (deep-linkable). */
+  marketplaceRoute: MarketplaceRoute;
   sessionQuery: string;
   inspectorOpen: boolean;
   inspectorTab: DesktopInspectorTab;
@@ -55,6 +62,8 @@ export interface DesktopUiState {
 export interface DesktopUiController extends DesktopUiState {
   setDestination(destination: DesktopDestination): void;
   navigateTo(destination: DesktopDestination): Promise<boolean>;
+  openMarketplace(route?: MarketplaceRoute): Promise<boolean>;
+  setMarketplaceRoute(route: MarketplaceRoute): void;
   setSessionQuery(query: string): void;
   openSettings(section?: SettingsSectionId): void;
   closeSettings(): void;
@@ -72,6 +81,9 @@ export interface DesktopUiController extends DesktopUiState {
 export function useDesktopUi(): DesktopUiController {
   const { t } = useTranslation();
   const [destination, setDestination] = useState<DesktopDestination>("threads");
+  const [marketplaceRoute, setMarketplaceRouteState] = useState<MarketplaceRoute>(
+    defaultMarketplaceRoute,
+  );
   const [sessionQuery, setSessionQuery] = useState("");
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] =
@@ -126,6 +138,24 @@ export function useDesktopUi(): DesktopUiController {
     [confirmDiscardInspectorDraft],
   );
 
+  const setMarketplaceRoute = useCallback((route: MarketplaceRoute) => {
+    setMarketplaceRouteState(route);
+  }, []);
+
+  const openMarketplace = useCallback(
+    async (route?: MarketplaceRoute) => {
+      if (!(await confirmDiscardInspectorDraft())) return false;
+      if (route) setMarketplaceRouteState(route);
+      setDestination("marketplace");
+      setInspectorOpen(false);
+      setSidebarCollapsed(false);
+      setThreadExpanded(false);
+      setSidePaneTab("overview");
+      return true;
+    },
+    [confirmDiscardInspectorDraft],
+  );
+
   const openInspector = useCallback((tab?: DesktopInspectorTab) => {
     if (tab) setInspectorTab(tab);
     setInspectorOpen(true);
@@ -153,6 +183,7 @@ export function useDesktopUi(): DesktopUiController {
   return useMemo(
     () => ({
       destination,
+      marketplaceRoute,
       sessionQuery,
       inspectorOpen,
       inspectorTab,
@@ -164,6 +195,8 @@ export function useDesktopUi(): DesktopUiController {
       threadExpanded,
       setDestination,
       navigateTo,
+      openMarketplace,
+      setMarketplaceRoute,
       setSessionQuery,
       openSettings,
       closeSettings,
@@ -185,10 +218,13 @@ export function useDesktopUi(): DesktopUiController {
       inspectorTab,
       sidePaneTab,
       inspectorDirty,
+      marketplaceRoute,
       navigateTo,
+      openMarketplace,
       openInspector,
       openSettings,
       sessionQuery,
+      setMarketplaceRoute,
       settingsOpen,
       settingsInitialSection,
       sidebarCollapsed,

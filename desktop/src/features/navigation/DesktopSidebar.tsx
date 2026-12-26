@@ -23,6 +23,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Store,
   WandSparkles,
   X,
 } from "lucide-react";
@@ -35,6 +36,11 @@ import {
 } from "../../app/projectPresentation";
 import type { Project, Thread } from "../../generated/app-server";
 import type { DesktopDestination } from "../../app/useDesktopUi";
+import {
+  MARKETPLACE_SECTIONS,
+  type MarketplaceRoute,
+  type MarketplaceSection,
+} from "../marketplace/routes";
 import { parseChord } from "../../app/settings/chords";
 import {
   effectiveChord,
@@ -67,6 +73,7 @@ const DESTINATION_GROUPS: ReadonlyArray<{
     label: "Work",
     destinations: [
       { id: "threads", label: "Sessions", icon: MessageSquare },
+      { id: "marketplace", label: "Marketplace", icon: Store },
       { id: "automations", label: "Automations", icon: Sparkles },
       { id: "agents", label: "Agent inbox", icon: Inbox },
       { id: "tasks", label: "Task manager", icon: ClipboardList },
@@ -122,9 +129,12 @@ interface DesktopSidebarProps {
   busy: boolean;
   runtime: SidecarStatus;
   destination: DesktopDestination;
+  /** The active Marketplace sub-view; sub-items render under the single entry. */
+  marketplaceRoute?: MarketplaceRoute;
   settingsOpen: boolean;
   onOpenCommandPalette?(): void;
   onDestination(destination: DesktopDestination): void;
+  onMarketplaceSection?(section: MarketplaceSection): void;
   onOpenSettings(): void;
   onQueryChange(query: string): void;
   onOpenProject(): void;
@@ -194,9 +204,11 @@ export function DesktopSidebar({
   busy,
   runtime,
   destination,
+  marketplaceRoute,
   settingsOpen,
   onOpenCommandPalette,
   onDestination,
+  onMarketplaceSection,
   onOpenSettings,
   onQueryChange,
   onOpenProject,
@@ -436,14 +448,23 @@ export function DesktopSidebar({
                 const Icon = entry.icon;
                 const isCommand = entry.id === "command-palette";
                 const isSettings = entry.id === "settings";
-                const current = isSettings ? settingsOpen : !isCommand && destination === entry.id;
-                return (
+                const isMarketplace = entry.id === "marketplace";
+                const activeSection = marketplaceRoute?.section ?? "hub";
+                const marketplaceOpen = destination === "marketplace";
+                const current = isSettings
+                  ? settingsOpen
+                  : isMarketplace
+                    ? marketplaceOpen && activeSection === "hub"
+                    : !isCommand && destination === entry.id;
+                const button = (
                   <button
                     type="button"
                     key={entry.id}
-                    data-active={current}
+                    data-active={isMarketplace ? marketplaceOpen : current}
                     data-destination={entry.id}
                     aria-current={current ? "page" : undefined}
+                    aria-expanded={isMarketplace ? marketplaceOpen : undefined}
+                    aria-controls={isMarketplace ? "marketplace-subnav" : undefined}
                     aria-keyshortcuts={isCommand ? paletteShortcut : isSettings ? settingsShortcut : undefined}
                     title={isCommand ? `${modKey()}K` : undefined}
                     onClick={() => {
@@ -460,6 +481,37 @@ export function DesktopSidebar({
                         : t(`sidebar.${entry.id}`, entry.label)}
                     {isCommand ? <kbd className={styles.shortcutHint}>{modKey()}K</kbd> : null}
                   </button>
+                );
+                if (!isMarketplace) return button;
+                return (
+                  <div key={entry.id} className={styles.marketplaceGroup}>
+                    {button}
+                    {marketplaceOpen ? (
+                      <div
+                        id="marketplace-subnav"
+                        className={styles.marketplaceSubnav}
+                        role="group"
+                        aria-label={t("sidebar.marketplaceSections", "Marketplace sections")}
+                      >
+                        {MARKETPLACE_SECTIONS.filter((section) => section.id !== "hub").map((section) => {
+                          const active = activeSection === section.id;
+                          return (
+                            <button
+                              key={section.id}
+                              type="button"
+                              className={styles.marketplaceSubitem}
+                              data-marketplace-section={section.id}
+                              data-active={active}
+                              aria-current={active ? "page" : undefined}
+                              onClick={() => onMarketplaceSection?.(section.id)}
+                            >
+                              {t(`sidebar.marketplace.${section.id}`, section.label)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
                 );
               })}
             </section>

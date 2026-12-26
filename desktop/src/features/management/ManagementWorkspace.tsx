@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { lazy, Suspense, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { Project, SkillInfo, Thread } from "../../generated/app-server";
 import type { DesktopDestination } from "../../app/useDesktopUi";
@@ -14,6 +15,15 @@ import { SciencePanelPage } from "../science/SciencePanelPage";
 import { ControlPlanePage } from "../controlplane/ControlPlanePage";
 import { EnterpriseSurfacesPage } from "../enterprise/EnterpriseSurfacesPage";
 import { EvidencePage } from "../evidence/EvidencePage";
+const MarketplaceWorkspace = lazy(() =>
+  import("../marketplace/MarketplaceWorkspace").then((module) => ({
+    default: module.MarketplaceWorkspace,
+  })),
+);
+import {
+  defaultMarketplaceRoute,
+  type MarketplaceRoute,
+} from "../marketplace/routes";
 import { TaskManagerPage } from "../tasks/TaskManagerPage";
 import { taskRootsFromProjects } from "../tasks/taskManagerModel";
 import { WikiPanelPage } from "../wiki/WikiPanelPage";
@@ -27,6 +37,10 @@ interface ManagementWorkspaceProps {
   projects: Project[];
   /** The active session; the wiki is read from its workspace. */
   threadId?: string | null;
+  /** The active Marketplace sub-view and detail target. */
+  marketplaceRoute?: MarketplaceRoute;
+  onMarketplaceRouteChange?(route: MarketplaceRoute): void;
+  onSelectProject?(projectId: string): void;
   onThreadCreated(thread: Thread): void;
   onOpenThread(threadId: string): void;
   onOpenReview?(): void;
@@ -40,12 +54,16 @@ export function ManagementWorkspace({
   project,
   projects,
   threadId = null,
+  marketplaceRoute,
+  onMarketplaceRouteChange,
+  onSelectProject,
   onThreadCreated,
   onOpenThread,
   onOpenReview,
   onCreateSkill,
   onOpenSource,
 }: ManagementWorkspaceProps) {
+  const { t } = useTranslation();
   const wikiClient = useMemo(
     () => createAppServerWikiClient({ runtime, threadId }),
     [runtime, threadId],
@@ -107,6 +125,26 @@ export function ManagementWorkspace({
   }
   if (destination === "evidence") {
     return <EvidencePage />;
+  }
+  if (destination === "marketplace") {
+    return (
+      <Suspense
+        fallback={
+          <div role="status" aria-live="polite">
+            {t("marketplace.workspace.loading", "Loading Marketplace…")}
+          </div>
+        }
+      >
+        <MarketplaceWorkspace
+          runtime={runtime}
+          project={project}
+          projects={projects}
+          route={marketplaceRoute ?? defaultMarketplaceRoute()}
+          onRouteChange={onMarketplaceRouteChange ?? (() => undefined)}
+          onSelectProject={onSelectProject}
+        />
+      </Suspense>
+    );
   }
   return <McpPage runtime={runtime} project={project} />;
 }
