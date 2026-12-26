@@ -148,6 +148,40 @@ describe("MarketplacePanel states", () => {
     expect(client.calls).toEqual(["list", "list", "list"]);
   });
 
+  it("retains reload focus and coalesces repeated activation during a pending catalog read", async () => {
+    const client = new FakeMarketplace();
+    client.entries = [entry];
+    let finishReload!: () => void;
+    const originalList = client.list.bind(client);
+    vi.spyOn(client, "list")
+      .mockImplementationOnce(originalList)
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => { finishReload = resolve; });
+        return originalList();
+      });
+    render(<MarketplacePanel client={client} registry={registry()} />);
+    expect(await screen.findByRole("button", { name: /Review tools/ })).toBeTruthy();
+    await waitFor(() => expect(client.list).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(button("Reload catalog").getAttribute("aria-busy")).toBeNull());
+    const reload = button("Reload catalog");
+    reload.focus();
+    fireEvent.click(reload, { detail: 0 });
+    const pending = button("Reloading catalog…");
+    expect(pending).toBe(reload);
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
+    await waitFor(() => expect(client.list).toHaveBeenCalledTimes(2));
+    fireEvent.click(pending, { detail: 0 });
+    fireEvent.keyDown(pending, { key: "Enter" });
+    fireEvent.keyDown(pending, { key: " " });
+    expect(client.list).toHaveBeenCalledTimes(2);
+    finishReload();
+    await waitFor(() => expect(client.list).toHaveBeenCalledTimes(2));
+    expect(client.calls).toEqual(["list", "list"]);
+    await screen.findByRole("button", { name: "Reload catalog" });
+    expect(document.activeElement).toBe(reload);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("surfaces a catalog read failure instead of pretending it is empty", async () => {
     const client = new FakeMarketplace();
     client.listError = new Error("catalog offline");
@@ -220,7 +254,8 @@ describe("MarketplacePanel detail and install", () => {
     expect(pending.getAttribute("aria-disabled")).toBe("true");
     expect(alert.getAttribute("aria-busy")).toBe("true");
     expect(document.activeElement).toBe(pending);
-    expect(installButton).toHaveProperty("disabled", true);
+    expect(installButton).toHaveProperty("disabled", false);
+    expect(installButton.getAttribute("aria-disabled")).toBe("true");
     finishRetry();
 
     const status = await screen.findByRole("status");
@@ -248,6 +283,7 @@ describe("MarketplacePanel detail and install", () => {
     render(<MarketplacePanel client={client} registry={registry({ installFromManifest: install })} />);
     fireEvent.click(await screen.findByRole("button", { name: /Review tools/ }));
     fireEvent.click(within(await screen.findByRole("article")).getByRole("button", { name: "Install" }));
+    await waitFor(() => expect(install).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole("button", { name: /Other notes/ }));
     await screen.findByRole("heading", { name: "Other notes" });
     release();

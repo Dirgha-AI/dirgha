@@ -67,7 +67,7 @@ export type ThemeName =
   | 'violet-storm' | 'cosmic' | 'nord' | 'ember'
   | 'sakura' | 'obsidian-gold' | 'crimson'
   // Ports from gemini-cli (Apache-2.0). Original colour palettes preserved;
-  // only the token shape was adapted to dirgha's Palette / SemanticColors.
+  // only the token shape was adapted, with secondary text tuned for WCAG AA.
   | 'dracula' | 'github-dark' | 'tokyonight' | 'atom-one-dark' | 'ayu-dark'
   // Google Material 3 surfaces.
   | 'google-light' | 'google-dark'
@@ -280,7 +280,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
     ['#FFFFFF', '#FFFFFF'],
   ),
   midnight: buildPalette(
-    ['#E2E8F0', '#64748B', '#F59E0B'],
+    ['#E2E8F0', '#94A3B8', '#F59E0B'],
     ['#22C55E', '#F59E0B', '#EF4444'],
     ['#8B5CF6', '#475569', '#94A3B8', '#8B5CF6', '#1E293B'],
     '#1E293B',
@@ -296,7 +296,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
     ['#06B6D4', '#7DD3FC'],
   ),
   solarized: buildPalette(
-    ['#EEE8D5', '#657B83', '#CB4B16'],
+    ['#EEE8D5', '#93A1A1', '#CB4B16'],
     ['#859900', '#B58900', '#DC322F'],
     ['#859900', '#586E75', '#93A1A1', '#268BD2', '#073642'],
     '#073642',
@@ -328,7 +328,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
     ['#FF006E', '#FB5607'],
   ),
   nord: buildPalette(
-    ['#ECEFF4', '#4C566A', '#81A1C1'],
+    ['#ECEFF4', '#D8DEE9', '#81A1C1'],
     ['#A3BE8C', '#EBCB8B', '#BF616A'],
     ['#88C0D0', '#4C566A', '#81A1C1', '#88C0D0', '#2E3440'],
     '#2E3440',
@@ -368,12 +368,12 @@ export const PALETTES: Record<ThemeName, Palette> = {
     ['#C10023', '#FF2952'],
   ),
   // ─────────────────────────────────────────────────────────────────
-  // Ports from gemini-cli (Apache-2.0). Original colour palettes
-  // preserved — only the token shape was adapted to dirgha's schema.
+  // Ported palettes retain their visual identity; text.secondary is tuned
+  // where required for WCAG AA on the declared primary terminal surface.
   // Sources: gemini-cli/packages/cli/src/ui/themes/builtin/dark/*.ts
   // ─────────────────────────────────────────────────────────────────
   dracula: buildPalette(
-    ['#a3afb7', '#6272a4', '#ff79c6'],          // text: primary, secondary, accent
+    ['#a3afb7', '#8c9cb8', '#ff79c6'],          // text: primary, secondary, accent
     ['#50fa7b', '#fff783', '#ff5555'],          // status: success, warning, error
     ['#8be9fd', '#6272a4', '#a3afb7', '#ff79c6', '#44475a'], // ui: active, comment, symbol, focus, dark
     '#44475a',                                  // border
@@ -382,7 +382,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
     '#8be9fd',                                  // link
   ),
   'github-dark': buildPalette(
-    ['#c0c4c8', '#6A737D', '#79B8FF'],
+    ['#c0c4c8', '#8B949E', '#79B8FF'],
     ['#85E89D', '#FFAB70', '#F97583'],
     ['#79B8FF', '#6A737D', '#c0c4c8', '#B392F0', '#444c56'],
     '#444c56',
@@ -391,7 +391,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
     '#79B8FF',
   ),
   tokyonight: buildPalette(
-    ['#c0caf5', '#565f89', '#bb9af7'],
+    ['#c0caf5', '#a9b1d6', '#bb9af7'],
     ['#9ece6a', '#e0af68', '#f7768e'],
     ['#7aa2f7', '#565f89', '#a9b1d6', '#bb9af7', '#3b4261'],
     '#3b4261',
@@ -400,7 +400,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
     '#7aa2f7',
   ),
   'atom-one-dark': buildPalette(
-    ['#abb2bf', '#5c6370', '#c678dd'],
+    ['#abb2bf', '#8f9aa8', '#c678dd'],
     ['#98c379', '#e6c07b', '#e06c75'],
     ['#61aeee', '#5c6370', '#abb2bf', '#c678dd', '#3e4451'],
     '#3e4451',
@@ -409,7 +409,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
     '#61aeee',
   ),
   'ayu-dark': buildPalette(
-    ['#aeaca6', '#646A71', '#D2A6FF'],
+    ['#aeaca6', '#8A9199', '#D2A6FF'],
     ['#AAD94C', '#FFB454', '#F26D78'],
     ['#39BAE6', '#646A71', '#aeaca6', '#D2A6FF', '#3D4149'],
     '#3D4149',

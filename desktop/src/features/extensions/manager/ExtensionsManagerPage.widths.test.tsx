@@ -121,7 +121,7 @@ describe.each(WIDTHS)("Extensions manager at %ipx", (width) => {
     await screen.findByText("Review tools");
 
     fireEvent.click(screen.getByRole("button", { name: "Install from manifest" }));
-    expect(screen.getByLabelText("Manifest JSON")).toBeTruthy();
+    await screen.findByLabelText("Manifest JSON");
     expect(screen.getByRole("button", { name: "Install" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
 

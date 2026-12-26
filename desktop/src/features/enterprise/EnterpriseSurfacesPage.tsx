@@ -57,6 +57,7 @@ import {
   type EnterpriseLoader,
   type EnterpriseResource,
 } from "./useEnterpriseResource";
+import { BusyButton } from "../../components/BusyButton";
 import { OperationError } from "../management/OperationError";
 import styles from "./EnterpriseSurfaces.module.css";
 
@@ -454,17 +455,15 @@ function ViewShell<T>({
     <>
       {resource.data !== null ? (
         <div className={styles.viewActions}>
-          <button
+          <BusyButton
             className={styles.secondaryButton}
-            type="button"
-            disabled={resource.phase === "loading"}
-            onClick={resource.reload}
+            busy={resource.phase === "loading"}
+            busyLabel={t("enterprise.refreshing", "Refreshing…")}
+            onAsync={resource.reload}
           >
             <RefreshCw size={13} />
-            {resource.phase === "loading"
-              ? t("enterprise.refreshing", "Refreshing…")
-              : t("enterprise.refresh", "Refresh")}
-          </button>
+            {t("enterprise.refresh", "Refresh")}
+          </BusyButton>
         </div>
       ) : null}
       {resource.stale ? <StaleBanner error={resource.error} onRetry={resource.reload} /> : null}
@@ -506,10 +505,15 @@ function shortHash(value: string): string {
 function providerLabel(
   key: keyof IdentitySnapshot["providers"],
   offered: boolean,
+  translate: (key: string, fallback: string) => string,
 ): string {
-  const name =
-    key === "oidc" ? "SSO (OIDC)" : key === "github" ? "GitHub" : key === "google" ? "Google" : "Password";
-  return `${name}: ${offered ? "offered" : "not offered"}`;
+  const name = key === "password"
+    ? translate("enterprise.identity.passwordProvider", "Password")
+    : key === "oidc" ? "SSO (OIDC)" : key === "github" ? "GitHub" : "Google";
+  const availability = offered
+    ? translate("enterprise.identity.providerOffered", "offered")
+    : translate("enterprise.identity.providerNotOffered", "not offered");
+  return `${name}: ${availability}`;
 }
 
 function IdentityView({ source }: { source: ViewSource }) {
@@ -545,7 +549,7 @@ function IdentityView({ source }: { source: ViewSource }) {
                 <ul className={styles.inlineList}>
                   {(Object.keys(data.providers) as Array<keyof IdentitySnapshot["providers"]>).map(
                     (key) => (
-                      <li key={key}>{providerLabel(key, data.providers[key])}</li>
+                      <li key={key}>{providerLabel(key, data.providers[key], t)}</li>
                     ),
                   )}
                 </ul>
