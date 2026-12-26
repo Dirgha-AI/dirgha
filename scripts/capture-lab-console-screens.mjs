@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Capture the installed local Lab console and run a complete axe sweep at
- * 320, 768 and 1440 px. Raw rule results are committed as JSON evidence.
+ * Capture the installed local Lab console and run axe's default-enabled rules
+ * at 320, 768 and 1440 px. Raw rule results are committed as JSON evidence.
  *
  * Usage:
  *   npm run capture:lab-console
@@ -287,7 +287,13 @@ export async function runCapture({
         { name: "open-signed-report", status: reportStatus === "verified" ? "passed" : "failed", badgeStatus: reportStatus, badgeLabel: reportLabel },
         { name: "check-horizontal-overflow", status: layout.overflow ? "failed" : "passed", ...layout },
         { name: "check-offline-requests", status: externalRequests.length ? "failed" : "passed", externalRequests },
-        { name: "run-full-axe", status: "completed", colorContrastEnabled: true },
+        {
+          name: "run-default-enabled-axe",
+          status: "completed",
+          coverage: "default-enabled",
+          colorContrastEnabled: true,
+          defaultDisabledRulesEvaluated: false,
+        },
         { name: "capture-full-page-screenshot", status: "passed", path: screenshot },
       ];
       const target = {

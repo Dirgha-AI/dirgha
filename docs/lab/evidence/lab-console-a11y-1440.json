@@ -100,9 +100,11 @@
       "externalRequests": []
     },
     {
-      "name": "run-full-axe",
+      "name": "run-default-enabled-axe",
       "status": "completed",
-      "colorContrastEnabled": true
+      "coverage": "default-enabled",
+      "colorContrastEnabled": true,
+      "defaultDisabledRulesEvaluated": false
     },
     {
       "name": "capture-full-page-screenshot",

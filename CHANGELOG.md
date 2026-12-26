@@ -8,8 +8,10 @@
   The root capture workflow builds the local console, repairs its signed fixture
   to use the server's top-level `hmacKey` option, and proves verification through
   both the API and inventory/report badges. Playwright and pinned `axe-core`
-  4.14.1 run the complete axe rule set, including contrast, at 320, 768 and 1440
-  px. Missing axe is a hard failure; any violation, horizontal overflow,
+  4.14.1 run axe's default-enabled rules, including explicitly enabled contrast,
+  at 320, 768 and 1440 px. Default-disabled rules such as `target-size`,
+  `css-orientation-lock` and `p-as-heading` remain unmeasured, not passing.
+  Missing axe is a hard failure; any violation, horizontal overflow,
   external request or signed-fixture failure fails the run. Raw findings,
   incomplete checks, passes and execution metadata are committed per viewport,
   with offline tests covering the dependency failure path and gate registration.

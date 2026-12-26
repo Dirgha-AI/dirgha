@@ -193,10 +193,18 @@ The capture script builds and starts the real local console, generates and
 seals a development HMAC evidence fixture, and proves it through both
 `/api/evidence` and the verified inventory/report badges. It records full-page
 screenshots, fails on page-level horizontal overflow, fails on any non-console
-network request, and runs the complete axe rule set with `color-contrast`
+network request, and runs axe's default-enabled rules with `color-contrast`
 explicitly enabled. `axe-core` is mandatory: a missing module or invalid
 `AXE_PATH` fails before the server or browser starts. Every axe violation is a
 failure regardless of impact.
+
+This is not a complete-rule-set or conformance claim. In axe-core 4.14.1, 90
+rules are enabled by default and 15 are disabled; the committed runs contain
+only the 90 default-enabled rule IDs. Disabled and therefore unmeasured rules
+include WCAG 2.2 AA `target-size`, `css-orientation-lock`, `p-as-heading`, and
+other experimental, AAA or deprecated rules. No passing result is claimed for
+these excluded rules. This capture does not establish `target-size` compliance
+or replace separate real-browser target measurements.
 
 Raw axe results are committed per viewport at
 `docs/lab/evidence/lab-console-a11y-{320,768,1440}.json`. Each document keeps
@@ -205,7 +213,7 @@ target failures, and unabridged `findings`, `incomplete`, `passes` and
 `inapplicable` records. The recorded run on 2026-12-26 used axe-core 4.14.1,
 Playwright 1.66.0 and Chromium 154.0.8037.57:
 
-| Width | Findings | Incomplete | Passes | Overflow / external requests | Target failures |
+| Width | Default-enabled findings | Incomplete | Default-enabled passes | Overflow / external requests | Target failures |
 |---|---:|---:|---:|---|---:|
 | 320 px | 0 | 1 | 53 | none | 0 |
 | 768 px | 0 | 0 | 52 | none | 0 |

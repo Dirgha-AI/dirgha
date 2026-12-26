@@ -95,7 +95,7 @@ test("evidence retains raw findings, incomplete, passes and inapplicable records
     source: { type: "test" },
     tool: { name: "axe-core" },
     browser: { name: "Chromium" },
-    steps: [{ name: "run-full-axe" }],
+    steps: [{ name: "run-default-enabled-axe" }],
     target: { viewport: { width: 320 } },
     axeResult,
   });
@@ -106,7 +106,7 @@ test("evidence retains raw findings, incomplete, passes and inapplicable records
   assert.deepEqual(document.axe, { testEngine: axeResult.testEngine, timestamp: axeResult.timestamp });
 });
 
-test("committed evidence covers all viewports with signed verification and no target failures", () => {
+test("committed evidence recomputes counts and target gates from raw records", () => {
   for (const width of [320, 768, 1440]) {
     const evidence = readJson(`docs/lab/evidence/lab-console-a11y-${width}.json`);
     assert.equal(evidence.source.type, "built-local-console");
@@ -115,15 +115,50 @@ test("committed evidence covers all viewports with signed verification and no ta
     assert.equal(evidence.tool.version, "4.14.1");
     assert.equal(evidence.browser.name, "Chromium");
     assert.ok(evidence.browser.version.length > 0);
-    assert.ok(evidence.steps.some((step) => step.name === "run-full-axe"));
+    const axeStep = evidence.steps.find((step) => step.name === "run-default-enabled-axe");
+    assert.ok(axeStep);
+    assert.equal(axeStep.coverage, "default-enabled");
+    assert.equal(axeStep.colorContrastEnabled, true);
+    assert.equal(axeStep.defaultDisabledRulesEvaluated, false);
     assert.equal(evidence.target.viewport.width, width);
-    assert.equal(evidence.target.verification.api.body.verified, true);
-    assert.equal(evidence.target.verification.api.body.trust, "hmac-sha256-dev");
-    assert.equal(evidence.target.verification.inventorySignedStatus, "verified");
-    assert.equal(evidence.target.verification.reportStatus, "verified");
-    assert.deepEqual(evidence.target.failures, []);
+
     for (const key of ["findings", "incomplete", "passes", "inapplicable"]) {
       assert.ok(Array.isArray(evidence[key]), `${width}px evidence must retain ${key}`);
+    }
+    const recomputedCounts = Object.fromEntries(
+      ["findings", "incomplete", "passes", "inapplicable"].map((key) => [key, evidence[key].length]),
+    );
+    assert.deepEqual(evidence.target.counts, recomputedCounts, `${width}px counts must derive from raw buckets`);
+
+    const overflowStep = evidence.steps.find((step) => step.name === "check-horizontal-overflow");
+    const requestsStep = evidence.steps.find((step) => step.name === "check-offline-requests");
+    assert.ok(overflowStep);
+    assert.ok(requestsStep);
+    const overflow = overflowStep.scrollWidth > overflowStep.viewportWidth;
+    assert.equal(overflowStep.overflow, overflow);
+    assert.equal(overflowStep.status, overflow ? "failed" : "passed");
+    assert.equal(requestsStep.status, requestsStep.externalRequests.length ? "failed" : "passed");
+
+    const verification = evidence.target.verification;
+    assert.equal(verification.api.body.verified, true);
+    assert.equal(verification.api.body.trust, "hmac-sha256-dev");
+    assert.equal(verification.inventorySignedStatus, "verified");
+    assert.equal(verification.reportStatus, "verified");
+    const recomputedFailures = targetFailures({
+      axeResult: { violations: evidence.findings },
+      overflow,
+      externalRequests: requestsStep.externalRequests,
+      verification,
+    });
+    assert.deepEqual(recomputedFailures, [], `${width}px raw records must pass independently`);
+    assert.deepEqual(evidence.target.failures, recomputedFailures, `${width}px summary must match raw-derived failures`);
+
+    if (width === 320) {
+      assert.equal(evidence.incomplete.length, 1);
+      assert.equal(evidence.incomplete[0].id, "color-contrast");
+      assert.equal(evidence.incomplete[0].nodes.length, 5, "320px must retain all five incomplete contrast nodes");
+    } else {
+      assert.equal(evidence.incomplete.length, 0);
     }
   }
 });
