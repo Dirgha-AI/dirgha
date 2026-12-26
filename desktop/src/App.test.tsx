@@ -577,6 +577,16 @@ class TestRuntime implements ClientRuntime {
         };
         return { project: this.projects[index] } as MethodResults[M];
       }
+      case "marketplace/status":
+        return {
+          configured: false,
+          baseUrl: null,
+          reachable: false,
+          simulation: false,
+          checkedAt: "2026-12-26T00:00:00Z",
+          serviceVersion: null,
+          message: "The marketplace service is not configured in this test runtime.",
+        } as MethodResults[M];
       case "settings/read":
         return { settings: this.settingsState } as MethodResults[M];
       case "settings/update": {
@@ -1948,6 +1958,33 @@ describe("desktop command center", () => {
     await waitFor(() =>
       expect(screen.getByText("Local agent ready")).toBeTruthy(),
     );
+  });
+
+  it("opens Marketplace from a deep link and keeps the hash in sync", async () => {
+    window.history.replaceState(null, "", "#/marketplace/wallet/caps");
+    render(<App runtime={new TestRuntime()} />);
+    expect(await screen.findByTestId("marketplace-workspace")).toBeTruthy();
+    expect(await screen.findByTestId("marketplace-blocked")).toBeTruthy();
+    expect(window.location.hash).toBe("#/marketplace/wallet/caps");
+    const navigation = screen.getByRole("navigation", { name: "Dirgha destinations" });
+    const marketplace = within(navigation).getByRole("button", { name: "Marketplace" });
+    expect(marketplace.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      within(navigation).getByRole("button", { name: "Wallet" }).getAttribute("aria-current"),
+    ).toBe("page");
+    window.history.replaceState(null, "", window.location.pathname);
+  });
+
+  it("resolves the six top-level aliases into the single Marketplace entry", async () => {
+    window.history.replaceState(null, "", "#/wallet");
+    render(<App runtime={new TestRuntime()} />);
+    expect(await screen.findByTestId("marketplace-workspace")).toBeTruthy();
+    await waitFor(() => expect(window.location.hash).toBe("#/marketplace/wallet"));
+    const navigation = screen.getByRole("navigation", { name: "Dirgha destinations" });
+    expect(
+      within(navigation).getByRole("button", { name: "Wallet" }).getAttribute("aria-current"),
+    ).toBe("page");
+    window.history.replaceState(null, "", window.location.pathname);
   });
 
   it("migrates legacy deepcode project and thread selections", async () => {
