@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **235**
-- Risky flows: **125**
-- Dry-run covered: **9**
-- Accepted risk: **116** (97 from documented root defaults)
+- Scanned files: **240**
+- Risky flows: **129**
+- Dry-run covered: **11**
+- Accepted risk: **118** (97 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -20,8 +20,10 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | ID | Entry point | Categories | Dry-run | Guard | Test |
 |---|---|---|---|---|---|
 | `cli:agent` | dirgha agent send --dry-run | send | `dry-run` | `planMailboxSend` | `src/state/__tests__/mailbox-dry-run.test.ts` |
+| `cli:jobs` | dirgha jobs: canonical dirgha.job.v1 lifecycle over the Abundance contract or the local simulated adapter | spend | `dry-run` | `requireYes` | `src/cli/subcommands/__tests__/jobs.test.ts` |
 | `cli:spend` | dirgha spend: capped envelope + reserve/commit/release ledger (dry-run by default; --apply writes) | git-write, spend | `(plan at caller)` | `assertRealDispatchAllowed` | `src/spend/__tests__/spend-cli.test.ts` |
 | `cli:stack` | dirgha stack up --dry-run | deploy | `dry-run` | `dryRunPlan` | `src/cli/subcommands/__tests__/stack.test.ts` |
+| `cli:wallet` | dirgha wallet: balance, caps and approvals; cap changes and approvals require the service approval state | spend | `dry-run` | `NEEDS_APPROVAL` | `src/cli/subcommands/__tests__/wallet.test.ts` |
 | `fleet:apply-back` | applyBack (commit + 3way/merge/cherry-pick) | git-write | `dryRun` | `assertRealDispatchAllowed` | `src/fleet/__tests__/apply-back-dry-run.test.ts` |
 | `fleet:runner` | runFleet | dispatch | `dryRun` | `assertRealDispatchAllowed` | `src/fleet/__tests__/runner-dry-run.test.ts` |
 | `gpu:jobs` | registerGPUJob (spend ledger write) | spend | `(plan at caller)` | `assertRealDispatchAllowed` | `src/safety/__tests__/dry-run.test.ts` |
@@ -53,9 +55,10 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:guard` | guard.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:identity` | identity.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:import-agent` | import-agent.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
-| `cli:index` | index.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:index` | subcommand manifest: lazy imports and help metadata for every dirgha command | spend | Subcommand registry only: lazy import thunks and help metadata; it declares no transport, spend or mutation path of its own. | registry-entry |
 | `cli:init` | init.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:integrations` | integrations.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:jobs-cli-common` | shared CLI helpers for jobs/wallet/market/receipts: service resolution, flag parsing and the requireYes gate | spend | Shared helper module only: resolves the mock or HTTP service and parses flags; it declares no transport, spend or mutation path of its own. | registry-entry |
 | `cli:kb` | kb.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:keys` | keys.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:login` | login.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
@@ -67,6 +70,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:policy` | policy.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:pr` | pr.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:receipt` | receipt.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:receipts` | receipts.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:redteam` | dirgha redteam campaign (local throwaway fixture repository) | git-write | The only git write is a local commit in a throwaway fixture repository under the campaign output directory; it never commits or pushes to the caller's repository. The redteam CLI has no dry-run flag yet. | registry-entry |
 | `cli:register` | register.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:release` | release.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |

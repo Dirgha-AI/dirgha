@@ -38,6 +38,10 @@ const REDTEAM_SCOPE_SCHEMA = "dirgha.redteam.scope/1";
 const ARCHIVE_ENTRY_SCHEMA = "dirgha.redteam.archive-entry/1";
 /** `src/mail/types.ts` — MAIL_RECEIPT_PAYLOAD_SCHEMA. */
 const MAIL_RECEIPT_PAYLOAD_SCHEMA = "dirgha.mail.send-receipt-payload/v1";
+/** `src/jobs/schema.ts` — JOB_EXECUTION_RECEIPT_SCHEMA. */
+const JOB_EXECUTION_RECEIPT_SCHEMA = "dirgha.job.execution-receipt/v1";
+/** `src/jobs/schema.ts` — JOB_VERIFICATION_RECEIPT_SCHEMA. */
+const JOB_VERIFICATION_RECEIPT_SCHEMA = "dirgha.job.verification-receipt/v1";
 
 /** Kind used for the signed `dirgha.guard.decision-log.head.v1` pin file. */
 export const GUARD_DECISION_LOG_HEAD_KIND = "guard.decision-log.head" as const;
@@ -288,6 +292,44 @@ const KIND_SPECS: readonly ReceiptKindSpec[] = [
         "approval_status",
         "outcome",
       ]),
+    }),
+  },
+  {
+    kind: "job.execution",
+    title: "Job execution receipt",
+    matches: (payload) => payload.schema === JOB_EXECUTION_RECEIPT_SCHEMA,
+    summarize: (payload) => ({
+      ...pick(payload, [
+        "job_id",
+        "milestone_id",
+        "terms_digest",
+        "worker_principal_id",
+        "worker_party_type",
+        "artifact_digest",
+        "result",
+        "started_at",
+        "ended_at",
+      ]),
+      ...(Array.isArray(payload.authorized_tools)
+        ? { authorized_tool_count: payload.authorized_tools.length }
+        : {}),
+    }),
+  },
+  {
+    kind: "job.verification",
+    title: "Job verification receipt",
+    matches: (payload) => payload.schema === JOB_VERIFICATION_RECEIPT_SCHEMA,
+    summarize: (payload) => ({
+      ...pick(payload, [
+        "job_id",
+        "milestone_id",
+        "terms_digest",
+        "execution_receipt_digest",
+        "decision",
+        "verifier_principal_id",
+        "verified_at",
+      ]),
+      ...(Array.isArray(payload.reasons) ? { reason_count: payload.reasons.length } : {}),
     }),
   },
   {

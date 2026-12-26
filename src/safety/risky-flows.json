@@ -160,6 +160,46 @@
       }
     },
     {
+      "file": "src/cli/subcommands/jobs.ts",
+      "category": "spend",
+      "entryPoint": "dirgha jobs: canonical dirgha.job.v1 lifecycle over the Abundance contract or the local simulated adapter",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "dry-run",
+        "guard": "requireYes",
+        "test": "src/cli/subcommands/__tests__/jobs.test.ts"
+      }
+    },
+    {
+      "file": "src/cli/subcommands/wallet.ts",
+      "category": "spend",
+      "entryPoint": "dirgha wallet: balance, caps and approvals; cap changes and approvals require the service approval state",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "dry-run",
+        "guard": "NEEDS_APPROVAL",
+        "test": "src/cli/subcommands/__tests__/wallet.test.ts"
+      }
+    },
+    {
+      "file": "src/cli/subcommands/jobs-cli-common.ts",
+      "category": "spend",
+      "entryPoint": "shared CLI helpers for jobs/wallet/market/receipts: service resolution, flag parsing and the requireYes gate",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Shared helper module only: resolves the mock or HTTP service and parses flags; it declares no transport, spend or mutation path of its own."
+      }
+    },
+    {
+      "file": "src/cli/subcommands/index.ts",
+      "category": "spend",
+      "entryPoint": "subcommand manifest: lazy imports and help metadata for every dirgha command",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Subcommand registry only: lazy import thunks and help metadata; it declares no transport, spend or mutation path of its own."
+      }
+    },
+    {
       "file": "src/cli/subcommands/redteam.ts",
       "category": "git-write",
       "entryPoint": "dirgha redteam campaign (local throwaway fixture repository)",

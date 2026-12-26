@@ -1,6 +1,6 @@
 {
   "schema": "dirgha.modules.v1",
-  "updatedAt": "2026-12-19",
+  "updatedAt": "2026-12-26",
   "modules": [
     {
       "id": "dirgha",
@@ -71,6 +71,20 @@
       "install": "Bundled with @dirgha/code (dirgha evidence verify)",
       "detect": { "kind": "builtin" },
       "commands": ["dirgha evidence"]
+    },
+    {
+      "id": "jobs",
+      "displayName": "Dirgha Jobs",
+      "repoAlias": "dirgha",
+      "role": "Canonical dirgha.job.v1 work protocol, GPU adapter, public/private projections, job receipts and the jobs/wallet/market/receipts CLI",
+      "status": "built-in",
+      "version": "2.2.8",
+      "source": "package.json (canonical jobs in @dirgha/code)",
+      "verifiedAt": "2026-12-26",
+      "license": "Apache-2.0",
+      "install": "Bundled with @dirgha/code (dirgha jobs --help, dirgha wallet --help, dirgha market --help, dirgha receipts --help)",
+      "detect": { "kind": "builtin" },
+      "commands": ["dirgha jobs", "dirgha wallet", "dirgha market", "dirgha receipts"]
     },
     {
       "id": "pay",
