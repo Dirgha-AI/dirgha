@@ -4,7 +4,7 @@
 
 ### Added
 
-- **Jobs protocol Phase 0–1: `dirgha.job.v1`, GPU adapter, projections and the `jobs`/`wallet`/`market`/`receipts` CLI.**
+- **Jobs protocol Phase 0–1: `dirgha.job.v1`, GPU adapter, projections and the `jobs`/`wallet`/`market`/`receipts` CLI (#489).**
   `src/jobs/` adds the canonical `dirgha.job.v1` job document (closed
   allowlist, RFC 8785 canonicalization, exact minor-unit money, zero-rake
   payment terms, revision chain), a lossless adapter for the existing
