@@ -39,6 +39,10 @@ pub const REDTEAM_SCOPE_SCHEMA: &str = "dirgha.redteam.scope/1";
 pub const ARCHIVE_ENTRY_SCHEMA: &str = "dirgha.redteam.archive-entry/1";
 /// `src/mail/types.ts` — MAIL_RECEIPT_PAYLOAD_SCHEMA.
 pub const MAIL_RECEIPT_PAYLOAD_SCHEMA: &str = "dirgha.mail.send-receipt-payload/v1";
+/// `src/jobs/schema.ts` — JOB_EXECUTION_RECEIPT_SCHEMA.
+pub const JOB_EXECUTION_RECEIPT_SCHEMA: &str = "dirgha.job.execution-receipt/v1";
+/// `src/jobs/schema.ts` — JOB_VERIFICATION_RECEIPT_SCHEMA.
+pub const JOB_VERIFICATION_RECEIPT_SCHEMA: &str = "dirgha.job.verification-receipt/v1";
 
 /// Kind used for the signed `dirgha.guard.decision-log.head.v1` pin file.
 pub const GUARD_DECISION_LOG_HEAD_KIND: &str = "guard.decision-log.head";
@@ -140,6 +144,14 @@ fn mail_send_decision(payload: &Map<String, Value>) -> bool {
 fn mail_send_outcome(payload: &Map<String, Value>) -> bool {
     string_is(payload, "source_schema", MAIL_RECEIPT_PAYLOAD_SCHEMA)
         && payload.contains_key("outcome")
+}
+
+fn job_execution(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "schema", JOB_EXECUTION_RECEIPT_SCHEMA)
+}
+
+fn job_verification(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "schema", JOB_VERIFICATION_RECEIPT_SCHEMA)
 }
 
 /// The registry, in the same order as `KIND_SPECS` in `src/receipts/kinds.ts`.
@@ -330,6 +342,38 @@ static KIND_SPECS: &[ReceiptKindSpec] = &[
         counts: &[],
     },
     ReceiptKindSpec {
+        kind: "job.execution",
+        title: "Job execution receipt",
+        matches: Some(job_execution),
+        pick_fields: &[
+            "job_id",
+            "milestone_id",
+            "terms_digest",
+            "worker_principal_id",
+            "worker_party_type",
+            "artifact_digest",
+            "result",
+            "started_at",
+            "ended_at",
+        ],
+        counts: &[("authorized_tool_count", "authorized_tools")],
+    },
+    ReceiptKindSpec {
+        kind: "job.verification",
+        title: "Job verification receipt",
+        matches: Some(job_verification),
+        pick_fields: &[
+            "job_id",
+            "milestone_id",
+            "terms_digest",
+            "execution_receipt_digest",
+            "decision",
+            "verifier_principal_id",
+            "verified_at",
+        ],
+        counts: &[("reason_count", "reasons")],
+    },
+    ReceiptKindSpec {
         kind: GUARD_DECISION_LOG_HEAD_KIND,
         title: "Guard decision-log head pin",
         matches: None,
@@ -425,6 +469,8 @@ mod tests {
                 "redteam.archive",
                 "mail.send.decision",
                 "mail.send.outcome",
+                "job.execution",
+                "job.verification",
                 "guard.decision-log.head",
                 "decision",
                 "audit",
@@ -478,6 +524,14 @@ mod tests {
                 "mail.send.outcome",
                 json!({"source_schema": MAIL_RECEIPT_PAYLOAD_SCHEMA, "outcome": "sent"}),
             ),
+            (
+                "job.execution",
+                json!({"schema": JOB_EXECUTION_RECEIPT_SCHEMA}),
+            ),
+            (
+                "job.verification",
+                json!({"schema": JOB_VERIFICATION_RECEIPT_SCHEMA}),
+            ),
         ];
         for (kind, payload) in cases {
             assert_eq!(receipt_kind_binding_error(kind, &payload), None, "{kind}");
@@ -500,6 +554,8 @@ mod tests {
             "redteam.archive",
             "mail.send.decision",
             "mail.send.outcome",
+            "job.execution",
+            "job.verification",
         ] {
             assert_eq!(
                 receipt_kind_binding_error(kind, &json!({"unrelated": true})),

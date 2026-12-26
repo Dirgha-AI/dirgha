@@ -20,6 +20,7 @@ cross-checks recorded versions against this repository.
 | `guard` | Dirgha Guard (Lokahi) | `lokahi` | bundled | 1.3.3 | Apache-2.0 | Pinned gate WASM in `@dirgha/code`; standalone source `github.com/Dirgha-AI/lokahi` |
 | `witness` | Dirgha Witness (Hetu) | `hetu` | separate | unknown | Apache-2.0 | Source install from `github.com/Dirgha-AI/Hetu` |
 | `receipts` | Dirgha Receipts | `dirgha` | built-in | 2.2.8 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha evidence verify`) |
+| `jobs` | Dirgha Jobs | `dirgha` | built-in | 2.2.8 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha jobs --help`, `dirgha wallet --help`, `dirgha market --help`, `dirgha receipts --help`) |
 | `pay` | Dirgha Pay (Abundance) | `abundance` | separate | 0.1.1 | Apache-2.0 | Source install from `github.com/Dirgha-AI/abundance` (`abundance` CLI) |
 | `mail` | Dirgha Mail (Machine Mail / MIMP) | `machine-mail` | separate | unknown | MIT OR Apache-2.0 | Source install from `github.com/Dirgha-AI/machine-mail` (`postboxd`) |
 | `scan` | Dirgha Scan (Arniko) | `arniko` | separate | 0.2.3 | Apache-2.0 OR MPL-2.0 | Build from `github.com/Dirgha-AI/arniko` (`pnpm link --global`) |
@@ -48,6 +49,27 @@ How these modules compose is a separate question from what is installed:
 [`architecture/SECURITY-ARCHITECTURE.md`](architecture/SECURITY-ARCHITECTURE.md)
 records the one security plane they plug into as adapters (design goal, with
 the implemented-vs-planned gaps listed honestly).
+
+## Job and marketplace routes
+
+The `jobs` module is the Dirgha side of the zero-rake agentic marketplace
+(`docs/jobs-protocol.md`). It adds no peer registry: canonical `compute`
+provider registration stays with the GPU provider registry, and evidence
+ownership stays with `receipts`. The taxonomy roles and routes:
+
+| Surface | Taxonomy role | CLI | Service routes |
+|---|---|---|---|
+| Jobs/Orders | `workflow` for ordered work, invoking `compute`/`service` executors | `dirgha jobs post\|list\|show\|bid\|accept\|fund\|deliver\|verify\|pay\|dispute`; adapter for `dirgha gpu` | `/api/v1/jobs`, `/api/v1/jobs/{job}`, `/api/v1/jobs/{job}/publish`, `/api/v1/jobs/{job}/bids`, `/api/v1/jobs/{job}/bids/{bid}/accept`, `/api/v1/jobs/{job}/fund`, `/api/v1/jobs/{job}/deliveries`, `/api/v1/jobs/{job}/milestones/{ms}/verify`, `/api/v1/jobs/{job}/milestones/{ms}/release`, `/api/v1/jobs/{job}/milestones/{ms}/dispute`, `/api/v1/jobs/{job}/milestones/{ms}/refund` |
+| Worker marketplace | `control` for admission and worker catalog; `compute` remains provider registration | `dirgha market workers\|providers\|worker show\|reputation` | `/api/v1/workers`, `/api/v1/workers/{worker}`, `/api/v1/workers/{worker}/reputation` |
+| Wallet and job mandates | `economics`, with derived `control` budget views | `dirgha wallet balance\|caps\|approvals` | `/api/v1/wallet/balance`, `/api/v1/wallet/caps`, `/api/v1/wallet/approvals`, `/api/v1/wallet/approvals/{id}/approve`, `/api/v1/wallet/approvals/{id}/deny` |
+| Receipts | `evidence`, correlated with `economics` events and `compute` execution | `dirgha receipts list\|verify\|export`; `dirgha receipt verify` stays canonical | `/api/v1/jobs/{job}/receipts` |
+| Disputes | `workflow` state plus `economics` fund operations; `control` authorization | `dirgha jobs dispute` | `/api/v1/jobs/{job}/milestones/{ms}/dispute`, `/api/v1/jobs/{job}/milestones/{ms}/refund` |
+| Reputation | `discovery` credential/attestation projection, never a payment proof | `dirgha market reputation` | `/api/v1/workers/{worker}/reputation` |
+| Public discovery | `discovery` allowlist projection | `dirgha jobs list --public` | `/api/v1/public/jobs` |
+
+With no service URL configured, the CLI runs a local simulated adapter and
+marks every response `simulated: true`; see `docs/jobs-protocol.md` for the
+schema, projections, receipt kinds and exit codes.
 
 ## Naming and alias policy
 

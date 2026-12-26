@@ -68,6 +68,12 @@ Subcommands:
                                       approval-gated counterexample drafts
   receipt verify --in <file> [--key <pem>] [--trust-store <json>]
                                       Offline-verify canonical receipts/ledgers
+  receipts <list|verify|export> ...   Receipt refs, offline verify alias, export
+  jobs <post|list|show|bid|accept|fund|deliver|verify|pay|dispute> ...
+                                      Canonical dirgha.job.v1 work protocol
+  wallet <balance|caps|approvals> ... Wallet balance, caps and approvals
+  market <workers|providers|worker|reputation> ...
+                                      Worker directory, GPU providers, reputation
   eval <run|gate|report|replay>      Evaluate suites, gate reports, replay trajectories
   compact [sessionId]                 Force-compact a session on disk
   export-session <id> [path|-]        Dump session JSON
