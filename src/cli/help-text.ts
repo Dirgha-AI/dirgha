@@ -82,7 +82,12 @@ Subcommands:
                                       Session lineage tree, JSONL/HTML export
                                       bundles + manifest, share file
   import --from <claude|codex|opencode>  Import an agent session off disk
-  login / logout / setup              Auth + first-run wizard
+  login / logout / setup / auth <login|logout|whoami>
+                                      Auth + first-run wizard
+  connect [options]                   Outbound machine bridge to a Dirgha control plane
+  gateway [--port <n>] [--host <addr>] [--engine typescript|native]
+                                      Loopback gateway for Anthropic/OpenAI-wire agents
+                                      (alias: proxy)
   update [--check] [--yes]            Check for + install latest @dirgha/code
   telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
   savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
@@ -114,6 +119,30 @@ Subcommands:
   web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
                                       cost / ledger), never binds 0.0.0.0
   completion <bash|zsh|fish>          Print a shell completion script (verbs + model ids)
+  ledger <tail|add|...>               Project goal / decision ledger
+  kb <status|ingest|query>            Project knowledge base compiled from docs
+  hardware [--json]                   Detect machine specs and recommend local models
+  state [--session <id>]              Query unified session state (checkpoints, cron)
+  ping                                Send a minimal chat completion and measure latency
+  voice [prompt|--list]               Record, transcribe and optionally send as an ask prompt
+  register [--manifest <path>]        Register this agent from dirgha-agent.yaml
+  node <start|stop>                   Node daemon for clustered/local compute
+  resume [<session-id>] [prompt]      Resume a stored session or open the picker
+  redteam <catalog|self-audit|campaign|verify|archive>
+                                      Offline RedTeam self-audit and campaign tooling
+  teleop verify <bundle>              Verify a teleoperation capture bundle
+  robot <replay|model|verify-receipt> Robot replay, model registry and receipt checks
+  science <verb> [...args]            Launcher for the Dirgha Science engine
+  lab <command> [...args]             Launcher for the Dirgha Lab SDK
+  integrations <command>              Governed third-party integrations
+  agents <status|...>                 Custom agent definitions and background runs
+  stack <resolve|plan|...>            Stack manifest resolution, lockfile and release
+  evidence <export|verify|path|...>   Canonical evidence bundles, dossiers and verification
+  optimize <bench|...>                Performance and optimisation benches
+  support bundle [--out <path>]       Collect a redacted diagnostic support bundle
+  computer [--json]                   Opt-in computer-use bridge (needs native host)
+  pr <open|review|ship|...>           Stacked pull requests and guided diff review
+  audit-codebase [options]            Read-only audit sub-agent per top-level directory
 
 Options:
   -m, --model <id>                    Model id, alias, or unique partial id (default from config)
@@ -153,7 +182,8 @@ Options:
                                       memory, hooks, skills; isolated home
       --offline                       Refuse all network calls (same as
                                       DIRGHA_OFFLINE=1)
-  -h, --help                          This help
+  -h, --help                          This help (also: dirgha help [<verb>])
+  -V, --version                       Print the package version (also: dirgha version)
 
 Accessibility:
   NO_COLOR disables ANSI colour; TERM=dumb implies plain mode.

@@ -208,6 +208,46 @@
 
 ### Fixed
 
+- **CLI help, profiles and receipts now match the docs (SANC-335 drift fixes).**
+  - `dirgha help [<verb>]` and `dirgha version` work like `--help` / `--version`
+    in the launcher and in `dist/cli/main.ts`, before any config or provider
+    load. `dirgha --help` / `docs/CLI-REFERENCE.md` list every subcommand in
+    `SUBCOMMAND_MANIFEST` (including `ledger`, `kb`, `hardware`, `state`,
+    `resume`, `evidence`, `stack`, `gateway`, `proxy`, `connect`, `pr`, `robot`,
+    `science`, `lab` and the rest), and a new drift test fails CI when the
+    help text, manifest or generated reference disagree.
+  - Unknown-verb suggestions come only from canonical command names (no hidden
+    aliases such as `h` or `ui`), and the error now says how to send the word
+    as a prompt (`dirgha ask "…"`).
+  - `dirgha gateway --help` / `dirgha proxy --help` print usage and exit 0
+    instead of starting the server; `GET /health` reports the real package
+    version instead of the stale `2.1.2`.
+  - `dirgha verify --help` lists every accepted flag (`--accept-timeout`,
+    `--retries`, `--json`, …); `dirgha policy sign` / `policy verify` missing a
+    required flag exit 2 (usage) instead of 1; `dirgha policy status` no longer
+    titles itself "2.0".
+  - `dirgha telemetry status` routes its heading through the shared colour
+    helper, so `NO_COLOR=1` and piped output carry no ANSI escapes.
+  - `dirgha policy status` applies the profile presets and the org lock's
+    `profile` and `arniko` fields: locking `profile: enterprise` shows
+    `Profile: enterprise (ORG LOCKED)` with the gate enforced and scanning on,
+    and an explicit weaker `--profile`/`DIRGHA_PROFILE` under the lock exits 1
+    with a policy-lock error. `loadConfig` no longer pins
+    `DEFAULT_MODULES_CONFIG` into every profile, so `--profile team`,
+    `DIRGHA_PROFILE=enterprise` and `modules.*` overrides resolve as designed.
+  - `dirgha receipt verify --in <receipt.json> --key <public.pem>` now verifies
+    the `dirgha.lokahi-trace.v1` trace `dirgha demo --out` writes (hash chain +
+    Ed25519 head signature, failing closed with `public_key_required` when no
+    key is given), and the demo footer names the exact verify command.
+    Docs: `README.md` (`dirgha evidence verify <file>` → `dirgha receipt verify
+    --in … --key …`, new "Build native" section for the `#build-native`
+    remediation anchor), `docs/CLI-REFERENCE.md` (generated),
+    `docs/EXIT-CODES.md`, `docs/receipts.md`, `docs/demo.md`, `docs/getting-started.md`
+    and `llms.txt`. Tests: `src/cli/__tests__/cli-help-drift.test.ts`,
+    `src/cli/__tests__/exit-codes.test.ts`,
+    `src/cli/subcommands/__tests__/policy-status.test.ts`,
+    `src/cli/subcommands/__tests__/telemetry-no-color.test.ts`,
+    `src/cli/subcommands/__tests__/receipt.test.ts`, `bin/dirgha.test.mjs`.
 - **CLI first-run fixes: provider-aware default model, live onboarding
   default, working REPL `/exit`, and honest `models` output.**
   A stored provider key now changes the default model: when no config layer

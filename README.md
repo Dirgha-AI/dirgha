@@ -67,6 +67,16 @@ cd dirgha && npm ci && npm run build
 node scripts/build-standalone.mjs   # optional: build the single-file executable
 ```
 
+### Build native
+
+The optional Rust kernel (`dirgha-native-host`: the MCP stdio server, cockpit, `--self-test` and the native kernel verbs) does not come from the npm install. With Rust stable installed, build it from the checkout:
+
+```bash
+npm run build:native
+```
+
+When the binary is on `PATH` or built in the checkout, the launcher routes kernel verbs to it; without it, the CLI falls back to the portable WebAssembly gate and `dirgha --self-test` reports `PORTABLE_WASM_FALLBACK`.
+
 The desktop client builds from `desktop/` with Tauri. Preview installers for Windows, macOS and Linux are on the releases page and are unsigned.
 
 ## Quick start
@@ -106,7 +116,7 @@ Switch per session with `--profile team`, `--lokahi` or `--arniko`. A managed ma
 - **Remote execution.** A remote host is addressed by a pinned Ed25519 key, so a renamed or replaced host fails closed.
 - **Spend.** A spend intent passes Dirgha Guard and produces a `pay.spend.decision` receipt before any rail is called.
 
-Each decision lands in a receipt: `dirgha.receipt/v1`, Ed25519 over a canonical payload digest, chained to its predecessor, with Merkle checkpoints. `dirgha evidence verify <file>` checks a receipt and its chain with no network.
+Each decision lands in a receipt: `dirgha.receipt/v1`, Ed25519 over a canonical payload digest, chained to its predecessor, with Merkle checkpoints. `dirgha receipt verify --in <receipt.json> --key <public.pem>` checks a receipt, its chain, or a `dirgha.lokahi-trace.v1` trace (the file `dirgha demo --out <dir>` writes) with no network.
 
 ## Modules
 

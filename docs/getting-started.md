@@ -100,7 +100,7 @@ dirgha "find where we parse config files and explain it"
 dirgha                                        # interactive session
 ```
 
-In the interactive session, type `/help` for slash commands.
+In the interactive session, type `/help` for slash commands. From a shell, `dirgha help` prints the command list, `dirgha help <verb>` prints one command's usage, and `dirgha version` prints the installed version.
 
 ## 4. Check what it did
 
