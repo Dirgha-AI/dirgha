@@ -120,6 +120,20 @@
 
 ### Added
 
+- **Unified agent board: `dirgha agents view [--active] [--json]`.**
+  `src/agents/board.ts` builds one read-only snapshot of the background-run
+  dashboard (`~/.dirgha/agents/runs.json`), the custom agent definitions
+  (`.dirgha/agents` and `~/.dirgha/agents`) and the custom commands
+  (`.dirgha/commands` and `~/.dirgha/commands`), with counts for running,
+  queued, done, failed and canceled runs plus definition errors. The text
+  board shows the summary line, the run table with each run's task, each
+  agent's effective tools and each command's arguments; `--active` limits
+  runs to queued/running/stop-requested; `--json` returns
+  `{ counts, runs, agents, commands, errors }`. Read-only: it never starts
+  or stops a run. Tests: `src/agents/__tests__/board.test.ts`,
+  `src/cli/subcommands/__tests__/agents-view.test.ts`; docs in
+  `docs/agents/custom-agents.md`.
+
 - **Desktop: one-click local model setup (hardware check, runtime detection,
   download, default model).** The Models settings page now opens with a
   "Run a model on this computer" card. Native Tauri commands
