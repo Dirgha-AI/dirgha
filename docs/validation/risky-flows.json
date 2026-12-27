@@ -19,7 +19,7 @@
     "riskyFlows": 129,
     "dryRunCovered": 11,
     "acceptedRisk": 118,
-    "acceptedRiskFromDefaults": 97,
+    "acceptedRiskFromDefaults": 96,
     "unclassified": 0
   },
   "flows": [
@@ -198,14 +198,14 @@
       "id": "cli:evidence",
       "file": "src/cli/subcommands/evidence.ts",
       "riskCategories": [
-        "mutation"
+        "spend"
       ],
-      "entryPoint": "evidence.ts module",
+      "entryPoint": "dirgha evidence: export/verify canonical receipts, release dossiers, authority attestations and the G6 receipt bridge (offline; writes only --out)",
       "dryRun": {
         "mode": "accepted-risk",
-        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+        "reason": "Offline evidence CLI: reads local files, verifies signatures and hashes with no network, spend, send, deploy or git-write calls, and writes only the caller's --out path. The critical spend indicator matches only the help text describing the Abundance order/escrow receipt format; no wallet, escrow or payment operation is invoked."
       },
-      "classificationSource": "root-default"
+      "classificationSource": "registry-entry"
     },
     {
       "id": "cli:export-session",

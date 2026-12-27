@@ -1,0 +1,44 @@
+{
+  "schema": "dirgha.decision-receipt/2",
+  "receiptId": "receipt-g6-deny-1",
+  "actionId": "savvy:action:1",
+  "actionDigest": "sha256:86bacb740cc73dd3f808e0ca8b2f2ed3a6bfb6abc65c1bcc918879f9e6fdbe22",
+  "decision": "DENY",
+  "reasonCode": "policy_mismatch",
+  "policy": {
+    "source_action_schema": "savvy.signed-v1",
+    "rule": "deny-click",
+    "policy_version": "2026-12-27"
+  },
+  "approvals": [],
+  "obligations": [],
+  "evidenceRefs": [
+    {
+      "type": "savvy.receipt",
+      "digest": "sha256:85827de286651bcbf311d647239e994f369a2141e11c673b1dc1b906d7e3b169"
+    }
+  ],
+  "outcomeRef": null,
+  "issuedAt": "2026-12-27T00:00:00Z",
+  "issuer": "key:sha256:b2e2865ac8f3ca85f39ab51d8eb76de383ce2287f6ad1bb1f37e30672d471797",
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "dirgha-guard-2026",
+    "value": "SYQUZVZbJUmtkaPOTaObzby52urfgzlGgzAoG-0rKxcFkJMrxFC5O8HCQL4JW0rErQDubtvQICigTsDgMpLvBA"
+  },
+  "fieldDigests": {
+    "schema": "sha256:a2cb54cfa4e1d0eabec6f073dd57a4800ea287a6b4cca9049ea96b2729b23bcb",
+    "receiptId": "sha256:ca8cf42120ec4eec285c2a1d646c422013d68a0a2de3763547e463a791b31b2e",
+    "actionId": "sha256:70381531c25fdef28a22d6b7edb34d657a2d69196c4509ec1669a130a39f4580",
+    "actionDigest": "sha256:24e9ad64f1a3be1d0a9feba9d63d66710d256a7efc2de5754e05bb522894271a",
+    "decision": "sha256:56e92ce82ba116283a70c94fff4e5c5eb302ca0dff6ec4b410a96ece8c229268",
+    "reasonCode": "sha256:51c8c7e73d028313baa099fd82466174518670b9c895efe1d300fbc2ff690444",
+    "policy": "sha256:7945dba4cc58fff9b85cee4e5e865239fa71ca1378c2aad57e1150914de736d0",
+    "approvals": "sha256:65f607d2e00644fbddb419837979e5c33cf8dc8d7bfa2360df0396a6cc837324",
+    "obligations": "sha256:65f607d2e00644fbddb419837979e5c33cf8dc8d7bfa2360df0396a6cc837324",
+    "evidenceRefs": "sha256:1e8e0d76acc80c82b22b05d3fbe8f26664791d264333c6b300977c716ace6651",
+    "outcomeRef": "sha256:aae9e223dcdc02dfd8149da8c25b9536533a7232b0c9137ee6b2cd5c2a2629eb",
+    "issuedAt": "sha256:f96beec72f9191d2faec50ca31273e5cde2fe4c7150c3238f3c98ca71d1c7197",
+    "issuer": "sha256:8758e6e8ad5818d620d8fc82cb0e9d1e9dfe72e16ef9c8ce6b62277adb5cf5a4"
+  }
+}
