@@ -527,6 +527,90 @@ def test_editor_inline_completions_are_opt_in_and_fail_closed_without_model(serv
     assert unavailable["data"]["code"] == "EDITOR_COMPLETION_UNAVAILABLE"
 
 
+def test_dictation_settings_are_user_scoped_and_round_trip(server, tmp_path):
+    rpc(server, "initialize", INITIALIZE_PARAMS)
+    settings = rpc(server, "settings/read")["settings"]
+    assert settings["dictation"] is None
+    assert rpc(server, "dictation/status")["available"] is False
+
+    updated = rpc(
+        server,
+        "settings/update",
+        {
+            "patch": {
+                "dictation": {
+                    "endpoint": "http://127.0.0.1:8000/v1",
+                    "model": "mlx-community/parakeet-tdt-0.6b-v3",
+                    "language": "en",
+                    "apiKeyEnv": "ASR_TOKEN",
+                    "timeoutSeconds": 45,
+                    "maxAudioSeconds": 90,
+                }
+            },
+            "expectedRevision": settings["configRevision"],
+        },
+    )["settings"]
+    assert updated["dictation"] == {
+        "endpoint": "http://127.0.0.1:8000/v1",
+        "model": "mlx-community/parakeet-tdt-0.6b-v3",
+        "language": "en",
+        "apiKeyEnv": "ASR_TOKEN",
+        "timeoutSeconds": 45.0,
+        "maxAudioSeconds": 90,
+    }
+    assert rpc(server, "dictation/status") == {
+        "available": True,
+        "model": "mlx-community/parakeet-tdt-0.6b-v3",
+        "maxAudioSeconds": 90,
+    }
+
+    invalid = rpc_error(
+        server,
+        "settings/update",
+        {
+            "patch": {"dictation": {"endpoint": "ftp://host", "model": "x"}},
+            "expectedRevision": updated["configRevision"],
+        },
+    )
+    assert invalid["data"]["code"] == "INVALID_REQUEST"
+
+    unknown = rpc_error(
+        server,
+        "settings/update",
+        {
+            "patch": {"dictation": {"endpoint": "local", "model": "x", "secret": "y"}},
+            "expectedRevision": updated["configRevision"],
+        },
+    )
+    assert unknown["data"]["code"] == "INVALID_REQUEST"
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    project_id = add_project(server, workspace)["id"]
+    project_scoped = rpc_error(
+        server,
+        "settings/update",
+        {
+            "patch": {"dictation": {"endpoint": "local", "model": "x"}},
+            "scope": "project",
+            "projectId": project_id,
+        },
+    )
+    assert project_scoped["data"]["code"] == "INVALID_REQUEST"
+    assert "user-scoped" in project_scoped["message"]
+
+    disabled = rpc(
+        server,
+        "settings/update",
+        {
+            "patch": {"dictation": None},
+            "expectedRevision": updated["configRevision"],
+        },
+    )["settings"]
+    assert disabled["dictation"] is None
+    assert rpc(server, "dictation/status")["available"] is False
+
+
 def _file_diff(server, thread_id: str, path: str) -> dict:
     files = rpc(server, "git/diff", {"threadId": thread_id, "scope": "all", "path": path})[
         "files"

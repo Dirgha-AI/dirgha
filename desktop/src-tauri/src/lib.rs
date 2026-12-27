@@ -2,6 +2,7 @@ mod agent_mailbox;
 mod browser_bridge;
 mod diagnostics;
 mod extensions;
+mod local_models;
 mod lsp;
 mod notifications;
 mod science_runs;
@@ -447,7 +448,12 @@ pub fn run() {
             browser_bridge::browser_bridge_run_action,
             browser_bridge::browser_bridge_console_entries,
             browser_bridge::browser_bridge_screenshot,
-            browser_bridge::browser_bridge_stop
+            browser_bridge::browser_bridge_stop,
+            local_models::local_hardware,
+            local_models::local_runtime_probe,
+            local_models::local_model_pull,
+            local_models::local_model_pull_cancel,
+            local_models::local_open_install_page
         ])
         .setup(|app| {
             let bridge = Arc::new(RpcBridge::new(app.handle().clone()));
@@ -456,6 +462,7 @@ pub fn run() {
             app.manage(Arc::clone(&lsp));
             app.manage(Arc::new(sso::SsoBroker::new()));
             app.manage(browser_bridge::BrowserBridgeState::default());
+            app.manage(local_models::PullRegistry::default());
             // Reap language servers when the main window closes (an app may
             // keep running with other windows open).
             if let Some(window) = app.get_webview_window("main") {

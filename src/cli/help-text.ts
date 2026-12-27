@@ -22,7 +22,7 @@ Subcommands:
                                       Headless agent with schema-validated JSON/JSONL
                                       output and stable exit codes (--json = stream-json)
   chat "<prompt>"                     Pure LLM call, no tools
-  doctor [--json]                     Environment diagnostics
+  doctor [--json] [--verbose]         Check that Dirgha is ready to use
   status [--json]                     Account / model / providers / sessions
   stats [today|week|month|all]        Usage aggregates
   audit [list|tail|search <q>|export] Local audit log (+ offline export)
