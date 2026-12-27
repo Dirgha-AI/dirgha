@@ -118,6 +118,38 @@
 
 ### Fixed
 
+- **CLI first-run fixes: provider-aware default model, live onboarding
+  default, working REPL `/exit`, and honest `models` output.**
+  A stored provider key now changes the default model: when no config layer
+  chose one, `loadConfig` resolves the default from the authenticated
+  provider (`src/cli/provider-defaults.ts`) — `OPENROUTER_API_KEY` alone
+  defaults to the live free model `nvidia/nemotron-3.5-lightning:free`
+  instead of failing on `DEEPSEEK_API_KEY`. Missing-key errors now name the
+  stored keys and print a ready-to-run `-m <model>` hint. Onboarding
+  validates the OpenRouter default against the live `/models` catalogue
+  (`src/cli/live-catalogue.ts`) and replaces a retired model with a verified
+  live free one; `dirgha setup` uses the same default. The Ink REPL's
+  `/exit`, `/quit` and `/stop` now terminate the process (`process.exit(0)`),
+  `/status` renders one actionable line when the provider key is missing
+  instead of a stack trace, and slash-dispatch stack traces are gated behind
+  `DIRGHA_DEBUG=1`. `dirgha models default --help` prints usage instead of
+  overwriting the default with `--help`; `dirgha models default` prints the
+  resolved model on stdout with provider, key status and source on stderr;
+  `dirgha models list` marks only
+  keyed providers as configured; `models info` knows
+  `nvidia/nemotron-3.5-lightning:free` and flags retired free models as
+  unavailable; `z-ai/*:free` routes to OpenRouter instead of native Z.AI,
+  and `accounts/fireworks/*` routes to Fireworks instead of OpenRouter.
+  Tests: `src/cli/__tests__/provider-defaults.test.ts`,
+  `src/cli/__tests__/live-catalogue.test.ts`,
+  `src/cli/__tests__/default-model-config.test.ts`,
+  `src/cli/subcommands/__tests__/models-first-run.test.ts`,
+  `src/tui/__tests__/ink-exit.test.tsx`, plus additions to
+  `src/cli/__tests__/onboarding.test.ts`,
+  `src/cli/__tests__/first-run-harness.test.ts`,
+  `src/cli/slash/__tests__/observability.test.ts`,
+  `src/cli/slash/__tests__/registry.test.ts` and
+  `src/providers/__tests__/dispatch.test.ts`.
 - **Desktop agent panel finds the npm CLI shim on Windows.**
   `agent_cli` spawned `Command::new("dirgha")`, and `CreateProcess` only
   appends `.exe` to a bare name, so a Windows machine with the npm install

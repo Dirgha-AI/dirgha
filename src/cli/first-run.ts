@@ -24,6 +24,9 @@ import { stdout, stdin } from "node:process";
 import { createInterface } from "node:readline";
 import { saveKey, hydrateEnvFromKeyStore } from "../auth/keystore.js";
 import { defaultTheme, style } from "../tui/theme.js";
+import { PROVIDER_DEFAULTS } from "./provider-defaults.js";
+
+export { PROVIDER_DEFAULTS } from "./provider-defaults.js";
 
 const ENV_KEYS = [
   "OPENROUTER_API_KEY",
@@ -48,25 +51,6 @@ const CONFIG_PATH = join(homedir(), ".dirgha", "config.json");
 
 const OLLAMA_DEFAULT_URL = "http://127.0.0.1:11434/api/tags";
 const OLLAMA_PROBE_TIMEOUT_MS = 400;
-
-// Provider-specific reliable default models. Every id below is an active
-// entry in `src/intelligence/prices.ts` — no speculative `gpt-5-*` ids.
-export const PROVIDER_DEFAULTS: Record<string, string> = {
-  NVIDIA_API_KEY: "moonshotai/kimi-k2.6",
-  OPENROUTER_API_KEY: "qwen/qwen3-coder:free",
-  DEEPSEEK_API_KEY: "deepseek-v4-pro",
-  ANTHROPIC_API_KEY: "claude-sonnet-4-6",
-  OPENAI_API_KEY: "gpt-4o-mini",
-  GEMINI_API_KEY: "gemini-2.5-flash",
-  FIREWORKS_API_KEY: "accounts/fireworks/models/kimi-k2p5",
-  GROQ_API_KEY: "groq/llama-3.3-70b-versatile",
-  MISTRAL_API_KEY: "mistral/mistral-large-latest",
-  COHERE_API_KEY: "cohere/command-a-03-2025",
-  CEREBRAS_API_KEY: "cerebras/qwen-3-coder-480b",
-  PERPLEXITY_API_KEY: "perplexity/sonar",
-  XAI_API_KEY: "grok-4",
-  ZAI_API_KEY: "zai/glm-4.6",
-};
 
 function writeConfigModel(model: string): void {
   try {
