@@ -30,6 +30,7 @@ import { stdin, stdout, stderr } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import type { Subcommand, SubcommandCtx } from './index.js';
 import { parseFlags } from '../flags.js';
+import { runPrReceipt } from './pr-receipt.js';
 import { execCommandRunner } from '../../git/runner.js';
 import { draftPullRequest, submitPullRequest } from '../../git/pr.js';
 import { loadConfig } from '../config.js';
@@ -94,6 +95,9 @@ Commands:
        [--summary=<s>] [--annotations=<file>] [--no-post] [--apply] [--json]
       One command for the PR loop: push -> open -> review -> post. Dry-run by
       default; --apply performs the steps. Never merges.
+  receipt <create|verify|dossier> [options]
+      Signed, offline-verifiable PR receipts (pr.review, pr.merge.decision,
+      pr.dossier). Run 'dirgha pr receipt help'.
 `);
 }
 
@@ -548,6 +552,7 @@ export const prSubcommand: Subcommand = {
     if (sub === 'open') return runOpen(flags, cwd);
     if (sub === 'autofix') return runAutofix(flags, cwd);
     if (sub === 'ship') return runShipCli(flags, cwd);
+    if (sub === 'receipt') return runPrReceipt(positionals.slice(1), flags, cwd);
     stderr.write(`Unknown pr command '${sub}'. Run 'dirgha pr --help'.\n`);
     return 1;
   },
