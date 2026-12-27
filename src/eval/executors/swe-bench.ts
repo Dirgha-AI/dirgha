@@ -187,7 +187,9 @@ export function createSweBenchExecutor(opts: SweBenchExecutorOptions): TaskExecu
       // Capture the agent's work as a patch, then rebuild the tree the way the
       // official harness does: clean base + model patch + test_patch.
       await runGit(['add', '-A'], repoDir);
-      const diff = await runGit(['diff', '--cached', '--binary', 'HEAD'], repoDir);
+      // Diff against base_commit, not HEAD: an agent that committed its work
+      // would otherwise produce an empty patch and lose it on the reset.
+      const diff = await runGit(['diff', '--cached', '--binary', record.base_commit], repoDir);
       const modelPatch = diff.ok ? diff.stdout : '';
       const patchBytes = Buffer.byteLength(modelPatch, 'utf8');
 

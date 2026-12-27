@@ -284,6 +284,47 @@ describe('createSweBenchExecutor', () => {
     expect(await readdir(sandboxParent)).toEqual([]);
   });
 
+  it('keeps the work of an agent that commits its fix', async () => {
+    const entry = record();
+    const datasetPath = await writeDataset([entry]);
+    const committingAgent: TaskExecutor = async (task, context?: TaskContext) => {
+      const cwd = context?.cwd;
+      if (cwd === undefined) throw new Error('agent: missing cwd');
+      await writeFile(join(cwd, 'value.txt'), 'fixed\n', 'utf8');
+      await new Promise<void>((resolve, reject) => {
+        execFile(
+          'git',
+          ['commit', '--quiet', '-am', 'agent fix'],
+          {
+            cwd,
+            env: {
+              ...process.env,
+              GIT_AUTHOR_NAME: 'Agent',
+              GIT_AUTHOR_EMAIL: 'agent@example.invalid',
+              GIT_COMMITTER_NAME: 'Agent',
+              GIT_COMMITTER_EMAIL: 'agent@example.invalid',
+            },
+          },
+          (error) => (error ? reject(error) : resolve()),
+        );
+      });
+      return { result: { taskId: task.id, ok: true, reason: 'agent loop stopped: end_turn', durationMs: 1 } };
+    };
+    const execute = createSweBenchExecutor({
+      model: 'm',
+      records: new Map([[entry.instance_id, entry]]),
+      agentExecutor: committingAgent,
+      repoBase: '',
+      testCommand: TEST_COMMAND,
+      sandboxParent,
+    });
+    const report = await runSweBench({ datasetPath, model: 'm', suite: 'lite', execute });
+    expect(report.passed).toBe(1);
+    expect(report.results[0].reason).toContain('tests: command passed');
+    expect(report.results[0].reason).not.toContain('model patch: 0 bytes');
+    expect(await readdir(sandboxParent)).toEqual([]);
+  });
+
   it('fails the task when the record test_patch does not apply', async () => {
     const entry = record({
       test_patch: 'diff --git a/nope.txt b/nope.txt\n--- a/nope.txt\n+++ b/nope.txt\n@@ -1 +1 @@\n-x\n+y\n',

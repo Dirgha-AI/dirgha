@@ -85,6 +85,7 @@ export interface BenchOptions {
   limit?: number;
   execute: TaskExecutor;
   budget?: EvalBudget;
+  /** Sandbox parent for Terminal-Bench tasks; SWE-bench suites take it on `createSweBenchExecutor`. */
   sandboxParent?: string;
   taskTimeoutMs?: number;
   onProgress?: (done: number, total: number, result: EvalResult) => void;
