@@ -204,13 +204,24 @@ export const verifySubcommand: Subcommand = {
 
     const config = await loadConfig(cwd);
     const { resolveModelAlias } = await import("../../intelligence/prices.js");
-    const rawModel =
+    const explicitModel =
       typeof flags.model === "string"
         ? flags.model
         : typeof flags.m === "string"
           ? flags.m
-          : config.model;
-    const model = resolveModelAlias(rawModel);
+          : undefined;
+    let model: string;
+    if (explicitModel !== undefined) {
+      const { resolveModelFlag } = await import("../model-flag.js");
+      const resolved = resolveModelFlag(explicitModel);
+      if (resolved.error) {
+        stderr.write(`${resolved.error}\n`);
+        return 2;
+      }
+      model = resolved.model;
+    } else {
+      model = resolveModelAlias(config.model);
+    }
     const maxTurns =
       typeof flags["max-turns"] === "string"
         ? Number.parseInt(flags["max-turns"], 10)

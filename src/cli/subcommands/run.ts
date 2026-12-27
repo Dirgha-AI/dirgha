@@ -158,13 +158,28 @@ export const runSubcommand: Subcommand = {
     }
 
     const { resolveModelAlias } = await import("../../intelligence/prices.js");
-    const rawModel =
+    const explicitModel =
       typeof flags.model === "string"
         ? flags.model
         : typeof flags.m === "string"
           ? flags.m
-          : config.model;
-    const model = resolveModelAlias(rawModel);
+          : undefined;
+    let model: string;
+    if (explicitModel !== undefined) {
+      const { resolveModelFlag } = await import("../model-flag.js");
+      const resolved = resolveModelFlag(explicitModel);
+      if (resolved.error) {
+        return writeRunFailure({
+          format,
+          model: explicitModel,
+          code: "MODEL_AMBIGUOUS",
+          message: resolved.error,
+        });
+      }
+      model = resolved.model;
+    } else {
+      model = resolveModelAlias(config.model);
+    }
     const system =
       typeof flags.system === "string"
         ? flags.system
