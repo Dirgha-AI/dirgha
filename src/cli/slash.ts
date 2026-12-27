@@ -11,7 +11,12 @@ import type { ThemeName } from "../tui/theme.js";
 import type { Session, SessionStore } from "../context/session.js";
 import type { Message, Provider, ApprovalBus } from "../kernel/types.js";
 import type { LoopScheduler } from "./loop.js";
-import { PRICES } from "../intelligence/prices.js";
+import { resolveModelAlias } from "../intelligence/prices.js";
+import { buildModelCatalogue } from "../intelligence/model-catalogue.js";
+import {
+  formatAmbiguousModelError,
+  resolveModelSelection,
+} from "../intelligence/model-search.js";
 import type { RoleModelMap } from "../intelligence/role-models.js";
 
 export interface SlashContext {
@@ -95,6 +100,12 @@ export interface SlashContext {
   getApprovalBus?(): ApprovalBus;
   /** Queue a prompt to run as the next agent turn (custom commands). */
   submitPrompt?(prompt: string): void;
+  /**
+   * Open the interactive model picker (type-to-filter). Resolves with the
+   * chosen model id, or null when cancelled. Absent in plain/screen-reader
+   * mode and headless contexts, where `/model` keeps its text output.
+   */
+  pickModel?(): Promise<string | null>;
 }
 
 export type SlashHandler = (
@@ -197,33 +208,35 @@ export function createDefaultSlashRegistry(): SlashRegistry {
     ctx.clear();
     return undefined;
   });
-  registry.register("model", (args, ctx) => {
-    if (args.length === 0)
+  registry.register("model", async (args, ctx) => {
+    if (args.length === 0) {
+      if (ctx.pickModel) {
+        const picked = await ctx.pickModel();
+        if (!picked) return undefined;
+        ctx.setModel(picked);
+        return `Model set to ${picked}`;
+      }
       return `Current model: ${ctx.model}\nUse /models to browse and pick from the catalogue.`;
-    const id = args.join(" ").trim();
-    const exactMatch = PRICES.some((p) => p.model === id);
-    if (exactMatch) {
-      ctx.setModel(id);
-      return `Model set to ${id}`;
     }
-    // Suffix match: pick the longest (most specific) match to avoid
-    // non-determinism when multiple models share the same suffix tail.
-    const suffixCandidates = PRICES.filter((p) => p.model.endsWith("/" + id));
-    if (suffixCandidates.length > 0) {
-      suffixCandidates.sort((a, b) => b.model.length - a.model.length);
-      const best = suffixCandidates[0]!;
-      ctx.setModel(best.model);
-      return `Model set to ${best.model}`;
+    const id = args.join(" ").trim();
+    const res = resolveModelSelection(id, buildModelCatalogue());
+    if (res.kind === "exact" || res.kind === "unique") {
+      ctx.setModel(res.id);
+      return `Model set to ${res.id}`;
+    }
+    if (res.kind === "ambiguous") {
+      return formatAmbiguousModelError(id, res.candidates, res.total);
     }
     // Accept a provider/model-shaped id even when it is not in the local
     // price catalogue; context is preserved and cost is reported as unknown.
     // Bare unknown names stay rejected so typos don't silently change models.
+    const aliased = resolveModelAlias(id);
     if (
-      (id.includes("/") || id.includes(":")) &&
-      /^[A-Za-z0-9][A-Za-z0-9._:@/-]*$/.test(id)
+      (aliased.includes("/") || aliased.includes(":")) &&
+      /^[A-Za-z0-9][A-Za-z0-9._:@/-]*$/.test(aliased)
     ) {
-      ctx.setModel(id);
-      return `Model set to ${id}\nNote: not in the price catalogue — step costs will be reported as unknown.`;
+      ctx.setModel(aliased);
+      return `Model set to ${aliased}\nNote: not in the price catalogue — step costs will be reported as unknown.`;
     }
     return `Invalid model: ${id}. Use /models to see the catalogue.`;
   });

@@ -27,6 +27,12 @@ import { compactionBudgetFor, contextWindowFor, resolveModelAlias } from "../../
 import { resolveRoleModel } from "../../intelligence/role-models.js";
 import { appendStepCost } from "../../intelligence/cost-ledger.js";
 import { persistModelSwitch } from "../../context/model-switch.js";
+import { buildModelCatalogue } from "../../intelligence/model-catalogue.js";
+import {
+  formatAmbiguousModelError,
+  resolveModelSelection,
+} from "../../intelligence/model-search.js";
+import { readRecentModelsSync, recordRecentModel } from "../../intelligence/recent-models.js";
 import { buildAgentHooksFromConfig } from "../../hooks/config-bridge.js";
 import { enforceMode, composeHooks } from "../../context/mode-enforcement.js";
 import {
@@ -69,7 +75,6 @@ import type { SessionStore, Session } from "../../context/session.js";
 import type { DirghaConfig } from "../../cli/config.js";
 import type { SlashRegistry, SlashContext } from "../../cli/slash.js";
 import type { Mode } from "../../context/mode.js";
-import { PRICES } from "../../intelligence/prices.js";
 import { StatusBar } from "./components/StatusBar.js";
 import { StreamingText } from "./components/StreamingText.js";
 import {
@@ -310,6 +315,7 @@ export function App(props: AppProps): React.JSX.Element {
     persistedModelRef.current = currentModel;
     const s = sessionRef.current;
     if (s) void persistModelSwitch(s, from, currentModel).catch(() => undefined);
+    void recordRecentModel(currentModel).catch(() => undefined);
   }, [currentModel]);
   // Inline key entry: set when a provider throws "X_API_KEY is required"
   // (either at model-pick time or when a turn fires). Cleared on save/cancel.
@@ -975,49 +981,33 @@ export function App(props: AppProps): React.JSX.Element {
       if (value.startsWith("/model ")) {
         const rawId = value.slice("/model ".length).trim();
         if (rawId !== "") {
-          // Resolve aliases (e.g. "ring" → "inclusionai/ring-2.6-1t:free")
-          // before matching against the catalogue, mirroring the CLI flag path.
-          const id = resolveModelAlias(rawId);
-          // Exact match first, then suffix fallback — mirrors slash.ts /model handler.
-          const exactMatch = PRICES.find((p) => p.model === id);
-          if (exactMatch) {
-            setCurrentModel(exactMatch.model);
-            const note: TranscriptItem = {
-              kind: "notice",
-              id: randomUUID(),
-              text: `Model set to ${exactMatch.model}`,
-            };
-            setTranscript((prev) => [...prev, note]);
+          // Exact id, alias, or a unique fuzzy/partial id resolves to the
+          // catalogue entry; ambiguous queries list the candidates.
+          const res = resolveModelSelection(rawId, buildModelCatalogue());
+          let notice: string;
+          if (res.kind === "exact" || res.kind === "unique") {
+            setCurrentModel(res.id);
+            notice = `Model set to ${res.id}`;
+          } else if (res.kind === "ambiguous") {
+            notice = formatAmbiguousModelError(rawId, res.candidates, res.total);
           } else {
-            const suffixMatch = PRICES.find((p) => p.model.endsWith("/" + id));
-            if (suffixMatch) {
-              setCurrentModel(suffixMatch.model);
-              const note: TranscriptItem = {
-                kind: "notice",
-                id: randomUUID(),
-                text: `Model set to ${suffixMatch.model}`,
-              };
-              setTranscript((prev) => [...prev, note]);
-            } else if (
+            const id = resolveModelAlias(rawId);
+            if (
               (id.includes("/") || id.includes(":")) &&
               /^[A-Za-z0-9][A-Za-z0-9._:@/-]*$/.test(id)
             ) {
               setCurrentModel(id);
-              const note: TranscriptItem = {
-                kind: "notice",
-                id: randomUUID(),
-                text: `Model set to ${id}\nNote: not in the price catalogue — step costs will be reported as unknown.`,
-              };
-              setTranscript((prev) => [...prev, note]);
+              notice = `Model set to ${id}\nNote: not in the price catalogue — step costs will be reported as unknown.`;
             } else {
-              const note: TranscriptItem = {
-                kind: "notice",
-                id: randomUUID(),
-                text: `Invalid model: ${rawId}. Use /models to see the catalogue.`,
-              };
-              setTranscript((prev) => [...prev, note]);
+              notice = `Invalid model: ${rawId}. Use /models to see the catalogue.`;
             }
           }
+          const note: TranscriptItem = {
+            kind: "notice",
+            id: randomUUID(),
+            text: notice,
+          };
+          setTranscript((prev) => [...prev, note]);
         }
         return;
       }
@@ -1850,6 +1840,10 @@ export function App(props: AppProps): React.JSX.Element {
     }),
     [models, pickerProvider, pickerOrCompany],
   );
+  const recentModels = React.useMemo(
+    () => (overlays.active === "models" ? readRecentModelsSync() : []),
+    [overlays.active],
+  );
   const onPickModel = React.useCallback(
     (id: string): void => {
       handleModelPick(id);
@@ -2024,6 +2018,8 @@ export function App(props: AppProps): React.JSX.Element {
               <ModelPicker
                 models={modelPickerModels}
                 current={currentModel}
+                defaultModel={props.config.model}
+                recentModels={recentModels}
                 onPick={onPickModel}
                 onCancel={onCancelProvider}
               />
@@ -2084,6 +2080,8 @@ export function App(props: AppProps): React.JSX.Element {
             <ModelPicker
               models={modelPickerModels}
               current={currentModel}
+              defaultModel={props.config.model}
+              recentModels={recentModels}
               onPick={onPickModel}
               onCancel={onCancelModel}
             />
@@ -2512,10 +2510,14 @@ function buildProviderEntries(
 }
 
 function defaultModelCatalogue(): ModelEntry[] {
-  return PRICES.map((p) => ({
-    id: p.model,
-    provider: p.provider,
-    tier: tierFromPrice(p.inputPerM),
+  return buildModelCatalogue().map((m) => ({
+    id: m.id,
+    provider: m.provider,
+    label: m.label,
+    tier: tierFromPrice(m.inputPerM),
+    inputPerM: m.inputPerM,
+    outputPerM: m.outputPerM,
+    free: m.free,
   }));
 }
 
