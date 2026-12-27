@@ -43,7 +43,8 @@ const ROOT_DOCS = ["SECURITY.md", "SUPPORT.md", "README.md"];
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "coverage", ".venv"]);
 
 const VULN_CONTEXT = /\b(vulnerab\w*|security report\w*|security disclosure|coordinated disclosure|remediation status|response target\w*)\b/i;
-const RESPONSE_VERB = /\b(acknowledg\w*|triage\w*|respond\w*|response|status update|remediat\w*|patch\w*|fix\w*)\b/i;
+const RESPONSE_VERB = /\b(acknowledg\w*|triage\w*|respond\w*|response|status update|remediat\w*|patches?|patched|patching|fix|fixes|fixed|fixing)\b/i;
+const REGULATORY_CONTEXT = /\b(early[_ ]warning|notification_72h|actively exploited|CRA|Regulation \(EU\) 2024\/2847|report pack|reporting stage|advisory|advisories)\b/i;
 const WINDOW = /\b(\d+)[\s-]*(business days?|working days?|hours?|days?|h|d)\b/gi;
 const ALLOWED = new Set(["48 hours", "14 days"]);
 
@@ -79,43 +80,64 @@ export function listScannedDocs(root = DEFAULT_ROOT) {
   return files.sort();
 }
 
-function sentencesOf(line) {
-  return line
-    .split(/(?<=[.!?])\s+/)
-    .map((sentence) => sentence.trim())
-    .filter(Boolean);
-}
-
-/** Check one document's text. Returns findings without file/line context. */
+/** Check one document's text. Returns findings without file context. */
 export function checkText(text) {
   const findings = [];
   const masked = maskCodeFences(text);
   const lines = masked.split("\n");
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (!line.trim()) continue;
-    for (const sentence of sentencesOf(line)) {
+  let paragraph = [];
+
+  const flush = () => {
+    if (paragraph.length === 0) return;
+    let joined = "";
+    const offsets = [];
+    for (const entry of paragraph) {
+      offsets.push({ start: joined.length, line: entry.line });
+      joined += (joined ? " " : "") + entry.text.trim();
+    }
+    const lineFor = (index) => {
+      let line = offsets[0]?.line ?? 1;
+      for (const offset of offsets) if (offset.start <= index) line = offset.line;
+      return line;
+    };
+    const sentencePattern = /[^.!?]+[.!?]*/g;
+    let match;
+    while ((match = sentencePattern.exec(joined)) !== null) {
+      const sentence = match[0].trim();
+      if (!sentence) continue;
       if (!VULN_CONTEXT.test(sentence) || !RESPONSE_VERB.test(sentence)) continue;
+      if (REGULATORY_CONTEXT.test(sentence)) continue;
       WINDOW.lastIndex = 0;
-      let match;
-      while ((match = WINDOW.exec(sentence)) !== null) {
-        const unit = match[2].toLowerCase();
+      let windowMatch;
+      while ((windowMatch = WINDOW.exec(sentence)) !== null) {
+        const unit = windowMatch[2].toLowerCase();
         const phrase =
           unit.startsWith("business") || unit.startsWith("working")
-            ? `${match[1]} ${unit}`
+            ? `${windowMatch[1]} ${unit}`
             : unit.startsWith("hour") || unit === "h"
-              ? `${match[1]} hours`
-              : `${match[1]} days`;
+              ? `${windowMatch[1]} hours`
+              : `${windowMatch[1]} days`;
         if (ALLOWED.has(phrase)) continue;
         findings.push({
-          line: index + 1,
+          line: lineFor(match.index),
           rule: "conflicting-window",
           message: `vulnerability-response sentence states "${phrase}" instead of the canonical 48 hours / 14 days`,
           excerpt: sentence.slice(0, 160),
         });
       }
     }
+    paragraph = [];
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (!line.trim()) {
+      flush();
+      continue;
+    }
+    paragraph.push({ line: index + 1, text: line });
   }
+  flush();
   return findings;
 }
 

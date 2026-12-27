@@ -4,7 +4,7 @@ How the control-plane on-call rota is filled, handed over and escalated.
 The fillable template is
 [`ops/oncall-rota.template.yaml`](../../ops/oncall-rota.template.yaml).
 
-<!-- evidence: scripts/__tests__/status-page.test.mjs -->
+<!-- evidence: scripts/__tests__/ops-docs.test.mjs -->
 
 ## Coverage today (honest statement)
 
@@ -40,7 +40,7 @@ The fillable template is
 Severity-to-paging map: Sev1 pages primary, secondary and incident commander;
 Sev2 pages primary and secondary; Sev3 pages primary during business hours;
 Sev4 does not page. The severity definitions are in
-[`SLA-SCHEDULE.md`](SLA-SCHEDULE.md#severity-tiers-sev14).
+[`SLA-SCHEDULE.md`](SLA-SCHEDULE.md#severity-tiers-sev1sev4).
 
 ## Weekly handover
 
@@ -72,7 +72,7 @@ Record the handover in the incident log with the date and both names.
 ## Game days
 
 Run one exercise per month from the scenarios in
-[`INCIDENT-RESPONSE-COMMS.md`](INCIDENT-RESPONSE-COMMS.md#tabletop-and-game-day-record):
+[`INCIDENT-RESPONSE-COMMS.md`](INCIDENT-RESPONSE-COMMS.md#12-tabletop-and-game-day-record):
 account compromise, signing-key concern, database loss and restore, status
 page or prober outage, unavailable founder. The database-loss exercise is the
 live kill/restore drill:

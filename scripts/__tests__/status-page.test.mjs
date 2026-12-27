@@ -282,3 +282,66 @@ test("CLI writes index.html and status.json, validates and derives from probes",
   assert.equal(derived.components[0].status, "operational");
   assert.equal(derived.source, "synthetic-probes");
 });
+
+test("sparse coverage is shown as insufficient data, not as uptime", () => {
+  const sparse = buildStatusPage(baseInput({
+    components: [
+      {
+        id: "api-health",
+        name: "Control-plane API health",
+        status: "operational",
+        availability: { observed: 1, target: 0.999, windowDays: 30, errorBudgetRemainingPct: 100, samples: 120, coveragePct: 10 },
+        latency: { p95Ms: 120, targetMs: 1000 },
+        lastSampleAt: "2026-12-27T12:59:00.000Z",
+      },
+    ],
+    slo: { windowDays: 30, availabilityTarget: 0.999, availabilityObserved: 1, errorBudgetRemainingPct: 100, coveragePct: 10, burnRate: 0, state: "healthy" },
+  }));
+  assert.ok(sparse.html.includes("Insufficient data"));
+  assert.ok(sparse.html.includes("10% of the 30-day window"));
+  assert.ok(sparse.html.includes("Window coverage"));
+  const full = buildStatusPage(baseInput({
+    components: [
+      {
+        id: "api-health",
+        name: "Control-plane API health",
+        status: "operational",
+        availability: { observed: 0.9997, target: 0.999, windowDays: 30, errorBudgetRemainingPct: 70, samples: 43200, coveragePct: 100 },
+        latency: { p95Ms: 210, targetMs: 1000 },
+        lastSampleAt: "2026-12-27T12:59:00.000Z",
+      },
+    ],
+  }));
+  assert.ok(full.html.includes("coverage 100%"));
+  assert.ok(!full.html.includes("Insufficient data"));
+});
+
+test("deriveStatusInput carries the configured description and coverage", () => {
+  const config = validateConfig({
+    schema: CONFIG_SCHEMA,
+    service: "Test service",
+    targets: [
+      {
+        id: "api-health",
+        name: "API health",
+        description: "GET /api/v1/health on the hosted control plane",
+        url: "https://example.test/health",
+      },
+    ],
+  });
+  const nowMs = Date.UTC(2026, 11, 27, 13, 0, 0);
+  const state = emptyState(nowMs);
+  for (let index = 0; index < 60; index += 1) {
+    appendSample(state, "api-health", {
+      at: new Date(nowMs - (59 - index) * 60_000).toISOString(),
+      ok: true,
+      status: 200,
+      durationMs: 120,
+    });
+  }
+  const report = evaluateAll(config, state, nowMs);
+  const input = deriveStatusInput({ probeReport: report, config, nowMs });
+  assert.equal(input.components[0].description, "GET /api/v1/health on the hosted control plane");
+  assert.equal(typeof input.components[0].availability.coveragePct, "number");
+  assert.equal(input.slo.coveragePct, input.components[0].availability.coveragePct);
+});

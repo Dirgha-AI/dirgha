@@ -318,3 +318,128 @@ test("CLI exits 0 healthy, 1 on a page alert, 2 on usage errors", async (t) => {
   assert.equal(await main(["--bogus"]), 2);
   assert.equal(await main(["--help"]), 0);
 });
+
+test("validateConfig preserves the target description", () => {
+  const config = validateConfig(baseConfig("https://example.test/health", {
+    targets: [
+      {
+        id: "api-health",
+        name: "API health",
+        description: "GET /api/v1/health on the hosted control plane",
+        url: "https://example.test/health",
+      },
+    ],
+  }));
+  assert.equal(config.targets[0].description, "GET /api/v1/health on the hosted control plane");
+});
+
+test("appendSample keeps out-of-order samples sorted and enforces the sample cap", () => {
+  const state = emptyState(Date.UTC(2026, 11, 1));
+  const startMs = Date.UTC(2026, 11, 1);
+  appendSample(state, "api-health", { at: new Date(startMs + 120_000).toISOString(), ok: true, status: 200, durationMs: 10 });
+  appendSample(state, "api-health", { at: new Date(startMs).toISOString(), ok: true, status: 200, durationMs: 10 });
+  appendSample(state, "api-health", { at: new Date(startMs + 60_000).toISOString(), ok: true, status: 200, durationMs: 10 });
+  const times = state.targets["api-health"].samples.map((sample) => Date.parse(sample.at));
+  assert.deepEqual(times, [startMs, startMs + 60_000, startMs + 120_000]);
+  for (let index = 0; index < 10; index += 1) {
+    appendSample(
+      state,
+      "api-health",
+      { at: new Date(startMs + (180 + index) * 60_000).toISOString(), ok: true, status: 200, durationMs: 10 },
+      { maxSamples: 5 },
+    );
+  }
+  assert.equal(state.targets["api-health"].samples.length, 5);
+  assert.equal(Date.parse(state.targets["api-health"].samples[0].at), startMs + 185 * 60_000);
+});
+
+test("evaluateAll reports unknown when one target has no data and another is healthy", () => {
+  const config = validateConfig({
+    schema: CONFIG_SCHEMA,
+    targets: [
+      { id: "a", name: "A", url: "https://example.test/a" },
+      { id: "b", name: "B", url: "https://example.test/b" },
+    ],
+  });
+  const nowMs = Date.UTC(2026, 11, 1, 12, 0, 0);
+  const state = emptyState(nowMs);
+  appendSample(state, "a", { at: new Date(nowMs).toISOString(), ok: true, status: 200, durationMs: 50 });
+  const report = evaluateAll(config, state, nowMs);
+  assert.equal(report.state, "unknown");
+  assert.equal(report.targets.find((target) => target.targetId === "a").state, "healthy");
+  assert.equal(report.targets.find((target) => target.targetId === "b").state, "unknown");
+});
+
+test("slow-burn and ticket-burn fire on sustained partial errors", () => {
+  const config = validateConfig(baseConfig("https://example.test/health", { windowDays: 3 }));
+  const startMs = Date.UTC(2026, 11, 1);
+  const failedAt = new Set();
+  for (let index = 0; index < 4320; index += 1) if (index % 10 === 0) failedAt.add(index);
+  const series = seriesOf(minuteSamples(4320, { failedAt, startMs }));
+  const result = evaluateTarget(config.targets[0], series, config, startMs + 4319 * 60_000);
+  const ids = new Set(result.alerts.map((alert) => alert.id));
+  assert.ok(ids.has("slow-burn"), "slow-burn should fire at 10% errors");
+  assert.ok(ids.has("ticket-burn"), "ticket-burn should fire at 10% errors");
+  assert.ok(ids.has("budget-exhausted"), "budget-exhausted should fire at 10% errors");
+});
+
+test("latency is a warn when the p95 breach is not sustained in the short window", () => {
+  const config = validateConfig(baseConfig("https://example.test/health"));
+  const startMs = Date.UTC(2026, 11, 1);
+  const slowAt = new Set([100, 101, 102, 119]);
+  const series = seriesOf(minuteSamples(120, { slowAt, startMs }));
+  const result = evaluateTarget(config.targets[0], series, config, startMs + 119 * 60_000);
+  const latency = result.alerts.find((alert) => alert.id === "latency");
+  assert.ok(latency);
+  assert.equal(latency.severity, "warn");
+  assert.equal(latency.slowSamples, 1);
+});
+
+test("stale samples are unknown with a no-data warn", () => {
+  const config = validateConfig(baseConfig("https://example.test/health"));
+  const startMs = Date.UTC(2026, 11, 1);
+  const series = seriesOf(minuteSamples(10, { startMs }));
+  const result = evaluateTarget(config.targets[0], series, config, startMs + 30 * 60_000);
+  assert.equal(result.state, "unknown");
+  assert.deepEqual(result.alerts.map((alert) => alert.id), ["no-data"]);
+});
+
+test("CLI --loop runs several probe rounds and the webhook URL is never echoed", async (t) => {
+  const dir = tempDir(t);
+  let failing = false;
+  const base = await startServer(t, (_request, response) => {
+    response.writeHead(failing ? 503 : 200);
+    response.end("ok");
+  });
+  const configPath = join(dir, "checks.json");
+  const statePath = join(dir, "state.json");
+  writeFileSync(configPath, JSON.stringify(baseConfig(`${base}/health`)));
+  const now = "2026-12-01T12:00:00.000Z";
+  assert.equal(
+    await main(["--config", configPath, "--state", statePath, "--now", now, "--loop", "2", "--interval-seconds", "0.05", "--json"]),
+    0,
+  );
+  const saved = JSON.parse(readFileSync(statePath, "utf8"));
+  assert.equal(saved.targets["api-health"].samples.length, 2);
+
+  failing = true;
+  const chunks = [];
+  const originalWrite = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (chunk) => {
+    chunks.push(String(chunk));
+    return true;
+  };
+  let code;
+  try {
+    code = await main([
+      "--config", configPath, "--state", statePath, "--now", "2026-12-01T12:05:00.000Z",
+      "--loop", "2", "--interval-seconds", "0.05", "--webhook-url", "not a url", "--json",
+    ]);
+  } finally {
+    process.stdout.write = originalWrite;
+  }
+  assert.equal(code, 1);
+  const output = chunks.join("");
+  assert.ok(!output.includes("not a url"), "the webhook URL must not appear in the output");
+  assert.ok(output.includes("webhook delivery failed"));
+});

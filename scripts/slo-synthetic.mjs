@@ -62,6 +62,10 @@ export const DEFAULT_CONFIG = Object.freeze({
   targets: [],
 });
 
+function sleep(ms) {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+}
+
 export class ConfigError extends Error {
   constructor(message) {
     super(message);
@@ -121,6 +125,7 @@ export function validateConfig(config) {
     return {
       id: target.id,
       name: target.name.trim(),
+      description: typeof target.description === "string" ? target.description.trim() : "",
       url: target.url,
       method: typeof target.method === "string" ? target.method.toUpperCase() : "GET",
       expectStatus,
@@ -210,7 +215,15 @@ export function saveState(path, state) {
 export function appendSample(state, targetId, sample, { retentionMs = null, maxSamples = 60000 } = {}) {
   const entry = state.targets[targetId] ?? { samples: [] };
   if (!Array.isArray(entry.samples)) entry.samples = [];
-  entry.samples.push(sample);
+  const at = Date.parse(sample.at);
+  const last = entry.samples.at(-1);
+  if (last === undefined || Date.parse(last.at) <= at) {
+    entry.samples.push(sample);
+  } else {
+    let index = entry.samples.length;
+    while (index > 0 && Date.parse(entry.samples[index - 1].at) > at) index -= 1;
+    entry.samples.splice(index, 0, sample);
+  }
   if (retentionMs !== null) {
     const cutoff = Date.parse(sample.at) - retentionMs;
     let drop = 0;
@@ -492,7 +505,7 @@ export function evaluateAll(config, state, nowMs) {
     ? "degraded"
     : targets.some((target) => target.state === "warn")
       ? "warn"
-      : targets.every((target) => target.state === "unknown")
+      : targets.some((target) => target.state === "unknown")
         ? "unknown"
         : "healthy";
   return {
@@ -533,7 +546,17 @@ export async function notifyWebhook(url, report, { fetchImpl = globalThis.fetch,
 }
 
 function parseArgs(argv) {
-  const options = { config: null, state: null, now: null, probe: true, webhookUrl: null, json: false, help: false };
+  const options = {
+    config: null,
+    state: null,
+    now: null,
+    probe: true,
+    webhookUrl: null,
+    json: false,
+    help: false,
+    loop: 1,
+    intervalSeconds: null,
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--help" || argument === "-h") {
@@ -558,7 +581,15 @@ function parseArgs(argv) {
     else if (argument === "--state") options.state = take("--state");
     else if (argument === "--now") options.now = take("--now");
     else if (argument === "--webhook-url") options.webhookUrl = take("--webhook-url");
-    else throw new ConfigError(`unknown argument: ${argument}`);
+    else if (argument === "--loop") {
+      const parsed = Number(take("--loop"));
+      if (!Number.isInteger(parsed) || parsed < 1) throw new ConfigError("--loop must be a positive integer");
+      options.loop = parsed;
+    } else if (argument === "--interval-seconds") {
+      const parsed = Number(take("--interval-seconds"));
+      if (!Number.isFinite(parsed) || parsed <= 0) throw new ConfigError("--interval-seconds must be a positive number");
+      options.intervalSeconds = parsed;
+    } else throw new ConfigError(`unknown argument: ${argument}`);
   }
   return options;
 }
@@ -566,11 +597,15 @@ function parseArgs(argv) {
 const USAGE = `Usage:
   node scripts/slo-synthetic.mjs --config <config.json> --state <state.json>
                                  [--now <iso>] [--no-probe] [--webhook-url <url>]
+                                 [--loop <n>] [--interval-seconds <s>]
                                  [--json] [--help]
 
 Probes every target in the config, appends the sample to the state file,
 evaluates the SLOs and prints the alert report. A page alert exits 1.
-The webhook URL may also be set with DIRGHA_SLO_WEBHOOK_URL; it is never printed.
+--loop <n> runs n probe rounds spaced by --interval-seconds (default: the
+config intervalSeconds) and saves state after every round, so a scheduled
+job can keep 60-second probe resolution. The webhook URL may also be set with
+DIRGHA_SLO_WEBHOOK_URL; it is never printed.
 
 Exit codes: 0 no page alert, 1 at least one page alert, 2 usage/config error.`;
 
@@ -602,17 +637,36 @@ export async function main(argv = process.argv.slice(2)) {
     process.stderr.write(`slo-synthetic: ${error.message}\n`);
     return 2;
   }
-  const { report, probes } = await runOnce({ config, state, nowMs, probe: options.probe, statePath: options.state });
+  const intervalSeconds = options.intervalSeconds ?? config.intervalSeconds;
+  const rounds = [];
+  let report = null;
+  let probes = [];
+  let pageAlerts = 0;
+  for (let round = 0; round < options.loop; round += 1) {
+    const roundNow = options.now ? nowMs + round * intervalSeconds * 1000 : Date.now();
+    const result = await runOnce({ config, state, nowMs: roundNow, probe: options.probe, statePath: options.state });
+    report = result.report;
+    probes = result.probes;
+    const roundPages = report.alerts.filter((alert) => alert.severity === "page").length;
+    pageAlerts += roundPages;
+    rounds.push({
+      at: report.generatedAt,
+      state: report.state,
+      alerts: report.alerts.map((alert) => alert.id),
+      pageAlerts: roundPages,
+    });
+    if (round < options.loop - 1 && options.probe) await sleep(intervalSeconds * 1000);
+  }
   const webhookUrl = options.webhookUrl ?? process.env.DIRGHA_SLO_WEBHOOK_URL ?? null;
   let notification = null;
   if (webhookUrl && report.alerts.length > 0) {
     try {
       notification = await notifyWebhook(webhookUrl, report);
-    } catch (error) {
-      notification = { ok: false, error: error instanceof Error ? error.message : String(error) };
+    } catch {
+      notification = { ok: false, error: "webhook delivery failed" };
     }
   }
-  const output = { ...report, probes, notification };
+  const output = { ...report, probes, notification, rounds: options.loop > 1 ? rounds : undefined };
   if (options.json) {
     process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
   } else {
@@ -628,7 +682,7 @@ export async function main(argv = process.argv.slice(2)) {
       process.stdout.write(`  [${alert.severity}] ${alert.id}: ${alert.message}\n`);
     }
   }
-  return report.alerts.some((alert) => alert.severity === "page") ? 1 : 0;
+  return pageAlerts > 0 ? 1 : 0;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

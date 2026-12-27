@@ -11,7 +11,10 @@ fonts or images, so it can be hosted on any static host or opened from disk.
 
 - A component with no probe data is **No data** (`unknown`), never
   operational.
-- Periods without samples are shown as no data, not as uptime.
+- Periods without samples are shown as no data, not as uptime: when the
+  recorded series covers less than 80% of the window, the availability cell
+  reads **Insufficient data** with the coverage percentage instead of a
+  percentage that would look like uptime.
 - Resolved incidents come from the recorded incident file only; the generator
   never invents or backfills history.
 - With no incidents recorded, the page says "No incidents recorded in the last
@@ -60,7 +63,8 @@ node scripts/status-page.mjs --check --input status.json
         "target": 0.999,
         "windowDays": 30,
         "errorBudgetRemainingPct": 70,
-        "samples": 43200
+        "samples": 43200,
+        "coveragePct": 100
       },
       "latency": { "p95Ms": 210, "targetMs": 1000 },
       "lastSampleAt": "2026-12-27T12:59:00.000Z"
@@ -71,6 +75,7 @@ node scripts/status-page.mjs --check --input status.json
     "availabilityTarget": 0.999,
     "availabilityObserved": 0.9997,
     "errorBudgetRemainingPct": 70,
+    "coveragePct": 100,
     "burnRate": 0.3,
     "state": "healthy"
   },

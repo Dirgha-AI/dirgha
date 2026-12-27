@@ -5,7 +5,7 @@ customer and status-page communication, and the post-incident review for the
 Dirgha control plane. It is the company-wide plan behind the "first five
 minutes" pilot runbook in [`../pilot-operations.md`](../pilot-operations.md) §7.
 
-<!-- evidence: scripts/__tests__/status-page.test.mjs -->
+<!-- evidence: scripts/__tests__/ops-docs.test.mjs -->
 
 ## 1. Principles
 
@@ -22,7 +22,7 @@ minutes" pilot runbook in [`../pilot-operations.md`](../pilot-operations.md) §7
 ## 2. Severity
 
 Use the Sev1–Sev4 definitions in
-[`SLA-SCHEDULE.md`](SLA-SCHEDULE.md#severity-tiers-sev14). The synthetic probe
+[`SLA-SCHEDULE.md`](SLA-SCHEDULE.md#severity-tiers-sev1sev4). The synthetic probe
 rules in [`SLO-BURN-PLAN.md`](SLO-BURN-PLAN.md#alert-rules) map to severity:
 
 | Signal | Default severity |
@@ -51,9 +51,9 @@ the procedure is [`ONCALL-ROTA.md`](ONCALL-ROTA.md).
 
 ## 4. Detection
 
-- Synthetic probes every 60 seconds (`scripts/slo-synthetic.mjs`) with
-  multi-window burn-rate alerts; a page exits non-zero and posts to the
-  configured webhook.
+- Synthetic probes every 60 seconds (`scripts/slo-synthetic.mjs`, run as a
+  5-round loop every 5 minutes by the scheduled workflow) with multi-window
+  burn-rate alerts; a page exits non-zero and posts to the configured webhook.
 - The control-plane SLO snapshot (`GET /api/v1/observability/slo`) and its
   alert state machine ([`SLO.md`](SLO.md)).
 - The weekly backup/restore drill and the kill/restore drill

@@ -86,4 +86,4 @@ game_day:
     - "database loss and restore"
     - "status page or prober outage"
     - "unavailable founder"
-  record: "docs/operations/INCIDENT-RESPONSE-COMMS.md#tabletop-and-game-day-record"
+  record: "docs/operations/INCIDENT-RESPONSE-COMMS.md#12-tabletop-and-game-day-record"

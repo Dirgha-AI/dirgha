@@ -2,14 +2,14 @@
 
 > **Status: draft.** This is a proposed schedule for a signed enterprise
 > agreement. It is not a public offer and not a commitment today. Current
-> support is best-effort as stated in [`SUPPORT.md`](../../SUPPORT.md); the
-> terms say that service-level agreements exist only in a signed enterprise
-> agreement. 24x7 coverage applies only while a named primary and secondary
-> on-call are staffed ([`ONCALL-ROTA.md`](ONCALL-ROTA.md)).
+> support is best-effort as stated in [`SUPPORT.md`](../../SUPPORT.md); a
+> service-level agreement exists only in a signed enterprise agreement. 24x7
+> coverage applies only while a named primary and secondary on-call are
+> staffed ([`ONCALL-ROTA.md`](ONCALL-ROTA.md)).
 >
 > Machine-readable copy: [`ops/sla-schedule.json`](../../ops/sla-schedule.json).
 
-<!-- evidence: scripts/__tests__/status-page.test.mjs -->
+<!-- evidence: scripts/__tests__/ops-docs.test.mjs -->
 
 ## Severity tiers (Sev1–Sev4)
 
@@ -42,7 +42,8 @@ daily, Sev4 weekly. Enterprise restore targets: Sev1 4 hours, Sev2 8 hours
   a calendar month in UTC.
 - **Measurement:** synthetic checks every 60 seconds from at least one
   external prober (`scripts/slo-synthetic.mjs`, config
-  `ops/synthetic-checks.json`). A probe counts as available when it returns an
+  `ops/synthetic-checks.json`; the scheduled workflow runs a 60-second probe
+  loop every 5 minutes). A probe counts as available when it returns an
   expected HTTP status inside its timeout. The 30-day error budget at 99.9% is
   43.2 minutes; at 99% it is 432 minutes.
 - **Exclusions:** scheduled maintenance announced at least 48 hours ahead (up

@@ -15,7 +15,9 @@
       "description": "GET /api/v1/health on the hosted control plane",
       "url": "https://api.dirgha.ai/api/v1/health",
       "method": "GET",
-      "expectStatus": [200],
+      "expectStatus": [
+        200
+      ],
       "timeoutMs": 5000,
       "slo": {
         "availabilityTarget": 0.999,
@@ -28,12 +30,37 @@
       "description": "GET /api/v1/observability/slo aggregate response",
       "url": "https://api.dirgha.ai/api/v1/observability/slo",
       "method": "GET",
-      "expectStatus": [200],
+      "expectStatus": [
+        200
+      ],
       "timeoutMs": 5000,
       "slo": {
         "availabilityTarget": 0.999,
         "latencyP95Ms": 1000
       }
     }
-  ]
+  ],
+  "burnRate": {
+    "fast": {
+      "longMinutes": 60,
+      "shortMinutes": 5,
+      "threshold": 14.4,
+      "minShortFailures": 2,
+      "severity": "page"
+    },
+    "slow": {
+      "longMinutes": 360,
+      "shortMinutes": 30,
+      "threshold": 6,
+      "minShortFailures": 2,
+      "severity": "page"
+    },
+    "ticket": {
+      "longMinutes": 4320,
+      "shortMinutes": 360,
+      "threshold": 1,
+      "minShortFailures": 2,
+      "severity": "ticket"
+    }
+  }
 }

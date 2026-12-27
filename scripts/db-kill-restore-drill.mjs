@@ -794,11 +794,9 @@ export async function drill(options = {}) {
     summary.writes.lost = lost;
     summary.checks.preBackupWritesPreserved = preserved === preBackup.length;
     summary.checks.postBackupWritesLost = lost === postBackup.length && postBackupSurvived === 0;
-    summary.checks.restoredApiServesPreBackup = preserved === preBackup.length;
 
     summary.measurements.totalMs = Date.now() - startedAt;
     summary.checks.rtoMeasured = summary.measurements.rtoMs > 0;
-    summary.checks.rpoMeasured = summary.measurements.rpoWindowMs >= 0;
 
     summary.status = Object.values(summary.checks).every(Boolean) ? "pass" : "fail";
     if (summary.status === "fail") {

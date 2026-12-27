@@ -90,13 +90,18 @@ reported as not green and exits 1.
   ```
 
   Exit 0 when no page fired, 1 when at least one page fired, 2 on a usage or
-  config error. A webhook URL can be set with `--webhook-url` or
-  `DIRGHA_SLO_WEBHOOK_URL`; the URL is never printed.
-- **Schedule:** `.github/workflows/slo-synthetic.yml` runs every 15 minutes
-  and on demand. It skips honestly unless the repository variable
-  `DIRGHA_SYNTHETIC_ENABLED` is `true`, so no workflow fails before the hosted
-  target is configured. `DIRGHA_SYNTHETIC_CONFIG` can point at another config
-  file; the probe state is carried between runs in the Actions cache.
+  config error. `--loop <n> --interval-seconds <s>` runs several probe rounds
+  in one invocation and saves state after every round. A webhook URL can be
+  set with `--webhook-url` or `DIRGHA_SLO_WEBHOOK_URL`; the URL is never
+  printed.
+- **Schedule:** `.github/workflows/slo-synthetic.yml` runs every 5 minutes
+  and on demand. Each run probes every 60 seconds for 5 rounds
+  (`--loop 5 --interval-seconds 60`, about 4 minutes) so the alert rules keep
+  60-second resolution even though the Actions cron minimum is 5 minutes. It
+  skips honestly unless the repository variable `DIRGHA_SYNTHETIC_ENABLED` is
+  `true`, so no workflow fails before the hosted target is configured.
+  `DIRGHA_SYNTHETIC_CONFIG` can point at another config file; the probe state
+  is carried between runs in the Actions cache.
 - **Status page:** feed the probe report to `scripts/status-page.mjs`
   ([`STATUS-PAGE.md`](STATUS-PAGE.md)).
 - **Escalation:** the alert severity maps to the incident tiers in

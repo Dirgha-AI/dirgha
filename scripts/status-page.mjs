@@ -195,6 +195,7 @@ export function validateStatusInput(input) {
             errorBudgetRemainingPct:
               typeof availability.errorBudgetRemainingPct === "number" ? availability.errorBudgetRemainingPct : null,
             samples: typeof availability.samples === "number" ? availability.samples : null,
+            coveragePct: typeof availability.coveragePct === "number" ? availability.coveragePct : null,
           }
         : null,
       latency: latency
@@ -225,6 +226,7 @@ export function validateStatusInput(input) {
           availabilityObserved: typeof slo.availabilityObserved === "number" ? slo.availabilityObserved : null,
           errorBudgetRemainingPct:
             typeof slo.errorBudgetRemainingPct === "number" ? slo.errorBudgetRemainingPct : null,
+          coveragePct: typeof slo.coveragePct === "number" ? slo.coveragePct : null,
           burnRate: typeof slo.burnRate === "number" ? slo.burnRate : null,
           state: typeof slo.state === "string" ? slo.state : null,
         }
@@ -290,6 +292,7 @@ export function deriveStatusInput({
         windowDays: target.availability?.windowDays ?? null,
         errorBudgetRemainingPct: target.availability?.errorBudgetRemainingPct ?? null,
         samples: target.availability?.samples ?? null,
+        coveragePct: target.availability?.coveragePct ?? null,
       },
       latency: {
         p95Ms: target.latency?.p95Ms ?? null,
@@ -310,6 +313,9 @@ export function deriveStatusInput({
     .map((target) => target.availability.errorBudgetRemainingPct)
     .filter((value) => typeof value === "number");
   const burns = withData.map((target) => target.availability.burnRate).filter((value) => typeof value === "number");
+  const coverages = withData
+    .map((target) => target.availability.coveragePct)
+    .filter((value) => typeof value === "number");
   const slo =
     withData.length === 0
       ? null
@@ -318,6 +324,7 @@ export function deriveStatusInput({
           availabilityTarget: targets.length ? Math.min(...targets) : null,
           availabilityObserved: totalSamples > 0 ? totalOk / totalSamples : null,
           errorBudgetRemainingPct: budgets.length ? Math.min(...budgets) : null,
+          coveragePct: coverages.length ? Math.min(...coverages) : null,
           burnRate: burns.length ? Math.max(...burns) : null,
           state: probeReport.state ?? null,
         };
@@ -418,9 +425,13 @@ export function renderStatusPage(input) {
 
   const componentRows = input.components
     .map((component) => {
+      const coverage = component.availability?.coveragePct;
       const availability = component.availability
-        ? `${formatPercent(component.availability.observed)}` +
-          (component.availability.target !== null ? ` <span class="muted">/ target ${formatPercent(component.availability.target)}</span>` : "")
+        ? typeof coverage === "number" && coverage < 80
+          ? `Insufficient data <span class="muted">(${escapeHtml(String(coverage))}% of the ${escapeHtml(String(component.availability.windowDays ?? "window"))}-day window)</span>`
+          : `${formatPercent(component.availability.observed)}` +
+            (component.availability.target !== null ? ` <span class="muted">/ target ${formatPercent(component.availability.target)}</span>` : "") +
+            (typeof coverage === "number" ? ` <span class="muted">· coverage ${escapeHtml(String(coverage))}%</span>` : "")
         : "No data";
       const latency = component.latency
         ? `${formatMs(component.latency.p95Ms)}` +
@@ -442,6 +453,7 @@ export function renderStatusPage(input) {
       `<dt>Availability target</dt><dd>${formatPercent(input.slo.availabilityTarget)}</dd>` +
       `<dt>Availability observed</dt><dd>${formatPercent(input.slo.availabilityObserved)}</dd>` +
       `<dt>Error budget remaining</dt><dd>${formatPct(input.slo.errorBudgetRemainingPct)}</dd>` +
+      `<dt>Window coverage</dt><dd>${input.slo.coveragePct !== null ? `${escapeHtml(String(input.slo.coveragePct))}%` : "No data"}</dd>` +
       `<dt>Burn rate</dt><dd>${input.slo.burnRate !== null ? `${escapeHtml(String(input.slo.burnRate))}x` : "No data"}</dd>` +
       `<dt>State</dt><dd>${escapeHtml(input.slo.state ?? "unknown")}</dd>` +
       `</dl></section>`

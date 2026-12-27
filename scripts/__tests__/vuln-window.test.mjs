@@ -63,6 +63,12 @@ test("a conflicting 24h/72h window in a vulnerability sentence fails", (t) => {
   assert.ok(conflicts.some((finding) => finding.message.includes("72 hours")));
 });
 
+test("a conflicting window wrapped across lines is still caught", () => {
+  const findings = checkText("Security reports: we acknowledge on business days\nwithin 24 hours and triage within 72 hours.\n");
+  assert.equal(findings.length, 2);
+  assert.equal(findings[0].line, 1);
+});
+
 test("unrelated 24-hour windows are ignored", () => {
   assert.deepEqual(checkText("The daily backup interval is 24 hours and the cache TTL is 24h.\n"), []);
   assert.deepEqual(checkText("Completed idempotency records live for 24h by default.\n"), []);

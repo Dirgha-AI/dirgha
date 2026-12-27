@@ -4,7 +4,7 @@
 dies between backups. It is the recovery exercise behind the RTO/RPO numbers
 in [`SLA-SCHEDULE.md`](SLA-SCHEDULE.md#recovery-posture) and the
 database-loss game day in
-[`INCIDENT-RESPONSE-COMMS.md`](INCIDENT-RESPONSE-COMMS.md#tabletop-and-game-day-record).
+[`INCIDENT-RESPONSE-COMMS.md`](INCIDENT-RESPONSE-COMMS.md#12-tabletop-and-game-day-record).
 
 <!-- evidence: scripts/__tests__/db-kill-restore-drill.test.mjs -->
 
@@ -36,8 +36,8 @@ Environment: one InstaBox sandbox (`sanc-305-ops`), Linux x64, 4 vCPU,
 8,032 MiB RAM, Node v22.23.5, `node:sqlite`, same-host restore, scratch disk.
 Every run passed all checks: `integrityCheck`, `schemaVersionMatch`,
 `rowCountsMatch`, `checksumMatch`, `preBackupWritesPreserved` (5/5),
-`postBackupWritesLost` (10/10), `restoredApiServesPreBackup`,
-`killedBySigkill`.
+`postBackupWritesLost` (10/10), `killedBySigkill`, `backupExitZero`,
+`restoreExitZero`, `rtoMeasured`.
 
 | Database | Rows × bytes | RTO (kill → healthy) | Restore | Backup | RPO window | Lost acked writes |
 |---|---|---:|---:|---:|---:|---:|
@@ -53,7 +53,10 @@ Every run passed all checks: `integrityCheck`, `schemaVersionMatch`,
 1,318); restore median **568 ms**; backup median **724 ms**; RPO window
 median **901 ms**. Every run preserved 5/5 pre-backup acknowledged records
 and lost exactly the 10/10 post-backup acknowledged records, as expected for
-a backup taken before those writes.
+a backup taken before those writes. A later recheck run on the same box
+(after a code-only change, while the box was busier) measured 1,743 ms, so
+treat the same-host RTO for a ~200 MB database as roughly 1.1–1.7 s on this
+class of host.
 
 ## How to read the numbers
 
