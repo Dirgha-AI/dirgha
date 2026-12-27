@@ -56,6 +56,13 @@ describe('review prompt and parsing', () => {
     expect(parseReviewFindings('[]', DIFF)).toEqual([]);
   });
 
+  it('rejects a finding whose line is outside every diff hunk', () => {
+    const outside = JSON.stringify([
+      { file: 'src/a.ts', line: 999, category: 'correctness', severity: 'high', confidence: 0.9, message: 'hallucinated', side: 'new' },
+    ]);
+    expect(() => parseReviewFindings(outside, DIFF)).toThrow(/not inside any diff hunk/);
+  });
+
   it('fails closed on invalid findings and non-JSON output', () => {
     expect(() => parseReviewFindings('not json at all', DIFF)).toThrow(ReviewAdapterError);
     expect(() =>

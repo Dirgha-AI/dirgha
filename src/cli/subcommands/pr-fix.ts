@@ -12,6 +12,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { stdout, stderr } from 'node:process';
 import type { Subcommand, SubcommandCtx } from './index.js';
@@ -46,6 +47,10 @@ Options:
                          (DIRGHA_REVIEW_BASE_URL, DIRGHA_REVIEW_API_KEY, DIRGHA_REVIEW_MODEL).
   --approve <all|ids>    Comma-separated finding ids to approve, or "all".
                          Default: none approved (every proposal is rejected).
+                         Approval is per finding id: the patch applied is the
+                         one the proposer returns at apply time; each dry-run
+                         plan entry prints patch_sha256 so the approved diff
+                         can be compared before --apply.
   --apply                Apply approved patches with git apply and re-review.
                          Requires a model client for the re-review.
   --max-attempts <n>     Maximum proposal/apply rounds per finding (default 3).
@@ -175,7 +180,7 @@ export function createPrFixSubcommand(deps: PrFixDeps = {}): Subcommand {
 
         const apply = flags.apply === true;
         if (!apply) {
-          const plan: Array<{ finding: string; file: string; line: number; severity: string; proposal: FixProposal | null; approved: boolean }> = [];
+          const plan: Array<{ finding: string; file: string; line: number; severity: string; proposal: FixProposal | null; patch_sha256: string | null; approved: boolean }> = [];
           for (const finding of artifact.findings) {
             const proposal = await proposer(finding, { finding, attempt: 1, maxAttempts, artifact });
             plan.push({
@@ -184,6 +189,7 @@ export function createPrFixSubcommand(deps: PrFixDeps = {}): Subcommand {
               line: finding.line,
               severity: finding.severity,
               proposal,
+              patch_sha256: proposal ? createHash('sha256').update(proposal.patch).digest('hex') : null,
               approved: proposal ? isApproved(proposal) : false,
             });
           }
@@ -192,7 +198,7 @@ export function createPrFixSubcommand(deps: PrFixDeps = {}): Subcommand {
           else {
             stdout.write(`Dry run: ${plan.length} finding(s), ${plan.filter((entry) => entry.approved).length} approved (pass --apply to write)\n`);
             for (const entry of plan) {
-              stdout.write(`  ${entry.finding} ${entry.file}:${entry.line} [${entry.severity}] -> ${entry.proposal ? (entry.approved ? 'approved' : 'not approved') : 'no proposal'}\n`);
+              stdout.write(`  ${entry.finding} ${entry.file}:${entry.line} [${entry.severity}] -> ${entry.proposal ? (entry.approved ? 'approved' : 'not approved') : 'no proposal'}${entry.patch_sha256 ? ` (patch sha256 ${entry.patch_sha256.slice(0, 12)})` : ''}\n`);
               if (entry.proposal) stdout.write(formatProposalDiff(entry.proposal));
             }
           }

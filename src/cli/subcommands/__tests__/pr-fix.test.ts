@@ -120,10 +120,11 @@ describe('dirgha pr fix CLI', () => {
         { cwd: directory },
       );
       expect(code).toBe(0);
-      const parsed = JSON.parse(cap.stdout) as { dry_run: boolean; plan: Array<{ approved: boolean }> };
+      const parsed = JSON.parse(cap.stdout) as { dry_run: boolean; plan: Array<{ approved: boolean; patch_sha256: string | null }> };
       expect(parsed.dry_run).toBe(true);
       expect(parsed.plan).toHaveLength(1);
       expect(parsed.plan[0].approved).toBe(true);
+      expect(parsed.plan[0].patch_sha256).toMatch(/^[0-9a-f]{64}$/);
     } finally {
       cap.restore();
     }

@@ -12,6 +12,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseUnifiedDiff } from './diff.js';
 import { buildReviewArtifact } from './review.js';
 import {
   FINDING_CATEGORIES,
@@ -215,13 +216,30 @@ export function parseReviewFindings(text: string, diffText: string): FindingInpu
     };
     findings.push(finding);
   }
-  // Validate against the diff by building the artifact (throws on unknown file/line/category/severity/confidence).
+  // Validate against the diff: file membership, integer line, category,
+  // severity and confidence via the artifact builder, then hunk membership so
+  // a hallucinated line outside every hunk cannot enter a signed artifact.
   try {
     buildReviewArtifact({ diffText, base: 'base', head: 'head', findings });
   } catch (error) {
     throw new ReviewAdapterError(
       `Review model returned an invalid finding: ${error instanceof Error ? error.message : String(error)}`,
     );
+  }
+  const files = parseUnifiedDiff(diffText);
+  for (const finding of findings) {
+    const side = finding.side ?? 'new';
+    const fileEntry = files.find(
+      (entry) => entry.path === finding.file || entry.newPath === finding.file || entry.oldPath === finding.file,
+    );
+    const inHunk = fileEntry?.hunks.some((hunk) =>
+      hunk.lines.some((line) => (side === 'new' ? line.newLine === finding.line : line.oldLine === finding.line)),
+    );
+    if (!inHunk) {
+      throw new ReviewAdapterError(
+        `Review model returned a finding at ${finding.file}:${finding.line}, which is not inside any diff hunk.`,
+      );
+    }
   }
   return findings;
 }

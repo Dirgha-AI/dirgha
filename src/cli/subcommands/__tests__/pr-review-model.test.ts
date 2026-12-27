@@ -153,6 +153,47 @@ describe('dirgha pr review --model', () => {
     expect(verified.ok).toBe(true);
   });
 
+  it('merges human annotations with model findings', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: FINDINGS } }] }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const annotationsPath = join(directory, 'annotations.json');
+    await writeFile(
+      annotationsPath,
+      JSON.stringify([
+        { file: 'src/a.ts', line: 2, category: 'style', severity: 'low', confidence: 0.8, message: 'human note', side: 'new' },
+      ]),
+      'utf8',
+    );
+    const cap = captureOutput();
+    try {
+      const code = await prSubcommand.run(
+        [
+          'review',
+          '--diff',
+          join(directory, 'change.diff'),
+          '--base',
+          'main',
+          '--head',
+          'feat/x',
+          '--model',
+          'model-x',
+          '--annotations',
+          annotationsPath,
+          '--json',
+        ],
+        { cwd: directory },
+      );
+      expect(code).toBe(0);
+      const artifact = JSON.parse(cap.stdout) as { findings: Array<{ message: string; severity: string }> };
+      expect(artifact.findings).toHaveLength(2);
+      expect(artifact.findings.map((finding) => finding.message)).toEqual(expect.arrayContaining(['x changed', 'human note']));
+    } finally {
+      cap.restore();
+    }
+  });
+
   it('fails closed when the model env is not configured', async () => {
     delete process.env.DIRGHA_REVIEW_BASE_URL;
     delete process.env.OPENAI_BASE_URL;

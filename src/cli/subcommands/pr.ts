@@ -313,7 +313,10 @@ async function runReview(
         model: configured.model,
         provider: configured.provider,
       });
-      artifact = reviewed.artifact;
+      artifact =
+        annotations.length > 0
+          ? buildReviewArtifact({ diffText, base, head, findings: [...annotations, ...reviewed.findings] })
+          : reviewed.artifact;
       reviewer = reviewed.reviewer;
     } else {
       artifact = buildReviewArtifact({ diffText, base, head, findings: annotations });
