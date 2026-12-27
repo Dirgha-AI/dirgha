@@ -208,6 +208,7 @@ export function Composer({
   const dictation = useDictation({
     runtime,
     onTranscript: insertAtCaret,
+    refreshKey: JSON.stringify(settings?.dictation ?? null),
   });
   const skillCatalog = useSkillCatalog(runtime, project?.id ?? null);
   const presetCatalog = usePresetCatalog(

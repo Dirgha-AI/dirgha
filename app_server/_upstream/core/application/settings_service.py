@@ -34,7 +34,7 @@ from app_server._upstream.core.providers.catalog import known_model_ids, resolve
 from app_server._upstream.core.providers.registry import PROVIDERS
 from app_server.editor_settings import EditorSettingsError, validate_editor_patch
 
-_ALLOWED_ROOTS = {"agents", "providers", "security", "goal", "editor"}
+_ALLOWED_ROOTS = {"agents", "providers", "security", "goal", "editor", "dictation"}
 _GOAL_FIELDS = {"completionVerifier", "maxRejections"}
 _AGENT_SECTIONS = {"defaults", "planning", "implementation"}
 _AGENT_FIELDS = {
@@ -55,6 +55,14 @@ _AGENT_FIELDS = {
 }
 _PROVIDER_FIELDS = {"apiKey", "apiBase", "extraHeaders"}
 _SECURITY_FIELDS = {"accessPreset", "permissionMode", "permissions", "sandbox"}
+_DICTATION_FIELDS = {
+    "endpoint",
+    "model",
+    "language",
+    "apiKeyEnv",
+    "timeoutSeconds",
+    "maxAudioSeconds",
+}
 
 
 class SettingsService:
@@ -96,6 +104,11 @@ class SettingsService:
         if scope == "project" and "providers" in patch:
             raise InvalidArgumentError(
                 "provider connections and credentials are user-scoped only"
+            )
+        if scope == "project" and "dictation" in patch:
+            raise InvalidArgumentError(
+                "dictation is user-scoped only: a project's config file cannot "
+                "redirect the microphone"
             )
         security = patch.get("security") or {}
         if scope == "project" and security:
@@ -235,6 +248,11 @@ class SettingsService:
             "security": config.security.model_dump(by_alias=True),
             "goal": config.goal.model_dump(by_alias=True),
             "editor": config.editor.model_dump(by_alias=True),
+            "dictation": (
+                config.dictation.model_dump(by_alias=True)
+                if config.dictation is not None
+                else None
+            ),
             "permissionModeExplicit": "permission_mode" in security_fields,
             "userAccessPreset": user_access_preset,
             "projectAccessPreset": project_access_preset,
@@ -281,6 +299,9 @@ class SettingsService:
                 validate_editor_patch(editor)
             except EditorSettingsError as exc:
                 raise InvalidArgumentError(str(exc)) from exc
+        dictation = patch.get("dictation")
+        if dictation is not None:
+            _require_fields(dictation, _DICTATION_FIELDS, "dictation")
         security = patch.get("security")
         if security is not None:
             _require_fields(security, _SECURITY_FIELDS, "security")

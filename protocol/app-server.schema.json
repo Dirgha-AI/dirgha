@@ -6498,6 +6498,17 @@
             "inlineCompletions"
           ]
         },
+        "dictation": {
+          "description": "Voice input for the prompt box: the user-level dictation block, or null when dictation is off.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DictationSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "providers": {
           "type": "array",
           "items": {
@@ -12908,6 +12919,44 @@
       "required": [
         "model",
         "text"
+      ]
+    },
+    "DictationSettings": {
+      "type": "object",
+      "description": "Voice input for the prompt box: the user-level dictation block.",
+      "properties": {
+        "endpoint": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "language": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "apiKeyEnv": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "timeoutSeconds": {
+          "type": "number"
+        },
+        "maxAudioSeconds": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "apiKeyEnv",
+        "endpoint",
+        "language",
+        "maxAudioSeconds",
+        "model",
+        "timeoutSeconds"
       ]
     },
     "Notifications": {
