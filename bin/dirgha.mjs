@@ -836,7 +836,8 @@ Environment:
                              Bearer / x-api-key required for remote binds
 
 Health: GET /health (or /v1/health) on the bound address.
-Exit codes: 0 server stopped, 1 refused to start (port in use, missing build).
+Exit codes: 1 refused to start (port in use, missing build); the server keeps
+running until interrupted.
 `;
 
 async function printTopLevelHelp() {

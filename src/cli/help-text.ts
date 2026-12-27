@@ -142,6 +142,10 @@ Subcommands:
   support bundle [--out <path>]       Collect a redacted diagnostic support bundle
   computer [--json]                   Opt-in computer-use bridge (needs native host)
   pr <open|review|ship|...>           Stacked pull requests and guided diff review
+  hooks <list|test|...>               Inspect and test lifecycle hooks (command and HTTP)
+  work <create|list|update|...>       Native local-first work items for the issue -> PR loop
+  merge check --pr <number> [options] Deterministic merge gate for agent-authored PRs
+  linear-agent <serve|verify>         Linear Agent platform webhook receiver
   audit-codebase [options]            Read-only audit sub-agent per top-level directory
 
 Options:
