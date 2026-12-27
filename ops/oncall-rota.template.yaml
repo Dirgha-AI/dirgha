@@ -1,0 +1,89 @@
+# On-call rota template — Dirgha control plane.
+#
+# Copy to a private operations file (never commit real phone numbers, pager
+# addresses or secrets to this repository). Fill every <placeholder> before a
+# rota week starts. See docs/operations/ONCALL-ROTA.md for the handover,
+# escalation and game-day procedure.
+
+schema: dirgha.oncall-rota/v1
+service: dirgha-control-plane
+timezone: UTC
+updated_at: "<YYYY-MM-DD>"
+
+coverage:
+  business_hours: "09:00-18:00 IST, Monday-Friday"
+  out_of_hours: "best-effort until a named 24x7 rota is staffed"
+  sev1_24x7: false # set true only when primary and secondary are both named for the week
+
+roles:
+  primary:
+    name: "<primary-oncall-name>"
+    contact: "<pager-or-email>"
+    hours: "24x7 for Sev1/Sev2 while staffed; business hours otherwise"
+  secondary:
+    name: "<secondary-oncall-name>"
+    contact: "<pager-or-email>"
+    hours: "escalation after 15 minutes without acknowledgement"
+  incident_commander:
+    name: "<incident-commander-name>"
+    contact: "<pager-or-email>"
+  comms_lead:
+    name: "<comms-lead-name>"
+    contact: "<email>"
+  backup_founder:
+    name: "<backup-founder-name>"
+    contact: "<email>"
+
+escalation:
+  - after_minutes: 0
+    to: primary
+    channel: "<pager>"
+  - after_minutes: 15
+    to: secondary
+    channel: "<pager>"
+  - after_minutes: 30
+    to: incident_commander
+    channel: "<pager>"
+  - after_minutes: 60
+    to: backup_founder
+    channel: "<phone>"
+
+schedule:
+  - week_start: "2026-12-28"
+    primary: "<name>"
+    secondary: "<name>"
+    incident_commander: "<name>"
+    comms_lead: "<name>"
+    notes: "first rota week; confirm pager test on Monday 09:00 IST"
+  - week_start: "2027-01-04"
+    primary: "<name>"
+    secondary: "<name>"
+    incident_commander: "<name>"
+    comms_lead: "<name>"
+    notes: ""
+
+handover:
+  checklist:
+    - "Open incidents and their current status are read out and linked in the incident log"
+    - "Any active maintenance window or change freeze is named"
+    - "Pager test: primary and secondary both acknowledge a test page"
+    - "Access check: control-plane admin token, status-page repo, incident log and backup bundle location are reachable"
+    - "Known gaps: open advisories, degraded components and pending restores are listed"
+  handover_time: "Monday 09:00 IST"
+
+paging:
+  sev1: ["primary", "secondary", "incident_commander"]
+  sev2: ["primary", "secondary"]
+  sev3: ["primary"]
+  sev4: []
+  status_page_update: "comms_lead updates the status page within the customerNotice window in ops/sla-schedule.json"
+
+game_day:
+  cadence: "monthly"
+  scenarios:
+    - "account compromise"
+    - "signing-key concern"
+    - "database loss and restore"
+    - "status page or prober outage"
+    - "unavailable founder"
+  record: "docs/operations/INCIDENT-RESPONSE-COMMS.md#tabletop-and-game-day-record"

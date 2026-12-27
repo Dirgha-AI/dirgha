@@ -1,0 +1,85 @@
+# Scheduled synthetic SLO probes and burn-rate alerts.
+#
+# Runs every 15 minutes when the repository variable DIRGHA_SYNTHETIC_ENABLED
+# is "true"; otherwise it skips honestly (no hosted target is configured in
+# this repository). The probe state is carried between runs in the Actions
+# cache so the multi-window burn-rate rules see a trailing series. A page
+# alert exits 1 and fails the job; the report is uploaded as an artifact.
+# See docs/operations/SLO-BURN-PLAN.md.
+
+name: SLO synthetic checks
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slo-synthetic
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: Synthetic SLO probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Check probe is enabled
+        id: enabled
+        env:
+          ENABLED: ${{ vars.DIRGHA_SYNTHETIC_ENABLED }}
+        run: |
+          if [ "$ENABLED" = "true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping: repository variable DIRGHA_SYNTHETIC_ENABLED is not 'true'; no hosted target is configured."
+          fi
+      - name: Restore probe state
+        if: steps.enabled.outputs.enabled == 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: state
+          key: slo-state-${{ github.run_id }}
+          restore-keys: |
+            slo-state-
+      - name: Run synthetic probe
+        id: probe
+        if: steps.enabled.outputs.enabled == 'true'
+        env:
+          DIRGHA_SLO_WEBHOOK_URL: ${{ secrets.DIRGHA_SLO_WEBHOOK_URL }}
+          CONFIG: ${{ vars.DIRGHA_SYNTHETIC_CONFIG }}
+        run: |
+          mkdir -p state
+          config="${CONFIG:-ops/synthetic-checks.json}"
+          set +e
+          node scripts/slo-synthetic.mjs --config "$config" --state state/slo-state.json --json > probe-report.json
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          cat probe-report.json
+          exit 0
+      - name: Save probe state
+        if: steps.enabled.outputs.enabled == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: state
+          key: slo-state-${{ github.run_id }}
+      - name: Upload probe report
+        if: steps.enabled.outputs.enabled == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: slo-probe-report
+          path: probe-report.json
+          if-no-files-found: warn
+      - name: Fail on page alert
+        if: steps.enabled.outputs.enabled == 'true' && steps.probe.outputs.exit_code != '0'
+        run: |
+          echo "Synthetic SLO probe exited ${{ steps.probe.outputs.exit_code }} (1 = page alert, 2 = usage/config error)."
+          exit 1

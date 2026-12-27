@@ -39,8 +39,8 @@ dirgha doctor --json
 These are best-effort targets, not guarantees:
 
 - **Issues and pull requests:** a first response within **2 working days**.
-- **Security reports:** acknowledgement within **48 hours** and a status update
-  within **14 days**, as described in [`SECURITY.md`](SECURITY.md).
+- **Security reports:** acknowledgement within 48 hours and a remediation
+  status update within 14 days, as described in [`SECURITY.md`](SECURITY.md).
 
 ## Supported versions
 

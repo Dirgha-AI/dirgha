@@ -122,6 +122,10 @@ jobs:
         run: npm ci
       - name: Backup and restore drill
         run: node scripts/backup-restore-drill.mjs --json
+      - name: Ops script tests (SLO, status page, kill/restore drill, vuln window)
+        run: npm run test:ops
+      - name: 30-day synthetic SLO burn simulation
+        run: node scripts/slo-burn-simulate.mjs
       - name: Soak memory self-test
         run: node scripts/soak-memory.mjs --self-test
 
@@ -146,6 +150,8 @@ jobs:
         run: node scripts/check-doc-paths.mjs
       - name: Public docs clean
         run: node scripts/check-public-docs.mjs
+      - name: Vulnerability response window
+        run: node scripts/check-vuln-window.mjs
       - name: Docs and freeze gates
         run: npm run docs:gates
 
