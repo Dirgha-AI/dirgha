@@ -8,7 +8,7 @@
 > audit opinion, or compliance claim of any kind.
 >
 > **Scope note.** This pack describes the repository at the current release
-> (`CHANGELOG.md`: `2.1.15`, 2026-12-16) and the documented surfaces in
+> (`CHANGELOG.md`: `2.2.8`, 2026-12-21) and the documented surfaces in
 > `docs/ARCHITECTURE.md`. Deployment-specific facts (region, sub-processors
 > enabled, retention choices) are chosen by the operator and are covered in
 > `docs/privacy/DATA-RESIDENCY.md` and `docs/deploy/env.md`.
@@ -44,11 +44,13 @@ Boundaries that are explicitly **not** provided (stated, not implied away):
   The transport off the machine is not deployed; the relay runs on loopback
   for the demo. Hosts are identified by Ed25519 key fingerprint, never by
   hostname. (`README.md` "Core capabilities"; `docs/KNOWN-LIMITS.md`.)
-- **Desktop contract gap (contained).** The desktop schema source is not
-  in-tree; the generated types are hand-maintained. At the measured
-  inventory, 15 of 115 declared methods are implemented in the app-server;
-  unimplemented panels must fail honestly, not fabricate data.
-  (`docs/ARCHITECTURE.md` "The caveat"; `docs/PROTOCOL.md`;
+- **Desktop contract (contained).** The desktop contract is
+  `protocol/app-server.schema.json` in-tree, and
+  `desktop/src/generated/app-server.ts` is generated from it. At the measured
+  inventory (2026-12-26), 136 methods are declared, 94 are called by the
+  desktop, 106 are implemented in the app-server, and 0 are delegated to the
+  upstream dispatcher; unimplemented panels must fail honestly, not fabricate
+  data. (`docs/ARCHITECTURE.md` "Desktop contract"; `docs/PROTOCOL.md`;
   `docs/KNOWN-LIMITS.md`.)
 - **Cockpit and gateway listeners.** The cockpit serves `127.0.0.1` with a
   bearer token and sends no cross-origin headers. These listeners process

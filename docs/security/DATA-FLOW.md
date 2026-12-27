@@ -152,7 +152,7 @@ and can be disabled with `DIRGHA_NO_UPDATE_CHECK=1`).
   engine, same ledger). Explicit "Sync to control plane" actions upload
   checkpoints and browser proofs only; there is no automatic/background
   upload — the UI shows honest disconnected/error states otherwise.
-  (`CHANGELOG.md` 2.1.15; `docs/ARCHITECTURE.md`.)
+  (`CHANGELOG.md` 2.2.8; `docs/ARCHITECTURE.md`.)
 - **Stored locally.** Desktop workspace state, workflow artefacts and
   plugin state stay on the machine except through explicitly configured
   providers. (`docs/privacy/PRIVACY_AND_DIAGNOSTICS.md`.)

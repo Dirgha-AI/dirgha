@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `bin/build-native.mjs` — Zero-OOM Pre-Flight Builder for `@dirgha/cli@2.0.0`.
+ * `bin/build-native.mjs` — Zero-OOM Pre-Flight Builder for `@dirgha/code`.
  *
  * Verifies that `extensions/firefox-mv3/lokahi_gate.wasm` is present and valid,
  * and if Cargo is installed locally, ensures `target/release/dirgha-native-host[.exe]` is up to date.
@@ -20,6 +20,8 @@ if (!fs.existsSync(wasmPath)) {
   process.exit(1);
 }
 
+const packageJson = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
+const packageVersion = packageJson.version;
 const wasmSizeKb = (fs.statSync(wasmPath).size / 1024).toFixed(1);
 const exeName = process.platform === "win32" ? "dirgha-native-host.exe" : "dirgha-native-host";
 const releaseBin = path.join(rootDir, "target", "release", exeName);
@@ -28,8 +30,8 @@ const hasReleaseBin = fs.existsSync(releaseBin);
 console.log(
   JSON.stringify(
     {
-      package: "@dirgha/code@2.1.2",
-      version: "2.1.2",
+      package: `@dirgha/code@${packageVersion}`,
+      version: packageVersion,
       wasm_gate_path: "extensions/firefox-mv3/lokahi_gate.wasm",
       wasm_gate_size_kb: Number(wasmSizeKb),
       native_binary_present: hasReleaseBin,
