@@ -758,10 +758,12 @@ let activeSessionId: string = sessionId;
           );
         }
       } catch (err) {
+        const { enrichProviderKeyError } = await import("./provider-defaults.js");
+        const message = err instanceof Error ? err.message : String(err);
         process.stdout.write(
           style(
             currentTheme.danger,
-            `\n[fatal] ${err instanceof Error ? err.message : String(err)}\n`,
+            `\n[fatal] ${enrichProviderKeyError(message)}\n`,
           ),
         );
       } finally {

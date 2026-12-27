@@ -959,6 +959,7 @@ export function App(props: AppProps): React.JSX.Element {
 
       if (value === "/exit" || value === "/quit" || value === "/stop") {
         exit();
+        process.exit(0);
         return;
       }
       if (value === "/clear") {
@@ -1387,21 +1388,28 @@ export function App(props: AppProps): React.JSX.Element {
         }
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const rawMsg = err instanceof Error ? err.message : String(err);
       // Only match provider-key errors, not errors from deep inside the agent
       // loop that happen to contain a similar pattern. The message must start
-      // with the key name and end with "is required" to qualify.
-      const keyMatch = /^([A-Z][A-Z0-9_]+_API_KEY) is required$/.exec(msg);
+      // with the key name and say "is required" (provider messages continue
+      // with setup instructions, so match the prefix rather than the end).
+      const keyMatch =
+        /^([A-Z][A-Z0-9_]+_API_KEY)(?: or [A-Z][A-Z0-9_]+_API_KEY)? is required\b/.exec(
+          rawMsg,
+        );
       if (keyMatch?.[1]) {
         setPendingKey({
           keyName: keyMatch[1],
           retryInput: lastUserPromptRef.current,
         });
       } else {
+        const { enrichProviderKeyError } = await import(
+          "../../cli/provider-defaults.js"
+        );
         projection.appendLive({
           kind: "error",
           id: randomUUID(),
-          message: msg,
+          message: enrichProviderKeyError(rawMsg),
         });
       }
     } finally {
@@ -1563,7 +1571,10 @@ export function App(props: AppProps): React.JSX.Element {
           props.providers.forModel(id);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          const m = /^([A-Z][A-Z0-9_]+_API_KEY) is required$/.exec(msg);
+          const m =
+            /^([A-Z][A-Z0-9_]+_API_KEY)(?: or [A-Z][A-Z0-9_]+_API_KEY)? is required\b/.exec(
+              msg,
+            );
           if (m?.[1]) {
             // Open inline key entry instead of a static hint — the user can
             // paste their key right here without leaving the REPL.

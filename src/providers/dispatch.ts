@@ -121,9 +121,12 @@ const RULES: RoutingRule[] = [
     provider: "xai",
   },
   { match: (id) => id.startsWith("groq/"), provider: "groq" },
+  // `:free` is an OpenRouter-only suffix: z-ai/*:free must fall through to
+  // the OpenRouter catch-all instead of the native Z.AI API.
   {
     match: (id) =>
-      id.startsWith("zai/") || id.startsWith("z-ai/") || id.startsWith("glm/"),
+      !id.endsWith(":free") &&
+      (id.startsWith("zai/") || id.startsWith("z-ai/") || id.startsWith("glm/")),
     provider: "zai",
   },
   // deepseek/ prefix → native DeepSeek API (not OpenRouter)

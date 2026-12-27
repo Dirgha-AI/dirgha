@@ -26,6 +26,8 @@ import {
   startDeviceAuth,
 } from "../../integrations/device-auth.js";
 import { PRICES } from "../../intelligence/prices.js";
+import { PROVIDER_DEFAULTS } from "../provider-defaults.js";
+import { validateOpenRouterDefault } from "../live-catalogue.js";
 import type { Subcommand } from "../subcommands/index.js";
 
 interface ProviderChoice {
@@ -179,7 +181,7 @@ export const DEFAULT_MODEL_PER_PROVIDER: Record<string, string> = {
   openai: "gpt-5",
   gemini: "gemini-2.5-pro",
   nvidia: "deepseek-ai/deepseek-v4-flash",
-  openrouter: "inclusionai/ring-2.6-1t:free",
+  openrouter: PROVIDER_DEFAULTS.OPENROUTER_API_KEY ?? "nvidia/nemotron-3.5-lightning:free",
   fireworks: "accounts/fireworks/models/deepseek-v3",
   dirgha: "deepseek",
   deepseek: "deepseek-v4-pro",
@@ -477,7 +479,7 @@ function modelsForProvider(providerId: string): string[] {
       "hy3",
     ];
   }
-  return PRICES.filter((p) => p.provider === providerId).map((p) => p.model);
+  return PRICES.filter((p) => p.provider === providerId && !p.retired).map((p) => p.model);
 }
 
 async function fetchLocalModels(): Promise<{
@@ -626,7 +628,20 @@ async function pickModel(
     );
     return "auto";
   }
-  const suggested = DEFAULT_MODEL_PER_PROVIDER[provider.id] ?? models[0];
+  let suggested = DEFAULT_MODEL_PER_PROVIDER[provider.id] ?? models[0];
+  if (provider.id === "openrouter") {
+    const validation = await validateOpenRouterDefault({
+      candidate: suggested,
+      apiKey: process.env.OPENROUTER_API_KEY,
+      catalogueIds: models,
+    });
+    if (validation.adjusted) {
+      stdout.write(
+        `  ${style(defaultTheme.muted, `${suggested} is no longer available on OpenRouter — using ${validation.model}`)}\n`,
+      );
+      suggested = validation.model;
+    }
+  }
   const top = models.slice(0, 8);
   // Make sure the suggested model is in the list shown.
   if (suggested !== undefined && !top.includes(suggested))

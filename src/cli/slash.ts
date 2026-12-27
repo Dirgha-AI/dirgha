@@ -163,14 +163,19 @@ export class SlashRegistry {
       const output = await handler!(args, ctx);
       return { handled: true, output };
     } catch (err) {
-      process.stderr.write(
-        `[slash dispatch] /${name} handler threw: ${
-          err instanceof Error ? (err.stack ?? err.message) : String(err)
-        }\n`,
-      );
+      const message = err instanceof Error ? err.message : String(err);
+      // Stack traces corrupt the Ink TUI frame and leak internal paths to
+      // first-time users; only print them when debugging is requested.
+      if (process.env.DIRGHA_DEBUG === "1") {
+        process.stderr.write(
+          `[slash dispatch] /${name} handler threw: ${
+            err instanceof Error ? (err.stack ?? err.message) : String(err)
+          }\n`,
+        );
+      }
       return {
         handled: true,
-        output: `[slash error] ${err instanceof Error ? err.message : String(err)}`,
+        output: `[slash error] ${message}`,
       };
     }
   }

@@ -102,7 +102,7 @@ describe("first-run wizard harness", () => {
     {
       key: "sk-or-v1-w35-fixture",
       envVar: "OPENROUTER_API_KEY",
-      model: "qwen/qwen3-coder:free",
+      model: "nvidia/nemotron-3.5-lightning:free",
     },
     {
       key: "nvapi-w35-fixture",
