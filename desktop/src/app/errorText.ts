@@ -39,19 +39,23 @@ export function connectionLabel(id: string): string {
   return KNOWN_LABELS[id.toLowerCase()] ?? id;
 }
 
-function ollamaBase(context: ConnectionErrorContext): string {
+function endpointBase(context: ConnectionErrorContext): string {
   const base = context.apiBase?.trim();
   if (!base) return "http://127.0.0.1:11434";
   return base.replace(/\/v1\/?$/i, "").replace(/\/+$/, "");
 }
 
-function isLocalRuntime(context: ConnectionErrorContext): boolean {
-  if (context.local) return true;
+function isOllama(context: ConnectionErrorContext): boolean {
   const label = (context.label ?? "").toLowerCase();
   const base = (context.apiBase ?? "").toLowerCase();
+  return label.includes("ollama") || base.includes("11434");
+}
+
+function isLocalRuntime(context: ConnectionErrorContext): boolean {
+  if (context.local) return true;
+  const base = (context.apiBase ?? "").toLowerCase();
   return (
-    label.includes("ollama") ||
-    base.includes("11434") ||
+    isOllama(context) ||
     base.includes("localhost") ||
     base.includes("127.0.0.1")
   );
@@ -120,14 +124,21 @@ export function connectionErrorText(
       message,
     )
   ) {
-    if (isLocalRuntime(context)) {
+    if (isOllama(context)) {
       return t(
         "error.connection.ollamaDown",
         "{{label}} isn't running at {{base}} — start it with `ollama serve`, then refresh.",
         {
           label: label === t("error.connection.provider", "The provider") ? "Ollama" : label,
-          base: ollamaBase(context),
+          base: endpointBase(context),
         },
+      );
+    }
+    if (isLocalRuntime(context)) {
+      return t(
+        "error.connection.localDown",
+        "{{label}} isn't running at {{base}} — start it, then refresh.",
+        { label, base: endpointBase(context) },
       );
     }
     return t(

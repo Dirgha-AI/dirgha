@@ -8,7 +8,9 @@ import signal
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from app_server import startup_locks
 from app_server.startup_locks import (
     PID_FILE_NAME,
     clear_stale_locks,
@@ -60,6 +62,15 @@ class StartupLocksTests(unittest.TestCase):
         self.assertEqual(clear_stale_locks(self.state_dir), [])
         self.assertTrue(lock.exists())
 
+    def test_leaves_unrelated_lock_files_alone(self) -> None:
+        unrelated = self._lock("management.lock")
+        pid_file = self.state_dir / PID_FILE_NAME
+        pid_file.write_text(json.dumps({"pid": 999_999_999}), encoding="utf-8")
+
+        self.assertEqual(clear_stale_locks(self.state_dir), [])
+        self.assertTrue(unrelated.exists())
+        self.assertFalse(pid_file.exists())
+
     def test_remove_pid_file_only_removes_its_own_record(self) -> None:
         path = write_pid_file(self.state_dir)
         remove_pid_file(path)
@@ -75,15 +86,24 @@ class StartupLocksTests(unittest.TestCase):
         self.assertFalse(pid_alive(-1))
         self.assertTrue(pid_alive(os.getpid()))
 
+    def test_pid_alive_uses_windows_probe_on_nt(self) -> None:
+        with mock.patch.object(startup_locks.os, "name", "nt"), mock.patch.object(
+            startup_locks, "_pid_alive_windows", return_value=True
+        ) as windows_probe:
+            self.assertTrue(pid_alive(4321))
+        windows_probe.assert_called_once_with(4321)
+
     def test_sigterm_raises_system_exit_so_finally_blocks_run(self) -> None:
-        previous = signal.getsignal(signal.SIGTERM)
+        previous_term = signal.getsignal(signal.SIGTERM)
+        previous_int = signal.getsignal(signal.SIGINT)
         try:
             install_shutdown_signals()
             with self.assertRaises(SystemExit) as caught:
                 os.kill(os.getpid(), signal.SIGTERM)
             self.assertEqual(caught.exception.code, 128 + signal.SIGTERM)
         finally:
-            signal.signal(signal.SIGTERM, previous)
+            signal.signal(signal.SIGTERM, previous_term)
+            signal.signal(signal.SIGINT, previous_int)
 
 
 if __name__ == "__main__":

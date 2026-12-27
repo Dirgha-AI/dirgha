@@ -2512,6 +2512,7 @@ export const ZH_CN: Record<string, string> = {
   "error.connection.rateLimit": "提供方正在限流（HTTP 429）——请稍后重试。",
   "error.connection.server": "提供方返回了服务器错误（HTTP {{status}}）——请稍后重试。",
   "error.connection.ollamaDown": "{{label}} 未在 {{base}} 运行——请先执行 `ollama serve`，然后刷新。",
+  "error.connection.localDown": "{{label}} 未在 {{base}} 运行——请先启动它，然后刷新。",
   "error.connection.unreachable": "无法连接到提供方——请检查端点和密钥。",
   "error.connection.timeout": "提供方未及时响应——请检查端点和网络。",
   "error.git.notRepository": "此文件夹还不是 Git 仓库。请在其中运行 `git init`，然后刷新。",

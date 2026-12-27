@@ -13,6 +13,7 @@ SIGTERM and SIGINT are turned into ``SystemExit`` so the ``finally`` block in
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import signal
@@ -20,11 +21,45 @@ from pathlib import Path
 
 PID_FILE_NAME = "app-server.pid"
 
+# The SQLite locks the App Server itself creates next to its database. Other
+# lock files in the state directory may belong to a live CLI process, so they
+# are never touched.
+STALE_LOCK_PATTERNS = ("*.migration.lock", "*.application.lock")
+
+
+def _pid_alive_windows(pid: int) -> bool:
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+    kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+    kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+    kernel32.CloseHandle.restype = ctypes.c_int
+    handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        error = ctypes.get_last_error()
+        if error == 87:  # ERROR_INVALID_PARAMETER: no such process
+            return False
+        # Access denied or another error: cannot prove the owner is gone.
+        return True
+    try:
+        return kernel32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT
+    finally:
+        kernel32.CloseHandle(handle)
+
 
 def pid_alive(pid: int) -> bool:
-    """Whether a process with this PID exists (signal 0 probe)."""
+    """Whether a process with this PID exists.
+
+    On Windows ``os.kill(pid, 0)`` is not a probe: CPython calls
+    ``TerminateProcess`` for any signal other than CTRL_C/CTRL_BREAK, so it
+    would kill the process it is checking. OpenProcess(SYNCHRONIZE) plus
+    WaitForSingleObject is the safe probe there; on POSIX signal 0 is.
+    """
     if pid <= 0:
         return False
+    if os.name == "nt":
+        return _pid_alive_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -57,7 +92,10 @@ def clear_stale_locks(state_dir: Path) -> list[Path]:
     if pid is None or pid_alive(pid):
         return []
     removed: list[Path] = []
-    for candidate in sorted(state_dir.glob("*.lock")):
+    candidates = sorted(
+        {path for pattern in STALE_LOCK_PATTERNS for path in state_dir.glob(pattern)}
+    )
+    for candidate in candidates:
         try:
             candidate.unlink()
             removed.append(candidate)
@@ -103,6 +141,7 @@ def install_shutdown_signals() -> None:
 
 __all__ = [
     "PID_FILE_NAME",
+    "STALE_LOCK_PATTERNS",
     "clear_stale_locks",
     "install_shutdown_signals",
     "pid_alive",

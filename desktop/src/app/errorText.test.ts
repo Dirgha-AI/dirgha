@@ -21,6 +21,18 @@ describe("connectionErrorText", () => {
     expect(text).toContain("ollama serve");
   });
 
+  it("uses a generic local message for non-Ollama local runtimes", () => {
+    const text = connectionErrorText(
+      "ConnectError: [Errno 111] Connection refused",
+      { label: "vLLM", apiBase: "http://127.0.0.1:8000/v1", local: true },
+      t,
+    );
+    expect(text).toBe(
+      "vLLM isn't running at http://127.0.0.1:8000 — start it, then refresh.",
+    );
+    expect(text).not.toContain("ollama serve");
+  });
+
   it("maps the provider verification ConnectError to a next step", () => {
     expect(
       connectionErrorText(

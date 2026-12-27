@@ -90,8 +90,13 @@ export function ModelPicker({
     ? !selectedConnection.enabled ||
       selectedConnection.credentialSource === "missing"
     : false;
+  // The chip follows the Session's own connection (or the agent default),
+  // not the picker's fallback to a local template: a fresh install with no
+  // Session choice still reads "No model connected" until one is applied.
+  const sessionConnectionId = thread?.connectionId ?? defaults.connection ?? null;
   const noUsableProvider =
-    connectionCatalog !== null && !hasUsableProvider(connections);
+    connectionCatalog !== null &&
+    !hasUsableProvider(connections, sessionConnectionId);
   const selectedModel = useMemo(
     () =>
       catalog?.connectionId === selectedConnectionId

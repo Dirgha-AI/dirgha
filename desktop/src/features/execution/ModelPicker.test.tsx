@@ -190,6 +190,24 @@ it("shows No model connected in the chip when no provider is usable", async () =
   expect(trigger.textContent).not.toContain("gpt-5");
 });
 
+it("shows the model name once the Session selects a local template", async () => {
+  render(
+    <ModelPicker
+      runtime={catalogRuntime()}
+      project={null}
+      thread={{ ...thread, connectionId: "ollama" }}
+      settings={null}
+      disabled={false}
+      onChange={vi.fn()}
+    />,
+  );
+
+  const trigger = await screen.findByRole("button", {
+    name: (name) => name.startsWith("Session model:") && name.includes("gpt-5"),
+  });
+  expect(trigger.textContent).not.toContain("No model connected");
+});
+
 it("disables models for a connection with no credential and links to Settings", async () => {
   const onConfigureModel = vi.fn();
   render(

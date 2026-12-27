@@ -233,12 +233,12 @@ impl RpcBridge {
                 // A handshake that never answers is a startup timeout, not an
                 // unknown-result mutation: say so, so the shell can offer a
                 // retry instead of a generic failure.
-                let still_running = self
-                    .lock_process()
-                    .as_mut()
-                    .and_then(|process| process.child.try_wait().ok())
-                    .flatten()
-                    .is_none();
+                let still_running = matches!(
+                    self.lock_process()
+                        .as_mut()
+                        .map(|process| process.child.try_wait()),
+                    Some(Ok(None))
+                );
                 let error = if still_running
                     && (error.code == "RESULT_UNKNOWN" || error.code == "RESPONSE_TIMEOUT")
                 {
