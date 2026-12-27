@@ -95,7 +95,8 @@
   instead of a stack trace, and slash-dispatch stack traces are gated behind
   `DIRGHA_DEBUG=1`. `dirgha models default --help` prints usage instead of
   overwriting the default with `--help`; `dirgha models default` prints the
-  resolved model, provider and key status; `dirgha models list` marks only
+  resolved model on stdout with provider, key status and source on stderr;
+  `dirgha models list` marks only
   keyed providers as configured; `models info` knows
   `nvidia/nemotron-3.5-lightning:free` and flags retired free models as
   unavailable; `z-ai/*:free` routes to OpenRouter instead of native Z.AI,
@@ -150,6 +151,39 @@
 - **Packaging drift cleared and one canonical latency note.** `modules.manifest.json` and `docs/MODULES.md` now record Dirgha Guard 1.3.3 (tagged v1.3.3), Dirgha Scan 0.3.0 (package and Cargo workspace aligned; npm publish pending), Dirgha Computer Use 0.2.0, Dirgha Mail 0.1.1, Dirgha Health 0.2.2 and Dirgha Witness 0.1.0, with the PyPI name collisions (`hetu`, `abundance`, `savvy`) stated. `docs/compatibility/manifest-2026-12-27.json` records the tested combination. `docs/RELEASES.md` adds the separate-module install path, the module publish step and the record of the failed `v2.2.4`–`v2.2.7` publish runs. `bin/build-native.mjs` reads the version from `package.json` instead of a hardcoded 2.1.2. The `@dirgha/code` description now says the local scan engine is built in and the full Dirgha Scan engine is a separate module. `publish.yml` triggers on `v*` tags. `docs/validation/benchmarks/LATENCY.md` is the single canonical latency note: it separates the in-process `@dirgha/code` WASM gate (p50 7.57 µs allow, 7.61 µs deny) and TypeScript receipt verifier (p50 149.78 µs) from the in-process native Rust `lokahi-gate` microbenchmark (p50 0.581 µs), the subprocess per-decision row (p50 16.074 µs) and the end-to-end row, and states that no HTTP row is claimed.
 
 ### Added
+
+- **Model selection: type-to-filter fuzzy picker, partial `-m/--model` ids, and model-id shell completion.**
+  Every model-selection surface now shares one ranked fuzzy matcher
+  (`src/intelligence/model-search.ts`): case-insensitive exact > prefix >
+  substring > subsequence matching over the model id, display label and
+  provider, with the default model and recently used models
+  (`~/.dirgha/recent-models.json`) marked and sorted first when the query is
+  empty. The Ink TUI picker (`src/tui/ink/components/ModelPicker.tsx`) and a
+  new dependency-free readline picker (`src/cli/model-picker.ts`, used by the
+  readline REPL `/model` and `/models` and by `dirgha models list` on a TTY)
+  share the same state machine (`src/cli/model-picker-state.ts`): type to
+  filter live, arrow keys or j/k to move (j/k type once a query is started),
+  Enter to pick, Esc to clear then cancel, Backspace to edit, Ctrl-U to clear,
+  Tab to complete, 1-9 to jump; each row shows provider, in/out price per
+  million tokens and a `free` tag; "no matches" names the query; the list
+  scrolls when longer than the terminal. `dirgha models list [query]` filters
+  and ranks the catalogue (`--no-pick` keeps the static table on a TTY;
+  non-TTY and `--json` output are unchanged); `dirgha models default|info`
+  and `-m/--model` (main, `fleet`, `ask`, `run`, `chat`, `resume`, `verify`,
+  `audit-codebase`) accept a partial id when it matches exactly one model and
+  exit with the candidate list when ambiguous. `dirgha completion
+  <bash|zsh|fish>` completes model ids and aliases after `-m/--model` and
+  `dirgha models info|default`. Tests:
+  `src/intelligence/__tests__/model-search.test.ts`,
+  `src/intelligence/__tests__/model-catalogue.test.ts`,
+  `src/intelligence/__tests__/recent-models.test.ts`,
+  `src/cli/__tests__/model-picker-state.test.ts`,
+  `src/cli/__tests__/model-picker.test.ts`,
+  `src/cli/__tests__/model-flag.test.ts`,
+  `src/cli/slash/__tests__/model.test.ts`,
+  `src/cli/subcommands/__tests__/models.test.ts`,
+  `src/tui/ink/components/__tests__/model-picker.integration.test.ts`,
+  `src/__tests__/model-picker.test.ts`.
 
 - **Desktop: one-click local model setup (hardware check, runtime detection,
   download, default model).** The Models settings page now opens with a

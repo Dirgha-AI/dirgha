@@ -121,38 +121,38 @@ describe("models default --help", () => {
 describe("models default (resolved output)", () => {
   it("prints the provider-aware default resolved from a stored OpenRouter key", async () => {
     process.env.OPENROUTER_API_KEY = "sk-or-v1-test";
-    const { code, out } = await capture(() =>
+    const { code, out, err } = await capture(() =>
       modelsSubcommand.run(["default"], { cwd }),
     );
     expect(code).toBe(0);
-    expect(out).toContain("nvidia/nemotron-3.5-lightning:free");
-    expect(out).toContain("provider openrouter");
-    expect(out).toContain("OPENROUTER_API_KEY set");
-    expect(out).toContain("resolved from stored OPENROUTER_API_KEY");
+    expect(out.trim()).toBe("nvidia/nemotron-3.5-lightning:free");
+    expect(err).toContain("provider openrouter");
+    expect(err).toContain("OPENROUTER_API_KEY set");
+    expect(err).toContain("resolved from stored OPENROUTER_API_KEY");
     expect(out).not.toContain("(using DEFAULT_CONFIG)");
   });
 
   it("names the missing key when no provider is configured", async () => {
-    const { code, out } = await capture(() =>
+    const { code, out, err } = await capture(() =>
       modelsSubcommand.run(["default"], { cwd }),
     );
     expect(code).toBe(0);
-    expect(out).toContain("deepseek-ai/deepseek-v4-flash");
-    expect(out).toContain("provider deepseek");
-    expect(out).toContain("DEEPSEEK_API_KEY missing");
+    expect(out.trim()).toBe("deepseek-ai/deepseek-v4-flash");
+    expect(err).toContain("provider deepseek");
+    expect(err).toContain("DEEPSEEK_API_KEY missing");
     expect(out).not.toContain("(using DEFAULT_CONFIG)");
   });
 
   it("reports the configured model and its source", async () => {
     writeUserConfig({ model: "claude-sonnet-4-6" });
-    const { code, out } = await capture(() =>
+    const { code, out, err } = await capture(() =>
       modelsSubcommand.run(["default"], { cwd }),
     );
     expect(code).toBe(0);
-    expect(out).toContain("claude-sonnet-4-6");
-    expect(out).toContain("provider anthropic");
-    expect(out).toContain("ANTHROPIC_API_KEY missing");
-    expect(out).toContain("source:");
+    expect(out.trim()).toBe("claude-sonnet-4-6");
+    expect(err).toContain("provider anthropic");
+    expect(err).toContain("ANTHROPIC_API_KEY missing");
+    expect(err).toContain("source:");
   });
 });
 
