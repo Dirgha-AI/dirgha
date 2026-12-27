@@ -2,10 +2,10 @@ name: Release Dirgha 2.0 (npm + Native Kernel + Lokahi WASM)
 
 # Publishes @dirgha/code via npm trusted publishing (OIDC) and builds
 # cross-platform Rust native-host binaries + lokahi_gate.wasm with SHA-256
-# checksums attached to the GitHub Release when a v2.x tag is pushed.
+# checksums attached to the GitHub Release when a v* tag is pushed.
 on:
   push:
-    tags: ["v2.*"]
+    tags: ["v*"]
 
 permissions:
   contents: read
