@@ -1,0 +1,21 @@
+{
+  "schema": "evidence.trust-store/1",
+  "keys": [
+    {
+      "keyId": "ed25519:b53624136d179a954de56dc5b2ae533dfd1799795c17ddc1999277e8a7653bcd",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA+gE0epkeBK4PGm2B2yml6k7rWWX1d6ye+0TnsfL7sCg=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-01-01T00:00:00Z"
+    },
+    {
+      "keyId": "dirgha-guard-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA1238bj1eePRsVOlCHJedzcDZ0DmBthqGWrICsYCNzpA=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-01-01T00:00:00Z"
+    }
+  ]
+}

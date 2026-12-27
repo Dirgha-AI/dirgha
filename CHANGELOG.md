@@ -4,6 +4,37 @@
 
 ### Added
 
+- **Trace-Safety G6: controlled receipt bridge between Savvy, Dirgha Guard and Abundance.**
+  `src/evidence/receipt-bridge.ts` adds a versioned adapter that maps Savvy
+  signed-v1 receipts, Savvy legacy hash-only records, Dirgha decision
+  receipts and Abundance order/escrow receipts into the canonical
+  `dirgha.receipt-chain-entry/v1` chain entry format (a signed
+  `dirgha.receipt/v1` receipt of kind `evidence.bridge` with an
+  `evidence.bridge-payload/1` payload). The payload preserves the source
+  format and version, the lossless source record, a `sha256:<hex>` digest
+  over the canonical source record, the adapter-derived meaning, and the
+  native verification result (state, algorithm, originating key id and key
+  fingerprint). Native verification runs before emitting and again at
+  verification time: Savvy signed-v1 records verify the RFC 8785 body hash
+  and Ed25519 signature over the domain-separated preimage against a trusted
+  key whose id binds the raw public key; Dirgha decision receipts verify the
+  issuer fingerprint and signature; Savvy legacy hash-only records and
+  unsigned Abundance `abundance.order-receipt.v1` receipts stay explicitly
+  `legacy-unchecked` and are never promoted to `verified`. Unknown adapters,
+  adapter versions, source formats and source versions fail closed;
+  kind/meaning validation rejects a wrong canonical kind, payload marker,
+  source kind or meaning block. `verifyBridgeChain` emits
+  `evidence.bridge-verification/1` with per-entry `verified` /
+  `legacy-unchecked` / `failed` state, chain linkage, source digest binding
+  and native verification; tampering with the old source signature or the
+  recorded trust fails even when the new envelope hash is recomputed.
+  `legal_conformance` stays `NOT_ASSESSED` and `trustedTime` stays `false`.
+  `dirgha evidence bridge emit|verify` adds the CLI (exit 0 every entry
+  verified, 1 any legacy-unchecked or failed, 2 invalid input). Deterministic
+  fixtures live under `src/evidence/fixtures/trace-safety-g6/`; tests are in
+  `src/evidence/__tests__/receipt-bridge.test.ts` and
+  `src/cli/subcommands/__tests__/evidence-g6.test.ts`; docs are in
+  `docs/evidence-trace-safety-g6.md`.
 - **Trace-Safety G4: incident case, append-only signed timeline, per-regime deadline engine and escaped DORA report pack drafts.**
   `src/evidence/incident.ts` adds `evidence.incident/1` (release/model/
   environment, trigger and awareness/detection/occurrence times, owner,
