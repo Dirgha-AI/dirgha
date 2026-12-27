@@ -75,7 +75,7 @@ function ref(path: string, content: string): { path: string; sha256: string; byt
   return { path, sha256: digest(content), bytes: byteLength(content) };
 }
 
-function updatePathRefs(dossier: ReleaseDossier, path: string, content: string): void {
+export function updatePathRefs(dossier: ReleaseDossier, path: string, content: string): void {
   const sha256 = digest(content);
   const bytes = byteLength(content);
   const update = (entry: { path: string; sha256: string; bytes: number } | undefined): void => {

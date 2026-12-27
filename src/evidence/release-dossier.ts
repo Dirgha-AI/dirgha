@@ -308,9 +308,27 @@ function checkFields(
   }
 }
 
+/** True when a string contains an unpaired UTF-16 surrogate (not valid Unicode). */
+function hasLoneSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function checkString(value: unknown, locator: string): string {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw new ReleaseInputError(`${locator} must be a non-empty string`);
+  }
+  if (hasLoneSurrogate(value)) {
+    throw new ReleaseInputError(`${locator} contains an unpaired UTF-16 surrogate`);
   }
   return value;
 }
@@ -346,6 +364,7 @@ function checkBytes(value: unknown, locator: string): number {
 /** Safe relative package path: no absolute path, backslash, NUL, `.` or `..` segment. */
 export function isSafeReleasePath(value: unknown): value is string {
   if (typeof value !== "string" || value.length === 0) return false;
+  if (hasLoneSurrogate(value)) return false;
   if (value.startsWith("/") || value.includes("\\") || value.includes("\0")) return false;
   return value.split("/").every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
 }
@@ -592,7 +611,7 @@ export function parseReleaseDossier(data: unknown): ReleaseDossier {
         locator,
       );
       checkEnum(declaration.status, RELEASE_CLAUSE_STATUSES, `${locator}.status`);
-      checkOptionalString(declaration, "ref", locator);
+      if ("ref" in declaration) checkPath(declaration.ref, `${locator}.ref`);
       if ("digest" in declaration) checkDigest(declaration.digest, `${locator}.digest`);
       checkOptionalString(declaration, "reviewer", locator);
       checkOptionalString(declaration, "reason", locator);
@@ -692,11 +711,20 @@ export function parseReleaseTrustStore(data: unknown): ReleaseTrustStore {
       throw new ReleaseInputError(`${locator}.status must be active or revoked`);
     }
     const pem = checkString(key.publicKeyPem, `${locator}.publicKeyPem`);
+    const trimmedPem = pem.trim();
+    if (
+      !trimmedPem.startsWith("-----BEGIN PUBLIC KEY-----") ||
+      !trimmedPem.endsWith("-----END PUBLIC KEY-----")
+    ) {
+      throw new ReleaseInputError(
+        `${locator}.publicKeyPem must be a public key PEM (BEGIN PUBLIC KEY); private key material is rejected`,
+      );
+    }
     let fingerprint: string;
     try {
       const keyObject = createPublicKey(pem);
-      if (keyObject.asymmetricKeyType !== "ed25519") {
-        throw new Error("not an Ed25519 key");
+      if (keyObject.type !== "public" || keyObject.asymmetricKeyType !== "ed25519") {
+        throw new Error("not an Ed25519 public key");
       }
       fingerprint = publicKeyFingerprint(keyObject);
     } catch (error) {

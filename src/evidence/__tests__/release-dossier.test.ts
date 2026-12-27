@@ -10,7 +10,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { createPublicKey, generateKeyPairSync } from "node:crypto";
+import { createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -20,6 +20,7 @@ import {
   RELEASE_FIXTURE_KEY_IDS,
   RELEASE_FIXTURE_NOW,
   buildReleaseFixturePackage,
+  updatePathRefs,
   writeReleaseFixturePackage,
   writeReleaseFixtureTree,
   type ReleaseFixturePackage,
@@ -28,6 +29,8 @@ import {
   LEGAL_CONFORMANCE,
   RELEASE_DOSSIER_SCHEMA,
   ReleaseInputError,
+  canonicalizeJcs,
+  createEvidenceCheckpoint,
   createReleaseDossier,
   escapeReleaseReportText,
   parseReleaseDossier,
@@ -36,6 +39,7 @@ import {
   releaseDossierDigest,
   releaseKeyValidityError,
   sha256Hex,
+  signEvidenceCheckpoint,
   renderReleaseReportText,
   signReleaseDossier,
   verifyReleaseDossier,
@@ -540,6 +544,199 @@ describe("integrity bindings", () => {
     const report = await verifyFiles(files, fixture);
     expect(report.verified).toBe(false);
     expect(check(report, "chain.receipts")?.result).toBe("FAIL");
+  });
+});
+
+describe("review regressions", () => {
+  it("rejects a symlinked directory inside the dossier package (S1)", async () => {
+    const fixture = buildReleaseFixturePackage();
+    const directory = await tempDir();
+    const outside = await tempDir("dirgha-release-outside-");
+    const secret = "outside secret bytes\n";
+    await writeFile(join(outside, "secret.txt"), secret, "utf8");
+    const dossier = structuredClone(fixture.validDossier);
+    const sha256 = `sha256:${sha256Hex(secret)}`;
+    const bytes = Buffer.byteLength(secret, "utf8");
+    dossier.annexes!.push({
+      id: "leak",
+      kind: "other",
+      path: "annex/link/secret.txt",
+      sha256,
+      bytes,
+    });
+    dossier.sensitivity!.manifest.push({
+      path: "annex/link/secret.txt",
+      classification: "internal",
+      sha256,
+    });
+    const signed = resign(dossier, fixture);
+    const files = {
+      ...fixture.packages.valid!,
+      "dossier.json": `${JSON.stringify(signed, null, 2)}\n`,
+    };
+    await writeReleaseFixturePackage(directory, files);
+    await symlink(outside, join(directory, "annex", "link"));
+    const report = await verifyFiles(files, fixture, { dossierDir: directory });
+    expect(report.verified).toBe(false);
+    expect(check(report, "annex.leak")?.result).toBe("FAIL");
+    expect(report.errors.join("\n")).toContain("symlinked directory not allowed");
+  });
+
+  it("requires the sensitivity manifest to cover clause ref path files (S2)", async () => {
+    const fixture = buildReleaseFixturePackage();
+    const evidence = "clause evidence bytes\n";
+    const digest = `sha256:${sha256Hex(evidence)}`;
+    const profile: ReleaseProfile = {
+      ...fixture.profile,
+      required: {
+        ...fixture.profile.required,
+        clauses: [...(fixture.profile.required.clauses ?? []), "custom.dpia"],
+      },
+    };
+    const dossier = structuredClone(fixture.validDossier);
+    dossier.clauses = {
+      ...dossier.clauses,
+      "custom.dpia": { status: "present", ref: "clause-evidence.txt", digest },
+    };
+    const signed = resign(dossier, fixture);
+    const files = {
+      ...fixture.packages.valid!,
+      "clause-evidence.txt": evidence,
+      "dossier.json": `${JSON.stringify(signed, null, 2)}\n`,
+    };
+    const uncovered = await verifyFiles(files, fixture, { profile });
+    expect(uncovered.verified).toBe(false);
+    expect(uncovered.complete).toBe(false);
+    expect(check(uncovered, "sensitivity.manifest")?.result).toBe("FAIL");
+    expect(uncovered.errors.join("\n")).toContain(
+      "clause custom.dpia path clause-evidence.txt missing from sensitivity manifest",
+    );
+
+    const coveredDossier = structuredClone(dossier);
+    coveredDossier.sensitivity!.manifest.push({
+      path: "clause-evidence.txt",
+      classification: "internal",
+      sha256: digest,
+    });
+    const coveredSigned = resign(coveredDossier, fixture);
+    const coveredFiles = {
+      ...fixture.packages.valid!,
+      "clause-evidence.txt": evidence,
+      "dossier.json": `${JSON.stringify(coveredSigned, null, 2)}\n`,
+    };
+    const covered = await verifyFiles(coveredFiles, fixture, { profile });
+    expect(covered.verified).toBe(true);
+    expect(covered.complete).toBe(true);
+    expect(covered.clauses.satisfied).toContain("custom.dpia");
+  });
+
+  it("reports the checkpoint's own covered count and warns on an uncovered ledger suffix (S3)", async () => {
+    const fixture = buildReleaseFixturePackage();
+    const files = { ...fixture.packages.valid! };
+    const lines = files["annex/ledger.jsonl"]!.trim().split("\n");
+    const receipts = lines.map((line) => JSON.parse(line) as unknown);
+    const checkpoint = signEvidenceCheckpoint(
+      createEvidenceCheckpoint([receipts[0]], "2026-12-26T21:00:00Z"),
+      fixture.keys.valid,
+      RELEASE_FIXTURE_KEY_IDS.valid,
+    );
+    const checkpointText = `${canonicalizeJcs(checkpoint)}\n`;
+    const dossier = structuredClone(fixture.validDossier);
+    updatePathRefs(dossier, "annex/checkpoint.json", checkpointText);
+    const signed = resign(dossier, fixture);
+    files["annex/checkpoint.json"] = checkpointText;
+    files["dossier.json"] = `${JSON.stringify(signed, null, 2)}\n`;
+    const report = await verifyFiles(files, fixture);
+    expect(report.verified).toBe(true);
+    expect(check(report, "chain.checkpoint")?.result).toBe("PASS");
+    expect(check(report, "chain.checkpoint")?.detail).toBe(
+      "checkpoint covers 1 of 2 ledger receipt(s)",
+    );
+    expect(check(report, "chain.checkpoint_suffix")?.result).toBe("WARN");
+    expect(report.warnings.join("\n")).toContain("beyond the checkpoint's covered prefix");
+  });
+
+  it("rejects unpaired UTF-16 surrogates as invalid input (S4)", async () => {
+    const fixture = buildReleaseFixturePackage();
+    expect(() =>
+      parseReleaseDossier({ ...fixture.validDossier, releaseId: "rel-\ud800-x" }),
+    ).toThrow(ReleaseInputError);
+    const nested = structuredClone(fixture.validDossier);
+    nested.subject.product = "prod-\udc00-x";
+    expect(() => parseReleaseDossier(nested)).toThrow(ReleaseInputError);
+    await expect(
+      verifyReleaseDossier(
+        { ...fixture.validDossier, releaseId: "rel-\ud800-x" },
+        fixture.profile,
+        fixture.trustStore,
+        { dossierDir: "/tmp", now: RELEASE_FIXTURE_NOW },
+      ),
+    ).rejects.toBeInstanceOf(ReleaseInputError);
+  });
+
+  it("rejects a private key PEM in the trust store (N1)", () => {
+    const fixture = buildReleaseFixturePackage();
+    const privatePem = createPrivateKey({
+      key: fixture.keys.valid.export({ type: "pkcs8", format: "der" }),
+      format: "der",
+      type: "pkcs8",
+    })
+      .export({ type: "pkcs8", format: "pem" })
+      .toString();
+    expect(() =>
+      parseReleaseTrustStore({
+        schema: "evidence.trust-store/1",
+        keys: [
+          {
+            keyId: "private-pem",
+            algorithm: "Ed25519",
+            publicKeyPem: privatePem,
+            status: "active",
+          },
+        ],
+      }),
+    ).toThrow(ReleaseInputError);
+  });
+
+  it("does not satisfy a custom clause from a bare digest without a ref (N2)", async () => {
+    const fixture = buildReleaseFixturePackage();
+    const profile: ReleaseProfile = {
+      ...fixture.profile,
+      required: {
+        ...fixture.profile.required,
+        clauses: [...(fixture.profile.required.clauses ?? []), "custom.md"],
+      },
+    };
+    const dossier = structuredClone(fixture.validDossier);
+    dossier.clauses = {
+      ...dossier.clauses,
+      "custom.md": { status: "present", digest: `sha256:${"4".repeat(64)}` },
+    };
+    const signed = resign(dossier, fixture);
+    const files = {
+      ...fixture.packages.valid!,
+      "dossier.json": `${JSON.stringify(signed, null, 2)}\n`,
+    };
+    const report = await verifyFiles(files, fixture, { profile });
+    expect(report.verified).toBe(true);
+    expect(report.complete).toBe(false);
+    expect(report.clauses.missing).toContain("custom.md");
+    expect(report.errors.join("\n")).toContain("present declaration has no verified ref");
+  });
+
+  it("rejects an unsafe clause ref at parse time even when the clause is not required (N3)", () => {
+    const fixture = buildReleaseFixturePackage();
+    const dossier = structuredClone(fixture.validDossier);
+    dossier.clauses = {
+      ...dossier.clauses,
+      "custom.x": { status: "present", ref: "../outside.txt" },
+    };
+    expect(() => parseReleaseDossier(dossier)).toThrow(ReleaseInputError);
+    dossier.clauses = {
+      ...dossier.clauses,
+      "custom.x": { status: "present", ref: "annex/tests.json" },
+    };
+    expect(() => parseReleaseDossier(dossier)).not.toThrow();
   });
 });
 

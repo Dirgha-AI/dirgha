@@ -20,8 +20,8 @@
  */
 
 import { createPublicKey, verify as cryptoVerify } from "node:crypto";
-import { lstat, readFile } from "node:fs/promises";
-import { resolve, sep } from "node:path";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
 import { parseTimestampMicros } from "../receipts/trust-store.js";
 import { canonicalizeJcs, publicKeyFingerprint, sha256Hex } from "./canonical.js";
 import { checkpointReceiptErrors } from "./checkpoint.js";
@@ -102,22 +102,6 @@ const LIMITATIONS = [
   "A valid signature proves integrity and key possession, not that the release is safe or approved by an authorized person.",
 ] as const;
 
-const BUILTIN_CLAUSES = new Set([
-  "source.review_diff",
-  "source.tree_digest",
-  "source.attested_digest",
-  "build.provenance",
-  "build.image_digest",
-  "policy.digest",
-  "policy.head",
-  "approver",
-  "deployment.identity",
-  "deployment.outcome",
-  "sensitivity.manifest",
-  "customer.acceptance",
-  "chain.checkpoint",
-]);
-
 type ReadResult = { ok: true; data: Buffer } | { ok: false; error: string };
 
 class PackageReader {
@@ -142,15 +126,41 @@ class PackageReader {
     if (resolved !== this.root && !resolved.startsWith(this.root + sep)) {
       return { ok: false, error: `path escapes dossier directory: ${path}` };
     }
-    let stat;
-    try {
-      stat = await lstat(resolved);
-    } catch {
-      return { ok: false, error: `missing file: ${path}` };
+    // Walk every segment with lstat: lstat on the final path alone follows
+    // intermediate directory symlinks, which would let a symlinked directory
+    // inside the package point outside it.
+    const segments = path.split("/");
+    let current = this.root;
+    for (let index = 0; index < segments.length; index += 1) {
+      current = join(current, segments[index]!);
+      let stat;
+      try {
+        stat = await lstat(current);
+      } catch {
+        return { ok: false, error: `missing file: ${path}` };
+      }
+      if (stat.isSymbolicLink()) {
+        return {
+          ok: false,
+          error:
+            index === segments.length - 1
+              ? `symlink not allowed: ${path}`
+              : `symlinked directory not allowed: ${path}`,
+        };
+      }
+      if (index < segments.length - 1 && !stat.isDirectory()) {
+        return { ok: false, error: `not a directory: ${segments.slice(0, index + 1).join("/")}` };
+      }
+      if (index === segments.length - 1 && !stat.isFile()) {
+        return { ok: false, error: `not a regular file: ${path}` };
+      }
     }
-    if (stat.isSymbolicLink()) return { ok: false, error: `symlink not allowed: ${path}` };
-    if (!stat.isFile()) return { ok: false, error: `not a regular file: ${path}` };
     try {
+      const realRoot = await realpath(this.root);
+      const realFile = await realpath(resolved);
+      if (realFile !== realRoot && !realFile.startsWith(realRoot + sep)) {
+        return { ok: false, error: `path escapes dossier directory: ${path}` };
+      }
       return { ok: true, data: await readFile(resolved) };
     } catch {
       return { ok: false, error: `unreadable file: ${path}` };
@@ -262,7 +272,14 @@ export async function verifyReleaseDossier(
   const maxFutureSkewMs = options.maxFutureSkewMs ?? 120_000;
   const reader = new PackageReader(options.dossierDir);
   const checks = new CheckCollector();
-  const releaseDigest = releaseDossierDigest(dossier);
+  let releaseDigest: string;
+  try {
+    releaseDigest = releaseDossierDigest(dossier);
+  } catch (error) {
+    throw new ReleaseInputError(
+      `dossier cannot be canonicalized: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
 
   // --- time ---------------------------------------------------------------
   checks.warn(
@@ -511,6 +528,15 @@ export async function verifyReleaseDossier(
     );
   }
 
+  // Clause declarations may reference package files by path; those files are
+  // referenced evidence too and must be covered by the sensitivity manifest.
+  for (const [clauseId, declaration] of Object.entries(dossier.clauses ?? {})) {
+    if (!declaration.ref || annexById.has(declaration.ref)) continue;
+    const read = await reader.read(declaration.ref);
+    const sha256 = read.ok ? `sha256:${sha256Hex(read.data)}` : (declaration.digest ?? "");
+    referencedFiles.push({ path: declaration.ref, sha256, label: `clause ${clauseId}` });
+  }
+
   // --- sensitivity manifest ----------------------------------------------
   let sensitivityOk = false;
   if (dossier.sensitivity) {
@@ -610,14 +636,27 @@ export async function verifyReleaseDossier(
         else checks.pass("chain.checkpoint_key", `checkpoint key ${cpKey.keyId} is active and valid`);
         const cpErrors = checkpointReceiptErrors(checkpoint, receipts, cpKey.publicKeyPem);
         checkpointOk = cpErrors.length === 0 && keyError === null;
+        const coveringCount =
+          isRecord(checkpoint) &&
+          typeof checkpoint.count === "number" &&
+          Number.isSafeInteger(checkpoint.count) &&
+          checkpoint.count >= 0
+            ? checkpoint.count
+            : null;
         checks.add(
           "chain.checkpoint",
           "integrity",
           checkpointOk,
           cpErrors.length === 0
-            ? `checkpoint covers ${receipts.length} ledger receipt(s)`
+            ? `checkpoint covers ${coveringCount ?? "(invalid count)"} of ${receipts.length} ledger receipt(s)`
             : cpErrors.join("; "),
         );
+        if (cpErrors.length === 0 && coveringCount !== null && receipts.length > coveringCount) {
+          checks.warn(
+            "chain.checkpoint_suffix",
+            `ledger has ${receipts.length - coveringCount} receipt(s) beyond the checkpoint's covered prefix of ${coveringCount}; the suffix is not covered by the checkpoint`,
+          );
+        }
       }
       const receiptErrors: string[] = [];
       receipts.forEach((receipt, index) => {
@@ -864,10 +903,6 @@ export async function verifyReleaseDossier(
       }
       const builtin = evaluateBuiltin(id);
       if (builtin.status === "satisfied") return builtin;
-      const isBuiltin = BUILTIN_CLAUSES.has(id) || id.startsWith("annex.");
-      if (!isBuiltin && declaration.digest) {
-        return { status: "satisfied", detail: `declared digest ${declaration.digest}` };
-      }
       return {
         status: "missing",
         detail: "present declaration has no verified ref and no satisfied built-in field",

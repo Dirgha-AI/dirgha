@@ -254,6 +254,18 @@ describe("dirgha evidence verify release dossier", () => {
     expect(stderrText()).toContain("EVIDENCE_INPUT_INVALID");
   });
 
+  it("exits 2 on a dossier string with an unpaired UTF-16 surrogate", async () => {
+    const fixture = buildReleaseFixturePackage();
+    const dossier = structuredClone(fixture.validDossier);
+    dossier.releaseId = "rel-\ud800-x";
+    const path = join(directory, "surrogate.json");
+    await writeFile(path, `${JSON.stringify(dossier, null, 2)}\n`, "utf8");
+    expect(await evidenceSubcommand.run(verifyArgs(path), { cwd: directory })).toBe(2);
+    expect(stderrText()).toContain("EVIDENCE_INPUT_INVALID");
+    expect(stderrText()).toContain("unpaired UTF-16 surrogate");
+    expect(stdoutText()).toBe("");
+  });
+
   it("documents release dossier verification in --help", async () => {
     expect(await evidenceSubcommand.run(["--help"], { cwd: directory })).toBe(0);
     const help = stdoutText();

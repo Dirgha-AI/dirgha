@@ -76,15 +76,17 @@ and malformed timestamps are rejected as invalid input.
 | `annexes` | Array of `{ id, kind, path, sha256, bytes, mediaType?, description? }`. `kind` is one of `test`, `scan`, `sbom`, `diff`, `provenance`, `policy`, `ledger`, `checkpoint`, `other`. Annex ids must be unique. |
 | `approvals` | Array of `{ role, identity, approvedAt, keyId?, note? }`; `role` is one of `author`, `reviewer`, `approver`, `deployer`, `customer`. |
 | `deployment` | `environment`, `target`, `deployer { identity, keyId? }`, `deployedAt`, `outcome { status, observedAt, digest, observer? }`. `status` is `SUCCEEDED`, `FAILED`, `ROLLED_BACK` or `PENDING`; `observedAt` must not predate `deployedAt`. |
-| `sensitivity` | `classification`, `containsPersonalData`, `containsSecrets`, optional `personalDataBasis`, `manifest[]` of `{ path, classification, sha256 }`. `containsSecrets: true` fails verification; `containsPersonalData: true` requires `personalDataBasis`; the manifest must cover every referenced file and match its hash. |
+| `sensitivity` | `classification`, `containsPersonalData`, `containsSecrets`, optional `personalDataBasis`, `manifest[]` of `{ path, classification, sha256 }`. `containsSecrets: true` fails verification; `containsPersonalData: true` requires `personalDataBasis`; the manifest must cover every referenced file (annexes, source/build/policy/chain refs and clause `ref` paths) and match its hash. |
 | `customerAcceptance` | `status` (`ACCEPTED`, `PENDING`, `DECLINED`, `NOT_REQUIRED`) plus `acceptedBy`, `acceptedAt`, `reference` for `ACCEPTED`, or `reviewer` and `reason` for `NOT_REQUIRED`. |
 | `clauses` | Optional map of clause id to `{ status, ref?, digest?, reviewer?, reason?, scope? }`. `status` is `present`, `unknown` or `not_applicable`. |
 | `chain` | `ledger` and `checkpoint` artifact refs. The ledger is canonical JSONL decision receipts; the checkpoint is a signed `dirgha.evidence-checkpoint/1` covering the ledger prefix. |
 | `signature` | `{ alg: "Ed25519", kid, value }` (base64url 64-byte signature) or `null` for an unsigned draft. |
 
-All artifact refs use safe relative paths inside the dossier package: no
-absolute paths, no `..` segments, no backslashes or NUL bytes, and no
-symlinks. Every ref is checked against the exact file byte length and SHA-256.
+All artifact refs and clause `ref` values use safe relative paths inside the
+dossier package: no absolute paths, no `..` segments, no backslashes or NUL
+bytes, no unpaired UTF-16 surrogates, and no symlinks (a symlinked file or a
+symlinked directory anywhere in the path is rejected). Every ref is checked
+against the exact file byte length and SHA-256.
 
 ## Trust store (`evidence.trust-store/1`)
 
@@ -104,7 +106,9 @@ symlinks. Every ref is checked against the exact file byte length and SHA-256.
 }
 ```
 
-Keys are provisioned out of band; the dossier never embeds a public key. A
+Keys are provisioned out of band; the dossier never embeds a public key. The
+trust store accepts public key PEMs only (`BEGIN PUBLIC KEY`); a private key
+PEM is rejected as invalid input. A
 key is valid at the verification time when its status is `active`, `now` is
 before `revokedAt` (if present), `now >= notBefore` (if present) and `now <
 notAfter` (if present). Unknown keys fail closed (`unknown key`); revoked,
@@ -165,7 +169,8 @@ A required clause is evaluated as follows:
   completeness. `unknown` requires a `reason` and is reported separately; it
   blocks completeness. `present` requires a verified `ref` (annex id or safe
   relative path, optionally with a matching `digest`) or a satisfied built-in
-  field; a custom clause may instead carry a `digest`.
+  field; a bare `digest` without a `ref` does not satisfy a custom clause.
+  Clause `ref` values are validated as safe relative paths at parse time.
 - Without a declaration, the built-in resolver decides. An absent entry is
   reported as `missing`; it never silently waives itself.
 
@@ -184,7 +189,11 @@ The report separates:
   `not_applicable` lists, kept separate.
 - `artifacts`: `required`, `present` and `missing` lists.
 - `checks`: every check with `id`, `category` (`integrity` or `completeness`),
-  `result` (`PASS`, `FAIL`, `WARN`) and `detail`.
+  `result` (`PASS`, `FAIL`, `WARN`) and `detail`. `chain.checkpoint` reports
+  the checkpoint's own covered count (`checkpoint covers N of M ledger
+  receipt(s)`); a ledger longer than the covered prefix adds a
+  `chain.checkpoint_suffix` WARN because the suffix is not covered by the
+  checkpoint.
 - `errors` and `warnings`: flattened `id: detail` strings.
 - `legal_conformance`: always `NOT_ASSESSED`.
 - `trustedTime`: always `false`.
