@@ -1,0 +1,332 @@
+{
+  "schema": "evidence.incident/1",
+  "incidentId": "INC-2026-12-27-001",
+  "createdAt": "2026-12-27T06:15:00Z",
+  "title": "Unexpected policy bypass attempt in release pipeline",
+  "summary": "Synthetic anomaly linked a tool trace to a release pipeline change; classified as a major ICT incident under DORA Art. 18 and 2024/1772 criteria.",
+  "release": {
+    "releaseId": "rel-fixture-2026-12-26",
+    "releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254"
+  },
+  "model": {
+    "modelId": "dirgha-fixture-model",
+    "version": "1.0.0",
+    "digest": "sha256:e6954ed9cce48114b2875996c433c4ada96795c4f7b5401b3ed7578086bbe242"
+  },
+  "environment": {
+    "name": "fixture-prod",
+    "instanceId": "inst-fixture-prod-01",
+    "region": "eu-central-1"
+  },
+  "trigger": {
+    "kind": "anomaly",
+    "source": "tool-trace",
+    "occurredAt": "2026-12-27T06:00:00Z",
+    "detectedAt": "2026-12-27T06:05:00Z",
+    "awarenessAt": "2026-12-27T06:10:00Z",
+    "description": "Anomaly detected in tool trace during release pipeline execution"
+  },
+  "owner": {
+    "identity": "incident-owner@example.test",
+    "role": "incident_owner",
+    "keyId": "incident-owner-2026"
+  },
+  "evidenceRefs": [
+    {
+      "id": "ev-release-dossier",
+      "kind": "release-dossier",
+      "digest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254",
+      "ref": "evidence/release-dossier.json"
+    },
+    {
+      "id": "ev-deployment-receipt",
+      "kind": "deployment-receipt",
+      "digest": "sha256:4563303c9f715a3779084a9cc0a86c99cde59f9a15d9bd424e1c63435fc88b22",
+      "ref": "evidence/deployment-receipt.json"
+    },
+    {
+      "id": "ev-rollback-receipt",
+      "kind": "rollback-receipt",
+      "digest": "sha256:9c6ab593d461b3b6d8dfe729aa2264fe305503e2c8661ab1dbc2c850a164d474",
+      "ref": "evidence/rollback-receipt.json"
+    },
+    {
+      "id": "ev-anchor",
+      "kind": "anchor",
+      "digest": "sha256:c569a398cb7c7c4fc5cd4c413fb807b151081a8565f216d8723b7f05e4ed10ca",
+      "ref": "evidence/anchor.json"
+    },
+    {
+      "id": "ev-ledger",
+      "kind": "ledger",
+      "digest": "sha256:20dc726db23067ce946fe2614c9ad218359f0abb173c50c644d3b13aa2c1e6b9",
+      "ref": "evidence/ledger.jsonl"
+    },
+    {
+      "id": "ev-checkpoint",
+      "kind": "checkpoint",
+      "digest": "sha256:cf742a04b2676030587644127b93e6ba04174324080e95b80678a29dbc9a3d85",
+      "ref": "evidence/checkpoint.json"
+    },
+    {
+      "id": "ev-decision-receipt",
+      "kind": "decision-receipt",
+      "digest": "sha256:e3bc08d6427a9cd8b32bb5e489c805a86124241f980386daad45de7c6b6b33e9",
+      "ref": "evidence/decision-receipt.json"
+    },
+    {
+      "id": "ev-tool-trace",
+      "kind": "tool-trace",
+      "digest": "sha256:6bf93b4079c5a25b09442c6ad8070eb1b496bcffdd27dc1d0d027ec2a5b27286",
+      "ref": "evidence/tool-trace.jsonl"
+    },
+    {
+      "id": "ev-notification-receipt",
+      "kind": "other",
+      "digest": "sha256:c78ff05a9791a322bfbd662f37f1fe94d3894445e30e5b9dd8a24ef392acdf9c",
+      "ref": "evidence/notification-receipt.json"
+    }
+  ],
+  "impact": {
+    "clientsAffected": 1200,
+    "clientsAffectedPercent": 4.5,
+    "financialCounterpartsAffected": 3,
+    "financialCounterpartsAffectedPercent": 2,
+    "relevantClientsImpact": "No material impact on relevant clients; service restored within the same business day",
+    "transactionsAffected": 450,
+    "transactionsAffectedPercent": 3.2,
+    "transactionsValue": 250000,
+    "impactNumbersEstimated": false,
+    "reputationalImpact": false,
+    "reputationalContext": null,
+    "durationHours": 2.5,
+    "serviceDowntimeHours": 1.5,
+    "durationIsEstimate": false,
+    "memberStatesAffected": [
+      "DE"
+    ],
+    "geographicalSpreadDescription": "Impact confined to Germany; no cross-border impact identified",
+    "dataLosses": {
+      "availability": true,
+      "authenticity": false,
+      "integrity": false,
+      "confidentiality": false,
+      "description": "Temporary unavailability of the affected release service; no data modification or disclosure identified"
+    },
+    "criticalServicesAffected": true,
+    "criticalServicesDescription": "Release pipeline supporting a critical or important function was unavailable during the incident",
+    "incidentType": "availability_incident",
+    "threatActorTechniques": "No threat actor identified; misconfiguration",
+    "affectedFunctionalAreas": [
+      "release pipeline",
+      "deployment automation"
+    ],
+    "affectedInfrastructure": [
+      "ci-runner-01",
+      "deployment-controller"
+    ],
+    "affectedInfrastructureDescription": "Release runner and deployment controller in the fixture production environment",
+    "clientFinancialImpact": "No direct financial impact on clients identified",
+    "otherAuthorityReporting": "No other authority reporting identified at the time of this draft",
+    "indicatorsOfCompromise": [],
+    "economicImpact": {
+      "thresholdMet": true,
+      "grossCosts": 125000,
+      "currency": "EUR",
+      "recoveries": 25000
+    },
+    "recurring": {
+      "isRecurring": false,
+      "occurrenceDates": []
+    }
+  },
+  "origin": {
+    "thirdPartyProvider": false,
+    "otherFinancialEntity": false,
+    "description": "Internal release pipeline"
+  },
+  "continuity": {
+    "planActivated": true,
+    "description": "Business continuity plan activated for the affected service"
+  },
+  "recovery": {
+    "recoveredAt": "2026-12-27T08:30:00Z",
+    "resolvedAt": "2026-12-27T08:45:00Z",
+    "rootCauseAddressedAt": "2026-12-27T08:40:00Z",
+    "resolutionSummary": "Rolled back the affected deployment and rotated the exposed credential",
+    "temporaryMeasures": "Disabled the affected pipeline step and rolled back to the previous release",
+    "permanentResolutionDiffers": false,
+    "resolutionAuthorityInfo": "Not applicable to resolution authorities",
+    "remedyAvailableAt": "2026-12-27T08:20:00Z"
+  },
+  "rootCause": {
+    "status": "CONFIRMED",
+    "summary": "A misconfigured policy exception allowed an unexpected tool action during release",
+    "category": "configuration_error",
+    "detail": "Policy exception scope was broader than intended",
+    "determinedAt": "2026-12-27T08:40:00Z",
+    "evidenceRefs": [
+      "ev-tool-trace",
+      "ev-decision-receipt"
+    ]
+  },
+  "preventionActions": [
+    {
+      "id": "PA-1",
+      "description": "Narrow the policy exception scope and add a regression test",
+      "owner": "release-engineering@example.test",
+      "status": "IN_PROGRESS",
+      "dueAt": "2027-01-15T00:00:00Z",
+      "completedAt": null
+    },
+    {
+      "id": "PA-2",
+      "description": "Add an alert on unexpected policy exception matches",
+      "owner": "security-ops@example.test",
+      "status": "DONE",
+      "dueAt": "2027-01-05T00:00:00Z",
+      "completedAt": "2026-12-27T09:00:00Z"
+    }
+  ],
+  "unknowns": [],
+  "notifications": [
+    {
+      "id": "notif-dora-initial",
+      "regime": "DORA",
+      "stage": "initial",
+      "submittedAt": "2026-12-27T09:30:00Z",
+      "recipient": "competent authority (fixture)",
+      "channel": "manual portal (fixture)",
+      "receiptRef": "evidence/notification-receipt.json",
+      "receiptDigest": "sha256:c78ff05a9791a322bfbd662f37f1fe94d3894445e30e5b9dd8a24ef392acdf9c"
+    },
+    {
+      "id": "notif-dora-intermediate",
+      "regime": "DORA",
+      "stage": "intermediate",
+      "submittedAt": null
+    },
+    {
+      "id": "notif-dora-final",
+      "regime": "DORA",
+      "stage": "final",
+      "submittedAt": null
+    },
+    {
+      "id": "notif-gdpr-authority",
+      "regime": "GDPR",
+      "stage": "authority_notification",
+      "submittedAt": null
+    }
+  ],
+  "classification": {
+    "status": "CLASSIFIED",
+    "severity": "MAJOR",
+    "regimes": {
+      "DORA": {
+        "regime": "DORA",
+        "applicable": true,
+        "status": "CLASSIFIED",
+        "rationale": "Critical or important function affected with service downtime above the 2024/1772 Art. 9(3)(b) threshold",
+        "classifiedBy": "incident-owner@example.test",
+        "classifiedAt": "2026-12-27T07:00:00Z",
+        "severity": "MAJOR",
+        "criteria": [
+          "critical_services_affected",
+          "duration_service_downtime"
+        ]
+      },
+      "GDPR": {
+        "regime": "GDPR",
+        "applicable": true,
+        "status": "CLASSIFIED",
+        "rationale": "Personal data exposure risk assessed as requiring Art. 33 notification",
+        "classifiedBy": "dpo@example.test",
+        "classifiedAt": "2026-12-27T07:15:00Z",
+        "severity": "SIGNIFICANT"
+      },
+      "NIS2_BSIG": {
+        "regime": "NIS2_BSIG",
+        "applicable": false,
+        "status": "NOT_APPLICABLE",
+        "rationale": "Entity is not a covered BSIG entity for this incident",
+        "classifiedBy": "incident-owner@example.test",
+        "classifiedAt": "2026-12-27T07:20:00Z"
+      },
+      "CRA": {
+        "regime": "CRA",
+        "applicable": false,
+        "status": "NOT_APPLICABLE",
+        "rationale": "Incident does not concern a product with digital elements placed on the market",
+        "classifiedBy": "incident-owner@example.test",
+        "classifiedAt": "2026-12-27T07:25:00Z"
+      },
+      "AI_ACT": {
+        "regime": "AI_ACT",
+        "applicable": false,
+        "status": "NOT_APPLICABLE",
+        "rationale": "System is not a high-risk AI system under the AI Act",
+        "classifiedBy": "incident-owner@example.test",
+        "classifiedAt": "2026-12-27T07:30:00Z"
+      }
+    },
+    "history": [
+      {
+        "regime": "DORA",
+        "applicable": true,
+        "status": "CLASSIFIED",
+        "rationale": "Critical or important function affected with service downtime above the 2024/1772 Art. 9(3)(b) threshold",
+        "classifiedBy": "incident-owner@example.test",
+        "classifiedAt": "2026-12-27T07:00:00Z",
+        "severity": "MAJOR",
+        "criteria": [
+          "critical_services_affected",
+          "duration_service_downtime"
+        ]
+      },
+      {
+        "regime": "GDPR",
+        "applicable": true,
+        "status": "CLASSIFIED",
+        "rationale": "Personal data exposure risk assessed as requiring Art. 33 notification",
+        "classifiedBy": "dpo@example.test",
+        "classifiedAt": "2026-12-27T07:15:00Z",
+        "severity": "SIGNIFICANT"
+      },
+      {
+        "regime": "NIS2_BSIG",
+        "applicable": false,
+        "status": "NOT_APPLICABLE",
+        "rationale": "Entity is not a covered BSIG entity for this incident",
+        "classifiedBy": "incident-owner@example.test",
+        "classifiedAt": "2026-12-27T07:20:00Z"
+      },
+      {
+        "regime": "CRA",
+        "applicable": false,
+        "status": "NOT_APPLICABLE",
+        "rationale": "Incident does not concern a product with digital elements placed on the market",
+        "classifiedBy": "incident-owner@example.test",
+        "classifiedAt": "2026-12-27T07:25:00Z"
+      },
+      {
+        "regime": "AI_ACT",
+        "applicable": false,
+        "status": "NOT_APPLICABLE",
+        "rationale": "System is not a high-risk AI system under the AI Act",
+        "classifiedBy": "incident-owner@example.test",
+        "classifiedAt": "2026-12-27T07:30:00Z"
+      }
+    ]
+  },
+  "timelineHead": {
+    "count": 6,
+    "headDigest": "sha256:becd3db551b17cbdfa662f62b62555e0377e28ffd6ba643ef0e858229bae1aad",
+    "chainDigest": "sha256:7b04f1cb511c3014be8032ed7acc03f2d3fd2575c4cfeec536aade0d59b42831"
+  },
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "incident-owner-2026",
+    "value": "lOUjbGE2MxFXgs3ExmapStz_Smsw31SdiZwsAehQzMCVm9CA6F3v-GfcJ58yUIv5OPVh5uDKjufN7O8qf77uCQ"
+  }
+}

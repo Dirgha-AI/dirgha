@@ -1,0 +1,24 @@
+{
+  "submittingEntityName": "Fixture Bank AG",
+  "submittingEntityCode": "LEI-FIXTURE-000000000001",
+  "entityName": "Fixture Bank AG",
+  "entityLei": "LEI-FIXTURE-000000000001",
+  "entityType": "credit institution",
+  "primaryContact": {
+    "name": "Fixture Primary Contact",
+    "email": "primary.contact@example.test",
+    "phone": "+49 30 0000001"
+  },
+  "secondaryContact": {
+    "name": "Fixture Secondary Contact",
+    "email": "secondary.contact@example.test",
+    "phone": "+49 30 0000002"
+  },
+  "parentUndertaking": {
+    "name": "Fixture Group AG",
+    "lei": "LEI-FIXTURE-GROUP-0000001"
+  },
+  "reportingCurrency": "EUR",
+  "authorityIncidentReference": null,
+  "competentAuthority": "BaFin (fixture)"
+}
