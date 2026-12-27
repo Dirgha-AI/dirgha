@@ -1,7 +1,17 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { effectiveAgentTools, parseAgentDefinition } from "../../agents/definitions.js";
 import { parseTomlSubset } from "../toml.js";
 import {
   applyConfigImport,
@@ -379,5 +389,147 @@ describe("planConfigImport — user scope", () => {
     expect(existsSync(join(home, ".dirgha/skills/mine/SKILL.md"))).toBe(true);
     expect(existsSync(join(home, ".dirgha/commands/summarize.md"))).toBe(true);
     expect(existsSync(join(cwd, ".dirgha"))).toBe(false);
+  });
+});
+
+describe("planConfigImport — hardening", () => {
+  it("keeps an empty or unmapped tool list as no tools and maps * to all tools", () => {
+    const cwd = tempDir("dirgha-import-cwd-");
+    const home = tempDir("dirgha-import-home-");
+    write(cwd, ".claude/agents/empty.md", "---\nname: empty\ndescription: No tools\ntools: []\n---\nDo nothing.\n");
+    write(
+      cwd,
+      ".claude/agents/unmapped.md",
+      "---\nname: unmapped\ndescription: Unmapped\ntools: WebFetch, TodoWrite\n---\nDo it.\n",
+    );
+    write(cwd, ".claude/agents/all.md", '---\nname: all\ndescription: All\ntools: "*"\n---\nDo everything.\n');
+    const plan = planConfigImport({ cwd, home, sources: ["claude"] });
+    const byDisplay = Object.fromEntries(plan.files.map((file) => [file.display, file]));
+    const empty = byDisplay[".dirgha/agents/empty.md"]!;
+    const unmapped = byDisplay[".dirgha/agents/unmapped.md"]!;
+    const all = byDisplay[".dirgha/agents/all.md"]!;
+    expect(empty.content).not.toContain("tools:");
+    expect(unmapped.content).not.toContain("tools:");
+    expect(all.content).toContain("tools: [*]");
+    expect(plan.warnings.some((line) => line.includes("WebFetch"))).toBe(true);
+    const known = ["fs_read", "shell"];
+    expect(
+      effectiveAgentTools(parseAgentDefinition(empty.content!, "empty.md", "project", known), known),
+    ).toEqual([]);
+    expect(
+      effectiveAgentTools(parseAgentDefinition(unmapped.content!, "unmapped.md", "project", known), known),
+    ).toEqual([]);
+    expect(effectiveAgentTools(parseAgentDefinition(all.content!, "all.md", "project", known), known)).toEqual([
+      "fs_read",
+      "shell",
+    ]);
+  });
+
+  it("replaces symlinked targets instead of writing through them", async () => {
+    const cwd = tempDir("dirgha-import-cwd-");
+    const home = tempDir("dirgha-import-home-");
+    const outside = tempDir("dirgha-import-outside-");
+    write(outside, "outside.md", "outside content\n");
+    write(cwd, "CLAUDE.md", "Claude rule.\n");
+    write(cwd, ".claude/skills/review/SKILL.md", "---\nname: review\n---\nReview.\n");
+    symlinkSync(join(outside, "outside.md"), join(cwd, "DIRGHA.md"));
+    mkdirSync(join(cwd, ".dirgha/skills/review"), { recursive: true });
+    symlinkSync(join(outside, "outside.md"), join(cwd, ".dirgha/skills/review/SKILL.md"));
+    const plan = planConfigImport({ cwd, home, force: true });
+    await applyConfigImport(plan);
+    expect(lstatSync(join(cwd, "DIRGHA.md")).isSymbolicLink()).toBe(false);
+    expect(lstatSync(join(cwd, ".dirgha/skills/review/SKILL.md")).isSymbolicLink()).toBe(false);
+    expect(readFileSync(join(cwd, "DIRGHA.md"), "utf8")).toContain("Claude rule.");
+    expect(readFileSync(join(outside, "outside.md"), "utf8")).toBe("outside content\n");
+  });
+
+  it("preserves unrelated keys in a valid .mcp.json without mcpServers and skips a non-object mcpServers", () => {
+    const cwd = tempDir("dirgha-import-cwd-");
+    const home = tempDir("dirgha-import-home-");
+    write(cwd, ".mcp.json", JSON.stringify({ $schema: "https://example.com/schema.json", notes: "keep me" }));
+    write(cwd, ".cursor/mcp.json", JSON.stringify({ mcpServers: { a: { command: "a" } } }));
+    const plan = planConfigImport({ cwd, home, sources: ["cursor"] });
+    const mcp = plan.files.find((file) => file.display === ".mcp.json")!;
+    expect(mcp.action).toBe("update");
+    const doc = JSON.parse(mcp.content!) as Record<string, unknown>;
+    expect(doc.$schema).toBe("https://example.com/schema.json");
+    expect(doc.notes).toBe("keep me");
+    expect((doc.mcpServers as Record<string, unknown>).a).toBeDefined();
+
+    write(cwd, ".mcp.json", JSON.stringify({ mcpServers: [] }));
+    const bad = planConfigImport({ cwd, home, sources: ["cursor"] });
+    const badMcp = bad.files.find((file) => file.display === ".mcp.json")!;
+    expect(badMcp.action).toBe("skip");
+    expect(badMcp.reason).toContain("mcpServers");
+  });
+
+  it("warns about sources over 1 MiB and never clobbers an oversized existing target", () => {
+    const cwd = tempDir("dirgha-import-cwd-");
+    const home = tempDir("dirgha-import-home-");
+    const big = 1024 * 1024 + 64;
+    write(home, ".claude.json", JSON.stringify({ mcpServers: { big: { command: "x" } }, pad: "x".repeat(big) }));
+    const userPlan = planConfigImport({ cwd, home, scope: "user", sources: ["claude"] });
+    expect(
+      userPlan.warnings.some((line) => line.includes("~/.claude.json") && line.includes("byte limit")),
+    ).toBe(true);
+
+    write(cwd, "CLAUDE.md", "Claude rule.\n");
+    write(cwd, "DIRGHA.md", "x".repeat(big));
+    write(cwd, ".mcp.json", "x".repeat(big));
+    write(cwd, ".cursor/mcp.json", JSON.stringify({ mcpServers: { a: { command: "a" } } }));
+    const plan = planConfigImport({ cwd, home, sources: ["claude", "cursor"], force: true });
+    const byDisplay = Object.fromEntries(plan.files.map((file) => [file.display, file]));
+    expect(byDisplay["DIRGHA.md"]!.action).toBe("skip");
+    expect(byDisplay["DIRGHA.md"]!.reason).toContain("larger than");
+    expect(byDisplay[".mcp.json"]!.action).toBe("skip");
+    expect(byDisplay[".mcp.json"]!.reason).toContain("larger than");
+  });
+
+  it("warns when two sources define the same agent name and keeps the first", () => {
+    const cwd = tempDir("dirgha-import-cwd-");
+    const home = tempDir("dirgha-import-home-");
+    write(cwd, ".claude/agents/dup.md", "---\nname: dup\ndescription: Claude dup\n---\nClaude body.\n");
+    write(
+      cwd,
+      ".codex/agents/dup.toml",
+      'name = "dup"\ndescription = "Codex dup"\ndeveloper_instructions = "Codex body."\n',
+    );
+    const plan = planConfigImport({ cwd, home, sources: ["claude", "codex"] });
+    const agents = plan.files.filter((file) => file.display === ".dirgha/agents/dup.md");
+    expect(agents).toHaveLength(1);
+    expect(agents[0]!.content).toContain("Claude body.");
+    expect(plan.warnings.some((line) => line.includes("agent 'dup'") && line.includes("ignored"))).toBe(true);
+  });
+
+  it("does not corrupt DIRGHA.md when the end marker precedes the start marker", () => {
+    const cwd = tempDir("dirgha-import-cwd-");
+    const home = tempDir("dirgha-import-home-");
+    write(cwd, "CLAUDE.md", "Claude rule.\n");
+    const original =
+      "# DIRGHA.md\n\n<!-- dirgha:import-config:end -->\nprose\n<!-- dirgha:import-config:start -->\n";
+    write(cwd, "DIRGHA.md", original);
+    const skipped = planConfigImport({ cwd, home });
+    const file = skipped.files.find((entry) => entry.display === "DIRGHA.md")!;
+    expect(file.action).toBe("skip");
+    expect(file.content).toBe(original);
+    const forced = planConfigImport({ cwd, home, force: true });
+    const forcedFile = forced.files.find((entry) => entry.display === "DIRGHA.md")!;
+    expect(forcedFile.content).toContain("prose");
+    expect(forcedFile.content).toContain("Claude rule.");
+  });
+
+  it("treats an existing MCP server with the same settings in a different key order as unchanged", () => {
+    const cwd = tempDir("dirgha-import-cwd-");
+    const home = tempDir("dirgha-import-home-");
+    write(
+      cwd,
+      ".mcp.json",
+      JSON.stringify({ mcpServers: { fs: { args: ["-y", "pkg"], command: "npx", type: "stdio" } } }),
+    );
+    write(cwd, ".cursor/mcp.json", JSON.stringify({ mcpServers: { fs: { command: "npx", args: ["-y", "pkg"] } } }));
+    const plan = planConfigImport({ cwd, home, sources: ["cursor"] });
+    const mcp = plan.files.find((file) => file.display === ".mcp.json")!;
+    expect(mcp.action).not.toBe("skip");
+    expect(mcp.reason).toBeUndefined();
   });
 });

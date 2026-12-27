@@ -141,7 +141,15 @@
   `--apply`; existing targets with different content are skipped unless
   `--force`; sources are read-only and no credential file is read; JSON
   output carries metadata only (never MCP env values, headers or bearer
-  tokens). Tests: `src/import/__tests__/config.test.ts`,
+  tokens). Hardening: sources over 1 MiB and oversized existing targets are
+  skipped with a warning instead of silently dropped or rewritten; symlinked
+  targets are replaced with regular files instead of written through; a
+  valid `.mcp.json` without `mcpServers` keeps its other keys and a
+  non-object `mcpServers` is skipped; MCP settings compare regardless of key
+  order; `tools: "*"` maps to `tools: [*]` while an empty or fully unmapped
+  tool list stays no tools; duplicate agent/command names across sources warn
+  and keep the first; out-of-order `DIRGHA.md` markers are not sliced.
+  Tests: `src/import/__tests__/config.test.ts`,
   `src/cli/subcommands/__tests__/import-config.test.ts`; docs in
   `docs/import-config.md`.
 

@@ -26,8 +26,8 @@
  * loads. The plan records that as a warning instead of pretending.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { asString, parseMarkdownDocument } from "../agents/frontmatter.js";
@@ -118,24 +118,55 @@ export function parseConfigSources(raw: string | undefined): ConfigSource[] | "a
   return out.length > 0 ? out : null;
 }
 
-function readText(path: string): string | null {
+function readText(path: string, warnings?: string[], label?: string): string | null {
   try {
     const info = statSync(path);
-    if (!info.isFile() || info.size > MAX_SOURCE_BYTES) return null;
+    if (!info.isFile()) return null;
+    if (info.size > MAX_SOURCE_BYTES) {
+      warnings?.push(
+        `${label ?? path}: file is ${info.size} bytes, over the ${MAX_SOURCE_BYTES}-byte limit; skipped`,
+      );
+      return null;
+    }
     return readFileSync(path, "utf8");
   } catch {
     return null;
   }
 }
 
-function readJson(path: string): unknown {
-  const text = readText(path);
+function readJson(path: string, warnings?: string[], label?: string): unknown {
+  const text = readText(path, warnings, label);
   if (text === null) return undefined;
   try {
     return JSON.parse(text) as unknown;
   } catch {
     return undefined;
   }
+}
+
+/** Read an existing import target; distinguishes "missing" from "too large to rewrite safely". */
+function readExistingTarget(path: string): { text: string | null; tooLarge: boolean } {
+  try {
+    const info = statSync(path);
+    if (!info.isFile()) return { text: null, tooLarge: false };
+    if (info.size > MAX_SOURCE_BYTES) return { text: null, tooLarge: true };
+    return { text: readFileSync(path, "utf8"), tooLarge: false };
+  } catch {
+    return { text: null, tooLarge: false };
+  }
+}
+
+/** JSON with object keys sorted recursively, for order-insensitive equality. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
 }
 
 function byCodePoint(a: string, b: string): number {
@@ -198,7 +229,7 @@ function collectInstructionBlocks(
 ): InstructionBlock[] {
   const blocks: InstructionBlock[] = [];
   const add = (source: ConfigSource, path: string, label: string): void => {
-    const content = readText(path);
+    const content = readText(path, warnings, label);
     if (content === null) return;
     const trimmed = content.trim();
     if (!trimmed) return;
@@ -256,17 +287,26 @@ function planInstructions(
   if (blocks.length === 0) return null;
   const target = join(cwd, "DIRGHA.md");
   const section = renderInstructionSection(blocks);
-  const existing = readText(target);
+  const existingTarget = readExistingTarget(target);
+  const existing = existingTarget.text;
   let next: string;
   let action: ConfigFileAction;
   let reason: string | undefined;
-  if (existing === null) {
+  const startIndex = existing === null ? -1 : existing.indexOf(IMPORT_START);
+  const endIndex =
+    existing === null || startIndex === -1
+      ? -1
+      : existing.indexOf(IMPORT_END, startIndex + IMPORT_START.length);
+  if (existingTarget.tooLarge) {
+    next = "";
+    action = "skip";
+    reason = `DIRGHA.md is larger than ${MAX_SOURCE_BYTES} bytes; not modified`;
+  } else if (existing === null) {
     next = `# DIRGHA.md\n\n${section}\n`;
     action = "create";
-  } else if (existing.includes(IMPORT_START) && existing.includes(IMPORT_END)) {
-    const start = existing.indexOf(IMPORT_START);
-    const end = existing.indexOf(IMPORT_END) + IMPORT_END.length;
-    next = `${existing.slice(0, start)}${section}${existing.slice(end)}`;
+  } else if (startIndex !== -1 && endIndex !== -1) {
+    const end = endIndex + IMPORT_END.length;
+    next = `${existing.slice(0, startIndex)}${section}${existing.slice(end)}`;
     if (!next.endsWith("\n")) next += "\n";
     action = next === existing ? "unchanged" : "update";
   } else if (force) {
@@ -430,32 +470,32 @@ function collectMcpCandidates(
         }
       } else if (source === "cursor") {
         const path = join(cwd, ".cursor", "mcp.json");
-        push(source, path, mcpServersFromJson(readJson(path), warnings, ".cursor/mcp.json"));
+        push(source, path, mcpServersFromJson(readJson(path, warnings, ".cursor/mcp.json"), warnings, ".cursor/mcp.json"));
       } else if (source === "gemini") {
         const path = join(cwd, ".gemini", "settings.json");
-        push(source, path, mcpServersFromJson(readJson(path), warnings, ".gemini/settings.json"));
+        push(source, path, mcpServersFromJson(readJson(path, warnings, ".gemini/settings.json"), warnings, ".gemini/settings.json"));
       } else if (source === "codex") {
         const path = join(cwd, ".codex", "config.toml");
-        const text = readText(path);
+        const text = readText(path, warnings, ".codex/config.toml");
         if (text !== null) push(source, path, mcpServersFromCodexToml(text, warnings, ".codex/config.toml"));
       }
     } else {
       if (source === "claude") {
         const path = join(home, ".claude.json");
-        push(source, path, mcpServersFromJson(readJson(path), warnings, "~/.claude.json"));
+        push(source, path, mcpServersFromJson(readJson(path, warnings, "~/.claude.json"), warnings, "~/.claude.json"));
       } else if (source === "cursor") {
         const path = join(home, ".cursor", "mcp.json");
-        push(source, path, mcpServersFromJson(readJson(path), warnings, "~/.cursor/mcp.json"));
+        push(source, path, mcpServersFromJson(readJson(path, warnings, "~/.cursor/mcp.json"), warnings, "~/.cursor/mcp.json"));
       } else if (source === "gemini") {
         const path = join(home, ".gemini", "settings.json");
-        push(source, path, mcpServersFromJson(readJson(path), warnings, "~/.gemini/settings.json"));
+        push(source, path, mcpServersFromJson(readJson(path, warnings, "~/.gemini/settings.json"), warnings, "~/.gemini/settings.json"));
       } else if (source === "codex") {
         const path = join(home, ".codex", "config.toml");
-        const text = readText(path);
+        const text = readText(path, warnings, "~/.codex/config.toml");
         if (text !== null) push(source, path, mcpServersFromCodexToml(text, warnings, "~/.codex/config.toml"));
       } else if (source === "windsurf") {
         const path = join(home, ".codeium", "windsurf", "mcp_config.json");
-        push(source, path, mcpServersFromJson(readJson(path), warnings, "~/.codeium/windsurf/mcp_config.json"));
+        push(source, path, mcpServersFromJson(readJson(path, warnings, "~/.codeium/windsurf/mcp_config.json"), warnings, "~/.codeium/windsurf/mcp_config.json"));
       }
     }
   }
@@ -477,31 +517,42 @@ function planMcp(
   if (candidates.length === 0) return null;
   const target = scope === "project" ? join(cwd, ".mcp.json") : join(home, ".dirgha", "mcp.json");
   const base = scope === "project" ? cwd : home;
-  const existingText = readText(target);
+  const existingTarget = readExistingTarget(target);
+  const existingText = existingTarget.text;
+  const skipExisting = (reason: string): PlannedConfigFile => ({
+    path: target,
+    display: displayPath(target, base),
+    kind: "mcp",
+    action: "skip",
+    reason,
+    sources: [...new Set(candidates.map((candidate) => candidate.path))].sort(),
+    bytes: Buffer.byteLength(existingText ?? "", "utf8"),
+  });
+  if (existingTarget.tooLarge) {
+    return skipExisting(`existing file is larger than ${MAX_SOURCE_BYTES} bytes; not modified`);
+  }
   let existingServers: Record<string, unknown> = {};
+  let extraKeys: Record<string, unknown> = {};
   if (existingText !== null) {
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(existingText) as unknown;
-      if (scope === "project") {
-        const servers = parsed && typeof parsed === "object" && !Array.isArray(parsed)
-          ? (parsed as Record<string, unknown>).mcpServers
-          : undefined;
-        if (servers && typeof servers === "object" && !Array.isArray(servers)) {
-          existingServers = servers as Record<string, unknown>;
-        }
-      } else if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        existingServers = parsed as Record<string, unknown>;
-      }
+      parsed = JSON.parse(existingText) as unknown;
     } catch {
-      return {
-        path: target,
-        display: displayPath(target, base),
-        kind: "mcp",
-        action: "skip",
-        reason: "existing file is not valid JSON; not modified",
-        sources: [...new Set(candidates.map((candidate) => candidate.path))].sort(),
-        bytes: Buffer.byteLength(existingText, "utf8"),
-      };
+      return skipExisting("existing file is not valid JSON; not modified");
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return skipExisting("existing file is not a JSON object; not modified");
+    }
+    const record = parsed as Record<string, unknown>;
+    if (scope === "project") {
+      const servers = record.mcpServers;
+      if (servers !== undefined && (!servers || typeof servers !== "object" || Array.isArray(servers))) {
+        return skipExisting("existing mcpServers is not an object; not modified");
+      }
+      existingServers = (servers as Record<string, unknown> | undefined) ?? {};
+      extraKeys = Object.fromEntries(Object.entries(record).filter(([key]) => key !== "mcpServers"));
+    } else {
+      existingServers = record;
     }
   }
 
@@ -519,7 +570,7 @@ function planMcp(
     seen.set(candidate.name, candidate);
     const current = existingServers[candidate.name];
     if (current !== undefined) {
-      if (JSON.stringify(current) === JSON.stringify(candidate.entry)) continue;
+      if (canonicalJson(current) === canonicalJson(candidate.entry)) continue;
       if (!force) {
         skipped.push(candidate.name);
         continue;
@@ -529,7 +580,7 @@ function planMcp(
   }
   const sortedMerged: Record<string, unknown> = {};
   for (const name of Object.keys(merged).sort()) sortedMerged[name] = merged[name];
-  const document = scope === "project" ? { mcpServers: sortedMerged } : sortedMerged;
+  const document = scope === "project" ? { ...extraKeys, mcpServers: sortedMerged } : sortedMerged;
   const next = `${stableJson(document)}\n`;
   const changed = next !== existingText;
   const action: ConfigFileAction =
@@ -722,6 +773,7 @@ function mapClaudeTools(raw: unknown, warnings: string[], label: string): string
     : typeof raw === "string"
       ? raw.split(",").map((item) => item.trim()).filter(Boolean)
       : [];
+  if (list.some((tool) => tool.trim() === "*")) return ["*"];
   const mapped: string[] = [];
   for (const tool of list) {
     const target = CLAUDE_TOOL_MAP[tool.toLowerCase()];
@@ -868,7 +920,7 @@ function collectAgentAndCommandCandidates(
   ): void => {
     for (const file of listFiles(dir, ".md")) {
       const fallback = basename(file).replace(/\.md$/i, "");
-      const text = readText(file);
+      const text = readText(file, warnings, file);
       if (text === null) continue;
       const converted = convert(text, fallback);
       if ("error" in converted) {
@@ -881,7 +933,7 @@ function collectAgentAndCommandCandidates(
   const addCodexAgents = (dir: string): void => {
     for (const file of listFiles(dir, ".toml")) {
       const fallback = basename(file).replace(/\.toml$/i, "");
-      const text = readText(file);
+      const text = readText(file, warnings, file);
       if (text === null) continue;
       const converted = convertCodexAgentToml(text, fallback, warnings, file);
       if ("error" in converted) {
@@ -920,14 +972,38 @@ function planFileCandidates(
   home: string,
   candidates: readonly FileCandidate[],
   force: boolean,
+  warnings: string[],
 ): PlannedConfigFile[] {
   const base = scope === "project" ? cwd : home;
   const root = scope === "project" ? join(cwd, ".dirgha") : join(home, ".dirgha");
   const planned: PlannedConfigFile[] = [];
+  const seen = new Map<string, string>();
   for (const candidate of candidates) {
+    const key = `${candidate.kind}:${candidate.name}`;
+    const prior = seen.get(key);
+    if (prior) {
+      warnings.push(
+        `${candidate.kind} '${candidate.name}' from ${candidate.path} ignored (already provided by ${prior})`,
+      );
+      continue;
+    }
+    seen.set(key, candidate.path);
     const target = join(root, candidate.kind === "agent" ? "agents" : "commands", `${candidate.name}.md`);
-    const existing = readText(target);
-    const { action, reason } = decideFileAction(existing, candidate.content, force);
+    const existingTarget = readExistingTarget(target);
+    if (existingTarget.tooLarge) {
+      planned.push({
+        path: target,
+        display: displayPath(target, base),
+        kind: candidate.kind,
+        action: "skip",
+        reason: `existing file is larger than ${MAX_SOURCE_BYTES} bytes; not modified`,
+        sources: [candidate.path],
+        content: candidate.content,
+        bytes: Buffer.byteLength(candidate.content, "utf8"),
+      });
+      continue;
+    }
+    const { action, reason } = decideFileAction(existingTarget.text, candidate.content, force);
     planned.push({
       path: target,
       display: displayPath(target, base),
@@ -977,6 +1053,7 @@ export function planConfigImport(options: ImportConfigOptions): ImportConfigPlan
       home,
       collectAgentAndCommandCandidates(scope, cwd, home, sources, warnings),
       force,
+      warnings,
     ),
   );
 
@@ -992,6 +1069,30 @@ export function planConfigImport(options: ImportConfigOptions): ImportConfigPlan
       .map((file) => ({ path: file.display, reason: file.reason ?? "skipped" })),
     warnings,
   };
+}
+
+/**
+ * Write one target file. A symlink at the target path is replaced with a
+ * regular file (temp file + rename) instead of writing through the link.
+ */
+async function writeTargetFile(target: string, content: string | Buffer): Promise<void> {
+  await mkdir(dirname(target), { recursive: true });
+  let isSymlink = false;
+  try {
+    isSymlink = lstatSync(target).isSymbolicLink();
+  } catch {
+    isSymlink = false;
+  }
+  if (!isSymlink) {
+    await writeFile(target, content);
+    return;
+  }
+  const temp = join(
+    dirname(target),
+    `.${basename(target)}.dirgha-import-${process.pid}-${Date.now()}.tmp`,
+  );
+  await writeFile(temp, content);
+  await rename(temp, target);
 }
 
 /** Write every create/update target in the plan. Never touches sources. */
@@ -1011,15 +1112,13 @@ export async function applyConfigImport(plan: ImportConfigPlan): Promise<ImportC
     if (file.files) {
       for (const entry of file.files) {
         const target = join(file.path, entry.rel);
-        await mkdir(dirname(target), { recursive: true });
-        await writeFile(target, entry.content);
+        await writeTargetFile(target, entry.content);
       }
       written.push(file.display);
       continue;
     }
     if (file.content === undefined) continue;
-    await mkdir(dirname(file.path), { recursive: true });
-    await writeFile(file.path, file.content, "utf8");
+    await writeTargetFile(file.path, file.content);
     written.push(file.display);
   }
   return { written, unchanged, skipped };

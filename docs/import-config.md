@@ -53,30 +53,46 @@ nothing loads. The plan records that as a warning.
 - **`DIRGHA.md`** — imported instructions live inside
   `<!-- dirgha:import-config:start -->` … `<!-- dirgha:import-config:end -->`.
   Re-running replaces that block in place (idempotent). An existing
-  `DIRGHA.md` without the markers is left alone unless `--force` is passed,
-  which appends the block. If the result would exceed 8,000 bytes the plan
-  warns, because Dirgha reads the first 8 KB of project memory.
+  `DIRGHA.md` without an in-order marker pair is left alone unless `--force`
+  is passed, which appends the block; an end marker before a start marker is
+  treated as no block rather than sliced. If the result would exceed 8,000
+  bytes the plan warns, because Dirgha reads the first 8 KB of project
+  memory. An existing `DIRGHA.md` larger than 1 MiB is skipped, never
+  rewritten.
 - **`.mcp.json` / `~/.dirgha/mcp.json`** — servers are normalised to Dirgha's
   entry shape (`type: "stdio"` with `command`/`args`/`env`, or `type: "http"`
   with `url` and `bearerToken` from `Authorization: Bearer …`). A server that
   already exists with identical settings is unchanged; one that differs is
-  skipped unless `--force` is passed. A malformed existing file is skipped,
-  never overwritten. Headers other than `Authorization` and SSE transports
-  are reported as warnings because Dirgha's MCP client does not support them.
-- **Skills** — the whole skill directory is copied (symlinks skipped, capped
-  at 100 files / 1 MiB). If any target file exists with different content the
-  skill is skipped unless `--force` is passed.
+  skipped unless `--force` is passed; settings are compared regardless of
+  key order. A malformed existing file, a non-object file, or a non-object
+  `mcpServers` is skipped, never overwritten; a valid file without
+  `mcpServers` keeps its other keys and gains the merged object. An existing
+  file larger than 1 MiB is skipped. Headers other than `Authorization` and
+  SSE transports are reported as warnings because Dirgha's MCP client does
+  not support them.
+- **Skills** — the whole skill directory is copied (source symlinks skipped,
+  capped at 100 files / 1 MiB). If any target file exists with different
+  content the skill is skipped unless `--force` is passed. A symlink at a
+  target path is replaced with a regular file (temp file + rename), never
+  written through.
 - **Subagents** — peer tool names are mapped to Dirgha tools
   (`Read`→`fs_read`, `Write`→`fs_write`, `Edit`/`MultiEdit`/`NotebookEdit`→
   `fs_edit`, `Bash`→`shell`, `Grep`→`search_grep`, `Glob`→`search_glob`,
   `LS`→`fs_ls`); unmapped tools are dropped with a warning. An agent with no
-  `tools:` field gets `tools: [*]` (the peer's "inherit all tools" meaning).
+  `tools:` field, or `tools: "*"`, gets `tools: [*]` (the peer's "inherit
+  all tools" meaning). An empty list or a list with only unmapped tools
+  imports with no `tools:` line, which Dirgha parses as no tools
+  (deny-by-default), so a restriction is never widened. When two sources
+  define the same agent or command name, the first wins and the plan warns.
   `.codex/agents/*.toml` files become Markdown agents with
   `developer_instructions` as the prompt body. Peer model aliases are not
   mapped; the plan warns so a Dirgha model id can be set.
 - **Commands** — `.claude/commands/*.md` and `.codex/prompts/*.md` become
   `.dirgha/commands/<name>.md`; `argument-hint: [file] [note]` becomes
   `arguments: [file, note]`.
+
+Source files larger than 1 MiB are skipped with a warning naming the file
+and its size, so a large user-level MCP config is never dropped silently.
 
 ## Exit codes
 
