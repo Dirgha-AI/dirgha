@@ -120,6 +120,35 @@
 
 ### Added
 
+- **Voice engine ported from Sancho into the CLI (`dirgha voice` and `/voice`).**
+  `src/voice/` now carries a provider catalogue, fallback chain, streaming
+  plumbing, dictation state machine, read-back TTS, voice intents and speech
+  packs, with no new npm dependencies. Speech-to-text providers: Groq
+  (default `whisper-large-v3-turbo`), OpenAI, OpenRouter audio, self-hosted
+  sancho-speech (`DIRGHA_SPEECH_URL`), a custom OpenAI-compatible
+  `whisper-http` endpoint, local whisper.cpp, local parakeet-mlx and Sarvam
+  Saaras (realtime streaming contract, not live-verified). Without
+  `--provider` the chain keeps the historical Groq → OpenAI order and falls
+  through on failure; an explicit `--provider`/`--engine` or `--model` is
+  strict. `--language`/`--lang`, `--seconds`, `--auto-stop` (3 s silence
+  endpointing, 12 s no-speech flush, 60 s cap), `--device`, `--stream`,
+  `--speak`, `--tts-provider`, `--voice`, `--out`, `--base-url`, `--api-key`,
+  `--json` and `--verbose` are available on both `dirgha voice` and `/voice`.
+  `dirgha voice --list` now lists audio input devices (previously documented
+  but not implemented). Low-confidence (< 0.55) or empty transcripts go to
+  repair (exit 1) and are never sent to `dirgha ask`; `/voice --review` holds
+  a transcript for `/voice confirm` or `/voice reject`, and spoken
+  confirm/reject intents resolve it. TTS providers: OpenAI, HeyGen Voice
+  Turbo via OpenRouter (PCM16 → WAV, 2500-char cap, `bram`/`nadine` voices),
+  self-hosted Piper, Sarvam Bulbul and the system engine (`say`/`espeak`).
+  `dirgha voice engines`, `engines licence <id>`, `--packs`,
+  `--install-pack` and `--remove-pack` expose the engine catalogue and the
+  fail-closed SHA-256-verified speech pack store under `~/.dirgha/voice/packs`
+  (the sherpa-onnx runtime is not bundled, so installing a pack does not yet
+  change transcription). Telemetry events carry surface, locale, adapter,
+  outcome and timing only — never transcript text. Docs: `docs/voice.md`.
+  Tests: `src/voice/__tests__/` (10 files, 149 tests).
+
 - **Model selection: type-to-filter fuzzy picker, partial `-m/--model` ids, and model-id shell completion.**
   Every model-selection surface now shares one ranked fuzzy matcher
   (`src/intelligence/model-search.ts`): case-insensitive exact > prefix >
