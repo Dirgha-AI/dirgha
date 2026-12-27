@@ -39,7 +39,11 @@ Each entry supports:
 
 | Field | Meaning |
 |---|---|
-| `command` | Executable and arguments, split on whitespace (no shell interpretation). |
+| `type` | Transport: `command` (default) or `http`. Inferred as `http` when `url` is set. |
+| `command` | Command hooks: executable and arguments, split on whitespace (no shell interpretation). |
+| `url` | HTTP hooks: absolute `http(s)` URL that receives the event JSON as a POST body. |
+| `headers` | HTTP hooks: extra request headers (names must be valid tokens; values must not contain CR/LF). |
+| `secret` | HTTP hooks: HMAC-SHA256 signing secret, sent as `X-Dirgha-Signature: sha256=<hex>`. |
 | `timeout` / `timeoutMs` | Bounded timeout in milliseconds. Default `10000`, capped at `300000`. |
 | `matcher` | Optional regex applied to the tool name for `pre_tool` / `post_tool`. |
 | `onFailure` | Per-hook policy override: `fail_closed` \| `warn` \| `ignore`. |
@@ -47,6 +51,66 @@ Each entry supports:
 Canonical events: `session_start`, `session_end`, `turn_end`, `pre_tool`,
 `post_tool`. Legacy keys (`before_turn`, `after_turn`, `before_tool_call`,
 `after_tool_call`) are still accepted and map to the same runner.
+
+### HTTP / webhook hooks
+
+An HTTP hook POSTs the same JSON payload a command hook receives on stdin:
+
+```json
+{
+  "hooks": {
+    "pre_tool": [
+      {
+        "type": "http",
+        "url": "https://hooks.example.com/dirgha",
+        "headers": { "Authorization": "Bearer …" },
+        "secret": "…",
+        "timeout": 5000,
+        "matcher": "^(shell|fs_write)$"
+      }
+    ]
+  }
+}
+```
+
+Request headers: `content-type: application/json`, `user-agent:
+dirgha-hooks/1`, `x-dirgha-hook-event` (config key), `x-dirgha-hook-event-canonical`
+(canonical event), `x-dirgha-hook-id` (first 16 hex of the body SHA-256, so
+identical payloads carry the same id), any configured `headers`, and
+`x-dirgha-signature: sha256=<hex>` when `secret` is set (HMAC-SHA256 over the
+exact body bytes).
+
+Response handling:
+
+- **2xx** — the hook succeeded. A JSON body may veto the action with
+  `{ "block": true, "reason": "…" }` or `{ "decision": "block", "reason": "…" }`;
+  the veto blocks regardless of failure policy and is audited as `outcome:
+  "vetoed"`.
+- **non-2xx** — failure, with the HTTP status as the exit code.
+- **timeout** — failure, exit `124`; **network error** — failure, exit `127`.
+- **redirects** are not followed (a 3xx is a failure), and URLs with embedded
+  credentials are rejected (use `headers`). An invalid URL is kept as a
+  definition that fails closed under the configured policy instead of
+  disappearing silently.
+
+The failure policy, strict-profile clamp, matcher and audit rules are the same
+as for command hooks; audit entries add `transport`, `url` and `statusCode`.
+
+### Inspecting and testing hooks
+
+```bash
+dirgha hooks list [--json]
+dirgha hooks test pre_tool --tool=fs_write --dry-run
+dirgha hooks test pre_tool --tool=fs_write --payload='{"ticket":"ABC-1"}'
+```
+
+`hooks list` prints each configured hook's event, transport, target, timeout,
+matcher and failure policy; query strings in URLs, header values and the
+signing secret are never printed. `hooks test <event>` runs the matching hooks
+through the same runner the agent loop uses and exits `1` when the event is
+blocked. With `--dry-run` it prints the exact HTTP request (method, URL,
+headers with credential-like values and the signature redacted, body) or the
+command argv and stdin payload without sending or running anything.
 
 ### Payloads
 
