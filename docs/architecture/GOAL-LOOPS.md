@@ -40,8 +40,9 @@ For the CLI, the same values come from `--max-identical-refusals`,
 `--max-identical-errors`, `--max-repeated-tool-calls`,
 `--max-identical-content-repeats`, `--max-turns-without-progress`,
 `--max-no-progress-turns`; the `DIRGHA_LOOP_GUARD_*` environment variables;
-or a `loopGuard` block in `~/.dirgha/config.json` / `.dirgha/config.json`.
-Flags win over env, env wins over config.
+or a `loopGuard` block in the user config (`~/.dirgha/config.json`) or the
+project config (`<workspace>/.dirgha/config.json`). Flags win over env, env
+wins over config.
 
 When a pattern trips, the loop:
 
