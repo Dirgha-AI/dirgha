@@ -20,6 +20,12 @@ import { TOGETHER_CATALOGUE } from "../../providers/together-catalogue.js";
 import { PERPLEXITY_CATALOGUE } from "../../providers/perplexity-catalogue.js";
 import type { ModelDescriptor } from "../../providers/catalogue.js";
 import { PRICES } from "../../intelligence/prices.js";
+import {
+  filterModels,
+  formatAmbiguousModelError,
+  resolveModelSelection,
+  type ModelChoice,
+} from "../../intelligence/model-search.js";
 
 const ENV_FOR_PROVIDER: Record<string, string> = {
   anthropic: "ANTHROPIC_API_KEY",
@@ -67,6 +73,7 @@ const RECOMMENDED = new Set<string>([
 interface CatalogueModel {
   id: string;
   provider: string;
+  label?: string;
   contextWindow: number;
   tools: boolean;
   thinkingMode: string;
@@ -120,6 +127,7 @@ function collectCatalogueModels(): CatalogueModel[] {
       out.push({
         id: m.id,
         provider: cat.provider,
+        label: m.label,
         contextWindow: m.contextWindow,
         tools: m.tools,
         thinkingMode: m.thinkingMode,
@@ -418,6 +426,13 @@ export const modelsCommand: SlashCommand = {
     const all = enrichCatalogue();
     const ordered = [...all];
 
+    if (args.length === 0 && ctx.pickModel) {
+      const picked = await ctx.pickModel();
+      if (!picked) return undefined;
+      ctx.setModel(picked);
+      return `Model set to ${picked}`;
+    }
+
     if (args.length > 0) {
       const first = args[0];
 
@@ -451,10 +466,18 @@ export const modelsCommand: SlashCommand = {
           }
           const json = await res.json() as { data?: Array<{ id: string; context_length?: number; pricing?: { prompt?: string; completion?: string } }> };
           const models = json.data ?? [];
-          const lowerQ = query.toLowerCase();
-          const filtered = models
-            .filter((m) => m.id.toLowerCase().includes(lowerQ))
-            .slice(0, 15);
+          const choices: ModelChoice[] = models.map((m) => {
+            const inputPerM = Number(m.pricing?.prompt ?? 0) * 1_000_000;
+            const outputPerM = Number(m.pricing?.completion ?? 0) * 1_000_000;
+            return {
+              id: m.id,
+              provider: "openrouter",
+              inputPerM: Number.isFinite(inputPerM) ? inputPerM : 0,
+              outputPerM: Number.isFinite(outputPerM) ? outputPerM : 0,
+              free: inputPerM === 0 && outputPerM === 0,
+            };
+          });
+          const filtered = filterModels(choices, query).slice(0, 15);
           if (filtered.length === 0) {
             return `No models found matching "${query}".`;
           }
@@ -465,7 +488,8 @@ export const modelsCommand: SlashCommand = {
           lines.push(
             `  ${"─".repeat(42)}  ${"─".repeat(10)}  ${"─".repeat(16)}`,
           );
-          for (const m of filtered) {
+          for (const match of filtered) {
+            const m = models.find((entry) => entry.id === match.model.id)!;
             const ctxStr = m.context_length
               ? contextLabel(m.context_length)
               : "—";
@@ -494,6 +518,27 @@ export const modelsCommand: SlashCommand = {
       if (match) {
         await ctx.setModel(match.id);
         return `Model set to ${match.id} (${match.provider}).`;
+      }
+
+      // Fuzzy/partial id: resolve when exactly one catalogue model matches,
+      // list candidates when ambiguous, otherwise fall through to the
+      // unknown-id path below.
+      const choices: ModelChoice[] = ordered.map((m) => ({
+        id: m.id,
+        provider: m.provider,
+        label: m.label,
+        inputPerM: m.inputPerM,
+        outputPerM: m.outputPerM,
+        contextWindow: m.contextWindow,
+        free: m.inputPerM === 0 && m.outputPerM === 0,
+      }));
+      const resolved = resolveModelSelection(first, choices);
+      if (resolved.kind === "unique") {
+        await ctx.setModel(resolved.id);
+        return `Model set to ${resolved.id} (${resolved.model.provider}).`;
+      }
+      if (resolved.kind === "ambiguous") {
+        return formatAmbiguousModelError(first, resolved.candidates, resolved.total);
       }
 
       // Unknown model ID — set it anyway and detect the provider

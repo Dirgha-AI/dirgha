@@ -20,6 +20,15 @@ import { refreshAllModels, readCache, writeCache, isCacheFresh, type ModelsCache
 import { listProviders } from '../../auth/providers.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { fail, isJsonFlag, emitJson, ok } from '../json.js';
+import { buildModelCatalogue } from '../../intelligence/model-catalogue.js';
+import {
+  filterModels,
+  formatAmbiguousModelError,
+  formatModelPrice,
+  resolveModelSelection,
+} from '../../intelligence/model-search.js';
+import { readRecentModelsSync, recordRecentModel } from '../../intelligence/recent-models.js';
+import { runModelPickerDetached } from '../model-picker.js';
 import type { Subcommand } from './index.js';
 
 const PROVIDER_ENV: Record<string, string> = {
@@ -57,11 +66,60 @@ function priceText(value: number): string {
   return value === 0 ? 'free' : `$${value.toFixed(2)}/M`;
 }
 
-function runList(json: boolean): number {
+function runListFiltered(query: string): number {
+  const matches = filterModels(buildModelCatalogue(), query);
+  if (matches.length === 0) {
+    stdout.write(`\nNo models match "${query}".\n`);
+    return 0;
+  }
+  stdout.write(
+    `\n${style(defaultTheme.accent, 'Model catalogue')} — ${matches.length} match${matches.length === 1 ? '' : 'es'} for "${query}"\n\n`,
+  );
+  const idWidth = Math.max(28, ...matches.map((m) => m.model.id.length));
+  const providerWidth = Math.max(8, ...matches.map((m) => m.model.provider.length));
+  stdout.write(
+    `  ${'#'.padStart(2)}  ${'model'.padEnd(idWidth)}  ${'provider'.padEnd(providerWidth)}  ${'in/out per M'.padEnd(14)}  tag\n`,
+  );
+  matches.forEach((match, index) => {
+    const m = match.model;
+    const tag = m.free ? 'free' : '';
+    stdout.write(
+      `  ${String(index + 1).padStart(2)}  ${m.id.padEnd(idWidth)}  ${m.provider.padEnd(providerWidth)}  ${(m.free ? '$0/$0' : formatModelPrice(m.inputPerM, m.outputPerM)).padEnd(14)}  ${tag}\n`,
+    );
+  });
+  stdout.write(`\nUse \`dirgha models default <id>\` to persist a new default.\n`);
+  return 0;
+}
+
+async function runListInteractive(): Promise<number> {
+  const cfg = await readConfig();
+  const defaultModel = typeof cfg.model === 'string' ? cfg.model : process.env.DIRGHA_MODEL ?? '';
+  const recent = readRecentModelsSync();
+  const result = await runModelPickerDetached({
+    models: buildModelCatalogue(),
+    currentModel: defaultModel || undefined,
+    defaultModel: defaultModel || undefined,
+    recentModels: recent,
+  });
+  if (!result.id) {
+    stdout.write(style(defaultTheme.muted, 'cancelled — default model unchanged\n'));
+    return 0;
+  }
+  const match = PRICES.find(p => p.model === result.id);
+  cfg.model = result.id;
+  await writeConfig(cfg);
+  await recordRecentModel(result.id);
+  stdout.write(`${style(defaultTheme.success, '✓')} default model set to ${result.id}${match ? ` (${match.provider})` : ''}\n`);
+  return 0;
+}
+
+async function runList(json: boolean, query: string, interactive: boolean): Promise<number> {
   if (json) {
     emitJson(ok(PRICES));
     return 0;
   }
+  if (query.trim().length > 0) return runListFiltered(query.trim());
+  if (interactive) return runListInteractive();
   stdout.write(`\n${style(defaultTheme.accent, 'Model catalogue')}\n`);
   const byProvider = new Map<string, typeof PRICES>();
   for (const row of PRICES) {
@@ -90,26 +148,68 @@ async function runDefault(id: string | undefined): Promise<number> {
     stdout.write(`${current}\n`);
     return 0;
   }
-  const match = PRICES.find(p => p.model === id);
+  const resolved = resolveModelSelection(id, buildModelCatalogue());
+  if (resolved.kind === 'ambiguous') {
+    stderr.write(`${formatAmbiguousModelError(id, resolved.candidates, resolved.total)}\n`);
+    return 2;
+  }
+  const target = resolved.kind === 'exact' || resolved.kind === 'unique' ? resolved.id : id;
+  const match = PRICES.find(p => p.model === target);
   if (!match) {
-    stderr.write(`${id} is not in the catalogue. Models with no route will still work if the provider accepts it.\n`);
+    stderr.write(`${target} is not in the catalogue. Models with no route will still work if the provider accepts it.\n`);
   }
   const cfg = await readConfig();
-  cfg.model = id;
+  cfg.model = target;
   await writeConfig(cfg);
-  stdout.write(`${style(defaultTheme.success, '✓')} default model set to ${id}${match ? ` (${match.provider})` : ''}\n`);
+  await recordRecentModel(target);
+  stdout.write(`${style(defaultTheme.success, '✓')} default model set to ${target}${match ? ` (${match.provider})` : ''}\n`);
   return 0;
 }
 
 function runInfo(id: string, json: boolean): number {
-  const all = PRICES.filter(p => p.model === id);
-  if (all.length === 0) {
+  const resolved = resolveModelSelection(id, buildModelCatalogue());
+  if (resolved.kind === 'ambiguous') {
+    const message = formatAmbiguousModelError(id, resolved.candidates, resolved.total);
     if (json) {
-      emitJson(fail('NOT_FOUND', `model "${id}" is not in the catalogue`, 'run "dirgha models list" to see the catalogue'));
+      emitJson(fail('INVALID_ARGUMENT', message, 'pass a longer model id'));
       return 1;
     }
-    stderr.write(`model "${id}" is not in the catalogue\n`);
+    stderr.write(`${message}\n`);
     return 1;
+  }
+  const target = resolved.kind === 'exact' || resolved.kind === 'unique' ? resolved.id : id;
+  const all = PRICES.filter(p => p.model === target);
+  if (all.length === 0) {
+    const entry = buildModelCatalogue().find(m => m.id === target);
+    if (!entry) {
+      if (json) {
+        emitJson(fail('NOT_FOUND', `model "${id}" is not in the catalogue`, 'run "dirgha models list" to see the catalogue'));
+        return 1;
+      }
+      stderr.write(`model "${id}" is not in the catalogue\n`);
+      return 1;
+    }
+    if (json) {
+      emitJson(ok([{
+        model: entry.id,
+        provider: entry.provider,
+        inputPerM: entry.inputPerM,
+        outputPerM: entry.outputPerM,
+        contextWindow: entry.contextWindow ?? contextWindowFor(entry.id),
+        configured: configured(entry.provider),
+      }]));
+      return 0;
+    }
+    stdout.write(`\n${style(defaultTheme.accent, entry.id)}\n`);
+    stdout.write(`  provider       ${entry.provider}\n`);
+    if (entry.label) stdout.write(`  label          ${entry.label}\n`);
+    stdout.write(`  context        ${(entry.contextWindow ?? contextWindowFor(entry.id)).toLocaleString()} tokens\n`);
+    stdout.write(`  input / M      ${priceText(entry.inputPerM)}\n`);
+    stdout.write(`  output / M     ${priceText(entry.outputPerM)}\n`);
+    const env = PROVIDER_ENV[entry.provider] ?? '';
+    const marker = configured(entry.provider) ? 'configured' : env ? `set ${env} to enable` : 'no key required';
+    stdout.write(`  configured?    ${marker}\n\n`);
+    return 0;
   }
   if (json) {
     emitJson(ok(all.map(row => ({
@@ -151,7 +251,7 @@ function runInfo(id: string, json: boolean): number {
 function usage(): string {
   return [
     'usage:',
-    '  dirgha models list',
+    '  dirgha models list [query] [--no-pick]   (TTY: type-to-filter picker; Enter sets the default)',
     '  dirgha models default [modelId]',
     '  dirgha models info <modelId>',
   ].join('\n');
@@ -207,13 +307,18 @@ export const modelsSubcommand: Subcommand = {
   description: 'List, inspect, and refresh the live model catalogue',
   async run(argv): Promise<number> {
     const json = isJsonFlag(argv);
-    const args = argv.filter(a => a !== '--json');
-    const [op, arg] = args;
+    const noPick = argv.includes('--no-pick');
+    const args = argv.filter(a => a !== '--json' && a !== '--no-pick');
+    const [op, ...rest] = args;
+    const arg = rest[0];
     if (op === '--help' || op === '-h' || op === 'help') {
       stdout.write(`${usage()}\n  dirgha models refresh\n  dirgha models cache\n`);
       return 0;
     }
-    if (!op || op === 'list') return runList(json);
+    if (!op || op === 'list') {
+      const interactive = !json && !noPick && Boolean(process.stdout.isTTY) && Boolean(process.stdin.isTTY);
+      return runList(json, rest.join(' '), interactive);
+    }
     if (op === 'default') return runDefault(arg);
     if (op === 'info') {
       if (!arg) {
@@ -229,7 +334,19 @@ export const modelsSubcommand: Subcommand = {
     if (op === 'refresh') return runRefresh(json);
     if (op === 'cache')   return runCacheShow(json);
     // Single bare model id? treat it as a shorthand for `info <id>`.
-    if (!arg && PRICES.some(p => p.model === op)) return runInfo(op, json);
+    if (!arg) {
+      const resolved = resolveModelSelection(op, buildModelCatalogue());
+      if (resolved.kind === 'exact' || resolved.kind === 'unique') return runInfo(resolved.id, json);
+      if (resolved.kind === 'ambiguous') {
+        const message = formatAmbiguousModelError(op, resolved.candidates, resolved.total);
+        if (json) {
+          emitJson(fail('INVALID_ARGUMENT', message, 'pass a longer model id'));
+          return 1;
+        }
+        stderr.write(`${message}\n`);
+        return 1;
+      }
+    }
     stderr.write(`unknown subcommand "${op}"\n${usage()}\n`);
     return 1;
   },

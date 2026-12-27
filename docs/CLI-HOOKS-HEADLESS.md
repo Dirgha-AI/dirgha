@@ -158,7 +158,10 @@ existing CLI codes.
 ## 3. Shell completions
 
 `dirgha completion <bash|zsh|fish>` prints a completion script; the verb list
-is generated from the subcommand manifest and top-level help.
+is generated from the subcommand manifest and top-level help. The script also
+completes model ids and aliases after `-m`/`--model` and after
+`dirgha models info|default`, and the `models` subcommands after
+`dirgha models`.
 
 Install with the script (no dependencies beyond bash):
 

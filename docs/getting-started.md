@@ -67,6 +67,17 @@ dirgha keys set OPENROUTER_API_KEY sk-or-...
 dirgha models list
 ```
 
+On a terminal, `dirgha models list` opens a type-to-filter picker: type part
+of a model id, provider or label to filter live (exact > prefix > substring >
+subsequence), move with the arrow keys or `j`/`k`, press Enter to pick, Tab to
+complete, Esc to clear or cancel, Ctrl-U to clear. Each row shows the provider,
+the in/out price per million tokens and a `free` tag; the default and recently
+used models are marked and sorted first. `dirgha models list <query>` prints
+the ranked matches, `dirgha models list --no-pick` prints the static table, and
+piping or `--json` keeps the machine-readable output unchanged. `-m/--model`
+and `dirgha models default|info` accept an alias or a partial id when it
+matches exactly one model, and list the candidates when it is ambiguous.
+
 Keys go to `~/.dirgha/keys.json`. You can also use environment variables such as `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`.
 
 **Local model, no internet.** Install [Ollama](https://ollama.com), then:
