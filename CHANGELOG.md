@@ -4,6 +4,26 @@
 
 ### Security
 
+- **Open-source security audit fixes: control-plane Host header crash, Helm
+  chart render, cargo-deny policy and vendored mcp pin.**
+  A malformed `Host` header (for example `Host: [::1]' UNION SELECT '`) no
+  longer throws `TypeError: Invalid URL` and exits the control plane:
+  `packages/control-plane/src/app.ts` wraps URL construction in a try/catch
+  and answers `400 invalid_request`, and `packages/control-plane/src/server.ts`
+  attaches a `.catch()` to `app.handle` so an unexpected rejection is logged
+  and answered with `500 internal_error` instead of an unhandled rejection.
+  Tests: `packages/control-plane/test/host-header.test.ts` (raw socket against
+  the test server and the real `startServer` entrypoint). The enterprise Helm
+  chart renders again after splitting the invalid
+  `{{- else $name := ... }}` in
+  `deploy/helm/dirgha/templates/_helpers.tpl`; a new `Helm chart` workflow
+  runs `helm lint` and `helm template` with the default and enterprise values.
+  `deny.toml` is migrated to the cargo-deny 0.22.3 v2 advisories schema
+  (`yanked = "deny"`, `unsound = "all"`, `unmaintained = "all"`) and a new
+  `Cargo deny` workflow runs `cargo deny check` on the root workspace. The
+  vendored `mcp-builder` skill requires `mcp>=1.28.1,<2` (was `mcp>=1.1.0`,
+  which carried 10 advisories). Fixes #513, #514, #516, #517.
+
 - **CLI audit sync is now opt-in, off by default, per gateway, and controlled by the telemetry toggle.**
   Previously, a logged-in CLI pushed each turn's audit records (tool, action,
   resource path, decision, masked inputs) to `https://api.dirgha.ai` (or
