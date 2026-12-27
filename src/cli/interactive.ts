@@ -37,6 +37,9 @@ import { compactionBudgetFor, contextWindowFor } from "../intelligence/prices.js
 import { resolveRoleModel } from "../intelligence/role-models.js";
 import { appendStepCost } from "../intelligence/cost-ledger.js";
 import { persistModelSwitch } from "../context/model-switch.js";
+import { buildModelCatalogue } from "../intelligence/model-catalogue.js";
+import { readRecentModelsSync, recordRecentModel } from "../intelligence/recent-models.js";
+import { runModelPickerDetached } from "./model-picker.js";
 import { buildAgentHooksFromConfig } from "../hooks/config-bridge.js";
 import { enforceMode, composeHooks } from "../context/mode-enforcement.js";
 import {
@@ -528,6 +531,19 @@ let activeSessionId: string = sessionId;
               if (!(rl as { closed?: boolean }).closed) void handleLine(prompt);
             });
           },
+          pickModel:
+            plain || !process.stdin.isTTY || !process.stdout.isTTY
+              ? undefined
+              : async (): Promise<string | null> => {
+                  const recent = readRecentModelsSync();
+                  const result = await runModelPickerDetached({
+                    models: buildModelCatalogue(),
+                    currentModel,
+                    defaultModel: opts.config.model,
+                    recentModels: recent,
+                  });
+                  return result.id;
+                },
           compactHistory,
         });
         try {
@@ -820,6 +836,7 @@ interface SlashCtxArgs {
   lastTurnDiff?: () => string | null;
   submit: (prompt: string) => void;
   compactHistory: () => Promise<string>;
+  pickModel?: () => Promise<string | null>;
 }
 
 function buildSlashCtx(a: SlashCtxArgs): SlashContext {
@@ -841,7 +858,9 @@ function buildSlashCtx(a: SlashCtxArgs): SlashContext {
       const from = a.modelRef.model;
       a.modelRef.model = value;
       void persistModelSwitch(a.session, from, value).catch(() => undefined);
+      void recordRecentModel(value).catch(() => undefined);
     },
+    pickModel: a.pickModel,
     showHelp(): string {
       return renderCoreReplHelp();
     },

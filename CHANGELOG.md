@@ -159,6 +159,39 @@
 
 ### Added
 
+- **Model selection: type-to-filter fuzzy picker, partial `-m/--model` ids, and model-id shell completion.**
+  Every model-selection surface now shares one ranked fuzzy matcher
+  (`src/intelligence/model-search.ts`): case-insensitive exact > prefix >
+  substring > subsequence matching over the model id, display label and
+  provider, with the default model and recently used models
+  (`~/.dirgha/recent-models.json`) marked and sorted first when the query is
+  empty. The Ink TUI picker (`src/tui/ink/components/ModelPicker.tsx`) and a
+  new dependency-free readline picker (`src/cli/model-picker.ts`, used by the
+  readline REPL `/model` and `/models` and by `dirgha models list` on a TTY)
+  share the same state machine (`src/cli/model-picker-state.ts`): type to
+  filter live, arrow keys or j/k to move (j/k type once a query is started),
+  Enter to pick, Esc to clear then cancel, Backspace to edit, Ctrl-U to clear,
+  Tab to complete, 1-9 to jump; each row shows provider, in/out price per
+  million tokens and a `free` tag; "no matches" names the query; the list
+  scrolls when longer than the terminal. `dirgha models list [query]` filters
+  and ranks the catalogue (`--no-pick` keeps the static table on a TTY;
+  non-TTY and `--json` output are unchanged); `dirgha models default|info`
+  and `-m/--model` (main, `fleet`, `ask`, `run`, `chat`, `resume`, `verify`,
+  `audit-codebase`) accept a partial id when it matches exactly one model and
+  exit with the candidate list when ambiguous. `dirgha completion
+  <bash|zsh|fish>` completes model ids and aliases after `-m/--model` and
+  `dirgha models info|default`. Tests:
+  `src/intelligence/__tests__/model-search.test.ts`,
+  `src/intelligence/__tests__/model-catalogue.test.ts`,
+  `src/intelligence/__tests__/recent-models.test.ts`,
+  `src/cli/__tests__/model-picker-state.test.ts`,
+  `src/cli/__tests__/model-picker.test.ts`,
+  `src/cli/__tests__/model-flag.test.ts`,
+  `src/cli/slash/__tests__/model.test.ts`,
+  `src/cli/subcommands/__tests__/models.test.ts`,
+  `src/tui/ink/components/__tests__/model-picker.integration.test.ts`,
+  `src/__tests__/model-picker.test.ts`.
+
 - **Desktop: one-click local model setup (hardware check, runtime detection,
   download, default model).** The Models settings page now opens with a
   "Run a model on this computer" card. Native Tauri commands
