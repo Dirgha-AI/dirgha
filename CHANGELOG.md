@@ -476,6 +476,17 @@
   certification. Tests: `scripts/__tests__/soc2-evidence-bundle.test.mjs`,
   `scripts/__tests__/crypto-review-harness.test.mjs`.
 
+- **Work items (`dirgha work`).** `src/work/` adds a tracker-neutral
+  `WorkItem` model with three providers — local (`.dirgha/work/items.json`),
+  Linear (GraphQL; `LINEAR_API_KEY` / `DIRGHA_LINEAR_API_KEY`), and GitHub
+  (`gh` CLI; `--repo owner/name`) — plus
+  `dirgha work list|show|new|start|link|comment|providers`. `work start`
+  extracts acceptance criteria, computes a deterministic branch name and
+  writes a plan artifact; it is dry-run by default and only creates the
+  branch and moves the item to `in_progress` with `--apply`. `work link`
+  comments the PR link and moves the item to `in_review` (dry-run by
+  default). Tests: `src/work/__tests__/work.test.ts`,
+  `src/cli/subcommands/__tests__/work.test.ts`.
 - **Trace-Safety G9: AI system, model and GPAI governance pack.**
   `src/evidence/ai-governance.ts` adds Ed25519-signed records over RFC 8785
   canonical JSON: `evidence.ai-system/1` (system identity and version,
