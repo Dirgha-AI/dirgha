@@ -182,6 +182,15 @@
       }
     },
     {
+      "file": "src/cli/subcommands/evidence.ts",
+      "category": "spend",
+      "entryPoint": "dirgha evidence: export/verify canonical receipts, release dossiers, authority attestations and the G6 receipt bridge (offline; writes only --out)",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Offline evidence CLI: reads local files, verifies signatures and hashes with no network, spend, send, deploy or git-write calls, and writes only the caller's --out path. The critical spend indicator matches only the help text describing the Abundance order/escrow receipt format; no wallet, escrow or payment operation is invoked."
+      }
+    },
+    {
       "file": "src/cli/subcommands/jobs-cli-common.ts",
       "category": "spend",
       "entryPoint": "shared CLI helpers for jobs/wallet/market/receipts: service resolution, flag parsing and the requireYes gate",
