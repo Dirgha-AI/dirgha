@@ -28,6 +28,10 @@
   `docs/security/SECURITY-QUESTIONNAIRE.md` Q2.1/Q2.4,
   `docs/AGENT-INTEGRATION.md` §7.
 
+### Fixed
+
+- **Packaging drift cleared and one canonical latency note.** `modules.manifest.json` and `docs/MODULES.md` now record Dirgha Guard 1.3.3 (tagged v1.3.3), Dirgha Scan 0.3.0 (package and Cargo workspace aligned; npm publish pending), Dirgha Computer Use 0.2.0, Dirgha Mail 0.1.1, Dirgha Health 0.2.2 and Dirgha Witness 0.1.0, with the PyPI name collisions (`hetu`, `abundance`, `savvy`) stated. `docs/compatibility/manifest-2026-12-27.json` records the tested combination. `docs/RELEASES.md` adds the separate-module install path, the module publish step and the record of the failed `v2.2.4`–`v2.2.7` publish runs. `bin/build-native.mjs` reads the version from `package.json` instead of a hardcoded 2.1.2. The `@dirgha/code` description now says the local scan engine is built in and the full Dirgha Scan engine is a separate module. `publish.yml` triggers on `v*` tags. `docs/validation/benchmarks/LATENCY.md` is the single canonical latency note: it separates the in-process `@dirgha/code` WASM gate (p50 7.57 µs allow, 7.61 µs deny) and TypeScript receipt verifier (p50 149.78 µs) from the in-process native Rust `lokahi-gate` microbenchmark (p50 0.581 µs), the subprocess per-decision row (p50 16.074 µs) and the end-to-end row, and states that no HTTP row is claimed.
+
 ### Added
 
 - **OPS-SLA-SHIELD: status page, synthetic SLO alerts, SLA schedule, IR

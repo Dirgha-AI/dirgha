@@ -15,7 +15,7 @@ npm install -g @dirgha/code
 dirgha demo     # offline proof: seven checks pass and a tampered receipt is refused, no API key
 ```
 
-30,000+ organic npm downloads between 1 April and 21 December 2026, $0 ad spend. Apache-2.0, no telemetry, no mandatory cloud proxy.
+30,000+ organic npm downloads between 1 April and 21 December 2026, $0 ad spend. Apache-2.0, telemetry off by default, no mandatory cloud proxy.
 
 **Contents** · [Why this exists](#why-this-exists) · [Install](#install) · [Quick start](#quick-start) · [Progressive governance](#progressive-governance) · [What it governs](#what-it-governs) · [Modules](#modules) · [Status and roadmap](#status-and-roadmap) · [Community](#community)
 
