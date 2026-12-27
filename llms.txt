@@ -2,8 +2,8 @@
 
 > **Dirgha 2.0.4 scope:** local coding agent, loopback SSE gateway, host-scoped
 > execution (`hostd`, Noise XX dial-out channel, opaque relay, offline-verifiable
-> per-host receipts), signed approvals, strict audit sink, built-in Arniko
-> scanning, desktop sidecar, and installation. The full release gate is Linux-first.
+> per-host receipts), signed approvals, strict audit sink, built-in local scan
+> engine (the full Dirgha Scan engine is a separate module), desktop sidecar, and installation. The full release gate is Linux-first.
 > Gateway is loopback-default. Relay client auth (`SAL-222`), key rotation,
 > Firefox native messaging, cluster execution, GPU market, and physical robot
 > hardware remain experimental or outside the production claim.
@@ -48,7 +48,7 @@
 - [Telemetry](https://github.com/Dirgha-AI/dirgha/blob/main/docs/privacy/CLI-TELEMETRY.md): off by default
 
 ## Related Dirgha Suite projects
-- [Lokahi](https://github.com/Dirgha-AI/lokahi): deterministic MCP & VLA policy engine (`v1.3.1`, Apache-2.0)
-- [Arniko](https://github.com/Dirgha-AI/arniko): code & supply-chain security scanner (`v0.2.1`, Apache-2.0 OR MPL-2.0)
+- [Lokahi](https://github.com/Dirgha-AI/lokahi): deterministic MCP & VLA policy engine (`v1.3.3`, Apache-2.0)
+- [Arniko](https://github.com/Dirgha-AI/arniko): code & supply-chain security scanner (`v0.3.0`, Apache-2.0 OR MPL-2.0)
 - [Abundance Protocol](https://github.com/Dirgha-AI/abundance-protocol): non-custodial agent spend & payment rail (Preview, Apache-2.0)
 - [Ahimsa AI](https://github.com/Dirgha-AI/ahimsa-ai): impact assessment that compiles to Lokahi rules (`v0.1.1`, Apache-2.0)

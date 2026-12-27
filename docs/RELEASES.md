@@ -14,6 +14,10 @@ instead of creating parallel product release trains.
   minor for backward-compatible features, major for breaking changes.
 - **One install path:** `npm install -g @dirgha/code` (Node.js 22+). Module
   install hints live in the manifest and in [`docs/MODULES.md`](MODULES.md).
+- **Separate modules install from their own package:** `npm install -g
+  @dirgha/arniko` (Dirgha Scan), `pip install lokahi` (Dirgha Guard) and `pip
+  install dirgha-savvy` (Dirgha Computer Use). `dirgha modules` detects them;
+  Dirgha does not auto-install or start them.
 - **Changelog:** every release adds a dated `## [X.Y.Z] - YYYY-MM-DD` section
   at the top of [`CHANGELOG.md`](../CHANGELOG.md); unreleased work is collected
   under `## [Unreleased]` until the version bump.
@@ -41,6 +45,11 @@ and `verifiedAt`:
   compatibility manifest and the `packages/lab-*` packages, and fails on drift.
 - When a module is released on its own schedule, record the new verified
   version and source in the same release-train change; do not move a tag.
+- Historical note: tags `v2.2.4`–`v2.2.7` exist on the repository, but their
+  publish workflow runs failed at `modules:check` because `modules.manifest.json`
+  still recorded 2.2.3. No npm version was published for those tags; npm has
+  2.2.2, 2.2.3 and 2.2.8. The gate now fails before publish when the manifest
+  drifts.
 
 ## Release checklist
 
@@ -64,6 +73,11 @@ and `verifiedAt`:
 6. Tag `vX.Y.Z` and publish `@dirgha/code`. `prepublishOnly` includes lint,
    typecheck, build, `modules:check`, `test:modules`, offline tests,
    conformance and pack checks.
+7. For a module npm publish (for example `@dirgha/arniko`), tag `vX.Y.Z` in the
+   module repository, let its publish workflow publish with provenance, then
+   update `modules.manifest.json` and add a dated
+   `docs/compatibility/manifest-YYYY-MM-DD.json` in the same release-train
+   change; run `npm run modules:check`.
 
 ## Deprecation
 

@@ -191,7 +191,10 @@ From [`../validation/benchmarks/bench-safety-2026-12-21.json`](../validation/ben
 Host for that run: Linux x64, AMD EPYC 9354P (2 vCPUs), 7,941 MB RAM, Node v22.23.5, git
 commit `488cc123`. It is a single run on a single host and the distributions have long
 tails (the allow path's maximum is 275,111.782 µs), so p50 is the number worth quoting and
-even it is not a cross-machine guarantee.
+even it is not a cross-machine guarantee. These are in-process `@dirgha/code` WASM
+gate rows, not the native Rust `lokahi-gate` microbenchmark; see
+[`../validation/benchmarks/LATENCY.md`](../validation/benchmarks/LATENCY.md) for the
+canonical latency note and each row's boundary.
 
 ### 3.3 Unified stack matrix on the frozen parity corpus (local, synthetic)
 
