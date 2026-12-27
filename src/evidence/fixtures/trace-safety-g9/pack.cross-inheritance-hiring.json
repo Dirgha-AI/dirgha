@@ -1,0 +1,197 @@
+{
+  "schema": "evidence.ai-governance-pack/1",
+  "packId": "pack-cross-inheritance-hiring",
+  "createdAt": "2026-12-21T13:00:00Z",
+  "deployment": {
+    "deploymentId": "dep-hiring-screener-001",
+    "profile": "annex-iii-hiring"
+  },
+  "aiSystem": {
+    "schema": "evidence.ai-system/1",
+    "recordId": "ai-sys-hiring-screener-2.0.0",
+    "systemId": "sys-hiring-screener",
+    "name": "Fixture Hiring Screener",
+    "version": "2.0.0",
+    "createdAt": "2026-12-20T11:00:00Z",
+    "deployment": {
+      "deploymentId": "dep-hiring-screener-001",
+      "profile": "annex-iii-hiring"
+    },
+    "roles": {
+      "role": "both",
+      "providerIdentity": "Fixture HR Tech GmbH",
+      "deployerIdentity": "Fixture Customer AG"
+    },
+    "intendedPurpose": {
+      "summary": "Ranks job applicants for interview shortlists",
+      "useCases": [
+        "candidate ranking",
+        "shortlist recommendation"
+      ],
+      "outOfScopeUses": [
+        "automatic rejection without human review"
+      ],
+      "targetUsers": [
+        "recruiters"
+      ]
+    },
+    "classification": {
+      "decision": "HIGH_RISK_ANNEX_III",
+      "profile": "annex-iii-hiring",
+      "deploymentId": "dep-hiring-screener-001",
+      "basis": "deployment",
+      "decidedAt": "2026-12-20T09:00:00Z",
+      "decidedBy": "compliance-lead@example.test",
+      "rationale": "Annex III point 4 employment (recruitment or selection): the deployment materially influences hiring decisions",
+      "applicabilityDate": "2027-12-02",
+      "obligations": [
+        "ANNEX_III_ART_6",
+        "ANNEX_III_ART_9",
+        "ANNEX_III_ART_10",
+        "ANNEX_III_ART_11",
+        "ANNEX_III_ART_12",
+        "ANNEX_III_ART_13",
+        "ANNEX_III_ART_14",
+        "ANNEX_III_ART_15",
+        "ANNEX_III_ART_17",
+        "ANNEX_III_ART_18",
+        "ANNEX_III_ART_19",
+        "ANNEX_III_ART_26",
+        "ANNEX_III_ART_27",
+        "ANNEX_III_ART_43",
+        "ANNEX_III_ART_47",
+        "ANNEX_III_ART_48",
+        "ANNEX_III_ART_49",
+        "ANNEX_III_ART_72",
+        "ANNEX_III_ART_73",
+        "GPAI_ART_53"
+      ],
+      "annexIII": {
+        "point": 4,
+        "area": "employment",
+        "item": "recruitment_or_selection"
+      },
+      "sectorContext": "employment"
+    },
+    "model": {
+      "modelId": "fixture-hiring-model",
+      "version": "2.0.0",
+      "digest": "sha256:5ba5b1157bfb87143e6e3b60f46bf115e8fda182746d5d05f743fce84d34d9c4"
+    },
+    "dataGovernance": {
+      "summary": "Curated applicant dataset with representativeness review and bias testing",
+      "digest": "sha256:039868a5a29217ad4a16c7bbcbf959a91b2b29617d82efff2e11a4dc2e2e88f4",
+      "trainingDataRefs": [
+        {
+          "id": "hiring-training-data",
+          "ref": "evidence/hiring/training-data-summary.md",
+          "digest": "sha256:039868a5a29217ad4a16c7bbcbf959a91b2b29617d82efff2e11a4dc2e2e88f4"
+        }
+      ],
+      "personalData": true,
+      "specialCategoryData": false,
+      "dataQualityMeasures": [
+        "representativeness review"
+      ],
+      "biasMitigation": [
+        "disparate impact testing"
+      ]
+    },
+    "humanOversight": {
+      "assignment": {
+        "assignmentId": "ov-hiring-001",
+        "operatorId": "operator-ben",
+        "operatorName": "Ben Reviewer",
+        "role": "Hiring oversight reviewer",
+        "assignedAt": "2026-12-20T10:00:00Z",
+        "assignedBy": "dpo@example.test"
+      },
+      "eventLinks": [
+        {
+          "eventId": "ov-event-hiring-001",
+          "eventDigest": "sha256:1ef1f3e45726e59a467424d14bf7714a63b45f1c797326b52be3011e7a776a84",
+          "kind": "interrupt",
+          "decision": "INTERRUPT",
+          "occurredAt": "2026-12-21T12:00:00Z",
+          "interruptedBeforeSideEffect": true
+        }
+      ]
+    },
+    "instructionsForUse": {
+      "id": "ifu-hiring",
+      "ref": "docs/instructions/hiring-screener.md",
+      "digest": "sha256:5f219c712d011dd0f87a7af0ef9908d55d7e777b46591692839118c11ed82dfb",
+      "version": "2.0.0"
+    },
+    "testRefs": {
+      "risk": [
+        {
+          "id": "hiring-risk",
+          "ref": "evidence/hiring/risk-assessment.md",
+          "digest": "sha256:f9a4a596aada8e1b66874e440d3b30caf2e1b735453fe9e8faf2381cf3a9f004",
+          "version": "2.0.0"
+        }
+      ],
+      "performance": [
+        {
+          "id": "hiring-performance",
+          "ref": "evidence/hiring/performance-tests.json",
+          "digest": "sha256:7604bec5f24ad80b8f1ae23208d89da48b83c7ea5f6213add379655d854e7142",
+          "version": "2.0.0"
+        }
+      ],
+      "quality": [
+        {
+          "id": "hiring-quality",
+          "ref": "evidence/hiring/quality-report.md",
+          "digest": "sha256:b8f208f0d0dabc30e4d70625e6513780f3cf7657cdc266335349087b22fd6b8f",
+          "version": "2.0.0"
+        }
+      ],
+      "bias": [
+        {
+          "id": "hiring-bias",
+          "ref": "evidence/hiring/bias-tests.json",
+          "digest": "sha256:54c92c7a1393a8828ca3946e21df094fa186fd617e6c0bb686afda96884f5467",
+          "version": "2.0.0"
+        }
+      ]
+    },
+    "unknowns": [],
+    "signature": {
+      "alg": "Ed25519",
+      "kid": "ai-system-2026",
+      "value": "r06nbnM_JFoOxtyYtdUUGd-g1Mfd_shAz6kDkDKnbyYbSwauFcpoF0gmfCq-U9qD4AnAnZEiGoGF0Kr-sZlJAg"
+    }
+  },
+  "oversightEvents": [
+    {
+      "schema": "evidence.oversight-event/1",
+      "eventId": "ov-event-hiring-001",
+      "systemId": "sys-hiring-screener",
+      "deploymentId": "dep-hiring-screener-001",
+      "assignmentId": "ov-hiring-001",
+      "operator": {
+        "operatorId": "operator-ben",
+        "operatorName": "Ben Reviewer",
+        "role": "Hiring oversight reviewer"
+      },
+      "kind": "interrupt",
+      "decision": "INTERRUPT",
+      "occurredAt": "2026-12-21T12:00:00Z",
+      "action": {
+        "actionId": "action-hiring-001",
+        "actionDigest": "sha256:1efd3cb0e854f82b0fe400030365302613e85a1ce6cbb9ec13e06755695aeee5",
+        "description": "Reject candidate without review"
+      },
+      "interruptedBeforeSideEffect": true,
+      "sideEffectObserved": false,
+      "note": "Operator interrupted before the rejection side effect",
+      "signature": {
+        "alg": "Ed25519",
+        "kid": "oversight-operator-2026",
+        "value": "kZ70dsXxc74S6lSzGNYwheoqYyW0dSHpmVG9vqWQ5bOSgYJEJkFqGiB3v3vVzaa2fPEYV3KZ3aTy4am3sO1XCw"
+      }
+    }
+  ]
+}

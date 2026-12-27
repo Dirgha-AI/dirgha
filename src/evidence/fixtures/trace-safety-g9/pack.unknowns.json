@@ -1,0 +1,255 @@
+{
+  "schema": "evidence.ai-governance-pack/1",
+  "packId": "pack-unknowns",
+  "createdAt": "2026-12-21T13:00:00Z",
+  "deployment": {
+    "deploymentId": "dep-gpai-assistant-001",
+    "profile": "gpai-only"
+  },
+  "aiSystem": {
+    "schema": "evidence.ai-system/1",
+    "recordId": "ai-sys-gpai-assistant-1.0.0",
+    "systemId": "sys-gpai-assistant",
+    "name": "Fixture GPAI Assistant",
+    "version": "1.0.0",
+    "createdAt": "2026-12-20T11:00:00Z",
+    "deployment": {
+      "deploymentId": "dep-gpai-assistant-001",
+      "profile": "gpai-only"
+    },
+    "roles": {
+      "role": "provider",
+      "providerIdentity": "Fixture GPAI Provider GmbH"
+    },
+    "intendedPurpose": {
+      "summary": "General-purpose text assistant offered as an API product",
+      "useCases": [
+        "drafting",
+        "summarisation"
+      ],
+      "outOfScopeUses": [
+        "high-risk employment decisions"
+      ],
+      "targetUsers": [
+        "enterprise developers"
+      ]
+    },
+    "classification": {
+      "decision": "GPAI_ONLY",
+      "profile": "gpai-only",
+      "deploymentId": "dep-gpai-assistant-001",
+      "basis": "deployment",
+      "decidedAt": "2026-12-20T09:00:00Z",
+      "decidedBy": "compliance-lead@example.test",
+      "rationale": "GPAI-only product profile: the deployment offers a general-purpose model and has no Annex III intended purpose",
+      "applicabilityDate": "2025-08-02",
+      "obligations": [
+        "GPAI_ART_51",
+        "GPAI_ART_53",
+        "GPAI_ART_54",
+        "GPAI_ART_55",
+        "ART_50_TRANSPARENCY"
+      ],
+      "sectorContext": "software"
+    },
+    "model": {
+      "modelId": "fixture-gpai-model",
+      "version": "1.0.0",
+      "digest": "sha256:71a4623dbcce7743ee0602d507727d8bb92f37e2839e9e8260d30946c845e1b2",
+      "provider": "Fixture GPAI Provider GmbH"
+    },
+    "dataGovernance": {
+      "summary": "Public and licensed text corpus with deduplication and PII filtering",
+      "digest": "sha256:d6bac8bf0f53c812cb69a509ac8c4c22c9e1a6190f70917cba2921f9ac570e93",
+      "trainingDataRefs": [
+        {
+          "id": "gpai-training-data",
+          "ref": "evidence/gpai/training-data-summary.md",
+          "digest": "sha256:d6bac8bf0f53c812cb69a509ac8c4c22c9e1a6190f70917cba2921f9ac570e93"
+        }
+      ],
+      "personalData": false,
+      "specialCategoryData": false,
+      "dataQualityMeasures": [
+        "deduplication",
+        "language filtering"
+      ],
+      "biasMitigation": [
+        "bias evaluation suite"
+      ]
+    },
+    "humanOversight": {
+      "assignment": {
+        "assignmentId": "ov-gpai-001",
+        "operatorId": "operator-anna",
+        "operatorName": "Anna Operator",
+        "role": "AI oversight operator",
+        "assignedAt": "2026-12-20T10:00:00Z",
+        "assignedBy": "compliance-lead@example.test",
+        "authorityRef": "authority-grant-001"
+      },
+      "eventLinks": [
+        {
+          "eventId": "ov-event-gpai-001",
+          "eventDigest": "sha256:5a442fb11bef54980ac7d2a0680509f81f56569de0e8b521ae7afa0a14f3e95b",
+          "kind": "block",
+          "decision": "BLOCK",
+          "occurredAt": "2026-12-21T12:00:00Z",
+          "interruptedBeforeSideEffect": true
+        }
+      ]
+    },
+    "instructionsForUse": {
+      "id": "ifu-gpai",
+      "ref": "docs/instructions/gpai-assistant.md",
+      "digest": "sha256:a5e809061822cf37cb2b76717954119438d1f77a46086394e737aa3cee4b43c5",
+      "version": "1.0.0"
+    },
+    "testRefs": {
+      "risk": [
+        {
+          "id": "gpai-risk",
+          "ref": "evidence/gpai/risk-assessment.md",
+          "digest": "sha256:cb98f3a82db7f76215224859d963916c664271cb8b5203ba56ba643530ae4bb2",
+          "version": "1.0.0"
+        }
+      ],
+      "performance": [
+        {
+          "id": "gpai-performance",
+          "ref": "evidence/gpai/performance-tests.json",
+          "digest": "sha256:1dc8fc2d82e9a43e08cfa773087f0863ff6689ee27ba739480ec01cec9e368e7",
+          "version": "1.0.0"
+        }
+      ],
+      "quality": [
+        {
+          "id": "gpai-quality",
+          "ref": "evidence/gpai/quality-report.md",
+          "digest": "sha256:e21812ab592cf217c714790075752b0a7c2f4eba3297502eb37b824c28b4e4d6",
+          "version": "1.0.0"
+        }
+      ],
+      "bias": [
+        {
+          "id": "gpai-bias",
+          "ref": "evidence/gpai/bias-tests.json",
+          "digest": "sha256:e8fc65a56726cfc488db3cdcbe2311b401d7bbff4640d62de2e0ffc195adc024",
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "unknowns": [
+      {
+        "field": "dataGovernance.biasMitigation",
+        "reason": "bias evaluation for the 1.0.0 corpus is still pending",
+        "owner": "ml-lead@example.test"
+      }
+    ],
+    "signature": {
+      "alg": "Ed25519",
+      "kid": "ai-system-2026",
+      "value": "dIbO0Wb_7o9JeJY0WYkHtTqc-wKANv6iP5jw73HzYoctEBwIDIdtTwP0G0CSHaersleUsPKC75V5WWvKtuVZAg"
+    }
+  },
+  "gpaiModel": {
+    "schema": "evidence.gpai-model/1",
+    "recordId": "gpai-model-fixture-1.0.0",
+    "createdAt": "2026-12-20T11:30:00Z",
+    "model": {
+      "modelId": "fixture-gpai-model",
+      "version": "1.0.0",
+      "digest": "sha256:71a4623dbcce7743ee0602d507727d8bb92f37e2839e9e8260d30946c845e1b2",
+      "provider": "Fixture GPAI Provider GmbH"
+    },
+    "providerRole": {
+      "role": "GPAI_PROVIDER",
+      "identity": "Fixture GPAI Provider GmbH"
+    },
+    "annexXiRefs": [
+      {
+        "id": "gpai-annex-xi",
+        "ref": "evidence/gpai/annex-xi-technical-documentation.md",
+        "digest": "sha256:8d0d4ce68fddb1489ae9937c72b70512cd276f658efb4f567532fc6da43a7d45",
+        "version": "1.0.0"
+      }
+    ],
+    "annexXiiRefs": [
+      {
+        "id": "gpai-annex-xii",
+        "ref": "evidence/gpai/annex-xii-copyright-policy.md",
+        "digest": "sha256:c41fd0b2367031397f48c530a6030197e003ee16b70cb1f53706629082971868",
+        "version": "1.0.0"
+      }
+    ],
+    "copyrightPolicyRef": {
+      "id": "gpai-copyright-policy",
+      "ref": "evidence/gpai/copyright-policy.md",
+      "digest": "sha256:d4d5a0d16548c794e9d600577a9ce245737730f5789c8b504f14375583e1ef4a",
+      "version": "1.0.0"
+    },
+    "trainingContentSummaryRef": {
+      "id": "gpai-training-content-summary",
+      "ref": "evidence/gpai/training-content-summary.md",
+      "digest": "sha256:796319ae417e86c2e400b4e79c89b85f619e276e6e410a482212e0ce7d70276a",
+      "version": "1.0.0"
+    },
+    "systemicRisk": {
+      "classification": "NOT_SYSTEMIC_RISK",
+      "decidedAt": "2026-12-20T11:45:00Z",
+      "decidedBy": "compliance-lead@example.test",
+      "rationale": "Training compute is below the 10^25 FLOP systemic-risk threshold",
+      "thresholdBasis": "BELOW_THRESHOLD"
+    },
+    "evaluationRefs": [
+      {
+        "id": "gpai-eval",
+        "ref": "evidence/gpai/evaluation-report.md",
+        "digest": "sha256:1c7842fb73dbc1799abc97330c210ba0b95b6419c32d3f4695c3eae1cc89722b",
+        "version": "1.0.0"
+      },
+      {
+        "id": "gpai-adversarial",
+        "ref": "evidence/gpai/adversarial-tests.json",
+        "digest": "sha256:4d66cf26ac1d9ff0d398a052da6672d4109a46dc0e393cdac77359070616a659",
+        "version": "1.0.0"
+      }
+    ],
+    "unknowns": [],
+    "signature": {
+      "alg": "Ed25519",
+      "kid": "gpai-model-2026",
+      "value": "8ZZRocalm8sLUNTpRGWVEYXnY6QIuwVd6S1ml3vbKwW8UUsWwTQdWiT3dwHOwHTrsXXytgqP75iOGsxmodYrDQ"
+    }
+  },
+  "oversightEvents": [
+    {
+      "schema": "evidence.oversight-event/1",
+      "eventId": "ov-event-gpai-001",
+      "systemId": "sys-gpai-assistant",
+      "deploymentId": "dep-gpai-assistant-001",
+      "assignmentId": "ov-gpai-001",
+      "operator": {
+        "operatorId": "operator-anna",
+        "operatorName": "Anna Operator",
+        "role": "AI oversight operator"
+      },
+      "kind": "block",
+      "decision": "BLOCK",
+      "occurredAt": "2026-12-21T12:00:00Z",
+      "action": {
+        "actionId": "action-gpai-001",
+        "actionDigest": "sha256:ce9498ade881a62e15f1b5bb584f398409766095b1242bf6c6f4537a851e5216",
+        "description": "Send marketing email"
+      },
+      "interruptedBeforeSideEffect": true,
+      "sideEffectObserved": false,
+      "note": "Blocked before the send side effect",
+      "signature": {
+        "alg": "Ed25519",
+        "kid": "oversight-operator-2026",
+        "value": "PiF84xae73Bygr-asBQ2NKdM0pRul20r76yUbSzvlQ9VoeI7-aefIxO5cZJBNEROMM3iruEoBQJW_NM0NoH5DA"
+      }
+    }
+  ]
+}

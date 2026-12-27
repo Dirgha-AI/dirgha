@@ -263,6 +263,48 @@ the divergences are documented limitations, not silent gaps.
   payload and keeps its own native verifier. Docs:
   `docs/evidence-trace-safety-g6.md`.
 
+## 12. Trace-Safety G9 AI system, GPAI model and governance pack
+
+- Code: `src/evidence/ai-governance.ts` (record schemas, per-deployment
+  classification rules, applicability dates, change binding, oversight
+  events and pack builder) and `src/evidence/ai-governance-verify.ts`
+  (offline verifier and escaped text rendering).
+- Records: `evidence.ai-system/1` (system identity/version, provider or
+  deployer role, intended purpose, per-deployment Annex III classification
+  decision with date and rationale or Art. 6(3) exemption basis, model
+  identity/version, data governance summary, human oversight assignment and
+  event links, instructions-for-use reference, risk/performance/quality/bias
+  test references and unknowns), `evidence.gpai-model/1` (GPAI provider role,
+  model version, Annex XI/XII references, copyright policy and
+  training-content summary references, Art. 51 systemic-risk classification
+  and evaluation/adversarial test references), `evidence.oversight-event/1`
+  (named-operator block/review/interrupt event linked into the record),
+  `evidence.ai-change/1` (model/data/instructions/oversight change binding a
+  prior record to its next version), `evidence.ai-governance-pack/1`
+  (container for one deployment profile) and
+  `evidence.ai-governance-verification/1`.
+- Classification: decided once per real deployment (`deploymentId`), never by
+  target sector. The `gpai-only` and `annex-iii-hiring` profiles carry
+  disjoint obligation sets and cannot cross-inherit obligations; a record
+  classified for one deployment or profile cannot be verified for another.
+  Applicability dates: GPAI 2025-08-02, Art. 50 transparency 2026-08-02,
+  Annex III high-risk 2027-12-02 (Regulation (EU) 2024/1689 as amended by
+  Regulation (EU) 2026/1744).
+- Change binding: a model or data change requires a new record version and a
+  new record; the prior record's authorization is broken and prior evidence
+  (test refs, instructions, oversight event links) is not inherited.
+- Verification: Ed25519 over RFC 8785 canonical JSON, trust-store key
+  validity at verification time (or signing time with a historical resolver),
+  classification consistency, deployment/profile binding, GPAI model binding,
+  oversight event binding and interruption invariants, change binding,
+  missing required fields → `complete: false`, explicit unknowns →
+  `complete: false`. `legal_conformance` stays `NOT_ASSESSED` and
+  `trustedTime` stays `false`; no network calls.
+- vs canonical: the AI governance pack is a parallel record that references
+  canonical receipts, release dossiers and G3/G4 records by digest; it does
+  not replace the canonical receipt or prove legal conformance.
+  Docs: `docs/evidence-trace-safety-g9.md`.
+
 ## Known limitations (accepted, documented)
 
 1. Four verdict vocabularies coexist (`DENY` canonical, `REFUSE` in the

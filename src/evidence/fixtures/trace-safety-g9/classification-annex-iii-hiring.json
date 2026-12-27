@@ -1,0 +1,9 @@
+{
+  "deploymentId": "dep-hiring-screener-001",
+  "profile": "annex-iii-hiring",
+  "intendedPurpose": "Ranks job applicants for interview shortlists",
+  "sector": "employment",
+  "decidedAt": "2026-12-20T09:00:00Z",
+  "decidedBy": "compliance-lead@example.test",
+  "rationale": "Annex III point 4 employment (recruitment or selection): the deployment materially influences hiring decisions"
+}

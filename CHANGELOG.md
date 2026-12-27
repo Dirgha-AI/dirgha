@@ -4,6 +4,47 @@
 
 ### Added
 
+- **Trace-Safety G9: AI system, model and GPAI governance pack.**
+  `src/evidence/ai-governance.ts` adds Ed25519-signed records over RFC 8785
+  canonical JSON: `evidence.ai-system/1` (system identity and version,
+  provider/deployer role, intended purpose, per-deployment Annex III
+  classification decision with date and rationale or a `NOT_HIGH_RISK`
+  decision with an Art. 6(3) exemption basis, model identity/version, data
+  governance summary and digest, human oversight assignment and event links,
+  instructions-for-use reference, risk/performance/quality/bias test
+  references and explicit unknowns), `evidence.gpai-model/1` (GPAI provider
+  role, model version, Annex XI/XII documentation references, copyright
+  policy and training-content summary references, Art. 51 systemic-risk
+  classification and evaluation/adversarial test references),
+  `evidence.oversight-event/1` (named-operator block/review/interrupt event
+  linked into the record; block, interrupt and escalate events record that
+  the side effect was interrupted before it occurred),
+  `evidence.ai-change/1` (model, data, instructions or oversight change
+  binding a prior record to its next version) and
+  `evidence.ai-governance-pack/1` (container for one deployment profile).
+  `classifyAiDeployment` classifies once per real deployment (`deploymentId`),
+  never by target sector, with disjoint obligation sets for the `gpai-only`
+  and `annex-iii-hiring` profiles so they cannot cross-inherit obligations;
+  `aiActApplicability` reports GPAI (2 August 2025), Art. 50 transparency
+  (2 August 2026) and Annex III high-risk (2 December 2027) dates per
+  Regulation (EU) 2024/1689 as amended by Regulation (EU) 2026/1744. A model
+  or data change requires a new record version and a new record;
+  `supersedeAiSystemRecord` does not inherit prior test refs, instructions or
+  oversight event links, and the prior record's authorization is broken
+  (`change.authorization`, `authorizationBroken: true`).
+  `src/evidence/ai-governance-verify.ts` adds offline verification
+  (`evidence.ai-governance-verification/1`) with separate `verified` and
+  `complete`: missing required fields and explicit unknowns make the pack
+  incomplete, a superseded prior record fails authorization, cross-inherited
+  obligations and deployment/profile reuse fail, and `legal_conformance`
+  stays `NOT_ASSESSED` with `trustedTime: false`. `dirgha evidence ai
+  verify|classify|applicability` adds the CLI. Deterministic fixtures live
+  under `src/evidence/fixtures/trace-safety-g9/`; tests are in
+  `src/evidence/__tests__/ai-governance.test.ts` and
+  `src/cli/subcommands/__tests__/evidence-g9.test.ts`; docs are in
+  `docs/evidence-trace-safety-g9.md`. No network calls and no legal
+  conformance or certification claim.
+
 - **Trace-Safety G6: controlled receipt bridge between Savvy, Dirgha Guard and Abundance.**
   `src/evidence/receipt-bridge.ts` adds a versioned adapter that maps Savvy
   signed-v1 receipts, Savvy legacy hash-only records, Dirgha decision
