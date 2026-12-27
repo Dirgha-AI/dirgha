@@ -780,16 +780,22 @@ exercises) that has not been built.
 ### Q8.3 — What availability, RPO and RTO commitments exist?
 **Answer.** No availability SLA, failover promise or performance SLA is
 claimed. Budgets are measured on named hardware with published raw samples, not
-a universal guarantee. The backup drill lists planning targets only: RPO equal
-to the backup interval (up to 24 hours with the daily 02:00 backup) and RTO
-under 60 minutes for a sub-GB database restored on the same VM; these are
-targets, not measured promises, and no measured RTO is recorded in the
-repository. Host loss is downtime until the volume is restored elsewhere.
+a universal guarantee. RPO equals the backup interval (up to 24 hours with the
+daily 02:00 backup). RTO is measured by the single-host kill/restore drill
+(`scripts/db-kill-restore-drill.mjs`): on 2026-12-27, a 203.7 MB database
+restored from its backup bundle after `SIGKILL` and host-volume loss reached
+health in a median 1,166 ms (5 runs, 1,111–1,318 ms), losing exactly the 10
+acknowledged writes made after the backup and preserving all 5 before it. That
+is a same-host, same-disk-class measurement, not a production RTO and not a
+failover claim. The draft SLA schedule in `docs/operations/SLA-SCHEDULE.md`
+proposes 99.9% monthly availability for a signed enterprise agreement; it is
+not in force. Host loss is downtime until the volume is restored elsewhere.
 
-**Status:** Gap (no SLA); Partial (backup targets documented, not measured)
+**Status:** Gap (no signed SLA); Partial (single-host RTO/RPO measured)
 
 **Evidence:** `docs/KNOWN-LIMITS.md` "Performance";
 `docs/operations/BACKUP-RESTORE-DRILL.md` "RPO / RTO targets", "Honest gaps";
+`docs/operations/RTO-RPO-DRILL.md`; `docs/operations/SLA-SCHEDULE.md`;
 `docs/operations/SLO.md`; `docs/security/QUESTIONNAIRE.md` row 23.
 
 ### Q8.4 — What crash recovery exists for durable runs?
@@ -924,8 +930,7 @@ tagged release commit, and forks/unofficial mirrors are out of scope.
 `docs/security/OVERVIEW.md` §10.
 
 ### Q10.2 — What response targets and safe-harbour wording are published?
-**Answer.** Acknowledgement within 48 hours of receipt and a remediation
-status update within 14 days. Patch, CVE and CSAF publication have no fixed
+**Answer.** The response targets are acknowledgement within 48 hours and a remediation status update within 14 days. Patch, CVE and CSAF publication have no fixed
 deadline and depend on severity, reproducibility and maintainer capacity. The
 safe-harbour wording is maintainer-intended practice, not legal advice, and
 does not create a contractual SLA, bounty entitlement or advisory obligation.
@@ -1015,16 +1020,26 @@ an incident": read the pilot metrics endpoint, export the stage audit for the
 day, read the event sink around the same instant, stop the service and restore
 the newest verified backup if the database is damaged (comparing printed audit
 length), and record the backup file, restore output and metrics snapshots in an
-incident note. `docs/support.md` and the private disclosure route (§10) are the
-contact paths. There is no formal company-wide incident-response plan, named
-roles/SLAs, status-page SLA or on-call commitment in this tree; for a
-self-hosted deployment the operator owns detection and escalation.
+incident note. `docs/operations/INCIDENT-RESPONSE-COMMS.md` adds the
+company-wide plan: Sev1–Sev4 mapping, roles, first 15 minutes, evidence
+preservation, communication cadence, customer templates, privacy escalation,
+post-incident review and a tabletop/game-day record.
+`docs/operations/SLA-SCHEDULE.md` is a draft schedule for a signed enterprise
+agreement (not in force), `docs/operations/STATUS-PAGE.md` documents the
+static status-page generator, `docs/operations/ONCALL-ROTA.md` and
+`ops/oncall-rota.template.yaml` are the rota procedure and template, and
+`docs/operations/RTO-RPO-DRILL.md` records the measured single-host
+kill/restore numbers. There is no signed SLA, hosted status page, staffed 24x7
+rota or named second engineer yet; for a self-hosted deployment the operator
+owns detection and escalation.
 
 **Status:** Partial
 
 **Evidence:** `docs/pilot-operations.md` §7; `docs/support.md`;
-`SECURITY.md` §1; `docs/security/SOC2-GAP.md` §2, §6;
-`docs/security/QUESTIONNAIRE.md` row 16.
+`docs/operations/INCIDENT-RESPONSE-COMMS.md`; `docs/operations/SLA-SCHEDULE.md`;
+`docs/operations/STATUS-PAGE.md`; `docs/operations/ONCALL-ROTA.md`;
+`docs/operations/RTO-RPO-DRILL.md`; `SECURITY.md` §1;
+`docs/security/SOC2-GAP.md` §2, §6; `docs/security/QUESTIONNAIRE.md` row 16.
 
 ### Q12.2 — How do control-plane backup and restore work?
 **Answer.** `scripts/backup-control-plane.mjs` takes a consistent SQLite

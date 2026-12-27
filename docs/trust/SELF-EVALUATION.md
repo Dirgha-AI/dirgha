@@ -92,9 +92,10 @@ Three deeper documents carry the detail this report summarises:
 |---|---|---|---|
 | Structured local logs and trace records | Implemented | [`docs/OBSERVABILITY.md`](../OBSERVABILITY.md) | Local by default; no hosted correlation |
 | Operator SLO endpoint with latency and error counters | Implemented | [`docs/operations/SLO.md`](../operations/SLO.md) | Per-deployment; no central fleet view |
-| On-call and incident procedure | Documented exemption | [`docs/pilot-operations.md`](../pilot-operations.md) §7, [`docs/security/QUESTIONNAIRE.md`](../security/QUESTIONNAIRE.md) row 16 | Pilot incident runbook only; no formal company-wide incident-response plan, status-page SLA or on-call commitment; single maintainer |
+| On-call and incident procedure | Documented | [`docs/operations/INCIDENT-RESPONSE-COMMS.md`](../operations/INCIDENT-RESPONSE-COMMS.md), [`docs/operations/ONCALL-ROTA.md`](../operations/ONCALL-ROTA.md), [`docs/operations/SLA-SCHEDULE.md`](../operations/SLA-SCHEDULE.md), [`docs/pilot-operations.md`](../pilot-operations.md) §7 | Company-wide runbook, rota template and draft SLA schedule exist; no signed SLA, hosted status page, staffed 24x7 rota or named second engineer yet; single maintainer |
+| Synthetic SLO probes, burn-rate alerts and status-page generator | Implemented (scripts) | [`docs/operations/SLO-BURN-PLAN.md`](../operations/SLO-BURN-PLAN.md), [`docs/operations/STATUS-PAGE.md`](../operations/STATUS-PAGE.md), `scripts/slo-synthetic.mjs`, `scripts/status-page.mjs` | Not deployed by this repository; the scheduled workflow skips until `DIRGHA_SYNTHETIC_ENABLED` is set |
 | Centralised SIEM or third-party log retention | Not implemented | — | Logs stay where the operator puts them |
-| Post-incident review template and published incident record | Not implemented | — | Incidents are handled case by case |
+| Post-incident review template and published incident record | Partial | [`docs/operations/INCIDENT-RESPONSE-COMMS.md`](../operations/INCIDENT-RESPONSE-COMMS.md) §11–§12 | Review template and game-day record exist; no published incident history yet |
 
 ## 7. Data protection and privacy
 
@@ -132,7 +133,7 @@ Three deeper documents carry the detail this report summarises:
 | Control | State | Artefact | Limit |
 |---|---|---|---|
 | Backup and restore drill | Implemented | [`docs/operations/BACKUP-RESTORE-DRILL.md`](../operations/BACKUP-RESTORE-DRILL.md), `npm run backup:drill` | Drilled against the reference deployment, not every operator's |
-| Documented recovery objective | Documented exemption | `docs/operations/BACKUP-RESTORE-DRILL.md` | RPO/RTO are documented targets (RPO = backup interval; RTO under 60 minutes on the same VM), not measured promises; no contractual SLA exists |
+| Documented recovery objective | Measured (single host) | [`docs/operations/RTO-RPO-DRILL.md`](../operations/RTO-RPO-DRILL.md), [`docs/operations/BACKUP-RESTORE-DRILL.md`](../operations/BACKUP-RESTORE-DRILL.md) | RPO = backup interval (up to 24 h); single-host kill/restore drill measured a median 1,166 ms RTO on a 203.7 MB database (5 runs, 2026-12-27); same-host measurement, not a production RTO and no contractual SLA exists |
 | Multi-region failover | Not implemented | — | Single-region reference deployment |
 | Availability SLO in a contract | Not implemented | — | The SLO endpoint reports; nothing is promised contractually |
 
