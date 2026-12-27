@@ -133,8 +133,10 @@
   the commands that would run. `--apply` checks the branch does not exist and
   creates it with `git switch -c`, then prints the next steps (`git commit`,
   `dirgha pr open --apply`, `dirgha pr review --security --post`);
-  `--dry-run` wins over `--apply`. `--json` returns `{ issue, draft,
-  applied, branchCreated? }`. Tests: `src/pr/__tests__/issue.test.ts` and
+  `--dry-run` wins over `--apply`; `--apply=true` is accepted and any other
+  `=` value exits 1. A valueless `--branch`, `--base` or `--issue-file`, or
+  passing both an issue number and `--issue-file`, exits 1. `--json` returns
+  `{ issue, draft, applied, branchCreated? }`. Tests: `src/pr/__tests__/issue.test.ts` and
   `src/cli/subcommands/__tests__/pr-issue.test.ts`; docs in
   `docs/pr-stack-review.md`.
 

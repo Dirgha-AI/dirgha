@@ -191,6 +191,46 @@ describe('dirgha pr from-issue', () => {
     }
   });
 
+  it('treats --apply=true as applied and rejects valueless or conflicting flags', async () => {
+    const gitCalls: string[][] = [];
+    const gitRunner: IssueGitRunner = async (_command, args) => {
+      gitCalls.push(args);
+      if (args[0] === 'rev-parse') return result({ exitCode: 1 });
+      return result({ stdout: "Switched to a new branch 'issue/42-fix-crash-on-empty-input'" });
+    };
+    const cap = captureOutput();
+    try {
+      const code = await runFromIssue(
+        parseFlags([`--issue-file=${issuePath}`, '--apply=true', '--json']).flags,
+        [],
+        directory,
+        { gitRunner },
+      );
+      expect(code).toBe(0);
+      expect(gitCalls.map((args) => args[0])).toEqual(['rev-parse', 'switch']);
+      expect(JSON.parse(cap.stdout).applied).toBe(true);
+    } finally {
+      cap.restore();
+    }
+    const cases: Array<[string[], string]> = [
+      [[`--issue-file=${issuePath}`, '--apply=false'], '--apply is a switch and takes no value.'],
+      [[`--issue-file=${issuePath}`, '--branch'], '--branch requires a value.'],
+      [[`--issue-file=${issuePath}`, '--base'], '--base requires a value.'],
+      [['--issue-file'], '--issue-file requires a value.'],
+      [[`--issue-file=${issuePath}`, '42'], 'Pass either an issue number or --issue-file, not both.'],
+    ];
+    for (const [argv, message] of cases) {
+      const bad = captureOutput();
+      try {
+        const code = await runFromIssue(parseFlags(argv).flags, argv.includes('42') ? ['42'] : [], directory);
+        expect(code).toBe(1);
+        expect(bad.stderr).toContain(message);
+      } finally {
+        bad.restore();
+      }
+    }
+  });
+
   it('fails closed on a missing issue number, bad issue file or existing branch', async () => {
     const cap = captureOutput();
     try {

@@ -85,7 +85,9 @@ title, body and the commands that would run. `--apply` creates the branch
 with `git switch -c` after checking that it does not already exist, then
 prints the next steps (`git commit`, `dirgha pr open --base=<base> --apply`,
 `dirgha pr review --base=<base> --security --post`). `--dry-run` wins over
-`--apply`. With `--json` the output is `{ issue, draft, applied,
+`--apply`; `--apply=true` is accepted and any other `=` value exits 1. A
+valueless `--branch`, `--base` or `--issue-file`, or passing both an issue
+number and `--issue-file`, exits 1. With `--json` the output is `{ issue, draft, applied,
 branchCreated? }` where `draft` carries `branch`, `base`, `title`, `body`,
 `commitMessage` and `nextSteps`. A missing or non-positive issue number, a
 `gh` failure, invalid issue JSON, an invalid branch name or an existing

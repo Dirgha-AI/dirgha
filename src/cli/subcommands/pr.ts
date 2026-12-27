@@ -363,7 +363,22 @@ export async function runFromIssue(
   } = {},
 ): Promise<number> {
   try {
+    if (flags['issue-file'] === true) {
+      throw new IssueDraftError('--issue-file requires a value.');
+    }
+    if (flags.branch === true) {
+      throw new IssueDraftError('--branch requires a value.');
+    }
+    if (flags.base === true) {
+      throw new IssueDraftError('--base requires a value.');
+    }
+    if (typeof flags.apply === 'string' && flags.apply !== 'true') {
+      throw new IssueDraftError('--apply is a switch and takes no value.');
+    }
     const issueFile = typeof flags['issue-file'] === 'string' ? flags['issue-file'] : undefined;
+    if (issueFile !== undefined && positionals[0] !== undefined) {
+      throw new IssueDraftError('Pass either an issue number or --issue-file, not both.');
+    }
     let issue: IssueDetails;
     if (issueFile !== undefined) {
       const text = await (deps.readFile ?? ((path: string) => readFile(path, 'utf8')))(issueFile);
@@ -388,7 +403,7 @@ export async function runFromIssue(
       ...(typeof flags.base === 'string' ? { base: flags.base } : {}),
       ...(typeof flags.branch === 'string' ? { branch: flags.branch } : {}),
     });
-    const apply = flags.apply === true && flags['dry-run'] !== true;
+    const apply = (flags.apply === true || flags.apply === 'true') && flags['dry-run'] !== true;
     let branchCreated: { created: boolean; detail: string } | undefined;
     if (apply) {
       branchCreated = await createIssueBranch(deps.gitRunner ?? execCommandRunner, cwd, draft.branch);
