@@ -476,6 +476,22 @@
   certification. Tests: `scripts/__tests__/soc2-evidence-bundle.test.mjs`,
   `scripts/__tests__/crypto-review-harness.test.mjs`.
 
+- **Linear Agent receiver (`dirgha linear-agent`).** `src/integrations/linear-agent.ts`
+  implements the Linear Agent Interaction protocol: `Linear-Signature`
+  HMAC-SHA256 verification over the raw body (timing-safe), a 60-second
+  `webhookTimestamp`/`Linear-Timestamp` freshness window, an Agent Activity
+  client (`agentActivityCreate` with `thought`, `action`, `elicitation`,
+  `response`, `error`; `agentSessionUpdate` with `externalUrls`), an
+  `AgentSessionEvent` handler for `created` and `prompted` actions that emits
+  a thought, runs the session callback, emits a response or error activity,
+  and attaches the pull request URL to the session, plus a small HTTP
+  receiver that acknowledges within the 5-second budget. `dirgha linear-agent
+  serve` runs the receiver (`--dry-run` records activities locally,
+  `--command` runs a shell command per session with the session context in
+  `DIRGHA_LINEAR_*` env vars and extracts a GitHub PR URL from stdout);
+  `dirgha linear-agent verify` checks a captured payload offline. Tests:
+  `src/integrations/__tests__/linear-agent.test.ts`,
+  `src/cli/subcommands/__tests__/linear-agent.test.ts`.
 - **Merge gate (`dirgha merge check`).** `src/merge/gate.ts` evaluates a
   pull request against ten deterministic gates — full head SHA, not a
   draft, mergeable, required checks green on the exact head (pending,

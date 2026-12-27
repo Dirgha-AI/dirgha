@@ -296,6 +296,11 @@ const VALUE_FLAGS = new Set<string>([
   "proposals",
   "policy-reason",
   "required-approvals",
+  "command",
+  "body",
+  "signature",
+  "now",
+  "timestamp",
 ]);
 /**
  * Single-letter flags callers read as strings (-m model, -t temperature,
