@@ -188,6 +188,61 @@ describe('dirgha pr review --model', () => {
     }
   });
 
+  it('rejects a bare --model or --max-findings flag', async () => {
+    const bareModel = captureOutput();
+    try {
+      const code = await runReview(parseFlags([`--diff=${diffPath}`, '--model']).flags, directory, {
+        complete: async () => '[]',
+      });
+      expect(code).toBe(1);
+      expect(bareModel.stderr).toContain('--model requires a value');
+    } finally {
+      bareModel.restore();
+    }
+    const emptyModel = captureOutput();
+    try {
+      const code = await runReview(parseFlags([`--diff=${diffPath}`, '--model=']).flags, directory, {
+        complete: async () => '[]',
+      });
+      expect(code).toBe(1);
+      expect(emptyModel.stderr).toContain('--model requires a non-empty value');
+    } finally {
+      emptyModel.restore();
+    }
+    const bareMax = captureOutput();
+    try {
+      const code = await runReview(
+        parseFlags([`--diff=${diffPath}`, '--model=scripted-model', '--max-findings']).flags,
+        directory,
+        { complete: async () => '[]' },
+      );
+      expect(code).toBe(1);
+      expect(bareMax.stderr).toContain('--max-findings requires a value');
+    } finally {
+      bareMax.restore();
+    }
+  });
+
+  it('keeps --post --dry-run output when combined with --model --dry-run', async () => {
+    const complete: CompleteFn = async () => {
+      throw new Error('should not be called');
+    };
+    const cap = captureOutput();
+    try {
+      const code = await runReview(
+        parseFlags([`--diff=${diffPath}`, '--model=scripted-model', '--dry-run', '--post']).flags,
+        directory,
+        { complete },
+      );
+      expect(code).toBe(0);
+      expect(cap.stderr).toContain('Dry run: model review prompt for scripted-model');
+      expect(cap.stderr).toContain('Dry run: would run gh pr comment <pr> --body-file <body.md>');
+      expect(cap.stdout).toContain('# Review');
+    } finally {
+      cap.restore();
+    }
+  });
+
   it('rejects an invalid --max-findings value', async () => {
     const cap = captureOutput();
     try {

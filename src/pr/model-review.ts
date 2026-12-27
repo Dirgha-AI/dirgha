@@ -48,7 +48,6 @@ export interface ModelReviewResult extends ParseModelFindingsResult {
 export interface RunModelReviewOptions {
   diffText: string;
   complete: CompleteFn;
-  model?: string;
   maxFindings?: number;
   maxDiffChars?: number;
   maxTokens?: number;
@@ -75,12 +74,14 @@ export function buildModelReviewPrompt(
   const shown = truncated
     ? `${diffText.slice(0, limit)}\n[... diff truncated at ${limit} characters ...]`
     : diffText;
+  const longestBackticks = Math.max(0, ...(shown.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = '`'.repeat(Math.max(3, longestBackticks + 1));
   const prompt = [
     'Review this diff for defects.',
     '',
-    '```diff',
+    `${fence}diff`,
     shown,
-    '```',
+    fence,
     '',
     truncated
       ? `The diff was truncated to ${limit} characters; only report findings in the shown portion.`
@@ -100,12 +101,13 @@ function extractJsonArray(text: string): unknown {
   } catch {
     /* try fenced or embedded JSON */
   }
-  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  if (fence?.[1]) {
+  for (const match of trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
+    const body = match[1]?.trim();
+    if (!body) continue;
     try {
-      return JSON.parse(fence[1].trim()) as unknown;
+      return JSON.parse(body) as unknown;
     } catch {
-      /* fall through */
+      /* try the next fenced block */
     }
   }
   const start = trimmed.indexOf('[');
@@ -172,16 +174,28 @@ export function parseModelFindings(
       dropped.push({ index, reason: 'finding requires a file' });
       continue;
     }
-    const known = files.some(
+    const fileEntry = files.find(
       (entry) => entry.path === file || entry.newPath === file || entry.oldPath === file,
     );
-    if (!known) {
+    if (!fileEntry) {
       dropped.push({ index, reason: `file '${file}' is not in the diff` });
       continue;
     }
     const line = typeof item.line === 'number' ? item.line : Number.NaN;
     if (!Number.isInteger(line) || line < 1) {
       dropped.push({ index, reason: `finding on '${file}' requires a positive integer line` });
+      continue;
+    }
+    if (item.side !== undefined && item.side !== 'new' && item.side !== 'old') {
+      dropped.push({ index, reason: `invalid side '${String(item.side)}'` });
+      continue;
+    }
+    const side = item.side === 'old' ? 'old' : 'new';
+    const inDiff = fileEntry.hunks.some((hunk) =>
+      hunk.lines.some((entry) => (side === 'new' ? entry.newLine === line : entry.oldLine === line)),
+    );
+    if (!inDiff) {
+      dropped.push({ index, reason: `line ${line} is not in the diff for '${file}'` });
       continue;
     }
     const category = typeof item.category === 'string' ? item.category.trim().toLowerCase() : '';
@@ -198,7 +212,6 @@ export function parseModelFindings(
     if (typeof item.confidence === 'number' && Number.isFinite(item.confidence)) {
       confidence = Math.min(1, Math.max(0, item.confidence));
     }
-    const side = item.side === 'old' ? 'old' : 'new';
     const message = typeof item.message === 'string' ? item.message.trim() : '';
     const key = `${file}\u0000${line}\u0000${category}\u0000${severity}\u0000${message}`;
     if (seen.has(key)) {

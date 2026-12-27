@@ -281,7 +281,16 @@ export async function runReview(
       }
     }
 
+    if (flags.model === true) {
+      throw new Error('--model requires a value (for example --model=<provider/model>).');
+    }
+    if (flags['max-findings'] === true) {
+      throw new Error('--max-findings requires a value.');
+    }
     const modelFlag = typeof flags.model === 'string' ? flags.model : undefined;
+    if (modelFlag !== undefined && modelFlag.trim() === '') {
+      throw new Error('--model requires a non-empty value.');
+    }
     let modelReview:
       | {
           model: string;
@@ -301,8 +310,10 @@ export async function runReview(
           diffText,
           maxFindings !== undefined ? { maxFindings } : {},
         );
-        if (flags.json === true) {
-          stdout.write(
+        const withPost = flags.post === true;
+        const target = withPost ? stderr : stdout;
+        if (flags.json === true && !withPost) {
+          target.write(
             `${JSON.stringify(
               { dryRun: true, model: modelFlag, system: built.system, prompt: built.prompt, truncated: built.truncated },
               null,
@@ -310,30 +321,30 @@ export async function runReview(
             )}\n`,
           );
         } else {
-          stdout.write(
+          target.write(
             `Dry run: model review prompt for ${modelFlag} (nothing was sent).\n\n[system]\n${built.system}\n\n[user]\n${built.prompt}\n`,
           );
         }
-        return 0;
-      }
-      const complete = deps.complete ?? createModelComplete(modelFlag);
-      const result = await runModelReview({
-        diffText,
-        complete,
-        model: modelFlag,
-        ...(maxFindings !== undefined ? { maxFindings } : {}),
-      });
-      annotations.push(...result.findings);
-      modelReview = {
-        model: modelFlag,
-        findings: result.findings.length,
-        dropped: result.dropped,
-        truncated: result.truncated,
-      };
-      if (flags.json !== true) {
-        stderr.write(
-          `Model review (${modelFlag}): ${result.findings.length} finding(s)${result.dropped.length > 0 ? `, ${result.dropped.length} dropped` : ''}${result.truncated ? ' (diff truncated)' : ''}\n`,
-        );
+        if (!withPost) return 0;
+      } else {
+        const complete = deps.complete ?? createModelComplete(modelFlag);
+        const result = await runModelReview({
+          diffText,
+          complete,
+          ...(maxFindings !== undefined ? { maxFindings } : {}),
+        });
+        annotations.push(...result.findings);
+        modelReview = {
+          model: modelFlag,
+          findings: result.findings.length,
+          dropped: result.dropped,
+          truncated: result.truncated,
+        };
+        if (flags.json !== true) {
+          stderr.write(
+            `Model review (${modelFlag}): ${result.findings.length} finding(s)${result.dropped.length > 0 ? `, ${result.dropped.length} dropped` : ''}${result.truncated ? ' (diff truncated)' : ''}\n`,
+          );
+        }
       }
     }
 

@@ -70,6 +70,46 @@ describe('parseModelFindings', () => {
     ]);
   });
 
+  it('skips earlier fenced blocks and uses the first one that parses', () => {
+    const reply = [
+      'The code indexes into arr[0] and arr[1] — see the diff:',
+      '```diff',
+      '+if (arr[0] === arr[1]) { throw new Error("boom"); }',
+      '```',
+      'Findings:',
+      '```json',
+      JSON.stringify([
+        { file: 'src/a.ts', line: 3, category: 'correctness', severity: 'high', confidence: 0.9, message: 'm' },
+      ]),
+      '```',
+    ].join('\n');
+    const result = parseModelFindings(reply, FILES);
+    expect(result.dropped).toEqual([]);
+    expect(result.findings).toHaveLength(1);
+  });
+
+  it('drops a finding whose line is not in the diff and an invalid side', () => {
+    const reply = JSON.stringify([
+      { file: 'src/a.ts', line: 99999, category: 'correctness', severity: 'high', confidence: 0.9, message: 'hallucinated' },
+      { file: 'src/a.ts', line: 3, category: 'correctness', severity: 'high', confidence: 0.9, message: 'bad side', side: 'both' },
+      { file: 'src/a.ts', line: 3, category: 'correctness', severity: 'high', confidence: 0.9, message: 'ok' },
+    ]);
+    const result = parseModelFindings(reply, FILES);
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]!.message).toBe('ok');
+    expect(result.dropped.map((entry) => entry.reason)).toEqual([
+      "line 99999 is not in the diff for 'src/a.ts'",
+      "invalid side 'both'",
+    ]);
+  });
+
+  it('uses a longer fence when the diff itself contains triple backticks', () => {
+    const diffWithFence = DIFF + '+const md = "```";\n';
+    const built = buildModelReviewPrompt(diffWithFence);
+    expect(built.prompt).toContain('````diff\n');
+    expect(built.prompt).toContain('\n````\nReturn at most');
+  });
+
   it('accepts fenced JSON and an object with a findings array', () => {
     const fenced = 'Here you go:\n```json\n[{"file":"src/a.ts","line":4,"category":"correctness","severity":"medium","confidence":0.6,"message":"m"}]\n```';
     expect(parseModelFindings(fenced, FILES).findings).toHaveLength(1);
@@ -142,7 +182,7 @@ describe('runModelReview', () => {
         { file: 'src/a.ts', line: 4, category: 'correctness', severity: 'medium', confidence: 0.7, message: 'always throws' },
       ]);
     };
-    const result = await runModelReview({ diffText: DIFF, complete, model: 'scripted-model' });
+    const result = await runModelReview({ diffText: DIFF, complete });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.system).toContain('JSON array only');
     expect(calls[0]!.prompt).toContain('+if (x === y)');

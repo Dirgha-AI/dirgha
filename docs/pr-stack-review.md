@@ -74,10 +74,14 @@ provider registry `pr autofix` uses and adds its findings to the review
 artifact with `source: "model"`. The model is asked for a JSON array of
 `{file, line, category, severity, confidence, message}` objects; fenced or
 bare JSON and an object with a `findings` array are accepted. A finding that
-names a file outside the diff, a non-positive line, an unknown category or
-severity, or a duplicate is dropped with a reason instead of being coerced; a
-missing confidence defaults to 0.5 and out-of-range values are clamped to
-`[0, 1]`. `--max-findings=<n>` caps how many model findings are kept
+names a file outside the diff, a line that is not in the diff for that file, a
+non-positive line, an unknown category or severity, an invalid side, or a
+duplicate is dropped with a reason instead of being coerced; a missing
+confidence defaults to 0.5 and out-of-range values are clamped to `[0, 1]`.
+Fenced replies are scanned block by block and the first block that parses as
+JSON wins, so an earlier ```diff fence in the reply does not hide the
+findings; the diff itself is wrapped in a fence longer than any backtick run
+it contains. `--max-findings=<n>` caps how many model findings are kept
 (default 20), and diffs longer than 60 000 characters are truncated with a
 note in the prompt and `truncated: true` in the summary.
 
@@ -87,8 +91,11 @@ Markdown (`· source: model`), and go through the same validation. With
 `--json` the output is `{ "artifact": ..., "modelReview": { "model",
 "findings", "dropped", "truncated" } }` (plus `post` when `--post` is
 used). `--model --dry-run` prints the system and user prompt without calling
-the model; `--dry-run --json` returns the same prompt as JSON. A model call
-that fails exits 1 with the provider error and writes no artifact.
+the model; `--dry-run --json` returns the same prompt as JSON. With
+`--post` as well, the prompt goes to stderr and the post dry run still
+prints its placeholder command. A bare `--model` or `--max-findings` flag
+(no value) and an empty `--model=` exit 1 with an explicit error. A model
+call that fails exits 1 with the provider error and writes no artifact.
 
 ## Open a pull request
 
