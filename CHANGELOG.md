@@ -147,7 +147,7 @@
   (the sherpa-onnx runtime is not bundled, so installing a pack does not yet
   change transcription). Telemetry events carry surface, locale, adapter,
   outcome and timing only — never transcript text. Docs: `docs/voice.md`.
-  Tests: `src/voice/__tests__/` (10 files, 144 tests).
+  Tests: `src/voice/__tests__/` (10 files, 149 tests).
 
 - **Model selection: type-to-filter fuzzy picker, partial `-m/--model` ids, and model-id shell completion.**
   Every model-selection surface now shares one ranked fuzzy matcher
