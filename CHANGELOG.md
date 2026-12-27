@@ -120,6 +120,31 @@
 
 ### Added
 
+- **Import configuration from another coding agent: `dirgha import config`.**
+  `src/import/config.ts` (with a small TOML subset parser in `src/import/toml.ts`)
+  reads peer agent project files — instruction files (`CLAUDE.md`,
+  `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.cursor/rules/*.mdc`,
+  `.windsurfrules`, `.windsurf/rules/*.md`), MCP servers
+  (`.cursor/mcp.json`, `.gemini/settings.json`, `.codex/config.toml`
+  `[mcp_servers]`), skills (`.claude/skills`, `.codex/skills`),
+  subagents (`.claude/agents/*.md`, `.codex/agents/*.toml`) and commands
+  (`.claude/commands/*.md`) — and writes Dirgha's own files: `DIRGHA.md`
+  (one marked, idempotently replaced block; warns past the 8 KB
+  project-memory cap), `.mcp.json` (merged; `.mcp.json` is already read
+  natively and is never rewritten as a source), `.dirgha/skills/<name>/`,
+  `.dirgha/agents/<name>.md` (peer tool names mapped to Dirgha tools; TOML
+  agents converted) and `.dirgha/commands/<name>.md` (`argument-hint` →
+  `arguments`). `--user` imports user-level skills/agents/commands/MCP
+  into `~/.dirgha` (user instruction files are reported as not imported
+  because Dirgha reads project-level `DIRGHA.md` only). Dry-run by default;
+  `--apply` writes, `--force` overwrites or appends, `--dry-run` wins over
+  `--apply`; existing targets with different content are skipped unless
+  `--force`; sources are read-only and no credential file is read; JSON
+  output carries metadata only (never MCP env values, headers or bearer
+  tokens). Tests: `src/import/__tests__/config.test.ts`,
+  `src/cli/subcommands/__tests__/import-config.test.ts`; docs in
+  `docs/import-config.md`.
+
 - **Desktop: one-click local model setup (hardware check, runtime detection,
   download, default model).** The Models settings page now opens with a
   "Run a model on this computer" card. Native Tauri commands
