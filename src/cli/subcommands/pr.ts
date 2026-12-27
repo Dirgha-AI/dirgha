@@ -616,7 +616,13 @@ export const prSubcommand: Subcommand = {
     if (sub === 'autofix') return runAutofix(flags, cwd);
     if (sub === 'ship') return runShipCli(flags, cwd);
     if (sub === 'receipt') return runPrReceipt(positionals.slice(1), flags, cwd);
-    if (sub === 'fix') return prFixSubcommand.run(positionals.slice(1), ctx);
+    if (sub === 'fix') {
+      const fixIndex = argv.indexOf('fix');
+      return prFixSubcommand.run(
+        fixIndex >= 0 ? [...argv.slice(0, fixIndex), ...argv.slice(fixIndex + 1)] : argv,
+        ctx,
+      );
+    }
     stderr.write(`Unknown pr command '${sub}'. Run 'dirgha pr --help'.\n`);
     return 1;
   },

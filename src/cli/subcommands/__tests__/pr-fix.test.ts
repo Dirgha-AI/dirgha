@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPrFixSubcommand } from '../pr-fix.js';
+import { prSubcommand } from '../pr.js';
 import type { CommandRunner } from '../../../git/runner.js';
 import type { ReviewModelClient } from '../../../pr/review-adapter.js';
 import type { ReviewArtifact } from '../../../pr/types.js';
@@ -97,6 +98,32 @@ describe('dirgha pr fix CLI', () => {
       const cmd = createPrFixSubcommand();
       expect(await cmd.run(['--help'], { cwd: directory })).toBe(0);
       expect(cap.stdout).toContain('dirgha pr fix --artifact');
+    } finally {
+      cap.restore();
+    }
+  });
+
+  it('dispatches through dirgha pr fix with flags intact', async () => {
+    const cap = captureOutput();
+    try {
+      const code = await prSubcommand.run(
+        [
+          'fix',
+          '--artifact',
+          join(directory, 'artifact.json'),
+          '--proposals',
+          join(directory, 'proposals.json'),
+          '--approve',
+          'all',
+          '--json',
+        ],
+        { cwd: directory },
+      );
+      expect(code).toBe(0);
+      const parsed = JSON.parse(cap.stdout) as { dry_run: boolean; plan: Array<{ approved: boolean }> };
+      expect(parsed.dry_run).toBe(true);
+      expect(parsed.plan).toHaveLength(1);
+      expect(parsed.plan[0].approved).toBe(true);
     } finally {
       cap.restore();
     }
