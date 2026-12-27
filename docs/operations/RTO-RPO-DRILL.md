@@ -48,15 +48,16 @@ Every run passed all checks: `integrityCheck`, `schemaVersionMatch`,
 | 203.7 MB | 100,000 × 1,024 | 1,166 ms | 553 ms | 790 ms | 964 ms | 10/10 |
 | 203.7 MB | 100,000 × 1,024 | 1,128 ms | 568 ms | 724 ms | 894 ms | 10/10 |
 | 406.7 MB | 200,000 × 1,024 | 2,118 ms | 1,169 ms | 1,330 ms | 1,504 ms | 10/10 |
+| 203.7 MB (recheck) | 100,000 × 1,024 | 1,743 ms | 793 ms | 1,306 ms | 1,506 ms | 10/10 |
 
 **203.7 MB summary (5 runs):** RTO median **1,166 ms** (min 1,111, max
 1,318); restore median **568 ms**; backup median **724 ms**; RPO window
 median **901 ms**. Every run preserved 5/5 pre-backup acknowledged records
 and lost exactly the 10/10 post-backup acknowledged records, as expected for
-a backup taken before those writes. A later recheck run on the same box
-(after a code-only change, while the box was busier) measured 1,743 ms, so
-treat the same-host RTO for a ~200 MB database as roughly 1.1–1.7 s on this
-class of host.
+a backup taken before those writes. The recheck row is a later run on the
+same box (after a code-only change, while the box was busier); treat the
+same-host RTO for a ~200 MB database as roughly 1.1–1.7 s on this class of
+host.
 
 ## How to read the numbers
 
