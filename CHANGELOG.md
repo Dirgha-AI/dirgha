@@ -91,6 +91,28 @@
 
 ### Added
 
+- **Desktop: one-click local model setup (hardware check, runtime detection,
+  download, default model).** The Models settings page now opens with a
+  "Run a model on this computer" card. Native Tauri commands
+  (`desktop/src-tauri/src/local_models.rs`) report RAM, cores and GPU
+  (`local_hardware`), probe Ollama on `127.0.0.1:11434`, llama.cpp on `:8080`
+  and LM Studio on `:1234` (`local_runtime_probe`), stream an Ollama model
+  pull with progress and cancellation (`local_model_pull`,
+  `local_model_pull_cancel`) and open the allowlisted Ollama / llama.cpp
+  install pages (`local_open_install_page`). The webview cannot call loopback
+  itself (Ollama's default origins exclude the Tauri origin), so the probes
+  and the download run in the native process.
+  `desktop/src/features/localModels/` picks the strongest model that fits the
+  machine's memory budget (`recommendLocalModel`), offers every fitting model
+  as an alternative, saves the connection through `provider/upsert`, verifies
+  it with `provider/test` and makes it the default agent model. When Ollama is
+  missing or stopped, when llama.cpp / LM Studio is already serving, or when
+  the machine is below the smallest model, the card says so and offers the
+  matching next step (install page, `ollama serve`, connect, or a cloud key).
+  Also fixes `desktop/scripts/measure-sidecar-start.mjs`: `nowMs()` returned
+  seconds instead of milliseconds, so the 20 Dec evidence reported "0.9 ms"
+  for a ~960 ms spawn-to-initialize; the clock is now pinned by
+  `desktop/scripts/sidecar-start.check.mjs`.
 - **Standalone `dirgha` executable: one file to install on Windows, macOS and Linux.**
   `scripts/build-standalone.mjs` builds a Node Single Executable Application
   (`scripts/sea-launcher.cjs` plus a gzipped tar of the `npm pack` contents and

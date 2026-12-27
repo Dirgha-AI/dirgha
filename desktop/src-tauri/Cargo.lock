@@ -823,6 +823,7 @@ dependencies = [
  "dirgha-core",
  "libc",
  "png",
+ "reqwest",
  "serde",
  "serde_json",
  "tauri",

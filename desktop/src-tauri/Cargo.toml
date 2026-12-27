@@ -32,6 +32,10 @@ tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-process = "2.4.0"
 tauri-plugin-updater = "2.14.1"
+# Loopback HTTP for the local-model setup (Ollama / llama.cpp / LM Studio
+# probes and the Ollama model pull). No TLS features: the updater already
+# links reqwest with rustls, and these requests only ever target 127.0.0.1.
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
 
 # Native PNG capture for the browser-use child webview (WebKitGTK snapshot).
 # `png` is a plain dependency: the encoder and its tests compile on every target.
