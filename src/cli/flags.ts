@@ -60,6 +60,10 @@ const BOOLEAN_FLAGS = new Set<string>([
   "fixture",
   "keep-worktree",
   "apply",
+  // PR loop switches: posting and pre-approval.
+  "post",
+  "yes",
+  "no-post",
   // Opt-in local span export (off by default).
   "otel",
   "lsp",
@@ -115,6 +119,9 @@ const VALUE_FLAGS = new Set<string>([
   "approver",
   "artifact",
   "annotations",
+  "body",
+  "pr",
+  "title",
   "audit-dir",
   "kind",
   "requester",

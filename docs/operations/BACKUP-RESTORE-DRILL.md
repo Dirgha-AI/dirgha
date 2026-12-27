@@ -37,6 +37,12 @@ There is no failover: SQLite is single-writer and the topology is one host
 ([KNOWN-LIMITS.md](../KNOWN-LIMITS.md)). RTO here means "host down until the
 volume is restored somewhere else", not an automatic switch.
 
+The kill/restore drill ([`RTO-RPO-DRILL.md`](RTO-RPO-DRILL.md)) measures the
+same-host recovery on a realistic database: on 2026-12-27 a 203.7 MB database
+reached health in a median 1,166 ms after `SIGKILL` and host-volume loss
+(5 runs, 1,111–1,318 ms), losing exactly the acknowledged writes made after
+the backup.
+
 ## Prerequisites
 
 - Node.js >= 22.6 (`package.json` `engines`), and dependencies installed
