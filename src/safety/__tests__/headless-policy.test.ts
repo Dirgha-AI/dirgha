@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   createHeadlessPermissionEngine,
   HEADLESS_ALLOWED_TOOLS,
+  headlessAllowedTools,
 } from "../headless-policy.js";
 import type { ToolCall } from "../../kernel/types.js";
 
@@ -88,5 +89,36 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
     );
     expect(decision.allowed).toBe(false);
     expect(decision.reason).toContain("not permitted");
+  });
+
+  it("allows explicitly bridged MCP tools and nothing else", () => {
+    const mcpEngine = createHeadlessPermissionEngine(dir, {
+      wasmLoader: null,
+      extraAllowedTools: ["shop_lookup_price"],
+    });
+    const allowed = mcpEngine.checkCall!(
+      call("shop_lookup_price", { sku: "SKU-42" }),
+    );
+    expect(allowed).toMatchObject({ allowed: true, requiresApproval: false });
+    const other = mcpEngine.checkCall!(
+      call("shop_delete_price", { sku: "SKU-42" }),
+    );
+    expect(other.allowed).toBe(false);
+    expect(other.reason).toContain("not permitted");
+    // The base allowlist is unchanged and still enforced.
+    expect(
+      mcpEngine.checkCall!(call("fs_read", { path: "math.mjs" })).allowed,
+    ).toBe(true);
+    expect(
+      mcpEngine.checkCall!(call("fs_read", { path: ".env" })).allowed,
+    ).toBe(false);
+  });
+
+  it("headlessAllowedTools adds exact names to the base allowlist", () => {
+    const allowed = headlessAllowedTools(["shop_lookup_price"]);
+    expect(allowed.has("shop_lookup_price")).toBe(true);
+    expect(allowed.has("shell")).toBe(true);
+    expect(allowed.has("browser")).toBe(false);
+    expect([...HEADLESS_ALLOWED_TOOLS]).not.toContain("shop_lookup_price");
   });
 });

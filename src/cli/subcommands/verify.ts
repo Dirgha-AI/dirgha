@@ -232,7 +232,11 @@ export const verifySubcommand: Subcommand = {
         : 60_000;
     const json = flags.json === true;
 
-    const providers = new ProviderRegistry();
+    const providers = new ProviderRegistry(
+      config.providerTimeoutMs !== undefined
+        ? { timeoutMs: config.providerTimeoutMs }
+        : {},
+    );
     const registry = createToolRegistry(builtInTools);
 
     const { SubagentDelegator } = await import("../../subagents/delegator.js");
@@ -333,6 +337,9 @@ export const verifySubcommand: Subcommand = {
         provider: resolvedProvider,
         toolExecutor: executor,
         events,
+        ...(config.loopGuard && Object.keys(config.loopGuard).length > 0
+          ? { loopGuard: config.loopGuard }
+          : {}),
       }).catch((err) => ({
         stopReason: "error" as const,
         messages,
