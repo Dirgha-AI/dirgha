@@ -939,6 +939,7 @@ export interface SavvySetEnabledParams {
 export interface SavvySetupParams {
   model?: string;
   baseUrl?: string;
+  apiKeyEnv?: string;
   dryRun?: boolean;
 }
 export interface TelemetryConsentSetParams {

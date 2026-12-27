@@ -140,16 +140,19 @@
   `docs/AGENT-INTEGRATION.md` §7.
 
 - **One-step Dirgha Computer Use setup from the CLI and the desktop panel.**
-  `dirgha computer setup [--model <id>] [--base-url <url>] [--dry-run] [--json]`
-  (`src/cli/subcommands/computer-setup.ts`) takes a fresh install to a working
-  Savvy engine in four reported steps: `engine` detects `savvy` or installs
-  `dirgha-savvy` with pip (`--user`, falling back to a dedicated virtualenv at
-  `~/.dirgha/savvy-venv` when the system Python refuses user installs) and
-  records `savvy.bin` in `~/.dirgha/config.json` when the console script lands
-  outside PATH; `model` resolves the profile with `savvy models show <id>
-  --json` (a warning when the installed engine predates the command) and probes
-  `<base-url>/models`; `enable` writes `savvy.enabled`, `savvy.model` and
-  `savvy.baseUrl`; `smoke` runs `savvy doctor --json` and `savvy demo --quiet`.
+  `dirgha computer setup [--model <id>] [--base-url <url>] [--api-key-env <VAR>]
+  [--dry-run] [--json]` (`src/cli/subcommands/computer-setup.ts`) takes a fresh
+  install to a working Savvy engine in four reported steps: `engine` checks
+  Python 3.11+ and detects `savvy`, or installs `dirgha-savvy` with pip
+  (`--user`, falling back to a dedicated virtualenv at `~/.dirgha/savvy-venv`
+  when the system Python refuses user installs) and records `savvy.bin` in
+  `~/.dirgha/config.json` when the console script lands outside PATH; `model`
+  resolves the profile with `savvy models show <id> --json` (a warning when the
+  installed engine predates the command) and probes `<base-url>/models` (an
+  optional `--api-key-env <VAR>` key is read from the environment for the probe
+  and never stored); `enable` writes `savvy.enabled`, `savvy.model`,
+  `savvy.baseUrl` and `savvy.apiKeyEnv`; `smoke` runs `savvy doctor --json` and
+  `savvy demo --quiet`.
   `--dry-run` installs nothing, writes nothing and runs no engine command.
   Detection now honours a recorded `savvy.bin` (source `config`) after
   `SAVVY_BIN` and before PATH in both the TypeScript bridge and the Python
@@ -161,7 +164,10 @@
   pass/warn/fail/skipped report and next steps — backed by the new
   `savvy/setup` RPC (`app_server/savvy.py` runs `dirgha computer setup --json`
   argv-only and unwraps the envelope; protocol schema, generated types,
-  inventory and `docs/PROTOCOL.md` updated). Tests:
+  inventory and `docs/PROTOCOL.md` updated). `savvy/setup` is listed in
+  `SLOW_METHOD_TIMEOUTS` (420 s) so the service advertises the budget in
+  `initialize` and the desktop waits for a real pip install instead of timing
+  out at 25–30 s. Tests:
   `src/cli/subcommands/__tests__/computer-setup.test.ts`,
   `src/mcp/__tests__/savvy-mcp.test.ts`, `bin/dirgha.test.mjs`,
   `app_server/test_savvy.py`, `desktop/src/features/computer/ComputerUseSetup.test.tsx`.

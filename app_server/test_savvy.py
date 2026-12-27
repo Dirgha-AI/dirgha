@@ -390,7 +390,12 @@ def test_run_savvy_setup_builds_argv_and_unwraps_envelope():
         return _completed("log line\n" + json.dumps({"ok": True, "data": _report()}) + "\n")
 
     result = savvy.run_savvy_setup(
-        {"model": "qwen3-vl-4b", "baseUrl": "http://127.0.0.1:9000/v1", "dryRun": True},
+        {
+            "model": "qwen3-vl-4b",
+            "baseUrl": "http://127.0.0.1:9000/v1",
+            "apiKeyEnv": "SAVVY_API_KEY",
+            "dryRun": True,
+        },
         cli=["/usr/bin/dirgha"],
         runner=runner,
     )
@@ -406,6 +411,8 @@ def test_run_savvy_setup_builds_argv_and_unwraps_envelope():
         "qwen3-vl-4b",
         "--base-url",
         "http://127.0.0.1:9000/v1",
+        "--api-key-env",
+        "SAVVY_API_KEY",
         "--dry-run",
     ]
     assert timeout == savvy.SAVVY_SETUP_TIMEOUT_SECONDS
@@ -498,6 +505,8 @@ def test_run_savvy_setup_validates_params():
         {"baseUrl": "ftp://127.0.0.1:8000/v1"},
         {"baseUrl": "http://user:pass@127.0.0.1:8000/v1"},
         {"baseUrl": 42},
+        {"apiKeyEnv": "not a var"},
+        {"apiKeyEnv": 5},
         {"dryRun": "yes"},
     ):
         with pytest.raises(RpcError) as excinfo:
@@ -525,3 +534,18 @@ def test_server_dispatches_savvy_setup(store, home, monkeypatch):
     assert "result" in response
     assert response["result"]["ok"] is True
     assert captured == [{"model": "qwen3-vl-4b"}]
+
+
+def test_savvy_setup_has_a_slow_method_budget():
+    from app_server._upstream.app_server.protocol.timeouts import (
+        SLOW_METHOD_TIMEOUTS,
+        request_timeout,
+        timeout_capabilities,
+    )
+
+    assert "savvy/setup" in SLOW_METHOD_TIMEOUTS
+    assert request_timeout("savvy/setup") >= savvy.SAVVY_SETUP_TIMEOUT_SECONDS
+    assert (
+        timeout_capabilities()["methodSeconds"]["savvy/setup"]
+        == SLOW_METHOD_TIMEOUTS["savvy/setup"]
+    )

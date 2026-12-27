@@ -15,6 +15,8 @@ export type { SavvySetupResult, SavvySetupStep };
 export interface SavvySetupRequest {
   model?: string;
   baseUrl?: string;
+  /** Environment variable name holding a hosted endpoint's API key. */
+  apiKeyEnv?: string;
   dryRun?: boolean;
 }
 
@@ -41,6 +43,7 @@ export function createRuntimeSavvySetupRunner(
       const params: SavvySetupRequest = {};
       if (request.model) params.model = request.model;
       if (request.baseUrl) params.baseUrl = request.baseUrl;
+      if (request.apiKeyEnv) params.apiKeyEnv = request.apiKeyEnv;
       if (request.dryRun) params.dryRun = true;
       return runtime.request("savvy/setup", params);
     },

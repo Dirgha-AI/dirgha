@@ -229,6 +229,15 @@ install to a working engine in four reported steps:
 launcher (`bin/dirgha.mjs`) routes these Savvy sub-verbs to the TypeScript CLI;
 the bare `dirgha computer` verb stays the native-host workstation inspection.
 
+`--api-key-env <VAR>` names the environment variable holding a hosted
+OpenAI-compatible endpoint's key: the key is read from the environment for the
+`/models` probe and is never written to config or printed; only the variable
+name is recorded (`savvy.apiKeyEnv`). `savvy.model`, `savvy.baseUrl` and
+`savvy.apiKeyEnv` are recorded for the operator and for later setup runs — the
+Savvy engine's MCP server and task CLI do not read `~/.dirgha/config.json`
+today, so pass `--base-url`/`--model` to `savvy run` (the setup report prints
+the exact command) or configure the engine directly.
+
 ### Desktop
 
 `desktop/src/features/computer/ComputerUsePanel.tsx` renders at three widths

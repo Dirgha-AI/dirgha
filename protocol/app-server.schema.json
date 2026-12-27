@@ -1234,6 +1234,9 @@
         "baseUrl": {
           "type": "string"
         },
+        "apiKeyEnv": {
+          "type": "string"
+        },
         "dryRun": {
           "type": "boolean"
         }

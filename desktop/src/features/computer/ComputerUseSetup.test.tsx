@@ -95,17 +95,21 @@ describe("ComputerUseSetup", () => {
     fireEvent.change(screen.getByLabelText("Model server URL (optional)"), {
       target: { value: "http://127.0.0.1:9000/v1" },
     });
+    fireEvent.change(screen.getByLabelText("API key env var (optional)"), {
+      target: { value: "SAVVY_API_KEY" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Set up computer use" }));
 
     await waitFor(() =>
       expect(run).toHaveBeenCalledWith({
         model: "qwen3-vl-4b",
         baseUrl: "http://127.0.0.1:9000/v1",
+        apiKeyEnv: "SAVVY_API_KEY",
       }),
     );
     const status = await screen.findByRole("status");
     expect(status.getAttribute("data-ok")).toBe("true");
-    expect(screen.getByText(/Setup complete/)).toBeTruthy();
+    expect(screen.getByText(/Setup complete with warnings/)).toBeTruthy();
     expect(screen.getByText("Install engine")).toBeTruthy();
     expect(screen.getByText("Savvy engine found at /usr/local/bin/savvy (path)")).toBeTruthy();
     expect(screen.getByText("Warning")).toBeTruthy();
@@ -196,13 +200,32 @@ describe("ComputerUsePanel setup flow", () => {
   it("createRuntimeSavvySetupRunner forwards optional fields only when set", async () => {
     const request = vi.fn(async () => report());
     const runner = createRuntimeSavvySetupRunner(makeRuntime(request));
-    await runner.run({ model: "fara1.5-9b", baseUrl: "http://127.0.0.1:8080/v1", dryRun: true });
+    await runner.run({
+      model: "fara1.5-9b",
+      baseUrl: "http://127.0.0.1:8080/v1",
+      apiKeyEnv: "SAVVY_API_KEY",
+      dryRun: true,
+    });
     expect(request).toHaveBeenCalledWith("savvy/setup", {
       model: "fara1.5-9b",
       baseUrl: "http://127.0.0.1:8080/v1",
+      apiKeyEnv: "SAVVY_API_KEY",
       dryRun: true,
     });
     await runner.run({});
     expect(request).toHaveBeenLastCalledWith("savvy/setup", {});
+  });
+
+  it("shows the plain complete summary when every step passes", async () => {
+    const clean = report({
+      steps: report().steps.map((step) =>
+        step.id === "model" ? { ...step, status: "pass" as const, hint: null } : step,
+      ),
+    });
+    render(<ComputerUseSetup runner={{ run: async () => clean }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Set up computer use" }));
+    expect(
+      await screen.findByText("Setup complete: engine, model, enable and smoke test finished."),
+    ).toBeTruthy();
   });
 });

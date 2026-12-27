@@ -48,8 +48,10 @@ export function ComputerUseSetup({ runner, onComplete }: ComputerUseSetupProps) 
   const headingId = useId();
   const modelId = useId();
   const baseUrlId = useId();
+  const apiKeyEnvId = useId();
   const [model, setModel] = useState<string>(DEFAULT_SAVVY_MODEL);
   const [baseUrl, setBaseUrl] = useState<string>("");
+  const [apiKeyEnv, setApiKeyEnv] = useState<string>("");
   const [running, setRunning] = useState(false);
   const [report, setReport] = useState<SavvySetupResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -61,9 +63,11 @@ export function ComputerUseSetup({ runner, onComplete }: ComputerUseSetupProps) 
     setError(null);
     try {
       const trimmed = baseUrl.trim();
+      const keyEnv = apiKeyEnv.trim();
       const result = await runner.run({
         model,
         ...(trimmed ? { baseUrl: trimmed } : {}),
+        ...(keyEnv ? { apiKeyEnv: keyEnv } : {}),
       });
       setReport(result);
       if (result.ok && onComplete) await onComplete();
@@ -119,6 +123,18 @@ export function ComputerUseSetup({ runner, onComplete }: ComputerUseSetupProps) 
             disabled={running}
             spellCheck={false}
           />
+          <label className={styles.label} htmlFor={apiKeyEnvId}>
+            {t("computer.setup.apiKeyEnv", "API key env var (optional)")}
+          </label>
+          <input
+            id={apiKeyEnvId}
+            className={styles.control}
+            value={apiKeyEnv}
+            onChange={(event) => setApiKeyEnv(event.target.value)}
+            placeholder="SAVVY_API_KEY"
+            disabled={running}
+            spellCheck={false}
+          />
           <button type="submit" className={styles.run} disabled={running}>
             {running
               ? t("computer.setup.running", "Setting up…")
@@ -147,15 +163,20 @@ export function ComputerUseSetup({ runner, onComplete }: ComputerUseSetupProps) 
           data-ok={report.ok ? "true" : "false"}
         >
           <p className={styles.summary}>
-            {report.ok
+            {!report.ok
               ? t(
-                  "computer.setup.complete",
-                  "Setup complete: engine, model, enable and smoke test finished.",
-                )
-              : t(
                   "computer.setup.incomplete",
                   "Setup incomplete — fix the failed step and run it again.",
-                )}
+                )
+              : report.steps.some((step) => step.status === "warn")
+                ? t(
+                    "computer.setup.completeWithWarnings",
+                    "Setup complete with warnings: engine, enable and smoke test finished; check the model step.",
+                  )
+                : t(
+                    "computer.setup.complete",
+                    "Setup complete: engine, model, enable and smoke test finished.",
+                  )}
           </p>
           <ol className={styles.steps}>
             {report.steps.map((step) => (

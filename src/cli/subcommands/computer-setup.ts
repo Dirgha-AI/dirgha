@@ -333,6 +333,7 @@ async function ensureEngine(params: {
     const created = await runner.run([python, "-m", "venv", venvDir], {
       timeoutMs: INSTALL_TIMEOUT_MS,
     });
+    let venvError: string | null = null;
     if (created.exitCode === 0) {
       const venvPython =
         platform === "win32"
@@ -343,18 +344,23 @@ async function ensureEngine(params: {
         { timeoutMs: INSTALL_TIMEOUT_MS },
       );
       installedViaVenv = attempt.exitCode === 0;
+    } else {
+      venvError = excerpt(
+        created.stderr || created.stdout || `exit code ${created.exitCode}`,
+      );
     }
     if (!installedViaVenv) {
       const reason = excerpt(
         attempt.stderr || attempt.stdout || `exit code ${attempt.exitCode}`,
       );
+      const venvNote = venvError ? ` (virtualenv fallback failed: ${venvError})` : "";
       return {
         detection,
         installedNow: false,
         step: {
           id: "engine",
           status: "fail",
-          detail: `pip install ${SAVVY_PACKAGE} failed: ${reason}`,
+          detail: `pip install ${SAVVY_PACKAGE} failed: ${reason}${venvNote}`,
           hint: `Install Python 3.11+ with pip, then retry; or install manually: ${python} -m pip install --user ${SAVVY_PACKAGE}`,
         },
       };
@@ -620,7 +626,7 @@ function enableStep(params: {
       enabled: true,
       model,
       baseUrl,
-      ...(apiKeyEnv ? { apiKeyEnv } : {}),
+      apiKeyEnv: apiKeyEnv ?? null,
     },
     configPath,
   );

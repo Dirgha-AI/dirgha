@@ -742,6 +742,102 @@ describe("dirgha computer setup", () => {
     expect(body.data.steps[1].hint).toContain("--api-key-env");
   });
 
+  it("clears a previously recorded apiKeyEnv when re-run without --api-key-env", async () => {
+    const dir = tempDir("clear-keyenv");
+    const configPath = join(dir, "config.json");
+    const bin = makeSavvyBin(dir);
+    writeFileSync(
+      configPath,
+      JSON.stringify({ savvy: { enabled: true, apiKeyEnv: "OLD_KEY_VAR", note: "keep" } }),
+      "utf8",
+    );
+    const { runner } = scriptedRunner((argv) => {
+      if (argv[1] === "models") return ok(PROFILE_JSON);
+      if (argv[1] === "doctor") return ok(DOCTOR_OK);
+      if (argv[1] === "demo") return ok("PASS: chain ok\n");
+      return undefined;
+    });
+    const { code } = await runCli(["setup", "--json"], {
+      runner,
+      probe: reachable,
+      configPath,
+      env: { SAVVY_BIN: bin, PATH: "" },
+      platform: "linux",
+    });
+    expect(code).toBe(0);
+    const cfg = readConfig(configPath);
+    expect(cfg.savvy.apiKeyEnv).toBeUndefined();
+    expect(cfg.savvy.note).toBe("keep");
+  });
+
+  it("uses the Windows venv layout (Scripts/python.exe, Scripts/savvy.exe) on win32", async () => {
+    const dir = tempDir("winvenv");
+    const configPath = join(dir, ".dirgha", "config.json");
+    const venvDir = join(dir, ".dirgha", "savvy-venv");
+    const venvPython = join(venvDir, "Scripts", "python.exe");
+    const venvBin = join(venvDir, "Scripts", "savvy.exe");
+    const { runner, calls } = scriptedRunner((argv) => {
+      if (argv[0] === "python" && argv[1] === "-c") return ok("3.12\nsystem\n");
+      if (argv[0] === "python" && argv[1] === "-m" && argv[2] === "pip") {
+        return failed("error: externally-managed-environment");
+      }
+      if (argv[0] === "python" && argv[1] === "-m" && argv[2] === "venv") {
+        mkdirSync(join(venvDir, "Scripts"), { recursive: true });
+        writeFileSync(venvPython, "x", "utf8");
+        writeFileSync(venvBin, "x", "utf8");
+        return ok();
+      }
+      if (argv[0] === venvPython && argv[1] === "-m" && argv[2] === "pip") {
+        return ok("Successfully installed dirgha-savvy-0.2.0\n");
+      }
+      if (argv[0] === venvBin && argv[1] === "models") return ok(PROFILE_JSON);
+      if (argv[0] === venvBin && argv[1] === "doctor") return ok(DOCTOR_OK);
+      if (argv[0] === venvBin && argv[1] === "demo") return ok("PASS: chain ok\n");
+      return undefined;
+    });
+    const { code, out } = await runCli(["setup", "--json"], {
+      runner,
+      probe: reachable,
+      configPath,
+      env: { PATH: "" },
+      platform: "win32",
+    });
+    expect(code).toBe(0);
+    const body = jsonLine(out);
+    expect(body.data.ok).toBe(true);
+    expect(body.data.engine).toMatchObject({ installed: true, command: venvBin, source: "config", installedNow: true });
+    expect(calls[0][0]).toBe("python");
+    expect(calls.some((argv) => argv[0] === venvPython)).toBe(true);
+    expect(readConfig(configPath).savvy.bin).toBe(venvBin);
+  });
+
+  it("reports the virtualenv creation failure when the fallback cannot start", async () => {
+    const dir = tempDir("venvfail");
+    const configPath = join(dir, ".dirgha", "config.json");
+    const { runner } = scriptedRunner((argv) => {
+      if (argv[0] === "python3" && argv[1] === "-c") return ok("3.12\nsystem\n");
+      if (argv[0] === "python3" && argv[1] === "-m" && argv[2] === "pip") {
+        return failed("error: externally-managed-environment");
+      }
+      if (argv[0] === "python3" && argv[1] === "-m" && argv[2] === "venv") {
+        return failed("ensurepip is not available");
+      }
+      return undefined;
+    });
+    const { code, out } = await runCli(["setup", "--json"], {
+      runner,
+      probe: reachable,
+      configPath,
+      env: { PATH: "" },
+      platform: "linux",
+    });
+    expect(code).toBe(1);
+    const body = jsonLine(out);
+    expect(body.data.steps[0].status).toBe("fail");
+    expect(body.data.steps[0].detail).toContain("externally-managed-environment");
+    expect(body.data.steps[0].detail).toContain("virtualenv fallback failed: ensurepip is not available");
+  });
+
   it("formats a human-readable report with step marks and next steps", async () => {
     const dir = tempDir("format");
     const configPath = join(dir, "config.json");

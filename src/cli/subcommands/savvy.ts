@@ -49,7 +49,8 @@ export interface SavvyConfigPatch {
   enabled?: boolean;
   model?: string;
   baseUrl?: string;
-  apiKeyEnv?: string;
+  /** Environment variable name; null removes a previously recorded name. */
+  apiKeyEnv?: string | null;
   bin?: string;
 }
 
@@ -89,7 +90,8 @@ export function writeSavvyConfig(
   if (patch.enabled !== undefined) nextSavvy.enabled = patch.enabled;
   if (patch.model !== undefined) nextSavvy.model = patch.model;
   if (patch.baseUrl !== undefined) nextSavvy.baseUrl = patch.baseUrl;
-  if (patch.apiKeyEnv !== undefined) nextSavvy.apiKeyEnv = patch.apiKeyEnv;
+  if (patch.apiKeyEnv === null) delete nextSavvy.apiKeyEnv;
+  else if (patch.apiKeyEnv !== undefined) nextSavvy.apiKeyEnv = patch.apiKeyEnv;
   if (patch.bin !== undefined) nextSavvy.bin = patch.bin;
   raw.savvy = nextSavvy;
 

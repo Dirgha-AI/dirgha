@@ -47,6 +47,7 @@ SAVVY_INSTALL_HINT = "pip install dirgha-savvy"
 #: pip install plus doctor/demo can take a few minutes on a cold cache.
 SAVVY_SETUP_TIMEOUT_SECONDS = 360.0
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def savvy_config_path() -> Path:
@@ -316,10 +317,23 @@ def _validate_setup_params(params: Mapping[str, Any]) -> dict[str, Any]:
         if parsed.username or parsed.password:
             raise RpcError(-32602, "savvy/setup baseUrl must not contain credentials")
         base_url = candidate
+    api_key_env = params.get("apiKeyEnv")
+    if api_key_env is not None:
+        if not isinstance(api_key_env, str) or not _ENV_VAR_RE.match(api_key_env.strip()):
+            raise RpcError(
+                -32602,
+                "savvy/setup apiKeyEnv must be an environment variable name",
+            )
+        api_key_env = api_key_env.strip()
     dry_run = params.get("dryRun")
     if dry_run is not None and not isinstance(dry_run, bool):
         raise RpcError(-32602, "savvy/setup dryRun must be a boolean")
-    return {"model": model, "baseUrl": base_url, "dryRun": dry_run}
+    return {
+        "model": model,
+        "baseUrl": base_url,
+        "apiKeyEnv": api_key_env,
+        "dryRun": dry_run,
+    }
 
 
 def _default_setup_runner(
@@ -365,6 +379,8 @@ def run_savvy_setup(
         argv += ["--model", validated["model"]]
     if validated["baseUrl"]:
         argv += ["--base-url", validated["baseUrl"]]
+    if validated["apiKeyEnv"]:
+        argv += ["--api-key-env", validated["apiKeyEnv"]]
     if validated["dryRun"]:
         argv += ["--dry-run"]
     run = _default_setup_runner if runner is None else runner

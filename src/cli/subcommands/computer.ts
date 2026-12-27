@@ -47,6 +47,7 @@ export interface ComputerCommandDeps {
 const USAGE = [
   "usage: dirgha computer <verb> [args] [--json]",
   "  setup [--model <id>] [--base-url <url>] [--api-key-env <VAR>] [--dry-run]",
+  "        [--python <path>] [--no-install] [--no-enable] [--no-smoke]",
   "                                       One-step engine install, model, enable, smoke test",
   "  status [--task <id>]                 Engine health/capabilities, or one task",
   "  start <intent...> [--target <t>]     Start a task (approval required)",
