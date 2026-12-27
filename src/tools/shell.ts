@@ -37,6 +37,7 @@ import {
 } from "../safety/sandbox/policy.js";
 import { runCommandThroughRunner } from "../runner/agent-bridge.js";
 import { buildSandboxEnv } from "../safety/sandbox/secrets.js";
+import { exitCodeFromSignal, interpretExitCode } from "./exit-codes.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -104,15 +105,36 @@ interface Output {
   runId?: string;
 }
 
-const DEFAULT_TIMEOUT_MS = 120_000;
+/** Default shell timeout: 10 minutes. A stall guard, not a model suggestion. */
+export const SHELL_DEFAULT_TIMEOUT_MS = 600_000;
+/** setTimeout's maximum delay; larger explicit values are capped here. */
+const MAX_TIMER_MS = 2_147_483_647;
 const MAX_OUTPUT_BYTES = 32 * 1024; // 32 KB — keeps 2 shell calls per context window
+
+/**
+ * Resolve the shell timeout. Omitted → the 600 s default. An explicit value
+ * is authoritative: it is honoured even when larger than the default (capped
+ * only at the timer limit), and non-finite or non-positive values are
+ * rejected rather than silently replaced.
+ */
+export function resolveShellTimeoutMs(
+  raw: unknown,
+): { timeoutMs: number; explicit: boolean } | { error: string } {
+  if (raw === undefined || raw === null) {
+    return { timeoutMs: SHELL_DEFAULT_TIMEOUT_MS, explicit: false };
+  }
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) {
+    return { error: "timeoutMs must be a positive finite number of milliseconds" };
+  }
+  return { timeoutMs: Math.min(Math.floor(raw), MAX_TIMER_MS), explicit: true };
+}
 
 export const shellTool: Tool = {
   name: "shell",
   description:
     process.platform === "win32"
-      ? "Execute a shell command via PowerShell (or cmd.exe fallback). Returns stdout, stderr, and exit code. The host is Windows: prefer PowerShell-style commands (Get-ChildItem, Where-Object, Select-String) over POSIX (ls, grep). For maximum portability use cross-platform tools (node, npm, git, python). Long-running commands time out."
-      : "Execute a shell command via /bin/sh. Returns stdout, stderr, and exit code. Long-running commands time out.",
+      ? "Execute a shell command via PowerShell (or cmd.exe fallback). Returns stdout, stderr, and exit code. The host is Windows: prefer PowerShell-style commands (Get-ChildItem, Where-Object, Select-String) over POSIX (ls, grep). For maximum portability use cross-platform tools (node, npm, git, python). Long-running commands time out (default 10 minutes; pass timeoutMs to change)."
+      : "Execute a shell command via /bin/sh. Returns stdout, stderr, and exit code. Long-running commands time out (default 10 minutes; pass timeoutMs to change).",
   inputSchema: {
     type: "object",
     properties: {
@@ -122,8 +144,9 @@ export const shellTool: Tool = {
         type: "integer",
         minimum: 1000,
         description:
-          "Hard timeout in milliseconds (default 120 000). On expiry the child " +
-          "receives SIGTERM then SIGKILL after 2 s.",
+          "Hard timeout in milliseconds (default 600 000). An explicit value is " +
+          "honoured even above the default; 900 000 is an advisory maximum. On " +
+          "expiry the child receives SIGTERM then SIGKILL after 2 s.",
       },
       streamOutput: {
         type: "boolean",
@@ -136,12 +159,22 @@ export const shellTool: Tool = {
     },
     required: ["command"],
   },
-  timeoutMs: 120_000, // 2 min — generous for multi-step shell commands; retry on timeout
+  timeoutMs: SHELL_DEFAULT_TIMEOUT_MS,
+  resolveTimeoutMs: (rawInput) => {
+    const resolved = resolveShellTimeoutMs((rawInput as Input | undefined)?.timeoutMs);
+    // Give the tool's own timer a small grace so its clean timeout result
+    // wins over the executor's abort race.
+    return ("timeoutMs" in resolved ? resolved.timeoutMs : SHELL_DEFAULT_TIMEOUT_MS) + 5_000;
+  },
   requiresApproval: () => true,
   async execute(rawInput: unknown, ctx): Promise<ToolResult<Output>> {
     const input = rawInput as Input;
     const cwd = input.cwd ?? ctx.cwd;
-    const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const resolvedTimeout = resolveShellTimeoutMs(input.timeoutMs);
+    if ("error" in resolvedTimeout) {
+      return { content: resolvedTimeout.error, isError: true };
+    }
+    const timeoutMs = resolvedTimeout.timeoutMs;
     const streamOutput = input.streamOutput ?? false;
 
     {
@@ -194,25 +227,38 @@ export const shellTool: Tool = {
         const truncated =
           stdout.length < result.stdout.length || stderr.length < result.stderr.length;
         const label = `[runner: durable/${result.status}]`;
+        const interpretation = interpretExitCode(input.command, result.exitCode);
+        const semanticNote =
+          !result.timedOut && !interpretation.isError && interpretation.message
+            ? ` (${interpretation.message})`
+            : "";
         const content =
           [
             label,
             stdout && `STDOUT:\n${stdout}`,
             stderr && `STDERR:\n${stderr}`,
-            `Exit: ${result.exitCode}${result.timedOut ? " (timeout)" : ""}`,
+            `Exit: ${result.exitCode}${result.timedOut ? " (timeout)" : ""}${semanticNote}`,
             truncated && "(output truncated)",
           ]
             .filter(Boolean)
             .join("\n\n") || label;
         return {
           content,
-          isError: result.exitCode !== 0,
+          isError: result.timedOut || interpretation.isError,
           data: {
             exitCode: result.exitCode,
             stdoutBytes: stdout.length,
             stderrBytes: stderr.length,
             truncated,
             runId: result.runId,
+          },
+          metadata: {
+            timeoutMs,
+            explicitTimeout: resolvedTimeout.explicit,
+            ...(result.timedOut ? { timedOut: true } : {}),
+            ...(!interpretation.isError && interpretation.message
+              ? { semanticExit: interpretation.message }
+              : {}),
           },
         };
       } catch (err) {
@@ -282,24 +328,37 @@ export const shellTool: Tool = {
           result.stdout.length > MAX_OUTPUT_BYTES ||
           result.stderr.length > MAX_OUTPUT_BYTES;
         const sandboxLabel = `[sandbox: ${result.platform}/${policy.mode}]`;
+        const interpretation = interpretExitCode(input.command, result.exitCode);
+        const semanticNote =
+          !result.timedOut && !interpretation.isError && interpretation.message
+            ? ` (${interpretation.message})`
+            : "";
         const content =
           [
             sandboxLabel,
             stdout && `STDOUT:\n${stdout}`,
             stderr && `STDERR:\n${stderr}`,
-            `Exit: ${result.exitCode}${result.timedOut ? " (timeout)" : ""}`,
+            `Exit: ${result.exitCode}${result.timedOut ? " (timeout)" : ""}${semanticNote}`,
             truncated && "(output truncated)",
           ]
             .filter(Boolean)
             .join("\n\n") || sandboxLabel;
         return {
           content,
-          isError: result.exitCode !== 0,
+          isError: result.timedOut || interpretation.isError,
           data: {
             exitCode: result.exitCode,
             stdoutBytes: stdout.length,
             stderrBytes: stderr.length,
             truncated,
+          },
+          metadata: {
+            timeoutMs,
+            explicitTimeout: resolvedTimeout.explicit,
+            ...(result.timedOut ? { timedOut: true } : {}),
+            ...(!interpretation.isError && interpretation.message
+              ? { semanticExit: interpretation.message }
+              : {}),
           },
         };
       } catch (err) {
@@ -436,7 +495,11 @@ export const shellTool: Tool = {
       killTimer.unref();
     };
 
-    const timer = setTimeout(() => killChild("timeout"), timeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killChild("timeout");
+    }, timeoutMs);
 
     const onAbort = (): void => {
       killChild("abort");
@@ -447,7 +510,9 @@ export const shellTool: Tool = {
 
     const exitCode: number = await new Promise((resolveExit) => {
       childProcess.once("error", () => resolveExit(-1));
-      childProcess.once("close", (code) => resolveExit(code ?? -1));
+      childProcess.once("close", (code, signal) =>
+        resolveExit(code ?? exitCodeFromSignal(signal) ?? -1),
+      );
     });
     clearTimeout(timer);
     if (ctx.signal) {
@@ -460,7 +525,13 @@ export const shellTool: Tool = {
     const stderr = Buffer.concat(
       stderrChunks as unknown as readonly Uint8Array[],
     ).toString("utf8");
-    const banner = `exit=${exitCode}${truncated ? " [output truncated]" : ""}`;
+    const interpretation = interpretExitCode(input.command, exitCode);
+    const semanticNote =
+      !timedOut && !interpretation.isError && interpretation.message
+        ? ` (${interpretation.message})`
+        : "";
+    const timeoutNote = timedOut ? ` (timeout after ${timeoutMs}ms)` : "";
+    const banner = `exit=${exitCode}${timeoutNote}${semanticNote}${truncated ? " [output truncated]" : ""}`;
     const body = [
       banner,
       stdout.length > 0 ? `STDOUT:\n${stdout}` : "",
@@ -472,7 +543,15 @@ export const shellTool: Tool = {
     return {
       content: body.length > 0 ? body : banner,
       data: { exitCode, stdoutBytes, stderrBytes, truncated },
-      isError: exitCode !== 0,
+      isError: timedOut || interpretation.isError,
+      metadata: {
+        timeoutMs,
+        explicitTimeout: resolvedTimeout.explicit,
+        ...(timedOut ? { timedOut: true } : {}),
+        ...(!interpretation.isError && interpretation.message
+          ? { semanticExit: interpretation.message }
+          : {}),
+      },
     };
   },
 };

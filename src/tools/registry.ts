@@ -68,6 +68,12 @@ export interface Tool {
   inputSchema: JsonSchema;
   /** Maximum milliseconds before the executor aborts this tool. 0 = no limit. */
   timeoutMs?: number;
+  /**
+   * Optional per-call deadline resolver. When present the executor uses its
+   * return value instead of `timeoutMs`, so a tool with an explicit per-call
+   * timeout (e.g. shell `timeoutMs`) is not cut short by the static default.
+   */
+  resolveTimeoutMs?: (input: unknown) => number | undefined;
   requiresApproval?: (input: unknown) => boolean;
   execute(input: unknown, ctx: ToolContext): Promise<ToolResult>;
 }

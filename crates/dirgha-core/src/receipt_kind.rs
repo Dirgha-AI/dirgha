@@ -43,6 +43,8 @@ pub const MAIL_RECEIPT_PAYLOAD_SCHEMA: &str = "dirgha.mail.send-receipt-payload/
 pub const JOB_EXECUTION_RECEIPT_SCHEMA: &str = "dirgha.job.execution-receipt/v1";
 /// `src/jobs/schema.ts` — JOB_VERIFICATION_RECEIPT_SCHEMA.
 pub const JOB_VERIFICATION_RECEIPT_SCHEMA: &str = "dirgha.job.verification-receipt/v1";
+/// `src/verify/evidence.ts` — VERIFY_EVIDENCE_SCHEMA.
+pub const VERIFY_EVIDENCE_SCHEMA: &str = "dirgha.verify-evidence/1";
 
 /// Kind used for the signed `dirgha.guard.decision-log.head.v1` pin file.
 pub const GUARD_DECISION_LOG_HEAD_KIND: &str = "guard.decision-log.head";
@@ -152,6 +154,10 @@ fn job_execution(payload: &Map<String, Value>) -> bool {
 
 fn job_verification(payload: &Map<String, Value>) -> bool {
     string_is(payload, "schema", JOB_VERIFICATION_RECEIPT_SCHEMA)
+}
+
+fn verify_attempt(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "source_schema", VERIFY_EVIDENCE_SCHEMA)
 }
 
 /// The registry, in the same order as `KIND_SPECS` in `src/receipts/kinds.ts`.
@@ -374,6 +380,13 @@ static KIND_SPECS: &[ReceiptKindSpec] = &[
         counts: &[("reason_count", "reasons")],
     },
     ReceiptKindSpec {
+        kind: "verify.attempt",
+        title: "Verify acceptance evidence",
+        matches: Some(verify_attempt),
+        pick_fields: &["goal", "accept_command", "outcome", "verified", "reason"],
+        counts: &[("attempt_count", "attempts")],
+    },
+    ReceiptKindSpec {
         kind: GUARD_DECISION_LOG_HEAD_KIND,
         title: "Guard decision-log head pin",
         matches: None,
@@ -471,6 +484,7 @@ mod tests {
                 "mail.send.outcome",
                 "job.execution",
                 "job.verification",
+                "verify.attempt",
                 "guard.decision-log.head",
                 "decision",
                 "audit",
@@ -532,6 +546,10 @@ mod tests {
                 "job.verification",
                 json!({"schema": JOB_VERIFICATION_RECEIPT_SCHEMA}),
             ),
+            (
+                "verify.attempt",
+                json!({"source_schema": VERIFY_EVIDENCE_SCHEMA}),
+            ),
         ];
         for (kind, payload) in cases {
             assert_eq!(receipt_kind_binding_error(kind, &payload), None, "{kind}");
@@ -556,6 +574,7 @@ mod tests {
             "mail.send.outcome",
             "job.execution",
             "job.verification",
+            "verify.attempt",
         ] {
             assert_eq!(
                 receipt_kind_binding_error(kind, &json!({"unrelated": true})),

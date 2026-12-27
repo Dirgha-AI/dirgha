@@ -23,7 +23,7 @@ import type { EventStream } from "../../kernel/event-stream.js";
 import { TurnDiffTracker } from "../../diff/last-turn.js";
 import { appendAudit } from "../../audit/writer.js";
 import { maybeCompact } from "../../context/compaction.js";
-import { contextWindowFor, resolveModelAlias } from "../../intelligence/prices.js";
+import { compactionBudgetFor, contextWindowFor, resolveModelAlias } from "../../intelligence/prices.js";
 import { resolveRoleModel } from "../../intelligence/role-models.js";
 import { appendStepCost } from "../../intelligence/cost-ledger.js";
 import { persistModelSwitch } from "../../context/model-switch.js";
@@ -1305,13 +1305,13 @@ export function App(props: AppProps): React.JSX.Element {
           : provider;
       const approvalBus = modeApprovalBusRef.current!;
 
-      // Context-aware compaction: trigger at 75 % of the active model's
-      // window. Same machinery as the readline + one-shot paths so the
-      // Ink TUI doesn't 400-overflow on long sessions.
+      // Context-aware compaction: trigger at the active model's window minus
+      // its output-budget reserve. Same machinery as the readline + one-shot
+      // paths so the Ink TUI doesn't 400-overflow on long sessions.
       const compactionTransform = async (msgs: Message[]): Promise<Message[]> =>
         (
           await maybeCompact(msgs, {
-            triggerTokens: Math.floor(contextWindowFor(currentModel) * 0.75),
+            ...compactionBudgetFor(currentModel),
             preserveLastTurns: props.config.compaction?.preserveLastTurns ?? 6,
             summarizer: plannerProvider,
             summaryModel: plannerResolution.model,

@@ -187,6 +187,25 @@ export function buildKindBindingCorpus(): KindBindingCorpus {
     evidence_refs: [`sha256:${"d".repeat(64)}`],
     verified_at: "2026-12-27T10:06:00Z",
   });
+  add("verify_attempt", "verify.attempt", {
+    source_schema: "dirgha.verify-evidence/1",
+    goal: "Fix the bug in math.mjs",
+    accept_command: "node math.test.mjs",
+    cwd: "/workspace",
+    outcome: "passed",
+    verified: true,
+    attempts: [
+      {
+        schema: "dirgha.verify-attempt/1",
+        attempt: 1,
+        accept_exit: 0,
+        ran: true,
+        timed_out: false,
+        passed: true,
+        verdict: "passed",
+      },
+    ],
+  });
   add("guard_decision_log_head", "guard.decision-log.head", {
     count: 3,
     head: "a".repeat(64),

@@ -141,6 +141,7 @@ describe("NvidiaProvider stream mapping", () => {
       { type: "toolcall_delta", id: "call-1", deltaJson: '{"path":' },
       { type: "toolcall_delta", id: "call-1", deltaJson: '"a.ts"}' },
       { type: "toolcall_end", id: "call-1", input: { path: "a.ts" } },
+      { type: "stop_reason", reason: "tool_use" },
       { type: "usage", inputTokens: 12, outputTokens: 4, cachedTokens: 3 },
     ]);
   });
@@ -161,6 +162,7 @@ describe("NvidiaProvider stream mapping", () => {
       { type: "toolcall_delta", id: "call-partial", deltaJson: '{"pa' },
       { type: "toolcall_delta", id: "call-partial", deltaJson: 'th":"a.ts"}' },
       { type: "toolcall_end", id: "call-partial", input: { path: "a.ts" } },
+      { type: "stop_reason", reason: "tool_use" },
     ]);
 
     fetchMock.mockResolvedValue(eventResponse([
@@ -169,7 +171,7 @@ describe("NvidiaProvider stream mapping", () => {
       "[DONE]",
     ]));
     const malformed = await collect(provider.stream(request()));
-    expect(malformed.at(-1)).toEqual({
+    expect(malformed.find((e) => e.type === "toolcall_end")).toEqual({
       type: "toolcall_end",
       id: "call-bad",
       input: { __dirgha_json_parse_failed: true, raw: "{not json" },
@@ -190,6 +192,7 @@ describe("NvidiaProvider stream mapping", () => {
       { type: "text_start" },
       { type: "text_delta", delta: "still works" },
       { type: "text_end" },
+      { type: "stop_reason", reason: "end_turn" },
     ]);
   });
 

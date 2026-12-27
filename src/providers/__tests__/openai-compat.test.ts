@@ -142,6 +142,7 @@ describe("streamChatCompletions events", () => {
       { type: "text_delta", delta: "Hel" },
       { type: "text_delta", delta: "lo" },
       { type: "text_end" },
+      { type: "stop_reason", reason: "end_turn" },
     ]);
   });
 
@@ -170,6 +171,7 @@ describe("streamChatCompletions events", () => {
       { type: "toolcall_delta", id: "call_1", deltaJson: '{"pa' },
       { type: "toolcall_delta", id: "call_1", deltaJson: 'th":"a.ts"}' },
       { type: "toolcall_end", id: "call_1", input: { path: "a.ts" } },
+      { type: "stop_reason", reason: "tool_use" },
     ]);
   });
 
@@ -203,6 +205,7 @@ describe("streamChatCompletions events", () => {
       "toolcall_start",
       "toolcall_delta",
       "toolcall_end",
+      "stop_reason",
     ]);
   });
 

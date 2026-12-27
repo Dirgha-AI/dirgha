@@ -44,6 +44,10 @@ export type SessionEntry =
       tokensAfter?: number;
       toolSchemaDigest?: string;
       ledger?: ProgressLedger;
+      /** Verbatim user instructions pinned across compaction generations. */
+      pinnedAnchors?: string[];
+      /** True when the summary was salvaged from a length-truncated response. */
+      summarySalvaged?: boolean;
     }
   | { type: "branch"; ts: string; parentId: string; name: string }
   // Session label used in the terminal title (OSC 0), the future

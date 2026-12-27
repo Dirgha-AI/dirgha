@@ -10,6 +10,7 @@ import type { Provider, StreamRequest, ProviderConfig } from './iface.js';
 import { ProviderError } from './iface.js';
 import { streamSSE } from './http.js';
 import { ANTHROPIC_BY_ID } from './anthropic-catalogue.js';
+import { mapAnthropicStopReason } from './stop-reason.js';
 
 const DEFAULT_BASE = 'https://api.anthropic.com/v1';
 const DEFAULT_VERSION = '2023-06-01';
@@ -132,6 +133,7 @@ interface AnthropicStreamEvent {
 
 class AnthropicState {
   private blocks = new Map<number, { kind: 'text' | 'tool' | 'thinking'; id?: string; name?: string; buffer: string }>();
+  private stopReasonEmitted = false;
 
   *ingest(ev: AnthropicStreamEvent): Generator<AgentEvent> {
     switch (ev.type) {
@@ -190,6 +192,13 @@ class AnthropicState {
             outputTokens: ev.usage.output_tokens ?? 0,
             cachedTokens: ev.usage.cache_read_input_tokens ?? 0,
           };
+        }
+        if (ev.delta?.stop_reason && !this.stopReasonEmitted) {
+          const mapped = mapAnthropicStopReason(ev.delta.stop_reason);
+          if (mapped) {
+            this.stopReasonEmitted = true;
+            yield { type: 'stop_reason', reason: mapped };
+          }
         }
         break;
       }

@@ -34,8 +34,17 @@ import type {
   EscalationArtifact,
   LoopProgress,
   BudgetCapKind,
+  OutputAnomalyRecord,
 } from "./types.js";
 import { isApprovalGrant } from "./types.js";
+import {
+  createOutputGuardHandler,
+  hasResumeHeadroom,
+  keepThinkingAssistant,
+  mergeResumedAssistant,
+  stripThinkingForRequest,
+  type OutputGuardDecision,
+} from "./output-guard.js";
 import type { EventStream } from "./event-stream.js";
 import type { Session } from "../context/session.js";
 import {
@@ -121,6 +130,15 @@ export interface AgentLoopConfig {
   streamTimeoutMs?: number;
   /** Token limit for the model's context window. Defaults to 128_000. Used for proactive compaction before the limit is hit. */
   contextLimit?: number;
+  /**
+   * Hard per-tool-call timeout in milliseconds. Defaults to 600_000 (10 min),
+   * matching the shell tool's default. A call carrying an explicit numeric
+   * `timeoutMs` input gets that value plus a 10 s grace, never less than this
+   * default, so an explicit timeout is honoured rather than clamped down.
+   */
+  toolTimeoutMs?: number;
+  /** Disable the assistant output-anomaly guard (default: enabled). */
+  outputGuard?: boolean;
   /** Optional loop detector — checked before each turn; abort if looping. */
   loopDetector?: {
     track(turn: { toolCalls?: Array<{ name: string; args?: unknown }>; message?: Message }): void;
@@ -899,8 +917,13 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
     }
   }
 
+  const outputGuardEnabled =
+    cfg.outputGuard !== false && process.env.DIRGHA_DISABLE_OUTPUT_GUARD !== "1";
+  const outputGuard = outputGuardEnabled ? createOutputGuardHandler() : undefined;
+  const outputAnomalies: OutputAnomalyRecord[] = [];
+
   try {
-    for (let turnIndex = 0; turnIndex < maxTurns; turnIndex++) {
+    turns: for (let turnIndex = 0; turnIndex < maxTurns; turnIndex++) {
       if (signal.aborted) {
         stopReason = "aborted";
         break;
@@ -1098,73 +1121,102 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         }
       }
 
-      const streamEvents: AgentEvent[] = [];
-      // Hard budget gate: never issue another provider request once a cap
-      // is reached. Stop at the cap with a named reason, checkpoint, escalate.
-      const preProviderViolation = budget?.checkProviderRequest() ?? null;
-      if (preProviderViolation) {
-        budgetViolation = preProviderViolation;
-        events.emit({
-          type: "error",
-          message: preProviderViolation.message,
-          reason: "budget",
-          retryable: false,
-        });
-        await stopForViolation(preProviderViolation, turnId);
-        await recordBudgetEscalation(cfg, preProviderViolation, history, budget, runId, {
-          snapshot: false,
-        });
-        break;
-      }
-      const turnSpan: SpanHandle | undefined = tracer?.startSpan("dirgha.turn", {
-        kind: "SPAN_KIND_INTERNAL",
-        parent: runSpan,
-        attributes: {
-          "dirgha.turn.index": turnIndex,
-          "dirgha.turn.id": turnId,
-          "gen_ai.request.model": cfg.model,
-        },
-      });
-      const providerSpan: SpanHandle | undefined = tracer?.startSpan(
-        "dirgha.provider.request",
-        {
-          kind: "SPAN_KIND_CLIENT",
-          parent: turnSpan ?? runSpan,
-          attributes: {
-            "gen_ai.operation.name": "chat",
-            "gen_ai.system": cfg.provider.id,
-            "gen_ai.request.model": cfg.model,
-            "dirgha.turn.id": turnId,
-            "dirgha.session.id": cfg.sessionId,
-          },
-        },
-      );
-      // Per-turn stream timeout: protects against provider hangs that
-      // never send a terminal event. The loop signal (user Esc) still
-      // takes precedence — a timeout fires only when the loop is not
-      // already aborted. Uses the same raceSignals pattern as the tool
-      // timeout for consistent cleanup.
-      const streamTimeoutMs = cfg.streamTimeoutMs ?? 300_000;
-      const streamCtrl = new AbortController();
-      const streamTimer = streamTimeoutMs > 0
-        ? setTimeout(() => { if (!signal.aborted) streamCtrl.abort(); }, streamTimeoutMs)
-        : null;
-      const { signal: streamSignal, cancel: cancelStreamRace } = streamTimeoutMs > 0
-        ? raceSignals(signal, streamCtrl.signal)
-        : { signal, cancel: () => {} };
-      try {
-        const dispatchModel = resolveModelForDispatch(activeModel);
-        for await (const ev of activeProvider.stream({
-          model: dispatchModel,
-          messages: messagesForCall,
-          tools: cfg.tools,
-          signal: streamSignal,
-        })) {
-          streamEvents.push(ev);
-          events.emit(ev);
-          if (signal.aborted) break;
+      // ── Provider call + output-anomaly guard ─────────────────────────────
+      // The guard may ask for a bounded guided/silent re-sample of the same
+      // turn. Retries stay inside the turn: the discarded attempt never
+      // reaches history, session or tool execution, and every decision is
+      // emitted as an `output_anomaly` event plus an audit entry.
+      let guardCorrection:
+        | { badAssistant: Message; hint?: string; keepThinking?: boolean; thinkingOff?: boolean }
+        | undefined;
+      let guardAttempt = 0;
+      const guardDiscarded: Message[] = [];
+      let assembled!: ReturnType<typeof assembleTurn>;
+      let acceptedMessage!: Message;
+
+      for (;;) {
+        // Guided retries append the discarded assistant attempt + the hint
+        // locally for the next sample; history is never mutated.
+        let attemptMessages = messagesForCall;
+        if (guardCorrection) {
+          attemptMessages = [...messagesForCall, guardCorrection.badAssistant];
+          if (guardCorrection.hint) {
+            attemptMessages.push({ role: "user", content: guardCorrection.hint });
+          }
+          if (guardCorrection.thinkingOff) {
+            attemptMessages = attemptMessages.map((m) =>
+              m.role === "assistant" ? stripThinkingForRequest(m) : m,
+            );
+          }
         }
-      } catch (rawErr) {
+
+        const streamEvents: AgentEvent[] = [];
+        // Hard budget gate: never issue another provider request once a cap
+        // is reached. Stop at the cap with a named reason, checkpoint, escalate.
+        const preProviderViolation = budget?.checkProviderRequest() ?? null;
+        if (preProviderViolation) {
+          budgetViolation = preProviderViolation;
+          events.emit({
+            type: "error",
+            message: preProviderViolation.message,
+            reason: "budget",
+            retryable: false,
+          });
+          await stopForViolation(preProviderViolation, turnId);
+          await recordBudgetEscalation(cfg, preProviderViolation, history, budget, runId, {
+            snapshot: false,
+          });
+          break turns;
+        }
+        const turnSpan: SpanHandle | undefined = tracer?.startSpan("dirgha.turn", {
+          kind: "SPAN_KIND_INTERNAL",
+          parent: runSpan,
+          attributes: {
+            "dirgha.turn.index": turnIndex,
+            "dirgha.turn.id": turnId,
+            "gen_ai.request.model": cfg.model,
+          },
+        });
+        const providerSpan: SpanHandle | undefined = tracer?.startSpan(
+          "dirgha.provider.request",
+          {
+            kind: "SPAN_KIND_CLIENT",
+            parent: turnSpan ?? runSpan,
+            attributes: {
+              "gen_ai.operation.name": "chat",
+              "gen_ai.system": cfg.provider.id,
+              "gen_ai.request.model": cfg.model,
+              "dirgha.turn.id": turnId,
+              "dirgha.session.id": cfg.sessionId,
+            },
+          },
+        );
+        // Per-turn stream timeout: protects against provider hangs that
+        // never send a terminal event. The loop signal (user Esc) still
+        // takes precedence — a timeout fires only when the loop is not
+        // already aborted. Uses the same raceSignals pattern as the tool
+        // timeout for consistent cleanup.
+        const streamTimeoutMs = cfg.streamTimeoutMs ?? 300_000;
+        const streamCtrl = new AbortController();
+        const streamTimer = streamTimeoutMs > 0
+          ? setTimeout(() => { if (!signal.aborted) streamCtrl.abort(); }, streamTimeoutMs)
+          : null;
+        const { signal: streamSignal, cancel: cancelStreamRace } = streamTimeoutMs > 0
+          ? raceSignals(signal, streamCtrl.signal)
+          : { signal, cancel: () => {} };
+        try {
+          const dispatchModel = resolveModelForDispatch(activeModel);
+          for await (const ev of activeProvider.stream({
+            model: dispatchModel,
+            messages: attemptMessages,
+            tools: cfg.tools,
+            signal: streamSignal,
+          })) {
+            streamEvents.push(ev);
+            events.emit(ev);
+            if (signal.aborted) break;
+          }
+        } catch (rawErr) {
         const spanErrMsg =
           rawErr instanceof Error ? rawErr.message : String(rawErr);
         providerSpan?.setStatus("STATUS_CODE_ERROR", spanErrMsg);
@@ -1190,7 +1242,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
           stopReason = "aborted";
           recordRequest(activeProvider.id, false, 0);
           events.emit({ type: "turn_end", turnId, stopReason });
-          break;
+          break turns;
         }
         const classified = cfg.errorClassifier?.classify(
           err,
@@ -1230,7 +1282,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
               replaceHistory(history, outcome.messages);
             }
             turnIndex--;
-            continue;
+            continue turns;
           } catch {
             // Compaction itself failed — fall through to the error path.
           }
@@ -1298,7 +1350,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
             });
           }
           turnIndex--;
-          continue;
+          continue turns;
         }
 
         // ── Classify the error ───────────────────────────────────────────────
@@ -1357,7 +1409,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
                   retryable: true,
                 });
                 turnIndex--;
-                continue;
+                continue turns;
               } catch (fbErr) {
                 events.emit({
                   type: "error",
@@ -1367,7 +1419,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
                 });
                 // Try the next fallback entry on the next error
                 turnIndex--;
-                continue;
+                continue turns;
               }
             }
           }
@@ -1385,12 +1437,12 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
           // retry consumed a turn budget slot — with maxTurns=3 and 3 retries
           // on turn 0, the loop exited before any real agent work happened.
           turnIndex--;
-          continue;
+          continue turns;
         }
 
         stopReason = "error";
         events.emit({ type: "turn_end", turnId, stopReason });
-        break;
+        break turns;
       } finally {
         // Clean up per-turn stream timeout resources. The timer and race
         // signal must be disposed every turn regardless of success/failure
@@ -1399,16 +1451,16 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         cancelStreamRace();
       }
 
-      // Abort via signal.aborted break (not thrown AbortError): treat identically.
-      if (signal.aborted) {
-        providerSpan?.end();
-        turnSpan?.end();
-        stopReason = "aborted";
-        events.emit({ type: "turn_end", turnId, stopReason });
-        break;
-      }
+        // Abort via signal.aborted break (not thrown AbortError): treat identically.
+        if (signal.aborted) {
+          providerSpan?.end();
+          turnSpan?.end();
+          stopReason = "aborted";
+          events.emit({ type: "turn_end", turnId, stopReason });
+          break turns;
+        }
 
-      const assembled = assembleTurn(streamEvents);
+        assembled = assembleTurn(streamEvents);
       totals.inputTokens += assembled.inputTokens;
       totals.outputTokens += assembled.outputTokens;
       totals.cachedTokens += assembled.cachedTokens;
@@ -1472,19 +1524,125 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         "gen_ai.usage.output_tokens": assembled.outputTokens,
       });
       turnSpan?.end();
-      const toolUses = extractToolUses(assembled.message);
+
+        // ── Output-anomaly guard ───────────────────────────────────────────
+        const attemptToolUses = extractToolUses(assembled.message);
+        const attemptStopReason: StopReason =
+          assembled.stopReason ?? (attemptToolUses.length > 0 ? "tool_use" : "end_turn");
+        let guardDecision: OutputGuardDecision | undefined;
+        if (outputGuard) {
+          guardDecision = outputGuard(assembled.message, {
+            stopReason: attemptStopReason,
+            messageLength: history.length,
+            turnIndex,
+          });
+        }
+        if (guardDecision && (guardDecision.tag !== "accept" || guardDecision.sanitized)) {
+          const action: OutputAnomalyRecord["action"] = guardDecision.retry
+            ? "retry"
+            : guardDecision.tag === "toollike-rebuild"
+              ? "rebuild"
+              : guardDecision.tag.includes("placeholder")
+                ? "placeholder"
+                : guardDecision.tag.includes("stripped")
+                  ? "strip"
+                  : "accept";
+          const record: OutputAnomalyRecord = {
+            turnIndex,
+            attempt: guardAttempt,
+            tag: guardDecision.tag,
+            action,
+            retry: guardDecision.retry,
+            sanitized: guardDecision.sanitized,
+            stopReason: attemptStopReason,
+            ...(guardDecision.fingerprint ? { fingerprint: guardDecision.fingerprint } : {}),
+          };
+          outputAnomalies.push(record);
+          events.emit({
+            type: "output_anomaly",
+            sessionId: cfg.sessionId,
+            ...record,
+          });
+          if (cfg.session) {
+            void cfg.session.append({
+              type: "system",
+              ts: runtime.iso(),
+              event: "output_anomaly",
+              data: { ...record },
+            });
+          }
+          const auditEntry = {
+            ts: runtime.iso(),
+            kind: "output_anomaly",
+            actor: cfg.sessionId,
+            summary: `output anomaly ${guardDecision.tag} (${action}) at turn ${turnIndex} attempt ${guardAttempt}`,
+            ...record,
+          };
+          try {
+            if (cfg.auditSink) await cfg.auditSink(auditEntry);
+            else await appendAudit(auditEntry);
+          } catch {
+            /* audit emission must never break the run */
+          }
+        }
+        if (guardDecision?.retry && !signal.aborted) {
+          const discarded = guardDecision.message ?? assembled.message;
+          if (guardDecision.retryHint) {
+            const keepThinking = guardDecision.keepThinking === true;
+            if (
+              keepThinking &&
+              !hasResumeHeadroom(
+                cfg.contextLimit ?? 128_000,
+                messagesForCall,
+                discarded,
+                guardDecision.retryHint,
+              )
+            ) {
+              // Not enough room to replay the truncated assistant: accept it
+              // and let compaction take over instead of overflowing.
+              guardCorrection = undefined;
+            } else {
+              if (keepThinking) guardDiscarded.push(discarded);
+              else guardDiscarded.length = 0;
+              guardCorrection = {
+                badAssistant: keepThinking
+                  ? keepThinkingAssistant(discarded)
+                  : stripThinkingForRequest(discarded),
+                hint: guardDecision.retryHint,
+                thinkingOff: guardDecision.thinkingOff === true,
+              };
+              guardAttempt++;
+              stepCount += 1;
+              continue;
+            }
+          } else {
+            guardCorrection = undefined;
+            guardDiscarded.length = 0;
+            guardAttempt++;
+            stepCount += 1;
+            continue;
+          }
+        }
+        acceptedMessage = guardDecision?.message ?? assembled.message;
+        if (guardDiscarded.length > 0) {
+          acceptedMessage = mergeResumedAssistant(guardDiscarded, acceptedMessage);
+        }
+        break;
+      }
+
+      const toolUses = extractToolUses(acceptedMessage);
       // Always push the assistant message when there are tool calls — the
       // provider requires tool results to follow an assistant message with
       // tool_calls. For pure-text turns with no content, skip to avoid
       // sending content:[] which some providers also reject.
-      const parts = Array.isArray(assembled.message.content)
-        ? assembled.message.content
+      const parts = Array.isArray(acceptedMessage.content)
+        ? acceptedMessage.content
         : [];
       if (parts.length > 0 || toolUses.length > 0) {
-        history.push(assembled.message);
-        _localLoopGuard.observeMessage(assembled.message);
+        history.push(acceptedMessage);
+        _localLoopGuard.observeMessage(acceptedMessage);
         if (cfg.session) {
-          void cfg.session.append({ type: "message", ts: runtime.iso(), message: assembled.message });
+          void cfg.session.append({ type: "message", ts: runtime.iso(), message: acceptedMessage });
         }
       }
       // Hard cap check right after usage is recorded: crossing a token/cost
@@ -1536,7 +1694,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       try {
         cfg.loopDetector?.track({
           toolCalls: toolUses.map((t) => ({ name: t.name, args: t.input })),
-          message: assembled.message,
+          message: acceptedMessage,
         });
       } catch {
         // loopDetector.track may throw with malformed tool inputs;
@@ -1586,7 +1744,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       if (toolUses.length === 0) {
         await observeProgress(cfg, {
           turn: turnIndex,
-          assistantText: messageText(assembled.message),
+          assistantText: messageText(acceptedMessage),
           toolCalls: [],
         });
         if (turnIndex >= maxTurns - 1) stopReason = "max_turns";
@@ -1659,7 +1817,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       }
       await observeProgress(cfg, {
         turn: turnIndex,
-        assistantText: messageText(assembled.message),
+        assistantText: messageText(acceptedMessage),
         toolCalls: toolResults.map((tr) => ({
           name: tr.call.name,
           input: tr.call.input,
@@ -1802,6 +1960,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
     ...(finalEscalation ? { escalation: finalEscalation } : {}),
     ...(stopDetail ? { stopDetail } : {}),
     ...(budgetViolation ? { budgetExceeded: budgetViolation } : {}),
+    ...(outputAnomalies.length > 0 ? { outputAnomalies } : {}),
   };
 }
 
@@ -2044,7 +2203,18 @@ async function executeToolCalls(
       },
     });
 
-    const toolTimeoutMs = 120_000;
+    const baseToolTimeoutMs = cfg.toolTimeoutMs ?? 600_000;
+    const requestedTimeoutMs =
+      input && typeof input === "object" && typeof (input as { timeoutMs?: unknown }).timeoutMs === "number"
+        ? (input as { timeoutMs: number }).timeoutMs
+        : undefined;
+    const toolTimeoutMs =
+      requestedTimeoutMs !== undefined &&
+      Number.isFinite(requestedTimeoutMs) &&
+      requestedTimeoutMs > 0
+        ? Math.max(baseToolTimeoutMs, requestedTimeoutMs + 10_000)
+        : baseToolTimeoutMs;
+    const toolTimeoutLabel = `${Math.round(toolTimeoutMs / 1000)}s`;
     const toolTimeoutCtrl = new AbortController();
     const toolTimer = setTimeout(() => toolTimeoutCtrl.abort(), toolTimeoutMs);
     const { signal: toolSignal, cancel: cancelToolRace } = raceSignals(
@@ -2060,7 +2230,7 @@ async function executeToolCalls(
     } catch (err) {
       if (toolTimeoutCtrl.signal.aborted) {
         result = {
-          content: "[TIMEOUT] Tool exceeded 120s",
+          content: `[TIMEOUT] Tool exceeded ${toolTimeoutLabel}`,
           isError: true,
         };
         toolTimedOut = true;
@@ -2088,7 +2258,7 @@ async function executeToolCalls(
       toolSpan?.end();
       events.emit({
         type: "error",
-        message: `Tool "${call.name}" timed out after 120s`,
+        message: `Tool "${call.name}" timed out after ${toolTimeoutLabel}`,
         retryable: false,
       });
       events.emit({

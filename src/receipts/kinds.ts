@@ -42,6 +42,8 @@ const MAIL_RECEIPT_PAYLOAD_SCHEMA = "dirgha.mail.send-receipt-payload/v1";
 const JOB_EXECUTION_RECEIPT_SCHEMA = "dirgha.job.execution-receipt/v1";
 /** `src/jobs/schema.ts` — JOB_VERIFICATION_RECEIPT_SCHEMA. */
 const JOB_VERIFICATION_RECEIPT_SCHEMA = "dirgha.job.verification-receipt/v1";
+/** `src/verify/evidence.ts` — VERIFY_EVIDENCE_SCHEMA. */
+const VERIFY_EVIDENCE_SCHEMA = "dirgha.verify-evidence/1";
 
 /** Kind used for the signed `dirgha.guard.decision-log.head.v1` pin file. */
 export const GUARD_DECISION_LOG_HEAD_KIND = "guard.decision-log.head" as const;
@@ -330,6 +332,23 @@ const KIND_SPECS: readonly ReceiptKindSpec[] = [
         "verified_at",
       ]),
       ...(Array.isArray(payload.reasons) ? { reason_count: payload.reasons.length } : {}),
+    }),
+  },
+  {
+    kind: "verify.attempt",
+    title: "Verify acceptance evidence",
+    matches: (payload) => payload.source_schema === VERIFY_EVIDENCE_SCHEMA,
+    summarize: (payload) => ({
+      ...pick(payload, [
+        "goal",
+        "accept_command",
+        "outcome",
+        "verified",
+        "reason",
+      ]),
+      ...(Array.isArray(payload.attempts)
+        ? { attempt_count: payload.attempts.length }
+        : {}),
     }),
   },
   {
