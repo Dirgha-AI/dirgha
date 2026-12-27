@@ -51,7 +51,12 @@ Boundaries that are explicitly **not** provided (stated, not implied away):
   desktop, 107 are implemented in the app-server, and 0 are delegated to the
   upstream dispatcher; unimplemented panels must fail honestly, not fabricate
   data. (`docs/ARCHITECTURE.md` "Desktop contract"; `docs/PROTOCOL.md`;
-  `docs/KNOWN-LIMITS.md`.)
+  `docs/KNOWN-LIMITS.md`.) `savvy/setup` runs the Dirgha CLI's `computer
+  setup` argv-only with a validated model id, an http(s) base URL without
+  credentials and an environment variable *name* (never a key value); the key
+  is read from the sidecar's environment for the `/models` probe only and is
+  never written to config or returned. The renderer already holds terminal and
+  file RPC, so this adds no new trust boundary.
 - **Cockpit and gateway listeners.** The cockpit serves `127.0.0.1` with a
   bearer token and sends no cross-origin headers. These listeners process
   connections sequentially and "are not hardened for untrusted public

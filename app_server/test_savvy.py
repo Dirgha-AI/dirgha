@@ -537,15 +537,23 @@ def test_server_dispatches_savvy_setup(store, home, monkeypatch):
 
 
 def test_savvy_setup_has_a_slow_method_budget():
-    from app_server._upstream.app_server.protocol.timeouts import (
-        SLOW_METHOD_TIMEOUTS,
-        request_timeout,
-        timeout_capabilities,
-    )
+    import importlib.util
 
-    assert "savvy/setup" in SLOW_METHOD_TIMEOUTS
-    assert request_timeout("savvy/setup") >= savvy.SAVVY_SETUP_TIMEOUT_SECONDS
+    timeouts_path = (
+        Path(__file__).resolve().parent
+        / "_upstream"
+        / "app_server"
+        / "protocol"
+        / "timeouts.py"
+    )
+    spec = importlib.util.spec_from_file_location("_savvy_timeouts", timeouts_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert "savvy/setup" in module.SLOW_METHOD_TIMEOUTS
+    assert module.request_timeout("savvy/setup") >= savvy.SAVVY_SETUP_TIMEOUT_SECONDS
     assert (
-        timeout_capabilities()["methodSeconds"]["savvy/setup"]
-        == SLOW_METHOD_TIMEOUTS["savvy/setup"]
+        module.timeout_capabilities()["methodSeconds"]["savvy/setup"]
+        == module.SLOW_METHOD_TIMEOUTS["savvy/setup"]
     )

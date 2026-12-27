@@ -2,8 +2,8 @@
 
 Status: **schema live; desktop RPC implemented locally**. The JSON Schema is
 committed and `desktop/src/generated/app-server.ts` is generated from it
-(2026-12-16), guarded byte-for-byte by `npm run protocol:check` in CI. All 94
-methods the desktop calls are implemented by the app server: 33 Dirgha-local
+(2026-12-16), guarded byte-for-byte by `npm run protocol:check` in CI. All 95
+methods the desktop calls are implemented by the app server: 37 Dirgha-local
 methods in `app_server/server.py` (including the 9 `marketplace/*` methods in
 `app_server/marketplace.py`) and the 70 methods that used to delegate to the
 pinned upstream app-server dispatcher now live in `app_server/rpc/` over the
