@@ -9,6 +9,7 @@
 import { describe, expect, it } from "vitest";
 import {
   commandInvokesWindowsPython,
+  isWindowsPythonAliasStderr,
   isWindowsStorePythonAliasPath,
   resolveWindowsPythonCommand,
   rewriteWindowsPythonCommand,
@@ -48,6 +49,24 @@ describe("Windows Store Python alias detection", () => {
     "C:\\Windows\\System32\\py.exe",
   ])("does not treat %s as the Store alias", (path) => {
     expect(isWindowsStorePythonAliasPath(path)).toBe(false);
+  });
+});
+
+describe("isWindowsPythonAliasStderr", () => {
+  it.each([
+    "Python was not found; run without arguments to install from the Microsoft Store, or disable this shortcut from Settings > Manage App Execution Aliases.",
+    "'python' is not recognized as an internal or external command,\r\noperable program or batch file.",
+    "python3: The term 'python3' is not recognized as the name of a cmdlet, function, script file, or operable program.",
+  ])("recognises the alias/missing-interpreter message %j", (text) => {
+    expect(isWindowsPythonAliasStderr(text)).toBe(true);
+  });
+
+  it.each([
+    "AssertionError: expected 1 to equal 2",
+    "Error: script failed with exit code 9009",
+    "",
+  ])("does not treat %j as an alias message", (text) => {
+    expect(isWindowsPythonAliasStderr(text)).toBe(false);
   });
 });
 

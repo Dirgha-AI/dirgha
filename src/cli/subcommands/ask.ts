@@ -35,7 +35,7 @@ import {
 } from "../../safety/headless-policy.js";
 import { createDefaultGuardDecisionLog } from "../../safety/guard/default-log.js";
 import { enforceMode } from "../../context/mode-enforcement.js";
-import type { Message } from "../../kernel/types.js";
+import type { AgentResult, Message } from "../../kernel/types.js";
 import { modePreamble, type Mode } from "../../context/mode.js";
 import type { Subcommand } from "./index.js";
 import { loadSoul } from "../../context/soul.js";
@@ -284,23 +284,29 @@ export const askSubcommand: Subcommand = {
       parentSessionId: sessionId,
     });
 
-    const result = await runAgentLoop({
-      sessionId,
-      model,
-      messages,
-      tools: sanitized.definitions,
-      maxTurns,
-      provider: resolvedProvider,
-      toolExecutor: executor,
-      events,
-      ...(modeHooks !== undefined ? { hooks: modeHooks } : {}),
-      ...(Object.keys(loopGuard).length > 0 ? { loopGuard } : {}),
-    });
-
-    await Promise.race([
-      Promise.allSettled([getLspManager().shutdown(), mcpShutdown()]),
-      new Promise((r) => setTimeout(r, 1500)),
-    ]).catch(() => {});
+    let result: AgentResult;
+    try {
+      result = await runAgentLoop({
+        sessionId,
+        model,
+        messages,
+        tools: sanitized.definitions,
+        maxTurns,
+        provider: resolvedProvider,
+        toolExecutor: executor,
+        events,
+        ...(modeHooks !== undefined ? { hooks: modeHooks } : {}),
+        ...(Object.keys(loopGuard).length > 0 ? { loopGuard } : {}),
+      });
+    } finally {
+      await Promise.race([
+        Promise.allSettled([
+          getLspManager().shutdown(),
+          mcpShutdown().catch(() => {}),
+        ]),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]).catch(() => {});
+    }
     if (result.stopReason !== "error") {
       try {
         await recordAutoMemory(

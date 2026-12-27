@@ -626,7 +626,7 @@ export async function runHeadless(
   }
 
   await Promise.race([
-    mcpShutdown(),
+    mcpShutdown().catch(() => {}),
     new Promise((r) => setTimeout(r, 1500)),
   ]).catch(() => {});
   await runner.flush();

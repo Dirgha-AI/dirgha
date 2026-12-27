@@ -167,7 +167,7 @@ describe("loop-guard and timeout config/env", () => {
     writeFileSync(
       join(cwd, ".dirgha", "config.json"),
       JSON.stringify({
-        loopGuard: { maxIdenticalRefusals: 7 },
+        loopGuard: { maxIdenticalRefusals: 7, contentPrefixLen: 120 },
         providerTimeoutMs: 180000,
       }),
       "utf8",
@@ -187,8 +187,19 @@ describe("loop-guard and timeout config/env", () => {
       maxIdenticalContentRepeats: 13,
       maxTurnsWithoutProgress: 4,
       maxNoProgressTurns: 5,
+      // Config-only keys survive the env merge.
+      contentPrefixLen: 120,
     });
     expect(config.providerTimeoutMs).toBe(240000);
+  });
+
+  it("ignores malformed env values instead of partially parsing them", async () => {
+    const cwd = tempDir();
+    setEnv("DIRGHA_LOOP_GUARD_MAX_IDENTICAL_REFUSALS", "12abc");
+    setEnv("DIRGHA_PROVIDER_TIMEOUT_MS", "240000ms");
+    const config = await loadConfig(cwd);
+    expect(config.loopGuard).toBeUndefined();
+    expect(config.providerTimeoutMs).toBeUndefined();
   });
 
   it("drops invalid config values instead of disabling the guard", async () => {

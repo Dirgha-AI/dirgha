@@ -741,17 +741,17 @@ if (process.env.DIRGHA_THEME) {
   ];
   for (const [key, envName] of loopGuardEnvMap) {
     const raw = process.env[envName]?.trim();
-    if (!raw) continue;
+    if (!raw || !/^\d+$/.test(raw)) continue;
     const parsed = Number.parseInt(raw, 10);
     if (Number.isFinite(parsed) && parsed > 0) loopGuardEnv[key] = parsed;
   }
   if (Object.keys(loopGuardEnv).length > 0) out.loopGuard = loopGuardEnv;
-  const providerTimeoutEnv = Number.parseInt(
-    process.env.DIRGHA_PROVIDER_TIMEOUT_MS ?? "",
-    10,
-  );
-  if (Number.isFinite(providerTimeoutEnv) && providerTimeoutEnv > 0) {
-    out.providerTimeoutMs = providerTimeoutEnv;
+  const providerTimeoutRaw = process.env.DIRGHA_PROVIDER_TIMEOUT_MS?.trim() ?? "";
+  if (/^\d+$/.test(providerTimeoutRaw)) {
+    const providerTimeoutEnv = Number.parseInt(providerTimeoutRaw, 10);
+    if (Number.isFinite(providerTimeoutEnv) && providerTimeoutEnv > 0) {
+      out.providerTimeoutMs = providerTimeoutEnv;
+    }
   }
   return out;
 }

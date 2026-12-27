@@ -748,6 +748,7 @@ if (flags.otel === true) {
   const lazyLoadMcp = async (): Promise<void> => {
     if (mcpLazyLoaded) return;
     mcpLazyLoaded = true;
+    if (flags["no-mcp"] === true) return;
     try {
       const { resolveConfiguredMcpSpecs } = await import("./headless-mcp.js");
       const { specs, warnings } = await resolveConfiguredMcpSpecs({

@@ -118,9 +118,21 @@ interface Output {
 const WINDOWS_STORE_PYTHON_ALIAS_RE = /[\\/]windowsapps[\\/]python3?(?:\.exe)?$/i;
 const PYTHON_SEGMENT_SPLIT_RE = /(&&|\|\||[;|\n])/;
 const PYTHON_COMMAND_RE = /^(\s*)(python3?(?:\.exe)?)(?=\s|$)/i;
+const WINDOWS_PYTHON_ALIAS_STDERR_RE =
+  /python3?(?:\.exe)?['"]?[^\n]{0,40}(?:was not found|is not recognized)|not recognized as (?:an internal or external command|the name of a cmdlet)/i;
 
 export function isWindowsStorePythonAliasPath(path: string): boolean {
   return WINDOWS_STORE_PYTHON_ALIAS_RE.test(path.trim());
+}
+
+/**
+ * True when stderr is the Windows "python was not found / is not recognized"
+ * message (Store alias stub or missing interpreter). The exit-9009 retry is
+ * gated on this so a real interpreter that legitimately exits 9009 never
+ * causes the command to run twice.
+ */
+export function isWindowsPythonAliasStderr(text: string): boolean {
+  return WINDOWS_PYTHON_ALIAS_STDERR_RE.test(text);
 }
 
 function invokedWindowsPythonNames(
@@ -680,7 +692,8 @@ export const shellTool: Tool = {
       process.platform === "win32" &&
       direct.exitCode === 9009 &&
       !pythonFallback &&
-      commandInvokesWindowsPython(effectiveCommand)
+      commandInvokesWindowsPython(effectiveCommand) &&
+      isWindowsPythonAliasStderr(direct.stderr)
     ) {
       const rewritten = rewriteWindowsPythonCommand(effectiveCommand);
       if (rewritten.rewritten) {

@@ -6,7 +6,7 @@
  * the Guard decision log.
  */
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -30,6 +30,14 @@ const serverScript = join(here, "fixtures", "mcp-shop-server.mjs");
 
 const roots: string[] = [];
 const fixtures: DefaultGuardFixture[] = [];
+const savedCleanEnv = process.env.DIRGHA_CLEAN;
+
+beforeEach(() => {
+  // Clean mode skips MCP loading; keep it out of the way for these tests.
+  // HOME is already redirected to a fresh temp dir by the hermetic-home
+  // setup file, so ~/.dirgha/mcp.json cannot leak in from a developer box.
+  delete process.env.DIRGHA_CLEAN;
+});
 
 function tempDir(prefix = "dirgha-headless-mcp-"): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -60,6 +68,8 @@ afterEach(() => {
   CUSTOM_PROVIDERS.delete("mcptest");
   while (fixtures.length > 0) fixtures.pop()!.restore();
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  if (savedCleanEnv === undefined) delete process.env.DIRGHA_CLEAN;
+  else process.env.DIRGHA_CLEAN = savedCleanEnv;
   vi.restoreAllMocks();
 });
 
