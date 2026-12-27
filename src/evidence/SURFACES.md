@@ -232,6 +232,37 @@ the divergences are documented limitations, not silent gaps.
   they do not replace the canonical receipt or prove legal conformance.
   Docs: `docs/evidence-trace-safety-g4.md`.
 
+## 11. Receipt bridge (`evidence.bridge-payload/1` in `dirgha.receipt-chain-entry/v1`)
+
+- Code: `src/evidence/receipt-bridge.ts`.
+- Record: a canonical `dirgha.receipt-chain-entry/v1` entry wrapping a signed
+  `dirgha.receipt/v1` receipt of kind `evidence.bridge`. The payload is
+  `evidence.bridge-payload/1`: `adapter {id, version}`, `source {format,
+  version, kind, digest, record}` (lossless source record plus
+  `sha256:<hex>` over its RFC 8785 canonical JSON), adapter-derived `meaning`,
+  and `native {state, algorithm, keyId, keyFingerprint, reason}`.
+- Adapters (version 1): `savvy.signed-v1` (Savvy signed-v1 records, Ed25519
+  over `savvy-receipt-v1\0` + JCS body, key id `ed25519:<sha256(raw key)>`),
+  `savvy.legacy-hash-chain` (unsigned `{seq, prev, kind, payload, hash}`,
+  always `legacy-unchecked`), `dirgha.decision-receipt`
+  (`dirgha.decision-receipt/1`, signed or unsigned) and
+  `abundance.order-receipt` (`abundance.order-receipt.v1` order/escrow
+  receipt bundle, unsigned, always `legacy-unchecked`).
+- Verification: `dirgha evidence bridge verify <entries.jsonl> (--trust-store
+  <bridge-trust.json> | --bridge-public-key <public.pem>)
+  [--source-trust-store <trust.json>] [--now <RFC3339>]`
+  emits `evidence.bridge-verification/1` and checks chain linkage, canonical
+  receipt signatures, source digest binding, kind/meaning validation and
+  native source verification. Per-entry state is `verified`,
+  `legacy-unchecked` or `failed`; a legacy/unsigned source is never promoted
+  to `verified`. Unknown adapters, adapter versions, source formats and
+  source versions fail closed. `legal_conformance` stays `NOT_ASSESSED` and
+  `trustedTime` stays `false`.
+- vs canonical: the bridge is an adapter into the canonical chain entry
+  format, not a new receipt dialect; the source record stays lossless in the
+  payload and keeps its own native verifier. Docs:
+  `docs/evidence-trace-safety-g6.md`.
+
 ## Known limitations (accepted, documented)
 
 1. Four verdict vocabularies coexist (`DENY` canonical, `REFUSE` in the

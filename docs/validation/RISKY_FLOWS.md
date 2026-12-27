@@ -12,7 +12,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 - Scanned files: **240**
 - Risky flows: **129**
 - Dry-run covered: **11**
-- Accepted risk: **118** (97 from documented root defaults)
+- Accepted risk: **118** (96 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -47,7 +47,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:digest` | digest.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:doctor` | doctor.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:eval` | eval.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
-| `cli:evidence` | evidence.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:evidence` | dirgha evidence: export/verify canonical receipts, release dossiers, authority attestations and the G6 receipt bridge (offline; writes only --out) | spend | Offline evidence CLI: reads local files, verifies signatures and hashes with no network, spend, send, deploy or git-write calls, and writes only the caller's --out path. The critical spend indicator matches only the help text describing the Abundance order/escrow receipt format; no wallet, escrow or payment operation is invoked. | registry-entry |
 | `cli:export-session` | export-session.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:feature-setup` | feature-setup.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:formal` | formal.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |

@@ -1,0 +1,127 @@
+{
+  "schema": "abundance.order-receipt.v1",
+  "job_id": "job-g6-escrow-1",
+  "generated_at": "2026-12-27T00:00:00Z",
+  "terms": {
+    "terms_digest": "sha256:1be42b15d84d7b3100a3ad8df252310a9a46762b89a60a4fd646a8b121e6a601",
+    "terms_revision": 1,
+    "accepted_terms_digest": "sha256:3effd747ba370dce961acb254e2f1c6a3ef3784f123f967c061a1c081a4deb4e",
+    "bid_id": "bid-g6-1",
+    "bid_digest": "sha256:b1846c2d88288d5a43841f19a08c2e959b4d3e63a99958ea292e966456857975"
+  },
+  "execution": {
+    "execution_state": "verified",
+    "deliveries": [
+      {
+        "delivery_id": "delivery-g6-1",
+        "job_id": "job-g6-escrow-1",
+        "milestone_id": "milestone-g6-1",
+        "submitted_by": "worker-g6-1",
+        "evidence_refs": [
+          "evidence://delivery/g6-1"
+        ],
+        "evidence_digests": [
+          "sha256:e4a259ea09da9d6d2ebef4a7b43cae25df1a2e8f1531dba23843ee43eda7823b"
+        ],
+        "execution_receipt_digest": "sha256:e488dbedc8e254575c77dfaf3231c5d439603da8771b1c1f28ce830a4d6b2bc7",
+        "attestation_refs": [],
+        "submitted_at": "2026-12-27T00:00:00Z",
+        "status": "accepted",
+        "supersedes_delivery_id": null
+      }
+    ],
+    "verification_results": [
+      {
+        "milestone_id": "milestone-g6-1",
+        "decision": "accepted",
+        "verified_by": "verifier-g6-1",
+        "verified_at": "2026-12-27T00:00:00Z",
+        "reasons": null,
+        "evidence_refs": [
+          "evidence://delivery/g6-1"
+        ]
+      }
+    ]
+  },
+  "financial": {
+    "funds_state": "released",
+    "obligations": [],
+    "operations": [
+      {
+        "operation_id": "operation-g6-1",
+        "job_id": "job-g6-escrow-1",
+        "milestone_id": "milestone-g6-1",
+        "kind": "release",
+        "status": "succeeded",
+        "external_state": "confirmed",
+        "idempotency_key": "idem-g6-1",
+        "request_digest": "sha256:07d95dcc687e52a7e6e9a0a76e13269d45dfee9ae736eea1bd35bddf91732119",
+        "amount_minor": "1000",
+        "currency": "USD",
+        "reservation_ref": "reservation-g6-1",
+        "transaction_refs": [
+          "tx-g6-1"
+        ],
+        "external_ref": "external-g6-1",
+        "reason_code": null,
+        "reason": null,
+        "created_at": "2026-12-27T00:00:00Z",
+        "updated_at": "2026-12-27T00:00:00Z"
+      }
+    ],
+    "ledger_transaction_refs": [
+      "tx-g6-1"
+    ],
+    "external_state": "confirmed",
+    "zero_rake": {
+      "platform_fee_minor": "0",
+      "beneficiary_allocations": [],
+      "third_party_costs": [],
+      "conservation": {
+        "accepted_amount_minor": "1000",
+        "allocated_minor": "1000",
+        "released_minor": "1000",
+        "refunded_minor": "0",
+        "remaining_minor": "0"
+      }
+    },
+    "paid": true
+  },
+  "approvals": [
+    {
+      "approval_id": "approval-g6-1",
+      "action": "release",
+      "binding": {
+        "action": "release",
+        "job_id": "job-g6-escrow-1",
+        "milestone_id": "milestone-g6-1",
+        "amount_minor": "1000",
+        "currency": "USD",
+        "beneficiary_ids": [
+          "worker-g6-1"
+        ],
+        "wallet_id": "wallet-g6-1",
+        "terms_digest": "sha256:1be42b15d84d7b3100a3ad8df252310a9a46762b89a60a4fd646a8b121e6a601",
+        "policy_revision": 1
+      },
+      "input_digest": "sha256:03552114593d48cae5f6cda05f4881e5d1afc2e661b7d88ddb00dca67f4ab2e0",
+      "approver_id": "approver-g6-1",
+      "approver_kind": "human",
+      "decision": "approve",
+      "issued_at": "2026-12-27T00:00:00Z",
+      "expires_at": "2026-12-28T00:00:00Z",
+      "nonce": "approval-nonce-g6-1",
+      "signature": "0xababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+      "recorded_at": "2026-12-27T00:00:00Z",
+      "recorded_by": "system",
+      "consumed_at": "2026-12-27T00:00:00Z",
+      "consumed_by_operation": "operation-g6-1"
+    }
+  ],
+  "disputes": [],
+  "events": {
+    "last_seq": 12,
+    "chain_head": "sha256:4b80eecd2e24e99f355fbf417789d2dd24cdca7b15be7a20d986c6b0d8c33cde",
+    "chain_valid": true
+  }
+}

@@ -26,6 +26,13 @@
  * per-regime deadline computation; and escaped DORA report pack draft
  * generation. No external filing is performed.
  *
+ * `bridge emit|verify` covers Trace-Safety G6: mapping Savvy signed-v1
+ * receipts, Savvy legacy hash-only records, Dirgha decision receipts and
+ * Abundance order/escrow receipts into canonical
+ * `dirgha.receipt-chain-entry/v1` entries, and offline verification of the
+ * chain, source digest binding, kind/meaning validation and native source
+ * verification. Legacy or unsigned sources stay `legacy-unchecked`.
+ *
  * Licensed under the Apache License, Version 2.0.
  */
 
@@ -35,32 +42,43 @@ import { dirname, join } from "node:path";
 import { stdout, stderr } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
 import {
+  BRIDGE_SOURCE_FORMATS,
+  BridgeInputError,
   EvidenceLedger,
   ReleaseInputError,
   buildIncidentReportPack,
   computeIncidentDeadlines,
   createEvidenceBundle,
+  detectBridgeSource,
+  emitBridgeEntry,
   evidenceLedgerPath,
+  exportBridgeEntries,
   exportJsonl,
+  parseBridgeEntries,
   parseDoraExtensionOptions,
   parseEvidenceBundle,
   parseJsonl,
   releaseKeyValidityError,
   renderAuthorityReportText,
+  renderBridgeReportText,
   renderIncidentDeadlinesText,
   renderIncidentVerificationText,
   renderReleaseAuthorityReportText,
   renderReleaseReportText,
   verifyAuthorityAttestation,
+  verifyBridgeChain,
   verifyBundle,
   verifyIncidentCase,
   verifyReleaseAuthority,
   verifyReleaseDossier,
   verifyReleaseWithAuthority,
   timestampMs,
+  type BridgeSourceFormat,
   type DoraExtensionOptions,
   type IncidentReportStage,
 } from "../../evidence/index.js";
+import { canonicalizeJcs } from "../../evidence/canonical.js";
+import type { ChainEntry } from "../../receipts/schema.js";
 
 const HELP = `Usage: dirgha evidence <command> [options]
 
@@ -133,6 +151,26 @@ Commands:
       Build an unsigned DORA report pack draft (status DRAFT, externalFiling
       false, unknowns preserved) recording any DORA extension inputs.
       --text prints the escaped draft report.
+  bridge emit <source.json|source.jsonl> --source <format>
+         --bridge-key <private.pem> --bridge-key-id <id>
+         [--source-trust-store <trust.json>] [--now <RFC3339>]
+         [--seq <n>] [--prev-hash <hex>] [--out <entries.jsonl>]
+      Map source record(s) into canonical dirgha.receipt-chain-entry/v1
+      entries (kind evidence.bridge). --source is one of savvy.signed-v1,
+      savvy.legacy-hash-chain, dirgha.decision-receipt or
+      abundance.order-receipt. Savvy inputs are JSONL (signed-v1 lines must
+      equal their RFC 8785 canonical encoding); Dirgha and Abundance inputs
+      are JSON objects or arrays. Native verification runs before emitting;
+      an unverifiable source is refused. Exit 0 emitted, 2 invalid input.
+  bridge verify <entries.jsonl> (--trust-store <bridge-trust.json> | --bridge-public-key <public.pem>)
+         [--source-trust-store <trust.json>] [--now <RFC3339>]
+         [--out <report.json>] [--text]
+      Verify canonical bridge entries offline: chain linkage, canonical
+      receipt signatures, source digest binding, kind/meaning validation and
+      native source verification. Reports per-entry state verified |
+      legacy-unchecked | failed; legal_conformance is always NOT_ASSESSED.
+      Exit 0 every entry verified, 1 any legacy-unchecked or failed, 2
+      invalid input.
   path
       Print the local evidence ledger path.
 
@@ -141,7 +179,8 @@ Options:
   --in <path>           Verify a bundle file instead of the local ledger.
   --key <path>          Trusted Ed25519 public key PEM for bundle verification.
   --profile <path>      Release profile JSON (evidence.release-profile/1).
-  --trust-store <path>  Trust store JSON (evidence.trust-store/1) for release dossiers.
+  --trust-store <path>  Trust store JSON (evidence.trust-store/1) for release dossiers
+                        and bridge verify.
   --anchor <path>       External anchor JSON (evidence.anchor/1), supplied separately
                         from the dossier package.
   --max-anchor-age-ms <ms>
@@ -168,6 +207,16 @@ Options:
   --authority-root <path>    Pinned root public key PEM for verify with authority policy.
   --policy <path>       Authority policy JSON for the authority command.
   --root <path>         Pinned root public key PEM for the authority command.
+  --source <format>     Bridge source format: savvy.signed-v1, savvy.legacy-hash-chain,
+                        dirgha.decision-receipt or abundance.order-receipt.
+  --bridge-key <path>   Bridge Ed25519 private key PEM for bridge emit.
+  --bridge-key-id <id>  Bridge signing key id for bridge emit.
+  --bridge-public-key <path>  Pinned bridge Ed25519 public key PEM for bridge verify
+                        (instead of --trust-store).
+  --source-trust-store <path>  Source trust store JSON (evidence.trust-store/1 or
+                        dirgha.trace-safety-trust-store/v1) for native source verification.
+  --seq <n>             Starting chain sequence for bridge emit (default 0).
+  --prev-hash <hex>     Previous entry hash when appending to an existing bridge chain.
   --subject-digest <sha256:...>  Expected payload digest for attestation verification.
   --now <RFC3339>       Verification time (not trusted time).
   --format <fmt>        Export format, or input format for verify --in (json or jsonl).
@@ -204,6 +253,13 @@ interface ParsedArgs {
   readonly policy?: string;
   readonly root?: string;
   readonly subjectDigest?: string;
+  readonly source?: string;
+  readonly bridgeKey?: string;
+  readonly bridgeKeyId?: string;
+  readonly bridgePublicKey?: string;
+  readonly sourceTrustStore?: string;
+  readonly seq?: number;
+  readonly prevHash?: string;
   readonly now?: string;
   readonly format?: EvidenceFormat;
   readonly text: boolean;
@@ -236,6 +292,13 @@ function parseArgs(argv: string[]): ParsedArgs {
   let policy: string | undefined;
   let root: string | undefined;
   let subjectDigest: string | undefined;
+  let source: string | undefined;
+  let bridgeKey: string | undefined;
+  let bridgeKeyId: string | undefined;
+  let bridgePublicKey: string | undefined;
+  let sourceTrustStore: string | undefined;
+  let seq: number | undefined;
+  let prevHash: string | undefined;
   let now: string | undefined;
   let format: EvidenceFormat | undefined;
   let text = false;
@@ -269,6 +332,13 @@ function parseArgs(argv: string[]): ParsedArgs {
         policy,
         root,
         subjectDigest,
+        source,
+        bridgeKey,
+        bridgeKeyId,
+        bridgePublicKey,
+        sourceTrustStore,
+        seq,
+        prevHash,
         now,
         format,
         text,
@@ -430,6 +500,46 @@ function parseArgs(argv: string[]): ParsedArgs {
       if (!subjectDigest) errors.push("--subject-digest requires a sha256:<64 hex> digest");
       continue;
     }
+    if (argument === "--source") {
+      source = argv[++index];
+      if (!source) errors.push("--source requires a format");
+      continue;
+    }
+    if (argument === "--bridge-key") {
+      bridgeKey = argv[++index];
+      if (!bridgeKey) errors.push("--bridge-key requires a path");
+      continue;
+    }
+    if (argument === "--bridge-key-id") {
+      bridgeKeyId = argv[++index];
+      if (!bridgeKeyId) errors.push("--bridge-key-id requires a key id");
+      continue;
+    }
+    if (argument === "--bridge-public-key") {
+      bridgePublicKey = argv[++index];
+      if (!bridgePublicKey) errors.push("--bridge-public-key requires a path");
+      continue;
+    }
+    if (argument === "--source-trust-store") {
+      sourceTrustStore = argv[++index];
+      if (!sourceTrustStore) errors.push("--source-trust-store requires a path");
+      continue;
+    }
+    if (argument === "--seq") {
+      const value = argv[++index];
+      const parsedValue = value === undefined ? Number.NaN : Number(value);
+      if (!Number.isSafeInteger(parsedValue) || parsedValue < 0) {
+        errors.push("--seq must be a non-negative integer");
+      } else {
+        seq = parsedValue;
+      }
+      continue;
+    }
+    if (argument === "--prev-hash") {
+      prevHash = argv[++index];
+      if (!prevHash) errors.push("--prev-hash requires a 64-character hex hash");
+      continue;
+    }
     if (argument === "--now") {
       now = argv[++index];
       if (!now) errors.push("--now requires an RFC 3339 timestamp");
@@ -474,6 +584,13 @@ function parseArgs(argv: string[]): ParsedArgs {
     policy,
     root,
     subjectDigest,
+    source,
+    bridgeKey,
+    bridgeKeyId,
+    bridgePublicKey,
+    sourceTrustStore,
+    seq,
+    prevHash,
     now,
     format,
     text,
@@ -572,6 +689,48 @@ async function resolveDoraExtension(
     options.utcOffsetMinutes = parsed.doraExtensionUtcOffset;
   }
   return parseDoraExtensionOptions(options);
+}
+
+function parseBridgeSourceInput(format: BridgeSourceFormat, text: string): unknown[] {
+  if (format === "savvy.signed-v1" || format === "savvy.legacy-hash-chain") {
+    const lines = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
+    if (lines.length === 0) throw new BridgeInputError("source file has no records");
+    return lines.map((line, index) => {
+      let record: unknown;
+      try {
+        record = JSON.parse(line) as unknown;
+      } catch {
+        throw new BridgeInputError(`malformed source JSON at line ${index + 1}`);
+      }
+      if (format === "savvy.signed-v1") {
+        let canonical: string;
+        try {
+          canonical = canonicalizeJcs(record);
+        } catch (error) {
+          throw new BridgeInputError(
+            `savvy.signed-v1 line ${index + 1} is not canonical JSON: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        if (canonical !== line) {
+          throw new BridgeInputError(
+            `savvy.signed-v1 line ${index + 1} is not canonical RFC 8785 JSON`,
+          );
+        }
+      }
+      return record;
+    });
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch {
+    throw new BridgeInputError("malformed source JSON");
+  }
+  if (Array.isArray(parsed)) {
+    if (parsed.length === 0) throw new BridgeInputError("source array is empty");
+    return parsed;
+  }
+  return [parsed];
 }
 
 export const evidenceSubcommand: Subcommand = {
@@ -756,6 +915,121 @@ export const evidenceSubcommand: Subcommand = {
         stderr.write(`Unknown authority command: ${subcommand ?? "(missing)"}\n${HELP}`);
         return 2;
       }
+      if (parsed.command === "bridge") {
+        const subcommand = parsed.positionals[0];
+        if (subcommand === "emit") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence bridge emit requires <source.json|source.jsonl>\n");
+            return 2;
+          }
+          if (!parsed.source) {
+            stderr.write("dirgha evidence bridge emit requires --source <format>\n");
+            return 2;
+          }
+          if (!(BRIDGE_SOURCE_FORMATS as readonly string[]).includes(parsed.source)) {
+            stderr.write(
+              `unsupported --source format: ${parsed.source} (expected ${BRIDGE_SOURCE_FORMATS.join(", ")})\n`,
+            );
+            return 2;
+          }
+          const sourceFormat = parsed.source as BridgeSourceFormat;
+          if (!parsed.bridgeKey) {
+            stderr.write("dirgha evidence bridge emit requires --bridge-key <private.pem>\n");
+            return 2;
+          }
+          if (!parsed.bridgeKeyId) {
+            stderr.write("dirgha evidence bridge emit requires --bridge-key-id <id>\n");
+            return 2;
+          }
+          const startSeq = parsed.seq ?? 0;
+          const startPrev = parsed.prevHash ?? null;
+          if (startSeq > 0 && startPrev === null) {
+            stderr.write("--seq > 0 requires --prev-hash <hex>\n");
+            return 2;
+          }
+          if (startSeq === 0 && startPrev !== null) {
+            stderr.write("--prev-hash requires --seq > 0\n");
+            return 2;
+          }
+          const sourceText = await readTextFile(parsed.positionals[1]!, "source");
+          const records = parseBridgeSourceInput(sourceFormat, sourceText);
+          for (const record of records) {
+            const detected = detectBridgeSource(record);
+            if (detected === null || detected.format !== sourceFormat) {
+              throw new BridgeInputError(`source record does not match --source ${sourceFormat}`);
+            }
+          }
+          const bridgeKeyPem = await readTextFile(parsed.bridgeKey, "bridge key");
+          const sourceTrustStore = parsed.sourceTrustStore
+            ? await readJsonFile(parsed.sourceTrustStore, "source trust store")
+            : undefined;
+          const entries: ChainEntry[] = [];
+          let seq = startSeq;
+          let prev = startPrev;
+          for (const record of records) {
+            const entry = emitBridgeEntry(record, seq, prev, {
+              bridgePrivateKey: bridgeKeyPem,
+              bridgeKeyId: parsed.bridgeKeyId,
+              ...(sourceTrustStore !== undefined ? { sourceTrustStore } : {}),
+              ...(parsed.now !== undefined ? { now: parsed.now, issuedAt: parsed.now } : {}),
+            });
+            entries.push(entry);
+            seq += 1;
+            prev = entry.entry_hash;
+          }
+          const output = exportBridgeEntries(entries);
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        if (subcommand === "verify") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence bridge verify requires <entries.jsonl>\n");
+            return 2;
+          }
+          if (!parsed.trustStore && !parsed.bridgePublicKey) {
+            stderr.write(
+              "dirgha evidence bridge verify requires --trust-store <bridge-trust.json> or --bridge-public-key <public.pem>\n",
+            );
+            return 2;
+          }
+          if (parsed.trustStore && parsed.bridgePublicKey) {
+            stderr.write(
+              "pass either --trust-store or --bridge-public-key, not both\n",
+            );
+            return 2;
+          }
+          const entriesText = await readTextFile(parsed.positionals[1]!, "bridge entries");
+          const entries = parseBridgeEntries(entriesText);
+          if (entries.length === 0) {
+            stderr.write("bridge entries file is empty\n");
+            return 2;
+          }
+          const bridgeTrustStore = parsed.trustStore
+            ? await readJsonFile(parsed.trustStore, "bridge trust store")
+            : undefined;
+          const bridgePublicKey = parsed.bridgePublicKey
+            ? await readTextFile(parsed.bridgePublicKey, "bridge public key")
+            : undefined;
+          const sourceTrustStore = parsed.sourceTrustStore
+            ? await readJsonFile(parsed.sourceTrustStore, "source trust store")
+            : undefined;
+          const report = verifyBridgeChain(entries, {
+            ...(bridgeTrustStore !== undefined ? { bridgeTrustStore } : {}),
+            ...(bridgePublicKey !== undefined ? { bridgePublicKey } : {}),
+            ...(sourceTrustStore !== undefined ? { sourceTrustStore } : {}),
+            ...(parsed.now !== undefined ? { now: parsed.now } : {}),
+          });
+          const output = parsed.text
+            ? renderBridgeReportText(report)
+            : `${JSON.stringify(report, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return report.verified ? 0 : 1;
+        }
+        stderr.write(`Unknown bridge command: ${subcommand ?? "(missing)"}\n${HELP}`);
+        return 2;
+      }
       if (parsed.command === "verify") {
         const authorityMode =
           parsed.authorityPolicy !== undefined || parsed.authorityRoot !== undefined;
@@ -908,7 +1182,7 @@ export const evidenceSubcommand: Subcommand = {
       stderr.write(`Unknown evidence command: ${parsed.command}\n${HELP}`);
       return 2;
     } catch (error) {
-      if (error instanceof ReleaseInputError) {
+      if (error instanceof ReleaseInputError || error instanceof BridgeInputError) {
         stderr.write(`EVIDENCE_INPUT_INVALID: ${error.message}\n`);
         return 2;
       }
