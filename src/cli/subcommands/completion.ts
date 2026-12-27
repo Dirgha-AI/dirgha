@@ -64,7 +64,7 @@ export const COMPLETION_VERBS: readonly string[] = [
 /** Model ids and aliases offered after `-m`/`--model` and `models info|default`. */
 export const COMPLETION_MODELS: readonly string[] = modelIdsForCompletion();
 
-const MODELS_SUBCOMMANDS = ["list", "default", "info", "refresh", "cache"];
+const MODELS_SUBCOMMANDS = ["list", "default", "info", "refresh", "cache", "route"];
 
 function generateBashCompletion(
   verbs: readonly string[],
