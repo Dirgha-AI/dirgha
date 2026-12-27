@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`dirgha doctor` now prints one plain verdict and four lines a person can act on.**
+  On a terminal the summary opens with `Ready`, `Ready, with N thing(s) to fix`
+  or `Not ready` and one sentence saying what it means, then groups what
+  matters under model provider, policy gate, tools and workspace. Anything
+  missing or broken carries the exact one-line fix (for example
+  `No model provider connected — run: dirgha keys set OPENROUTER_API_KEY <key>`),
+  and the next command is named once. Internal detail — platform, Node
+  version, WASM gate size and 50/50 red-team result, subcommand and tool
+  counts, the optional native Rust host — moved behind `--verbose`; the
+  default output no longer prints a "not built" line for the optional host.
+  `--json` is unchanged (same report, same `{ok,data}` envelope, same key
+  order), and a piped stdout still prints JSON without a flag. `Ready` and
+  `Ready, with N things to fix` exit 0; `Not ready` exits 1. The extended
+  `--v1` / `--strict` doctor prints the same verdict and four groups, with
+  every raw check behind `--verbose` (implied by `--v1`), and its `--json`
+  envelope is unchanged; it recognises every provider `dirgha keys set`
+  accepts (env, `keys.json`, `keypool.json`), not only the five it probes.
+  `checkMemoryStore` now probes writability with an explicit policy instead
+  of failing on the default memory-write opt-in, and sweeps a leftover bare
+  `doctor-probe` entry.
+  Tests: `bin/dirgha.test.mjs` (snapshot tests for ready, warning, not-ready
+  and verbose states; TTY and `--json` contract) and
+  `src/cli/subcommands/__tests__/doctor-human.test.ts` (same four states for
+  the extended doctor). Docs: `docs/getting-started.md`, `docs/support.md`,
+  `docs/windows-installation.md`, `docs/local-models.md`,
+  `docs/product/AGENT-GUIDE.md`, `docs/AGENT-INTEGRATION.md`.
+
 ### Security
 
 - **Open-source security audit fixes: control-plane Host header crash, Helm
@@ -50,6 +79,22 @@
 
 ### Fixed
 
+- **Desktop agent panel finds the npm CLI shim on Windows.**
+  `agent_cli` spawned `Command::new("dirgha")`, and `CreateProcess` only
+  appends `.exe` to a bare name, so a Windows machine with the npm install
+  (`%APPDATA%\npm\dirgha.cmd`) got `AGENT_CLI_NOT_FOUND` and the panel showed
+  "`dirgha` was not found". `desktop/src-tauri/src/agent_mailbox.rs` now
+  resolves the PATH launcher by searching PATH directories for `dirgha.exe`,
+  `dirgha.cmd` and `dirgha.bat` in PATHEXT order (after `DIRGHA_CLI_PATH` and
+  the bundled copy, before the bare name), and spawns the resolved path; the
+  argv-array safety property is unchanged because Rust runs `.cmd`/`.bat`
+  through `cmd.exe /c` with its own escaping and every element still goes
+  through `Command::arg`. Tests:
+  `desktop/src-tauri/src/agent_mailbox.rs` (`windows_path_shim_is_found_when_only_cmd_is_installed`,
+  `windows_path_search_follows_pathext_and_skips_empty_dirs`,
+  `windows_path_search_finds_bat_and_reports_none_when_absent`,
+  `explicit_and_packaged_win_over_the_path_shim`). Docs:
+  `docs/desktop-agent-panel.md`.
 - **Desktop first-run telemetry consent dialog is compact and its buttons stay clickable.**
   The dialog used to open as a 720px-tall scrolling wall of the full event
   catalog, scrolled to the bottom, with the two answers inside the scroll
@@ -81,6 +126,97 @@
 - **Packaging drift cleared and one canonical latency note.** `modules.manifest.json` and `docs/MODULES.md` now record Dirgha Guard 1.3.3 (tagged v1.3.3), Dirgha Scan 0.3.0 (package and Cargo workspace aligned; npm publish pending), Dirgha Computer Use 0.2.0, Dirgha Mail 0.1.1, Dirgha Health 0.2.2 and Dirgha Witness 0.1.0, with the PyPI name collisions (`hetu`, `abundance`, `savvy`) stated. `docs/compatibility/manifest-2026-12-27.json` records the tested combination. `docs/RELEASES.md` adds the separate-module install path, the module publish step and the record of the failed `v2.2.4`–`v2.2.7` publish runs. `bin/build-native.mjs` reads the version from `package.json` instead of a hardcoded 2.1.2. The `@dirgha/code` description now says the local scan engine is built in and the full Dirgha Scan engine is a separate module. `publish.yml` triggers on `v*` tags. `docs/validation/benchmarks/LATENCY.md` is the single canonical latency note: it separates the in-process `@dirgha/code` WASM gate (p50 7.57 µs allow, 7.61 µs deny) and TypeScript receipt verifier (p50 149.78 µs) from the in-process native Rust `lokahi-gate` microbenchmark (p50 0.581 µs), the subprocess per-decision row (p50 16.074 µs) and the end-to-end row, and states that no HTTP row is claimed.
 
 ### Added
+
+- **Desktop: one-click local model setup (hardware check, runtime detection,
+  download, default model).** The Models settings page now opens with a
+  "Run a model on this computer" card. Native Tauri commands
+  (`desktop/src-tauri/src/local_models.rs`) report RAM, cores and GPU
+  (`local_hardware`), probe Ollama on `127.0.0.1:11434`, llama.cpp on `:8080`
+  and LM Studio on `:1234` (`local_runtime_probe`), stream an Ollama model
+  pull with progress and cancellation (`local_model_pull`,
+  `local_model_pull_cancel`) and open the allowlisted Ollama / llama.cpp
+  install pages (`local_open_install_page`). The webview cannot call loopback
+  itself (Ollama's default origins exclude the Tauri origin), so the probes
+  and the download run in the native process.
+  `desktop/src/features/localModels/` picks the strongest model that fits the
+  machine's memory budget (`recommendLocalModel`), offers every fitting model
+  as an alternative, saves the connection through `provider/upsert`, verifies
+  it with `provider/test` and makes it the default agent model. When Ollama is
+  missing or stopped, when llama.cpp / LM Studio is already serving, or when
+  the machine is below the smallest model, the card says so and offers the
+  matching next step (install page, `ollama serve`, connect, or a cloud key).
+  Also fixes `desktop/scripts/measure-sidecar-start.mjs`: `nowMs()` returned
+  seconds instead of milliseconds, so the 20 Dec evidence reported "0.9 ms"
+  for a ~960 ms spawn-to-initialize; the clock is now pinned by
+  `desktop/scripts/sidecar-start.check.mjs`.
+- **Desktop voice input is configurable from Settings → General → Voice input (dictation).**
+  Dictation was already push-to-talk in the composer, but the microphone only
+  appeared when the user hand-edited a `dictation` block into
+  `~/.deepcode/deepcode_config.json`. The new `DictationSettingsCard` writes
+  that block through `settings/update` (user scope only — a project config
+  cannot redirect the microphone): enable toggle, endpoint (`http://`/`https://`
+  base URL or `local`), model, optional language hint, optional API-key env var
+  name (the secret is never stored), timeout and max recording length, with
+  inline validation. A **Test microphone** button records a short clip and
+  sends it to `dictation/transcribe`, showing the transcript or the error. The
+  composer re-reads `dictation/status` when the saved block changes, so the
+  microphone button appears after saving without restarting the app.
+  `SettingsService` now accepts and returns the `dictation` block
+  (`settings/read`, `settings/update`), and `protocol/app-server.schema.json`
+  gains `DictationSettings` + `SettingsSnapshot.dictation`. Tests:
+  `desktop/src/features/dictation/settings.test.ts`,
+  `desktop/src/features/settings/DictationSettingsCard.test.tsx`,
+  `desktop/src/features/execution/useDictation.test.ts` (refresh on config
+  change), `app_server/test_upstream.py::test_dictation_settings_are_user_scoped_and_round_trip`.
+  Docs: `docs/voice-spike.md`, `docs/experience/SCREENS-AND-FLOWS.md`.
+- **Standalone `dirgha` executable: one file to install on Windows, macOS and Linux.**
+  `scripts/build-standalone.mjs` builds a Node Single Executable Application
+  (`scripts/sea-launcher.cjs` plus a gzipped tar of the `npm pack` contents and
+  the production `node_modules`) and injects it into the Node binary with
+  `postject`, producing `dirgha-<version>-win32-x64.exe`,
+  `dirgha-<version>-darwin-arm64` and `dirgha-<version>-linux-x64` with
+  `.sha256` sidecars. On first run the launcher extracts the payload into
+  `~/.dirgha/cli/<version>` (override with `DIRGHA_CLI_CACHE_DIR`) and imports
+  `bin/dirgha.mjs` from there, so `node:sqlite`, the `lokahi_gate.wasm` gate,
+  MCP and the 29 built-in tools run on the real Node runtime with the normal
+  package layout. `.github/workflows/cli-standalone.yml` builds and
+  smoke-tests the executable on `windows-latest`, `macos-latest` and
+  `ubuntu-latest` (`scripts/smoke-standalone.mjs`: `--version`, `doctor --json`,
+  `--self-test`, `models list`, `demo`, `mcp --help`, an empty-`PATH` run and a
+  one-shot `ask` on a free model), and `publish.yml` calls it on `v*` tags so
+  the binaries are attached to the GitHub Release. `dirgha update --self` and
+  `/update` print the release asset to download when running from the
+  standalone executable instead of shelling out to npm. Docs: `README.md`,
+  `docs/windows-installation.md`, `docs/standalone-cli.md`. Tests:
+  `scripts/__tests__/standalone-cli.test.mjs`,
+  `src/cli/subcommands/__tests__/update-standalone.test.ts`.
+
+- **OPS-SLA-SHIELD: status page, synthetic SLO alerts, SLA schedule, IR
+  comms runbook, on-call rota template, kill/restore drill and one
+  vulnerability-response window.** `scripts/slo-synthetic.mjs` probes the
+  targets in `ops/synthetic-checks.json` and evaluates multi-window
+  burn-rate alerts (`fast-burn`, `slow-burn`, `ticket-burn`, `probe-down`,
+  `latency`, `single-failure`, `budget-exhausted`, `no-data`) with a bounded
+  JSON state file and an optional webhook; `scripts/slo-burn-simulate.mjs`
+  runs the 30-day synthetic burn plan through the same evaluator (43,200
+  samples, availability 0.999421, 42.13% budget remaining, p95 156 ms, green);
+  `scripts/status-page.mjs` renders a self-contained `index.html` and
+  `status.json` feed from a status document or a probe report, with no-data
+  never shown as operational and no backfilled history; `scripts/db-kill-restore-drill.mjs`
+  kills the real control-plane server with `SIGKILL`, moves the live data
+  directory away, restores the backup bundle and measures RTO/RPO (203.7 MB
+  database: median RTO 1,166 ms over 5 runs, 10/10 post-backup acknowledged
+  writes lost, 5/5 pre-backup preserved). Docs: `docs/operations/SLA-SCHEDULE.md`
+  (Sev1–Sev4 and draft enterprise tiers), `docs/operations/INCIDENT-RESPONSE-COMMS.md`,
+  `docs/operations/ONCALL-ROTA.md`, `docs/operations/STATUS-PAGE.md`,
+  `docs/operations/SLO-BURN-PLAN.md`, `docs/operations/RTO-RPO-DRILL.md`,
+  `ops/sla-schedule.json`, `ops/oncall-rota.template.yaml` and the scheduled
+  `.github/workflows/slo-synthetic.yml` (skips until `DIRGHA_SYNTHETIC_ENABLED`
+  is set). The vulnerability-response window is one sentence everywhere
+  (acknowledgement within 48 hours and a remediation status update within 14
+  days) in `SECURITY.md`, `SUPPORT.md`, `docs/security/DISCLOSURE.md`,
+  `docs/security/QUESTIONNAIRE.md` and `docs/security/SECURITY-QUESTIONNAIRE.md`,
+  enforced by `scripts/check-vuln-window.mjs`.
 
 - **Trace-Safety G9: AI system, model and GPAI governance pack.**
   `src/evidence/ai-governance.ts` adds Ed25519-signed records over RFC 8785

@@ -38,7 +38,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(desktopRoot, "..");
@@ -358,8 +358,9 @@ function parseRssKb(output, pid) {
   return Number.isFinite(kilobytes) ? kilobytes : undefined;
 }
 
-function nowMs() {
-  return Number(process.hrtime.bigint() / 1_000n) / 1e6;
+/** Monotonic clock in milliseconds (hrtime is nanoseconds). */
+export function nowMs() {
+  return Number(process.hrtime.bigint()) / 1e6;
 }
 
 function runOnce(index, launch, options) {
@@ -725,7 +726,11 @@ async function main() {
   process.exit(successful > 0 ? 0 : 1);
 }
 
-main().catch((error) => {
-  console.error(`[sidecar-start] ${error.stack ?? error.message}`);
-  process.exit(1);
-});
+const isMain =
+  process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+if (isMain) {
+  main().catch((error) => {
+    console.error(`[sidecar-start] ${error.stack ?? error.message}`);
+    process.exit(1);
+  });
+}
