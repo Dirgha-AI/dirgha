@@ -59,13 +59,17 @@ jobs:
         run: npm run lint
       - name: Typecheck
         run: npm run typecheck
-      - name: Build
-        run: npm run build
-      - name: Audit tooling self-test (SOC 2 evidence bundle, crypto-review harness)
+      - name: SOC 2 evidence bundle self-test (clean tree, before build)
         if: runner.os == 'Linux'
         run: |
-          node --test scripts/__tests__/soc2-evidence-bundle.test.mjs scripts/__tests__/crypto-review-harness.test.mjs
+          node --test scripts/__tests__/soc2-evidence-bundle.test.mjs
           node scripts/soc2-evidence-bundle.mjs --repo . --out "$RUNNER_TEMP/soc2-evidence-bundle.zip"
+      - name: Build
+        run: npm run build
+      - name: Crypto-review harness self-test (built receipts module)
+        if: runner.os == 'Linux'
+        run: |
+          node --test scripts/__tests__/crypto-review-harness.test.mjs
           node scripts/crypto-review-harness.mjs --repo . --out "$RUNNER_TEMP/audit-out" --skip-rust
       - name: CLI smoke (help and module map)
         if: runner.os == 'Linux'
