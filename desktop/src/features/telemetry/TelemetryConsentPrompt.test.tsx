@@ -6,7 +6,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { initI18n } from "../../app/i18n";
+import { __setLocaleForTests, initI18n } from "../../app/i18n";
 import { TelemetryConsentPrompt } from "./TelemetryConsentPrompt";
 import { createTelemetryClient } from "./telemetryClient";
 import { TELEMETRY_CONSENT_KEY, type ConsentStorage } from "./telemetryConsent";
@@ -186,6 +186,20 @@ describe("TelemetryConsentPrompt", () => {
     const summary = details?.querySelector("summary");
     expect(summary?.textContent).toBe("See the 4 events and what is never sent");
     expect(summary?.tabIndex).toBeGreaterThanOrEqual(0);
+  });
+
+  it("renders the disclosure summary in zh-CN with the event count", async () => {
+    await __setLocaleForTests("zh-CN");
+    try {
+      render(
+        <TelemetryConsentPrompt
+          client={createTelemetryClient({ storage: memoryStorage() })}
+        />,
+      );
+      expect(screen.getByText("查看这 4 个事件以及绝不发送的内容")).toBeTruthy();
+    } finally {
+      await __setLocaleForTests("en");
+    }
   });
 
   it("opens the event list from its summary without moving focus off the answers", () => {
