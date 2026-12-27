@@ -67,9 +67,11 @@ contract across threshold, overflow, and manual `/compact` paths:
   exactly N characters and a closing tag), so an instruction containing
   reserved markup such as `<instruction>` or `</pinned-user-instructions>`
   round-trips verbatim instead of being dropped or truncating the block.
-  Texts over the size cap are excluded. Anchors are also injected on the
-  fallback path when the summariser fails, so the task statement survives
-  even a failed summarisation.
+  Summaries written by the earlier unversioned `<instruction>...</instruction>`
+  format are still read as a fallback and rewritten length-delimited on the
+  next compaction. Texts over the size cap are excluded. Anchors are also
+  injected on the fallback path when the summariser fails, so the task
+  statement survives even a failed summarisation.
 - `CompactionResult.pinnedAnchors` and the session `compaction` entry record
   the anchors; `summarySalvaged` records a salvaged summary.
 
@@ -109,10 +111,12 @@ can deadlock a session at the context wall. `resolveSummarization` accepts a
 length-stopped summary that still carries at least 500 usable characters
 after dropping its trailing partial section, appends a truncation note, and
 marks the result `summarySalvaged: true`. Because the summariser prompt asks
-for a `<state_snapshot>` XML document, the salvage path bounds the output to
-the last complete section element and closes the root element; a partial
-final element is never kept, and a truncation with no complete section (or
-inside the scratchpad) falls back instead. A Markdown-formatted response
+for a `<state_snapshot>` XML document, the salvage path tokenises the XML
+(skipping comments, CDATA, processing instructions and declarations), bounds
+the output to the last complete section element and closes the root element;
+a partial final element is never kept, markup-looking text inside a comment
+or CDATA cannot move the boundary, and a truncation with no complete section
+(or inside the scratchpad) falls back instead. A Markdown-formatted response
 falls back to dropping its trailing `## ` section. A tool call inside a
 summary is still rejected (a summary is text, never an action), and a
 fragment below the minimum falls back to the ledger/truncation path.

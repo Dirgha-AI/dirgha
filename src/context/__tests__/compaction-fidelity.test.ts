@@ -349,6 +349,55 @@ describe("pinned verbatim anchors", () => {
     expect(injected).toContain("Compaction summary unavailable");
   });
 
+  it("reads legacy unversioned anchors from an old persisted summary", () => {
+    const legacy = [
+      "<pinned-user-instructions>",
+      "[Pinned verbatim — the user's original instructions; quote exactly, never rephrase, never drop]",
+      "<instruction>",
+      "legacy task statement",
+      "</instruction>",
+      "<instruction>",
+      "second legacy anchor",
+      "</instruction>",
+      "</pinned-user-instructions>",
+      "",
+      SNAPSHOT,
+    ].join("\n");
+    expect(parsePinnedAnchors(legacy)).toEqual([
+      "legacy task statement",
+      "second legacy anchor",
+    ]);
+  });
+
+  it("carries a legacy persisted anchor into the next generation in the new format", async () => {
+    const legacySummary = [
+      "<pinned-user-instructions>",
+      "[Pinned verbatim — the user's original instructions; quote exactly, never rephrase, never drop]",
+      "<instruction>",
+      "legacy task statement",
+      "</instruction>",
+      "</pinned-user-instructions>",
+      "",
+      SNAPSHOT,
+    ].join("\n");
+    const provider = scriptedProvider({ text: SNAPSHOT });
+    const secondHistory: Message[] = [
+      { role: "system", content: "you are dirgha" },
+      { role: "user", content: `[Compacted summary of earlier turns]\n${legacySummary}\n[Anchored progress ledger]\nledger\n[End compacted summary]` },
+      { role: "assistant", content: "Got it." },
+      { role: "user", content: "follow-up question ".repeat(10) },
+      { role: "assistant", content: "follow-up answer ".repeat(10) },
+      { role: "user", content: "latest question ".repeat(10) },
+      { role: "assistant", content: "latest answer ".repeat(10) },
+    ];
+    const second = await maybeCompact(secondHistory, config(provider));
+    expect(second.pinnedAnchors).toEqual(["legacy task statement"]);
+    expect(second.summary).toContain(
+      '<instruction chars="21">\nlegacy task statement\n</instruction>',
+    );
+    expect(second.summary).not.toContain("<instruction>\nlegacy task statement");
+  });
+
   it("finds the previous compaction summary in the history", () => {
     const messages: Message[] = [
       { role: "user", content: "plain" },
@@ -443,6 +492,61 @@ describe("summary salvage", () => {
     expect(salvaged).not.toContain("partial section");
     expect(salvaged).toContain("</state_snapshot>");
     expect(salvaged).toContain("[summary truncated: generation hit the token cap]");
+  });
+
+  it("ignores markup-looking text inside XML comments when choosing the salvage boundary", () => {
+    const xml = [
+      "<state_snapshot>",
+      "<overall_goal>" + "goal ".repeat(120) + "</overall_goal>",
+      "<next_steps>Document XML comments <!-- </next_steps> --> and keep going",
+    ].join("\n");
+    const salvaged = salvageTruncatedSummary(xml);
+    expect(salvaged).toBeDefined();
+    expect(salvaged).toContain("</overall_goal>");
+    expect(salvaged).not.toContain("<next_steps>");
+    expect(salvaged).not.toContain("<!--");
+    expect(salvaged).toContain("</overall_goal>\n</state_snapshot>");
+  });
+
+  it("ignores a commented root close and still bounds the snapshot", () => {
+    const xml = [
+      "<state_snapshot>",
+      "<overall_goal>" + "goal ".repeat(120) + "</overall_goal>",
+      "<!-- </state_snapshot> -->",
+      "<next_steps>partial",
+    ].join("\n");
+    const salvaged = salvageTruncatedSummary(xml);
+    expect(salvaged).toBeDefined();
+    expect(salvaged).not.toContain("<!--");
+    expect(salvaged).not.toContain("<next_steps>");
+    expect(salvaged).toContain("</overall_goal>\n</state_snapshot>");
+  });
+
+  it("ignores markup inside CDATA when choosing the salvage boundary", () => {
+    const xml = [
+      "<state_snapshot>",
+      `<all_user_messages><![CDATA[literal </all_user_messages> text ${"x".repeat(600)}]]></all_user_messages>`,
+      "<next_steps>partial",
+    ].join("\n");
+    const salvaged = salvageTruncatedSummary(xml);
+    expect(salvaged).toBeDefined();
+    expect(salvaged).toContain("<![CDATA[literal </all_user_messages> text");
+    expect(salvaged).not.toContain("<next_steps>");
+    expect(salvaged).toContain("]]></all_user_messages>\n</state_snapshot>");
+  });
+
+  it("keeps a complete root whose comment mentions the closing tag", () => {
+    const xml = [
+      "<state_snapshot>",
+      "<overall_goal>" + "goal ".repeat(120) + "</overall_goal>",
+      "<!-- </state_snapshot> -->",
+      "<next_steps>run tests</next_steps>",
+      "</state_snapshot>",
+    ].join("\n");
+    const salvaged = salvageTruncatedSummary(xml);
+    expect(salvaged).toBeDefined();
+    expect(salvaged).toContain("<!-- </state_snapshot> -->");
+    expect(salvaged).toContain("</next_steps>\n</state_snapshot>");
   });
 
   it("rejects a length-stopped XML snapshot with no complete section", () => {

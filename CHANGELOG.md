@@ -204,7 +204,9 @@
   `<instruction chars="N">` entries, so instructions containing reserved
   markup (`<instruction>`, `</pinned-user-instructions>`) round-trip
   verbatim; anchors carry across compaction generations by parsing the
-  previous summary and are kept on the fallback path.
+  previous summary (legacy unversioned `<instruction>...</instruction>`
+  blocks are still read and rewritten length-delimited) and are kept on the
+  fallback path.
   `src/context/compaction.ts` adds `serializeToolResult` (head 2000 + tail
   500 with a single truncation marker, line-aware tail within a bounded
   backward window, results of 2500 characters or fewer untouched) used by
@@ -223,11 +225,12 @@
   for `<all_user_messages>`, `<files_and_code_sections>` and `<next_steps>`.
   `src/context/compaction-salvage.ts` salvages a length-stopped summary of
   at least 500 usable characters (`resolveSummarization`): XML
-  `<state_snapshot>` output is bounded to its last complete section element
-  and the root is closed (a partial final element or scratchpad-only
-  truncation falls back), while Markdown output drops its trailing `## `
-  section; tool calls in a summary are still rejected, and the result is
-  marked `summarySalvaged`. `CompactionResult` and the session `compaction`
+  `<state_snapshot>` output is tokenised (comments, CDATA, processing
+  instructions and declarations skipped), bounded to its last complete
+  section element and the root is closed (a partial final element or
+  scratchpad-only truncation falls back), while Markdown output drops its
+  trailing `## ` section; tool calls in a summary are still rejected, and
+  the result is marked `summarySalvaged`. `CompactionResult` and the session `compaction`
   entry record `pinnedAnchors` and `summarySalvaged`. Tests:
   `src/context/__tests__/compaction-fidelity.test.ts`,
   `src/cli/__tests__/compaction-config.test.ts` (plus updated

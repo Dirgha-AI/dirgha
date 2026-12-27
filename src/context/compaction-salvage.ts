@@ -8,10 +8,11 @@
  * still rejected: a summary is text, never an action.
  *
  * The summariser prompt asks for a `<state_snapshot>` XML document, so the
- * primary salvage path bounds the output to the last complete section element
- * and closes the root element; a partial final element is never kept. A
- * Markdown-formatted response (a model that ignored the XML prompt) falls
- * back to dropping its trailing `## ` section.
+ * primary salvage path tokenises the XML (skipping comments, CDATA,
+ * processing instructions and declarations), bounds the output to the last
+ * complete section element and closes the root element; a partial final
+ * element is never kept. A Markdown-formatted response (a model that ignored
+ * the XML prompt) falls back to dropping its trailing `## ` section.
  */
 
 /** Minimum usable length for a summary salvaged from a length stop. */
@@ -34,12 +35,73 @@ const XML_SECTION_TAGS = [
   "next_steps",
 ] as const;
 
+const SECTION_TAGS = new Set<string>(XML_SECTION_TAGS);
+
+const XML_TAG_RE = /^<\s*(\/?)\s*([A-Za-z_][\w:.-]*)([^>]*?)(\/?)>/;
+
+interface XmlTagToken {
+  kind: "open" | "close" | "self";
+  name: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Tokenise XML start/end/self-closing tags while skipping comments, CDATA
+ * sections, processing instructions and declarations, so markup-looking text
+ * inside them never moves a salvage boundary.
+ */
+function xmlTagTokens(text: string): XmlTagToken[] {
+  const tokens: XmlTagToken[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const lt = text.indexOf("<", i);
+    if (lt < 0) break;
+    if (text.startsWith("<!--", lt)) {
+      const end = text.indexOf("-->", lt + 4);
+      i = end < 0 ? text.length : end + 3;
+      continue;
+    }
+    if (text.startsWith("<![CDATA[", lt)) {
+      const end = text.indexOf("]]>", lt + 9);
+      i = end < 0 ? text.length : end + 3;
+      continue;
+    }
+    if (text.startsWith("<?", lt)) {
+      const end = text.indexOf("?>", lt + 2);
+      i = end < 0 ? text.length : end + 2;
+      continue;
+    }
+    if (text.startsWith("<!", lt)) {
+      const end = text.indexOf(">", lt + 2);
+      i = end < 0 ? text.length : end + 1;
+      continue;
+    }
+    const match = XML_TAG_RE.exec(text.slice(lt));
+    if (!match) {
+      i = lt + 1;
+      continue;
+    }
+    const raw = match[0];
+    const closing = match[1] === "/";
+    const selfClosing = match[4] === "/";
+    tokens.push({
+      kind: closing ? "close" : selfClosing ? "self" : "open",
+      name: match[2] ?? "",
+      start: lt,
+      end: lt + raw.length,
+    });
+    i = lt + raw.length;
+  }
+  return tokens;
+}
+
 function looksLikeXmlSnapshot(text: string): boolean {
-  return (
-    text.includes(SNAPSHOT_OPEN) ||
-    text.includes("<scratchpad>") ||
-    XML_SECTION_TAGS.some((tag) => text.includes(`<${tag}>`))
-  );
+  for (const token of xmlTagTokens(text)) {
+    if (token.name === "state_snapshot" || token.name === "scratchpad") return true;
+    if (SECTION_TAGS.has(token.name)) return true;
+  }
+  return false;
 }
 
 /**
@@ -47,35 +109,55 @@ function looksLikeXmlSnapshot(text: string): boolean {
  * element and close the root. Returns undefined when no section completed
  * (e.g. the truncation happened inside the first section or inside the
  * scratchpad), so the caller falls back instead of keeping a partial element.
+ * Comments, CDATA and declarations are skipped by the tokenizer, so
+ * markup-looking text inside them cannot move the boundary.
  */
 function salvageXmlSnapshot(text: string): string | undefined {
-  const rootOpen = text.indexOf(SNAPSHOT_OPEN);
-  let start = rootOpen;
-  if (start < 0) {
-    for (const tag of XML_SECTION_TAGS) {
-      const idx = text.indexOf(`<${tag}>`);
-      if (idx >= 0 && (start < 0 || idx < start)) start = idx;
-    }
-  }
-  if (start < 0) return undefined;
-
-  const rootClose = text.indexOf(SNAPSHOT_CLOSE, start);
-  if (rootClose >= 0) {
-    return text.slice(start, rootClose + SNAPSHOT_CLOSE.length).trimEnd();
-  }
-
+  const tokens = xmlTagTokens(text);
+  let rootOpen: XmlTagToken | undefined;
+  let rootClose: XmlTagToken | undefined;
+  let firstSectionOpen: XmlTagToken | undefined;
+  const openSections: string[] = [];
   let lastCompleteEnd = -1;
-  for (const tag of XML_SECTION_TAGS) {
-    const close = `</${tag}>`;
-    const idx = text.lastIndexOf(close);
-    if (idx >= 0 && idx + close.length > lastCompleteEnd) {
-      lastCompleteEnd = idx + close.length;
+
+  for (const token of tokens) {
+    if (token.name === "state_snapshot") {
+      if (token.kind === "open" && !rootOpen) {
+        rootOpen = token;
+      } else if (token.kind === "close" && rootOpen && !rootClose) {
+        rootClose = token;
+        break;
+      }
+      continue;
+    }
+    if (!SECTION_TAGS.has(token.name)) continue;
+    if (token.kind === "self") {
+      if (!firstSectionOpen) firstSectionOpen = token;
+      lastCompleteEnd = token.end;
+    } else if (token.kind === "open") {
+      if (!firstSectionOpen) firstSectionOpen = token;
+      openSections.push(token.name);
+    } else {
+      const idx = openSections.lastIndexOf(token.name);
+      if (idx >= 0) {
+        openSections.splice(idx);
+        lastCompleteEnd = token.end;
+      }
     }
   }
-  if (lastCompleteEnd <= start) return undefined;
 
+  if (rootClose) {
+    if (rootOpen) return text.slice(rootOpen.start, rootClose.end).trimEnd();
+    if (!firstSectionOpen) return undefined;
+    const body = text.slice(firstSectionOpen.start, rootClose.start).trimEnd();
+    return `${SNAPSHOT_OPEN}\n${body}\n${SNAPSHOT_CLOSE}`;
+  }
+
+  const start = rootOpen?.start ?? firstSectionOpen?.start;
+  if (start === undefined) return undefined;
+  if (lastCompleteEnd <= start) return undefined;
   const body = text.slice(start, lastCompleteEnd).trimEnd();
-  return rootOpen >= 0
+  return rootOpen
     ? `${body}\n${SNAPSHOT_CLOSE}`
     : `${SNAPSHOT_OPEN}\n${body}\n${SNAPSHOT_CLOSE}`;
 }

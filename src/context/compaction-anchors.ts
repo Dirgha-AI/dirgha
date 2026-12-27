@@ -52,9 +52,40 @@ export function extractPinnedUserMessages(
 }
 
 /**
+ * Parse anchors written by the earlier unversioned format
+ * (`<instruction>...</instruction>`). Used only as a fallback when a summary
+ * carries no length-delimited entries, so anchors persisted before the format
+ * upgrade survive the next compaction; new summaries are always written
+ * length-delimited.
+ */
+function parseLegacyPinnedAnchors(previousSummary: string): string[] {
+  const openIndex = previousSummary.indexOf(PINNED_BLOCK_OPEN);
+  if (openIndex < 0) return [];
+  const closeIndex = previousSummary.indexOf(
+    PINNED_BLOCK_CLOSE,
+    openIndex + PINNED_BLOCK_OPEN.length,
+  );
+  if (closeIndex < 0) return [];
+  const block = previousSummary.slice(
+    openIndex + PINNED_BLOCK_OPEN.length,
+    closeIndex,
+  );
+  const anchors: string[] = [];
+  for (const match of block.matchAll(/<instruction>([\s\S]*?)<\/instruction>/g)) {
+    const text = (match[1] ?? "").trim();
+    if (text.length > 0 && text.length <= PINNED_ANCHOR_MAX_CHARS) {
+      anchors.push(text);
+    }
+  }
+  return anchors;
+}
+
+/**
  * Parse anchors persisted by a previous compaction. Each entry is read by its
  * declared character count, so reserved markup inside the anchor text is
- * returned verbatim and never terminates the block early.
+ * returned verbatim and never terminates the block early. Summaries written
+ * before the length-delimited format fall back to the unversioned
+ * `<instruction>...</instruction>` parser.
  */
 export function parsePinnedAnchors(previousSummary: string | undefined): string[] {
   if (!previousSummary) return [];
@@ -84,7 +115,8 @@ export function parsePinnedAnchors(previousSummary: string | undefined): string[
     }
     cursor = textEnd + INSTRUCTION_CLOSE.length;
   }
-  return anchors;
+  if (anchors.length > 0) return anchors;
+  return parseLegacyPinnedAnchors(previousSummary);
 }
 
 /**
