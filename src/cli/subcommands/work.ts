@@ -10,6 +10,12 @@
  *   dirgha work start <id> [--base main] [--out <plan.json>] [--apply] [--json]
  *   dirgha work link <id> --pr <number> [--apply] [--json]
  *   dirgha work comment <id> --message <text> [--json]
+ *   dirgha work decide <id> --decision allow|deny|indeterminate|escalate
+ *                   --reason-code <code> [--rationale <text>]
+ *                   [--proposed-action <text>] [--actor <name>] [--action-id <id>]
+ *                   [--key <private.pem> --key-id <id>] [--json]
+ *   dirgha work decisions [--item <id>] [--decision <d>] [--verify]
+ *                   [--public-key <public.pem>] [--json]
  *   dirgha work providers [--json]
  *
  * `start` and `link` are dry-run by default: they print the branch/plan or
@@ -18,19 +24,30 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { mkdir, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { stdout, stderr } from 'node:process';
 import type { Subcommand, SubcommandCtx } from './index.js';
 import { parseFlags } from '../flags.js';
 import { execCommandRunner, type CommandRunner } from '../../git/runner.js';
+import { EvidenceLedger, evidenceLedgerPath } from '../../evidence/index.js';
+import { getOrCreateAuditKeyPair } from '../../gateway/audit/audit-keypair.js';
+import type { Decision } from '../../modules/decisions.js';
 import {
+  WORK_DECISION_VALUES,
   WORK_ITEM_STATUSES,
   branchNameForWorkItem,
   createWorkItemProvider,
   providerForRef,
+  listWorkDecisions,
+  recordWorkDecision,
+  verifyWorkDecisions,
+  workDecisionSummary,
   workItemFileStem,
   workItemToMarkdown,
+  type WorkDecisionKey,
+  type WorkDecisionVerification,
   type WorkItem,
   type WorkItemSource,
   type WorkItemStatus,
@@ -57,6 +74,17 @@ Commands:
       Comment the PR link on the work item and move it to in_review.
       Dry-run by default; --apply writes to the provider.
   comment <id> --message <text> [--provider ...] [--repo ...] [--json]
+  decide <id> --decision allow|deny|indeterminate|escalate --reason-code <code>
+         [--rationale <text>] [--proposed-action <text>] [--actor <name>]
+         [--action-id <id>] [--provider ...] [--repo ...]
+         [--key <private.pem> --key-id <id>] [--json]
+      Record a signed, offline-verifiable work decision receipt
+      (dirgha.decision-receipt/1) in the workspace evidence ledger. Uses the
+      workspace audit key unless --key and --key-id are supplied.
+  decisions [--item <id>] [--decision <d>] [--verify]
+            [--public-key <public.pem>] [--json]
+      List recorded work decisions; --verify checks every receipt against
+      --public-key (or the workspace audit key) and exits 1 on any failure.
   providers [--json]
 
 Options:
@@ -267,6 +295,99 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     return 0;
   }
 
+  async function runDecide(
+    positionals: string[],
+    flags: Record<string, string | boolean>,
+    cwd: string,
+  ): Promise<number> {
+    const ref = positionals[0];
+    if (!ref) throw new Error('work decide requires a work item id.');
+    const decisionRaw = typeof flags.decision === 'string' ? flags.decision.toUpperCase() : '';
+    if (!WORK_DECISION_VALUES.includes(decisionRaw as Decision)) {
+      throw new Error(`work decide requires --decision ${WORK_DECISION_VALUES.join('|').toLowerCase()}.`);
+    }
+    const reasonCode = typeof flags['reason-code'] === 'string' ? flags['reason-code'] : '';
+    if (!reasonCode.trim()) throw new Error('work decide requires --reason-code <code>.');
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), {
+      cwd,
+      repo: typeof flags.repo === 'string' ? flags.repo : undefined,
+      runner,
+    });
+    const item = await provider.get(id);
+    const actionId =
+      typeof flags['action-id'] === 'string' && flags['action-id'].trim()
+        ? flags['action-id']
+        : `work.decision:${item.id}:${randomUUID().slice(0, 8)}`;
+    let key: WorkDecisionKey;
+    if (typeof flags.key === 'string' && typeof flags['key-id'] === 'string') {
+      key = { privateKey: await readFile(flags.key, 'utf8'), keyId: flags['key-id'] };
+    } else {
+      const keyPair = getOrCreateAuditKeyPair(cwd);
+      key = { privateKey: keyPair.privateKey, keyId: `dirgha-cli:${keyPair.pubKeyHex.slice(0, 16)}` };
+    }
+    const ledger = new EvidenceLedger(evidenceLedgerPath(cwd));
+    const receipt = await recordWorkDecision(
+      ledger,
+      {
+        actionId,
+        workItemId: item.id,
+        decision: decisionRaw as Decision,
+        reasonCode,
+        rationale: typeof flags.rationale === 'string' ? flags.rationale : undefined,
+        proposedAction: typeof flags['proposed-action'] === 'string' ? flags['proposed-action'] : item.title,
+        actor: typeof flags.actor === 'string' ? flags.actor : 'dirgha',
+      },
+      key,
+    );
+    const summary = workDecisionSummary(receipt);
+    if (flags.json) stdout.write(`${JSON.stringify({ receipt, summary }, null, 2)}\n`);
+    else {
+      stdout.write(
+        `Recorded ${summary.decision} for ${summary.workItemId} (${summary.reasonCode}) — receipt ${summary.receiptId ?? 'unsigned'} signed by ${summary.keyId ?? 'unknown'}\n`,
+      );
+    }
+    return 0;
+  }
+
+  async function runDecisions(flags: Record<string, string | boolean>, cwd: string): Promise<number> {
+    const decisionFilter = typeof flags.decision === 'string' ? flags.decision.toUpperCase() : undefined;
+    if (decisionFilter && !WORK_DECISION_VALUES.includes(decisionFilter as Decision)) {
+      throw new Error(`--decision must be one of ${WORK_DECISION_VALUES.join(', ')}.`);
+    }
+    const ledger = new EvidenceLedger(evidenceLedgerPath(cwd));
+    const receipts = await listWorkDecisions(ledger, {
+      workItemId: typeof flags.item === 'string' ? flags.item : undefined,
+      decision: decisionFilter as Decision | undefined,
+    });
+    const summaries = receipts.map(workDecisionSummary);
+    let verification: WorkDecisionVerification | undefined;
+    if (flags.verify === true) {
+      const publicKey =
+        typeof flags['public-key'] === 'string'
+          ? await readFile(flags['public-key'], 'utf8')
+          : getOrCreateAuditKeyPair(cwd).publicKey;
+      verification = verifyWorkDecisions(receipts, publicKey);
+    }
+    if (flags.json) {
+      stdout.write(`${JSON.stringify({ decisions: summaries, ...(verification ? { verification } : {}) }, null, 2)}\n`);
+    } else {
+      if (summaries.length === 0) stdout.write('No work decisions recorded.\n');
+      for (const summary of summaries) {
+        stdout.write(
+          `${summary.issuedAt}  ${summary.decision.padEnd(13)} ${summary.workItemId ?? '?'}  ${summary.reasonCode}${summary.rationale ? ` — ${summary.rationale}` : ''}\n`,
+        );
+      }
+      if (verification) {
+        stdout.write(
+          verification.ok
+            ? `Verified ${verification.verified} decision receipt(s).\n`
+            : `Verification failed: ${verification.failures.length} of ${summaries.length} receipt(s) invalid.\n`,
+        );
+      }
+    }
+    return verification && !verification.ok ? 1 : 0;
+  }
+
   function runProviders(flags: Record<string, string | boolean>): number {
     const providers = [
       { source: 'local', configured: true, detail: '.dirgha/work/items.json' },
@@ -311,6 +432,10 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
             return await runLink(positionals.slice(1), flags, cwd);
           case 'comment':
             return await runComment(positionals.slice(1), flags, cwd);
+          case 'decide':
+            return await runDecide(positionals.slice(1), flags, cwd);
+          case 'decisions':
+            return await runDecisions(flags, cwd);
           case 'providers':
             return runProviders(flags);
           default:
