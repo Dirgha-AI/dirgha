@@ -4,6 +4,26 @@
 
 ### Security
 
+- **Open-source security audit fixes: control-plane Host header crash, Helm
+  chart render, cargo-deny policy and vendored mcp pin.**
+  A malformed `Host` header (for example `Host: [::1]' UNION SELECT '`) no
+  longer throws `TypeError: Invalid URL` and exits the control plane:
+  `packages/control-plane/src/app.ts` wraps URL construction in a try/catch
+  and answers `400 invalid_request`, and `packages/control-plane/src/server.ts`
+  attaches a `.catch()` to `app.handle` so an unexpected rejection is logged
+  and answered with `500 internal_error` instead of an unhandled rejection.
+  Tests: `packages/control-plane/test/host-header.test.ts` (raw socket against
+  the test server and the real `startServer` entrypoint). The enterprise Helm
+  chart renders again after splitting the invalid
+  `{{- else $name := ... }}` in
+  `deploy/helm/dirgha/templates/_helpers.tpl`; a new `Helm chart` workflow
+  runs `helm lint` and `helm template` with the default and enterprise values.
+  `deny.toml` is migrated to the cargo-deny 0.22.3 v2 advisories schema
+  (`yanked = "deny"`, `unsound = "all"`, `unmaintained = "all"`) and a new
+  `Cargo deny` workflow runs `cargo deny check` on the root workspace. The
+  vendored `mcp-builder` skill requires `mcp>=1.28.1,<2` (was `mcp>=1.1.0`,
+  which carried 10 advisories). Fixes #513, #514, #516, #517.
+
 - **CLI audit sync is now opt-in, off by default, per gateway, and controlled by the telemetry toggle.**
   Previously, a logged-in CLI pushed each turn's audit records (tool, action,
   resource path, decision, masked inputs) to `https://api.dirgha.ai` (or
@@ -30,6 +50,27 @@
 
 ### Fixed
 
+- **Desktop first-run telemetry consent dialog is compact and its buttons stay clickable.**
+  The dialog used to open as a 720px-tall scrolling wall of the full event
+  catalog, scrolled to the bottom, with the two answers inside the scroll
+  area — at the default 1440×900 window and the 360×680 minimum it read as a
+  giant list and the buttons could sit out of view. It is now 520×270 at the
+  default window: title, the two-sentence explanation, the honest "no
+  endpoint configured" note, a "See the 4 events and what is never sent"
+  disclosure, and a pinned footer with **Keep usage data off** (default
+  focus) and **Share anonymous usage data**. The full event list and
+  exclusions open inside the scrolling body, so the footer never scrolls;
+  the dialog caps at 560px and fits 1152×720 (1440×900 at 125% scaling) and
+  360×680. Enter on the default focus keeps data off, Tab reaches opt-in,
+  Escape keeps data off, Shift+Tab reaches the disclosure. Tests:
+  `desktop/src/features/telemetry/TelemetryConsentPrompt.test.tsx` (footer
+  outside the scrolling body, disclosure closed by default, summary opens
+  without moving focus); recorded dry run
+  `desktop/scripts/telemetry-consent-dry-run.mjs` (100 checks across
+  1440×900, 1152×720, 1024×640, 360×680 and 360×560: in-viewport,
+  hit-test, raw mouse click, Enter/Tab/Escape, body-only scroll).
+  `desktop/bundle-budget.json` refreshed (`telemetryClient.css` 1.1 → 1.3 KB
+  gz; total gzip +0.0%).
 - **Packaging drift cleared and one canonical latency note.** `modules.manifest.json` and `docs/MODULES.md` now record Dirgha Guard 1.3.3 (tagged v1.3.3), Dirgha Scan 0.3.0 (package and Cargo workspace aligned; npm publish pending), Dirgha Computer Use 0.2.0, Dirgha Mail 0.1.1, Dirgha Health 0.2.2 and Dirgha Witness 0.1.0, with the PyPI name collisions (`hetu`, `abundance`, `savvy`) stated. `docs/compatibility/manifest-2026-12-27.json` records the tested combination. `docs/RELEASES.md` adds the separate-module install path, the module publish step and the record of the failed `v2.2.4`–`v2.2.7` publish runs. `bin/build-native.mjs` reads the version from `package.json` instead of a hardcoded 2.1.2. The `@dirgha/code` description now says the local scan engine is built in and the full Dirgha Scan engine is a separate module. `publish.yml` triggers on `v*` tags. `docs/validation/benchmarks/LATENCY.md` is the single canonical latency note: it separates the in-process `@dirgha/code` WASM gate (p50 7.57 µs allow, 7.61 µs deny) and TypeScript receipt verifier (p50 149.78 µs) from the in-process native Rust `lokahi-gate` microbenchmark (p50 0.581 µs), the subprocess per-decision row (p50 16.074 µs) and the end-to-end row, and states that no HTTP row is claimed.
 
 ### Added
