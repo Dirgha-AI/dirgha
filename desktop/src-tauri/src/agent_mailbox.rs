@@ -99,10 +99,11 @@ fn cli_executable_name() -> &'static str {
 
 /// Every bundled CLI filename on this platform, in resolution order.
 ///
-/// A prebuilt single-file CLI is `dirgha.exe` on Windows; the bundled Node CLI
-/// ships a `dirgha.cmd` shim there (Node 24 has no single-file SEA builder) and
-/// a `dirgha` shell script elsewhere. `CreateProcess` runs the `.cmd` by path,
-/// so both spawn through the same `Command::new`.
+/// A prebuilt single-file CLI is `dirgha.exe` on Windows (a Node SEA build or
+/// a native binary); the bundled Node CLI ships a `dirgha.cmd` shim there and
+/// a `dirgha` shell script elsewhere, and the npm install is a `dirgha.cmd`
+/// shim too. `CreateProcess` runs the `.cmd` by path, so both spawn through
+/// the same `Command::new`.
 fn cli_executable_names() -> &'static [&'static str] {
     if cfg!(windows) {
         &["dirgha.exe", "dirgha.cmd"]
