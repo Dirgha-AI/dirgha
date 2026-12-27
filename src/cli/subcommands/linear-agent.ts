@@ -287,7 +287,7 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
   return {
     name: 'linear-agent',
     description: 'Linear Agent platform webhook receiver (AgentSessionEvent, Agent Activity)',
-    async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
+    async run(argv: string[], _ctx: SubcommandCtx): Promise<number> {
       const { flags, positionals } = parseFlags(argv);
       if (flags.help === true || flags.h === true || positionals.length === 0) {
         stdout.write(HELP);
