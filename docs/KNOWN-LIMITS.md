@@ -5,27 +5,28 @@ listed here as covered by a proof-backed claim (checked by
 `dirgha demo --check`) should be read as out of scope until a proof ID says
 otherwise. [proof:G16.C7]
 
-Last reviewed against the repository: 25 December 2026.
+Last reviewed against the repository: 26 December 2026.
 
 ## Desktop RPC surface
 
-All 85 methods the desktop calls are implemented by the app server. The
+All 94 methods the desktop calls are implemented by the app server. The
 executable inventory (`python app_server/inventory_methods.py`, see
-[`docs/PROTOCOL.md`](PROTOCOL.md)) measured on 2026-12-25:
+[`docs/PROTOCOL.md`](PROTOCOL.md)) measured on 2026-12-26:
 
-- 127 quoted declared methods (plus the unquoted `initialize` / `shutdown`
+- 136 quoted declared methods (plus the unquoted `initialize` / `shutdown`
   lifecycle methods),
-- 85 detected called methods in non-test desktop sources,
-- 97 implemented app-server methods,
+- 94 detected called methods in non-test desktop sources,
+- 106 implemented app-server methods,
 - 0 detected called methods delegated to the pinned upstream app-server
   dispatcher,
 - 0 detected called methods explicitly unsupported,
 - 0 detected called methods missing a disposition,
 - 0 undeclared dispositions and 0 overlapping dispositions.
 
-The 24 Dirgha-local methods are artifact storage, browser proofs, plugins,
+The 33 Dirgha-local methods (including the 9 `marketplace/*` methods bridged by
+`app_server/marketplace.py`) are artifact storage, browser proofs, plugins,
 checkpoints, editor completion, `workflow/start`, the git panel/worktree reads,
-Savvy and telemetry consent. The 70 methods that used to delegate to the pinned upstream
+Savvy, telemetry consent and the marketplace bridge. The 70 methods that used to delegate to the pinned upstream
 app-server dispatcher are implemented in `app_server/rpc/` over the vendored
 core services (`app_server/_upstream/core`), with local parameter validation,
 error mapping and view rendering; `app_server/test_rpc_parity.py` checks them

@@ -76,13 +76,15 @@ types in the `dirgha-web` console's `controlPlaneContract.ts`. Contract deltas a
 additive and pasted into that file; no existing request or response shape is
 changed in place.
 
-**The caveat.** The desktop schema *source* is not in this tree. The generated
-`app-server.ts` is checked in, but there is no generator, no codegen script and
-no JSON Schema to regenerate it from, so a method can drift between the schema
-and the implementation with nothing failing. `docs/KNOWN-LIMITS.md` records the
-consequence: the contract defines 111 RPC methods, 4 of 16 sampled methods are
-implemented in the desktop server, and unimplemented states are labelled in the
-UI rather than filled with plausible data. Treat this as a gap, not a design.
+**The caveat.** The desktop schema is committed at
+`protocol/app-server.schema.json`, and `desktop/src/generated/app-server.ts` is
+generated from it by `desktop/scripts/generate-protocol.mjs`, guarded
+byte-for-byte by `npm run protocol:check` in CI. `docs/PROTOCOL.md` records the
+measured inventory (2026-12-26): 136 declared methods, 94 called by the
+desktop, 106 implemented in the app server, 0 delegated to the upstream
+dispatcher and 0 called methods without an implementation. The drift guards are
+`protocol:check`, `desktop/src/rpc/contract-inventory.test.ts` and
+`app_server/inventory_methods.py --check`.
 
 ## Data and evidence
 
