@@ -1,0 +1,141 @@
+{
+  "schema": "evidence.vulnerability-report/1",
+  "reportId": "VR-2026-12-27-001",
+  "createdAt": "2026-12-27T06:20:00Z",
+  "title": "Remote command execution through crafted workspace policy file",
+  "summary": "A crafted workspace policy file can trigger command execution during release verification; a fix is available in 2.2.9.",
+  "product": {
+    "name": "dirgha-fixture",
+    "version": "2.2.8"
+  },
+  "release": {
+    "releaseId": "rel-fixture-2026-12-26",
+    "releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254"
+  },
+  "affectedVersionRange": ">=2.0.0 <2.2.9",
+  "severity": "HIGH",
+  "exploitation": "ACTIVELY_EXPLOITED",
+  "track": "VULNERABILITY",
+  "reporter": {
+    "channel": "coordinated_disclosure",
+    "name": "Fixture Researcher",
+    "contact": "researcher@example.test",
+    "reference": "CD-2026-0042"
+  },
+  "owner": {
+    "identity": "psirt@example.test",
+    "role": "psirt_owner",
+    "keyId": "vulnerability-report-2026"
+  },
+  "reportedAt": "2026-12-27T06:00:00Z",
+  "awarenessAt": "2026-12-27T06:10:00Z",
+  "acknowledgment": {
+    "acknowledgedAt": "2026-12-27T06:30:00Z",
+    "acknowledgedBy": "psirt@example.test",
+    "note": "Acknowledged within 30 minutes of receipt."
+  },
+  "remediation": {
+    "fixedVersion": "2.2.9",
+    "remedyAvailableAt": "2026-12-27T08:20:00Z",
+    "workaround": "Disable the workspace policy auto-load flag until 2.2.9 is installed.",
+    "description": "Fixed in 2.2.9 by validating the policy file path and rejecting untrusted workspace policies."
+  },
+  "customerEvidenceRefs": [
+    "ev-customer-report",
+    "ev-customer-log"
+  ],
+  "customerImpact": "Two fixture customers reported the issue; logs confirm the crafted policy file was loaded on one host.",
+  "memberStates": [
+    "DE",
+    "FR"
+  ],
+  "notifications": [
+    {
+      "id": "notif-cra-early",
+      "stage": "early_warning",
+      "submittedAt": "2026-12-27T06:40:00Z",
+      "recipient": "CSIRT coordinator (fixture)",
+      "channel": "single reporting platform (fixture)",
+      "receiptRef": "evidence/notification-early.json",
+      "receiptDigest": "sha256:6a9676a2f21444ee5d036f04e9ee8adfab5f22fc4ce2a88feaa8fa3358d13174"
+    },
+    {
+      "id": "notif-cra-72h",
+      "stage": "notification_72h",
+      "submittedAt": "2026-12-27T09:00:00Z",
+      "recipient": "CSIRT coordinator (fixture)",
+      "channel": "single reporting platform (fixture)",
+      "receiptRef": "evidence/notification-72h.json",
+      "receiptDigest": "sha256:ff961d7ba0be8cec29c1722c0ce7a255db0b65e6c4a2cba14d1f79cb2430a325"
+    },
+    {
+      "id": "notif-cra-final",
+      "stage": "final",
+      "submittedAt": null
+    }
+  ],
+  "evidenceRefs": [
+    {
+      "id": "ev-release-dossier",
+      "kind": "release-dossier",
+      "digest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254",
+      "ref": "evidence/release-dossier.json"
+    },
+    {
+      "id": "ev-customer-report",
+      "kind": "customer-report",
+      "digest": "sha256:f82f92cb7202161c55c9b3cb5a760c4decb66e88ccc312d55d62fb411fcbe7c9",
+      "ref": "evidence/customer-report.json",
+      "description": "Customer-supplied vulnerability report and reproduction steps"
+    },
+    {
+      "id": "ev-customer-log",
+      "kind": "log",
+      "digest": "sha256:f17698a78f251968d623c28be5ae7581ded34e78a8df59e6d135b056040eff7b",
+      "ref": "evidence/customer-log.txt",
+      "description": "Customer host log showing the crafted policy file was loaded"
+    },
+    {
+      "id": "ev-scan",
+      "kind": "scan",
+      "digest": "sha256:60b208c9f0338b13559e39d3cad92a1fb5f9c8c24de73e54eadff39d5f38473d",
+      "ref": "evidence/scan.json"
+    },
+    {
+      "id": "ev-fix-commit",
+      "kind": "fix-commit",
+      "digest": "sha256:5586cb6fc24a30219ee8ba6fc30a2856cdbaa6ec607c3b4f6af20a3a0141d7c4",
+      "ref": "evidence/fix-commit.json"
+    },
+    {
+      "id": "ev-test-report",
+      "kind": "test-report",
+      "digest": "sha256:81e247d3068617f536fbf2087ad00b1b92a261d06b02032b2849a155594771d9",
+      "ref": "evidence/test-report.json"
+    },
+    {
+      "id": "ev-support-period",
+      "kind": "support-period",
+      "digest": "sha256:cd457f71789c6d34fc0075983a81951c2866e7b36a78ddef9f93b9411bb39dfa",
+      "ref": "evidence/support-period.json"
+    },
+    {
+      "id": "ev-advisory",
+      "kind": "advisory",
+      "digest": "sha256:1736bea90323e4c9fc702383d8e1fa2f4302345d6a112b7d7e1c2c7e54913f14",
+      "ref": "evidence/advisory.json"
+    }
+  ],
+  "unknowns": [],
+  "support": {
+    "supportPeriodId": "SUP-2026-001",
+    "supportEnd": "2031-01-01T00:00:00Z",
+    "status": "IN_SUPPORT",
+    "flagged": false
+  },
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "untrusted-vulnerability-key",
+    "value": "xb0FL8UQvyKuIe-3k62WKeNRLgsDvQYIs8FA5jVHNfW4AoRzR5Fom-VeYVuiHmtT_C5Qb6rnPEZkP36ywExnCw"
+  }
+}

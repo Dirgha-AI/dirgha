@@ -1,0 +1,31 @@
+{
+  "schema": "evidence.support-period/1",
+  "supportPeriodId": "SUP-2026-001",
+  "createdAt": "2026-12-01T00:00:00Z",
+  "product": {
+    "name": "dirgha-fixture",
+    "version": "2.2.8"
+  },
+  "supportStart": "2026-01-01T00:00:00Z",
+  "supportEnd": "2031-01-01T00:00:00Z",
+  "updateChannel": {
+    "name": "stable",
+    "url": "https://updates.example.test/dirgha",
+    "instructions": "Install security updates through the stable channel."
+  },
+  "endOfSupportNotice": {
+    "issuedAt": "2026-12-01T00:00:00Z",
+    "summary": "Security updates for dirgha-fixture 2.2.x are provided until 2031-01-01.",
+    "url": "https://example.test/support-policy"
+  },
+  "owner": {
+    "identity": "psirt@example.test",
+    "role": "psirt_owner",
+    "keyId": "support-period-2026"
+  },
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "support-period-2026",
+    "value": "GLzjc9xDVKgj2sNM4x1rjTKlT7lHZMmr-rlwue-UERwo3HVCfIuKnDbpDwRGd4gYbKBh3dIcfegEVJEyMAYHBQ"
+  }
+}

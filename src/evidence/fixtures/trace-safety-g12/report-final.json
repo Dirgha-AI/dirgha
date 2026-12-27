@@ -1,0 +1,227 @@
+{
+  "schema": "evidence.cra-report-pack/1",
+  "reportId": "VR-2026-12-27-001",
+  "stage": "final",
+  "generatedAt": "2026-12-27T10:00:00Z",
+  "status": "DRAFT",
+  "externalFiling": false,
+  "legal_conformance": "NOT_ASSESSED",
+  "deadline": {
+    "id": "CRA:final",
+    "regime": "CRA",
+    "stage": "final",
+    "label": "CRA vulnerability final report",
+    "citation": "CRA Art. 14(2)(c)",
+    "rule": "Final report no later than 14 days after a corrective or mitigating measure is available.",
+    "anchor": "remedy_available",
+    "anchorAt": "2026-12-27T08:20:00Z",
+    "dueAt": "2027-01-10T08:20:00Z",
+    "extendedDueAt": null,
+    "warningAt": "2027-01-09T08:20:00Z",
+    "submittedAt": null,
+    "status": "PENDING",
+    "remainingMs": 1203600000
+  },
+  "fields": [
+    {
+      "id": "1.1",
+      "label": "Vulnerability report reference",
+      "path": "reportId",
+      "value": "VR-2026-12-27-001",
+      "required": true
+    },
+    {
+      "id": "1.2",
+      "label": "Product name",
+      "path": "product.name",
+      "value": "dirgha-fixture",
+      "required": true
+    },
+    {
+      "id": "1.3",
+      "label": "Product version",
+      "path": "product.version",
+      "value": "2.2.8",
+      "required": true
+    },
+    {
+      "id": "1.4",
+      "label": "Release identifier",
+      "path": "release.releaseId",
+      "value": "rel-fixture-2026-12-26",
+      "required": true
+    },
+    {
+      "id": "1.5",
+      "label": "Release dossier digest",
+      "path": "release.releaseDigest",
+      "value": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254",
+      "required": true
+    },
+    {
+      "id": "1.6",
+      "label": "Affected version range",
+      "path": "affectedVersionRange",
+      "value": ">=2.0.0 <2.2.9",
+      "required": true
+    },
+    {
+      "id": "1.7",
+      "label": "Severity",
+      "path": "severity",
+      "value": "HIGH",
+      "required": true
+    },
+    {
+      "id": "1.8",
+      "label": "Exploitation status",
+      "path": "exploitation",
+      "value": "ACTIVELY_EXPLOITED",
+      "required": true
+    },
+    {
+      "id": "1.9",
+      "label": "Reporting track",
+      "path": "track",
+      "value": "VULNERABILITY",
+      "required": true
+    },
+    {
+      "id": "1.10",
+      "label": "Reporter channel",
+      "path": "reporter.channel",
+      "value": "coordinated_disclosure",
+      "required": true
+    },
+    {
+      "id": "1.11",
+      "label": "Owner",
+      "path": "owner.identity",
+      "value": "psirt@example.test",
+      "required": true
+    },
+    {
+      "id": "1.12",
+      "label": "Reported at",
+      "path": "reportedAt",
+      "value": "2026-12-27T06:00:00Z",
+      "required": true
+    },
+    {
+      "id": "1.13",
+      "label": "Awareness at",
+      "path": "awarenessAt",
+      "value": "2026-12-27T06:10:00Z",
+      "required": true
+    },
+    {
+      "id": "1.14",
+      "label": "Evidence refs",
+      "path": "evidenceRefs",
+      "value": [
+        "ev-release-dossier",
+        "ev-customer-report",
+        "ev-customer-log",
+        "ev-scan",
+        "ev-fix-commit",
+        "ev-test-report",
+        "ev-support-period",
+        "ev-advisory"
+      ],
+      "required": true
+    },
+    {
+      "id": "1.15",
+      "label": "Support status",
+      "path": "support.status",
+      "value": "IN_SUPPORT",
+      "required": true
+    },
+    {
+      "id": "1.16",
+      "label": "Support period end",
+      "path": "support.supportEnd",
+      "value": "2031-01-01T00:00:00Z",
+      "required": false
+    },
+    {
+      "id": "3.1",
+      "label": "Description of the vulnerability, including severity and impact",
+      "path": "summary",
+      "value": "A crafted workspace policy file can trigger command execution during release verification; a fix is available in 2.2.9.",
+      "required": true
+    },
+    {
+      "id": "3.2",
+      "label": "Acknowledgment at",
+      "path": "acknowledgment.acknowledgedAt",
+      "value": "2026-12-27T06:30:00Z",
+      "required": true
+    },
+    {
+      "id": "3.3",
+      "label": "Corrective or mitigating measure available at",
+      "path": "remediation.remedyAvailableAt",
+      "value": "2026-12-27T08:20:00Z",
+      "required": true
+    },
+    {
+      "id": "3.4",
+      "label": "Security update or other corrective measure",
+      "path": "remediation",
+      "value": "Fixed in 2.2.9 by validating the policy file path and rejecting untrusted workspace policies.",
+      "required": true
+    },
+    {
+      "id": "3.5",
+      "label": "Fixed version",
+      "path": "remediation.fixedVersion",
+      "value": "2.2.9",
+      "required": false
+    },
+    {
+      "id": "3.6",
+      "label": "Workaround",
+      "path": "remediation.workaround",
+      "value": "Disable the workspace policy auto-load flag until 2.2.9 is installed.",
+      "required": false
+    },
+    {
+      "id": "3.7",
+      "label": "Customer evidence refs",
+      "path": "customerEvidenceRefs",
+      "value": [
+        "ev-customer-report",
+        "ev-customer-log"
+      ],
+      "required": true
+    },
+    {
+      "id": "3.8",
+      "label": "Customer impact and affected-customer evidence",
+      "path": "customerImpact",
+      "value": "Two fixture customers reported the issue; logs confirm the crafted policy file was loaded on one host.",
+      "required": true
+    },
+    {
+      "id": "3.9",
+      "label": "Member States where the product was made available",
+      "path": "memberStates",
+      "value": [
+        "DE",
+        "FR"
+      ],
+      "required": false
+    }
+  ],
+  "unknowns": [],
+  "missingFields": [],
+  "complete": true,
+  "draftText": "DRAFT — NOT FILED — legal_conformance: NOT_ASSESSED\nCRA vulnerability report pack — Final report\nReport: VR-2026-12-27-001\nStage: final\nStatus: DRAFT\nExternal filing: false (no automatic filing; the accountable owner files manually through the single reporting platform)\nGenerated at: 2026-12-27T10:00:00Z\nDeadline: CRA vulnerability final report — due 2027-01-10T08:20:00Z (PENDING; CRA Art. 14(2)(c))\nComplete: true\nMissing required fields: (none)\n\nFields:\n  [1.1] Vulnerability report reference: VR-2026-12-27-001\n  [1.2] Product name: dirgha-fixture\n  [1.3] Product version: 2.2.8\n  [1.4] Release identifier: rel-fixture-2026-12-26\n  [1.5] Release dossier digest: sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254\n  [1.6] Affected version range: &gt;=2.0.0 &lt;2.2.9\n  [1.7] Severity: HIGH\n  [1.8] Exploitation status: ACTIVELY_EXPLOITED\n  [1.9] Reporting track: VULNERABILITY\n  [1.10] Reporter channel: coordinated_disclosure\n  [1.11] Owner: psirt@example.test\n  [1.12] Reported at: 2026-12-27T06:00:00Z\n  [1.13] Awareness at: 2026-12-27T06:10:00Z\n  [1.14] Evidence refs: ev-release-dossier, ev-customer-report, ev-customer-log, ev-scan, ev-fix-commit, ev-test-report, ev-support-period, ev-advisory\n  [1.15] Support status: IN_SUPPORT\n  [1.16] Support period end: 2031-01-01T00:00:00Z\n  [3.1] Description of the vulnerability, including severity and impact: A crafted workspace policy file can trigger command execution during release verification; a fix is available in 2.2.9.\n  [3.2] Acknowledgment at: 2026-12-27T06:30:00Z\n  [3.3] Corrective or mitigating measure available at: 2026-12-27T08:20:00Z\n  [3.4] Security update or other corrective measure: Fixed in 2.2.9 by validating the policy file path and rejecting untrusted workspace policies.\n  [3.5] Fixed version: 2.2.9\n  [3.6] Workaround: Disable the workspace policy auto-load flag until 2.2.9 is installed.\n  [3.7] Customer evidence refs: ev-customer-report, ev-customer-log\n  [3.8] Customer impact and affected-customer evidence: Two fixture customers reported the issue; logs confirm the crafted policy file was loaded on one host.\n  [3.9] Member States where the product was made available: DE, FR\n\nUnknowns:\n  (none)\n\nLimitations:\n  - Draft content only; no external filing, no legal conformance or certification claim.\n  - Unknown fields are preserved and prevent complete=true until supplied.\n  - Missing customer evidence blocks the final report; the vulnerability is never auto-marked not affected.\n",
+  "draftHtml": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>DRAFT — CRA vulnerability report pack — Final report</title>\n</head>\n<body>\n<h1>DRAFT — CRA vulnerability report pack — Final report</h1>\n<p><strong>Status:</strong> DRAFT — not filed. External filing: false. Legal conformance: NOT_ASSESSED.</p>\n<p><strong>Report:</strong> VR-2026-12-27-001 · <strong>Stage:</strong> final · <strong>Generated at:</strong> 2026-12-27T10:00:00Z</p>\n<p><strong>Deadline:</strong> CRA vulnerability final report — due 2027-01-10T08:20:00Z (PENDING; CRA Art. 14(2)(c))</p>\n<p><strong>Complete:</strong> true · <strong>Missing required fields:</strong> (none)</p>\n<table>\n<thead><tr><th>Field</th><th>Label</th><th>Value</th><th>Requirement</th></tr></thead>\n<tbody>\n<tr><td>1.1</td><td>Vulnerability report reference</td><td>VR-2026-12-27-001</td><td>required</td></tr>\n<tr><td>1.2</td><td>Product name</td><td>dirgha-fixture</td><td>required</td></tr>\n<tr><td>1.3</td><td>Product version</td><td>2.2.8</td><td>required</td></tr>\n<tr><td>1.4</td><td>Release identifier</td><td>rel-fixture-2026-12-26</td><td>required</td></tr>\n<tr><td>1.5</td><td>Release dossier digest</td><td>sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254</td><td>required</td></tr>\n<tr><td>1.6</td><td>Affected version range</td><td>&gt;=2.0.0 &lt;2.2.9</td><td>required</td></tr>\n<tr><td>1.7</td><td>Severity</td><td>HIGH</td><td>required</td></tr>\n<tr><td>1.8</td><td>Exploitation status</td><td>ACTIVELY_EXPLOITED</td><td>required</td></tr>\n<tr><td>1.9</td><td>Reporting track</td><td>VULNERABILITY</td><td>required</td></tr>\n<tr><td>1.10</td><td>Reporter channel</td><td>coordinated_disclosure</td><td>required</td></tr>\n<tr><td>1.11</td><td>Owner</td><td>psirt@example.test</td><td>required</td></tr>\n<tr><td>1.12</td><td>Reported at</td><td>2026-12-27T06:00:00Z</td><td>required</td></tr>\n<tr><td>1.13</td><td>Awareness at</td><td>2026-12-27T06:10:00Z</td><td>required</td></tr>\n<tr><td>1.14</td><td>Evidence refs</td><td>ev-release-dossier, ev-customer-report, ev-customer-log, ev-scan, ev-fix-commit, ev-test-report, ev-support-period, ev-advisory</td><td>required</td></tr>\n<tr><td>1.15</td><td>Support status</td><td>IN_SUPPORT</td><td>required</td></tr>\n<tr><td>1.16</td><td>Support period end</td><td>2031-01-01T00:00:00Z</td><td>optional</td></tr>\n<tr><td>3.1</td><td>Description of the vulnerability, including severity and impact</td><td>A crafted workspace policy file can trigger command execution during release verification; a fix is available in 2.2.9.</td><td>required</td></tr>\n<tr><td>3.2</td><td>Acknowledgment at</td><td>2026-12-27T06:30:00Z</td><td>required</td></tr>\n<tr><td>3.3</td><td>Corrective or mitigating measure available at</td><td>2026-12-27T08:20:00Z</td><td>required</td></tr>\n<tr><td>3.4</td><td>Security update or other corrective measure</td><td>Fixed in 2.2.9 by validating the policy file path and rejecting untrusted workspace policies.</td><td>required</td></tr>\n<tr><td>3.5</td><td>Fixed version</td><td>2.2.9</td><td>optional</td></tr>\n<tr><td>3.6</td><td>Workaround</td><td>Disable the workspace policy auto-load flag until 2.2.9 is installed.</td><td>optional</td></tr>\n<tr><td>3.7</td><td>Customer evidence refs</td><td>ev-customer-report, ev-customer-log</td><td>required</td></tr>\n<tr><td>3.8</td><td>Customer impact and affected-customer evidence</td><td>Two fixture customers reported the issue; logs confirm the crafted policy file was loaded on one host.</td><td>required</td></tr>\n<tr><td>3.9</td><td>Member States where the product was made available</td><td>DE, FR</td><td>optional</td></tr>\n</tbody>\n</table>\n<h2>Unknowns</h2>\n<ul>\n<li>(none)</li>\n</ul>\n<p>Draft content only; no external filing, no legal conformance or certification claim. Missing customer evidence blocks the final report; the vulnerability is never auto-marked not affected.</p>\n</body>\n</html>\n",
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "cra-report-pack-2026",
+    "value": "21kYFxZ_Y-o24jj_HFeURgpGfLDFYGPWf7ZFU56XmjxnNTF5XqqduAObVZo5g_s3bf2Ga69zJQQpnynzl-qRBw"
+  }
+}
