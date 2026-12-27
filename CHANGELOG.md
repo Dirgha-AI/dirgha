@@ -125,8 +125,8 @@
   the failed check and the next step. The Tauri sidecar's `initialize`
   handshake times out at 15 s (was 45 s) with a `STARTUP_TIMEOUT` error, a
   **Retry** action and a pointer to Settings → General → Diagnostics; the
-  Python app-server writes a PID record, removes stale `*.lock` files only when
-  the recorded PID is dead, and turns SIGTERM/SIGINT into a clean shutdown that
+  Python app-server writes a PID record, removes stale SQLite lock files
+  (`*.migration.lock`, `*.application.lock`) only when the recorded PID is dead, and turns SIGTERM/SIGINT into a clean shutdown that
   releases its locks (`app_server/startup_locks.py`). Polish in the same pass:
   Savvy shows one install line instead of two, Usage data shows a local
   date/time, the Computer panel links to Settings → General → Computer use and
