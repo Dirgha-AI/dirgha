@@ -78,15 +78,20 @@ dirgha doctor
 A healthy `dirgha doctor` output looks like this:
 
 ```
-dirgha doctor
-  ✓ core         CLI runtime OK (v1.18.x)
-  ✓ sqlite        better-sqlite3 loaded — chat history and session search enabled
-  ✓ node          Node.js v22.x — supported
-  ✓ network       connectivity OK
-  ✓ config        ~/.dirgha/config.json found
+Ready — Dirgha is set up and you can start working.
+
+  Model provider  OpenRouter connected
+  Policy gate     On
+  Tools           Available
+  Workspace       Ready
+
+Next: dirgha
 ```
 
-If `sqlite` shows a warning instead of a checkmark, run `dirgha setup --features` to resolve it.
+If a line shows something missing, it includes the command that fixes it. Run
+`dirgha doctor --verbose` for the internal details. `dirgha setup --features`
+repairs optional native dependencies (SQLite for chat history and session
+search) if they failed to install.
 
 ## Common issues
 

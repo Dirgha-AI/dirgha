@@ -287,57 +287,376 @@ function doctorPaint(color, name, text) {
   return open ? `\u001b[${open}m${text}\u001b[${close}m` : text;
 }
 
-/** Colour token for one check status (PASS/FAIL/OPTIONAL) or overall status. */
-function doctorStatusColor(status) {
-  if (status === "PASS" || status === "HEALTHY" || status === "READY") return "green";
-  if (status === "FAIL" || status === "DEGRADED" || status === "BROKEN") return "red";
-  return "yellow";
+/** Display names for provider ids found in keys.json, keypool.json or env. */
+const PROVIDER_DISPLAY = {
+  openrouter: "OpenRouter",
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  gemini: "Google Gemini",
+  google: "Google Gemini",
+  "nvidia-nim": "NVIDIA NIM",
+  nvidia: "NVIDIA NIM",
+  deepseek: "DeepSeek",
+  groq: "Groq",
+  mistral: "Mistral",
+  fireworks: "Fireworks AI",
+  together: "Together AI",
+  xai: "xAI",
+  cerebras: "Cerebras",
+  deepinfra: "DeepInfra",
+  perplexity: "Perplexity",
+  cohere: "Cohere",
+  kimi: "Kimi (Moonshot)",
+  zai: "Z.AI / GLM",
+  glm: "Z.AI / GLM",
+};
+
+const PROVIDER_ENV_ORDER = [
+  ["OPENROUTER_API_KEY", "openrouter"],
+  ["ANTHROPIC_API_KEY", "anthropic"],
+  ["OPENAI_API_KEY", "openai"],
+  ["GEMINI_API_KEY", "gemini"],
+  ["GOOGLE_API_KEY", "gemini"],
+  ["NVIDIA_API_KEY", "nvidia-nim"],
+  ["DEEPSEEK_API_KEY", "deepseek"],
+  ["GROQ_API_KEY", "groq"],
+  ["MISTRAL_API_KEY", "mistral"],
+  ["FIREWORKS_API_KEY", "fireworks"],
+  ["TOGETHER_API_KEY", "together"],
+  ["XAI_API_KEY", "xai"],
+  ["CEREBRAS_API_KEY", "cerebras"],
+  ["DEEPINFRA_API_KEY", "deepinfra"],
+  ["PERPLEXITY_API_KEY", "perplexity"],
+  ["COHERE_API_KEY", "cohere"],
+  ["KIMI_API_KEY", "kimi"],
+  ["ZAI_API_KEY", "zai"],
+  ["GLM_API_KEY", "zai"],
+];
+
+function providerDisplayName(id) {
+  const key = String(id).toLowerCase().replace(/_api_key$/, "");
+  return PROVIDER_DISPLAY[key] ?? key;
+}
+
+/**
+ * Providers a person has actually connected: keys.json, keypool.json and
+ * provider env vars. Unlike `discoverAuthenticatedProviders()` this does not
+ * include the always-present `ollama-local-gguf` placeholder, so the human
+ * summary can tell "connected" from "not connected".
+ */
+function detectConfiguredProviders() {
+  const ids = new Set();
+  const keysPath = path.join(os.homedir(), ".dirgha", "keys.json");
+  try {
+    const parsed = JSON.parse(fs.readFileSync(keysPath, "utf8"));
+    if (parsed && typeof parsed === "object") {
+      for (const [key, val] of Object.entries(parsed)) {
+        if (typeof val === "string" && val.trim().length > 0) {
+          ids.add(key.toLowerCase().replace(/_api_key$/, ""));
+        }
+      }
+    }
+  } catch {
+    // no keystore yet
+  }
+  const poolPath = path.join(os.homedir(), ".dirgha", "keypool.json");
+  try {
+    const parsed = JSON.parse(fs.readFileSync(poolPath, "utf8"));
+    if (parsed && typeof parsed === "object") {
+      for (const [key, val] of Object.entries(parsed)) {
+        if (
+          Array.isArray(val) &&
+          val.some((entry) => entry && typeof entry.value === "string" && entry.value.trim().length > 0)
+        ) {
+          ids.add(key.toLowerCase().replace(/_api_key$/, ""));
+        }
+      }
+    }
+  } catch {
+    // no key pool yet
+  }
+  for (const [envName, id] of PROVIDER_ENV_ORDER) {
+    if (process.env[envName] && process.env[envName].trim().length > 0) ids.add(id);
+  }
+  const names = new Set();
+  for (const id of ids) names.add(providerDisplayName(id));
+  return Array.from(names).sort((a, b) => a.localeCompare(b));
+}
+
+/** Probe local model runners only when no hosted provider is configured. */
+async function probeLocalModel() {
+  const probes = [
+    { name: "Ollama", url: "http://localhost:11434/api/tags" },
+    { name: "llama.cpp", url: "http://localhost:8080/v1/models" },
+  ];
+  for (const probe of probes) {
+    try {
+      const res = await fetch(probe.url, { signal: AbortSignal.timeout(500) });
+      if (res.status === 200) return probe.name;
+    } catch {
+      // not running
+    }
+  }
+  return null;
+}
+
+function findGitRoot(startDir) {
+  let dir = path.resolve(startDir);
+  for (;;) {
+    if (fs.existsSync(path.join(dir, ".git"))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+/** Workspace facts for the human summary: git repo, ~/.dirgha, free disk. */
+async function checkWorkspace(cwd) {
+  const dirghaHome = path.join(os.homedir(), ".dirgha");
+  let dirghaHomeWritable = false;
+  try {
+    await fs.promises.mkdir(dirghaHome, { recursive: true });
+    await fs.promises.access(dirghaHome, fs.constants.W_OK);
+    dirghaHomeWritable = true;
+  } catch {
+    dirghaHomeWritable = false;
+  }
+  let freeMb = null;
+  try {
+    const stats = await fs.promises.statfs(dirghaHome);
+    freeMb = Math.round((stats.bsize * stats.bfree) / (1024 * 1024));
+  } catch {
+    freeMb = null;
+  }
+  const resolvedCwd = path.resolve(cwd);
+  const gitRoot = findGitRoot(resolvedCwd);
+  return {
+    cwd: resolvedCwd,
+    gitRoot,
+    gitRepo: gitRoot !== null,
+    dirghaHome,
+    dirghaHomeWritable,
+    freeMb,
+  };
+}
+
+async function buildDoctorHumanContext(cwd) {
+  const providers = detectConfiguredProviders();
+  const localModel = providers.length === 0 ? await probeLocalModel() : null;
+  const workspace = await checkWorkspace(cwd);
+  return { providers, localModel, workspace, sourceCheckout: isSourceCheckout() };
+}
+
+function formatNameList(names) {
+  if (names.length <= 1) return names[0] ?? "";
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+function plural(count, one, many) {
+  return count === 1 ? one : many;
 }
 
 /**
  * Render a doctor report for a person reading a terminal.
  *
- * `dirgha doctor` used to print the JSON report even on a TTY, so a newcomer's
- * first diagnostic was JSON. This renderer prints the verdict, the diagnosis,
- * one line per check (with `fix:` only when there is something to fix) and the
- * next commands. It is used only when stdout is a TTY and `--json` was not
- * passed, so the JSON contract is unchanged for scripts and agents.
+ * One plain verdict first, then only what matters — model provider, policy
+ * gate, tools, workspace — with the exact one-line fix for anything missing
+ * or broken. Internal detail (versions, gate size, tool counts, the optional
+ * native host) is hidden behind `--verbose`. Used only when stdout is a TTY
+ * and `--json` was not passed, so the JSON contract is unchanged for scripts
+ * and agents.
  *
  * Deterministic: no timing, no host name, no colour unless `color` is true.
  */
 export function renderDoctorReport(report, options = {}) {
   const color = options.color === true;
+  const verbose = options.verbose === true;
+  const context = options.context ?? {};
   const paint = (name, text) => doctorPaint(color, name, text);
-  const status = String(report.status ?? "UNKNOWN");
-  const checks = Array.isArray(report.checks) ? report.checks : [];
-  const nextSteps = Array.isArray(report.next_steps) ? report.next_steps : [];
-  const idWidth = checks.reduce((width, check) => Math.max(width, String(check.id).length), 0);
-  const statusWidth = checks.reduce((width, check) => Math.max(width, String(check.status).length), 0);
 
-  const lines = [];
-  lines.push("Dirgha doctor");
-  lines.push("");
-  lines.push(`  STATUS     ${paint(doctorStatusColor(status), status)}`);
-  lines.push(`  DIAGNOSIS  ${report.diagnosis ?? ""}`);
-  lines.push("");
-  lines.push("  CHECKS");
-  for (const check of checks) {
-    const id = String(check.id).padEnd(idWidth);
-    const checkStatus = String(check.status);
-    lines.push(
-      `    ${paint(doctorStatusColor(checkStatus), checkStatus.padEnd(statusWidth))}  ${id}  ${check.detail ?? ""}`,
-    );
-    if (check.remediation) {
-      lines.push(`    ${" ".repeat(statusWidth)}  ${" ".repeat(idWidth)}  fix: ${check.remediation}`);
+  const checks = Array.isArray(report.checks) ? report.checks : [];
+  const cliCheck = checks.find((check) => check.id === "coding_cli");
+  const gateCheck = checks.find((check) => check.id === "lokahi_wasm_gate");
+  const cliOk = cliCheck ? cliCheck.status === "PASS" : report.v1_coding_cli_integrated === true;
+  const gateOk = gateCheck
+    ? gateCheck.status === "PASS"
+    : report.lokahi_wasm_gate?.lokahi_50_red_team === "50/50 PASS" &&
+      report.lokahi_wasm_gate?.c_abi_verified === true;
+  const sourceCheckout = context.sourceCheckout === true;
+
+  const rawProviders = Array.isArray(report.provider_router?.authenticated_providers)
+    ? report.provider_router.authenticated_providers
+    : [];
+  const providers = Array.isArray(context.providers)
+    ? context.providers
+    : rawProviders
+        .filter((id) => id !== "ollama-local-gguf")
+        .map((id) => providerDisplayName(id));
+  const localModel = typeof context.localModel === "string" ? context.localModel : null;
+  const workspace = {
+    gitRepo: true,
+    dirghaHomeWritable: true,
+    freeMb: null,
+    cwd: null,
+    gitRoot: null,
+    ...(context.workspace ?? {}),
+  };
+
+  let providerValue;
+  let providerFix;
+  let providerIssue = false;
+  if (providers.length > 0) {
+    providerValue = `${formatNameList(providers)} connected`;
+  } else if (localModel) {
+    providerValue = `${localModel} connected (local)`;
+  } else {
+    providerIssue = true;
+    providerFix = "dirgha keys set OPENROUTER_API_KEY <key>";
+    providerValue = `No model provider connected — run: ${providerFix}`;
+  }
+
+  let gateValue;
+  let gateFix;
+  let gateIssue = false;
+  let gateBlocking = false;
+  if (gateOk) {
+    gateValue = "On";
+  } else {
+    gateIssue = true;
+    gateBlocking = true;
+    if (sourceCheckout) {
+      gateFix = "restore extensions/firefox-mv3/lokahi_gate.wasm";
+      gateValue = "Not working — restore extensions/firefox-mv3/lokahi_gate.wasm, then run: dirgha doctor";
+    } else {
+      gateFix = "npm install -g @dirgha/code";
+      gateValue = `Not working — run: ${gateFix}`;
     }
   }
+
+  let toolsValue;
+  let toolsFix;
+  let toolsIssue = false;
+  let toolsBlocking = false;
+  if (cliOk) {
+    toolsValue = "Available";
+  } else {
+    toolsIssue = true;
+    toolsBlocking = true;
+    toolsFix = sourceCheckout ? "npm run build" : "npm install -g @dirgha/code";
+    toolsValue = `Not available — run: ${toolsFix}`;
+  }
+
+  let workspaceValue;
+  let workspaceFix;
+  let workspaceIssue = false;
+  if (!workspace.dirghaHomeWritable) {
+    workspaceIssue = true;
+    workspaceValue = "Cannot write to ~/.dirgha — check permissions on ~/.dirgha";
+  } else if (workspace.freeMb !== null && workspace.freeMb !== undefined && workspace.freeMb < 100) {
+    workspaceIssue = true;
+    workspaceValue = "Low disk space — free at least 100 MB under ~/.dirgha";
+  } else if (!workspace.gitRepo) {
+    workspaceIssue = true;
+    workspaceFix = "git init";
+    workspaceValue = `No git repository in this folder — run: ${workspaceFix}`;
+  } else {
+    workspaceValue = "Ready";
+  }
+
+  const blocking = gateBlocking || toolsBlocking;
+  const issueCount = [providerIssue, gateIssue, toolsIssue, workspaceIssue].filter(Boolean).length;
+
+  let verdictLabel;
+  let verdictColor;
+  let sentence;
+  if (blocking) {
+    verdictLabel = "Not ready";
+    verdictColor = "red";
+    sentence = `Dirgha cannot run until the ${plural(issueCount, "problem", "problems")} below ${plural(issueCount, "is", "are")} fixed.`;
+  } else if (issueCount > 0) {
+    verdictLabel = `Ready, with ${issueCount} ${plural(issueCount, "thing", "things")} to fix`;
+    verdictColor = "yellow";
+    sentence = `Dirgha is installed, but ${issueCount} setup ${plural(issueCount, "step", "steps")} still ${plural(issueCount, "needs", "need")} fixing.`;
+  } else {
+    verdictLabel = "Ready";
+    verdictColor = "green";
+    sentence = "Dirgha is set up and you can start working.";
+  }
+
+  let nextCommand;
+  if (blocking) {
+    nextCommand = gateFix ?? toolsFix ?? "dirgha doctor";
+  } else if (issueCount > 0) {
+    nextCommand = providerFix ?? workspaceFix ?? "dirgha doctor";
+  } else {
+    nextCommand = "dirgha";
+  }
+
+  const labelWidth = "Model provider".length;
+  const lines = [];
+  lines.push(`${paint(verdictColor, verdictLabel)} — ${sentence}`);
   lines.push("");
-  lines.push("  NEXT STEPS");
-  nextSteps.forEach((step, index) => {
-    lines.push(`    ${index + 1}. ${step}`);
-  });
+  lines.push(`  ${"Model provider".padEnd(labelWidth)}  ${providerValue}`);
+  lines.push(`  ${"Policy gate".padEnd(labelWidth)}  ${gateValue}`);
+  lines.push(`  ${"Tools".padEnd(labelWidth)}  ${toolsValue}`);
+  lines.push(`  ${"Workspace".padEnd(labelWidth)}  ${workspaceValue}`);
   lines.push("");
-  lines.push("  Machine-readable report: dirgha doctor --json");
+  lines.push(`Next: ${nextCommand}`);
+
+  if (verbose) {
+    const gate = report.lokahi_wasm_gate ?? {};
+    const native = report.rust_native_host ?? {};
+    const router = report.provider_router ?? {};
+    const detailWidth = 16;
+    const detail = (label, value) => lines.push(`  ${label.padEnd(detailWidth)}${value}`);
+    lines.push("");
+    lines.push("Details");
+    detail("Package", String(report.package ?? "unknown"));
+    detail("Platform", String(report.platform ?? "unknown"));
+    detail("Node", String(report.node_version ?? "unknown"));
+    detail(
+      "Coding CLI",
+      cliCheck ? `${cliCheck.status} — ${cliCheck.detail}` : String(report.v1_coding_cli_integrated),
+    );
+    detail(
+      "Policy gate",
+      `${gateCheck?.detail ?? `${gate.lokahi_50_red_team ?? "unknown"}, C ABI ${gate.c_abi_verified ? "verified" : "not verified"}`}; ${gate.size_kb ?? 0} KB; ${gate.suite_latency_us ?? "?"} µs`,
+    );
+    detail(
+      "Native host",
+      native.present
+        ? `present${native.binary_path ? ` (${native.binary_path})` : ""}${native.size_mb ? `, ${native.size_mb} MB` : ""}`
+        : "optional, not built; native-only verbs refuse to run",
+    );
+    detail(
+      "Commands",
+      `${report.v1_subcommands_count ?? 0} subcommands, ${report.v1_builtin_tools_count ?? 0} built-in tools, ${native.mcp_tools_count ?? 0} MCP tools`,
+    );
+    detail(
+      "Providers",
+      `${router.dirgha_catalog_providers ?? 0} catalog providers; configured: ${(router.authenticated_providers ?? []).join(", ") || "none"}`,
+    );
+    const workspaceBits = [];
+    if (workspace.cwd) {
+      workspaceBits.push(
+        workspace.gitRepo
+          ? workspace.gitRoot && workspace.gitRoot !== workspace.cwd
+            ? `${workspace.cwd} (git: ${workspace.gitRoot})`
+            : `${workspace.cwd} (git)`
+          : `${workspace.cwd} (no git repository)`,
+      );
+    }
+    workspaceBits.push(`~/.dirgha ${workspace.dirghaHomeWritable ? "writable" : "not writable"}`);
+    if (workspace.freeMb !== null && workspace.freeMb !== undefined) {
+      workspaceBits.push(`${workspace.freeMb} MB free`);
+    }
+    detail("Workspace", workspaceBits.join("; "));
+    detail("Checks", checks.map((check) => `${check.id} ${check.status}`).join(", ") || "none");
+    lines.push("");
+    lines.push("Machine-readable report: dirgha doctor --json");
+  }
+
   return lines.join("\n") + "\n";
 }
 
@@ -457,7 +776,14 @@ export async function runDoctor(options = {}) {
   if (options.print === false) {
     // Callers that only need the report (tests, embeddings) can opt out.
   } else if (options.format === "human") {
-    process.stdout.write(renderDoctorReport(report, { color: options.color === true }));
+    const context = await buildDoctorHumanContext(options.cwd ?? process.cwd());
+    process.stdout.write(
+      renderDoctorReport(report, {
+        color: options.color === true,
+        verbose: options.verbose === true,
+        context,
+      }),
+    );
   } else {
     // JSON stays byte-identical: same payload, same two-space indent, one
     // trailing newline — the contract scripts and agents already parse.
@@ -549,10 +875,11 @@ async function main() {
     // (audit F12: `doctor --help` used to execute doctor and exit 1).
     if (args.includes("--help") || args.includes("-h")) {
       console.log(
-        "usage: dirgha doctor [--json] [--strict] [--v1]\n" +
-          "  Prints environment diagnostics (kernel, WASM gate, providers).\n" +
-          "  On a TTY it prints a human-readable summary; a piped stdout prints JSON.\n" +
+        "usage: dirgha doctor [--json] [--strict] [--v1] [--verbose]\n" +
+          "  Checks that Dirgha is ready to use: model provider, policy gate, tools and workspace.\n" +
+          "  On a TTY it prints a short human summary; a piped stdout prints JSON.\n" +
           "  --json     Emit JSON (with {ok,data} around the report) even on a TTY.\n" +
+          "  --verbose  Show internal details (versions, gate size, tool counts, native host).\n" +
           "  --strict   With a stack manifest present, gate on stack checks instead.\n" +
           "  --v1       Run the extended v1 diagnostic suite instead.",
       );
@@ -568,6 +895,7 @@ async function main() {
       envelope: args.includes("--json"),
       format: human ? "human" : "json",
       color: human && !process.env.NO_COLOR,
+      verbose: args.includes("--verbose"),
     });
     // READY (core healthy, optional native host absent) and HEALTHY exit 0;
     // only a failed core check (DEGRADED) exits 1.

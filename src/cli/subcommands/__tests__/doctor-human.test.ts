@@ -28,51 +28,167 @@ const FIXTURE = [
   },
 ];
 
-const FIXTURE_TEXT = `Dirgha doctor
+const FIXTURE_TEXT = `Not ready — Dirgha cannot run until the problems below are fixed.
 
-  STATUS     DEGRADED
-  DIAGNOSIS  Failed check(s): disk-space. Fix each FAIL below, then re-run: dirgha doctor
+  Model provider  No model provider connected — run: dirgha keys set OPENROUTER_API_KEY <key>
+  Policy gate     On
+  Tools           Available
+  Workspace       Not working — low disk space; free at least 100 MB under ~/.dirgha
 
-  CHECKS
-    PASS  node        v22.11.0
-    FAIL  disk-space  only 10 MB free — need >= 100 MB
-                      fix: Free at least 100 MB under ~/.dirgha, then: dirgha doctor
+Next: dirgha doctor
+`;
 
-  NEXT STEPS
-    1. Fix the FAIL check above, then re-run: dirgha doctor
-    2. Run the offline proof with no build step: dirgha demo
+const READY_CHECKS = [
+  { name: "node", status: "pass" as const, detail: "v22.11.0" },
+  { name: "git", status: "pass" as const, detail: "/work/project" },
+  { name: "dirgha-home", status: "pass" as const, detail: "/home/u/.dirgha" },
+  { name: "terminal", status: "pass" as const, detail: "linux · xterm-256color" },
+  { name: "OpenRouter", status: "pass" as const, detail: "auth valid (200)" },
+  { name: "Anthropic", status: "warn" as const, detail: "ANTHROPIC_API_KEY unset (skip auth check)" },
+  { name: "OpenAI", status: "warn" as const, detail: "OPENAI_API_KEY unset (skip auth check)" },
+  { name: "Google AI", status: "warn" as const, detail: "GEMINI_API_KEY unset (skip auth check)" },
+  { name: "NVIDIA NIM", status: "warn" as const, detail: "NVIDIA_API_KEY unset (skip auth check)" },
+  { name: "Ollama", status: "warn" as const, detail: "http://localhost:11434/api/tags not running" },
+  { name: "llama.cpp", status: "warn" as const, detail: "http://localhost:8080/v1/models not running" },
+  { name: "playwright", status: "pass" as const, detail: "installed" },
+  { name: "lsp", status: "pass" as const, detail: "1 server(s): typescript" },
+  { name: "cron", status: "pass" as const, detail: "no jobs scheduled yet" },
+  { name: "sqlite-vec", status: "pass" as const, detail: "v0.1.6 loaded" },
+  { name: "kb_chunks", status: "pass" as const, detail: "12 indexed (synced 2026-12-27T00:00:00.000Z)" },
+  { name: "disk-space", status: "pass" as const, detail: "12345 MB free in /home/u/.dirgha" },
+  { name: "session-store", status: "pass" as const, detail: "writable (/home/u/.dirgha/sessions)" },
+  { name: "memory-store", status: "pass" as const, detail: "writable (/home/u/.dirgha/memory)" },
+  { name: "api.dirgha.ai", status: "pass" as const, detail: "HEAD 200" },
+  { name: "db-errors", status: "pass" as const, detail: "3 write(s), 0 failures" },
+];
 
-  Machine-readable report: dirgha doctor --json
+const READY_TEXT = `Ready — Dirgha is set up and you can start working.
+
+  Model provider  OpenRouter connected
+  Policy gate     On
+  Tools           Available
+  Workspace       Ready
+
+Next: dirgha
+`;
+
+const WARNING_CHECKS = [
+  ...READY_CHECKS.map((check) =>
+    check.name === "OpenRouter"
+      ? { name: "OpenRouter", status: "warn" as const, detail: "OPENROUTER_API_KEY unset (skip auth check)" }
+      : check,
+  ).map((check) =>
+    check.name === "git"
+      ? { name: "git", status: "warn" as const, detail: "cwd is not a git repo" }
+      : check,
+  ),
+];
+
+const WARNING_TEXT = `Ready, with 2 things to fix — Dirgha is installed, but 2 setup steps still need fixing.
+
+  Model provider  No model provider connected — run: dirgha keys set OPENROUTER_API_KEY <key>
+  Policy gate     On
+  Tools           Available
+  Workspace       No git repository in this folder — run: git init
+
+Next: dirgha keys set OPENROUTER_API_KEY <key>
+`;
+
+const NOT_READY_CHECKS = READY_CHECKS.map((check) =>
+  check.name === "node"
+    ? { name: "node", status: "fail" as const, detail: "v18.19.0 (need ≥ v20)" }
+    : check,
+);
+
+const NOT_READY_TEXT = `Not ready — Dirgha cannot run until the problem below is fixed.
+
+  Model provider  OpenRouter connected
+  Policy gate     On
+  Tools           Not working — Node 20 or later is required (install from nodejs.org)
+  Workspace       Ready
+
+Next: dirgha doctor
 `;
 
 describe("doctor human summary", () => {
-  it("renders the launcher contract: STATUS, DIAGNOSIS, CHECKS with fix, NEXT STEPS", () => {
+  it("renders one verdict, four plain groups and the next command", () => {
     const text = renderDoctorHumanReport(FIXTURE);
     expect(text).toBe(FIXTURE_TEXT);
-    expect(text.match(/^  STATUS {5}/m)).not.toBeNull();
-    expect(text.match(/^  DIAGNOSIS {2}/m)).not.toBeNull();
-    expect(text.match(/^  CHECKS$/m)).not.toBeNull();
-    expect(text.match(/^  NEXT STEPS$/m)).not.toBeNull();
-    expect(text.endsWith("  Machine-readable report: dirgha doctor --json\n")).toBe(true);
+    expect(text.split("\n")[0]).toMatch(/^Not ready — /);
+    expect(text).toContain("  Model provider  ");
+    expect(text).toContain("  Policy gate     ");
+    expect(text).toContain("  Tools           ");
+    expect(text).toContain("  Workspace       ");
+    expect(text).toContain("Next: dirgha doctor");
+    expect(text).not.toContain("!");
   });
 
-  it("colours only the status tokens, so a NO_COLOR reader gets the same bytes", () => {
-    const colored = renderDoctorHumanReport(FIXTURE, { color: true });
-    expect(colored).toMatch(/\u001b\[3[123]m/);
-    expect(stripAnsi(colored)).toBe(FIXTURE_TEXT);
+  it("ready state: verdict, four lines, no internal detail", () => {
+    const text = renderDoctorHumanReport(READY_CHECKS);
+    expect(text).toBe(READY_TEXT);
+    for (const hidden of ["sqlite-vec", "kb_chunks", "db-errors", "api.dirgha.ai", "playwright", "lsp", "Ollama", "llama.cpp", "PASS", "WARN", "FAIL"]) {
+      expect(text).not.toContain(hidden);
+    }
   });
 
-  it("marks every check, adds fix only for non-pass, and never prints undefined", () => {
-    const text = renderDoctorHumanReport(FIXTURE);
-    for (const check of FIXTURE) {
+  it("warning state: counts the missing setup steps and names each fix", () => {
+    const text = renderDoctorHumanReport(WARNING_CHECKS);
+    expect(text).toBe(WARNING_TEXT);
+    expect(text).toMatch(/^Ready, with 2 things to fix — /);
+    expect(text).toContain("No model provider connected — run: dirgha keys set OPENROUTER_API_KEY <key>");
+    expect(text).toContain("No git repository in this folder — run: git init");
+  });
+
+  it("not-ready state: a gating failure is explicit and names the fix", () => {
+    const text = renderDoctorHumanReport(NOT_READY_CHECKS);
+    expect(text).toBe(NOT_READY_TEXT);
+    expect(text).toMatch(/^Not ready — Dirgha cannot run until the problem below is fixed\./);
+  });
+
+  it("not-ready state: a missing policy gate module is reported and gates", () => {
+    const text = renderDoctorHumanReport(READY_CHECKS, { gatePresent: false });
+    expect(text).toContain("  Policy gate     Not working — run: npm install -g @dirgha/code\n");
+    expect(text).toContain("Next: npm install -g @dirgha/code\n");
+    expect(text.startsWith("Not ready — ")).toBe(true);
+  });
+
+  it("not-ready state: a failed stack check is reported under policy gate", () => {
+    const checks = [
+      ...READY_CHECKS,
+      { name: "stack.content:lokahi", status: "fail" as const, detail: "digest mismatch" },
+    ];
+    const text = renderDoctorHumanReport(checks, { strict: true });
+    expect(text).toMatch(/^Not ready — Dirgha cannot run until the problem below is fixed\./);
+    expect(text).toContain("  Policy gate     Not working — run: dirgha doctor --strict --verbose\n");
+    expect(text).toContain("Next: dirgha doctor --strict --verbose\n");
+    expect(text).not.toContain("stack.content:lokahi");
+    expect(renderDoctorHumanReport(checks, { strict: true, verbose: true })).toContain("stack.content:lokahi");
+  });
+
+  it("colours only the verdict, so a NO_COLOR reader gets the same bytes", () => {
+    const colored = renderDoctorHumanReport(READY_CHECKS, { color: true });
+    expect(colored).toMatch(/\u001b\[32mReady\u001b\[39m/);
+    expect(stripAnsi(colored)).toBe(READY_TEXT);
+
+    const warning = renderDoctorHumanReport(WARNING_CHECKS, { color: true });
+    expect(warning).toMatch(/\u001b\[33mReady, with 2 things to fix\u001b\[39m/);
+    expect(stripAnsi(warning)).toBe(WARNING_TEXT);
+
+    const notReady = renderDoctorHumanReport(NOT_READY_CHECKS, { color: true });
+    expect(notReady).toMatch(/\u001b\[31mNot ready\u001b\[39m/);
+    expect(stripAnsi(notReady)).toBe(NOT_READY_TEXT);
+  });
+
+  it("--verbose shows every raw check and its detail", () => {
+    const text = renderDoctorHumanReport(READY_CHECKS, { verbose: true });
+    expect(text.startsWith(READY_TEXT)).toBe(true);
+    expect(text).toContain("\nDetails\n");
+    for (const check of READY_CHECKS) {
       expect(text).toContain(check.name);
       expect(text).toContain(check.detail);
     }
-    expect(text).toContain("PASS");
-    expect(text).toContain("FAIL");
-    expect(text.match(/fix:/g)).toHaveLength(1);
-    expect(text).not.toContain("fix: undefined");
-    expect(text).not.toMatch(/latency|µs|\d+\.\d{3}\s*ms/);
+    expect(text).toContain("fix: ");
+    expect(text.endsWith("Machine-readable report: dirgha doctor --json\n")).toBe(true);
   });
 
   it("reports a failing remote check as advisory, and gating under --strict", () => {
@@ -89,6 +205,12 @@ describe("doctor human summary", () => {
     expect(strict.status).toBe("DEGRADED");
     expect(strict.exitCode).toBe(1);
     expect(strict.diagnosis).toContain("OpenRouter");
+
+    const relaxedText = renderDoctorHumanReport(advisory, { strict: false });
+    expect(relaxedText).toMatch(/^Ready, with 1 thing to fix — /);
+    expect(relaxedText).toContain("OpenRouter key rejected — run: dirgha keys set OPENROUTER_API_KEY <key>");
+    const strictText = renderDoctorHumanReport(advisory, { strict: true });
+    expect(strictText).toMatch(/^Not ready — /);
   });
 
   it("is HEALTHY only when nothing warned, READY when a check is merely warn", () => {
@@ -102,7 +224,9 @@ describe("doctor human summary", () => {
     ];
     expect(doctorVerdict(warned).status).toBe("READY");
     expect(doctorVerdict(warned).exitCode).toBe(0);
-    expect(renderDoctorHumanReport(warned)).toContain("WARN");
+    // Optional extras stay out of the default summary and appear with --verbose.
+    expect(renderDoctorHumanReport(warned)).not.toContain("playwright");
+    expect(renderDoctorHumanReport(warned, { verbose: true })).toContain("WARN");
   });
 
   it("keeps the exit code identical to the historical gate in every mode", () => {
@@ -200,24 +324,41 @@ describe("doctor human and JSON paths stay in step", () => {
     }
   });
 
-  it("human output carries the same checks, in the same order, and the same exit code", async () => {
+  it("human output carries the same verdict and exit code as --json", async () => {
     const json = await capture(["--json"]);
     const checks = (
-      JSON.parse(json.text.trim()) as { data: { checks: Array<{ name: string; status: string }> } }
+      JSON.parse(json.text.trim()) as { data: { checks: Array<{ name: string; status: string; detail: string }> } }
     ).data.checks;
     const human = await capture([]);
 
     expect(human.code).toBe(json.code);
-    expect(human.text.startsWith("Dirgha doctor\n")).toBe(true);
+    expect(human.text).toMatch(/^(Ready|Ready, with \d+ things? to fix|Not ready) — /);
     expect(human.text).not.toMatch(/^\s*\{/m);
+    expect(human.text).toContain("  Model provider  ");
+    expect(human.text).toContain("  Policy gate     ");
+    expect(human.text).toContain("  Tools           ");
+    expect(human.text).toContain("  Workspace       ");
+    expect(human.text).toContain("Next: ");
+    // Internal check names stay out of the default summary.
+    expect(human.text).not.toContain("sqlite-vec");
+    expect(human.text).not.toContain("kb_chunks");
+    expect(human.text).not.toContain("db-errors");
+    const verdict = doctorVerdict(checks as never, { strict: false });
+    expect(human.code).toBe(verdict.exitCode);
+  });
+
+  it("--verbose carries every check name in order", async () => {
+    const json = await capture(["--json"]);
+    const checks = (
+      JSON.parse(json.text.trim()) as { data: { checks: Array<{ name: string }> } }
+    ).data.checks;
+    const human = await capture(["--verbose"]);
+    expect(human.text).toContain("\nDetails\n");
     let cursor = -1;
     for (const check of checks) {
       const at = human.text.indexOf(check.name, cursor + 1);
       expect(at).toBeGreaterThan(cursor);
       cursor = at;
     }
-    const verdict = doctorVerdict(checks as never, { strict: false });
-    expect(human.text).toContain(`STATUS     ${verdict.status}`);
-    expect(human.code).toBe(verdict.exitCode);
   });
 });
