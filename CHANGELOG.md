@@ -210,6 +210,27 @@
   days) in `SECURITY.md`, `SUPPORT.md`, `docs/security/DISCLOSURE.md`,
   `docs/security/QUESTIONNAIRE.md` and `docs/security/SECURITY-QUESTIONNAIRE.md`,
   enforced by `scripts/check-vuln-window.mjs`.
+- **PR loop: `dirgha pr open`, `pr autofix`, `pr review --post` and `pr ship`.**
+  `src/pr/autofix-model.ts` adds a model-backed fix proposer and re-review for
+  the bounded autofix loop: the proposer accepts only a parseable unified diff
+  (fenced or raw), a reply with no diff is `no-proposal`, and the re-review
+  drops a finding only on an explicit `{"resolved": true}` (an unparseable
+  reply keeps it). `src/pr/forge.ts` adds `findPullRequestForBranch`,
+  `resolvePullRequestNumber` and `postPullRequestComment` (dry run by
+  default; posts through `gh pr comment --body-file`). `src/git/pr.ts` adds
+  `pushBranch` (dry run by default, never force-pushes). `src/pr/ship.ts`
+  adds `runShip`, the push -> open -> review -> post loop that reuses an open
+  PR for the branch and never commits or merges. `dirgha pr open` drafts and
+  (with `--apply`) opens a pull request; `dirgha pr autofix` wires
+  `runAutofixLoop` to the CLI with an approval gate (`--yes` or the
+  interactive prompt; nothing is written without approval) and a bounded
+  `--max-attempts`; `dirgha pr review --post [--pr=<n>] [--dry-run]` posts
+  the deterministic review Markdown; `dirgha pr ship [--apply]` runs the
+  loop. Every command that changes a remote or the working tree is dry-run
+  by default. Tests: `src/pr/__tests__/autofix-model.test.ts`,
+  `src/pr/__tests__/forge.test.ts`, `src/pr/__tests__/ship.test.ts`, and the
+  new `dirgha pr` cases in `src/cli/subcommands/__tests__/pr.test.ts`; docs
+  in `docs/pr-stack-review.md`.
 
 - **Trace-Safety G9: AI system, model and GPAI governance pack.**
   `src/evidence/ai-governance.ts` adds Ed25519-signed records over RFC 8785

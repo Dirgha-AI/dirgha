@@ -1,5 +1,5 @@
 /**
- * pr — stacked pull requests, guided review, and bounded autofix primitives.
+ * pr — stacked pull requests, guided review, bounded autofix and the ship loop.
  */
 
 export * from './types.js';
@@ -8,3 +8,5 @@ export * from './forge.js';
 export * from './diff.js';
 export * from './review.js';
 export * from './autofix.js';
+export * from './autofix-model.js';
+export * from './ship.js';
