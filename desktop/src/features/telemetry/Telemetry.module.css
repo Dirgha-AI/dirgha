@@ -131,6 +131,14 @@
   gap: 8px;
 }
 
+/* The Settings card keeps its own footer row (the Preview events button). */
+.card footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
 .dialogFooter button,
 .card button {
   display: inline-flex;
