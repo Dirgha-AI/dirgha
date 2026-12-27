@@ -40,7 +40,26 @@ const scripts = path.dirname(fileURLToPath(import.meta.url));
 export const desktop = path.resolve(scripts, "..");
 export const repository = path.resolve(desktop, "..");
 const require = createRequire(path.join(desktop, "package.json"));
-const { expect } = require("@playwright/test");
+
+/** Every noncanonical report gets its own durable screenshot sibling. */
+export function screenshotDirectoryFor(output) {
+  assert.equal(typeof output, "string", "A report output path is required");
+  assert.ok(output.length > 0, "A report output path cannot be empty");
+  const resolved = path.resolve(output);
+  const portableOutput = resolved.split(path.sep).join("/");
+  // The canonical path survives relocation into a detached exact-tip checkout.
+  // Its repository-relative suffix, not the checkout-specific prefix, chooses
+  // the committed screenshots/ directory; all other reports stay isolated.
+  if (portableOutput.endsWith("/docs/evidence/keyboard/round4/report.json"))
+    return path.join(path.dirname(resolved), "screenshots");
+  return `${resolved.replace(/\.json$/i, "")}.screenshots`;
+}
+
+// Report integrity and parser tests must not load or require a browser runtime.
+// The capture entrypoint loads Playwright only after selecting a real run.
+function browserAssertions() {
+  return require("@playwright/test").expect;
+}
 
 export async function trackedSourcePatchDigest(
   captureCommit,
@@ -1130,7 +1149,7 @@ export async function dispatchKey(page, scenario, combination) {
   // than merely returning the active element or asserting a screenshot. Wait
   // for both trusted events so a slow native traversal cannot yield an empty
   // log or consume the following key's events.
-  await expect
+  await browserAssertions()
     .poll(() => page.evaluate(() => globalThis.__round4Keys?.length ?? 0), {
       timeout: 2000,
     })
@@ -1188,7 +1207,7 @@ async function visibleDialogWithFocus(page, name) {
 }
 
 async function expectActive(report, scenario, page, predicate, statement) {
-  await expect
+  await browserAssertions()
     .poll(
       async () => {
         const seen = await active(page);
@@ -1248,7 +1267,7 @@ async function traverse(
   // Modal entry starts at the product's own initial focus, including a title
   // fallback with tabindex=-1. Only actual Tab/Shift+Tab events move onward.
   if (trap && index < 0) {
-    await expect
+    await browserAssertions()
       .poll(
         async () => {
           const seen = await active(page);
@@ -1318,7 +1337,7 @@ async function traverse(
             }
           : expected[nextIndex];
       const nativeBoundary = nextIndex === null;
-      await expect
+      await browserAssertions()
         .poll(async () => (await active(page)).token, { timeout: 2000 })
         .toBe(intended.token)
         .catch(() => undefined);
@@ -1380,7 +1399,7 @@ async function traverse(
         "The completed full ring reaches the last Dialog control before explicit wrap probes",
       );
     }
-    await expect.poll(async () => (await active(page)).token).toBe(lastToken);
+    await browserAssertions().poll(async () => (await active(page)).token).toBe(lastToken);
     await press(
       page,
       report,
@@ -1409,7 +1428,7 @@ async function traverse(
     await settle(page);
     const arrival = (seen) =>
       allowed.has(seen.tag === "body" ? "body" : seen.token);
-    await expect
+    await browserAssertions()
       .poll(async () => arrival(await active(page)), { timeout: 6000 })
       .toBe(true)
       .catch(() => undefined);
@@ -1580,7 +1599,7 @@ async function press(page, report, scenario, key, predicate, action) {
   assertActionKey(key, action);
   const before = await active(page);
   await dispatchKey(page, scenario, key);
-  await expect
+  await browserAssertions()
     .poll(
       async () => {
         const seen = await active(page);
@@ -1623,7 +1642,7 @@ async function keyboardActivate(
   const before = await active(page);
   await dispatchKey(page, scenario, key);
   const openedPass = opened
-    ? await expect
+    ? await browserAssertions()
         .poll(opened, { timeout: 6000 })
         .toBe(true)
         .then(() => true)
@@ -1697,11 +1716,11 @@ async function ready(page, url, requirement) {
   const childlessRoots = page.locator(
     '#project-sessions-project-dirgha > [role="treeitem"]:not([aria-expanded])',
   );
-  await expect.poll(() => projects.count()).toBe(requirement.projects);
+  await browserAssertions().poll(() => projects.count()).toBe(requirement.projects);
   if (requirement.scene === "round4-overflow") {
-    await expect.poll(() => threads.count()).toBeGreaterThanOrEqual(2);
-    await expect.poll(() => threads.count()).toBeLessThanOrEqual(8);
-  } else await expect.poll(() => threads.count()).toBe(requirement.threads);
+    await browserAssertions().poll(() => threads.count()).toBeGreaterThanOrEqual(2);
+    await browserAssertions().poll(() => threads.count()).toBeLessThanOrEqual(8);
+  } else await browserAssertions().poll(() => threads.count()).toBe(requirement.threads);
   const readiness = {
     document: true,
     projects: await projects.count(),
@@ -2004,6 +2023,7 @@ async function desktopKeyboard(page, report) {
     maxTargets: 160,
   });
   await resetSequentialFocus(page, scenario);
+  await measureSidebarResize(page, report, scenario);
   const traversal = await traverse(page, report, scenario, "document");
   await capture(
     page,
@@ -2021,7 +2041,7 @@ async function desktopKeyboard(page, report) {
   const project = page.locator(
     'button[aria-controls="project-sessions-project-dirgha"]',
   );
-  await expect(project).toHaveAttribute("aria-expanded", "true");
+  await browserAssertions()(project).toHaveAttribute("aria-expanded", "true");
   report.check(
     scenario,
     (await page
@@ -2038,7 +2058,7 @@ async function desktopKeyboard(page, report) {
     "Enter then collapses the selected project disclosure",
     async () => (await project.getAttribute("aria-expanded")) === "false",
   );
-  await expect(project).toHaveAttribute("aria-expanded", "false");
+  await browserAssertions()(project).toHaveAttribute("aria-expanded", "false");
   report.check(
     scenario,
     (await page
@@ -2055,7 +2075,7 @@ async function desktopKeyboard(page, report) {
     "Enter expands the selected project disclosure",
     async () => (await project.getAttribute("aria-expanded")) === "true",
   );
-  await expect(project).toHaveAttribute("aria-expanded", "true");
+  await browserAssertions()(project).toHaveAttribute("aria-expanded", "true");
   report.check(
     scenario,
     (await page
@@ -2097,7 +2117,7 @@ async function inspectorTabs(page, report) {
   );
   const changes = page.locator("#inspector-tab-changes");
   await changes.waitFor({ state: "visible" });
-  await expect.poll(() => changes.getAttribute("aria-selected")).toBe("true");
+  await browserAssertions().poll(() => changes.getAttribute("aria-selected")).toBe("true");
   report.check(
     scenario,
     (await page
@@ -2343,7 +2363,7 @@ async function overflow(page, report) {
     name: "Sessions by lineage",
     exact: true,
   });
-  await expect(tree.getByRole("treeitem")).toHaveCount(8);
+  await browserAssertions()(tree.getByRole("treeitem")).toHaveCount(8);
   report.check(
     scenario,
     (await page
@@ -2366,7 +2386,7 @@ async function overflow(page, report) {
   );
   await resetSequentialFocus(page, scenario);
   const treeRow = tree.locator('[role="treeitem"][tabindex="0"]');
-  await expect(treeRow).toHaveCount(1);
+  await browserAssertions()(treeRow).toHaveCount(1);
   const orderedThreadIds = await tree
     .locator('[role="treeitem"]')
     .evaluateAll((rows) =>
@@ -2489,7 +2509,7 @@ async function overflow(page, report) {
     (seen) => seen.threadId === firstThreadId && seen.ariaSelected === "true",
     "Enter selects the real focused keyboard-08 row exposed by overflow expansion",
   );
-  await expect.poll(() => session8.getAttribute("aria-selected")).toBe("true");
+  await browserAssertions().poll(() => session8.getAttribute("aria-selected")).toBe("true");
   await page.getByRole("heading", { name: "Keyboard Session 08", exact: true }).waitFor({ state: "visible" });
   await expectActive(
     report,
@@ -2541,7 +2561,7 @@ async function overflow(page, report) {
         .count()
         .then((count) => count === 0),
   );
-  await expect(tree.getByRole("treeitem")).toHaveCount(collapsedRootCount);
+  await browserAssertions()(tree.getByRole("treeitem")).toHaveCount(collapsedRootCount);
 }
 
 export function validateEvidenceReport(data, expectedScenarioNames) {
@@ -2635,6 +2655,12 @@ export function validateEvidenceReport(data, expectedScenarioNames) {
     if (!name || !/^[a-f0-9]{64}$/.test(sha256))
       errors.push(`Invalid source digest: ${name}`);
   const screenshots = data.artifacts?.screenshots;
+  const outputPath =
+    typeof data.outputPath === "string" && path.isAbsolute(data.outputPath)
+      ? path.resolve(data.outputPath)
+      : null;
+  if (!outputPath)
+    errors.push("The report needs an absolute capture output path for its screenshot root");
   if (!Array.isArray(screenshots) || screenshots.length === 0)
     errors.push("No explicit screenshot array was recorded");
   const screenshotIds = new Set();
@@ -2646,9 +2672,19 @@ export function validateEvidenceReport(data, expectedScenarioNames) {
       screenshotIds.has(screenshot.id)
     )
       errors.push(`Missing or duplicate screenshot id: ${screenshot.id}`);
+    const expectedScreenshotFile =
+      outputPath && /^[a-z0-9][a-z0-9-]*$/.test(screenshot.id)
+        ? path
+            .relative(
+              path.dirname(outputPath),
+              path.join(screenshotDirectoryFor(outputPath), `${screenshot.id}.png`),
+            )
+            .split(path.sep)
+            .join("/")
+        : null;
     if (
       !screenshot.file ||
-      screenshot.file !== `screenshots/${screenshot.id}.png` ||
+      screenshot.file !== expectedScreenshotFile ||
       screenshotPaths.has(screenshot.file)
     )
       errors.push(
@@ -2923,8 +2959,17 @@ export async function verifyEvidenceArtifacts(data, output) {
   ]) {
     const recorded = build?.files ?? {};
     let observed = build?.observedAtCompletion ?? {};
-    if (label === "Production web")
-      observed = await fileManifest(path.join(desktop, "dist"));
+    if (label === "Production web") {
+      try {
+        observed = await fileManifest(path.join(desktop, "dist"));
+      } catch (error) {
+        // Git-ignored build output still has to be supplied to verify a stale
+        // claim. Report its absence as an integrity failure, never a crash or
+        // permission to use the fixture build as the shipped web bundle.
+        observed = {};
+        errors.push(`Production web bundle cannot be verified: ${error.message}`);
+      }
+    }
     if (
       JSON.stringify(Object.keys(recorded).sort()) !==
       JSON.stringify(Object.keys(observed).sort())
@@ -3220,11 +3265,11 @@ export async function run(output) {
         path.join(repository, name),
       );
   }
-  const screenshots = path.join(path.dirname(output), "screenshots");
-  await rm(screenshots, { recursive: true, force: true });
-  await mkdir(screenshots, { recursive: true });
+  const screenshotOutput = screenshotDirectoryFor(output);
+  await rm(screenshotOutput, { recursive: true, force: true });
+  await mkdir(screenshotOutput, { recursive: true });
   report.data.outputPath = path.resolve(output);
-  process.env.ROUND4_SCREENSHOT_ROOT = screenshots;
+  process.env.ROUND4_SCREENSHOT_ROOT = screenshotOutput;
   let selectedScenarioNames = [];
   try {
     const definitions = [
@@ -3475,6 +3520,118 @@ export async function run(output) {
   console.log(JSON.stringify(report.data.summary, null, 2));
   console.log(`Evidence: ${output}`);
   return report.data.status === "pass" ? 0 : 1;
+}
+
+/** A taller window must allocate space to Sessions, not below the footer. */
+export function sidebarResizeErrors(before, after, restored) {
+  const errors = [];
+  for (const [label, sample] of Object.entries({ before, after, restored })) {
+    for (const region of ["projectList", "footer"]) {
+      if (
+        !Number.isFinite(sample?.[region]?.top) ||
+        !Number.isFinite(sample?.[region]?.bottom) ||
+        !Number.isFinite(sample?.[region]?.height)
+      )
+        errors.push(`${label} ${region} has incomplete measured geometry`);
+    }
+    if (!Number.isFinite(sample?.projectList?.clientHeight))
+      errors.push(`${label} Session history scrollport's client height is missing`);
+    if (!Number.isFinite(sample?.sessionContent?.height))
+      errors.push(`${label} expanded Session tree's content height is missing`);
+    if (
+      Math.abs(
+        (sample?.projectList?.clientHeight ?? NaN) -
+          (sample?.projectList?.height ?? NaN),
+      ) > 1 ||
+      !sample?.projectList?.scrollPortIsOwnBox
+    )
+      errors.push(`${label} Session history geometry is not its actual scrollport`);
+    if (sample?.projectList?.bottom > sample?.footer?.top + 1)
+      errors.push(`${label} Session content reaches underneath the pinned footer`);
+  }
+  const delta = after?.viewport?.height - before?.viewport?.height;
+  if (before?.viewport?.height !== 900 || after?.viewport?.height !== 1400)
+    errors.push("The measured resize must be an actual 900-to-1400 CSS px resize");
+  if (after?.viewport?.width !== before?.viewport?.width)
+    errors.push("The tall-window check inadvertently changed viewport width");
+  if (restored?.viewport?.height !== 900)
+    errors.push("The declared scenario viewport was not restored");
+  for (const region of ["projectList", "sessionContent"]) {
+    const growth = (after?.[region]?.height ?? 0) - (before?.[region]?.height ?? 0);
+    const restoration = (restored?.[region]?.height ?? 0) - (before?.[region]?.height ?? 0);
+    if (!Number.isFinite(growth) || (region === "projectList" ? Math.abs(growth - delta) > 1 : growth < 0))
+      errors.push(
+        region === "projectList"
+          ? `${region} grew ${growth} CSS px instead of the ${delta} CSS px viewport increase`
+          : "Expanded Session tree content shrank during a viewport-only resize",
+      );
+    if (Math.abs(restoration) > 1)
+      errors.push(`${region} did not return to its original height after resize`);
+  }
+  const destinationGrowth = (after?.destinations?.height ?? 0) - (before?.destinations?.height ?? 0);
+  if (Math.abs(destinationGrowth) > 1)
+    errors.push(`Destinations absorbed ${destinationGrowth} CSS px that belongs to Sessions`);
+  const footerDelta = (after?.footer?.top ?? 0) - (before?.footer?.top ?? 0);
+  if (Math.abs(footerDelta - delta) > 1)
+    errors.push(`The pinned footer moved by ${footerDelta} CSS px instead of ${delta}`);
+  if (Math.abs((restored?.footer?.top ?? 0) - (before?.footer?.top ?? 0)) > 1)
+    errors.push("The footer did not return to its original position");
+  if (after?.projectDisclosure !== true)
+    errors.push("The tall-window measurement collapsed the actual project disclosure");
+  return [...new Set(errors)];
+}
+
+async function measureSidebarResize(page, report, scenario) {
+  const measure = () => page.evaluate(() => {
+    const sidebar = document.querySelector(
+      'aside[aria-label="Projects and Sessions"]',
+    );
+    const list = sidebar?.querySelector('nav[aria-label="Session history"]');
+    const footer = sidebar?.querySelector(":scope > footer");
+    const tree = sidebar?.querySelector('[role="tree"][aria-label="Sessions by lineage"]');
+    const destinations = sidebar?.querySelector('nav[aria-label="Dirgha destinations"]');
+    if (!sidebar || !list || !footer || !tree || !destinations)
+      throw new Error("Missing actual expanded sidebar geometry for the tall-window check");
+    const bounds = (element) => {
+      const rect = element.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, height: rect.height };
+    };
+    return {
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      projectList: {
+        ...bounds(list),
+        clientHeight: list.clientHeight,
+        scrollHeight: list.scrollHeight,
+        scrollPortIsOwnBox: getComputedStyle(list).overflowY === "auto",
+      },
+      sessionContent: bounds(tree.parentElement),
+      destinations: bounds(destinations),
+      footer: bounds(footer),
+      projectDisclosure:
+        sidebar.querySelector(
+          'button[aria-controls="project-sessions-project-dirgha"]',
+        )?.getAttribute("aria-expanded") === "true",
+    };
+  });
+  const before = await measure();
+  await page.setViewportSize({ width: before.viewport.width, height: 1400 });
+  await settle(page);
+  const after = await measure();
+  await page.setViewportSize({
+    width: Number(process.env.ROUND4_VIEWPORT_WIDTH),
+    height: Number(process.env.ROUND4_VIEWPORT_HEIGHT),
+  });
+  await settle(page);
+  const restored = await measure();
+  const errors = sidebarResizeErrors(before, after, restored);
+  const measurement = { before, after, restored, errors };
+  scenario.tallWindowLayout = measurement;
+  report.check(
+    scenario,
+    errors.length === 0,
+    "The real 900-to-1400 CSS px resize grows the Session history scrollport without growing Destinations, keeps the footer pinned, and restores the original geometry",
+    measurement,
+  );
 }
 
 export function parseHarnessArgs(args) {

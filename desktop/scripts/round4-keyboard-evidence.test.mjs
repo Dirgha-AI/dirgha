@@ -27,6 +27,8 @@ import {
   parseHarnessArgs,
   projectionErrors,
   settleScrollPositions,
+  screenshotDirectoryFor,
+  sidebarResizeErrors,
   sourceVersion,
   trackedSourcePatchDigest,
   validateEvidenceReport,
@@ -398,9 +400,92 @@ test("fixture readiness verifies HTTP, MIME and structured shell/count evidence"
     );
 });
 
+test("report screenshots have distinct durable sibling directories", () => {
+  const canonical = path.resolve("docs/evidence/keyboard/round4/report.json");
+  assert.equal(
+    screenshotDirectoryFor(canonical),
+    path.resolve("docs/evidence/keyboard/round4/screenshots"),
+  );
+  const relocatedCanonical = path.resolve(
+    "../detached-tip/docs/evidence/keyboard/round4/report.json",
+  );
+  assert.equal(
+    screenshotDirectoryFor(relocatedCanonical),
+    path.join(path.dirname(relocatedCanonical), "screenshots"),
+    "Canonical screenshots survive exact-tip checkout relocation",
+  );
+  assert.equal(
+    screenshotDirectoryFor("/data/tmp/replay.json"),
+    path.resolve("/data/tmp/replay.screenshots"),
+  );
+  assert.notEqual(
+    screenshotDirectoryFor("/data/tmp/first.json"),
+    screenshotDirectoryFor("/data/tmp/replay.json"),
+  );
+  for (const output of ["", 42, null])
+    assert.throws(() => screenshotDirectoryFor(output));
+});
+
+test("Sessions consume a real 900-to-1400 resize rather than retaining a cap", () => {
+  const geometry = (listHeight, viewportHeight, clientHeight = listHeight) => ({
+    viewport: { width: 1440, height: viewportHeight },
+    projectList: {
+      top: 594,
+      bottom: 594 + listHeight,
+      height: listHeight,
+      clientHeight,
+      scrollHeight: 400,
+      scrollPortIsOwnBox: true,
+    },
+    sessionContent: { top: 620, bottom: 994, height: 374 },
+    destinations: { top: 100, bottom: 500, height: 400 },
+    footer: { top: 594 + listHeight, bottom: 594 + listHeight + 46, height: 46 },
+    projectDisclosure: true,
+  });
+  const before = geometry(200, 900);
+  const tall = geometry(700.375, 1400, 700);
+  const restored = geometry(200, 900);
+  assert.deepEqual(sidebarResizeErrors(before, tall, restored), []);
+  const capped = geometry(200, 1400);
+  const errors = sidebarResizeErrors(before, capped, restored);
+  assert.ok(errors.some((error) => error.startsWith("projectList grew 0")));
+  assert.ok(!errors.some((error) => error.includes("Session tree content shrank")));
+  assert.ok(errors.some((error) => error.startsWith("The pinned footer moved by 0")));
+  assert.ok(
+    sidebarResizeErrors(before, { ...tall, projectList: { ...tall.projectList, bottom: tall.footer.top + 2 } }, restored)
+      .some((error) => error.includes("underneath the pinned footer")),
+  );
+  assert.ok(
+    sidebarResizeErrors(before, { ...tall, destinations: { ...tall.destinations, height: 402 } }, restored)
+      .some((error) => error.includes("Destinations absorbed 2")),
+  );
+  assert.ok(
+    sidebarResizeErrors(before, { ...tall, projectList: { ...tall.projectList, clientHeight: 33 } }, restored)
+      .some((error) => error.includes("not its actual scrollport")),
+  );
+  assert.ok(
+    sidebarResizeErrors(before, { ...tall, sessionContent: { ...before.sessionContent, height: 300 } }, restored)
+      .some((error) => error.includes("Session tree content shrank")),
+  );
+  assert.deepEqual(
+    sidebarResizeErrors(before, { ...tall, destinations: { ...tall.destinations, height: 400.875 } }, restored),
+    [],
+    "Subpixel Destination changes stay within the one-CSS-pixel comparison tolerance",
+  );
+  assert.deepEqual(
+    sidebarResizeErrors(before, { ...tall, footer: { ...tall.footer, top: tall.footer.top - 0.875 } }, restored),
+    [],
+    "Subpixel footer changes stay within the one-CSS-pixel comparison tolerance",
+  );
+  assert.ok(
+    sidebarResizeErrors(before, tall, { ...restored, footer: { ...restored.footer, top: restored.footer.top + 2 } })
+      .some((error) => error.includes("footer did not return")),
+  );
+});
+
 test("source and Chromium versions come from the actual host, not a claimed build", async () => {
   const source = await sourceVersion(new URL(".", import.meta.url));
-  assert.equal(source.branch, "uxui/round4-keyboard-evidence");
+  assert.ok(source.branch, "The actual Git branch (or detached HEAD) is recorded");
   assert.match(source.commit, /^[a-f0-9]{40}$/);
   const browser = await browserVersion(() =>
     Promise.resolve({ stdout: "Chromium 154.0.8037.57\n" }),
@@ -504,6 +589,7 @@ test("report integrity requires unique sources, screenshots and one consumer per
   const assertionFocus = { kind: "associated", passes: true };
   const bundleFile = { bytes: 32, sha256: "c".repeat(64) };
   const valid = {
+    outputPath: path.resolve("docs/evidence/keyboard/round4/report.json"),
     source: {
       commit: "d".repeat(40),
       base: "e".repeat(40),
@@ -583,6 +669,33 @@ test("report integrity requires unique sources, screenshots and one consumer per
     );
   };
   assert.deepEqual(validateEvidenceReport(valid, ["matrix"]), []);
+  const relocatedCanonical = structuredClone(valid);
+  relocatedCanonical.outputPath = path.resolve(
+    "../detached-tip/docs/evidence/keyboard/round4/report.json",
+  );
+  assert.deepEqual(
+    validateEvidenceReport(relocatedCanonical, ["matrix"]),
+    [],
+    "A canonical report remains valid in another checkout root",
+  );
+  const isolated = structuredClone(valid);
+  Object.assign(isolated, {
+    outputPath: "/data/tmp/replay.json",
+    artifacts: {
+      ...isolated.artifacts,
+      screenshots: isolated.artifacts.screenshots.map((image) => ({
+        ...image,
+        file: "replay.screenshots/matrix-desktop.png",
+      })),
+    },
+  });
+  assert.deepEqual(validateEvidenceReport(isolated, ["matrix"]), []);
+  rejects((data) => {
+    data.outputPath = "/data/tmp/replay.json";
+  }, /unstable screenshot path/);
+  rejects((data) => {
+    delete data.outputPath;
+  }, /absolute capture output path/);
   assert.deepEqual(
     validateEvidenceReport(JSON.parse(JSON.stringify(valid)), ["matrix"]),
     [],

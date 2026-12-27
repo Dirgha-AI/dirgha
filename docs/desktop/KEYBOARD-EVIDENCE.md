@@ -40,6 +40,12 @@ TMPDIR=/data/tmp node desktop/scripts/round4-keyboard-evidence.mjs \
   --run --states '^ordinary-desktop$' --output /data/tmp/round4-ordinary.json
 ```
 
+Noncanonical reports use a report-specific sibling, so `/data/tmp/round4.json`
+writes `/data/tmp/round4.screenshots/`, not the canonical `screenshots/` folder
+or another report's images. Each capture still records relative paths and hashes
+resolved beside its own report. Preserve the complete pair before any later
+replay; do not reuse a shared image directory across runs.
+
 `--states <regular-expression>` is diagnostic only: a subset deliberately fails
 the five-scenario minimum-evidence gate. `--run` is mandatory for capture;
 invalid CLI arguments and incomplete harness requests fail closed. Run
@@ -53,8 +59,16 @@ node desktop/scripts/round4-keyboard-evidence.mjs \
 
 This verifies the source files, exact tracked patch against the recorded capture
 commit, both production and fixture bundle manifests, screenshots and evidence
-relationships. After commit, newly added source files remain covered by their
-recorded byte digests; the verifier does not include them in the captured patch.
+relationships. It does not build, launch Chromium or write artifacts. Materialize
+the captured, git-ignored `desktop/dist/` beside the exact committed source: its
+hashes and sizes are recorded, but its bytes must be copied from the capture into
+a detached verification checkout. Missing or changed local build bytes fail;
+do not substitute a rebuild or another commit's bundle. Playwright loads only in
+capture mode. Canonical reports retain their `screenshots/` directory when the
+same committed source is relocated into a detached checkout; the absolute
+checkout prefix is not part of screenshot identity. After commit, newly added
+source files remain covered by their recorded byte digests; the verifier does
+not include them in the captured patch.
 Subsequent source or artifact edits fail the check. The exit status is nonzero
 on a failed report, altered evidence or an unsupported report format. It does
 not alter the committed report's original capture claims.
@@ -104,13 +118,19 @@ sequentially reachable controls.
 | --- | --- | --- |
 | `first-run` | `onboarding`, light, 1440×900 | No-provider shell, full forward/reverse Tab traversal with native document boundaries, focus paint and target geometry; `first-run-light-1440x900`. |
 | `provider-recovery` | `onboarding`, light, 1440×900 | Configure the empty-provider Agent section through the keyboard; full Settings and nested custom-provider editor traversal; no-Save draft rejection; Escape closes each dialog individually and restores openers; Agent and editor screenshots. |
-| `ordinary-desktop` | `artifacts`, light, 1440×900 | Full shell Tab traversal, project disclosure via Enter without accidental Session activation, focus and targets; shell and expanded-project screenshots. |
+| `ordinary-desktop` | `artifacts`, light, 1440×900 | Measured 900→1400→900 px Session-list growth with the footer pinned to the allocated bottom; full shell Tab traversal, project disclosure via Enter without accidental Session activation, focus and targets; shell and expanded-project screenshots. |
 | `inspector-tabs` | `artifacts`, light, 1440×900 | Keyboard-open Inspector; roving arrows, Home/End and Space selection; Settings targets, containment and Escape restoration; Artifacts and Settings screenshots. |
 | `session-overflow` | `round4-overflow`, light, 1280×900 | Expand/collapse the real Session tree, inspect collapsed/expanded targets, roving Home/End/arrows, Enter selects keyboard-08 without arrow-only selection, opening preserves tree focus, and Settings restores focus; `session-overflow-1280x900`. |
 
 Eight target-scope records cover onboarding, Agent Settings, nested provider
 editor, ordinary shell, selected-artifacts shell, ordinary Settings and the
-collapsed and expanded Session tree. Minimum target counts protect against an
+collapsed and expanded Session tree. `ordinary-desktop.tallWindowLayout` also
+records the actual session list, scroll viewport and footer rectangles before,
+during and after the real tall-window resize. Both the list and its scroll
+viewport must consume the additional 500 CSS px and restore to their original
+size; the cap that stranded that space below a short list fails this check. It
+adds no target scope, key event or screenshot. Minimum target counts protect
+against an
 empty or disconnected subset. Screenshot binding checks require each expected
 ID, fixture, document scene and viewport exactly once. The actual checked-in
 report's `summary` contains final totals; do not reuse exploratory totals.

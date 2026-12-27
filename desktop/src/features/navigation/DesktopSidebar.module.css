@@ -61,6 +61,9 @@
 .destinations {
   display: grid;
   flex: 0 1 auto;
+  /* Preserve the reference-height navigation allocation; allow it to shrink
+     into its own scrollport without absorbing taller-window Session space. */
+  max-height: 485px;
   min-height: 0;
   gap: 2px;
   margin: 8px 0 10px;
@@ -216,7 +219,6 @@
   flex: 1;
   /* One padded open-project state or at least two Session rows. */
   min-height: 80px;
-  max-height: 200px;
   padding: 0 0 12px;
   overflow-y: auto;
   /* Reserve two scrollable Session rows when destinations need more height. */
