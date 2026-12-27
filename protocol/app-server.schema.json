@@ -837,6 +837,9 @@
         "savvy/set-enabled": {
           "$ref": "#/definitions/SavvySetEnabledParams"
         },
+        "savvy/setup": {
+          "$ref": "#/definitions/SavvySetupParams"
+        },
         "telemetry/consent/get": {
           "$ref": "#/definitions/EmptyParams"
         },
@@ -944,6 +947,7 @@
         "provider/test",
         "provider/upsert",
         "savvy/set-enabled",
+        "savvy/setup",
         "savvy/status",
         "settings/read",
         "settings/update",
@@ -1165,7 +1169,7 @@
       ]
     },
     "SavvyStatusResult": {
-      "description": "Savvy opt-in status read from the CLI user config (~/.dirgha/config.json). Desktop never installs, probes or starts Savvy.",
+      "description": "Savvy opt-in status read from the CLI user config (~/.dirgha/config.json). The status and toggle handlers never install, probe or start Savvy; savvy/setup is the explicit one-step setup flow.",
       "type": "object",
       "properties": {
         "enabled": {
@@ -1185,6 +1189,7 @@
             {
               "enum": [
                 "env",
+                "config",
                 "path"
               ],
               "type": "string"
@@ -1218,6 +1223,139 @@
         "installed",
         "source",
         "warning"
+      ]
+    },
+    "SavvySetupParams": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "baseUrl": {
+          "type": "string"
+        },
+        "dryRun": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SavvySetupStep": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "enum": [
+            "engine",
+            "model",
+            "enable",
+            "smoke"
+          ],
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "pass",
+            "warn",
+            "fail",
+            "skipped"
+          ],
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "hint": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "detail",
+        "hint",
+        "id",
+        "status"
+      ]
+    },
+    "SavvySetupResult": {
+      "description": "Report from `dirgha computer setup --json`: engine install, model profile, enable and smoke test, each with pass/warn/fail/skipped and a reason.",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "model": {
+          "type": "string"
+        },
+        "baseUrl": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "object",
+          "properties": {
+            "installed": {
+              "type": "boolean"
+            },
+            "command": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "source": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "env",
+                    "config",
+                    "path"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "installedNow": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "command",
+            "installed",
+            "installedNow",
+            "source"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SavvySetupStep"
+          }
+        },
+        "nextSteps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "baseUrl",
+        "dryRun",
+        "enabled",
+        "engine",
+        "model",
+        "nextSteps",
+        "ok",
+        "steps"
       ]
     },
     "ProviderUpsertParams": {
@@ -5432,6 +5570,9 @@
         "savvy/set-enabled": {
           "$ref": "#/definitions/SavvyStatusResult"
         },
+        "savvy/setup": {
+          "$ref": "#/definitions/SavvySetupResult"
+        },
         "telemetry/consent/get": {
           "$ref": "#/definitions/TelemetryConsentResult"
         },
@@ -5539,6 +5680,7 @@
         "provider/test",
         "provider/upsert",
         "savvy/set-enabled",
+        "savvy/setup",
         "savvy/status",
         "settings/read",
         "settings/update",

@@ -7,7 +7,7 @@ methods the desktop calls are implemented by the app server: 33 Dirgha-local
 methods in `app_server/server.py` (including the 9 `marketplace/*` methods in
 `app_server/marketplace.py`) and the 70 methods that used to delegate to the
 pinned upstream app-server dispatcher now live in `app_server/rpc/` over the
-vendored core services (the server implements 106 methods in total, including
+vendored core services (the server implements 107 methods in total, including
 uncalled desktop additions and the `initialize`/`shutdown` lifecycle).
 No called method is delegated or explicitly unsupported.
 
@@ -81,8 +81,15 @@ plugin policy, checkpoints, and workflow behavior do not change:
   remote or a refused read returns `available: false` (never fabricated data).
 - `savvy/status`, `savvy/set-enabled` — read and write the CLI's
   `savvy.enabled` preference in `~/.dirgha/config.json` (the sidecar's
-  isolated upstream home does not hold it). Detection is read-only; Desktop
-  never installs, probes, or starts Savvy.
+  isolated upstream home does not hold it). Detection is read-only; these two
+  handlers never install, probe, or start Savvy.
+- `savvy/setup` — the explicit one-step setup flow behind the Computer Use
+  panel's Set up action. It validates `model` / `baseUrl` / `dryRun`, runs the
+  Dirgha CLI's `dirgha computer setup --json` argv-only (bundled CLI beside a
+  frozen sidecar, `DIRGHA_CLI_PATH`, PATH, or the repo's `bin/dirgha.mjs` via
+  node), and returns the CLI's report: engine install, model profile, enable
+  and smoke test, each with `pass` / `warn` / `fail` / `skipped` and a reason.
+  Nothing runs until the user asks for it.
 - `telemetry/consent/get`, `telemetry/consent/set` — persist a versioned
   machine-local telemetry consent record (default off; stale payload versions
   read as off). The app server never sends telemetry; the desktop owns any
@@ -147,13 +154,13 @@ method assigned to more than one disposition.
 **Scope note:** the existing drift guard counts quoted top-level keys only.
 `initialize` and `shutdown` are unquoted top-level keys in both generated
 interfaces, so they are declared by the TypeScript contract but fall outside
-the guard's 136-method quoted-key inventory. The script preserves that exact
+the guard's 137-method quoted-key inventory. The script preserves that exact
 guard scope and therefore reports those two lifecycle methods in
 `implemented_not_declared`. Tests verify that both keys exist in both generated
 interfaces; `--check` exempts exactly those two lifecycle keys from the
 undeclared-disposition gate.
 
-**implemented (106):** `approval/respond`, `artifact/list`, `artifact/read`,
+**implemented (107):** `approval/respond`, `artifact/list`, `artifact/read`,
 `automation/create`, `automation/list`, `automation/remove`, `automation/run`,
 `automation/runs`, `automation/update`, `browser/proof/list`,
 `browser/proof/read`, `checkpoint/delete`, `checkpoint/list`,
@@ -171,7 +178,8 @@ undeclared-disposition gate.
 `plugins/set-enabled`, `preset/current`, `preset/list`, `preset/select`,
 `project/add`, `project/list`, `project/update`, `provider/discover`,
 `provider/list`, `provider/logout`, `provider/remove`, `provider/test`,
-`provider/upsert`, `savvy/set-enabled`, `savvy/status`, `settings/read`,
+`provider/upsert`, `savvy/set-enabled`, `savvy/setup`, `savvy/status`,
+`settings/read`,
 `settings/update`, `shutdown`, `skill/read`, `skills/delete`, `skills/import`,
 `skills/list`, `skills/set-enabled`, `telemetry/consent/get`,
 `telemetry/consent/set`, `terminal/close`, `terminal/create`, `terminal/list`,

@@ -710,6 +710,8 @@ class AppServer:
                     -32602, "savvy/set-enabled requires a boolean enabled"
                 )
             return savvy.set_savvy_enabled(enabled)
+        if method == "savvy/setup":
+            return savvy.run_savvy_setup(params)
         if method == "marketplace/status":
             return self._marketplace_service().status(params)
         if method == "marketplace/wallet":

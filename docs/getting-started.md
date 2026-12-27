@@ -119,3 +119,27 @@ dirgha export-session <id> session.json
 - Use the kernel's tools from another agent: [mcp-tools.md](mcp-tools.md)
 - Try robot simulation: [robotics.md](robotics.md)
 - On Windows: [windows-installation.md](windows-installation.md)
+
+## 6. Computer use in one step
+
+Dirgha Computer Use (Savvy) is off by default. One command installs the engine,
+records the model profile, enables it and runs the smoke test:
+
+```bash
+dirgha computer setup --dry-run          # show the plan, change nothing
+dirgha computer setup                    # install dirgha-savvy, enable, smoke test
+dirgha computer setup --model qwen3-vl-4b --base-url http://127.0.0.1:8000/v1
+dirgha computer setup --base-url https://your-endpoint/v1 --api-key-env SAVVY_API_KEY
+dirgha computer status --json            # engine health and capabilities
+dirgha computer start "open the settings app" --target desktop
+```
+
+`setup` needs Python 3.11+. When the system Python refuses user installs it
+creates a private virtualenv at `~/.dirgha/savvy-venv`; when the `savvy` script
+lands outside PATH it records `savvy.bin` in `~/.dirgha/config.json`. The model
+step resolves the profile and probes `<base-url>/models`; an unreachable model
+server is a warning (the engine stays dry-run) with the exact `llama-server` or
+`vllm` command to start one. In the desktop app, the Computer Use panel shows
+the same setup (model profile, optional model server URL, **Set up computer
+use**) whenever the engine is unavailable. Details:
+[docs/savvy/SURFACES.md](savvy/SURFACES.md).
