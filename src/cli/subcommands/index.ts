@@ -137,6 +137,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("computer", async () => (await import("./computer.js")).computerSubcommand),
   entry("pr", async () => (await import("./pr.js")).prSubcommand),
   entry("work", async () => (await import("./work.js")).workSubcommand),
+  entry("merge", async () => (await import("./merge.js")).mergeSubcommand),
   entry("lsp", async () => (await import("./lsp.js")).lspSubcommand),
   entry("modules", async () => (await import("./modules.js")).modulesSubcommand, ["module"]),
   entry("monitor", async () => (await import("./monitor.js")).monitorSubcommand),

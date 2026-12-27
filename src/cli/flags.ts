@@ -294,6 +294,8 @@ const VALUE_FLAGS = new Set<string>([
   "reviewer-kind",
 
   "proposals",
+  "policy-reason",
+  "required-approvals",
 ]);
 /**
  * Single-letter flags callers read as strings (-m model, -t temperature,
