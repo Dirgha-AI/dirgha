@@ -74,6 +74,8 @@ const BOOLEAN_FLAGS = new Set<string>([
   // Guard receipt opt-out (on by default when an identity key exists).
   "no-receipts",
   "no-self-test",
+  // Headless MCP opt-out: `ask`/`run` load configured MCP servers by default.
+  "no-mcp",
   // dirgha models route: restrict to providers whose key is set.
   "configured-only",
 ]);
@@ -177,12 +179,18 @@ const VALUE_FLAGS = new Set<string>([
   "max-attempts",
   "max-bytes",
   "max-cost-usd",
+  "max-identical-content-repeats",
+  "max-identical-errors",
+  "max-identical-refusals",
+  "max-no-progress-turns",
   "max-price",
+  "max-repeated-tool-calls",
   "max-sandbox-calls",
   "max-sandbox-ms",
   "max-tokens",
   "max-tool-calls",
   "max-turns",
+  "max-turns-without-progress",
   "message",
   "mode",
   "model",
@@ -202,6 +210,7 @@ const VALUE_FLAGS = new Set<string>([
   "preset",
   "profile",
   "provider",
+  "provider-timeout-ms",
   "pubkey",
   "reason",
   "release-version",

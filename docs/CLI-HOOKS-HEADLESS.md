@@ -104,11 +104,43 @@ dirgha run "run the tests" --json   # alias for --output-format stream-json
 
 Options: `--output-format <text|json|stream-json>`, `--json`, `-m/--model`,
 `-s/--system`, `--max-turns`, `--mode <plan|act|yolo|verify|ask>`,
-`--cwd <dir>`, `--help`.
+`--cwd <dir>`, `--max-identical-refusals <n>`, `--max-identical-errors <n>`,
+`--max-repeated-tool-calls <n>`, `--max-identical-content-repeats <n>`,
+`--max-turns-without-progress <n>`, `--max-no-progress-turns <n>`,
+`--provider-timeout-ms <ms>`, `--no-mcp`, `--help`.
 
 `dirgha run` uses the fail-closed headless permission engine and the same
 lifecycle hooks as the interactive CLI (including `session_start` and
 `session_end`).
+
+### MCP servers in headless runs
+
+`dirgha ask` and `dirgha run` load the same MCP configuration as the
+interactive CLI: persistent servers in `~/.dirgha/mcp.json`, project
+`.mcp.json` / `.cursor/mcp.json` (walking up from `--cwd`), and
+`config.mcpServers` (which wins on a name collision), plus the opt-in Savvy
+MCP injection. Bridged tools are named `<server>_<tool>` (for example
+`shop_lookup_price`), are added to the headless allowlist by exact name, and
+still pass through the headless permission engine and the Guard decision log
+(one decision record and signed receipt per call when an identity key is
+present). `--no-mcp` disables MCP loading for a run; clean mode never loads
+MCP servers.
+
+### Loop guard and provider timeout
+
+The loop guard's identical-failure thresholds default to 6 (`repeated_refusal`,
+`repeated_error`, `repeated_content`) and 8 for `repeated_tool_call`, so a
+normal test-fix-retest loop is not aborted; `no_progress_turns` stops six
+consecutive turns with no successful tool call and `output_stagnation` stops
+three identical assistant turns. Override per run with the `--max-*` flags
+above, `DIRGHA_LOOP_GUARD_*` environment variables, or a `loopGuard` block in
+`~/.dirgha/config.json` / `.dirgha/config.json` (flags win over env, env wins
+over config).
+
+The provider request timeout defaults to 300 s for OpenRouter (other
+providers keep their own defaults) and is configurable with
+`--provider-timeout-ms <ms>`, `DIRGHA_PROVIDER_TIMEOUT_MS`, or
+`providerTimeoutMs` in config.
 
 ### `stream-json` event envelope
 
