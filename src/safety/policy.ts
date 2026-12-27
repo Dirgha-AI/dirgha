@@ -142,6 +142,13 @@ export interface PolicyEngineOptions {
    * own complete policy.
    */
   includeBuiltins?: boolean;
+  /**
+   * Builtin rule ids a host policy replaces with its own rule (for example
+   * the ACP host's workspace-write allow replacing the generic
+   * `write-inside-cwd` ask). Only builtin `ask` defaults can be omitted:
+   * builtin denies are never removable, so deny-wins stays absolute.
+   */
+  omitBuiltinRuleIds?: string[];
 }
 
 export interface PolicyEngine {
@@ -282,7 +289,9 @@ export function createPolicyEngine(opts: PolicyEngineOptions): PolicyEngine {
       }
     }
     if (opts.includeBuiltins !== false) {
+      const omitted = new Set(opts.omitBuiltinRuleIds ?? []);
       for (const builtin of BUILTIN_PERMISSION_RULES) {
+        if (builtin.effect === "ask" && omitted.has(builtin.id)) continue;
         rules.push({ ...builtin });
       }
     }
