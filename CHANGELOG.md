@@ -315,6 +315,27 @@
   `src/tui/ink/components/__tests__/model-picker.integration.test.ts`,
   `src/__tests__/model-picker.test.ts`.
 
+- **Native, Linear-like work tracker on top of `dirgha work` (local-first, no
+  external service, no new dependencies).** The local provider under
+  `.dirgha/work/` now covers the Linear capabilities the tracker-neutral work
+  layer was missing: cycles (`work cycle create|list|current|show|close|add`),
+  projects with lead, status, target date and progress
+  (`work project create|list|show|update`), bidirectional relations
+  (`blocks`, `blocked_by`, `related`, `duplicate` via `work relate`), sub-items
+  (`--parent` with cycle prevention), estimates, an append-only activity log
+  (`work activity`), search/filter/sort (`--query`, `--label`, `--assignee`,
+  `--priority`, `--project`, `--cycle`, `--team`, `--parent`, `--sort`,
+  `--order`), saved views (`work view save|list|show|run|delete`), a local
+  board (`work board`, `--json`) and a keyboard-first TUI (`work tui`:
+  `j/k`, `h/l`, `Enter`, `s`/`1–7`, `c`, `/`, `r`, `?`, `q`). `work update`
+  edits fields, labels and comments; `work close` closes an item. The new
+  `work agent` loop picks an item (or takes an id), starts it, runs a command
+  with `DIRGHA_WORK_ITEM_*` env vars, links a PR URL from stdout, comments and
+  closes it (dry-run by default, `--apply` to execute), and
+  `createWorkItemAgentHandler` exposes the same loop as an `onSession`-shaped
+  handler for the Linear Agent webhook receiver. Docs: `docs/work-items.md`.
+  Tests: `src/work/__tests__/linear-like.test.ts` and
+  `src/cli/subcommands/__tests__/work-linear.test.ts` (22 tests, offline).
 - **Desktop: one-click local model setup (hardware check, runtime detection,
   download, default model).** The Models settings page now opens with a
   "Run a model on this computer" card. Native Tauri commands

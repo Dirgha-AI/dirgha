@@ -2,8 +2,9 @@
  * work — tracker-neutral work items for the issue → PR loop.
  *
  * Providers: local (`.dirgha/work/items.json`), Linear (GraphQL), GitHub
- * (`gh` CLI). The runtime reads a work item, plans against it, and writes
- * status/comments back; the tracker stays the system of record for intent.
+ * (`gh` CLI). The local provider is the native, zero-dependency tracker:
+ * cycles, projects, relations, sub-items, comments, activity, saved views,
+ * a board and a keyboard-first TUI all live under `.dirgha/work/`.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -20,10 +21,14 @@ import {
 } from './types.js';
 
 export * from './types.js';
+export * from './query.js';
 export * from './local-provider.js';
 export * from './linear-provider.js';
 export * from './github-provider.js';
 export * from './decisions.js';
+export * from './board.js';
+export * from './tui.js';
+export * from './agent.js';
 
 export interface CreateWorkProviderOptions {
   source: WorkItemSource;
@@ -80,9 +85,4 @@ export function providerForRef(
   const parsed = parseWorkItemRef(ref);
   const source = explicitSource ?? parsed.source ?? 'local';
   return { provider: createWorkItemProvider({ ...options, source }), id: parsed.id };
-}
-
-/** Safe file stem for a work item id (used for plan artifacts). */
-export function workItemFileStem(id: string): string {
-  return id.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '') || 'work-item';
 }
