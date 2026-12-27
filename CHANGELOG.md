@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+### Security
+
+- **CLI audit sync is now opt-in, off by default, per gateway, and controlled by the telemetry toggle.**
+  Previously, a logged-in CLI pushed each turn's audit records (tool, action,
+  resource path, decision, masked inputs) to `https://api.dirgha.ai` (or
+  `DIRGHA_GATEWAY_URL`) at the end of every turn, and the telemetry toggle did
+  not affect it — contradicting the "No telemetry" claim. Now
+  `src/telemetry/gateway-push.ts` sends only when all three hold: telemetry is
+  enabled (`dirgha telemetry enable` or `y` to the consent prompt, not
+  `DIRGHA_TELEMETRY=0|false|off`), the current gateway base URL is opted in
+  under `telemetry.auditSync.gateways` in `~/.dirgha/config.json`, and the CLI
+  holds an unexpired login token. `dirgha telemetry enable` records the opt-in
+  for the gateway in effect (`DIRGHA_GATEWAY_URL`, default
+  `https://api.dirgha.ai`); `dirgha telemetry disable` clears every gateway
+  opt-in; `dirgha logout` still stops it. Existing configs with
+  `telemetry.enabled: true` and no gateway opt-in send nothing until the user
+  opts in again. `dirgha telemetry status` reports the audit-sync state.
+  Tests: `src/telemetry/__tests__/gateway-push.test.ts` (air-gap silence on a
+  logged-in turn with default config, opt-in flow, per-gateway isolation,
+  toggle and `DIRGHA_TELEMETRY=0` override, not-logged-in silence) and
+  `src/telemetry/__tests__/config.test.ts`. Docs:
+  `docs/privacy/CLI-TELEMETRY.md`, `docs/security/DATA-FLOW.md`,
+  `docs/security/QUESTIONNAIRE.md` row 19,
+  `docs/security/SECURITY-QUESTIONNAIRE.md` Q2.1/Q2.4,
+  `docs/AGENT-INTEGRATION.md` §7.
+
 ### Added
 
 - **Trace-Safety G9: AI system, model and GPAI governance pack.**

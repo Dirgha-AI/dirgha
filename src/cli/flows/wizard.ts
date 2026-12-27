@@ -786,8 +786,12 @@ export async function askTelemetryConsent(
 ): Promise<void> {
   // Hard env kill switch: DIRGHA_TELEMETRY=0/false/off bypasses the
   // prompt entirely and writes nothing (not even consentSeen).
-  const { writeTelemetryConfig, telemetryHardDisabled } =
-    await import("../subcommands/telemetry.js");
+  const {
+    writeTelemetryConfig,
+    telemetryHardDisabled,
+    readTelemetryConfig,
+    resolveGatewayBase,
+  } = await import("../subcommands/telemetry.js");
   if (telemetryHardDisabled()) return;
 
   // If the user has already explicitly enabled or disabled telemetry,
@@ -807,16 +811,22 @@ export async function askTelemetryConsent(
   if (cfg?.telemetry?.consentSeen === true) return;
 
   stdout.write(
-    `\n  ${style(defaultTheme.accent, "◈ Anonymous usage telemetry?")}\n`,
+    `\n  ${style(defaultTheme.accent, "◈ Enable telemetry?")}\n`,
   );
   stdout.write(
-    `  ${style(defaultTheme.muted, "Help us catch regressions — send 5 fields per command:")}\n`,
+    `  ${style(defaultTheme.muted, "Usage ping — 5 fields per command:")}\n`,
   );
   stdout.write(
     `  ${style(defaultTheme.muted, "    version, command, os bucket (linux/macos/win), node major, error class")}\n`,
   );
   stdout.write(
-    `  ${style(defaultTheme.muted, "Never sent: prompts, responses, file contents, API key values.")}\n`,
+    `  ${style(defaultTheme.muted, "Audit sync — while logged in to a gateway, each turn's audit records")}\n`,
+  );
+  stdout.write(
+    `  ${style(defaultTheme.muted, "    (tool, action, resource path, decision, masked inputs) go to that gateway.")}\n`,
+  );
+  stdout.write(
+    `  ${style(defaultTheme.muted, "The usage ping never carries prompts, responses, file contents or API keys.")}\n`,
   );
   stdout.write(
     `  ${style(defaultTheme.muted, "Read more: docs/privacy/CLI-TELEMETRY.md")}\n\n`,
@@ -853,26 +863,37 @@ export async function askTelemetryConsent(
     if (followUp === "y") {
       telemetryEnabled = true;
       stdout.write(
-        `  ${style(defaultTheme.muted, "✓ telemetry enabled. Disable any time with `dirgha telemetry disable`.")}\n`,
+        `  ${style(defaultTheme.muted, "✓ telemetry enabled (usage ping + audit sync to the gateway while logged in). Disable any time with `dirgha telemetry disable`.")}\n`,
       );
     } else {
       stdout.write(
-        `  ${style(defaultTheme.muted, "✓ telemetry disabled. Nothing leaves your machine.")}\n`,
+        `  ${style(defaultTheme.muted, "✓ telemetry disabled. Usage telemetry and audit sync are off.")}\n`,
       );
     }
   } else if (answer === "y") {
     telemetryEnabled = true;
     stdout.write(
-      `  ${style(defaultTheme.muted, "✓ telemetry enabled. Disable any time with `dirgha telemetry disable`.")}\n`,
+      `  ${style(defaultTheme.muted, "✓ telemetry enabled (usage ping + audit sync to the gateway while logged in). Disable any time with `dirgha telemetry disable`.")}\n`,
     );
   } else {
     stdout.write(
-      `  ${style(defaultTheme.muted, "✓ telemetry disabled. Nothing leaves your machine.")}\n`,
+      `  ${style(defaultTheme.muted, "✓ telemetry disabled. Usage telemetry and audit sync are off.")}\n`,
     );
   }
 
-  // Persist both enabled state and consentSeen flag in one atomic write.
-  writeTelemetryConfig({ enabled: telemetryEnabled, consentSeen: true });
+  // Persist the enabled state, consentSeen flag and (on opt-in) the
+  // per-gateway audit-sync opt-in for the current gateway in one write.
+  const patch: Parameters<typeof writeTelemetryConfig>[0] = {
+    enabled: telemetryEnabled,
+    consentSeen: true,
+  };
+  if (telemetryEnabled) {
+    patch.auditSyncGateways = {
+      ...readTelemetryConfig().auditSyncGateways,
+      [resolveGatewayBase()]: true,
+    };
+  }
+  writeTelemetryConfig(patch);
 }
 
 export const wizardSubcommand: Subcommand = {

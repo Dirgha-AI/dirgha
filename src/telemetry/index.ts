@@ -8,4 +8,8 @@
 export { sendEvent, trackCommand, trackError } from './sender.js';
 export type { TelemetryEvent } from './sender.js';
 
-export { pushAuditEntries } from './gateway-push.js';
+export {
+  auditSyncAllowed,
+  flushAuditEntries,
+  pushAuditEntries,
+} from './gateway-push.js';
