@@ -476,6 +476,20 @@
   certification. Tests: `scripts/__tests__/soc2-evidence-bundle.test.mjs`,
   `scripts/__tests__/crypto-review-harness.test.mjs`.
 
+- **Merge gate (`dirgha merge check`).** `src/merge/gate.ts` evaluates a
+  pull request against ten deterministic gates — full head SHA, not a
+  draft, mergeable, required checks green on the exact head (pending,
+  skipped, cancelled and failed all refuse), no open high/critical findings
+  in the review artifact, an independent reviewer who is not the author,
+  approvals bound to the exact head SHA with risk-tier defaults (low 0,
+  medium 1, high/very_high 2), a changelog entry, a secret scan of added
+  lines, and an optional Dirgha Guard policy decision that fails closed on
+  refuse/escalate. `dirgha merge check --pr <n>` reads PR metadata and the
+  diff through `gh` (injectable runner), signs a `pr.merge.decision` receipt
+  with `--key`/`--key-id`, and only runs
+  `gh pr merge --squash --match-head-commit <sha>` with `--apply` when the
+  verdict is allow. Tests: `src/merge/__tests__/gate.test.ts`,
+  `src/cli/subcommands/__tests__/merge.test.ts`.
 - **Model review adapter and bounded autofix CLI.** `src/pr/review-adapter.ts`
   turns a diff (plus optional work-item context and `REVIEW.md` /
   `.dirgha/review.md` criteria) into the existing deterministic
