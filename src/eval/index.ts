@@ -22,3 +22,4 @@ export * from './replay.js';
 export * from './run-fixture.js';
 export * from './fixture-suite.js';
 export * from './compare.js';
+export * from './bench.js';
