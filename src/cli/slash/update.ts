@@ -7,7 +7,7 @@
  */
 
 import { createRequire } from 'node:module';
-import { checkLatestVersion } from '../subcommands/update.js';
+import { checkLatestVersion, isStandaloneExecutable, standaloneReleaseUrl } from '../subcommands/update.js';
 import type { SlashCommand } from './types.js';
 
 const CLI_VERSION: string = (() => {
@@ -29,6 +29,14 @@ export const updateCommand: SlashCommand = {
     }
     if (!result.outdated) {
       return `@dirgha/code ${result.current} — up to date.`;
+    }
+    if (isStandaloneExecutable()) {
+      return [
+        `@dirgha/code ${result.current} → ${result.latest} (newer available)`,
+        '',
+        'This is the standalone dirgha executable. Download the new release asset and replace it:',
+        `  ${standaloneReleaseUrl(result.latest)}`,
+      ].join('\n');
     }
     return [
       `@dirgha/code ${result.current} → ${result.latest} (newer available)`,
