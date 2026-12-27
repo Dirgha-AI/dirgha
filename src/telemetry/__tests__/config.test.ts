@@ -4,9 +4,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   DEFAULT_ENDPOINT,
+  auditSyncEnabledFor,
   readTelemetryConfig,
+  resolveGatewayBase,
   telemetryHardDisabled,
   telemetrySubcommand,
+  writeTelemetryConfig,
 } from "../../cli/subcommands/telemetry.js";
 import { askTelemetryConsent } from "../../cli/flows/wizard.js";
 
@@ -87,6 +90,69 @@ describe("readTelemetryConfig", () => {
   });
 });
 
+describe("audit sync opt-in config", () => {
+  it("defaults to no gateway opt-ins", () => {
+    const cfg = readTelemetryConfig();
+    expect(cfg.auditSyncGateways).toEqual({});
+    expect(auditSyncEnabledFor("https://api.dirgha.ai", cfg)).toBe(false);
+  });
+
+  it("resolves the gateway base from DIRGHA_GATEWAY_URL and normalises slashes", () => {
+    expect(resolveGatewayBase({})).toBe("https://api.dirgha.ai");
+    expect(
+      resolveGatewayBase({ DIRGHA_GATEWAY_URL: "https://gw.example.test///" }),
+    ).toBe("https://gw.example.test");
+  });
+
+  it("preserves gateway opt-ins when patching other fields", () => {
+    writeConfig({
+      enabled: true,
+      auditSync: { gateways: { "https://api.dirgha.ai": true } },
+    });
+    writeTelemetryConfig({ endpoint: "https://collector.example.test/v1/cli" });
+    const cfg = readTelemetryConfig();
+    expect(cfg.endpoint).toBe("https://collector.example.test/v1/cli");
+    expect(cfg.auditSyncGateways).toEqual({ "https://api.dirgha.ai": true });
+  });
+
+  it("requires both the toggle and the per-gateway flag", () => {
+    const base = {
+      endpoint: DEFAULT_ENDPOINT,
+      sessionId: "",
+      hardDisabled: false,
+    };
+    expect(
+      auditSyncEnabledFor("https://api.dirgha.ai", {
+        ...base,
+        enabled: true,
+        auditSyncGateways: {},
+      }),
+    ).toBe(false);
+    expect(
+      auditSyncEnabledFor("https://api.dirgha.ai", {
+        ...base,
+        enabled: false,
+        auditSyncGateways: { "https://api.dirgha.ai": true },
+      }),
+    ).toBe(false);
+    expect(
+      auditSyncEnabledFor("https://api.dirgha.ai", {
+        ...base,
+        enabled: true,
+        auditSyncGateways: { "https://api.dirgha.ai": true },
+      }),
+    ).toBe(true);
+    expect(
+      auditSyncEnabledFor("https://api.dirgha.ai", {
+        ...base,
+        enabled: true,
+        hardDisabled: true,
+        auditSyncGateways: { "https://api.dirgha.ai": true },
+      }),
+    ).toBe(false);
+  });
+});
+
 describe("telemetry subcommand env override messaging", () => {
   it("status reports disabled by environment", async () => {
     writeConfig({ enabled: true }, "anon-session-123");
@@ -146,5 +212,32 @@ describe("wizard telemetry consent prompt", () => {
     };
     expect(saved.telemetry?.consentSeen).toBe(true);
     expect(saved.telemetry?.enabled).toBe(false);
+  });
+
+  it("answering y opts the current gateway in to audit sync; n leaves it off", async () => {
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const yes = vi.fn((_q: string, cb: (answer: string) => void) => {
+      cb("y");
+    });
+    await askTelemetryConsent({ question: yes } as any);
+    let saved = JSON.parse(readFileSync(configFile, "utf8")) as {
+      telemetry?: {
+        enabled?: boolean;
+        auditSync?: { gateways?: Record<string, boolean> };
+      };
+    };
+    expect(saved.telemetry?.enabled).toBe(true);
+    expect(saved.telemetry?.auditSync?.gateways).toEqual({
+      "https://api.dirgha.ai": true,
+    });
+
+    rmSync(dirghaDir, { recursive: true, force: true });
+    const no = vi.fn((_q: string, cb: (answer: string) => void) => {
+      cb("n");
+    });
+    await askTelemetryConsent({ question: no } as any);
+    saved = JSON.parse(readFileSync(configFile, "utf8")) as typeof saved;
+    expect(saved.telemetry?.enabled).toBe(false);
+    expect(saved.telemetry?.auditSync).toBeUndefined();
   });
 });

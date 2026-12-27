@@ -105,7 +105,11 @@ and offline exports perform no network calls.
 defaults to "no"; the choice is persisted in `~/.dirgha/config.json`
 (`telemetry.enabled`). `DIRGHA_TELEMETRY=0|false|off` is a hard kill switch
 that skips the prompt and blocks sending; `DIRGHA_TELEMETRY=1` alone does not
-enable telemetry without explicit opt-in. Commands: `dirgha telemetry
+enable telemetry without explicit opt-in. Audit sync to a gateway is off by
+default too and is controlled by the same toggle: `dirgha telemetry enable`
+records the opt-in for the current gateway (`DIRGHA_GATEWAY_URL`, default
+`https://api.dirgha.ai`) under `telemetry.auditSync.gateways`, and `dirgha
+telemetry disable` clears every gateway opt-in. Commands: `dirgha telemetry
 status|enable|disable|endpoint <url>`.
 
 **Status:** Verified-with-file
@@ -153,15 +157,23 @@ disable`.
 - **The update check** queries the npm registry at most once every six hours
   for the latest `@dirgha/code` version; it sends no prompts, content, keys or
   identifiers and is disabled with `DIRGHA_NO_UPDATE_CHECK=1`.
-- **Audit sync** is ON while the CLI holds an unexpired login token: at the end
-  of each agent turn the CLI POSTs that turn's audit records to
+- **Audit sync** is opt-in per gateway and OFF by default: it runs only when
+  telemetry is enabled (`dirgha telemetry enable`, not
+  `DIRGHA_TELEMETRY=0|false|off`), the current gateway base URL is opted in
+  under `telemetry.auditSync.gateways` in `~/.dirgha/config.json`, and the CLI
+  holds an unexpired login token. `dirgha telemetry enable` records the opt-in
+  for the gateway in effect at that moment (`DIRGHA_GATEWAY_URL`, default
+  `https://api.dirgha.ai`); `dirgha telemetry disable` clears every gateway
+  opt-in. While all three hold, at the end of each agent turn the CLI POSTs
+  that turn's audit records to
   `https://api.dirgha.ai/api/agent-sessions/<session-id>/logs` (override
   `DIRGHA_GATEWAY_URL`), one entry per request, body `kind`, `ts`, `payload`,
   `sessionId`. The payload is the local audit record — tool name, action,
   resource path/URL, decision and rule ids, writable roots, and tool inputs
-  after the secret masker. It is not gated by the telemetry toggle; `dirgha
-  logout` stops it, and the receiving route is not in this repository so its
-  retention cannot be verified from this tree.
+  after the secret masker. The telemetry toggle controls it: `dirgha telemetry
+  disable`, `DIRGHA_TELEMETRY=0` or `dirgha logout` stops it, and the receiving
+  route is not in this repository so its retention cannot be verified from
+  this tree.
 - **Local span export** is off by default, supports only `file`/`console`
   exporters (no network exporter), and deliberately excludes prompts,
   responses, tool arguments and file contents; `DIRGHA_TELEMETRY=0` also
