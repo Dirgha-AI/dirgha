@@ -41,8 +41,23 @@ TMPDIR=/data/tmp node desktop/scripts/round4-keyboard-evidence.mjs \
 ```
 
 `--states <regular-expression>` is diagnostic only: a subset deliberately fails
-the five-scenario minimum-evidence gate. `--run` is mandatory; invalid CLI
-arguments and incomplete harness requests fail closed. Run `--help` for usage.
+the five-scenario minimum-evidence gate. `--run` is mandatory for capture;
+invalid CLI arguments and incomplete harness requests fail closed. Run
+`--help` for usage. Verify the committed report and screenshots without building,
+launching a browser, changing sources or writing report artifacts:
+
+```sh
+node desktop/scripts/round4-keyboard-evidence.mjs \
+  --report-only --input docs/evidence/keyboard/round4/report.json
+```
+
+This verifies the source files, exact tracked patch against the recorded capture
+commit, both production and fixture bundle manifests, screenshots and evidence
+relationships. After commit, newly added source files remain covered by their
+recorded byte digests; the verifier does not include them in the captured patch.
+Subsequent source or artifact edits fail the check. The exit status is nonzero
+on a failed report, altered evidence or an unsupported report format. It does
+not alter the committed report's original capture claims.
 
 Build `desktop/dist/web-build.json` with the **ordinary web build**, not
 `build:tauri`. The runner separately builds `desktop/keyboard-evidence.html` into

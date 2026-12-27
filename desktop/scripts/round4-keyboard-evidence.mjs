@@ -42,6 +42,53 @@ export const repository = path.resolve(desktop, "..");
 const require = createRequire(path.join(desktop, "package.json"));
 const { expect } = require("@playwright/test");
 
+export async function trackedSourcePatchDigest(
+  captureCommit,
+  sourcePaths,
+  { cwd = repository, execute = promisify(execFileCallback) } = {},
+) {
+  assert.match(captureCommit, /^[a-f0-9]{40}$/);
+  const outputExclusion = ":(exclude)docs/evidence/keyboard/round4";
+  const { stdout: status } = await execute(
+    "git",
+    ["diff", "--name-status", "-z", captureCommit, "--", ".", outputExclusion],
+    { cwd },
+  );
+  assert.ok(Array.isArray(sourcePaths), "Recorded source paths must be a list");
+  const digestedNewFiles = new Set(sourcePaths);
+  assert.equal(digestedNewFiles.size, sourcePaths.length, "Recorded source paths must be unique");
+  const records = status.split("\0");
+  assert.equal(records.pop(), "", "Source diff status must end with NUL");
+  assert.equal(records.length % 2, 0, "Source diff status/path pairs are incomplete");
+  const trackedPaths = [];
+  for (let index = 0; index < records.length; index += 2) {
+    const statusName = records[index];
+    const name = records[index + 1];
+    assert.match(statusName, /^[AMD]$/, `Unsupported source provenance status: ${statusName}`);
+    assert.ok(name, "Source diff has an empty path");
+    if (statusName === "M" || statusName === "D") {
+      trackedPaths.push(name);
+    } else if (statusName === "A") {
+      // An added source file was absent from the capture's `git diff HEAD`.
+      // Once committed, its exact bytes are covered by artifacts.sources.
+      assert.ok(
+        digestedNewFiles.has(name),
+        `Committed source addition lacks a recorded source digest: ${name}`,
+      );
+    } else {
+      throw new Error(`Unsupported source provenance change ${statusName}: ${name}`);
+    }
+  }
+  const { stdout: patch } = await execute(
+    "git",
+    // Enumerating the validated tracked paths avoids re-including additions
+    // through a broad parent pathspec; each was confirmed against the capture.
+    ["diff", "--binary", captureCommit, "--", ...trackedPaths],
+    { cwd },
+  );
+  return createHash("sha256").update(patch).digest("hex");
+}
+
 export async function sourceVersion(url = new URL(".", import.meta.url)) {
   const cwd = path.resolve(fileURLToPath(url), "../..");
   const exec = promisify(execFileCallback);
@@ -70,7 +117,7 @@ export async function sourceVersion(url = new URL(".", import.meta.url)) {
     },
   );
   assert.match(base, /^[a-f0-9]{40}$/);
-  const trackedDiff = await exec(
+  const changes = await exec(
     "git",
     [
       "diff",
@@ -87,10 +134,11 @@ export async function sourceVersion(url = new URL(".", import.meta.url)) {
     commit,
     base,
     localSourcesDirty: status.stdout.trim().length > 0,
-    // HEAD plus the hash of the exact tracked patch binds uncommitted source.
-    // Explicit untracked source hashes below cover the new entry and harness.
+    // HEAD plus the exact tracked patch binds uncommitted source. New untracked
+    // source bytes have explicit digests below; verification reconstructs the
+    // same capture patch after commit rather than using the new empty HEAD diff.
     trackedChangesSha256: createHash("sha256")
-      .update(trackedDiff.stdout)
+      .update(changes.stdout)
       .digest("hex"),
     excludedFinalArtifactDirectory: "docs/evidence/keyboard/round4",
   };
@@ -2497,6 +2545,15 @@ async function overflow(page, report) {
 }
 
 export function validateEvidenceReport(data, expectedScenarioNames) {
+  const requestedScenarioNames = expectedScenarioNames;
+  const bindingRecords = data.run?.scenarioScreenshotBindings;
+  const boundScenarios = Array.isArray(bindingRecords)
+    ? bindingRecords.map(({ scenario }) => scenario)
+    : null;
+  expectedScenarioNames ??= boundScenarios ?? [];
+  if (!requestedScenarioNames &&
+    (!boundScenarios?.length || new Set(boundScenarios).size !== boundScenarios.length))
+    return ["Report lacks a unique recorded scenario/screenshot binding list"];
   const errors = [];
   if (
     !/^[a-f0-9]{40}$/.test(data.source?.commit ?? "") ||
@@ -2891,23 +2948,16 @@ export async function verifyEvidenceArtifacts(data, output) {
         );
     }
   }
-  const trackedDiff = await promisify(execFileCallback)(
-    "git",
-    [
-      "diff",
-      "--binary",
-      "HEAD",
-      "--",
-      ".",
-      ":(exclude)docs/evidence/keyboard/round4",
-    ],
-    { cwd: repository },
-  );
-  const actualChanges = createHash("sha256")
-    .update(trackedDiff.stdout)
-    .digest("hex");
-  if (actualChanges !== data.source?.trackedChangesSha256)
-    errors.push("The exact tracked source patch changed during the run");
+  try {
+    const actualChanges = await trackedSourcePatchDigest(
+      data.source?.commit,
+      Object.keys(data.artifacts.sources),
+    );
+    if (actualChanges !== data.source?.trackedChangesSha256)
+      errors.push("The exact tracked source patch changed during the run");
+  } catch (error) {
+    errors.push(`The exact source provenance cannot be verified: ${error.message}`);
+  }
   return [...new Set(errors)];
 }
 
@@ -3428,12 +3478,16 @@ export async function run(output) {
 }
 
 export function parseHarnessArgs(args) {
-  const options = { run: false, output: null, states: null };
+  const options = { run: false, reportOnly: false, output: null, input: null, states: null };
+  const seen = new Set();
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
+    if (seen.has(argument)) throw new Error(`Duplicate harness argument ${argument}`);
+    seen.add(argument);
     if (argument === "--run") options.run = true;
+    else if (argument === "--report-only") options.reportOnly = true;
     else if (
-      (argument === "--output" || argument === "--states") &&
+      ["--output", "--states", "--input"].includes(argument) &&
       args[index + 1] &&
       !args[index + 1].startsWith("--")
     ) {
@@ -3441,15 +3495,38 @@ export function parseHarnessArgs(args) {
       index += 1;
     } else
       throw new Error(
-        `Invalid harness argument ${JSON.stringify(argument)} at ${index}; accepts only --run, --output <path>, and --states <regular-expression>.`,
+        `Invalid harness argument ${JSON.stringify(argument)} at ${index}; accepts only --run, --report-only, --output <path>, --input <path>, and --states <regular-expression>.`,
       );
   }
-  if (!options.run)
-    throw new Error(
-      "--run is required; no development server or fallback exists.",
-    );
+  if (!options.run && !options.reportOnly)
+    throw new Error("Choose either --run or --report-only; no development server or fallback exists.");
+  if (options.run && options.reportOnly)
+    throw new Error("--run and --report-only are mutually exclusive.");
+  if (options.reportOnly && (!options.input || options.output || options.states))
+    throw new Error("--report-only requires --input <report> and accepts no capture options.");
+  if (options.run && options.input)
+    throw new Error("--input is only valid with --report-only.");
   if (options.states !== null) new RegExp(options.states, "u");
   return options;
+}
+
+/** Read-only verification: no build, server, browser or evidence mutation. */
+export async function verifyExistingReport(input) {
+  const reportPath = path.resolve(input);
+  const data = JSON.parse(await readFile(reportPath, "utf8"));
+  assert.equal(data.protocol, ROUND4_TARGET_AUDITOR_FORMAT, "Unsupported evidence report protocol");
+  assert.equal(data.schema, "dirgha.round4.keyboard-target-size-evidence.v1", "Unsupported evidence report schema");
+  const errors = [
+    ...validateEvidenceReport(data),
+    ...(await verifyEvidenceArtifacts(data, reportPath)),
+  ];
+  console.log(JSON.stringify({
+    status: errors.length === 0 && data.status === "pass" ? "pass" : "fail",
+    report: reportPath,
+    summary: data.summary,
+    evidenceIntegrityFailures: errors,
+  }, null, 2));
+  return errors.length === 0 && data.status === "pass" ? 0 : 1;
 }
 
 if (
@@ -3459,16 +3536,21 @@ if (
   const args = process.argv.slice(2);
   if (args.includes("--help")) {
     console.log(
-      "Usage: npm run build:web --prefix desktop && TMPDIR=/data/tmp node desktop/scripts/round4-keyboard-evidence.mjs --run [--output <path>]",
+      "Usage: npm run build:web --prefix desktop && TMPDIR=/data/tmp node desktop/scripts/round4-keyboard-evidence.mjs --run [--output <path>] [--states <regular-expression>]\n" +
+        "Read-only check: node desktop/scripts/round4-keyboard-evidence.mjs --report-only --input docs/evidence/keyboard/round4/report.json",
     );
     process.exitCode = 0;
   } else {
     const parsed = parseHarnessArgs(args);
-    const output = path.resolve(
-      parsed.output ??
-        path.join(repository, "docs/evidence/keyboard/round4/report.json"),
-    );
-    if (parsed.states) process.env.ROUND4_STATE_FILTER = parsed.states;
-    process.exitCode = await run(output);
+    if (parsed.reportOnly) {
+      process.exitCode = await verifyExistingReport(parsed.input);
+    } else {
+      const output = path.resolve(
+        parsed.output ??
+          path.join(repository, "docs/evidence/keyboard/round4/report.json"),
+      );
+      if (parsed.states) process.env.ROUND4_STATE_FILTER = parsed.states;
+      process.exitCode = await run(output);
+    }
   }
 }

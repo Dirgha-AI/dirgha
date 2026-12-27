@@ -1,5 +1,6 @@
 /** SPDX-License-Identifier: Apache-2.0 */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
@@ -27,6 +28,7 @@ import {
   projectionErrors,
   settleScrollPositions,
   sourceVersion,
+  trackedSourcePatchDigest,
   validateEvidenceReport,
 } from "./round4-keyboard-evidence.mjs";
 
@@ -429,20 +431,72 @@ test("CLI accepts only explicit run, output and scene filter arguments", () => {
       "--states",
       "^(first-run)$",
     ]),
-    { run: true, output: "e.json", states: "^(first-run)$" },
+    { run: true, reportOnly: false, output: "e.json", input: null, states: "^(first-run)$" },
   );
   assert.deepEqual(parseHarnessArgs(["--run"]), {
     run: true,
+    reportOnly: false,
     output: null,
+    input: null,
     states: null,
   });
   for (const args of [
     [],
     ["--output"],
+    ["--run", "--run"],
+    ["--run", "--report-only", "--input", "e.json"],
+    ["--report-only", "--output", "e.json"],
+    ["--report-only", "--input", "e.json", "--states", "x"],
     ["--run", "--states", "--output", "x"],
     ["--run", "--dev"],
   ])
     assert.throws(() => parseHarnessArgs(args));
+});
+
+test("the read-only CLI requires a report input and forbids capture options", () => {
+  assert.deepEqual(parseHarnessArgs(["--report-only", "--input", "e.json"]), {
+    run: false,
+    reportOnly: true,
+    output: null,
+    input: "e.json",
+    states: null,
+  });
+  for (const args of [
+    ["--report-only"],
+    ["--input", "e.json"],
+    ["--report-only", "--input", "e.json", "--run"],
+  ])
+    assert.throws(() => parseHarnessArgs(args));
+});
+
+test("the committed source patch is byte-identical to the capture's per-file patch", async () => {
+  const calls = [];
+  const execute = async (command, args) => {
+    calls.push({ command, args });
+    if (args.includes("--name-status")) {
+      return { stdout: "M\0desktop/src/App.tsx\0A\0desktop/example.txt\0D\0desktop/removed.txt\0" };
+    }
+    if (args[0] === "diff" && args.includes("--binary")) {
+      return { stdout: "diff --git a/desktop/src/App.tsx b/desktop/src/App.tsx\n+change\n" };
+    }
+    throw new Error(`Unexpected Git request: ${args.join(" ")}`);
+  };
+  // This fixture records M/D ordered by Git and a newly added file covered
+  // solely by its source digest; it must never be inserted into the patch.
+  const digest = await trackedSourcePatchDigest("a".repeat(40), ["desktop/example.txt"], { execute });
+  assert.equal(
+    digest,
+    createHash("sha256")
+      .update("diff --git a/desktop/src/App.tsx b/desktop/src/App.tsx\n+change\n")
+      .digest("hex"),
+  );
+  assert.equal(calls.at(-1).args[1], "--binary");
+  assert.equal(calls.at(-1).args.at(-1), "desktop/removed.txt");
+  assert.equal(calls.at(-1).args.includes("desktop/example.txt"), false);
+  await assert.rejects(
+    trackedSourcePatchDigest("a".repeat(40), [], { execute }),
+    /lacks a recorded source digest/i,
+  );
 });
 
 test("report integrity requires unique sources, screenshots and one consumer per focus comparison", () => {
