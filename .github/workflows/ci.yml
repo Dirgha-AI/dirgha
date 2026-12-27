@@ -188,9 +188,15 @@ jobs:
         # Do not invent a base override: fetch real history, derive ancestry
         # with Git, and keep the existing source/digest checks fail-closed.
         working-directory: ${{ github.workspace }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          test "${{ github.event_name }}" = "pull_request"
-          test "${{ github.base_ref }}" = "main"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            test "$BASE_REF" = "main"
+          else
+            test "$EVENT_NAME" = "push"
+          fi
           test "$(git rev-parse --is-shallow-repository)" = "true"
           git fetch --no-tags --unshallow origin +refs/heads/main:refs/remotes/origin/main
           test "$(git rev-parse --is-shallow-repository)" = "false"
