@@ -479,7 +479,7 @@
 - **Linear Agent receiver (`dirgha linear-agent`).** `src/integrations/linear-agent.ts`
   implements the Linear Agent Interaction protocol: `Linear-Signature`
   HMAC-SHA256 verification over the raw body (timing-safe), a 60-second
-  `webhookTimestamp`/`Linear-Timestamp` freshness window, an Agent Activity
+  `webhookTimestamp` freshness window (the signed body field, UNIX milliseconds), an Agent Activity
   client (`agentActivityCreate` with `thought`, `action`, `elicitation`,
   `response`, `error`; `agentSessionUpdate` with `externalUrls`), an
   `AgentSessionEvent` handler for `created` and `prompted` actions that emits

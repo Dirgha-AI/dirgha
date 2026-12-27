@@ -4,8 +4,8 @@
  *
  * Implements the Linear Agent Interaction protocol:
  *   - `Linear-Signature` is the hex HMAC-SHA256 of the raw request body with
- *     the webhook signing secret; `webhookTimestamp` (or `Linear-Timestamp`)
- *     must be within 60 seconds of now.
+ *     the webhook signing secret; `webhookTimestamp` (the signed body field,
+ *     UNIX milliseconds) must be within 60 seconds of now.
  *   - `agentActivityCreate` emits `thought`, `action`, `elicitation`,
  *     `response` and `error` activities on an AgentSession.
  *   - `agentSessionUpdate` sets `externalUrls` (for example the pull request
@@ -328,14 +328,7 @@ export function createLinearAgentWebhookHandler(options: LinearAgentWebhookOptio
       return { status: 400, body: { ok: false, error: 'invalid_payload' } };
     }
     const now = options.now ?? Date.now;
-    const timestampHeader = headerValue(request.headers, 'linear-timestamp');
-    const timestampMs =
-      typeof event.webhookTimestamp === 'number'
-        ? event.webhookTimestamp
-        : timestampHeader !== undefined
-          ? Number(timestampHeader)
-          : undefined;
-    if (!verifyLinearTimestamp(timestampMs, now(), options.toleranceMs)) {
+    if (!verifyLinearTimestamp(event.webhookTimestamp, now(), options.toleranceMs)) {
       return { status: 401, body: { ok: false, error: 'stale_timestamp' } };
     }
     if (event.type !== 'AgentSessionEvent') {

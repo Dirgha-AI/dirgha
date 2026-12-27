@@ -59,6 +59,8 @@ Options for serve:
                            DIRGHA_LINEAR_ISSUE_TITLE and DIRGHA_LINEAR_PROMPT.
                            Its stdout becomes the response activity; a GitHub
                            pull request URL in stdout is attached to the session.
+                           Linear credentials and the webhook secret are removed
+                           from the child environment.
   --dry-run                Record activities locally instead of calling Linear.
   --json                   Machine-readable output (JSON lines).
 
@@ -78,14 +80,24 @@ Environment for serve:
 Exit codes: 0 ok, 1 error or invalid webhook.
 `;
 
+const SECRET_ENV_KEYS = [
+  'LINEAR_ACCESS_TOKEN',
+  'LINEAR_API_KEY',
+  'DIRGHA_LINEAR_API_KEY',
+  'DIRGHA_LINEAR_ACCESS_TOKEN',
+  'LINEAR_WEBHOOK_SECRET',
+];
+
 export function createShellSessionHandler(
   command: string,
   options: { timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
 ): (context: LinearAgentSessionContext) => Promise<LinearAgentSessionOutcome> {
   const timeoutMs = options.timeoutMs ?? 600_000;
   return async (context) => {
+    const baseEnv: NodeJS.ProcessEnv = { ...(options.env ?? process.env) };
+    for (const key of SECRET_ENV_KEYS) delete baseEnv[key];
     const env: NodeJS.ProcessEnv = {
-      ...(options.env ?? process.env),
+      ...baseEnv,
       DIRGHA_LINEAR_SESSION_ID: context.sessionId,
       DIRGHA_LINEAR_ACTION: context.action,
       DIRGHA_LINEAR_ISSUE_ID: context.issue?.id ?? '',

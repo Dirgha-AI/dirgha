@@ -84,6 +84,7 @@ describe('Linear webhook signatures', () => {
     expect(verifyLinearTimestamp(NOW + 61_000, NOW)).toBe(false);
     expect(verifyLinearTimestamp(undefined, NOW)).toBe(false);
     expect(verifyLinearTimestamp(Number.NaN, NOW)).toBe(false);
+    expect(verifyLinearTimestamp(String(NOW) as unknown as number, NOW)).toBe(false);
   });
 });
 
@@ -327,11 +328,17 @@ describe('createLinearAgentWebhookHandler', () => {
     expect(stale.status).toBe(401);
     expect(stale.body.error).toBe('stale_timestamp');
 
-    const headerTimestamp = handler(
-      signedRequest(sessionEvent({ webhookTimestamp: undefined }), { timestamp: NOW - 120_000 }),
+    const missingBodyTimestamp = handler(
+      signedRequest(sessionEvent({ webhookTimestamp: undefined }), { timestamp: NOW }),
     );
-    expect(headerTimestamp.status).toBe(401);
-    expect(headerTimestamp.body.error).toBe('stale_timestamp');
+    expect(missingBodyTimestamp.status).toBe(401);
+    expect(missingBodyTimestamp.body.error).toBe('stale_timestamp');
+
+    const stringTimestamp = handler(
+      signedRequest({ ...sessionEvent(), webhookTimestamp: String(NOW) }),
+    );
+    expect(stringTimestamp.status).toBe(401);
+    expect(stringTimestamp.body.error).toBe('stale_timestamp');
   });
 
   it('accepts a signed AgentSessionEvent and returns the processing promise', async () => {
