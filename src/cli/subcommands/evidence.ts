@@ -38,6 +38,11 @@
  * binding); `ai classify <input.json>` classifies one real deployment; and
  * `ai applicability --deployment-profile <profile>` reports obligation
  * applicability dates. `legal_conformance` is always `NOT_ASSESSED`.
+ * `vulnerability intake|support|deadlines|advisory|report|verify` covers
+ * Trace-Safety G12: CRA vulnerability report intake, support-period
+ * evaluation, CRA Art. 14 deadline computation, escaped security advisory
+ * drafts, CRA report pack drafts and offline verification. No external
+ * filing or public disclosure is performed.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -54,16 +59,21 @@ import {
   EvidenceLedger,
   ReleaseInputError,
   aiActApplicability,
+  buildCraReportPack,
   buildIncidentReportPack,
+  buildSecurityAdvisory,
   classifyAiDeployment,
   computeIncidentDeadlines,
+  computeVulnerabilityDeadlines,
   createEvidenceBundle,
+  createVulnerabilityReport,
   detectBridgeSource,
   emitBridgeEntry,
   escapeReleaseReportText,
   evidenceLedgerPath,
   exportBridgeEntries,
   exportJsonl,
+  evaluateSupportPeriod,
   parseBridgeEntries,
   parseDoraExtensionOptions,
   parseEvidenceBundle,
@@ -76,6 +86,7 @@ import {
   renderIncidentVerificationText,
   renderReleaseAuthorityReportText,
   renderReleaseReportText,
+  renderVulnerabilityVerificationText,
   verifyAiGovernancePack,
   verifyAuthorityAttestation,
   verifyBridgeChain,
@@ -84,9 +95,12 @@ import {
   verifyReleaseAuthority,
   verifyReleaseDossier,
   verifyReleaseWithAuthority,
+  verifyVulnerabilityCase,
   timestampMs,
+  type AdvisoryPublicationState,
   type AiDeploymentProfile,
   type BridgeSourceFormat,
+  type CraReportStage,
   type DoraExtensionOptions,
   type IncidentReportStage,
 } from "../../evidence/index.js";
@@ -203,6 +217,41 @@ Commands:
       Report AI Act obligation applicability dates for a deployment profile
       (GPAI 2025-08-02, Art. 50 transparency 2026-08-02, Annex III high-risk
       2027-12-02). Exit 0 on success, 2 invalid input.
+  vulnerability intake <input.json> [--out <report.json>] [--text]
+      Build an unsigned evidence.vulnerability-report/1 intake record from a
+      JSON input (optionally including a supportPeriod object). A report
+      outside the support period is recorded with support.flagged true.
+  vulnerability support <support-period.json> [--at <RFC3339>] [--now <RFC3339>] [--text]
+      Evaluate an evidence.support-period/1 commitment at a time (default
+      --at, then --now, then the local clock). Reports IN_SUPPORT,
+      OUT_OF_SUPPORT, NOT_YET_IN_SUPPORT and CRA Art. 13(8) warnings.
+  vulnerability deadlines <report.json> [--now <RFC3339>] [--out <deadlines.json>] [--text]
+      Compute the CRA Art. 14 clocks (24h early warning, 72h notification,
+      14-day vulnerability final after a remedy is available, or one-month
+      severe-incident final after the 72h notification) by reusing the G4
+      deadline engine. Art. 14(2) clocks are NOT_APPLICABLE unless the
+      vulnerability is actively exploited.
+  vulnerability advisory <report.json> [--advisory-id <id>]
+         [--publication-state DRAFT|PUBLISHED] [--published-at <RFC3339>]
+         [--not-affected-statement <text> --not-affected-evidence <id,...>]
+         [--now <RFC3339>] [--out <advisory.json>] [--text]
+      Build an unsigned escaped evidence.security-advisory/1 draft (DRAFT by
+      default). A NOT_AFFECTED statement requires both an explicit statement
+      and evidence refs that resolve to the report's evidenceRefs.
+  vulnerability report <report.json> --stage early_warning|notification_72h|final
+         [--now <RFC3339>] [--out <pack.json>] [--text]
+      Build an unsigned evidence.cra-report-pack/1 draft (status DRAFT,
+      externalFiling false, legal_conformance NOT_ASSESSED, escaped text and
+      HTML). Missing customer evidence blocks the final report.
+  vulnerability verify <report.json> --trust-store <trust.json>
+         [--support-period <support.json>] [--advisory <advisory.json>]
+         [--report-pack <pack.json>] [--stage early_warning|notification_72h|final]
+         [--key-validity-at-signing] [--now <RFC3339>] [--out <report.json>] [--text]
+      Verify an evidence.vulnerability-report/1 record and optional signed
+      support-period, advisory and CRA report pack drafts offline. Reports
+      verified and complete separately; legal_conformance is always
+      NOT_ASSESSED and externalFiling is always false. Exit 0 verified and
+      complete, 1 verification or completeness failure, 2 invalid input.
   path
       Print the local evidence ledger path.
 
@@ -221,9 +270,19 @@ Options:
   --deployment <path>   Deployed-instance receipt JSON (evidence.deployment/1).
   --rollback <path>     Rollback or safe-stop receipt JSON (evidence.rollback/1).
   --timeline <path>     Incident timeline JSONL or JSON array (evidence.incident-timeline-event/1).
-  --stage <stage>       Incident report stage: initial, intermediate or final.
+  --stage <stage>       Report stage: initial, intermediate, final (incident)
+                        or early_warning, notification_72h, final (CRA).
   --report-context <path>  Customer-supplied DORA report context JSON.
-  --report-pack <path>  Signed incident report pack JSON (evidence.incident-report-pack/1).
+  --report-pack <path>  Signed report pack JSON (evidence.incident-report-pack/1
+                        or evidence.cra-report-pack/1).
+  --support-period <path>  Signed support-period JSON (evidence.support-period/1).
+  --advisory <path>     Signed security advisory JSON (evidence.security-advisory/1).
+  --advisory-id <id>    Advisory identifier for vulnerability advisory.
+  --publication-state <DRAFT|PUBLISHED>  Advisory publication state (default DRAFT).
+  --published-at <RFC3339>  Publication time; required when state is PUBLISHED.
+  --not-affected-statement <text>  Explicit not-affected statement (requires evidence).
+  --not-affected-evidence <id,...>  Evidence refs justifying a not-affected statement.
+  --at <RFC3339>        Evaluation time for vulnerability support.
   --dora-extension <path>  DORA RTS 2025/301 Art. 5(4)-(6) extension options JSON.
   --dora-extension-eligible <all|none|stages>
                         Eligible stages: all, none, or a comma-separated list of
@@ -275,9 +334,17 @@ interface ParsedArgs {
   readonly deployment?: string;
   readonly rollback?: string;
   readonly timeline?: string;
-  readonly stage?: IncidentReportStage;
+  readonly stage?: string;
   readonly reportContext?: string;
   readonly reportPack?: string;
+  readonly supportPeriod?: string;
+  readonly advisory?: string;
+  readonly advisoryId?: string;
+  readonly publicationState?: string;
+  readonly publishedAt?: string;
+  readonly notAffectedStatement?: string;
+  readonly notAffectedEvidence?: string;
+  readonly at?: string;
   readonly doraExtension?: string;
   readonly doraExtensionEligible?: string;
   readonly doraExtensionHolidays?: string;
@@ -315,9 +382,17 @@ function parseArgs(argv: string[]): ParsedArgs {
   let deployment: string | undefined;
   let rollback: string | undefined;
   let timeline: string | undefined;
-  let stage: IncidentReportStage | undefined;
+  let stage: string | undefined;
   let reportContext: string | undefined;
   let reportPack: string | undefined;
+  let supportPeriod: string | undefined;
+  let advisory: string | undefined;
+  let advisoryId: string | undefined;
+  let publicationState: string | undefined;
+  let publishedAt: string | undefined;
+  let notAffectedStatement: string | undefined;
+  let notAffectedEvidence: string | undefined;
+  let at: string | undefined;
   let doraExtension: string | undefined;
   let doraExtensionEligible: string | undefined;
   let doraExtensionHolidays: string | undefined;
@@ -359,6 +434,14 @@ function parseArgs(argv: string[]): ParsedArgs {
         stage,
         reportContext,
         reportPack,
+        supportPeriod,
+        advisory,
+        advisoryId,
+        publicationState,
+        publishedAt,
+        notAffectedStatement,
+        notAffectedEvidence,
+        at,
         doraExtension,
         doraExtensionEligible,
         doraExtensionHolidays,
@@ -445,8 +528,19 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
     if (argument === "--stage") {
       const value = argv[++index];
-      if (value === "initial" || value === "intermediate" || value === "final") stage = value;
-      else errors.push("--stage must be initial, intermediate or final");
+      if (
+        value === "initial" ||
+        value === "intermediate" ||
+        value === "final" ||
+        value === "early_warning" ||
+        value === "notification_72h"
+      ) {
+        stage = value;
+      } else {
+        errors.push(
+          "--stage must be initial, intermediate or final (incident) or early_warning, notification_72h, final (CRA)",
+        );
+      }
       continue;
     }
     if (argument === "--report-context") {
@@ -457,6 +551,49 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (argument === "--report-pack") {
       reportPack = argv[++index];
       if (!reportPack) errors.push("--report-pack requires a path");
+      continue;
+    }
+    if (argument === "--support-period") {
+      supportPeriod = argv[++index];
+      if (!supportPeriod) errors.push("--support-period requires a path");
+      continue;
+    }
+    if (argument === "--advisory") {
+      advisory = argv[++index];
+      if (!advisory) errors.push("--advisory requires a path");
+      continue;
+    }
+    if (argument === "--advisory-id") {
+      advisoryId = argv[++index];
+      if (!advisoryId) errors.push("--advisory-id requires a value");
+      continue;
+    }
+    if (argument === "--publication-state") {
+      const value = argv[++index];
+      if (value === "DRAFT" || value === "PUBLISHED") publicationState = value;
+      else errors.push("--publication-state must be DRAFT or PUBLISHED");
+      continue;
+    }
+    if (argument === "--published-at") {
+      publishedAt = argv[++index];
+      if (!publishedAt) errors.push("--published-at requires an RFC 3339 timestamp");
+      continue;
+    }
+    if (argument === "--not-affected-statement") {
+      notAffectedStatement = argv[++index];
+      if (!notAffectedStatement) errors.push("--not-affected-statement requires text");
+      continue;
+    }
+    if (argument === "--not-affected-evidence") {
+      notAffectedEvidence = argv[++index];
+      if (!notAffectedEvidence) {
+        errors.push("--not-affected-evidence requires a comma-separated list of evidence ids");
+      }
+      continue;
+    }
+    if (argument === "--at") {
+      at = argv[++index];
+      if (!at) errors.push("--at requires an RFC 3339 timestamp");
       continue;
     }
     if (argument === "--dora-extension") {
@@ -623,6 +760,14 @@ function parseArgs(argv: string[]): ParsedArgs {
     stage,
     reportContext,
     reportPack,
+    supportPeriod,
+    advisory,
+    advisoryId,
+    publicationState,
+    publishedAt,
+    notAffectedStatement,
+    notAffectedEvidence,
+    at,
     doraExtension,
     doraExtensionEligible,
     doraExtensionHolidays,
@@ -646,6 +791,27 @@ function parseArgs(argv: string[]): ParsedArgs {
     text,
     errors,
   };
+}
+
+const INCIDENT_STAGES = ["initial", "intermediate", "final"] as const;
+const CRA_STAGES = ["early_warning", "notification_72h", "final"] as const;
+
+function incidentStage(value: string | undefined): IncidentReportStage | undefined {
+  if (value === undefined) return undefined;
+  if ((INCIDENT_STAGES as readonly string[]).includes(value)) {
+    return value as IncidentReportStage;
+  }
+  throw new ReleaseInputError(
+    `--stage ${value} is not an incident stage (initial, intermediate, final)`,
+  );
+}
+
+function craStage(value: string | undefined): CraReportStage | undefined {
+  if (value === undefined) return undefined;
+  if ((CRA_STAGES as readonly string[]).includes(value)) return value as CraReportStage;
+  throw new ReleaseInputError(
+    `--stage ${value} is not a CRA report stage (early_warning, notification_72h, final)`,
+  );
 }
 
 async function loadPublicKey(path: string): Promise<KeyObject> {
@@ -842,7 +1008,7 @@ export const evidenceSubcommand: Subcommand = {
           const doraExtension = await resolveDoraExtension(parsed);
           const report = verifyIncidentCase(caseData, timelineText, trustStoreData, {
             now: parsed.now,
-            stage: parsed.stage,
+            stage: incidentStage(parsed.stage),
             reportContext: reportContextData,
             reportPack: reportPackData,
             doraExtension,
@@ -886,13 +1052,20 @@ export const evidenceSubcommand: Subcommand = {
             );
             return 2;
           }
+          const incidentReportStage = incidentStage(parsed.stage);
+          if (!incidentReportStage) {
+            stderr.write(
+              "dirgha evidence incident report requires --stage initial|intermediate|final\n",
+            );
+            return 2;
+          }
           const caseData = await readJsonFile(parsed.positionals[1]!, "incident case");
           const reportContextData = parsed.reportContext
             ? await readJsonFile(parsed.reportContext, "report context")
             : undefined;
           const doraExtension = await resolveDoraExtension(parsed);
           const pack = buildIncidentReportPack(caseData, {
-            stage: parsed.stage,
+            stage: incidentReportStage,
             reportContext: reportContextData,
             now: parsed.now,
             doraExtension,
@@ -903,6 +1076,159 @@ export const evidenceSubcommand: Subcommand = {
           return 0;
         }
         stderr.write(`Unknown incident command: ${subcommand ?? "(missing)"}\n${HELP}`);
+        return 2;
+      }
+      if (parsed.command === "vulnerability") {
+        const subcommand = parsed.positionals[0];
+        if (subcommand === "intake") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence vulnerability intake requires <input.json>\n");
+            return 2;
+          }
+          const inputData = await readJsonFile(parsed.positionals[1]!, "vulnerability input");
+          const report = createVulnerabilityReport(inputData as never);
+          const output = parsed.text
+            ? `Vulnerability report ${report.reportId}\nSupport status: ${report.support.status} (flagged: ${report.support.flagged ? "true" : "false"})\nSeverity: ${report.severity} · Exploitation: ${report.exploitation}\n`
+            : `${JSON.stringify(report, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        if (subcommand === "support") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write(
+              "dirgha evidence vulnerability support requires <support-period.json>\n",
+            );
+            return 2;
+          }
+          const supportData = await readJsonFile(
+            parsed.positionals[1]!,
+            "support period",
+          );
+          const at = parsed.at ?? parsed.now ?? new Date().toISOString();
+          const evaluation = evaluateSupportPeriod(supportData, at);
+          const output = parsed.text
+            ? `Support period ${evaluation.supportPeriodId}\nAt: ${evaluation.at}\nStatus: ${evaluation.status} (flagged: ${evaluation.flagged ? "true" : "false"})\nSupport: ${evaluation.supportStart} .. ${evaluation.supportEnd}\nFive-year baseline end: ${evaluation.fiveYearBaselineEnd} (met: ${evaluation.meetsFiveYearBaseline ? "true" : "false"})\nWarnings:\n${evaluation.warnings.length === 0 ? "  (none)" : evaluation.warnings.map((warning) => `  - ${warning}`).join("\n")}\n`
+            : `${JSON.stringify(evaluation, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        if (subcommand === "deadlines") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write(
+              "dirgha evidence vulnerability deadlines requires <report.json>\n",
+            );
+            return 2;
+          }
+          const reportData = await readJsonFile(parsed.positionals[1]!, "vulnerability report");
+          const deadlines = computeVulnerabilityDeadlines(reportData, { now: parsed.now });
+          const output = parsed.text
+            ? renderIncidentDeadlinesText(deadlines)
+            : `${JSON.stringify(deadlines, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        if (subcommand === "advisory") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence vulnerability advisory requires <report.json>\n");
+            return 2;
+          }
+          const reportData = await readJsonFile(parsed.positionals[1]!, "vulnerability report");
+          const options: Record<string, unknown> = { now: parsed.now };
+          if (parsed.advisoryId !== undefined) options.advisoryId = parsed.advisoryId;
+          if (parsed.publicationState !== undefined) {
+            options.publicationState = parsed.publicationState as AdvisoryPublicationState;
+          }
+          if (parsed.publishedAt !== undefined) options.publishedAt = parsed.publishedAt;
+          if (
+            parsed.notAffectedStatement !== undefined ||
+            parsed.notAffectedEvidence !== undefined
+          ) {
+            if (
+              parsed.notAffectedStatement === undefined ||
+              parsed.notAffectedEvidence === undefined
+            ) {
+              throw new ReleaseInputError(
+                "--not-affected-statement and --not-affected-evidence must be supplied together",
+              );
+            }
+            options.notAffected = {
+              statement: parsed.notAffectedStatement,
+              evidenceRefs: parsed.notAffectedEvidence
+                .split(",")
+                .map((ref) => ref.trim())
+                .filter((ref) => ref.length > 0),
+            };
+          }
+          const advisory = buildSecurityAdvisory(reportData, options as never);
+          const output = parsed.text
+            ? advisory.advisoryText
+            : `${JSON.stringify(advisory, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        if (subcommand === "report") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence vulnerability report requires <report.json>\n");
+            return 2;
+          }
+          const stage = craStage(parsed.stage);
+          if (!stage) {
+            stderr.write(
+              "dirgha evidence vulnerability report requires --stage early_warning|notification_72h|final\n",
+            );
+            return 2;
+          }
+          const reportData = await readJsonFile(parsed.positionals[1]!, "vulnerability report");
+          const pack = buildCraReportPack(reportData, { stage, now: parsed.now });
+          const output = parsed.text ? pack.draftText : `${JSON.stringify(pack, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        if (subcommand === "verify") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence vulnerability verify requires <report.json>\n");
+            return 2;
+          }
+          if (!parsed.trustStore) {
+            stderr.write(
+              "dirgha evidence vulnerability verify requires --trust-store <trust.json>\n",
+            );
+            return 2;
+          }
+          const reportData = await readJsonFile(parsed.positionals[1]!, "vulnerability report");
+          const trustStoreData = await readJsonFile(parsed.trustStore, "trust store");
+          const supportPeriodData = parsed.supportPeriod
+            ? await readJsonFile(parsed.supportPeriod, "support period")
+            : undefined;
+          const advisoryData = parsed.advisory
+            ? await readJsonFile(parsed.advisory, "security advisory")
+            : undefined;
+          const reportPackData = parsed.reportPack
+            ? await readJsonFile(parsed.reportPack, "CRA report pack")
+            : undefined;
+          const report = verifyVulnerabilityCase(reportData, trustStoreData, {
+            now: parsed.now,
+            stage: craStage(parsed.stage),
+            supportPeriod: supportPeriodData,
+            advisory: advisoryData,
+            reportPack: reportPackData,
+            keyValidityAt: parsed.keyValidityAtSigning
+              ? (key, signedAt) => releaseKeyValidityError(key, timestampMs(signedAt) * 1000)
+              : undefined,
+          });
+          const output = parsed.text
+            ? renderVulnerabilityVerificationText(report)
+            : `${JSON.stringify(report, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return report.verified && report.complete ? 0 : 1;
+        }
+        stderr.write(`Unknown vulnerability command: ${subcommand ?? "(missing)"}\n${HELP}`);
         return 2;
       }
       if (parsed.command === "authority") {

@@ -1,0 +1,45 @@
+{
+  "schema": "evidence.trust-store/1",
+  "keys": [
+    {
+      "keyId": "vulnerability-report-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAG+50u49RPxtTV7xHfIhq2WlJ0EdAzNE6IvkS7fAN/ic=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-01-01T00:00:00Z"
+    },
+    {
+      "keyId": "support-period-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA5RRaN9mE0kTOEeaTiMs23tyCjBonfKNH1Q9QdqYJWeg=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-01-01T00:00:00Z"
+    },
+    {
+      "keyId": "security-advisory-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAI7YxcJ3yKDKgSymhZ3q3YQWOy0IynhT9SEJp5j/lXGA=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-01-01T00:00:00Z"
+    },
+    {
+      "keyId": "cra-report-pack-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAQLD0mKFvK5Q9dNxPnUrMBdDenJNd1Wmugxz4/N1OP+s=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-01-01T00:00:00Z"
+    },
+    {
+      "keyId": "vulnerability-expired-2025",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAvNbn/RpavK70FkiIl3HheeAGaGfOROAnqIPgfXXjYrg=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2025-01-01T00:00:00Z",
+      "notAfter": "2026-01-01T00:00:00Z"
+    }
+  ]
+}

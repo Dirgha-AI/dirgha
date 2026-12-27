@@ -76,6 +76,46 @@
   `src/evidence/__tests__/receipt-bridge.test.ts` and
   `src/cli/subcommands/__tests__/evidence-g6.test.ts`; docs are in
   `docs/evidence-trace-safety-g6.md`.
+
+- **Trace-Safety G12: CRA vulnerability report intake, support-period commitment, security advisory and Art. 14 report pack drafts.**
+  `src/evidence/vulnerability.ts` adds `evidence.support-period/1` (product,
+  support start/end, update channel, end-of-support notice, owner;
+  `evaluateSupportPeriod` reports `IN_SUPPORT`, `OUT_OF_SUPPORT` or
+  `NOT_YET_IN_SUPPORT` with the end inclusive, flags a report outside the
+  support period, and warns when the period is shorter than the CRA Art.
+  13(8) five-year baseline or the notice is missing/late; notes cite Art.
+  13(9) and 13(13)), `evidence.vulnerability-report/1` (release dossier
+  binding, reporter channel, affected version range, severity, exploitation
+  status `ACTIVELY_EXPLOITED`/`PROOF_OF_CONCEPT`/`NONE_KNOWN`, owner,
+  acknowledgment, timestamps, remediation, customer evidence refs, evidence
+  refs, unknowns and a support-period snapshot), `evidence.security-advisory/1`
+  (escaped text/HTML advisory with affected versions, fixed version,
+  workaround, severity, publication state and an explicit, evidence-backed
+  not-affected statement that is never auto-generated) and
+  `evidence.cra-report-pack/1` (early-warning, 72h and final drafts, always
+  `status: "DRAFT"`, `externalFiling: false` and `legal_conformance:
+  "NOT_ASSESSED"`, with escaped text/HTML). `computeVulnerabilityDeadlines`
+  reuses the G4 deadline engine for CRA Art. 14(2) (24h early warning, 72h
+  notification, 14-day final after a corrective or mitigating measure is
+  available) and Art. 14(4) (24h/72h, one-month final after the 72h incident
+  notification); Art. 14(2) clocks are `NOT_APPLICABLE` unless the
+  vulnerability is actively exploited. Missing customer evidence or an
+  explicit unknown on it blocks the final report (`complete: false`) and the
+  vulnerability is never auto-marked not affected.
+  `src/evidence/vulnerability-verify.ts` adds offline verification
+  (`evidence.vulnerability-verification/1`) with separate `verified` and
+  `complete`, support flagging, advisory binding/severity/exploitation/
+  fixed-version/rendering/not-affected evidence checks, report-pack
+  field/unknown/completeness/draft/full-deadline checks (deadline bound at the
+  pack's `generatedAt`; summary deadline recomputed at verification time) and
+  optional signing-time key validity. `dirgha evidence
+  vulnerability intake|support|deadlines|advisory|report|verify` adds the CLI.
+  Deterministic fixtures live under `src/evidence/fixtures/trace-safety-g12/`;
+  tests are in `src/evidence/__tests__/vulnerability.test.ts` and
+  `src/cli/subcommands/__tests__/evidence-g12.test.ts`; docs are in
+  `docs/evidence-trace-safety-g12.md`. No automatic external filing, no
+  public disclosure and no network calls.
+
 - **Trace-Safety G4: incident case, append-only signed timeline, per-regime deadline engine and escaped DORA report pack drafts.**
   `src/evidence/incident.ts` adds `evidence.incident/1` (release/model/
   environment, trigger and awareness/detection/occurrence times, owner,
