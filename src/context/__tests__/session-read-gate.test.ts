@@ -371,9 +371,10 @@ describe("compaction read gate", () => {
     );
 
     expect(result.compacted).toBe(true);
-    expect(result.summary).toBe(summary);
+    expect(result.summary).toContain(summary);
+    expect(result.summary).toMatch(/^<pinned-user-instructions>/);
     expect(append).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "compaction", summary }),
+      expect.objectContaining({ type: "compaction", summary: result.summary }),
     );
   });
 });

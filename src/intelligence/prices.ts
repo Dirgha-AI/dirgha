@@ -1061,8 +1061,34 @@ export function contextWindowFor(modelId: string): number {
   );
 }
 
+export function findMaxOutput(modelId: string): number | undefined {
+  const hit = PRICES.find((p) => p.model === modelId);
+  return hit?.maxOutput;
+}
+
+/**
+ * Output-token capability for a model id: the models.dev cache first, then
+ * the price catalogue's `maxOutput`, then DEFAULT_MAX_OUTPUT (8192) when the
+ * model is unknown.
+ */
 export function maxOutputFor(modelId: string): number {
-  return getMaxOutputSync(modelId) ?? DEFAULT_MAX_OUTPUT;
+  return getMaxOutputSync(modelId) ?? findMaxOutput(modelId) ?? DEFAULT_MAX_OUTPUT;
+}
+
+/**
+ * Compaction budget for a model id: its context window and output-token
+ * capability. Callers building a compaction transform should spread this so
+ * the reserve is derived from the model's real output budget (with the
+ * documented DEFAULT_MAX_OUTPUT fallback when unknown) instead of zero.
+ */
+export function compactionBudgetFor(modelId: string): {
+  contextWindow: number;
+  maxOutputTokens: number;
+} {
+  return {
+    contextWindow: contextWindowFor(modelId),
+    maxOutputTokens: maxOutputFor(modelId),
+  };
 }
 
 /**

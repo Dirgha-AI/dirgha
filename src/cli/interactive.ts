@@ -33,7 +33,7 @@ import { recordTurnCheckpoint } from "../context/workspace-checkpoints.js";
 import { maybeCompact, manualCompact } from "../context/compaction.js";
 import { createModeAwareApprovalBus } from "../safety/permission-modes.js";
 import { ProgressLedgerTracker } from "../context/progress-ledger.js";
-import { contextWindowFor } from "../intelligence/prices.js";
+import { compactionBudgetFor, contextWindowFor } from "../intelligence/prices.js";
 import { resolveRoleModel } from "../intelligence/role-models.js";
 import { appendStepCost } from "../intelligence/cost-ledger.js";
 import { persistModelSwitch } from "../context/model-switch.js";
@@ -236,7 +236,7 @@ let activeSessionId: string = sessionId;
     const result = await manualCompact(
       history,
       {
-        triggerTokens: Math.floor(contextWindowFor(currentModel) * 0.75),
+        ...compactionBudgetFor(currentModel),
         preserveLastTurns: opts.config.compaction.preserveLastTurns,
         summarizer: provider,
         summaryModel: opts.config.summaryModel,
@@ -659,16 +659,15 @@ let activeSessionId: string = sessionId;
           providerFactory: (modelId: string) => opts.providers.forModel(modelId),
           progressLedger,
           ...(composedHooks !== undefined ? { hooks: composedHooks } : {}),
-          // Per-model compaction trigger: 75 % of the model's actual
-          // context window beats a static 120k cap (which over-compacts
-          // big-window models and under-compacts 32k ones).
+          // Per-model compaction trigger: the model's actual context window
+          // minus the reserve its output budget needs beats a static 120k
+          // cap (which over-compacts big-window models and under-compacts
+          // 32k ones).
           contextTransform: async (msgs, callOpts) => {
             const result = await maybeCompact(
               msgs,
               {
-                triggerTokens: Math.floor(
-                  contextWindowFor(currentModel) * 0.75,
-                ),
+                ...compactionBudgetFor(currentModel),
                 preserveLastTurns: opts.config.compaction.preserveLastTurns,
                 summarizer: plannerProvider,
                 summaryModel: plannerResolution.model,

@@ -277,6 +277,35 @@
       "nonce": "00112233445566778899aabbccddeeff",
       "signature": "CnAW0UYWQ+PsfWTiOIouARBwqNEXT67leU+obL7FPkE0Ikam6JhJ4HXZPxpCKgYo7CogF+1pDrKgECTUpXkhCA=="
     },
+    "verify_attempt": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "verify.attempt",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "source_schema": "dirgha.verify-evidence/1",
+        "goal": "Fix the bug in math.mjs",
+        "accept_command": "node math.test.mjs",
+        "cwd": "/workspace",
+        "outcome": "passed",
+        "verified": true,
+        "attempts": [
+          {
+            "schema": "dirgha.verify-attempt/1",
+            "attempt": 1,
+            "accept_exit": 0,
+            "ran": true,
+            "timed_out": false,
+            "passed": true,
+            "verdict": "passed"
+          }
+        ]
+      },
+      "payload_sha256": "70a00e3666b5c3ba27b283854658a69f84c72c7c4c27e4bbd3390691970c2e15",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "s55lnhXIkngjIqxedcFBXzjOrzHdWvh8wow8Kri6VntBUub5+qZRKnj0KzkVx3TgS4ZkhVOEXQTQmNtt0ZF1CQ=="
+    },
     "guard_decision_log_head": {
       "schema": "dirgha.receipt/v1",
       "kind": "guard.decision-log.head",
@@ -451,6 +480,12 @@
       "ok": true,
       "reason": "ok",
       "kind": "job.verification",
+      "kind_known": true
+    },
+    "verify_attempt": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "verify.attempt",
       "kind_known": true
     },
     "guard_decision_log_head": {

@@ -357,6 +357,15 @@ describe("dirgha verify real multi-turn tool loop", () => {
     // The acceptance command actually ran and printed its own marker.
     expect(result.stdout).toContain("MATH TEST PASS");
 
+    // The run carries machine-verifiable evidence: the acceptance command
+    // ran, exited 0, and the evidence object says verified.
+    expect(result.stdout).toContain('"schema": "dirgha.verify-evidence/1"');
+    expect(result.stdout).toContain('"verified": true');
+    expect(result.stdout).toContain('"acceptExit": 0');
+    expect(result.stdout).toContain('"ran": true');
+    expect(result.stdout).toContain('"verdict": "passed"');
+    expect(result.stdout).toContain('"stdoutDigest": "sha256:');
+
     // The file on disk was ACTUALLY changed by fs_edit.
     const source = readFileSync(join(workspace, "math.mjs"), "utf8");
     expect(source).toContain("return a + b;");
@@ -423,7 +432,13 @@ describe("dirgha verify real multi-turn tool loop", () => {
     const secondTurnMessages = JSON.stringify(requests[1].messages);
     expect(secondTurnMessages).toContain("acceptance command FAILED");
     expect(secondTurnMessages).toContain("MATH TEST FAIL");
+    expect(secondTurnMessages).toContain("command: node math.test.mjs");
     expect(result.stdout).toContain('"attempts": 2');
+    // Evidence keeps both attempts: the failed first run and the passing second.
+    expect(result.stdout).toContain('"verdict": "failed"');
+    expect(result.stdout).toContain('"verdict": "passed"');
+    expect(result.stdout).toContain('"verified": true');
+    expect(result.stdout).toContain('"attempt": 2');
   });
 
   it("refuses .env. reads and rm -rf shell calls under the headless Lokahi gate", async () => {

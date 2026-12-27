@@ -33,11 +33,22 @@ import {
   createHeadlessPermissionEngine,
   HEADLESS_ALLOWED_TOOLS,
 } from "../../safety/headless-policy.js";
-import { createDefaultGuardDecisionLog } from "../../safety/guard/default-log.js";
+import { createDefaultGuardDecisionLog, loadGuardSigner } from "../../safety/guard/default-log.js";
+import type { GuardReceiptSigner } from "../../safety/guard/decision-receipt.js";
 import { renderStreamingEvents } from "../../tui/renderer.js";
 import { loadConfig } from "../config.js";
 import { parseFlags } from "../flags.js";
 import { style, defaultTheme } from "../../tui/theme.js";
+import { appendAudit } from "../../audit/writer.js";
+import { buildWorkflowPromptSection } from "../../context/workflow-prompt.js";
+import {
+  buildVerifyAttemptEvidence,
+  buildVerifyEvidence,
+  emitVerifyEvidenceReceipt,
+  type VerifyAttemptEvidence,
+  type VerifyEvidence,
+} from "../../verify/evidence.js";
+import type { CanonicalReceipt } from "../../receipts/schema.js";
 import type { Subcommand, SubcommandCtx } from "./index.js";
 
 interface VerifyResult {
@@ -46,41 +57,107 @@ interface VerifyResult {
   cwd: string;
   agentStopReason: string;
   agentOk: boolean;
-  acceptExit: number;
+  acceptExit: number | null;
   acceptStdout: string;
   acceptStderr: string;
   attempts: number;
+  /** Machine-verifiable evidence for every attempt (schema dirgha.verify-evidence/1). */
+  evidence: VerifyEvidence;
+  /** Signed `verify.attempt` receipt when a local Dirgha ID key exists. */
+  receipt?: CanonicalReceipt;
+  /** Why the evidence receipt is unsigned, when signing was attempted and failed. */
+  receiptError?: string;
 }
 
-async function runShell(
+interface ShellRunResult {
+  exit: number | null;
+  stdout: string;
+  stderr: string;
+  /** True only when the acceptance process spawned and exited. */
+  ran: boolean;
+  timedOut: boolean;
+  durationMs: number;
+  error?: string;
+}
+
+export async function runShell(
   cmd: string,
   cwd: string,
   timeoutMs: number,
-): Promise<{ exit: number; stdout: string; stderr: string }> {
+): Promise<ShellRunResult> {
   return new Promise((resolvePromise) => {
+    const startedAt = Date.now();
+    let settled = false;
+    const finish = (result: ShellRunResult) => {
+      if (settled) return;
+      settled = true;
+      resolvePromise(result);
+    };
     // T-74 (accept): shell: true is intentional - accept commands are
     // developer-supplied shell expressions (pipes, quoting, subshells) that
     // require an interpreter. The developer is the caller and already has a
     // shell in the same directory, so this adds no privilege. The value is a
     // single argument to spawn, never concatenated into a larger command.
     // Pinned by src/__tests__/child-process-shell-budget.test.ts.
-    const child = spawn(cmd, { shell: true, cwd, env: safeEnvironment() });
+    const child = spawn(cmd, {
+      shell: true,
+      cwd,
+      env: safeEnvironment(),
+      // Own process group on POSIX so a timed-out acceptance command stops
+      // its whole tree instead of leaving grandchildren holding the pipes.
+      detached: process.platform !== "win32",
+    });
     let out = "";
     let err = "";
-    let killed = false;
+    let timedOut = false;
+    const killTree = (signal: NodeJS.Signals) => {
+      if (process.platform !== "win32" && child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, signal);
+          return;
+        } catch {
+          /* fall through to the direct child */
+        }
+      }
+      try {
+        child.kill(signal);
+      } catch {
+        /* already gone */
+      }
+    };
     const t = setTimeout(() => {
-      killed = true;
-      child.kill("SIGTERM");
+      timedOut = true;
+      killTree("SIGTERM");
+      setTimeout(() => killTree("SIGKILL"), 2000).unref();
     }, timeoutMs);
-    child.stdout.on("data", (d) => {
+    child.stdout?.on("data", (d) => {
       out += d.toString("utf8");
     });
-    child.stderr.on("data", (d) => {
+    child.stderr?.on("data", (d) => {
       err += d.toString("utf8");
+    });
+    child.on("error", (error) => {
+      clearTimeout(t);
+      finish({
+        exit: null,
+        stdout: out,
+        stderr: err,
+        ran: false,
+        timedOut: false,
+        durationMs: Date.now() - startedAt,
+        error: error instanceof Error ? error.message : String(error),
+      });
     });
     child.on("close", (code) => {
       clearTimeout(t);
-      resolvePromise({ exit: killed ? 124 : (code ?? 1), stdout: out, stderr: err });
+      finish({
+        exit: timedOut ? 124 : (code ?? 1),
+        stdout: out,
+        stderr: err,
+        ran: true,
+        timedOut,
+        durationMs: Date.now() - startedAt,
+      });
     });
   });
 }
@@ -187,6 +264,7 @@ export const verifySubcommand: Subcommand = {
 
     // Conversation is carried across attempts so acceptance failures become
     // a real feedback turn instead of restarting from scratch each time.
+    const workflow = buildWorkflowPromptSection();
     let messages: Message[] = [
       {
         role: "system",
@@ -196,12 +274,21 @@ export const verifySubcommand: Subcommand = {
           `fs_ls, search_grep, shell) to make REAL changes to files. Never answer with a Markdown ` +
           `code block describing what should be changed — actually call the tools. ` +
           `The check is: \`${accept}\` — when it exits 0, you have succeeded. ` +
-          `Aim for the smallest change that passes the check.`,
+          `Aim for the smallest change that passes the check.` +
+          (workflow ? `\n\n${workflow}` : ""),
       },
       { role: "user", content: goal },
     ];
 
     let lastResult: VerifyResult | null = null;
+    const attemptEvidence: VerifyAttemptEvidence[] = [];
+    let signer: GuardReceiptSigner | undefined;
+    let signerError: string | undefined;
+    try {
+      signer = loadGuardSigner();
+    } catch (err) {
+      signerError = err instanceof Error ? err.message : String(err);
+    }
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const sessionId = randomUUID();
       const events = createEventStream();
@@ -265,18 +352,68 @@ export const verifySubcommand: Subcommand = {
 
       stdout.write(style(defaultTheme.accent, `\nacceptance: ${accept}\n`));
       const accepted = await runShell(accept, cwd, acceptTimeoutMs);
-      const passed = accepted.exit === 0;
+      const passed = accepted.ran && !accepted.timedOut && accepted.exit === 0;
+      const attemptRecord = buildVerifyAttemptEvidence({
+        attempt,
+        sessionId,
+        agentStopReason: result.stopReason,
+        agentOk,
+        acceptCommand: accept,
+        acceptExit: accepted.exit,
+        ran: accepted.ran,
+        timedOut: accepted.timedOut,
+        durationMs: accepted.durationMs,
+        stdout: accepted.stdout,
+        stderr: accepted.stderr,
+        ...(accepted.error ? { error: accepted.error } : {}),
+      });
+      attemptEvidence.push(attemptRecord);
+      await appendAudit({
+        kind: "verify_attempt",
+        actor: sessionId,
+        summary: `verify attempt ${attempt}/${maxAttempts} ${attemptRecord.verdict} (exit=${accepted.exit ?? "n/a"})`,
+        goal,
+        acceptCommand: accept,
+        attempt,
+        agentStopReason: result.stopReason,
+        agentOk,
+        acceptExit: accepted.exit,
+        ran: accepted.ran,
+        timedOut: accepted.timedOut,
+        durationMs: accepted.durationMs,
+        passed,
+        verdict: attemptRecord.verdict,
+        stdoutDigest: attemptRecord.stdoutDigest,
+        stderrDigest: attemptRecord.stderrDigest,
+      });
       stdout.write(
         style(
           passed ? defaultTheme.success : defaultTheme.danger,
-          `${passed ? "✓ PASS" : "✗ FAIL"} (exit=${accepted.exit})\n`,
+          `${passed ? "✓ PASS" : "✗ FAIL"} (exit=${accepted.exit ?? "n/a"}${accepted.timedOut ? ", timed out" : ""})\n`,
         ),
       );
+      if (!accepted.ran && accepted.error)
+        stdout.write(`  error: ${accepted.error}\n`);
       if (accepted.stdout.trim())
         stdout.write(`  stdout: ${accepted.stdout.trim().slice(0, 400)}\n`);
       if (accepted.stderr.trim())
         stdout.write(`  stderr: ${accepted.stderr.trim().slice(0, 400)}\n`);
 
+      const evidence = buildVerifyEvidence({
+        goal,
+        acceptCommand: accept,
+        cwd,
+        attempts: attemptEvidence,
+      });
+      let receipt: CanonicalReceipt | undefined;
+      let receiptError: string | undefined = signerError;
+      if (signer) {
+        try {
+          receipt = emitVerifyEvidenceReceipt({ evidence, signer });
+        } catch (err) {
+          receiptError = err instanceof Error ? err.message : String(err);
+        }
+      }
       lastResult = {
         goal,
         acceptCmd: accept,
@@ -287,9 +424,24 @@ export const verifySubcommand: Subcommand = {
         acceptStdout: accepted.stdout,
         acceptStderr: accepted.stderr,
         attempts: attempt,
+        evidence,
+        ...(receipt ? { receipt } : {}),
+        ...(receiptError ? { receiptError } : {}),
       };
 
       if (passed) {
+        await appendAudit({
+          kind: "verify_evidence",
+          actor: sessionId,
+          summary: `verify passed on attempt ${attempt} (exit 0)`,
+          goal,
+          acceptCommand: accept,
+          verified: evidence.verified,
+          outcome: evidence.outcome,
+          attempts: attempt,
+          ...(receipt ? { receipt } : {}),
+          ...(receiptError ? { receiptError } : {}),
+        });
         if (json) stdout.write(JSON.stringify(lastResult, null, 2) + "\n");
         return 0;
       }
@@ -303,7 +455,8 @@ export const verifySubcommand: Subcommand = {
         messages.push({
           role: "user",
           content:
-            `The acceptance command FAILED (exit ${accepted.exit}). ` +
+            `The acceptance command FAILED (exit ${accepted.exit ?? "n/a"}).\n` +
+            `command: ${accept}\n` +
             `stdout:\n${accepted.stdout.slice(0, 4000)}\n` +
             `stderr:\n${accepted.stderr.slice(0, 4000)}\n` +
             `Use the tools to fix the workspace, then stop. Do not just describe a fix.`,
@@ -311,6 +464,21 @@ export const verifySubcommand: Subcommand = {
       }
     }
 
+    if (lastResult) {
+      await appendAudit({
+        kind: "verify_evidence",
+        actor: lastResult.evidence.attempts.at(-1)?.sessionId,
+        summary: `verify ${lastResult.evidence.outcome} (${lastResult.evidence.reason ?? "acceptance_command_failed"})`,
+        goal,
+        acceptCommand: accept,
+        verified: lastResult.evidence.verified,
+        outcome: lastResult.evidence.outcome,
+        reason: lastResult.evidence.reason,
+        attempts: lastResult.attempts,
+        ...(lastResult.receipt ? { receipt: lastResult.receipt } : {}),
+        ...(lastResult.receiptError ? { receiptError: lastResult.receiptError } : {}),
+      });
+    }
     if (json && lastResult)
       stdout.write(JSON.stringify(lastResult, null, 2) + "\n");
     return 1;
