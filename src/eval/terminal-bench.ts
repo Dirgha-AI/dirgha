@@ -16,10 +16,11 @@
  */
 
 import { readFile } from 'node:fs/promises';
-import { runEvalSuite, type TaskExecutor } from './runner.js';
+import type { EvalBudget } from './budget.js';
+import { runEvalSuite, type RunEvalOutcome, type TaskExecutor } from './runner.js';
 import { createSandbox } from './sandbox.js';
 import { verifyCommand } from './verifier.js';
-import type { EvalReport, EvalTask } from './types.js';
+import type { EvalReport, EvalResult, EvalTask } from './types.js';
 
 export interface TerminalBenchRecord {
   task_id: string;
@@ -36,6 +37,11 @@ export interface TerminalBenchConfig {
   taskFilter?: (taskId: string) => boolean;
   execute?: TaskExecutor;
   sandboxParent?: string;
+  budget?: EvalBudget;
+  onProgress?: (done: number, total: number, result: EvalResult) => void;
+  taskTimeoutMs?: number;
+  /** Called with the run's stop reason (completed, budget or aborted). */
+  onStop?: (reason: RunEvalOutcome['stoppedReason']) => void;
 }
 
 const EXECUTOR_REQUIRED =
@@ -167,7 +173,7 @@ export async function runTerminalBench(config: TerminalBenchConfig): Promise<Eva
         }
       }
 
-      const execution = await execute(task);
+      const execution = await execute(task, { cwd: sandbox.dir });
       const verdict = await verifyCommand(sandbox.dir, record.test_command, commandOptions);
       const result = {
         ...execution.result,
@@ -187,6 +193,10 @@ export async function runTerminalBench(config: TerminalBenchConfig): Promise<Eva
     model: config.model,
     tasks,
     execute: sandboxedExecutor,
+    ...(config.budget !== undefined ? { budget: config.budget } : {}),
+    ...(config.onProgress !== undefined ? { onProgress: config.onProgress } : {}),
+    ...(config.taskTimeoutMs !== undefined ? { taskTimeoutMs: config.taskTimeoutMs } : {}),
   });
+  config.onStop?.(outcome.stoppedReason);
   return outcome.report;
 }
