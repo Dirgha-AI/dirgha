@@ -9,18 +9,30 @@
  *   gate    compare a baseline and a candidate report with a gate policy
  *   report  render a stored report as Markdown (or print its JSON)
  *   replay  rebuild a report from stored trajectories without a model
+ *   bench   run a benchmark dataset (SWE-bench Lite/Verified, Terminal-Bench)
+ *           through the agent loop and write a report with the dataset
+ *           digest, pass@1, cost, tokens and fingerprint; --dry-run validates
+ *           the dataset and prints the plan without starting a task
  *
  * Import weight: the pure commands (`gate`, `report`, `replay`) must never
  * pull in the kernel, providers or tools. The agent-loop executor is the one
- * heavy dependency and it is imported lazily inside `run` only.
+ * heavy dependency and it is imported lazily inside `run` and `bench` only.
  */
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { stderr, stdout } from 'node:process';
+import {
+  parseBenchSuite,
+  planBench,
+  renderBenchSummary,
+  runBench,
+  validateBenchDataset,
+  type BenchSuiteId,
+} from '../../eval/bench.js';
 import { evaluateGate, type GateDecision, type GatePolicy } from '../../eval/gate.js';
 import { GATE_PRESETS, resolveGatePreset } from '../../eval/policy-presets.js';
-import { redactText } from '../../eval/redact.js';
+import { redactText, redactValue } from '../../eval/redact.js';
 import { replayTrajectories } from '../../eval/replay.js';
 import {
   renderMarkdown,
@@ -29,6 +41,7 @@ import {
   type ReportExtras,
 } from '../../eval/reporter.js';
 import { runEvalSuite, type TaskExecution, type TaskExecutor } from '../../eval/runner.js';
+import { loadSweBenchRecords } from '../../eval/swe-bench.js';
 import { createSandbox } from '../../eval/sandbox.js';
 import { loadEvalSuite, toEvalTasks } from '../../eval/suite.js';
 import { writeTrajectoriesJsonl } from '../../eval/trajectory-io.js';
@@ -54,6 +67,17 @@ Commands:
            [--baseline report.json] [--preset smoke|release|rsi]
       Replay recorded run-trace fixtures offline through the agent loop with
       injected clock/RNG, assert deterministic outcomes, and gate the report.
+  bench --suite <swe-bench-lite|swe-bench-verified|terminal-bench>
+        --dataset <tasks.jsonl> [--model M] [--limit N] [--out report.json]
+        [--budget-usd N] [--sandbox-parent dir] [--task-timeout-ms N]
+        [--test-command CMD] [--repo-cache dir] [--dry-run] [--json]
+      Run a benchmark dataset through the agent loop and write a report with
+      the dataset digest, pass@1, cost, tokens and fingerprint. --dry-run
+      validates the dataset and prints the plan without starting a task.
+      SWE-bench tasks clone the record's repository at base_commit, run the
+      agent in the checkout, apply test_patch and run --test-command (default
+      "python3 -m pytest -q {tests}"); Terminal-Bench tasks run setup, the
+      agent and the record's test command in one sandbox.
 
 Options:
   --out <path>          Write the run report here (.json or .md).
@@ -62,6 +86,16 @@ Options:
   --gate <preset>       Gate the run report against an empty baseline.
   --preset <name>       Gate policy for \`gate\` or \`fixtures\`: smoke, release or rsi.
   --baseline <path>     Baseline report for \`fixtures\` gating.
+  --suite <name>        Benchmark suite for \`bench\`: swe-bench-lite,
+                        swe-bench-verified or terminal-bench.
+  --dataset <path>      Benchmark dataset JSONL for \`bench\`.
+  --limit <n>           Run only the first n tasks of the dataset.
+  --sandbox-parent <d>  Parent directory for \`bench\` sandboxes.
+  --task-timeout-ms <n> Per-task wall-clock limit for \`bench\`.
+  --test-command <cmd>  SWE-bench test command template; {tests} is replaced
+                        with the shell-quoted FAIL_TO_PASS + PASS_TO_PASS ids.
+  --repo-cache <dir>    Local SWE-bench clones named <owner>__<name>.
+  --dry-run             Validate the dataset and print the plan; run nothing.
   --json                Print machine-readable JSON.
   --help, -h            Show this help.
 `;
@@ -86,6 +120,20 @@ function stringFlag(flags: ParsedFlags['flags'], name: string): string | undefin
   const value = flags[name];
   if (value === undefined) return undefined;
   if (typeof value !== 'string') usage(`--${name} requires a value`);
+  return value;
+}
+
+/** True for `--flag` and `--flag=true`; `--flag=false` is false. */
+function flagEnabled(flags: ParsedFlags['flags'], name: string): boolean {
+  const value = flags[name];
+  return value === true || value === 'true';
+}
+
+function positiveIntegerFlag(flags: ParsedFlags['flags'], name: string): number | undefined {
+  const raw = stringFlag(flags, name);
+  if (raw === undefined) return undefined;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) usage(`--${name} must be a positive integer`);
   return value;
 }
 
@@ -489,6 +537,140 @@ async function fixturesCommand(
   return outcome.pass ? 0 : 1;
 }
 
+async function benchCommand(
+  flags: ParsedFlags['flags'],
+  positionals: string[],
+  ctx: SubcommandCtx,
+): Promise<number> {
+  rejectUnknownFlags(flags, [
+    'suite',
+    'dataset',
+    'model',
+    'm',
+    'limit',
+    'out',
+    'budget-usd',
+    'sandbox-parent',
+    'task-timeout-ms',
+    'test-command',
+    'repo-cache',
+    'dry-run',
+    'json',
+    'help',
+    'h',
+  ]);
+  if (positionals.length > 0) usage(`unexpected argument: ${positionals[0]}`);
+  const suiteValue = stringFlag(flags, 'suite');
+  if (suiteValue === undefined) {
+    usage('bench requires --suite <swe-bench-lite|swe-bench-verified|terminal-bench>');
+  }
+  let suite: BenchSuiteId;
+  try {
+    suite = parseBenchSuite(suiteValue);
+  } catch (error) {
+    usage(error instanceof Error ? error.message : String(error));
+  }
+  const datasetValue = stringFlag(flags, 'dataset');
+  if (datasetValue === undefined) usage('bench requires --dataset <tasks.jsonl>');
+
+  const cwd = ctx?.cwd ?? process.cwd();
+  const datasetPath = resolve(cwd, datasetValue);
+  const limit = positiveIntegerFlag(flags, 'limit');
+  const taskTimeoutMs = positiveIntegerFlag(flags, 'task-timeout-ms');
+  const sandboxParentValue = stringFlag(flags, 'sandbox-parent');
+  const sandboxParent = sandboxParentValue !== undefined ? resolve(cwd, sandboxParentValue) : undefined;
+  const out = stringFlag(flags, 'out');
+  const budgetValue = stringFlag(flags, 'budget-usd');
+  let budget: { maxUsd: number } | undefined;
+  if (budgetValue !== undefined) {
+    if (budgetValue.trim() === '') usage('--budget-usd must be a non-negative number');
+    const maxUsd = Number(budgetValue);
+    if (!Number.isFinite(maxUsd) || maxUsd < 0) {
+      usage('--budget-usd must be a non-negative number');
+    }
+    budget = { maxUsd };
+  }
+
+  let model = stringFlag(flags, 'model') ?? stringFlag(flags, 'm');
+  if (model === undefined) {
+    const { loadConfig } = await import('../config.js');
+    model = (await loadConfig(cwd)).model;
+  }
+
+  const jsonOut = flagEnabled(flags, 'json');
+  if (flagEnabled(flags, 'dry-run')) {
+    const plan = await planBench({
+      suite,
+      datasetPath,
+      model,
+      ...(limit !== undefined ? { limit } : {}),
+    });
+    const planJson = `${JSON.stringify(redactValue(plan), null, 2)}\n`;
+    if (out !== undefined) {
+      const outPath = resolve(cwd, out);
+      await writeFile(outPath, planJson, 'utf8');
+      if (jsonOut) stderr.write(`plan: ${outPath}\n`);
+      else stdout.write(`plan: ${outPath}\n`);
+    }
+    if (jsonOut) writeStdout(planJson);
+    else writeStdout(`${renderBenchSummary(plan)}\n`);
+    return 0;
+  }
+
+  // Validate the dataset (schema, duplicate ids, non-empty) before building
+  // an executor, so a malformed dataset never reaches the model path.
+  await validateBenchDataset(suite, datasetPath);
+
+  // The single heavy import of this command: dry runs never reach this line.
+  const { createAgentLoopExecutor } = await import('../../eval/executors/agent-loop.js');
+  let execute: TaskExecutor;
+  if (suite === 'terminal-bench') {
+    execute = createAgentLoopExecutor({ model });
+  } else {
+    const { createSweBenchExecutor } = await import('../../eval/executors/swe-bench.js');
+    const records = await loadSweBenchRecords(datasetPath);
+    const recordsById = new Map(records.map((record) => [record.instance_id, record] as const));
+    const testCommand = stringFlag(flags, 'test-command');
+    const repoCache = stringFlag(flags, 'repo-cache');
+    execute = createSweBenchExecutor({
+      model,
+      records: recordsById,
+      ...(testCommand !== undefined ? { testCommand } : {}),
+      ...(repoCache !== undefined ? { repoCache: resolve(cwd, repoCache) } : {}),
+      ...(sandboxParent !== undefined ? { sandboxParent } : {}),
+      ...(taskTimeoutMs !== undefined ? { testTimeoutMs: taskTimeoutMs } : {}),
+    });
+  }
+
+  const report = await runBench({
+    suite,
+    datasetPath,
+    model,
+    execute,
+    cwd,
+    ...(limit !== undefined ? { limit } : {}),
+    ...(budget !== undefined ? { budget } : {}),
+    ...(sandboxParent !== undefined ? { sandboxParent } : {}),
+    ...(taskTimeoutMs !== undefined ? { taskTimeoutMs } : {}),
+    onProgress: (done, total, result) => {
+      stderr.write(`[${done}/${total}] ${result.taskId}: ${result.ok ? 'pass' : 'fail'}\n`);
+    },
+  });
+
+  const reportJson = `${JSON.stringify(redactValue(report), null, 2)}\n`;
+  if (out !== undefined) {
+    const outPath = resolve(cwd, out);
+    await writeFile(outPath, reportJson, 'utf8');
+    if (jsonOut) stderr.write(`report: ${outPath}\n`);
+    else stdout.write(`report: ${outPath}\n`);
+  }
+  if (jsonOut) writeStdout(reportJson);
+  else writeStdout(`${renderBenchSummary(report)}\n`);
+
+  const allFailed = report.total > 0 && report.passed === 0;
+  return allFailed ? 1 : 0;
+}
+
 export const evalSubcommand: Subcommand = {
   name: 'eval',
   description: 'Run eval suites and gate, render or replay their reports',
@@ -516,6 +698,8 @@ export const evalSubcommand: Subcommand = {
           return await replayCommand(flags, rest, ctx);
         case 'fixtures':
           return await fixturesCommand(flags, rest, ctx);
+        case 'bench':
+          return await benchCommand(flags, rest, ctx);
         default:
           stderr.write(`Unknown eval command: ${command}\n${HELP}`);
           return 2;

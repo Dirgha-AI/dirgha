@@ -9,8 +9,9 @@
  * the same fake the regression track uses.
  */
 
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -47,9 +48,12 @@ vi.mock('../../../eval/executors/agent-loop.js', () => ({
   createAgentLoopExecutor: (options: StubOptions) => {
     stub.createCalls += 1;
     stub.options = options;
-    return async (task: Parameters<TaskExecutor>[0]): Promise<TaskExecution> => {
+    return async (
+      task: Parameters<TaskExecutor>[0],
+      context: Parameters<TaskExecutor>[1],
+    ): Promise<TaskExecution> => {
       if (stub.executor === null) throw new Error('stub executor not installed');
-      return stub.executor(task);
+      return stub.executor(task, context);
     };
   },
 }));
@@ -453,5 +457,236 @@ describe('dirgha eval run', () => {
 
     expect(await evalSubcommand.run(['run', suite, '--model', 'm'], { cwd: directory })).toBe(0);
     expect(stdoutText()).toContain('- pass rate: 1/2');
+  });
+});
+
+describe('dirgha eval bench', () => {
+  async function writeBenchDataset(name: string, entries: unknown[]): Promise<string> {
+    const path = join(directory, name);
+    await writeFile(path, `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n`, 'utf8');
+    return path;
+  }
+
+  function terminalRecord(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return { task_id: 'task-1', instruction: 'Say hello', test_command: 'exit 0', ...overrides };
+  }
+
+  function sweRecord(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      instance_id: 'django__django-11099',
+      repo: 'django/django',
+      base_commit: 'a'.repeat(40),
+      problem_statement: 'Fix the validator crash',
+      test_patch: '',
+      FAIL_TO_PASS: '["tests/test_x.py::test_validator"]',
+      PASS_TO_PASS: '[]',
+      ...overrides,
+    };
+  }
+
+  it('dry-runs a dataset without importing the executor', async () => {
+    const dataset = await writeBenchDataset('tb.jsonl', [
+      terminalRecord(),
+      terminalRecord({ task_id: 'task-2' }),
+    ]);
+    const code = await evalSubcommand.run(
+      ['bench', '--suite', 'terminal-bench', '--dataset', dataset, '--model', 'm', '--dry-run'],
+      { cwd: directory },
+    );
+    expect(code).toBe(0);
+    expect(stub.createCalls).toBe(0);
+    expect(stdoutText()).toContain('bench plan (dry run)');
+    expect(stdoutText()).toContain('suite: terminal-bench');
+    expect(stdoutText()).toContain('selected: 2 task(s)');
+    expect(stdoutText()).toContain('task-1, task-2');
+  });
+
+  it('prints the dry-run plan as JSON and writes it with --out', async () => {
+    const dataset = await writeBenchDataset('swe.jsonl', [sweRecord()]);
+    const out = join(directory, 'plan.json');
+    const code = await evalSubcommand.run(
+      [
+        'bench',
+        '--suite',
+        'swe-bench-lite',
+        '--dataset',
+        dataset,
+        '--model',
+        'm',
+        '--limit',
+        '1',
+        '--dry-run',
+        '--json',
+        '--out',
+        out,
+      ],
+      { cwd: directory },
+    );
+    expect(code).toBe(0);
+    expect(stub.createCalls).toBe(0);
+    const plan = JSON.parse(stdoutText());
+    expect(plan).toMatchObject({ dryRun: true, suite: 'swe-bench-lite', selectedTasks: 1, limit: 1 });
+    expect(JSON.parse(await readFile(out, 'utf8'))).toEqual(plan);
+  });
+
+  it('rejects missing or invalid bench options', async () => {
+    const dataset = await writeBenchDataset('tb.jsonl', [terminalRecord()]);
+    expect(await evalSubcommand.run(['bench', '--dataset', dataset], { cwd: directory })).toBe(2);
+    expect(stderrText()).toContain('bench requires --suite');
+    expect(await evalSubcommand.run(['bench', '--suite', 'terminal-bench'], { cwd: directory })).toBe(2);
+    expect(stderrText()).toContain('bench requires --dataset');
+    expect(
+      await evalSubcommand.run(['bench', '--suite', 'nope', '--dataset', dataset], { cwd: directory }),
+    ).toBe(2);
+    expect(stderrText()).toContain('unknown bench suite: nope');
+    expect(
+      await evalSubcommand.run(
+        ['bench', '--suite', 'terminal-bench', '--dataset', dataset, '--limit', '0'],
+        { cwd: directory },
+      ),
+    ).toBe(2);
+    expect(stderrText()).toContain('--limit must be a positive integer');
+    expect(
+      await evalSubcommand.run(
+        ['bench', '--suite', 'terminal-bench', '--dataset', dataset, '--bogus'],
+        { cwd: directory },
+      ),
+    ).toBe(2);
+    expect(stderrText()).toContain('unknown option: --bogus');
+    expect(
+      await evalSubcommand.run(
+        ['bench', '--suite', 'terminal-bench', '--dataset', dataset, 'extra'],
+        { cwd: directory },
+      ),
+    ).toBe(2);
+    expect(stderrText()).toContain('unexpected argument: extra');
+  });
+
+  it('runs a terminal-bench dataset through the agent loop and the test command', async () => {
+    const dataset = await writeBenchDataset('tb.jsonl', [
+      terminalRecord({ task_id: 'pass-task', test_command: 'exit 0' }),
+      terminalRecord({ task_id: 'fail-task', test_command: 'exit 4' }),
+    ]);
+    const cwds: string[] = [];
+    stub.executor = async (task, context) => {
+      if (context?.cwd !== undefined) cwds.push(context.cwd);
+      return { result: makeResult(task.id, true, { reason: 'agent loop stopped: end_turn' }) };
+    };
+    const out = join(directory, 'report.json');
+    const code = await evalSubcommand.run(
+      ['bench', '--suite', 'terminal-bench', '--dataset', dataset, '--model', 'm', '--out', out],
+      { cwd: directory },
+    );
+    expect(code).toBe(0);
+    expect(stub.createCalls).toBe(1);
+    expect(stub.options?.model).toBe('m');
+    expect(cwds).toHaveLength(2);
+    expect(stdoutText()).toContain('bench report: terminal-bench');
+    expect(stdoutText()).toContain('pass@1: 1/2 (50.00%)');
+    const report = JSON.parse(await readFile(out, 'utf8'));
+    expect(report.suite).toBe('terminal-bench');
+    expect(report.passed).toBe(1);
+    expect(report.bench.passAt1).toBe(0.5);
+    expect(report.bench.dataset.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(report.bench.honesty.length).toBeGreaterThan(0);
+  });
+
+  it('exits non-zero when every bench task fails', async () => {
+    const dataset = await writeBenchDataset('tb-fail.jsonl', [
+      terminalRecord({ test_command: 'exit 1' }),
+    ]);
+    stub.executor = async (task) => ({ result: makeResult(task.id, true) });
+    const code = await evalSubcommand.run(
+      ['bench', '--suite', 'terminal-bench', '--dataset', dataset, '--model', 'm'],
+      { cwd: directory },
+    );
+    expect(code).toBe(1);
+    expect(stdoutText()).toContain('pass@1: 0/1 (0.00%)');
+  });
+
+  it('prints the report as JSON with --json', async () => {
+    const dataset = await writeBenchDataset('tb-json.jsonl', [terminalRecord()]);
+    stub.executor = async (task) => ({ result: makeResult(task.id, true) });
+    const code = await evalSubcommand.run(
+      ['bench', '--suite', 'terminal-bench', '--dataset', dataset, '--model', 'm', '--json'],
+      { cwd: directory },
+    );
+    expect(code).toBe(0);
+    const report = JSON.parse(stdoutText());
+    expect(report.schemaVersion).toBe(1);
+    expect(report.bench.suite).toBe('terminal-bench');
+  });
+
+  it('treats --dry-run=true as a dry run and never imports the executor', async () => {
+    const dataset = await writeBenchDataset('tb-eq.jsonl', [terminalRecord()]);
+    const code = await evalSubcommand.run(
+      ['bench', '--suite', 'terminal-bench', '--dataset', dataset, '--model', 'm', '--dry-run=true'],
+      { cwd: directory },
+    );
+    expect(code).toBe(0);
+    expect(stub.createCalls).toBe(0);
+    expect(stdoutText()).toContain('bench plan (dry run)');
+  });
+
+  it('rejects duplicate task ids in the dataset', async () => {
+    const dataset = await writeBenchDataset('tb-dup.jsonl', [terminalRecord(), terminalRecord()]);
+    const code = await evalSubcommand.run(
+      ['bench', '--suite', 'terminal-bench', '--dataset', dataset, '--model', 'm'],
+      { cwd: directory },
+    );
+    expect(code).toBe(1);
+    expect(stderrText()).toContain('duplicate task id: task-1');
+    expect(stub.createCalls).toBe(0);
+  });
+
+  it('runs a SWE-bench dataset in a sandbox under --sandbox-parent', async () => {
+    const repo = join(directory, 'origin');
+    await mkdir(repo);
+    const git = (args: string[]): string =>
+      execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+    git(['init', '--quiet']);
+    git(['config', 'user.email', 'eval@example.com']);
+    git(['config', 'user.name', 'Eval Bench']);
+    git(['config', 'commit.gpgsign', 'false']);
+    await writeFile(join(repo, 'value.txt'), 'broken\n', 'utf8');
+    git(['add', '.']);
+    git(['commit', '--quiet', '-m', 'base']);
+    const baseCommit = git(['rev-parse', 'HEAD']);
+    const cacheDir = join(directory, 'cache');
+    await mkdir(cacheDir);
+    execFileSync('git', ['clone', '--quiet', repo, join(cacheDir, 'local__repo')], { encoding: 'utf8' });
+    const dataset = await writeBenchDataset('swe-local.jsonl', [
+      sweRecord({ repo: 'local/repo', base_commit: baseCommit, test_patch: '' }),
+    ]);
+    const sandboxParent = join(directory, 'sandboxes');
+    await mkdir(sandboxParent);
+    const cwds: string[] = [];
+    stub.executor = async (task, context) => {
+      if (context?.cwd !== undefined) cwds.push(context.cwd);
+      return { result: makeResult(task.id, true, { reason: 'agent loop stopped: end_turn' }) };
+    };
+    const code = await evalSubcommand.run(
+      [
+        'bench',
+        '--suite',
+        'swe-bench-lite',
+        '--dataset',
+        dataset,
+        '--model',
+        'm',
+        '--sandbox-parent',
+        sandboxParent,
+        '--repo-cache',
+        cacheDir,
+        '--test-command',
+        'exit 0',
+      ],
+      { cwd: directory },
+    );
+    expect(code).toBe(0);
+    expect(cwds).toHaveLength(1);
+    expect(cwds[0].startsWith(sandboxParent)).toBe(true);
+    expect(stdoutText()).toContain('pass@1: 1/1 (100.00%)');
+    expect(stdoutText()).toContain('bench report: swe-bench-lite');
   });
 });

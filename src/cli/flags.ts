@@ -60,6 +60,10 @@ const BOOLEAN_FLAGS = new Set<string>([
   "fixture",
   "keep-worktree",
   "apply",
+  // PR loop switches: posting and pre-approval.
+  "post",
+  "yes",
+  "no-post",
   // Opt-in local span export (off by default).
   "otel",
   "lsp",
@@ -114,6 +118,9 @@ const VALUE_FLAGS = new Set<string>([
   "approver",
   "artifact",
   "annotations",
+  "body",
+  "pr",
+  "title",
   "audit-dir",
   "kind",
   "requester",
@@ -222,6 +229,14 @@ const VALUE_FLAGS = new Set<string>([
   "vram",
   "wait",
   "workspace",
+  // dirgha eval bench: suite selection, task limit, sandbox placement and the
+  // SWE-bench test command / clone cache.
+  "limit",
+  "repo-cache",
+  "sandbox-parent",
+  "suite",
+  "task-timeout-ms",
+  "test-command",
 ]);
 
 /**
