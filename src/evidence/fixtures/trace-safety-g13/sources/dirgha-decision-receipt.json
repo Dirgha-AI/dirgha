@@ -1,0 +1,24 @@
+{
+  "schema": "dirgha.decision-receipt/1",
+  "receiptId": "rcpt-0002",
+  "actionId": "act-rank-0002",
+  "actionDigest": "sha256:7ba0241583c55451d0ca9c462b8716f7dccb0abeb6d4c30fa8c0a5c9d8103860",
+  "decision": "ALLOW",
+  "reasonCode": "POLICY_ALLOW",
+  "policy": {
+    "policyId": "hiring-screening-policy",
+    "version": "2.3.0",
+    "digest": "sha256:e5f8b5273e2b1563b3be9cc5c00680b76b5a2c0a8139044d608a85481c481254"
+  },
+  "approvals": [],
+  "obligations": [],
+  "evidenceRefs": [],
+  "outcomeRef": null,
+  "issuedAt": "2026-12-27T06:07:00Z",
+  "issuer": "key:sha256:99f5361bec1fb6727e4d3377b393239647ee314d299616eaa000f3871401b66e",
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "policy-engine-2026",
+    "value": "qnLCTA94M6a121yWF4arjQZ4uvP1VMjxBieBqDbJUj8TONbRSihZihW-pZ2-LMRgHwjWY_8QijlXHs5VnUJUBA"
+  }
+}

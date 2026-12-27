@@ -105,6 +105,7 @@ after moving a doc or adding a test.
 | `docs/evidence-authority.md` | `src/cli/subcommands/__tests__/evidence-authority.test.ts`<br>`src/evidence/__tests__/authority.test.ts` |
 | `docs/evidence-release-dossier.md` | `src/evidence/__tests__/release-dossier.test.ts` |
 | `docs/evidence-trace-safety-g12.md` | `src/evidence/__tests__/vulnerability.test.ts` |
+| `docs/evidence-trace-safety-g13.md` | `src/evidence/__tests__/ai-incident.test.ts` |
 | `docs/evidence-trace-safety-g3.md` | `src/evidence/__tests__/deployment-receipt.test.ts` |
 | `docs/evidence-trace-safety-g4.md` | `src/evidence/__tests__/incident.test.ts` |
 | `docs/evidence-trace-safety-g6.md` | `src/evidence/__tests__/receipt-bridge.test.ts` |

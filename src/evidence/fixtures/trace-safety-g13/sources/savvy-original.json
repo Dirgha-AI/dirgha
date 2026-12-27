@@ -1,0 +1,38 @@
+{
+  "v": 1,
+  "seq": 1,
+  "prev": "GENESIS",
+  "kind": "action",
+  "payload": {
+    "record_id": "evt-0001",
+    "timestamp": "2026-12-27T06:05:00Z",
+    "actor": "screening-service@example.test",
+    "action_id": "act-rank-0001",
+    "action_digest": "sha256:b2715effe4421edc4d885098105462009c5b77307bc13b5425daed83dda180f6",
+    "outcome": "completed",
+    "model": {
+      "modelId": "dirgha-fixture-model",
+      "version": "1.0.0",
+      "digest": "sha256:e6954ed9cce48114b2875996c433c4ada96795c4f7b5401b3ed7578086bbe242"
+    },
+    "policy": {
+      "policyId": "hiring-screening-policy",
+      "version": "2.3.0",
+      "digest": "sha256:e5f8b5273e2b1563b3be9cc5c00680b76b5a2c0a8139044d608a85481c481254"
+    },
+    "release": {
+      "releaseId": "rel-fixture-2026-12-26",
+      "releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254",
+      "deploymentId": "deploy-fixture-2026-12-26",
+      "environment": "fixture-prod",
+      "instanceId": "inst-fixture-prod-01",
+      "region": "eu-central-1"
+    }
+  },
+  "hash": "d45c5dffc87af9fc1c776bba07b190fa686ae907d7943d2ca27e579e43445e2f",
+  "sig": {
+    "alg": "ed25519",
+    "key_id": "ed25519:c7b9b30e8b344118e2cf93b98c6b59b70eda4309b5ff36831ab09ac426a838e1",
+    "value": "c22c1969b0e4d8727e4ddcd513691f3a2523dd95d6ae8a427ef6599ad684c273389de828ecc0eeb4815e8aa1ec5d7ce85ec8447d4d94d7afa2ea99a6a8ac470e"
+  }
+}

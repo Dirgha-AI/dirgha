@@ -1,0 +1,252 @@
+{
+  "schema": "evidence.ai-log-export/1",
+  "exportId": "ai-log-export-2026-12-27-unknown",
+  "generatedAt": "2026-12-27T10:00:00Z",
+  "incidentId": "AIINC-2026-12-27-002",
+  "release": {
+    "releaseId": "rel-fixture-2026-12-26",
+    "releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254",
+    "deploymentId": "deploy-fixture-2026-12-26",
+    "environment": "fixture-prod",
+    "instanceId": "inst-fixture-prod-01",
+    "region": "eu-central-1"
+  },
+  "model": {
+    "modelId": "dirgha-fixture-model",
+    "version": "1.0.0",
+    "digest": "sha256:e6954ed9cce48114b2875996c433c4ada96795c4f7b5401b3ed7578086bbe242"
+  },
+  "policy": {
+    "policyId": "hiring-screening-policy",
+    "version": "2.3.0",
+    "digest": "sha256:e5f8b5273e2b1563b3be9cc5c00680b76b5a2c0a8139044d608a85481c481254"
+  },
+  "records": [
+    {
+      "schema": "evidence.ai-log-record/1",
+      "recordId": "evt-0001",
+      "logicalId": "evt-0001",
+      "revision": 1,
+      "supersedes": null,
+      "reissuedAt": null,
+      "reissueReason": null,
+      "occurredAt": "2026-12-27T06:05:00Z",
+      "recordedAt": "2026-12-27T10:00:00Z",
+      "kind": "action.outcome",
+      "source": {
+        "format": "savvy.signed-v1",
+        "version": "1",
+        "kind": "action",
+        "digest": "sha256:9d240bf84e6387a8f9cd561443b709b74e01ac0935812e85dce1373886b1a859",
+        "record": {
+          "v": 1,
+          "seq": 1,
+          "prev": "GENESIS",
+          "kind": "action",
+          "payload": {
+            "record_id": "evt-0001",
+            "timestamp": "2026-12-27T06:05:00Z",
+            "actor": "screening-service@example.test",
+            "action_id": "act-rank-0001",
+            "action_digest": "sha256:b2715effe4421edc4d885098105462009c5b77307bc13b5425daed83dda180f6",
+            "outcome": "completed",
+            "model": {
+              "modelId": "dirgha-fixture-model",
+              "version": "1.0.0",
+              "digest": "sha256:e6954ed9cce48114b2875996c433c4ada96795c4f7b5401b3ed7578086bbe242"
+            },
+            "policy": {
+              "policyId": "hiring-screening-policy",
+              "version": "2.3.0",
+              "digest": "sha256:e5f8b5273e2b1563b3be9cc5c00680b76b5a2c0a8139044d608a85481c481254"
+            },
+            "release": {
+              "releaseId": "rel-fixture-2026-12-26",
+              "releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254",
+              "deploymentId": "deploy-fixture-2026-12-26",
+              "environment": "fixture-prod",
+              "instanceId": "inst-fixture-prod-01",
+              "region": "eu-central-1"
+            }
+          },
+          "hash": "d45c5dffc87af9fc1c776bba07b190fa686ae907d7943d2ca27e579e43445e2f",
+          "sig": {
+            "alg": "ed25519",
+            "key_id": "ed25519:c7b9b30e8b344118e2cf93b98c6b59b70eda4309b5ff36831ab09ac426a838e1",
+            "value": "c22c1969b0e4d8727e4ddcd513691f3a2523dd95d6ae8a427ef6599ad684c273389de828ecc0eeb4815e8aa1ec5d7ce85ec8447d4d94d7afa2ea99a6a8ac470e"
+          }
+        },
+        "nativeVerification": "NOT_PERFORMED"
+      },
+      "model": {
+        "modelId": "dirgha-fixture-model",
+        "version": "1.0.0",
+        "digest": "sha256:e6954ed9cce48114b2875996c433c4ada96795c4f7b5401b3ed7578086bbe242"
+      },
+      "policy": {
+        "policyId": "hiring-screening-policy",
+        "version": "2.3.0",
+        "digest": "sha256:e5f8b5273e2b1563b3be9cc5c00680b76b5a2c0a8139044d608a85481c481254"
+      },
+      "release": {
+        "releaseId": "rel-fixture-2026-12-26",
+        "releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254",
+        "deploymentId": "deploy-fixture-2026-12-26",
+        "environment": "fixture-prod",
+        "instanceId": "inst-fixture-prod-01",
+        "region": "eu-central-1"
+      },
+      "actor": {
+        "identity": "screening-service@example.test",
+        "role": null,
+        "keyId": null
+      },
+      "action": {
+        "id": "act-rank-0001",
+        "digest": "sha256:b2715effe4421edc4d885098105462009c5b77307bc13b5425daed83dda180f6",
+        "outcome": "completed"
+      },
+      "preservedFields": {
+        "recordId": "evt-0001",
+        "occurredAt": "2026-12-27T06:05:00Z",
+        "kind": "action.outcome",
+        "model.modelId": "dirgha-fixture-model",
+        "model.version": "1.0.0",
+        "policy.policyId": "hiring-screening-policy",
+        "policy.version": "2.3.0",
+        "release.releaseId": "rel-fixture-2026-12-26",
+        "release.releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254",
+        "actor.identity": "screening-service@example.test"
+      },
+      "fieldSources": {
+        "recordId": "source",
+        "occurredAt": "source",
+        "kind": "source",
+        "model.modelId": "source",
+        "model.version": "source",
+        "policy.policyId": "source",
+        "policy.version": "source",
+        "release.releaseId": "source",
+        "release.releaseDigest": "source",
+        "actor.identity": "source"
+      },
+      "missingFields": [],
+      "retention": {
+        "policy": "ART_19_PROVIDER",
+        "minimumMonths": 6,
+        "retainUntil": "2027-06-27T06:05:00Z",
+        "legalHold": false,
+        "basis": "AI Act Art. 19(1): provider logs kept for at least six months unless Union or national law provides otherwise"
+      },
+      "unknowns": [],
+      "previousRecordHash": null,
+      "recordHash": "sha256:4ada407ce17d3261496570ff1c6d2ad0d2bb456151171c40b3b8952cc24a04fd"
+    },
+    {
+      "schema": "evidence.ai-log-record/1",
+      "recordId": "model:dirgha-fixture-model:1.0.0:2026-12-26T18:00:00Z",
+      "logicalId": "model-version-2",
+      "revision": 1,
+      "supersedes": null,
+      "reissuedAt": null,
+      "reissueReason": null,
+      "occurredAt": "2026-12-26T18:00:00Z",
+      "recordedAt": "2026-12-27T10:00:00Z",
+      "kind": "model.change",
+      "source": {
+        "format": "model-version-record",
+        "version": "1",
+        "kind": "model-version",
+        "digest": "sha256:5cb442a5402f66a48c3a22926f17cddde4edd6c564e37ac0385583ac2882dec1",
+        "record": {
+          "schema": "evidence.ai-model-version/1",
+          "modelId": "dirgha-fixture-model",
+          "version": "1.0.0",
+          "digest": "sha256:e6954ed9cce48114b2875996c433c4ada96795c4f7b5401b3ed7578086bbe242",
+          "releasedAt": "2026-12-26T18:00:00Z",
+          "release": {
+            "releaseId": "rel-fixture-2026-12-26",
+            "releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254",
+            "deploymentId": "deploy-fixture-2026-12-26",
+            "environment": "fixture-prod",
+            "instanceId": "inst-fixture-prod-01",
+            "region": "eu-central-1"
+          }
+        },
+        "nativeVerification": "NOT_PERFORMED"
+      },
+      "model": {
+        "modelId": "dirgha-fixture-model",
+        "version": "1.0.0",
+        "digest": "sha256:e6954ed9cce48114b2875996c433c4ada96795c4f7b5401b3ed7578086bbe242"
+      },
+      "policy": {
+        "policyId": "hiring-screening-policy",
+        "version": "2.3.0",
+        "digest": "sha256:e5f8b5273e2b1563b3be9cc5c00680b76b5a2c0a8139044d608a85481c481254"
+      },
+      "release": {
+        "releaseId": "rel-fixture-2026-12-26",
+        "releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254",
+        "deploymentId": "deploy-fixture-2026-12-26",
+        "environment": "fixture-prod",
+        "instanceId": "inst-fixture-prod-01",
+        "region": "eu-central-1"
+      },
+      "actor": null,
+      "action": null,
+      "preservedFields": {
+        "recordId": "model:dirgha-fixture-model:1.0.0:2026-12-26T18:00:00Z",
+        "occurredAt": "2026-12-26T18:00:00Z",
+        "kind": "model.change",
+        "model.modelId": "dirgha-fixture-model",
+        "model.version": "1.0.0",
+        "policy.policyId": "hiring-screening-policy",
+        "policy.version": "2.3.0",
+        "release.releaseId": "rel-fixture-2026-12-26",
+        "release.releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254",
+        "actor.identity": null
+      },
+      "fieldSources": {
+        "recordId": "source",
+        "occurredAt": "source",
+        "kind": "source",
+        "model.modelId": "source",
+        "model.version": "source",
+        "policy.policyId": "binding",
+        "policy.version": "binding",
+        "release.releaseId": "source",
+        "release.releaseDigest": "source",
+        "actor.identity": "missing"
+      },
+      "missingFields": [
+        "actor.identity"
+      ],
+      "retention": {
+        "policy": "ART_19_PROVIDER",
+        "minimumMonths": 6,
+        "retainUntil": "2027-06-26T18:00:00Z",
+        "legalHold": false,
+        "basis": "AI Act Art. 19(1): provider logs kept for at least six months unless Union or national law provides otherwise"
+      },
+      "unknowns": [],
+      "previousRecordHash": "sha256:4ada407ce17d3261496570ff1c6d2ad0d2bb456151171c40b3b8952cc24a04fd",
+      "recordHash": "sha256:f438a549b4865c09c81e91a3236254269afee2d537f418ac10f7e41acf71dbc0"
+    }
+  ],
+  "chain": {
+    "count": 2,
+    "headDigest": "sha256:c14df9782e604af36008f288c6e7855e99462b7f5f46d21ced1b04b735ecc6cb",
+    "chainDigest": "sha256:619f4f65e1ee4527f8085c933b9070a9599267da50098a0c4cc1640d2c8cba22"
+  },
+  "unknowns": [],
+  "missingFields": [
+    "records[1].actor.identity"
+  ],
+  "complete": false,
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "ai-log-export-2026",
+    "value": "tnex2XMU-h57jTHICs9DXsl4JfjvXeZlU-e1Jx7-RMYI0KLyNzqsJgXFkl_j_E_JA_M1Cw1BGuNXcbgSOuSmAw"
+  }
+}
