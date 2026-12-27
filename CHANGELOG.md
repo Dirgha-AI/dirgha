@@ -69,13 +69,15 @@
   resolved model, provider and key status; `dirgha models list` marks only
   keyed providers as configured; `models info` knows
   `nvidia/nemotron-3.5-lightning:free` and flags retired free models as
-  unavailable; `z-ai/*:free` routes to OpenRouter instead of native Z.AI.
+  unavailable; `z-ai/*:free` routes to OpenRouter instead of native Z.AI,
+  and `accounts/fireworks/*` routes to Fireworks instead of OpenRouter.
   Tests: `src/cli/__tests__/provider-defaults.test.ts`,
   `src/cli/__tests__/live-catalogue.test.ts`,
   `src/cli/__tests__/default-model-config.test.ts`,
   `src/cli/subcommands/__tests__/models-first-run.test.ts`,
   `src/tui/__tests__/ink-exit.test.tsx`, plus additions to
   `src/cli/__tests__/onboarding.test.ts`,
+  `src/cli/__tests__/first-run-harness.test.ts`,
   `src/cli/slash/__tests__/observability.test.ts`,
   `src/cli/slash/__tests__/registry.test.ts` and
   `src/providers/__tests__/dispatch.test.ts`.

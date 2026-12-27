@@ -103,6 +103,11 @@ const RULES: RoutingRule[] = [
   { match: (id) => id.startsWith("ollama/"), provider: "ollama" },
   { match: (id) => id.startsWith("llamacpp/"), provider: "llamacpp" },
   { match: (id) => id.startsWith("fireworks/"), provider: "fireworks" },
+  // Fireworks native model ids use the `accounts/fireworks/models/...` form.
+  {
+    match: (id) => id.startsWith("accounts/fireworks/"),
+    provider: "fireworks",
+  },
   // Extra OpenAI-compat providers (1.10.1). These are explicit-prefix —
   // the user types `mistral/...`, `cohere/...`, etc. to dispatch here
   // rather than fall through to OpenRouter's catch-all. Lets users pick

@@ -120,6 +120,12 @@ describe("routeModel", () => {
     it("fireworks/kimi-k2 → fireworks", () => {
       expect(routeModel("fireworks/kimi-k2")).toBe("fireworks");
     });
+
+    it("accounts/fireworks/models/kimi-k2p5 → fireworks", () => {
+      expect(routeModel("accounts/fireworks/models/kimi-k2p5")).toBe(
+        "fireworks",
+      );
+    });
   });
 
   // No slash, no recognised prefix, not whitelisted → throws.
