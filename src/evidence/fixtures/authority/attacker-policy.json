@@ -1,0 +1,122 @@
+{
+  "schema": "evidence.authority-policy/1",
+  "policyId": "attacker-release-authority",
+  "version": "1",
+  "issuedAt": "2026-01-01T00:00:00Z",
+  "description": "Synthetic G2 authority policy: roles, workload/customer-role bindings, key epochs and rotation overlap.",
+  "root": {
+    "keyId": "attacker-root-2026",
+    "algorithm": "Ed25519",
+    "fingerprint": "key:sha256:af9073360066253d1d3c7f62a142eeff25d4bb70628b6056145fc879084a2655"
+  },
+  "keys": [
+    {
+      "keyId": "attacker-key-1",
+      "epoch": 1,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAyG0BrYsvtpSyL/YOPJ2eftkNtWBHcrdEUNQJE7mpy68=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2028-01-01T00:00:00Z"
+    }
+  ],
+  "roles": [
+    {
+      "role": "author",
+      "customerRoles": [
+        "engineer",
+        "release_engineer",
+        "release_manager"
+      ],
+      "workloadIdentities": [
+        "ci://acme/release-pipeline",
+        "spiffe://acme/eng/author",
+        "spiffe://acme/release/approver"
+      ],
+      "requiresSignature": false
+    },
+    {
+      "role": "reviewer",
+      "customerRoles": [
+        "security_reviewer",
+        "release_manager"
+      ],
+      "workloadIdentities": [
+        "spiffe://acme/security/reviewer",
+        "spiffe://acme/release/approver"
+      ],
+      "distinctFrom": [
+        "author"
+      ],
+      "requiresSignature": false
+    },
+    {
+      "role": "approver",
+      "customerRoles": [
+        "release_manager",
+        "clinical_approver"
+      ],
+      "workloadIdentities": [
+        "spiffe://acme/release/approver",
+        "spiffe://acme/clinical/approver"
+      ],
+      "distinctFrom": [
+        "author"
+      ],
+      "requiresSignature": true
+    },
+    {
+      "role": "deployer",
+      "customerRoles": [
+        "deployment_operator"
+      ],
+      "workloadIdentities": [
+        "spiffe://acme/deploy/operator"
+      ],
+      "requiresSignature": true
+    },
+    {
+      "role": "customer",
+      "customerRoles": [
+        "customer_acceptance"
+      ],
+      "workloadIdentities": [
+        "spiffe://acme/customer/acceptance"
+      ],
+      "requiresSignature": false
+    },
+    {
+      "role": "issue_authority",
+      "customerRoles": [
+        "security_lead"
+      ],
+      "workloadIdentities": [
+        "spiffe://acme/security/advisory"
+      ],
+      "requiresSignature": true
+    }
+  ],
+  "authorities": [
+    {
+      "authorityId": "attacker-authority",
+      "subject": "alice@example.test",
+      "workloadIdentity": "spiffe://acme/release/approver",
+      "customerRole": "release_manager",
+      "roles": [
+        "author",
+        "approver"
+      ],
+      "keyIds": [
+        "attacker-key-1"
+      ],
+      "validFrom": "2026-01-01T00:00:00Z",
+      "validUntil": null,
+      "status": "active"
+    }
+  ],
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "attacker-root-2026",
+    "value": "BvtoTxhl8V_bQKBe9_fCpwJJ2dbqQyJUmZmEEh5C3d21vdnG5hNQ2sZF3YuOSNAPxknmdFnIhRejwDh2WyKTCw"
+  }
+}

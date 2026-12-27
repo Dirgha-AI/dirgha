@@ -1,0 +1,15 @@
+{
+  "schema": "evidence.authority-attestation/1",
+  "attestationId": "att-role-mismatch",
+  "subject": "bob@example.test",
+  "role": "approver",
+  "workloadIdentity": "spiffe://acme/clinical/approver",
+  "customerRole": "clinical_approver",
+  "subjectDigest": "sha256:1204ab551d01ce0b71b806995c68ad8282c74277166a7d27fac31720926efbad",
+  "issuedAt": "2026-12-26T20:00:00Z",
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "bob-deployer-1",
+    "value": "woAr3J8fd9Hw5tkZ_Pcg4V_YpkeaP9-h-pcbYDx4_r7gnvfIKulUATsEGuDYrE30GJ5F1cdoCEw7p7LxdPGTAA"
+  }
+}

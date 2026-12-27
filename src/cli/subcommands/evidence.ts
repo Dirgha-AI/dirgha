@@ -1,13 +1,24 @@
 /**
- * `dirgha evidence export|verify|path` — canonical local evidence commands.
+ * `dirgha evidence export|verify|authority|path` — canonical local evidence
+ * commands.
  *
- * `verify` has two modes:
+ * `verify` has three modes:
  * - legacy bundle mode: `--in <bundle.json|bundle.jsonl> --key <public.pem>`
  *   verifies canonical decision receipts;
  * - release dossier mode: `verify <dossier> --profile <profile.json>
  *   --trust-store <trust.json>` verifies an `evidence.release/1` dossier
  *   offline against a profile and reports `verified` and `complete`
- *   separately (`legal_conformance` is always `NOT_ASSESSED`).
+ *   separately (`legal_conformance` is always `NOT_ASSESSED`);
+ * - release authority mode: `verify <dossier> --profile <profile.json>
+ *   --authority-policy <policy.json> --authority-root <root.pem>` adds the
+ *   G2 authority layer (pinned root, key lifecycle and historical trust,
+ *   role/authority grants, four-eyes separation) and emits
+ *   `evidence.release-authority-verification/1`.
+ *
+ * `authority verify <attestation>` verifies an
+ * `evidence.authority-attestation/1` against a pinned authority policy and
+ * root; `authority verify-dossier <dossier>` verifies only the authority
+ * bindings and historical key state of a release dossier.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -25,9 +36,14 @@ import {
   exportJsonl,
   parseEvidenceBundle,
   parseJsonl,
+  renderAuthorityReportText,
+  renderReleaseAuthorityReportText,
   renderReleaseReportText,
+  verifyAuthorityAttestation,
   verifyBundle,
+  verifyReleaseAuthority,
   verifyReleaseDossier,
+  verifyReleaseWithAuthority,
 } from "../../evidence/index.js";
 
 const HELP = `Usage: dirgha evidence <command> [options]
@@ -52,6 +68,27 @@ Commands:
       --rollback verifies an evidence.rollback/1 rollback or safe-stop receipt.
       Exit 0 verified and complete, 1 verification or completeness failure,
       2 invalid input.
+  verify <dossier> --profile <profile.json>
+         --authority-policy <policy.json> --authority-root <root.pem>
+         [--anchor <anchor.json>] [--max-anchor-age-ms <ms>]
+         [--deployment <receipt.json>] [--rollback <receipt.json>]
+         [--now <RFC3339>] [--out <report.json>] [--text]
+      Verify a release dossier with the G2 authority layer: pinned root,
+      authority policy signature, key lifecycle and historical trust,
+      role/authority grants and four-eyes separation. Optional G3 inputs
+      (--anchor, --max-anchor-age-ms, --deployment, --rollback) are verified
+      with the same signing-time key-validity resolver. Emits
+      evidence.release-authority-verification/1. Exit 0 verified and
+      complete, 1 verification or completeness failure, 2 invalid input.
+  authority verify <attestation.json> --policy <policy.json> --root <root.pem>
+         [--now <RFC3339>] [--subject-digest <sha256:...>] [--out <report.json>] [--text]
+      Verify an evidence.authority-attestation/1 against a pinned authority
+      policy and root. Exit 0 verified, 1 verification failure, 2 invalid input.
+  authority verify-dossier <dossier> --policy <policy.json> --root <root.pem>
+         [--now <RFC3339>] [--out <report.json>] [--text]
+      Verify only the authority bindings and historical key state of a
+      release dossier (no profile or trust store). Exit 0 verified, 1
+      verification failure, 2 invalid input.
   path
       Print the local evidence ledger path.
 
@@ -68,9 +105,14 @@ Options:
                         verification clock; an older anchor fails anchor.stale.
   --deployment <path>   Deployed-instance receipt JSON (evidence.deployment/1).
   --rollback <path>     Rollback or safe-stop receipt JSON (evidence.rollback/1).
-  --now <RFC3339>       Verification time for release dossiers (not trusted time).
+  --authority-policy <path>  Authority policy JSON (evidence.authority-policy/1) for verify.
+  --authority-root <path>    Pinned root public key PEM for verify with authority policy.
+  --policy <path>       Authority policy JSON for the authority command.
+  --root <path>         Pinned root public key PEM for the authority command.
+  --subject-digest <sha256:...>  Expected payload digest for attestation verification.
+  --now <RFC3339>       Verification time (not trusted time).
   --format <fmt>        Export format, or input format for verify --in (json or jsonl).
-  --text                Print the release verification report as escaped text.
+  --text                Print the verification report as escaped text.
   --json                Print machine-readable JSON (default for export/verify).
   --help, -h            Show this help.
 `;
@@ -79,7 +121,7 @@ type EvidenceFormat = "json" | "jsonl";
 
 interface ParsedArgs {
   readonly command?: string;
-  readonly positional?: string;
+  readonly positionals: string[];
   readonly out?: string;
   readonly input?: string;
   readonly key?: string;
@@ -89,6 +131,11 @@ interface ParsedArgs {
   readonly maxAnchorAgeMs?: number;
   readonly deployment?: string;
   readonly rollback?: string;
+  readonly authorityPolicy?: string;
+  readonly authorityRoot?: string;
+  readonly policy?: string;
+  readonly root?: string;
+  readonly subjectDigest?: string;
   readonly now?: string;
   readonly format?: EvidenceFormat;
   readonly text: boolean;
@@ -97,7 +144,7 @@ interface ParsedArgs {
 
 function parseArgs(argv: string[]): ParsedArgs {
   let command: string | undefined;
-  let positional: string | undefined;
+  const positionals: string[] = [];
   let out: string | undefined;
   let input: string | undefined;
   let key: string | undefined;
@@ -107,6 +154,11 @@ function parseArgs(argv: string[]): ParsedArgs {
   let maxAnchorAgeMs: number | undefined;
   let deployment: string | undefined;
   let rollback: string | undefined;
+  let authorityPolicy: string | undefined;
+  let authorityRoot: string | undefined;
+  let policy: string | undefined;
+  let root: string | undefined;
+  let subjectDigest: string | undefined;
   let now: string | undefined;
   let format: EvidenceFormat | undefined;
   let text = false;
@@ -114,7 +166,28 @@ function parseArgs(argv: string[]): ParsedArgs {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]!;
     if (argument === "--help" || argument === "-h") {
-      return { command: "help", positional, out, input, key, profile, trustStore, anchor, maxAnchorAgeMs, deployment, rollback, now, format, text, errors };
+      return {
+        command: "help",
+        positionals,
+        out,
+        input,
+        key,
+        profile,
+        trustStore,
+        anchor,
+        maxAnchorAgeMs,
+        deployment,
+        rollback,
+        authorityPolicy,
+        authorityRoot,
+        policy,
+        root,
+        subjectDigest,
+        now,
+        format,
+        text,
+        errors,
+      };
     }
     if (argument === "--json") continue;
     if (argument === "--text") {
@@ -171,6 +244,31 @@ function parseArgs(argv: string[]): ParsedArgs {
       if (!rollback) errors.push("--rollback requires a path");
       continue;
     }
+    if (argument === "--authority-policy") {
+      authorityPolicy = argv[++index];
+      if (!authorityPolicy) errors.push("--authority-policy requires a path");
+      continue;
+    }
+    if (argument === "--authority-root") {
+      authorityRoot = argv[++index];
+      if (!authorityRoot) errors.push("--authority-root requires a path");
+      continue;
+    }
+    if (argument === "--policy") {
+      policy = argv[++index];
+      if (!policy) errors.push("--policy requires a path");
+      continue;
+    }
+    if (argument === "--root") {
+      root = argv[++index];
+      if (!root) errors.push("--root requires a path");
+      continue;
+    }
+    if (argument === "--subject-digest") {
+      subjectDigest = argv[++index];
+      if (!subjectDigest) errors.push("--subject-digest requires a sha256:<64 hex> digest");
+      continue;
+    }
     if (argument === "--now") {
       now = argv[++index];
       if (!now) errors.push("--now requires an RFC 3339 timestamp");
@@ -187,25 +285,48 @@ function parseArgs(argv: string[]): ParsedArgs {
       continue;
     }
     if (command === undefined) command = argument;
-    else if (positional === undefined) positional = argument;
-    else errors.push(`unexpected argument: ${argument}`);
+    else positionals.push(argument);
   }
-  return { command, positional, out, input, key, profile, trustStore, anchor, maxAnchorAgeMs, deployment, rollback, now, format, text, errors };
+  return {
+    command,
+    positionals,
+    out,
+    input,
+    key,
+    profile,
+    trustStore,
+    anchor,
+    maxAnchorAgeMs,
+    deployment,
+    rollback,
+    authorityPolicy,
+    authorityRoot,
+    policy,
+    root,
+    subjectDigest,
+    now,
+    format,
+    text,
+    errors,
+  };
 }
 
 async function loadPublicKey(path: string): Promise<KeyObject> {
   return createPublicKey(await readFile(path, "utf8"));
 }
 
-async function readJsonFile(path: string, label: string): Promise<unknown> {
-  let text: string;
+async function readTextFile(path: string, label: string): Promise<string> {
   try {
-    text = await readFile(path, "utf8");
+    return await readFile(path, "utf8");
   } catch (error) {
     throw new ReleaseInputError(
       `cannot read ${label} ${path}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+}
+
+async function readJsonFile(path: string, label: string): Promise<unknown> {
+  const text = await readTextFile(path, label);
   try {
     return JSON.parse(text) as unknown;
   } catch {
@@ -234,7 +355,8 @@ async function readDossierPackage(
 
 export const evidenceSubcommand: Subcommand = {
   name: "evidence",
-  description: "Export and offline-verify canonical Dirgha decision receipts and release dossiers",
+  description:
+    "Export and offline-verify canonical Dirgha decision receipts, release dossiers and authority attestations",
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const parsed = parseArgs(argv);
     if (parsed.errors.length > 0) {
@@ -261,26 +383,94 @@ export const evidenceSubcommand: Subcommand = {
         else stdout.write(json);
         return 0;
       }
+      if (parsed.command === "authority") {
+        const subcommand = parsed.positionals[0];
+        if (subcommand === "verify") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence authority verify requires <attestation.json>\n");
+            return 2;
+          }
+          if (!parsed.policy) {
+            stderr.write("dirgha evidence authority verify requires --policy <policy.json>\n");
+            return 2;
+          }
+          if (!parsed.root) {
+            stderr.write("dirgha evidence authority verify requires --root <root.pem>\n");
+            return 2;
+          }
+          const attestationData = await readJsonFile(parsed.positionals[1]!, "attestation");
+          const policyData = await readJsonFile(parsed.policy, "authority policy");
+          const rootPem = await readTextFile(parsed.root, "authority root key");
+          const report = verifyAuthorityAttestation(attestationData, policyData, {
+            rootPublicKeyPem: rootPem,
+            now: parsed.now,
+            expectedSubjectDigest: parsed.subjectDigest,
+          });
+          const output = parsed.text
+            ? renderAuthorityReportText(report)
+            : `${JSON.stringify(report, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return report.verified ? 0 : 1;
+        }
+        if (subcommand === "verify-dossier") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence authority verify-dossier requires <dossier>\n");
+            return 2;
+          }
+          if (!parsed.policy) {
+            stderr.write("dirgha evidence authority verify-dossier requires --policy <policy.json>\n");
+            return 2;
+          }
+          if (!parsed.root) {
+            stderr.write("dirgha evidence authority verify-dossier requires --root <root.pem>\n");
+            return 2;
+          }
+          const dossierPackage = await readDossierPackage(parsed.positionals[1]!);
+          const policyData = await readJsonFile(parsed.policy, "authority policy");
+          const rootPem = await readTextFile(parsed.root, "authority root key");
+          const report = verifyReleaseAuthority(dossierPackage.data, policyData, {
+            rootPublicKeyPem: rootPem,
+            now: parsed.now,
+          });
+          const output = parsed.text
+            ? renderAuthorityReportText(report)
+            : `${JSON.stringify(report, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return report.verified ? 0 : 1;
+        }
+        stderr.write(`Unknown authority command: ${subcommand ?? "(missing)"}\n${HELP}`);
+        return 2;
+      }
       if (parsed.command === "verify") {
+        const authorityMode =
+          parsed.authorityPolicy !== undefined || parsed.authorityRoot !== undefined;
         const releaseMode =
           parsed.profile !== undefined ||
-          parsed.positional !== undefined ||
+          parsed.positionals.length > 0 ||
           parsed.trustStore !== undefined ||
           parsed.anchor !== undefined ||
           parsed.maxAnchorAgeMs !== undefined ||
           parsed.deployment !== undefined ||
           parsed.rollback !== undefined ||
-          parsed.now !== undefined;
+          parsed.now !== undefined ||
+          authorityMode;
         if (releaseMode) {
           if (parsed.key) {
             stderr.write("--key cannot be combined with --profile; use --trust-store for release dossiers\n");
             return 2;
           }
-          if (parsed.positional && parsed.input) {
+          if (parsed.positionals.length > 1) {
+            stderr.write(`unexpected argument: ${parsed.positionals[1]}\n`);
+            return 2;
+          }
+          const positional = parsed.positionals[0];
+          if (positional && parsed.input) {
             stderr.write("pass the dossier either positionally or with --in, not both\n");
             return 2;
           }
-          const dossierPath = parsed.positional ?? parsed.input;
+          const dossierPath = positional ?? parsed.input;
           if (!dossierPath) {
             stderr.write("dirgha evidence verify requires <dossier> when --profile is used\n");
             return 2;
@@ -288,6 +478,57 @@ export const evidenceSubcommand: Subcommand = {
           if (!parsed.profile) {
             stderr.write("dirgha evidence verify <dossier> requires --profile <profile.json>\n");
             return 2;
+          }
+          if (authorityMode) {
+            if (parsed.trustStore) {
+              stderr.write(
+                "--trust-store cannot be combined with --authority-policy; the authority policy supplies the key lifecycle\n",
+              );
+              return 2;
+            }
+            if (!parsed.authorityPolicy) {
+              stderr.write("--authority-root requires --authority-policy <policy.json>\n");
+              return 2;
+            }
+            if (!parsed.authorityRoot) {
+              stderr.write("--authority-policy requires --authority-root <root.pem>\n");
+              return 2;
+            }
+            const dossierPackage = await readDossierPackage(dossierPath);
+            const profileData = await readJsonFile(parsed.profile, "profile");
+            const policyData = await readJsonFile(parsed.authorityPolicy, "authority policy");
+            const rootPem = await readTextFile(parsed.authorityRoot, "authority root key");
+            const anchorData = parsed.anchor
+              ? await readJsonFile(parsed.anchor, "anchor")
+              : undefined;
+            const deploymentData = parsed.deployment
+              ? await readJsonFile(parsed.deployment, "deployment receipt")
+              : undefined;
+            const rollbackData = parsed.rollback
+              ? await readJsonFile(parsed.rollback, "rollback receipt")
+              : undefined;
+            const report = await verifyReleaseWithAuthority(
+              dossierPackage.data,
+              profileData,
+              policyData,
+              {
+                dossierDir: dossierPackage.dir,
+                dossierPath: dossierPackage.displayPath,
+                rootPublicKeyPem: rootPem,
+                now: parsed.now,
+                anchor: anchorData,
+                anchorPath: parsed.anchor,
+                maxAnchorAgeMs: parsed.maxAnchorAgeMs,
+                deployment: deploymentData,
+                rollback: rollbackData,
+              },
+            );
+            const output = parsed.text
+              ? renderReleaseAuthorityReportText(report)
+              : `${JSON.stringify(report, null, 2)}\n`;
+            if (parsed.out) await writeFile(parsed.out, output, "utf8");
+            else stdout.write(output);
+            return report.verified && report.complete ? 0 : 1;
           }
           if (!parsed.trustStore) {
             stderr.write(

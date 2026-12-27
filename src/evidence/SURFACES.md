@@ -176,6 +176,37 @@ the divergences are documented limitations, not silent gaps.
   not replacement receipts; they do not prove authorized authority (G2) or
   legal conformance. Docs: `docs/evidence-trace-safety-g3.md`.
 
+## 9. Authority layer (`evidence.authority-policy/1`, `evidence.authority-attestation/1`)
+
+- Code: `src/evidence/authority.ts` (policy/attestation schemas, signing, key
+  lifecycle state, authority evaluation) and `src/evidence/authority-verify.ts`
+  (pinned-root policy verification, attestation verification, release dossier
+  authority verification and combined release+authority verification).
+- Policy: `schema`, `policyId`, `version`, `issuedAt`, optional validity
+  window, `root { keyId, algorithm, fingerprint }` (no root key material),
+  `keys[]` (keyId, epoch, publicKeyPem, status, notBefore/notAfter,
+  revokedAt, rotation links), `roles[]` (allowed customer roles and workload
+  identities, `distinctFrom`, `requiresSignature`), `authorities[]` (subject,
+  workload identity, customer role, roles, bound key ids, valid-at window,
+  status/revocation) and `signature` by the pinned root key.
+- Attestation: `schema`, `attestationId`, `subject`, `role`,
+  `workloadIdentity`, `customerRole`, `subjectDigest`, `issuedAt`, `note?`
+  and `signature {alg:"Ed25519", kid, value}` over the canonical payload.
+- Verification: `dirgha evidence authority verify <attestation> --policy
+  <policy.json> --root <root.pem>` and `dirgha evidence authority
+  verify-dossier <dossier> --policy <policy.json> --root <root.pem>` emit
+  `evidence.authority-verification/1`; `dirgha evidence verify <dossier>
+  --profile <profile.json> --authority-policy <policy.json> --authority-root
+  <root.pem>` emits `evidence.release-authority-verification/1` combining
+  the G1 release report with the authority report. Key validity is evaluated
+  at each signature's signing time (historical trust); a key or grant that
+  is expired or revoked at verification time is a warning, not a silent
+  acceptance. `legal_conformance` is always `NOT_ASSESSED`; `trustedTime` is
+  always `false`.
+- vs canonical: the authority layer authorizes roles and key lifecycle; it
+  does not replace the canonical receipt or the release dossier envelope.
+  Docs: `docs/evidence-authority.md`.
+
 ## Known limitations (accepted, documented)
 
 1. Four verdict vocabularies coexist (`DENY` canonical, `REFUSE` in the

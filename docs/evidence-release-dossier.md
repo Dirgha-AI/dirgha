@@ -219,11 +219,12 @@ escaping.
 
 ## Boundaries and follow-ups
 
-- **G2 (separate work):** human/role/key/authority lifecycle, revocation and
-  historical trust, rotation overlap, valid-at policy and four-eyes rules.
-  This slice checks key validity at the caller-supplied verification time and
-  binds approver/deployer identities as signed fields; it does not prove that
-  an identity was authorized for its role.
+- **G2 (implemented in `docs/evidence-authority.md`):** human/role/key/
+  authority lifecycle, revocation and historical trust, rotation overlap,
+  valid-at policy and four-eyes rules. This slice checks key validity at the
+  caller-supplied verification time and binds approver/deployer identities as
+  signed fields; the G2 authority layer adds the out-of-band authority policy,
+  pinned root, role/authority grants and historical key-state verification.
 - **G3:** deployed-instance/rollback/kill receipts and a signed externally
   anchored head are implemented in `docs/evidence-trace-safety-g3.md`
   (`evidence.deployment/1`, `evidence.rollback/1`, `evidence.anchor/1` and the
