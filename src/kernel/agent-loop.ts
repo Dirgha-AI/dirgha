@@ -64,9 +64,7 @@ import {
   recordFailure as recordHealthFailure,
   isBlacklisted,
 } from "../intelligence/health-monitor.js";
-import { drainPending } from "../safety/audit-log.js";
-import { pushAuditEntries } from "../telemetry/gateway-push.js";
-import { loadToken } from "../integrations/device-auth.js";
+import { flushAuditEntries } from "../telemetry/gateway-push.js";
 import { raceSignals } from "./abort-utils.js";
 import { isJsonParseFailure } from "../utils/json-repair.js";
 import { StableLoopGuard, type LoopGuardConfig } from '../subagents/loop-guard.js';
@@ -2403,23 +2401,6 @@ async function recordBudgetEscalation(
     }
   } catch {
     // Audit/escalation emission must never turn a clean budget stop into a crash.
-  }
-}
-
-/**
- * Drain pending audit entries and push them to the gateway.
- * Fully fire-and-forget — never throws, never blocks the hot path.
- * Token is loaded lazily per flush so we don't cache a stale JWT.
- */
-async function flushAuditEntries(sessionId: string): Promise<void> {
-  try {
-    const entries = await drainPending();
-    if (entries.length === 0) return;
-    const tok = await loadToken();
-    if (!tok) return; // not logged in — skip silently
-    await pushAuditEntries(sessionId, entries, tok.token);
-  } catch {
-    // Telemetry must never crash the CLI.
   }
 }
 

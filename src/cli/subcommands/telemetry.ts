@@ -1,17 +1,21 @@
 /**
- * `dirgha telemetry` — anonymous usage opt-in.
+ * `dirgha telemetry` — anonymous usage opt-in and gateway audit-sync opt-in.
  *
  * Subcommands:
- *   status               Print enabled/disabled, endpoint, session-id tail.
- *   enable               Opt in (writes ~/.dirgha/config.json telemetry.enabled = true).
- *   disable              Opt out (default).
+ *   status               Print enabled/disabled, endpoint, session-id tail, audit-sync state.
+ *   enable               Opt in (writes ~/.dirgha/config.json telemetry.enabled = true and
+ *                        opts the current gateway in to audit sync).
+ *   disable              Opt out (default). Also clears every gateway audit-sync opt-in.
  *   endpoint <url>       Override the upload endpoint.
  *
  * Privacy policy: docs/privacy/CLI-TELEMETRY.md
  *
  * Default behaviour: telemetry is OFF until the user explicitly runs
  * `dirgha telemetry enable` OR responds 'y' to the first-run consent
- * prompt. We NEVER send prompts, responses, file contents, or keys.
+ * prompt. Audit sync to a gateway is off by default too: it runs only
+ * when telemetry is enabled AND the current gateway base URL is opted in
+ * under `telemetry.auditSync.gateways`. We NEVER send prompts, responses,
+ * file contents, or keys in the usage ping.
  */
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -29,6 +33,7 @@ const muted = (s: string): string => style(T.muted, s);
 import type { Subcommand } from "./index.js";
 
 export const DEFAULT_ENDPOINT = "https://t.dirgha.ai/v1/cli";
+export const DEFAULT_GATEWAY_URL = "https://api.dirgha.ai";
 
 export interface TelemetryConfig {
   enabled: boolean;
@@ -36,12 +41,22 @@ export interface TelemetryConfig {
   sessionId: string;
   consentSeen?: boolean;
   hardDisabled: boolean;
+  /** Per-gateway audit-sync opt-ins, keyed by normalised gateway base URL. */
+  auditSyncGateways: Record<string, boolean>;
+}
+
+export interface TelemetryConfigPatch {
+  enabled?: boolean;
+  endpoint?: string;
+  consentSeen?: boolean;
+  auditSyncGateways?: Record<string, boolean>;
 }
 
 /**
  * Hard environment kill switch. `DIRGHA_TELEMETRY=0` (or `false` / `off`,
  * case-insensitive) forces telemetry off even when `~/.dirgha/config.json`
- * says enabled. It also suppresses the first-run consent prompt.
+ * says enabled. It also suppresses the first-run consent prompt and stops
+ * gateway audit sync.
  */
 export function telemetryHardDisabled(
   env: Record<string, string | undefined> = process.env,
@@ -52,12 +67,43 @@ export function telemetryHardDisabled(
   return value === "0" || value === "false" || value === "off";
 }
 
+/** Normalise a gateway base URL: trim and drop trailing slashes. */
+export function normalizeGatewayBase(url: string): string {
+  return url.trim().replace(/\/+$/, "");
+}
+
+/** The gateway base URL audit sync would talk to right now. */
+export function resolveGatewayBase(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const raw = env.DIRGHA_GATEWAY_URL;
+  const base =
+    typeof raw === "string" && raw.trim().length > 0
+      ? raw.trim()
+      : DEFAULT_GATEWAY_URL;
+  return normalizeGatewayBase(base);
+}
+
 function configPath(): string {
   return join(homedir(), ".dirgha", "config.json");
 }
 
 function idPath(): string {
   return join(homedir(), ".dirgha", "telemetry-id");
+}
+
+function readGatewayOptIns(raw: any): Record<string, boolean> {
+  const gateways = raw?.telemetry?.auditSync?.gateways;
+  const out: Record<string, boolean> = {};
+  if (!gateways || typeof gateways !== "object" || Array.isArray(gateways)) {
+    return out;
+  }
+  for (const [key, value] of Object.entries(gateways)) {
+    if (typeof value !== "boolean") continue;
+    const normalized = normalizeGatewayBase(key);
+    if (normalized.length > 0) out[normalized] = value;
+  }
+  return out;
 }
 
 /** Read the current telemetry config, defaulting to opt-out. */
@@ -85,11 +131,25 @@ export function readTelemetryConfig(): TelemetryConfig {
         : DEFAULT_ENDPOINT,
     sessionId,
     hardDisabled,
+    auditSyncGateways: readGatewayOptIns(raw),
   };
 }
 
+/**
+ * Whether audit sync may send to `gateway` right now. Requires both the
+ * telemetry toggle (enabled, not hard-disabled) and an explicit opt-in
+ * for that gateway base URL.
+ */
+export function auditSyncEnabledFor(
+  gateway: string,
+  cfg: TelemetryConfig = readTelemetryConfig(),
+): boolean {
+  if (cfg.hardDisabled || cfg.enabled !== true) return false;
+  return cfg.auditSyncGateways[normalizeGatewayBase(gateway)] === true;
+}
+
 /** Persist a telemetry config patch. Always writes to ~/.dirgha/config.json. */
-export function writeTelemetryConfig(patch: Partial<TelemetryConfig>): void {
+export function writeTelemetryConfig(patch: TelemetryConfigPatch): void {
   const dir = join(homedir(), ".dirgha");
   mkdirSync(dir, { recursive: true });
   const cfgFile = configPath();
@@ -99,11 +159,18 @@ export function writeTelemetryConfig(patch: Partial<TelemetryConfig>): void {
   } catch {
     /* */
   }
-  raw.telemetry = {
-    enabled: patch.enabled ?? raw.telemetry?.enabled ?? false,
-    endpoint: patch.endpoint ?? raw.telemetry?.endpoint ?? DEFAULT_ENDPOINT,
-    consentSeen: patch.consentSeen ?? raw.telemetry?.consentSeen,
-  };
+  const prev =
+    raw.telemetry && typeof raw.telemetry === "object" ? raw.telemetry : {};
+  const next: any = { ...prev };
+  next.enabled = patch.enabled ?? prev.enabled ?? false;
+  next.endpoint = patch.endpoint ?? prev.endpoint ?? DEFAULT_ENDPOINT;
+  next.consentSeen = patch.consentSeen ?? prev.consentSeen;
+  if (patch.auditSyncGateways !== undefined) {
+    next.auditSync = { gateways: { ...patch.auditSyncGateways } };
+  } else if (prev.auditSync !== undefined) {
+    next.auditSync = prev.auditSync;
+  }
+  raw.telemetry = next;
   writeFileSync(cfgFile, JSON.stringify(raw, null, 2));
   // Mint sessionId on first opt-in; keep across subsequent toggles.
   if (raw.telemetry.enabled && !existsSync(idPath())) {
@@ -119,6 +186,8 @@ function maskedSession(id: string): string {
 
 async function runStatus(): Promise<number> {
   const cfg = readTelemetryConfig();
+  const gateway = resolveGatewayBase();
+  const auditOn = auditSyncEnabledFor(gateway, cfg);
   stdout.write(`${bold("Telemetry")}\n`);
   stdout.write(
     `  state:      ${
@@ -133,6 +202,21 @@ async function runStatus(): Promise<number> {
     `  endpoint:   ${cfg.endpoint}${cfg.endpoint === DEFAULT_ENDPOINT ? muted(" (default)") : ""}\n`,
   );
   stdout.write(`  session id: ${maskedSession(cfg.sessionId)}\n`);
+  stdout.write(
+    `  audit sync: ${
+      auditOn
+        ? ok(`ON for ${gateway} while logged in`)
+        : cfg.hardDisabled
+          ? muted("off (DIRGHA_TELEMETRY overrides config)")
+          : cfg.enabled
+            ? muted(
+                `off for ${gateway} (not opted in; run \`dirgha telemetry enable\` with this gateway)`,
+              )
+            : muted(
+                `off (opt-in required; \`dirgha telemetry enable\` opts in ${gateway})`,
+              )
+    }\n`,
+  );
   stdout.write(`\n`);
   stdout.write(`Privacy policy: ${accent("docs/privacy/CLI-TELEMETRY.md")}\n`);
   stdout.write(
@@ -142,7 +226,12 @@ async function runStatus(): Promise<number> {
 }
 
 async function runEnable(): Promise<number> {
-  writeTelemetryConfig({ enabled: true });
+  const gateway = resolveGatewayBase();
+  const current = readTelemetryConfig();
+  writeTelemetryConfig({
+    enabled: true,
+    auditSyncGateways: { ...current.auditSyncGateways, [gateway]: true },
+  });
   const cfg = readTelemetryConfig();
   if (cfg.hardDisabled) {
     stdout.write(
@@ -163,13 +252,18 @@ async function runEnable(): Promise<number> {
   stdout.write(
     `  We send: version, OS, Node version, command name, error class.\n`,
   );
+  stdout.write(
+    `  Audit sync: on for ${gateway} while you are logged in (each turn's audit records: tool, action, resource path, decision, masked inputs).\n`,
+  );
   stdout.write(`  Disable any time: dirgha telemetry disable\n`);
   return 0;
 }
 
 async function runDisable(): Promise<number> {
-  writeTelemetryConfig({ enabled: false });
-  stdout.write(`${ok("✓")} telemetry disabled. Nothing leaves your machine.\n`);
+  writeTelemetryConfig({ enabled: false, auditSyncGateways: {} });
+  stdout.write(
+    `${ok("✓")} telemetry disabled. Usage telemetry and gateway audit sync are off.\n`,
+  );
   return 0;
 }
 
@@ -187,13 +281,17 @@ async function runEndpoint(url: string): Promise<number> {
 
 export const telemetrySubcommand: Subcommand = {
   name: "telemetry",
-  description: "Manage anonymous usage telemetry (default: OFF)",
+  description: "Manage anonymous usage telemetry and gateway audit sync (default: OFF)",
   async run(argv: string[]): Promise<number> {
     const [verb, ...rest] = argv;
     if (argv.includes("--help") || argv.includes("-h") || verb === "help") {
       stdout.write(
         `Usage: dirgha telemetry <status|enable|disable|endpoint <url>>\n`,
       );
+      stdout.write(
+        `  enable   opt in to the usage ping and audit sync for the current gateway\n`,
+      );
+      stdout.write(`  disable  opt out of both (default)\n`);
       stdout.write(`Privacy: docs/privacy/CLI-TELEMETRY.md\n`);
       return 0;
     }

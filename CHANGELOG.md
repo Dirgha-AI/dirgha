@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+### Security
+
+- **CLI audit sync is now opt-in, off by default, per gateway, and controlled by the telemetry toggle.**
+  Previously, a logged-in CLI pushed each turn's audit records (tool, action,
+  resource path, decision, masked inputs) to `https://api.dirgha.ai` (or
+  `DIRGHA_GATEWAY_URL`) at the end of every turn, and the telemetry toggle did
+  not affect it — contradicting the "No telemetry" claim. Now
+  `src/telemetry/gateway-push.ts` sends only when all three hold: telemetry is
+  enabled (`dirgha telemetry enable` or `y` to the consent prompt, not
+  `DIRGHA_TELEMETRY=0|false|off`), the current gateway base URL is opted in
+  under `telemetry.auditSync.gateways` in `~/.dirgha/config.json`, and the CLI
+  holds an unexpired login token. `dirgha telemetry enable` records the opt-in
+  for the gateway in effect (`DIRGHA_GATEWAY_URL`, default
+  `https://api.dirgha.ai`); `dirgha telemetry disable` clears every gateway
+  opt-in; `dirgha logout` still stops it. Existing configs with
+  `telemetry.enabled: true` and no gateway opt-in send nothing until the user
+  opts in again. `dirgha telemetry status` reports the audit-sync state.
+  Tests: `src/telemetry/__tests__/gateway-push.test.ts` (air-gap silence on a
+  logged-in turn with default config, opt-in flow, per-gateway isolation,
+  toggle and `DIRGHA_TELEMETRY=0` override, not-logged-in silence) and
+  `src/telemetry/__tests__/config.test.ts`. Docs:
+  `docs/privacy/CLI-TELEMETRY.md`, `docs/security/DATA-FLOW.md`,
+  `docs/security/QUESTIONNAIRE.md` row 19,
+  `docs/security/SECURITY-QUESTIONNAIRE.md` Q2.1/Q2.4,
+  `docs/AGENT-INTEGRATION.md` §7.
+
 ### Fixed
 
 - **Packaging drift cleared and one canonical latency note.** `modules.manifest.json` and `docs/MODULES.md` now record Dirgha Guard 1.3.3 (tagged v1.3.3), Dirgha Scan 0.3.0 (package and Cargo workspace aligned; npm publish pending), Dirgha Computer Use 0.2.0, Dirgha Mail 0.1.1, Dirgha Health 0.2.2 and Dirgha Witness 0.1.0, with the PyPI name collisions (`hetu`, `abundance`, `savvy`) stated. `docs/compatibility/manifest-2026-12-27.json` records the tested combination. `docs/RELEASES.md` adds the separate-module install path, the module publish step and the record of the failed `v2.2.4`–`v2.2.7` publish runs. `bin/build-native.mjs` reads the version from `package.json` instead of a hardcoded 2.1.2. The `@dirgha/code` description now says the local scan engine is built in and the full Dirgha Scan engine is a separate module. `publish.yml` triggers on `v*` tags. `docs/validation/benchmarks/LATENCY.md` is the single canonical latency note: it separates the in-process `@dirgha/code` WASM gate (p50 7.57 µs allow, 7.61 µs deny) and TypeScript receipt verifier (p50 149.78 µs) from the in-process native Rust `lokahi-gate` microbenchmark (p50 0.581 µs), the subprocess per-decision row (p50 16.074 µs) and the end-to-end row, and states that no HTTP row is claimed.
