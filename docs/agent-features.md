@@ -1,5 +1,7 @@
 # Agent feature polish: loops, notifications, tabs, plugins, MCP server
 
+<!-- evidence: src/cli/__tests__/loop.test.ts src/cli/slash/__tests__/loop.test.ts src/cli/subcommands/__tests__/mcp.test.ts -->
+
 This page covers the in-session agent features added in the CLI: scheduled
 `/loop` prompts, desktop/terminal notifications, session tab state, the
 declarative plugin manifest lifecycle, and MCP server mode over stdio.

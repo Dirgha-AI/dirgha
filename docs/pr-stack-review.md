@@ -1,5 +1,7 @@
 # Stacked pull requests, guided review, and bounded autofix
 
+<!-- evidence: src/pr/__tests__/review.test.ts -->
+
 The `dirgha pr` command and `src/pr/` module add three related primitives on
 top of the injectable git/forge helpers in `src/git/`.
 

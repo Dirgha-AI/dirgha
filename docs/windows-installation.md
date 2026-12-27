@@ -1,5 +1,7 @@
 # Installing Dirgha on Windows
 
+<!-- evidence: desktop/src/features/windows/WindowsCard.test.tsx -->
+
 This guide covers installing Dirgha on Windows. The standalone `dirgha.exe` is the one-file install; the npm package `@dirgha/code` remains available for Node.js users.
 
 ## Standalone `dirgha.exe` (no Node.js needed)

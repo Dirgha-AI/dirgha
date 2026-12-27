@@ -1,5 +1,7 @@
 # Files and search
 
+<!-- evidence: desktop/src/features/inspector/FilesPanel.test.tsx -->
+
 How the agent should read, search, and shell-out for files. Two external tools complement the built-ins: **rtk** for token-cheap shell + filesystem listing, and **qmd** for hybrid full-text + vector search across long-lived collections.
 
 The default soul references this file. The agent reads it once at boot and follows the rules below.

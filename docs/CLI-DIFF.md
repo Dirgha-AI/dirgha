@@ -1,5 +1,7 @@
 # CLI Diff Review (`/diff`)
 
+<!-- evidence: src/cli/slash/__tests__/diff.test.ts -->
+
 `/diff` is a read-only diff review surface for the interactive CLI (both the
 readline REPL and the Ink TUI). It renders working-tree, branch, and last-turn
 changes as deterministic plain text with a file tree, per-file hunks, optional

@@ -1,5 +1,7 @@
 # CLI Checkpoints, Resume, Fork & Clone
 
+<!-- evidence: src/context/__tests__/workspace-checkpoints.test.ts -->
+
 Dirgha CLI keeps every session as an append-only JSONL log under
 `~/.dirgha/sessions/<id>.jsonl` and pairs each interactive turn with a
 workspace checkpoint under `~/.dirgha/checkpoints/workspace/<id>/`.

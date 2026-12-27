@@ -1,5 +1,7 @@
 # CLI lifecycle hooks, headless run contract, and shell completions
 
+<!-- evidence: src/cli/__tests__/run-headless.test.ts src/cli/subcommands/__tests__/completion-install.test.ts src/cli/subcommands/__tests__/completion.test.ts -->
+
 This document defines three stable CLI surfaces:
 
 1. **Lifecycle hooks** configured in `~/.dirgha/config.json` (or a trusted

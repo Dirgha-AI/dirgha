@@ -1,5 +1,7 @@
 # Eval gate evidence
 
+<!-- evidence: scripts/__tests__/redteam-selfaudit.test.mjs src/gateway/__tests__/injection-corpus.test.ts -->
+
 `eval-gate.json` is the latest committed run of the offline eval gate:
 
 ```bash
