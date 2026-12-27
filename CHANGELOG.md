@@ -266,6 +266,27 @@
   `src/eval/__tests__/swe-bench-executor.test.ts` and the new `dirgha eval
   bench` cases in `src/cli/subcommands/__tests__/eval.test.ts`; docs in
   `docs/eval-harness.md`. No benchmark numbers are claimed.
+- **Deterministic model router: `dirgha models route`.** `src/intelligence/model-router.ts`
+  ranks the provider catalogues for a task (`code`, `review`, `plan`,
+  `chat`, `vision`, `long-context`, `tools`) and a budget (`cheap`,
+  `balanced`, `best`): hard requirements (tool calling, vision, thinking,
+  a 200,000-token context window, `--needs`, `--max-input-price`,
+  `--max-output-price`, `--provider`, `--configured-only`) filter the list,
+  every survivor is scored 0–1 on capability, context and cost with
+  budget-specific weights, and ties break on price then model id so the same
+  request always returns the same model. Each decision carries the chosen
+  model, the ranked candidates with their score breakdown and reasons, and
+  every rejected model with its reason; `--json` emits the CLI JSON
+  envelope. `src/providers/catalogues.ts` now holds the single aggregate of
+  the per-provider catalogues and provider environment map, shared by the
+  router and the `/models` picker. `dirgha models route [--task K]
+  [--budget cheap|balanced|best] [--needs tools,vision,thinking,long-context]
+  [--max-input-price N] [--max-output-price N] [--provider P]
+  [--configured-only] [--limit N] [--json]` exits 0 with a chosen model, 1
+  when nothing meets the requirements and 2 on a usage error. Tests:
+  `src/intelligence/__tests__/model-router.test.ts` and
+  `src/cli/subcommands/__tests__/models-route.test.ts`; docs in
+  `docs/models-route.md`.
 - **Trace-Safety G9: AI system, model and GPAI governance pack.**
   `src/evidence/ai-governance.ts` adds Ed25519-signed records over RFC 8785
   canonical JSON: `evidence.ai-system/1` (system identity and version,

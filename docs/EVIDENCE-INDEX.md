@@ -165,6 +165,7 @@ after moving a doc or adding a test.
 | `docs/mobile/network-sse-resilience.md` | **orphan** |
 | `docs/mobile/offline-outbox.md` | **orphan** |
 | `docs/mobile/voice-share-files.md` | `mobile/src/share/inbound.test.ts`<br>`mobile/src/voice/dictation.test.ts` |
+| `docs/models-route.md` | `src/cli/subcommands/__tests__/models-route.test.ts` |
 | `docs/operations/BACKUP-RESTORE-DRILL.md` | `scripts/__tests__/backup-restore-drill.test.mjs`<br>`scripts/docs-backup-drill-workflow.test.mjs` |
 | `docs/operations/INCIDENT-RESPONSE-COMMS.md` | `scripts/__tests__/ops-docs.test.mjs` |
 | `docs/operations/ONCALL-ROTA.md` | `scripts/__tests__/ops-docs.test.mjs` |

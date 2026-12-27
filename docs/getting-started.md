@@ -69,6 +69,8 @@ dirgha models list
 
 Keys go to `~/.dirgha/keys.json`. You can also use environment variables such as `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`.
 
+Not sure which model to pick? `dirgha models route --task code --budget balanced` ranks the catalogue for the task and explains the choice; see [models-route.md](models-route.md).
+
 **Local model, no internet.** Install [Ollama](https://ollama.com), then:
 
 ```bash

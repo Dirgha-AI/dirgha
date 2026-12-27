@@ -1,11 +1,13 @@
 /**
- * `dirgha models <list|default|info>` — richer model management.
+ * `dirgha models <list|default|info|route>` — richer model management.
  *
  *   list                      Table of every model in the catalogue.
  *   default [modelId]         Print the current default, or persist
  *                             `modelId` into ~/.dirgha/config.json.
  *   info <modelId>            Pricing + provider + rough context
  *                             window for a single model.
+ *   route [options]           Deterministic model router: rank the catalogue
+ *                             for a task and budget, explain the choice.
  *
  * Complements the simpler `dirgha models` already implemented in
  * `models-cmd.ts`; this subcommand supersedes it via the dispatcher.
@@ -15,10 +17,21 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { stdout, stderr } from 'node:process';
+import {
+  ROUTE_BUDGETS,
+  ROUTE_NEEDS,
+  ROUTE_TASKS,
+  renderRouteDecision,
+  routeModel,
+  type RouteBudget,
+  type RouteNeed,
+  type RouteTask,
+} from '../../intelligence/model-router.js';
 import { PRICES, contextWindowFor } from '../../intelligence/prices.js';
 import { refreshAllModels, readCache, writeCache, isCacheFresh, type ModelsCache } from '../../intelligence/models-refresh.js';
 import { listProviders } from '../../auth/providers.js';
 import { style, defaultTheme } from '../../tui/theme.js';
+import { parseFlags, type ParsedFlags } from '../flags.js';
 import { fail, isJsonFlag, emitJson, ok } from '../json.js';
 import type { Subcommand } from './index.js';
 
@@ -154,7 +167,135 @@ function usage(): string {
     '  dirgha models list',
     '  dirgha models default [modelId]',
     '  dirgha models info <modelId>',
+    '  dirgha models route [--task code|review|plan|chat|vision|long-context|tools]',
+    '                      [--budget cheap|balanced|best] [--needs tools,vision,thinking,long-context]',
+    '                      [--max-input-price N] [--max-output-price N] [--provider P]',
+    '                      [--configured-only] [--limit N] [--json]',
   ].join('\n');
+}
+
+const ROUTE_USAGE = `usage: dirgha models route [options]
+
+Options:
+  --task <code|review|plan|chat|vision|long-context|tools>  Task kind (default code).
+  --budget <cheap|balanced|best>                            Cost/quality weight (default balanced).
+  --needs <tools,vision,thinking,long-context>              Extra hard requirements.
+  --max-input-price <usd-per-M>                             Reject models priced above this input price.
+  --max-output-price <usd-per-M>                            Reject models priced above this output price.
+  --provider <id>                                           Only consider one provider.
+  --configured-only                                         Only providers whose key is set (or keyless).
+  --limit <n>                                               Ranked candidates to print (default 5).
+  --json                                                    Print the decision as JSON.`;
+
+function routeUsageError(message: string): number {
+  stderr.write(`${message}\n${ROUTE_USAGE}\n`);
+  return 2;
+}
+
+function routeStringFlag(flags: ParsedFlags['flags'], name: string): string | undefined {
+  const value = flags[name];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new Error(`--${name} requires a value`);
+  return value;
+}
+
+function routeNumberFlag(flags: ParsedFlags['flags'], name: string): number | undefined {
+  const raw = routeStringFlag(flags, name);
+  if (raw === undefined) return undefined;
+  const value = Number(raw);
+  if (raw.trim() === '' || !Number.isFinite(value) || value < 0) {
+    throw new Error(`--${name} must be a non-negative number`);
+  }
+  return value;
+}
+
+async function runRoute(argv: string[], json: boolean): Promise<number> {
+  const { flags, positionals, unknownFlags } = parseFlags(argv);
+  if (flags.help === true || flags.h === true) {
+    stdout.write(`${ROUTE_USAGE}\n`);
+    return 0;
+  }
+  if (positionals.length > 0) return routeUsageError(`unexpected argument: ${positionals[0]}`);
+  if (unknownFlags.length > 0) return routeUsageError(`unknown option: --${unknownFlags[0]}`);
+  const allowed = [
+    'task',
+    'budget',
+    'needs',
+    'max-input-price',
+    'max-output-price',
+    'provider',
+    'configured-only',
+    'limit',
+    'help',
+    'h',
+  ];
+  for (const name of Object.keys(flags)) {
+    if (!allowed.includes(name)) return routeUsageError(`unknown option: --${name}`);
+  }
+
+  let task: RouteTask = 'code';
+  let budget: RouteBudget = 'balanced';
+  let needs: RouteNeed[] = [];
+  let maxInputPrice: number | undefined;
+  let maxOutputPrice: number | undefined;
+  let limit: number | undefined;
+  let provider: string | undefined;
+  try {
+    const taskValue = routeStringFlag(flags, 'task');
+    if (taskValue !== undefined) {
+      if (!(ROUTE_TASKS as readonly string[]).includes(taskValue)) {
+        return routeUsageError(`unknown task: ${taskValue} (expected ${ROUTE_TASKS.join(', ')})`);
+      }
+      task = taskValue as RouteTask;
+    }
+    const budgetValue = routeStringFlag(flags, 'budget');
+    if (budgetValue !== undefined) {
+      if (!(ROUTE_BUDGETS as readonly string[]).includes(budgetValue)) {
+        return routeUsageError(`unknown budget: ${budgetValue} (expected ${ROUTE_BUDGETS.join(', ')})`);
+      }
+      budget = budgetValue as RouteBudget;
+    }
+    const needsValue = routeStringFlag(flags, 'needs');
+    if (needsValue !== undefined) {
+      const parsed = needsValue.split(',').map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+      for (const need of parsed) {
+        if (!(ROUTE_NEEDS as readonly string[]).includes(need)) {
+          return routeUsageError(`unknown need: ${need} (expected ${ROUTE_NEEDS.join(', ')})`);
+        }
+      }
+      needs = parsed as RouteNeed[];
+    }
+    maxInputPrice = routeNumberFlag(flags, 'max-input-price');
+    maxOutputPrice = routeNumberFlag(flags, 'max-output-price');
+    provider = routeStringFlag(flags, 'provider');
+    const limitValue = routeStringFlag(flags, 'limit');
+    if (limitValue !== undefined) {
+      const parsed = Number(limitValue);
+      if (!Number.isInteger(parsed) || parsed <= 0) {
+        return routeUsageError('--limit must be a positive integer');
+      }
+      limit = parsed;
+    }
+  } catch (error) {
+    return routeUsageError(error instanceof Error ? error.message : String(error));
+  }
+
+  const decision = routeModel({
+    task,
+    budget,
+    ...(needs.length > 0 ? { needs } : {}),
+    ...(maxInputPrice !== undefined ? { maxInputPrice } : {}),
+    ...(maxOutputPrice !== undefined ? { maxOutputPrice } : {}),
+    ...(provider !== undefined ? { provider } : {}),
+    ...(flags['configured-only'] === true ? { configuredOnly: true } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  });
+  if (json) {
+    emitJson(ok(decision));
+  } else {
+    stdout.write(`${renderRouteDecision(decision)}\n`);
+  }
+  return decision.chosen === null ? 1 : 0;
 }
 
 const CACHE_PATH = join(homedir(), '.dirgha', 'models-cache.json');
@@ -208,12 +349,14 @@ export const modelsSubcommand: Subcommand = {
   async run(argv): Promise<number> {
     const json = isJsonFlag(argv);
     const args = argv.filter(a => a !== '--json');
-    const [op, arg] = args;
+    const [op, ...rest] = args;
+    const arg = rest[0];
     if (op === '--help' || op === '-h' || op === 'help') {
       stdout.write(`${usage()}\n  dirgha models refresh\n  dirgha models cache\n`);
       return 0;
     }
     if (!op || op === 'list') return runList(json);
+    if (op === 'route') return runRoute(rest, json);
     if (op === 'default') return runDefault(arg);
     if (op === 'info') {
       if (!arg) {
