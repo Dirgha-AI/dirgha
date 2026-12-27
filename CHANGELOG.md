@@ -79,6 +79,22 @@
   `src/cli/slash/__tests__/observability.test.ts`,
   `src/cli/slash/__tests__/registry.test.ts` and
   `src/providers/__tests__/dispatch.test.ts`.
+- **Desktop agent panel finds the npm CLI shim on Windows.**
+  `agent_cli` spawned `Command::new("dirgha")`, and `CreateProcess` only
+  appends `.exe` to a bare name, so a Windows machine with the npm install
+  (`%APPDATA%\npm\dirgha.cmd`) got `AGENT_CLI_NOT_FOUND` and the panel showed
+  "`dirgha` was not found". `desktop/src-tauri/src/agent_mailbox.rs` now
+  resolves the PATH launcher by searching PATH directories for `dirgha.exe`,
+  `dirgha.cmd` and `dirgha.bat` in PATHEXT order (after `DIRGHA_CLI_PATH` and
+  the bundled copy, before the bare name), and spawns the resolved path; the
+  argv-array safety property is unchanged because Rust runs `.cmd`/`.bat`
+  through `cmd.exe /c` with its own escaping and every element still goes
+  through `Command::arg`. Tests:
+  `desktop/src-tauri/src/agent_mailbox.rs` (`windows_path_shim_is_found_when_only_cmd_is_installed`,
+  `windows_path_search_follows_pathext_and_skips_empty_dirs`,
+  `windows_path_search_finds_bat_and_reports_none_when_absent`,
+  `explicit_and_packaged_win_over_the_path_shim`). Docs:
+  `docs/desktop-agent-panel.md`.
 - **Desktop first-run telemetry consent dialog is compact and its buttons stay clickable.**
   The dialog used to open as a 720px-tall scrolling wall of the full event
   catalog, scrolled to the bottom, with the two answers inside the scroll
@@ -104,6 +120,27 @@
 
 ### Added
 
+- **Standalone `dirgha` executable: one file to install on Windows, macOS and Linux.**
+  `scripts/build-standalone.mjs` builds a Node Single Executable Application
+  (`scripts/sea-launcher.cjs` plus a gzipped tar of the `npm pack` contents and
+  the production `node_modules`) and injects it into the Node binary with
+  `postject`, producing `dirgha-<version>-win32-x64.exe`,
+  `dirgha-<version>-darwin-arm64` and `dirgha-<version>-linux-x64` with
+  `.sha256` sidecars. On first run the launcher extracts the payload into
+  `~/.dirgha/cli/<version>` (override with `DIRGHA_CLI_CACHE_DIR`) and imports
+  `bin/dirgha.mjs` from there, so `node:sqlite`, the `lokahi_gate.wasm` gate,
+  MCP and the 29 built-in tools run on the real Node runtime with the normal
+  package layout. `.github/workflows/cli-standalone.yml` builds and
+  smoke-tests the executable on `windows-latest`, `macos-latest` and
+  `ubuntu-latest` (`scripts/smoke-standalone.mjs`: `--version`, `doctor --json`,
+  `--self-test`, `models list`, `demo`, `mcp --help`, an empty-`PATH` run and a
+  one-shot `ask` on a free model), and `publish.yml` calls it on `v*` tags so
+  the binaries are attached to the GitHub Release. `dirgha update --self` and
+  `/update` print the release asset to download when running from the
+  standalone executable instead of shelling out to npm. Docs: `README.md`,
+  `docs/windows-installation.md`, `docs/standalone-cli.md`. Tests:
+  `scripts/__tests__/standalone-cli.test.mjs`,
+  `src/cli/subcommands/__tests__/update-standalone.test.ts`.
 - **Trace-Safety G9: AI system, model and GPAI governance pack.**
   `src/evidence/ai-governance.ts` adds Ed25519-signed records over RFC 8785
   canonical JSON: `evidence.ai-system/1` (system identity and version,
