@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { iterateAsrStream, transcriptionFromFinals } from "./asr-stream.js";
-import { ASR_TIMEOUT_MS, VoiceError, mapProviderError, withTimeout } from "./errors.js";
+import { ASR_TIMEOUT_MS, VoiceError, mapProviderError, withTimeout, type VoiceErrorCode } from "./errors.js";
 import { findExecutable, createLocalParakeetProvider, createLocalWhisperProvider, type LocalRunner } from "./providers/local.js";
 import { createOpenRouterAsrProvider } from "./providers/openrouter-audio.js";
 import { createSanchoSpeechAsrProvider, createSanchoSpeechTtsProvider } from "./providers/sancho-speech.js";
@@ -317,7 +317,7 @@ export interface ProviderAvailability {
   readonly available: boolean;
   readonly reason?: string;
   /** Typed error code used when an explicit provider/model cannot be resolved. */
-  readonly code?: string;
+  readonly code?: VoiceErrorCode;
 }
 
 export function resolveLocalWhisperModelPath(

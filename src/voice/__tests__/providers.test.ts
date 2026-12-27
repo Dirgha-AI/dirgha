@@ -327,7 +327,7 @@ describe("Sarvam realtime streaming (documented contract, not live-verified)", (
     const fetch = (async () => new Response(JSON.stringify({ audios: [Buffer.from(wav).toString("base64")] }), { status: 200 })) as typeof fetch;
     const provider = createSarvamTtsProvider({ apiKey: "k", fetch });
     const out = await provider.speak({ text: "नमस्ते", languageTag: "hi-IN", signal: signal() });
-    expect(out.provider).toBe("sarvam");
+    expect(out.provider).toBe("sarvam-tts");
     expect(out.mime).toBe("audio/wav");
     expect(out.audio).toEqual(wav);
   });

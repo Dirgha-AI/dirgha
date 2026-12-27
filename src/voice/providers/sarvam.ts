@@ -84,6 +84,7 @@ export function sarvamRealtimeUrl(baseUrl: string, languageCode: string, model: 
 }
 
 const SARVAM_PROVIDER = "sarvam";
+const SARVAM_TTS_PROVIDER = "sarvam-tts";
 
 /** A provider reply that does not have the expected shape is a provider error, not a value to trust. */
 function expectRecord(value: unknown): Record<string, unknown> {
@@ -306,7 +307,7 @@ export function createSarvamTtsProvider(options: SarvamOptions): TtsProvider {
   const model = options.model ?? SARVAM_ENDPOINTS.ttsModel;
   const send = options.fetch ?? globalThis.fetch;
   return {
-    id: SARVAM_PROVIDER,
+    id: SARVAM_TTS_PROVIDER,
     model,
     async speak(call: TtsCall): Promise<TtsSynthesis> {
       const response = await send(`${base}${SARVAM_ENDPOINTS.ttsPath}`, {
@@ -323,7 +324,7 @@ export function createSarvamTtsProvider(options: SarvamOptions): TtsProvider {
       if (audio === null || audio.byteLength === 0) throw new ProviderHttpError(502);
       const format = detectAudioFormat(audio);
       return {
-        provider: SARVAM_PROVIDER,
+        provider: SARVAM_TTS_PROVIDER,
         model,
         audio,
         mime: format.mime === "audio/webm" ? "audio/wav" : format.mime,
