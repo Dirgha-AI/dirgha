@@ -349,20 +349,29 @@ if (flags.otel === true) {
     const { fleetCommand } = await import("../fleet/cli-command.js");
     const { loadConfig } = await import("./config.js");
     const { resolveModelAlias } = await import("../intelligence/prices.js");
+    const { resolveModelFlag } = await import("./model-flag.js");
     const config = await loadConfig(cwd());
     const verbIdx = rawArgs.indexOf("fleet");
     const tail =
       verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1);
+    const explicitFleetModel =
+      typeof flags.model === "string"
+        ? flags.model
+        : typeof flags.m === "string"
+          ? flags.m
+          : undefined;
+    const fleetModel =
+      explicitFleetModel !== undefined
+        ? resolveModelFlag(explicitFleetModel)
+        : { model: resolveModelAlias(config.model) };
+    if (fleetModel.error) {
+      process.stderr.write(`${fleetModel.error}\n`);
+      exit(2);
+    }
     const code = await fleetCommand(tail, {
       cwd: cwd(),
       config,
-      model: resolveModelAlias(
-        typeof flags.model === "string"
-          ? flags.model
-          : typeof flags.m === "string"
-            ? flags.m
-            : config.model,
-      ),
+      model: fleetModel.model,
       json: flags.json === true,
       verbose: flags.verbose === true,
       maxTurns:
@@ -447,9 +456,9 @@ if (flags.otel === true) {
       try {
         code = await cmd.run(tail, { cwd: cwd() });
       } catch (err) {
-        process.stderr.write(
-          `[${verb}] ${err instanceof Error ? err.message : String(err)}\n`,
-        );
+        const { enrichProviderKeyError } = await import("./provider-defaults.js");
+        const message = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`[${verb}] ${enrichProviderKeyError(message)}\n`);
       }
       // Telemetry — only sends when user opted in via `dirgha telemetry
       // enable`. We cap the wait at 1s so a slow Posthog response (cold
@@ -660,13 +669,26 @@ if (flags.otel === true) {
     config.mode = flags.mode as Mode;
     process.env["DIRGHA_MODE"] = flags.mode as Mode;
   }
-  const rawModel =
+  const explicitModel =
     typeof flags.model === "string"
       ? flags.model
       : typeof flags.m === "string"
         ? flags.m
-        : config.model;
-  const model = resolveModelAlias(rawModel);
+        : undefined;
+  const { resolveModelFlag } = await import("./model-flag.js");
+  const resolvedModel =
+    explicitModel !== undefined
+      ? resolveModelFlag(explicitModel)
+      : { model: resolveModelAlias(config.model) };
+  if (resolvedModel.error) {
+    process.stderr.write(`${resolvedModel.error}\n`);
+    exit(2);
+  }
+  const model = resolvedModel.model;
+  if (explicitModel !== undefined) {
+    const { recordRecentModel } = await import("../intelligence/recent-models.js");
+    void recordRecentModel(model).catch(() => undefined);
+  }
   // Propagate the resolved --model flag back into config so that the Ink
   // TUI (which reads props.config.model for its initial state, status bar,
   // and remote-config hasDefault guard) uses the CLI-supplied model rather
@@ -1540,8 +1562,15 @@ main().catch(async (err: unknown) => {
     err.name === "ProviderError" &&
     message.includes("_API_KEY is required")
   ) {
-    const { firstRunHint } = await import("./first-run.js");
-    stdout.write(`\nFatal: ${message}\n${firstRunHint()}\n`);
+    const { enrichProviderKeyError, authenticatedProviderEnvs } =
+      await import("./provider-defaults.js");
+    const enriched = enrichProviderKeyError(message);
+    if (authenticatedProviderEnvs().length > 0) {
+      stdout.write(`\nFatal: ${enriched}\n`);
+    } else {
+      const { firstRunHint } = await import("./first-run.js");
+      stdout.write(`\nFatal: ${enriched}\n${firstRunHint()}\n`);
+    }
   } else {
     stdout.write(`\nFatal: ${message}\n`);
   }

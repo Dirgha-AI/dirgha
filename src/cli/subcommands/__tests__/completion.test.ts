@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  COMPLETION_MODELS,
   COMPLETION_VERBS,
   completionScript,
   completionSubcommand,
@@ -136,6 +137,34 @@ describe("dirgha completion", () => {
     );
     expect(code).toBe(0);
     expect(out).toContain("complete -c dirgha");
+  });
+
+  it("completes model ids and aliases after -m/--model and models info|default", () => {
+    expect(COMPLETION_MODELS).toContain("claude-sonnet-4-6");
+    expect(COMPLETION_MODELS).toContain("moonshotai/kimi-k2.6");
+    expect(COMPLETION_MODELS).toContain("sonnet");
+    expect(new Set(COMPLETION_MODELS).size).toBe(COMPLETION_MODELS.length);
+
+    for (const shell of ["bash", "zsh", "fish"] as const) {
+      const script = completionScript(shell);
+      expect(script, `${shell} model id`).toContain("claude-sonnet-4-6");
+      expect(script, `${shell} alias`).toContain("sonnet");
+    }
+
+    const bash = completionScript("bash");
+    expect(bash).toContain('"$prev" == "-m"');
+    expect(bash).toContain('"$prev" == "--model"');
+    expect(bash).toContain("--model=");
+    expect(bash).toContain('"$prev" == "models"');
+    expect(bash).toContain('"info" || "$prev" == "default"');
+
+    const zsh = completionScript("zsh");
+    expect(zsh).toContain('compadd -- "${models[@]}"');
+    expect(zsh).toContain("--model=");
+
+    const fish = completionScript("fish");
+    expect(fish).toContain("-s m -l model");
+    expect(fish).toContain("__fish_seen_subcommand_from info default");
   });
 
   it("--help prints usage and exits 0", async () => {

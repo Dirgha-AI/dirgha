@@ -192,6 +192,32 @@ test("a permitted edit inside the workspace is allowed and traced", { timeout: 1
   assert.equal(stored.valid, 1, `trace must verify: ${stored.verificationReason ?? ""}`);
 });
 
+test("a write outside the workspace is still refused at the gate", { timeout: 120_000 }, async (t) => {
+  if (await skipUnlessBuilt(t)) return;
+  const h = await harness("edit-outside");
+  t.after(() => h.close());
+
+  const session = await createSession(h, { cwd: h.cwd });
+  const frames = await prompt(h, session.id, "edit-outside: escape the sandbox");
+
+  const toolEnd = frames.find((frame) => frame.event === "tool_end");
+  assert.ok(toolEnd, "the gate reported a tool decision");
+  assert.equal(toolEnd.data.verdict, "REFUSE");
+  assert.equal(toolEnd.data.ruleId, "lokahi.workspace_confinement");
+
+  const done = frames.find((frame) => frame.event === "done");
+  assert.equal(done?.data.stopReason, "refusal", "the agent saw a refusal, not a hang");
+
+  const agentView = reportEntries(h.report).find((entry) => entry.type === "permission");
+  assert.equal(agentView?.granted, false, "the agent was told no");
+  assert.equal(agentView?.ruleId, "lokahi.workspace_confinement");
+
+  await api(h.server.baseUrl, "POST", `/api/v1/acp/sessions/${session.id}/abort`, {
+    cookie: h.team.owner.cookie,
+    csrf: h.team.owner.csrfToken,
+  });
+});
+
 test("a destructive shell command is denied at the gate, with the reason", { timeout: 120_000 }, async (t) => {
   if (await skipUnlessBuilt(t)) return;
   const h = await harness("shell");

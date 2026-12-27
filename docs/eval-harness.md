@@ -15,10 +15,14 @@ adapter that drives the kernel agent loop, and running a suite against a model
 is the only step that spends tokens. The unit tests are deterministic and make
 no network calls.
 
-**Status: foundation for the benchmark adapters.** The harness modules, the
+**Status: benchmark runner wired to the CLI.** The harness modules, the
 `dirgha eval` subcommand and their offline unit tests are in this tree.
-SWE-Bench Lite and Terminal-Bench expose offline dataset loaders and runners
-behind an injected executor; no benchmark numbers are claimed.
+SWE-Bench Lite/Verified and Terminal-Bench expose offline dataset loaders and
+runners behind an injected executor, and `dirgha eval bench` wires them to the
+agent loop: it validates the dataset, runs the tasks and writes a report with
+the dataset digest, pass@1, cost, tokens and fingerprint. The repository
+itself claims no benchmark numbers; a report is the output of one local run
+against a dataset you supply.
 
 ## Architecture
 
@@ -76,8 +80,10 @@ split keeps the runner testable with fake executors and lets
 | `redact.ts` | `RedactionOptions`, `redactText`, `redactValue` | Secret redaction for text and JSON-ish values. |
 | `regression.ts` | `RegressionOptions`, `runRegressionSuite`, `loadTasksFromJson` | Existing adapter that runs the kernel agent loop per task in a sandbox and verifies the artifact. |
 | `executors/agent-loop.ts` | `AgentLoopExecutorOptions`, `createAgentLoopExecutor` | `TaskExecutor` adapter that drives the kernel agent loop and records a trajectory. |
-| `swe-bench.ts` | `SweBenchRecord`, `SweBenchConfig`, `parseSweBenchRecord`, `loadSweBenchTasks`, `runSweBench` | Offline JSONL loader and runner; the executor owns checkout, patch and test execution. |
+| `swe-bench.ts` | `SweBenchRecord`, `SweBenchConfig`, `parseSweBenchRecord`, `loadSweBenchRecords`, `loadSweBenchTasks`, `runSweBench` | Offline JSONL loader and runner; the executor owns checkout, patch and test execution. |
 | `terminal-bench.ts` | `TerminalBenchRecord`, `TerminalBenchConfig`, `parseTerminalBenchRecord`, `loadTerminalBenchTasks`, `runTerminalBench` | Sandboxed JSONL runner with setup/test commands. |
+| `executors/swe-bench.ts` | `SweBenchExecutorOptions`, `createSweBenchExecutor`, `renderTestCommand`, `resolveRepoSource`, `shellQuote`, `DEFAULT_SWE_BENCH_TEST_COMMAND` | SWE-bench harness executor: clone at `base_commit`, agent in the checkout, apply `test_patch`, run the test command. |
+| `bench.ts` | `BENCH_SUITES`, `BenchSuiteId`, `parseBenchSuite`, `digestDataset`, `benchHonestyNotes`, `planBench`, `runBench`, `renderBenchSummary`, `BenchReport`, `BenchPlan` | Benchmark runner: dataset digest, pass@1, cost, tokens, fingerprint and honesty notes around an `EvalReport`. |
 | `index.ts` | re-exports | Barrel; re-exports every top-level eval module. |
 | `__tests__/fixtures.ts` | `FIXED_NOW`, `makeEvalTask`, `makeEvalResult`, `makeEvalReport` | Deterministic factories shared by the eval tests. |
 
@@ -736,32 +742,49 @@ runners behind an injected executor. `SweBenchConfig` has `datasetPath`,
 `datasetPath`, `model`, an optional `taskFilter`, an optional `execute`
 (required at runtime) and an optional `sandboxParent`.
 
-`loadSweBenchTasks` reads SWE-bench JSONL, normalizes `FAIL_TO_PASS` and
-`PASS_TO_PASS` to arrays, drops unknown fields and applies the id filter;
-`runSweBench` runs the loaded tasks through `runEvalSuite`. Repository
+`loadSweBenchRecords` / `loadSweBenchTasks` read SWE-bench JSONL,
+normalize `FAIL_TO_PASS` and `PASS_TO_PASS` to arrays, drop unknown fields
+and apply the id filter; `runSweBench` runs the loaded tasks through
+`runEvalSuite` (`suite` is `lite`, `verified` or `full`). Repository
 checkout, patch application and test execution are delegated to the injected
-executor. `loadTerminalBenchTasks` reads terminal-bench JSONL;
-`runTerminalBench` gives each task a sandbox, runs its setup command, hands
-the task to the executor, runs the test command in the same sandbox and
+executor; `createSweBenchExecutor` is that executor for a real run: it clones
+the record's repository at `base_commit` (from `repoCache` or `repoBase`,
+default `https://github.com`), runs the agent loop inside the checkout,
+captures the agent's diff, applies the record's `test_patch` and runs the test
+command over `FAIL_TO_PASS` and `PASS_TO_PASS`. The default test command is
+`python3 -m pytest -q {tests}`; `{tests}` is replaced with the shell-quoted
+test ids, and a template without `{tests}` runs verbatim.
+`loadTerminalBenchTasks` reads terminal-bench JSONL; `runTerminalBench` gives
+each task a sandbox, runs its setup command, hands the task to the executor
+with `{ cwd: sandbox.dir }`, runs the test command in the same sandbox and
 removes the sandbox in `finally`. Both runners throw when `execute` is
-missing instead of returning an empty report. No benchmark numbers are
-claimed: no benchmark dataset ships in `datasets/`.
+missing instead of returning an empty report.
+
+`runBench` wraps either track: it hashes the dataset (sha256, bytes, task
+count), applies `limit`, runs the track and returns a `BenchReport` — the
+`EvalReport` plus `bench`: dataset digest, `passAt1` (passed / total, one
+attempt per task), `costUsd` and token totals summed from result usage, the
+fingerprint and its 16-hex key, and the honesty notes. `planBench` is the dry
+run: it validates the dataset and lists the selected task ids without creating
+a sandbox, importing the agent-loop executor or calling a model. No benchmark
+numbers are claimed: no benchmark dataset ships in `datasets/`.
 
 ## CLI surface
 
-`dirgha eval` is registered in the subcommand manifest and has four commands:
+`dirgha eval` is registered in the subcommand manifest and has five commands:
 
 ```
 dirgha eval run <suite.json> [--model M] [--out report.json] [--trajectories dir] [--budget-usd N] [--gate smoke|release|rsi]
 dirgha eval gate <baseline-report.json> <candidate-report.json> [--preset smoke|release|rsi]
 dirgha eval report <report.json> [--json]
 dirgha eval replay <trajectories.jsonl> [--json]
+dirgha eval bench --suite <swe-bench-lite|swe-bench-verified|terminal-bench> --dataset <tasks.jsonl> [--model M] [--limit N] [--out report.json] [--budget-usd N] [--sandbox-parent dir] [--task-timeout-ms N] [--test-command CMD] [--repo-cache dir] [--dry-run] [--json]
 ```
 
 - `run` loads the suite with `loadEvalSuite`, converts it with `toEvalTasks`
   and executes it with `runEvalSuite` through the agent-loop executor, which
   is imported lazily (the only heavy dependency in the module). `--model` (or
-  `--m`) sets the model; when omitted it comes from the CLI config.
+  `-m`) sets the model; when omitted it comes from the CLI config.
   `--budget-usd` sets `maxUsd`. Progress goes to stderr. Without `--out` the
   Markdown report is printed to stdout; with `--out` it is written there
   (`.json` or `.md`, via `writeReport`). `--trajectories <dir>` writes
@@ -776,9 +799,28 @@ dirgha eval replay <trajectories.jsonl> [--json]
   `--json`.
 - `replay` reads a trajectories JSONL file with `readTrajectoriesJsonl` and
   prints a summary, or the report JSON with `--json`.
+- `bench` runs a benchmark dataset: `--suite` picks the track, `--dataset`
+  is the JSONL file, `--limit` keeps the first n tasks, `--model` (or `-m`)
+  defaults to the CLI config model, `--budget-usd` caps spend,
+  `--task-timeout-ms` is the per-task wall-clock limit and
+  `--sandbox-parent` places the sandboxes of both tracks. `--dry-run`
+  validates the dataset (duplicate task ids are rejected), hashes it and
+  prints the plan (JSON with `--json`, written to `--out` when given) without
+  importing the agent-loop executor or starting a task; the plan names the
+  executor the run would use (`agent-loop` for Terminal-Bench,
+  `swe-bench-harness` for SWE-bench). A real run imports the agent-loop
+  executor lazily, runs the track through `runBench` and prints the summary
+  (or the report JSON with `--json`, redacted); `--out` writes the
+  `BenchReport` JSON. Terminal-Bench tasks run the agent loop inside the task
+  sandbox (`{ cwd: sandbox.dir }`); SWE-bench tasks use
+  `createSweBenchExecutor` with `--test-command` and `--repo-cache`. The
+  report records `stoppedReason` (`completed`, `budget` or `aborted`) and adds
+  an honesty note when the run stopped before the whole dataset. Progress goes
+  to stderr; a run where every task failed exits `1`.
 
-`gate`, `report` and `replay` do not import the kernel, providers or tools. A
-usage error exits `2`; a runtime error or a failed gate exits `1`.
+`gate`, `report`, `replay` and `bench --dry-run` do not import the kernel,
+providers or tools. A usage error exits `2`; a runtime error or a failed gate
+exits `1`.
 
 The package scripts wrap the same surface: `npm run eval`, `npm run eval:smoke`
 (the smoke suite with `--gate smoke`), `npm run eval:gate` and
@@ -837,6 +879,8 @@ The eval tests are offline, deterministic and live in `src/eval/__tests__/`:
 | `agent-loop-executor.test.ts` | Scripted provider, event recording, trajectory finalization. |
 | `regression.test.ts` | Sandbox per task, shared verifier, cleanup. |
 | `swe-bench.test.ts`, `terminal-bench.test.ts` | Record parsing, JSONL loading, filters, executor-required rejection, sandboxed execution and empty-dataset behaviour. |
+| `bench.test.ts` | Suite parsing, dataset digest, dry-run plan, limit, SWE-bench and Terminal-Bench runs, pass@1/cost/tokens/fingerprint, summary rendering. |
+| `swe-bench-executor.test.ts` | Clone at `base_commit`, agent in the checkout, `test_patch` application, test-command verdict, invalid commit, missing record, failed clone, sandbox cleanup. |
 | `security-regressions.test.ts` | Option-like git commit, escaping archive symlink, hardlinked and oversized artifacts, secret env inheritance, grandchild timeout, redaction before a trajectory write. |
 | `fixtures.test.ts` | Fixture determinism and overrides. |
 
@@ -855,8 +899,20 @@ or `npm test` for the full offline suite.
   side as a failure. Removing a passing task therefore blocks a gate but looks
   neutral in the diff.
 - **Benchmark tracks are offline loaders/runners behind an injected
-  executor.** SWE-Bench Lite and Terminal-Bench throw without an executor,
-  and no benchmark numbers are claimed.
+  executor.** SWE-Bench Lite/Verified and Terminal-Bench throw without an
+  executor, and no benchmark numbers are claimed. `dirgha eval bench` wires
+  them to the agent loop: Terminal-Bench runs setup, the agent and the
+  record's test command in one sandbox; SWE-bench clones the record's
+  repository at `base_commit` (network or `--repo-cache`), runs the agent in
+  the checkout, applies `test_patch` and runs `--test-command` (default
+  `python3 -m pytest -q {tests}`), so repositories whose suite needs another
+  runner must pass it. After the agent finishes, the executor captures the
+  agent's diff, resets the checkout to `base_commit`, re-applies that patch,
+  resets the files the record's `test_patch` touches and applies `test_patch`
+  — the official harness order — so a test run never sees an unpatched tree.
+  The report's `passAt1` is one attempt per task, `costUsd` is
+  provider-reported usage (0 when the provider reports no price), and
+  `stoppedReason` is `completed` unless a budget or abort ended the run early.
 - **`EvalReport` is unvalidated at the boundary.** Producers derive the
   totals, and `EVAL_REPORT_SCHEMA` exists, but nothing enforces it
   automatically.

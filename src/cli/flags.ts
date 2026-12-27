@@ -74,6 +74,8 @@ const BOOLEAN_FLAGS = new Set<string>([
   // Guard receipt opt-out (on by default when an identity key exists).
   "no-receipts",
   "no-self-test",
+  // dirgha models route: restrict to providers whose key is set.
+  "configured-only",
 ]);
 
 /**
@@ -229,6 +231,19 @@ const VALUE_FLAGS = new Set<string>([
   "vram",
   "wait",
   "workspace",
+  // dirgha eval bench: suite selection, task limit, sandbox placement and the
+  // SWE-bench test command / clone cache.
+  "limit",
+  "repo-cache",
+  "sandbox-parent",
+  "suite",
+  "task-timeout-ms",
+  "test-command",
+  // dirgha models route: budget, capability needs, price caps and rank limit.
+  "budget",
+  "max-input-price",
+  "max-output-price",
+  "needs",
 ]);
 
 /**

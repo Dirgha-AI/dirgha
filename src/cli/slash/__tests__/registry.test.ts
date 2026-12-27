@@ -11,7 +11,7 @@
 import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { builtinSlashCommands } from "../index.js";
 import { builtinSlashCommandManifest } from "../manifest.js";
 import { helpCommand } from "../help.js";
@@ -166,6 +166,34 @@ describe("CLI-09 slash registry evidence", () => {
       handled: true,
       output: "mode ok",
     });
+  });
+
+  it("returns a one-line error without a stack trace unless DIRGHA_DEBUG=1", async () => {
+    const registry = new SlashRegistry();
+    registry.register("boom", () => {
+      throw new Error("provider key missing");
+    });
+    const stderrChunks: string[] = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
+      stderrChunks.push(String(chunk));
+      return true;
+    });
+    const savedDebug = process.env.DIRGHA_DEBUG;
+    try {
+      delete process.env.DIRGHA_DEBUG;
+      const quiet = await registry.dispatch("/boom", ctxStub());
+      expect(quiet).toEqual({ handled: true, output: "[slash error] provider key missing" });
+      expect(stderrChunks.join("")).not.toContain("handler threw");
+      expect(stderrChunks.join("")).not.toContain("at ");
+
+      process.env.DIRGHA_DEBUG = "1";
+      await registry.dispatch("/boom", ctxStub());
+      expect(stderrChunks.join("")).toContain("handler threw");
+    } finally {
+      spy.mockRestore();
+      if (savedDebug === undefined) delete process.env.DIRGHA_DEBUG;
+      else process.env.DIRGHA_DEBUG = savedDebug;
+    }
   });
 
   it("writes the registry inventory", async () => {
