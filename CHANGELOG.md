@@ -50,9 +50,68 @@
 
 ### Fixed
 
+- **Desktop agent panel finds the npm CLI shim on Windows.**
+  `agent_cli` spawned `Command::new("dirgha")`, and `CreateProcess` only
+  appends `.exe` to a bare name, so a Windows machine with the npm install
+  (`%APPDATA%\npm\dirgha.cmd`) got `AGENT_CLI_NOT_FOUND` and the panel showed
+  "`dirgha` was not found". `desktop/src-tauri/src/agent_mailbox.rs` now
+  resolves the PATH launcher by searching PATH directories for `dirgha.exe`,
+  `dirgha.cmd` and `dirgha.bat` in PATHEXT order (after `DIRGHA_CLI_PATH` and
+  the bundled copy, before the bare name), and spawns the resolved path; the
+  argv-array safety property is unchanged because Rust runs `.cmd`/`.bat`
+  through `cmd.exe /c` with its own escaping and every element still goes
+  through `Command::arg`. Tests:
+  `desktop/src-tauri/src/agent_mailbox.rs` (`windows_path_shim_is_found_when_only_cmd_is_installed`,
+  `windows_path_search_follows_pathext_and_skips_empty_dirs`,
+  `windows_path_search_finds_bat_and_reports_none_when_absent`,
+  `explicit_and_packaged_win_over_the_path_shim`). Docs:
+  `docs/desktop-agent-panel.md`.
+- **Desktop first-run telemetry consent dialog is compact and its buttons stay clickable.**
+  The dialog used to open as a 720px-tall scrolling wall of the full event
+  catalog, scrolled to the bottom, with the two answers inside the scroll
+  area — at the default 1440×900 window and the 360×680 minimum it read as a
+  giant list and the buttons could sit out of view. It is now 520×270 at the
+  default window: title, the two-sentence explanation, the honest "no
+  endpoint configured" note, a "See the 4 events and what is never sent"
+  disclosure, and a pinned footer with **Keep usage data off** (default
+  focus) and **Share anonymous usage data**. The full event list and
+  exclusions open inside the scrolling body, so the footer never scrolls;
+  the dialog caps at 560px and fits 1152×720 (1440×900 at 125% scaling) and
+  360×680. Enter on the default focus keeps data off, Tab reaches opt-in,
+  Escape keeps data off, Shift+Tab reaches the disclosure. Tests:
+  `desktop/src/features/telemetry/TelemetryConsentPrompt.test.tsx` (footer
+  outside the scrolling body, disclosure closed by default, summary opens
+  without moving focus); recorded dry run
+  `desktop/scripts/telemetry-consent-dry-run.mjs` (100 checks across
+  1440×900, 1152×720, 1024×640, 360×680 and 360×560: in-viewport,
+  hit-test, raw mouse click, Enter/Tab/Escape, body-only scroll).
+  `desktop/bundle-budget.json` refreshed (`telemetryClient.css` 1.1 → 1.3 KB
+  gz; total gzip +0.0%).
 - **Packaging drift cleared and one canonical latency note.** `modules.manifest.json` and `docs/MODULES.md` now record Dirgha Guard 1.3.3 (tagged v1.3.3), Dirgha Scan 0.3.0 (package and Cargo workspace aligned; npm publish pending), Dirgha Computer Use 0.2.0, Dirgha Mail 0.1.1, Dirgha Health 0.2.2 and Dirgha Witness 0.1.0, with the PyPI name collisions (`hetu`, `abundance`, `savvy`) stated. `docs/compatibility/manifest-2026-12-27.json` records the tested combination. `docs/RELEASES.md` adds the separate-module install path, the module publish step and the record of the failed `v2.2.4`–`v2.2.7` publish runs. `bin/build-native.mjs` reads the version from `package.json` instead of a hardcoded 2.1.2. The `@dirgha/code` description now says the local scan engine is built in and the full Dirgha Scan engine is a separate module. `publish.yml` triggers on `v*` tags. `docs/validation/benchmarks/LATENCY.md` is the single canonical latency note: it separates the in-process `@dirgha/code` WASM gate (p50 7.57 µs allow, 7.61 µs deny) and TypeScript receipt verifier (p50 149.78 µs) from the in-process native Rust `lokahi-gate` microbenchmark (p50 0.581 µs), the subprocess per-decision row (p50 16.074 µs) and the end-to-end row, and states that no HTTP row is claimed.
 
 ### Added
+
+- **Standalone `dirgha` executable: one file to install on Windows, macOS and Linux.**
+  `scripts/build-standalone.mjs` builds a Node Single Executable Application
+  (`scripts/sea-launcher.cjs` plus a gzipped tar of the `npm pack` contents and
+  the production `node_modules`) and injects it into the Node binary with
+  `postject`, producing `dirgha-<version>-win32-x64.exe`,
+  `dirgha-<version>-darwin-arm64` and `dirgha-<version>-linux-x64` with
+  `.sha256` sidecars. On first run the launcher extracts the payload into
+  `~/.dirgha/cli/<version>` (override with `DIRGHA_CLI_CACHE_DIR`) and imports
+  `bin/dirgha.mjs` from there, so `node:sqlite`, the `lokahi_gate.wasm` gate,
+  MCP and the 29 built-in tools run on the real Node runtime with the normal
+  package layout. `.github/workflows/cli-standalone.yml` builds and
+  smoke-tests the executable on `windows-latest`, `macos-latest` and
+  `ubuntu-latest` (`scripts/smoke-standalone.mjs`: `--version`, `doctor --json`,
+  `--self-test`, `models list`, `demo`, `mcp --help`, an empty-`PATH` run and a
+  one-shot `ask` on a free model), and `publish.yml` calls it on `v*` tags so
+  the binaries are attached to the GitHub Release. `dirgha update --self` and
+  `/update` print the release asset to download when running from the
+  standalone executable instead of shelling out to npm. Docs: `README.md`,
+  `docs/windows-installation.md`, `docs/standalone-cli.md`. Tests:
+  `scripts/__tests__/standalone-cli.test.mjs`,
+  `src/cli/subcommands/__tests__/update-standalone.test.ts`.
 
 - **OPS-SLA-SHIELD: status page, synthetic SLO alerts, SLA schedule, IR
   comms runbook, on-call rota template, kill/restore drill and one

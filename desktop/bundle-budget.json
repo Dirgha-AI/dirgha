@@ -9,11 +9,11 @@
     "failPct": 10
   },
   "totals": {
-    "total_gz_bytes": 1612305,
-    "total_raw_bytes": 5884436,
+    "total_gz_bytes": 1612722,
+    "total_raw_bytes": 5886187,
     "file_count": 69,
-    "js_css_gz_bytes": 1515932,
-    "js_css_raw_bytes": 5781729,
+    "js_css_gz_bytes": 1516349,
+    "js_css_raw_bytes": 5783480,
     "js_css_file_count": 62,
     "asset_count": 60
   },
@@ -24,25 +24,25 @@
       "raw_bytes": 2522719,
       "gz_bytes": 639292,
       "files": [
-        "assets/LocalMonacoEditor-B3TkalH7.js"
+        "assets/LocalMonacoEditor-CbCqhNHF.js"
       ]
     },
     {
       "logical": "assets/tokens.js",
       "kind": "js",
-      "raw_bytes": 700671,
-      "gz_bytes": 208818,
+      "raw_bytes": 700736,
+      "gz_bytes": 208840,
       "files": [
-        "assets/tokens-vRFeaJ8f.js"
+        "assets/tokens-Bc2B2hSp.js"
       ]
     },
     {
       "logical": "assets/ManagementWorkspace.js",
       "kind": "js",
       "raw_bytes": 357931,
-      "gz_bytes": 88361,
+      "gz_bytes": 88366,
       "files": [
-        "assets/ManagementWorkspace-C-JrJLN7.js"
+        "assets/ManagementWorkspace-CQewkcBc.js"
       ]
     },
     {
@@ -69,7 +69,7 @@
       "raw_bytes": 225502,
       "gz_bytes": 68915,
       "files": [
-        "assets/SidePane-zZGX1oOj.js"
+        "assets/SidePane-tZSycRoL.js"
       ]
     },
     {
@@ -78,25 +78,25 @@
       "raw_bytes": 153568,
       "gz_bytes": 45205,
       "files": [
-        "assets/lib-DbOrmwO9.js"
+        "assets/lib-B3PcNQPf.js"
       ]
     },
     {
       "logical": "assets/SettingsDialog.js",
       "kind": "js",
       "raw_bytes": 153822,
-      "gz_bytes": 41391,
+      "gz_bytes": 41387,
       "files": [
-        "assets/SettingsDialog-D5VbjZ9_.js"
+        "assets/SettingsDialog-BVoXj8O5.js"
       ]
     },
     {
       "logical": "assets/i18n.zh-CN.js",
       "kind": "js",
-      "raw_bytes": 135278,
-      "gz_bytes": 39382,
+      "raw_bytes": 135407,
+      "gz_bytes": 39419,
       "files": [
-        "assets/i18n.zh-CN-BpkWAX2_.js"
+        "assets/i18n.zh-CN-BdXIbqJR.js"
       ]
     },
     {
@@ -112,9 +112,9 @@
       "logical": "assets/MarkdownRenderer.js",
       "kind": "js",
       "raw_bytes": 86973,
-      "gz_bytes": 27035,
+      "gz_bytes": 27037,
       "files": [
-        "assets/MarkdownRenderer-rxmlNF-0.js"
+        "assets/MarkdownRenderer-Kc_UROss.js"
       ]
     },
     {
@@ -123,7 +123,7 @@
       "raw_bytes": 76474,
       "gz_bytes": 24929,
       "files": [
-        "assets/CommandPalette-zTNWQDl2.js"
+        "assets/CommandPalette-DfPhljs-.js"
       ]
     },
     {
@@ -132,7 +132,7 @@
       "raw_bytes": 103950,
       "gz_bytes": 21807,
       "files": [
-        "assets/MarketplaceWorkspace-D4uuRFxL.js"
+        "assets/MarketplaceWorkspace-C11xpa3Y.js"
       ]
     },
     {
@@ -160,7 +160,7 @@
       "raw_bytes": 23653,
       "gz_bytes": 7676,
       "files": [
-        "assets/HandoffDialog-DH-wejjj.js"
+        "assets/HandoffDialog-CC4OTBuT.js"
       ]
     },
     {
@@ -185,9 +185,9 @@
       "logical": "assets/PluginsPage.js",
       "kind": "js",
       "raw_bytes": 18137,
-      "gz_bytes": 5134,
+      "gz_bytes": 5133,
       "files": [
-        "assets/PluginsPage-pwTS4tjs.js"
+        "assets/PluginsPage-CJbWfKxk.js"
       ]
     },
     {
@@ -196,16 +196,16 @@
       "raw_bytes": 13519,
       "gz_bytes": 4278,
       "files": [
-        "assets/NotificationInboxPage-ClQWOOB-.js"
+        "assets/NotificationInboxPage-Dfd2uMmL.js"
       ]
     },
     {
       "logical": "assets/LanesPage.js",
       "kind": "js",
       "raw_bytes": 13247,
-      "gz_bytes": 4240,
+      "gz_bytes": 4241,
       "files": [
-        "assets/LanesPage-CWkEliRY.js"
+        "assets/LanesPage-Bs13M17j.js"
       ]
     },
     {
@@ -223,7 +223,7 @@
       "raw_bytes": 13825,
       "gz_bytes": 3297,
       "files": [
-        "assets/window-BheKeCPx.js"
+        "assets/window-CuDW6HAt.js"
       ]
     },
     {
@@ -239,45 +239,45 @@
       "logical": "assets/GitPanel.js",
       "kind": "js",
       "raw_bytes": 9459,
-      "gz_bytes": 2814,
+      "gz_bytes": 2811,
       "files": [
-        "assets/GitPanel-B5WjFZZe.js"
+        "assets/GitPanel-69mpn_I7.js"
       ]
     },
     {
       "logical": "assets/telemetryClient.js",
       "kind": "js",
-      "raw_bytes": 6776,
-      "gz_bytes": 2686,
+      "raw_bytes": 6966,
+      "gz_bytes": 2741,
       "files": [
-        "assets/telemetryClient-DcnD9R8R.js"
+        "assets/telemetryClient-DQHVtXew.js"
       ]
     },
     {
       "logical": "assets/keybinding.js",
       "kind": "js",
       "raw_bytes": 7122,
-      "gz_bytes": 2643,
+      "gz_bytes": 2644,
       "files": [
-        "assets/keybinding-DW6AgQUI.js"
+        "assets/keybinding-D61HmXot.js"
       ]
     },
     {
       "logical": "assets/WorkflowComposer.js",
       "kind": "js",
       "raw_bytes": 6050,
-      "gz_bytes": 2245,
+      "gz_bytes": 2246,
       "files": [
-        "assets/WorkflowComposer-BMKtHLxN.js"
+        "assets/WorkflowComposer-BI3YYJGv.js"
       ]
     },
     {
       "logical": "assets/webMain.js",
       "kind": "js",
       "raw_bytes": 5040,
-      "gz_bytes": 2130,
+      "gz_bytes": 2128,
       "files": [
-        "assets/webMain-DWYwNYD4.js"
+        "assets/webMain-2KcUWdFM.js"
       ]
     },
     {
@@ -286,7 +286,7 @@
       "raw_bytes": 5078,
       "gz_bytes": 2125,
       "files": [
-        "assets/typescript-XVAnPDSj.js"
+        "assets/typescript-CCa9SHxO.js"
       ]
     },
     {
@@ -311,9 +311,9 @@
       "logical": "assets/IssuesPage.js",
       "kind": "js",
       "raw_bytes": 4291,
-      "gz_bytes": 1630,
+      "gz_bytes": 1628,
       "files": [
-        "assets/IssuesPage-Boy8My3I.js"
+        "assets/IssuesPage-DWqnOYIM.js"
       ]
     },
     {
@@ -322,7 +322,7 @@
       "raw_bytes": 3828,
       "gz_bytes": 1619,
       "files": [
-        "assets/python-xILsjSsd.js"
+        "assets/python-CTebXAsd.js"
       ]
     },
     {
@@ -338,9 +338,9 @@
       "logical": "assets/yaml.js",
       "kind": "js",
       "raw_bytes": 3916,
-      "gz_bytes": 1495,
+      "gz_bytes": 1494,
       "files": [
-        "assets/yaml-C42buc6-.js"
+        "assets/yaml-BetBYTe9.js"
       ]
     },
     {
@@ -349,7 +349,7 @@
       "raw_bytes": 2990,
       "gz_bytes": 1452,
       "files": [
-        "assets/index-DhEyYS4M.js"
+        "assets/index-BMOvVZyo.js"
       ]
     },
     {
@@ -365,18 +365,27 @@
       "logical": "assets/webviewWindow.js",
       "kind": "js",
       "raw_bytes": 4877,
-      "gz_bytes": 1412,
+      "gz_bytes": 1414,
       "files": [
-        "assets/webviewWindow-DtNA-vS7.js"
+        "assets/webviewWindow-4v04hERY.js"
+      ]
+    },
+    {
+      "logical": "assets/desktopMain.js",
+      "kind": "js",
+      "raw_bytes": 3102,
+      "gz_bytes": 1410,
+      "files": [
+        "assets/desktopMain-fbxHyLam.js"
       ]
     },
     {
       "logical": "assets/html.js",
       "kind": "js",
       "raw_bytes": 4899,
-      "gz_bytes": 1361,
+      "gz_bytes": 1359,
       "files": [
-        "assets/html-B5T-AdoR.js"
+        "assets/html-Oy0FM4IE.js"
       ]
     },
     {
@@ -386,6 +395,15 @@
       "gz_bytes": 1344,
       "files": [
         "assets/markdown-Cimd5fb3.js"
+      ]
+    },
+    {
+      "logical": "assets/telemetryClient.css",
+      "kind": "css",
+      "raw_bytes": 4920,
+      "gz_bytes": 1331,
+      "files": [
+        "assets/telemetryClient-ZfPAejeF.css"
       ]
     },
     {
@@ -407,30 +425,12 @@
       ]
     },
     {
-      "logical": "assets/desktopMain.js",
-      "kind": "js",
-      "raw_bytes": 2709,
-      "gz_bytes": 1308,
-      "files": [
-        "assets/desktopMain-BRuTOkTZ.js"
-      ]
-    },
-    {
       "logical": "assets/GitPanel.css",
       "kind": "css",
       "raw_bytes": 4244,
       "gz_bytes": 1227,
       "files": [
         "assets/GitPanel-DCeW74z8.css"
-      ]
-    },
-    {
-      "logical": "assets/telemetryClient.css",
-      "kind": "css",
-      "raw_bytes": 3946,
-      "gz_bytes": 1116,
-      "files": [
-        "assets/telemetryClient-DCPAHxas.css"
       ]
     },
     {
@@ -466,8 +466,8 @@
       "raw_bytes": 1308,
       "gz_bytes": 677,
       "files": [
-        "assets/dist-js-D7HEul0M.js",
-        "assets/dist-js-erzErqoC.js"
+        "assets/dist-js-3gVpoz2s.js",
+        "assets/dist-js-jpRt2mwC.js"
       ]
     },
     {
@@ -510,54 +510,54 @@
       "logical": "assets/javascript.js",
       "kind": "js",
       "raw_bytes": 688,
-      "gz_bytes": 411,
+      "gz_bytes": 412,
       "files": [
-        "assets/javascript-Br5yKghF.js"
+        "assets/javascript-DLjEJSCi.js"
       ]
     },
     {
       "logical": "assets/shield-question.js",
       "kind": "js",
       "raw_bytes": 374,
-      "gz_bytes": 272,
+      "gz_bytes": 270,
       "files": [
-        "assets/shield-question-drtT_zjh.js"
+        "assets/shield-question-6_NHAjxC.js"
       ]
     },
     {
       "logical": "assets/download.js",
       "kind": "js",
       "raw_bytes": 253,
-      "gz_bytes": 213,
+      "gz_bytes": 212,
       "files": [
-        "assets/download-B-8Rr1xc.js"
+        "assets/download-dRUunPHh.js"
       ]
     },
     {
       "logical": "assets/upload.js",
       "kind": "js",
       "raw_bytes": 248,
-      "gz_bytes": 211,
+      "gz_bytes": 209,
       "files": [
-        "assets/upload-B1Lqm_rB.js"
+        "assets/upload-Cx79ZleG.js"
       ]
     },
     {
       "logical": "assets/copy.js",
       "kind": "js",
       "raw_bytes": 227,
-      "gz_bytes": 205,
+      "gz_bytes": 199,
       "files": [
-        "assets/copy-BeJurZmT.js"
+        "assets/copy-DFT5F-8R.js"
       ]
     },
     {
       "logical": "assets/useSystemDarkMode.js",
       "kind": "js",
       "raw_bytes": 106,
-      "gz_bytes": 120,
+      "gz_bytes": 119,
       "files": [
-        "assets/useSystemDarkMode-DmiskdvA.js"
+        "assets/useSystemDarkMode-C6hglmTb.js"
       ]
     }
   ]
