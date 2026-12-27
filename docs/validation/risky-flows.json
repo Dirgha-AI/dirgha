@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 245,
-    "riskyFlows": 131,
+    "scannedFiles": 246,
+    "riskyFlows": 132,
     "dryRunCovered": 11,
-    "acceptedRisk": 120,
-    "acceptedRiskFromDefaults": 98,
+    "acceptedRisk": 121,
+    "acceptedRiskFromDefaults": 99,
     "unclassified": 0
   },
   "flows": [
@@ -476,6 +476,19 @@
         "mutation"
       ],
       "entryPoint": "policy.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:pr-fix",
+      "file": "src/cli/subcommands/pr-fix.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "pr-fix.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
