@@ -21,6 +21,30 @@ curl -fsS http://localhost:8080/v1/models   >/dev/null && echo "llama.cpp reacha
 
 The trade-off: smaller open-weight models are usually 1–2 quality tiers below GPT-5 / Claude Opus / Gemini 2.5 Pro on hard reasoning. For routine code edits, refactors, and tool calls, a 7B–14B parameter model run locally is excellent.
 
+## Desktop app: one-click local setup
+
+Dirgha Desktop does the local setup for you. Open **Settings → Models** and use
+the **Run a model on this computer** card:
+
+1. It checks the machine (RAM, cores, GPU) and probes Ollama on
+   `127.0.0.1:11434`, llama.cpp on `127.0.0.1:8080` and LM Studio on
+   `127.0.0.1:1234`.
+2. It recommends the strongest model that fits comfortably — `qwen2.5-coder:7b`
+   on a 16 GB machine, `llama3.2:3b` on 8 GB, `qwen2.5:14b` on 32 GB — and
+   lists every other model that fits in the picker.
+3. **Download & connect** pulls the model through Ollama with a progress bar
+   (Cancel stops it), saves the connection, verifies it and makes it the
+   default agent model. The card then reports **Local model ready** and the
+   model runs offline.
+
+If Ollama is not installed the card opens the Ollama download page and
+re-checks when you come back; if it is installed but stopped it shows
+`ollama serve`; if llama.cpp or LM Studio is already serving a model it offers
+to connect that instead; and on a machine below the smallest model it points
+to a cloud key instead. The probes and the download run in the native process
+(`desktop/src-tauri/src/local_models.rs`) because the webview cannot call
+loopback directly.
+
 ## Quick start — Ollama
 
 ```bash
