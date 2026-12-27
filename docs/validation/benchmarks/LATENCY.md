@@ -44,4 +44,4 @@ npm run build
 node scripts/bench-safety.mjs --json --out docs/validation/benchmarks/bench-safety-$(date +%F).json
 ```
 
-The OversightBench rows come from the Phase 1 smoke run recorded in the private `Dirgha-AI/oversight-bench` repository (`results/phase1-smoke/report.md` and `report.json`).
+The OversightBench rows come from the Phase 1 smoke run; its report is an untracked handoff artifact (`~/.capy/artifacts/captain-dirgha-mission/handoffs/SANC-273/results/phase1-smoke/report.md`), not committed to the `Dirgha-AI/oversight-bench` repository, which ignores `results/`.

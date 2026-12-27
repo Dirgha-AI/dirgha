@@ -43,8 +43,8 @@ always carries its `source` and `verifiedAt` date. No module version drift is
 recorded as of 27 December 2026: Dirgha Guard 1.3.3 is tagged v1.3.3, and
 Dirgha Scan 0.3.0 agrees across `package.json`, `Cargo.toml` and the
 compatibility manifest. PyPI names `hetu`, `abundance` and `savvy` belong to
-unrelated packages; Dirgha publishes only under `dirgha-*` names or scoped npm
-names. The tested combination lives in
+unrelated packages; Dirgha publishes under its own names (`dirgha-*`, `lokahi`) or
+scoped npm names. The tested combination lives in
 [`docs/compatibility/README.md`](compatibility/README.md).
 
 How these modules compose is a separate question from what is installed:

@@ -34,6 +34,6 @@ Never move a published tag to reconcile versions. Cut a new patch release.
 
 ## What this matrix does not prove
 
-- Arniko and Lokahi external compatibility is not claimed by this manifest; their versions are aligned and tagged, but the cross-product matrix was not re-run.
+- Arniko and Lokahi external compatibility is not claimed by this manifest; Lokahi is tagged v1.3.3 and Arniko is version-aligned at 0.3.0 with the tag prepared, but the cross-product matrix was not re-run.
 - Abundance live settlement is not exercised by the Dirgha demo or mock billing.
 - No HA or multi-tenant isolation claim is made.
