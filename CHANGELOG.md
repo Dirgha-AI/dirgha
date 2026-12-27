@@ -4,6 +4,51 @@
 
 ### Added
 
+- **Trace-Safety G4: incident case, append-only signed timeline, per-regime deadline engine and escaped DORA report pack drafts.**
+  `src/evidence/incident.ts` adds `evidence.incident/1` (release/model/
+  environment, trigger and awareness/detection/occurrence times, owner,
+  evidence refs, structured DORA Art. 18 / 2024/1772 impact, unknowns, root
+  cause, prevention actions, notification records, per-regime classification
+  history and a signed `timelineHead`) and
+  `evidence.incident-timeline-event/1` (Ed25519-signed events chained by
+  `previousEventHash`/`eventHash` and bound into the signed case, so
+  truncation, reordering or tampering fails offline). `classifyIncident`
+  records independent DORA, GDPR, NIS2/BSIG, CRA and AI Act decisions with
+  regime-specific requirements (DORA 2024/1772 criteria, CRA vulnerability vs
+  incident track, AI Act 2/10/15-day category).
+  `computeIncidentDeadlines` computes separate clocks per regime with exact
+  citations: DORA RTS (EU) 2025/301 Art. 5 (initial no later than 4h after
+  major classification and 24h after awareness, with the Art. 5(2) 4h rule
+  for later classification; intermediate 72h after the initial notification
+  submission; updated intermediate on recovery; final one month after the
+  intermediate/latest updated intermediate; optional Art. 5(4)–(6) weekend/
+  bank-holiday extension with per-stage eligibility and excluded stages for
+  the Art. 5(5)/(6) carve-outs, applied to the operative deadline status,
+  warnings and draft deadline line), GDPR Art. 33(1) 72h, BSIG §32(1) /
+  NIS2 Art. 23(4) 24h/72h/one month, CRA Art. 14(2)/(4) 24h/72h plus 14 days
+  after a remedy is available (vulnerability) or one month after the 72h
+  notification (incident), and AI Act Art. 73(2)–(4) 15/2/10 days (with the
+  Art. 73(4) immediate-notification wording for death).
+  `buildIncidentReportPack` produces `evidence.incident-report-pack/1`
+  initial/intermediate/final DORA drafts aligned with ITS (EU) 2025/302
+  Annex I, always `status: "DRAFT"` and `externalFiling: false`, preserving
+  unknowns (missing or explicitly unknown required fields prevent
+  `complete`), requiring a confirmed root cause and prevention actions for
+  the final report, recording the `reportContext` and `doraExtension` inputs
+  used for the deadline, and escaping every dynamic value in the plain-text
+  and HTML drafts. `src/evidence/incident-verify.ts` adds offline verification
+  (`evidence.incident-verification/1`) with separate `verified` and
+  `complete`, deadline warnings, notification stage/ordering checks, signed
+  pack context/extension comparison, optional signing-time key validity, and
+  `legal_conformance` always `NOT_ASSESSED`. `dirgha evidence incident
+  verify|deadlines|report` adds the CLI with `--dora-extension*` and
+  `--key-validity-at-signing` flags. Deterministic fixtures live under
+  `src/evidence/fixtures/trace-safety-g4/`; tests are in
+  `src/evidence/__tests__/incident.test.ts` and
+  `src/cli/subcommands/__tests__/evidence-g4.test.ts`; docs are in
+  `docs/evidence-trace-safety-g4.md`. No automatic external filing and no
+  network calls.
+
 - **Trace-Safety G3: deployed-instance receipt, rollback/kill receipt and signed externally anchored head.**
   `src/evidence/deployment-receipt.ts` adds three Ed25519-signed envelopes
   over RFC 8785 canonical JSON: `evidence.deployment/1` binds the exact

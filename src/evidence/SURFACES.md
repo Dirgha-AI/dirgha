@@ -209,6 +209,29 @@ the divergences are documented limitations, not silent gaps.
   does not replace the canonical receipt or the release dossier envelope.
   Docs: `docs/evidence-authority.md`.
 
+## 10. Trace-Safety G4 incident case, timeline and DORA report pack
+
+- Code: `src/evidence/incident.ts` (case/timeline schemas, classification,
+  per-regime deadline engine, DORA report pack drafts and escaping) and
+  `src/evidence/incident-verify.ts` (offline verifier and text rendering).
+- Records: `evidence.incident/1` (release/model/environment, trigger, owner,
+  evidence refs, impact, unknowns, root cause, prevention actions,
+  notifications, per-regime classification history and `timelineHead`),
+  `evidence.incident-timeline-event/1` (signed append-only events chained by
+  `previousEventHash`/`eventHash`), `evidence.incident-report-pack/1`
+  (initial/intermediate/final DORA drafts, always `DRAFT` and
+  `externalFiling: false`) and `evidence.incident-verification/1`.
+- Verification: Ed25519 over RFC 8785 canonical JSON, trust-store key
+  validity at verification time, timeline sequence/link/hash/head binding,
+  classification consistency, trigger ordering, unknown preservation,
+  escaped draft text/HTML recomputation and deadline binding.
+  `legal_conformance` stays `NOT_ASSESSED`, `externalFiling` stays `false`
+  and `trustedTime` stays `false`; no network calls and no automatic filing.
+- vs canonical: the incident case and report pack are parallel records that
+  reference canonical receipts, release dossiers and G3 receipts by digest;
+  they do not replace the canonical receipt or prove legal conformance.
+  Docs: `docs/evidence-trace-safety-g4.md`.
+
 ## Known limitations (accepted, documented)
 
 1. Four verdict vocabularies coexist (`DENY` canonical, `REFUSE` in the
