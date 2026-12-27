@@ -21,7 +21,8 @@ $version = "2.2.8"   # the release you are installing
 $dir = "$env:LOCALAPPDATA\Programs\dirgha"
 New-Item -ItemType Directory -Force $dir | Out-Null
 Invoke-WebRequest "https://github.com/Dirgha-AI/dirgha/releases/download/v$version/dirgha-$version-win32-x64.exe" -OutFile "$dir\dirgha.exe"
-[Environment]::SetEnvironmentVariable("Path", "$env:Path;$dir", "User")
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if ($userPath -notlike "*$dir*") { [Environment]::SetEnvironmentVariable("Path", "$userPath;$dir", "User") }
 ```
 
 **macOS and Linux.** Download the asset for your platform, make it executable, and put it on your `PATH`:

@@ -140,13 +140,26 @@ export function collectFiles(root, options = {}) {
   return files;
 }
 
-function npmCommand() {
-  return process.platform === "win32" ? "npm.cmd" : "npm";
+function npmCliPath(script = "npm-cli.js") {
+  const nodeDir = dirname(process.execPath);
+  const candidates = [
+    join(nodeDir, "node_modules", "npm", "bin", script),
+    join(nodeDir, "..", "lib", "node_modules", "npm", "bin", script),
+  ];
+  return candidates.find((candidate) => existsSync(candidate)) ?? null;
 }
 
 function runNpm(args, cwd) {
+  const cli = npmCliPath();
+  if (cli) {
+    return execFileSync(process.execPath, [cli, ...args], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  }
   const isWindows = process.platform === "win32";
-  return execFileSync(npmCommand(), args, {
+  return execFileSync(isWindows ? "npm.cmd" : "npm", args, {
     cwd,
     encoding: "utf8",
     shell: isWindows,
@@ -253,10 +266,17 @@ function findSigntool() {
 }
 
 function runPostject(outputPath, blobPath, platform) {
-  const args = ["--yes", POSTJECT_SPEC, outputPath, "NODE_SEA_BLOB", blobPath, "--sentinel-fuse", SEA_FUSE];
+  const args = [outputPath, "NODE_SEA_BLOB", blobPath, "--sentinel-fuse", SEA_FUSE];
   if (platform === "darwin") args.push("--macho-segment-name", "NODE_SEA");
+  const npxCli = npmCliPath("npx-cli.js");
+  if (npxCli) {
+    execFileSync(process.execPath, [npxCli, "--yes", POSTJECT_SPEC, ...args], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return;
+  }
   const isWindows = platform === "win32";
-  execFileSync(isWindows ? "npx.cmd" : "npx", args, {
+  execFileSync(isWindows ? "npx.cmd" : "npx", ["--yes", POSTJECT_SPEC, ...args], {
     stdio: ["ignore", "pipe", "pipe"],
     shell: isWindows,
   });

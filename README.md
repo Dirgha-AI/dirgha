@@ -40,7 +40,8 @@ $version = "2.2.8"   # the release you are installing
 $dir = "$env:LOCALAPPDATA\Programs\dirgha"
 New-Item -ItemType Directory -Force $dir | Out-Null
 Invoke-WebRequest "https://github.com/Dirgha-AI/dirgha/releases/download/v$version/dirgha-$version-win32-x64.exe" -OutFile "$dir\dirgha.exe"
-[Environment]::SetEnvironmentVariable("Path", "$env:Path;$dir", "User")
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if ($userPath -notlike "*$dir*") { [Environment]::SetEnvironmentVariable("Path", "$userPath;$dir", "User") }
 ```
 
 Open a new terminal and run `dirgha doctor`. macOS (`dirgha-<version>-darwin-arm64`) and Linux (`dirgha-<version>-linux-x64`) builds are attached to the same release; `chmod +x` the file and put it on your `PATH`. The desktop app uses `dirgha.exe` on `PATH` when it is present. Details, including what the executable embeds and how to build it, are in [docs/standalone-cli.md](docs/standalone-cli.md).
