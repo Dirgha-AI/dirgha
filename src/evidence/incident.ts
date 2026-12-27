@@ -83,6 +83,14 @@ export type IncidentClassificationSeverity = (typeof INCIDENT_CLASSIFICATION_SEV
 export const INCIDENT_REPORT_STAGES = ["initial", "intermediate", "final"] as const;
 export type IncidentReportStage = (typeof INCIDENT_REPORT_STAGES)[number];
 
+export const INCIDENT_NOTIFICATION_STAGES: Record<IncidentRegime, readonly string[]> = {
+  DORA: ["initial", "intermediate", "updated_intermediate", "final"],
+  GDPR: ["authority_notification", "data_subject_notification", "processor_to_controller"],
+  NIS2_BSIG: ["early_warning", "notification_72h", "final", "interim"],
+  CRA: ["early_warning", "notification_72h", "final"],
+  AI_ACT: ["serious_incident_notification", "initial_report", "complete_report"],
+};
+
 export const INCIDENT_TIMELINE_KINDS = [
   "detection",
   "awareness",
@@ -472,12 +480,31 @@ export interface IncidentDeadline {
   note?: string;
 }
 
+export interface DoraExtensionEligibility {
+  initial?: boolean;
+  intermediate?: boolean;
+  final?: boolean;
+}
+
 export interface DoraExtensionOptions {
-  /** True only when the reporting entity may use RTS 2025/301 Art. 5(4)–(6). */
-  eligible: boolean;
+  /**
+   * Whether the reporting entity may use RTS 2025/301 Art. 5(4)–(6). A
+   * boolean applies to every stage; an object sets eligibility per stage
+   * (`initial`, `intermediate` — including updated intermediate — and
+   * `final`), so Art. 5(5)/(6) carve-outs (for example credit institutions
+   * excluded from the extension for initial and intermediate reports but not
+   * the final report) are representable. Missing object keys default false.
+   */
+  eligible: boolean | DoraExtensionEligibility;
+  /** Stages excluded from the extension (Art. 5(5)/(6)); overrides `eligible`. */
+  excludedStages?: IncidentReportStage[];
   /** YYYY-MM-DD bank holidays in the reporting entity's Member State. */
   holidays?: string[];
-  /** Reporting entity's UTC offset in minutes (e.g. 60 for CET); default 0. */
+  /**
+   * Reporting entity's fixed UTC offset in minutes (e.g. 60 for CET); default
+   * 0. A single offset cannot represent a DST transition across the weekend;
+   * supply the offset applicable to the next working day's noon.
+   */
   utcOffsetMinutes?: number;
 }
 
@@ -538,6 +565,7 @@ export interface IncidentReportPack {
   externalFiling: false;
   legal_conformance: typeof LEGAL_CONFORMANCE;
   reportContext: DoraReportContext;
+  doraExtension: DoraExtensionOptions | null;
   deadline: IncidentDeadline | null;
   fields: IncidentReportField[];
   unknowns: IncidentUnknown[];
@@ -984,10 +1012,17 @@ function normalizeNotifications(value: unknown, locator: string): IncidentNotifi
     const id = checkString(obj.id, `${itemLocator}.id`);
     if (seen.has(id)) throw new ReleaseInputError(`duplicate notification id: ${id}`);
     seen.add(id);
+    const regime = checkEnum(obj.regime, INCIDENT_REGIMES, `${itemLocator}.regime`);
+    const stage = checkString(obj.stage, `${itemLocator}.stage`);
+    if (!INCIDENT_NOTIFICATION_STAGES[regime].includes(stage)) {
+      throw new ReleaseInputError(
+        `${itemLocator}.stage must be one of ${INCIDENT_NOTIFICATION_STAGES[regime].join(", ")} for ${regime}`,
+      );
+    }
     const record: IncidentNotificationRecord = {
       id,
-      regime: checkEnum(obj.regime, INCIDENT_REGIMES, `${itemLocator}.regime`),
-      stage: checkString(obj.stage, `${itemLocator}.stage`),
+      regime,
+      stage,
       submittedAt: checkNullableTimestamp(obj.submittedAt, `${itemLocator}.submittedAt`),
     };
     if ("recipient" in obj && obj.recipient !== undefined) {
@@ -1642,22 +1677,57 @@ export function addMonthsUtc(iso: string, months: number): string {
   return formatInstant(result);
 }
 
-function validateDoraExtension(value: unknown): DoraExtensionOptions | undefined {
-  if (value === undefined) return undefined;
-  const obj = checkObject(value, "doraExtension");
-  checkFields(obj, ["eligible"], ["holidays", "utcOffsetMinutes"], "doraExtension");
-  const eligible = checkBoolean(obj.eligible, "doraExtension.eligible");
+/** Validate and normalize DORA extension options (RTS 2025/301 Art. 5(4)–(6)). */
+export function parseDoraExtensionOptions(
+  value: unknown,
+  locator = "doraExtension",
+): DoraExtensionOptions {
+  const obj = checkObject(value, locator);
+  checkFields(obj, ["eligible"], ["excludedStages", "holidays", "utcOffsetMinutes"], locator);
+  let eligible: boolean | DoraExtensionEligibility;
+  if (typeof obj.eligible === "boolean") {
+    eligible = obj.eligible;
+  } else {
+    const eligibility = checkObject(obj.eligible, `${locator}.eligible`);
+    checkFields(eligibility, [], ["initial", "intermediate", "final"], `${locator}.eligible`);
+    eligible = {
+      initial:
+        eligibility.initial === undefined
+          ? false
+          : checkBoolean(eligibility.initial, `${locator}.eligible.initial`),
+      intermediate:
+        eligibility.intermediate === undefined
+          ? false
+          : checkBoolean(eligibility.intermediate, `${locator}.eligible.intermediate`),
+      final:
+        eligibility.final === undefined
+          ? false
+          : checkBoolean(eligibility.final, `${locator}.eligible.final`),
+    };
+  }
   const extension: DoraExtensionOptions = { eligible };
+  if ("excludedStages" in obj && obj.excludedStages !== undefined) {
+    if (!Array.isArray(obj.excludedStages)) {
+      throw new ReleaseInputError(`${locator}.excludedStages must be an array`);
+    }
+    const stages = checkStringArray(obj.excludedStages, `${locator}.excludedStages`);
+    for (const stage of stages) {
+      if (!(INCIDENT_REPORT_STAGES as readonly string[]).includes(stage)) {
+        throw new ReleaseInputError(
+          `${locator}.excludedStages contains unsupported stage: ${stage}`,
+        );
+      }
+    }
+    extension.excludedStages = stages as IncidentReportStage[];
+  }
   if ("holidays" in obj && obj.holidays !== undefined) {
     if (!Array.isArray(obj.holidays)) {
-      throw new ReleaseInputError("doraExtension.holidays must be an array");
+      throw new ReleaseInputError(`${locator}.holidays must be an array`);
     }
     const holidays = obj.holidays.map((entry, index) => {
-      const day = checkString(entry, `doraExtension.holidays[${index}]`);
+      const day = checkString(entry, `${locator}.holidays[${index}]`);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
-        throw new ReleaseInputError(
-          `doraExtension.holidays[${index}] must be a YYYY-MM-DD date`,
-        );
+        throw new ReleaseInputError(`${locator}.holidays[${index}] must be a YYYY-MM-DD date`);
       }
       return day;
     });
@@ -1671,12 +1741,32 @@ function validateDoraExtension(value: unknown): DoraExtensionOptions | undefined
       obj.utcOffsetMinutes > 840
     ) {
       throw new ReleaseInputError(
-        "doraExtension.utcOffsetMinutes must be an integer between -720 and 840",
+        `${locator}.utcOffsetMinutes must be an integer between -720 and 840`,
       );
     }
     extension.utcOffsetMinutes = obj.utcOffsetMinutes;
   }
   return extension;
+}
+
+function validateDoraExtension(value: unknown): DoraExtensionOptions | undefined {
+  if (value === undefined) return undefined;
+  return parseDoraExtensionOptions(value);
+}
+
+function doraExtensionStage(stage: string): IncidentReportStage | null {
+  if (stage === "initial") return "initial";
+  if (stage === "intermediate" || stage === "updated_intermediate") return "intermediate";
+  if (stage === "final") return "final";
+  return null;
+}
+
+function doraStageEligible(extension: DoraExtensionOptions, stage: string): boolean {
+  const mapped = doraExtensionStage(stage);
+  if (mapped === null) return false;
+  if (extension.excludedStages?.includes(mapped)) return false;
+  if (typeof extension.eligible === "boolean") return extension.eligible;
+  return extension.eligible[mapped] === true;
 }
 
 function doraExtendedDueAt(dueAt: string, extension: DoraExtensionOptions): string | null {
@@ -1730,7 +1820,15 @@ function buildDeadline(
   } else if (spec.dueAt === null) {
     status = spec.awaitingTrigger ? "AWAITING_TRIGGER" : "UNKNOWN";
   } else {
-    const dueMs = timestampMs(spec.dueAt);
+    if (
+      spec.regime === "DORA" &&
+      doraExtension !== undefined &&
+      doraStageEligible(doraExtension, spec.stage)
+    ) {
+      extendedDueAt = doraExtendedDueAt(spec.dueAt, doraExtension);
+    }
+    const effectiveDueAt = extendedDueAt ?? spec.dueAt;
+    const dueMs = timestampMs(effectiveDueAt);
     const anchorMs = spec.anchorAt ? timestampMs(spec.anchorAt) : dueMs;
     const windowMs = Math.max(0, dueMs - anchorMs);
     const leadMs = Math.min(24 * HOUR_MS, Math.max(HOUR_MS, Math.floor(windowMs / 4)));
@@ -1745,9 +1843,6 @@ function buildDeadline(
       status = "DUE";
     } else {
       status = "PENDING";
-    }
-    if (spec.regime === "DORA" && doraExtension?.eligible) {
-      extendedDueAt = doraExtendedDueAt(spec.dueAt, doraExtension);
     }
   }
   return {
@@ -2154,7 +2249,7 @@ export function computeIncidentDeadlines(
               : "AI Act Art. 73(2)",
         rule:
           category === "DEATH"
-            ? "Not later than 10 days after becoming aware of the serious incident (death of a person)."
+            ? "Immediately after the provider or deployer has established, or as soon as it suspects, a causal relationship between the high-risk AI system and the serious incident, and in any event not later than 10 days after becoming aware of the serious incident (death of a person)."
             : category === "WIDESPREAD_OR_CRITICAL_INFRASTRUCTURE"
               ? "Immediately and not later than two days after becoming aware (widespread infringement or serious incident affecting critical infrastructure)."
               : "Immediately after establishing a causal link or reasonable likelihood, and in any event not later than 15 days after becoming aware.",
@@ -2918,11 +3013,18 @@ function stageLabel(stage: IncidentReportStage): string {
       : "Final report";
 }
 
+function formatDeadlineLine(deadline: IncidentDeadline | null): string {
+  if (deadline === null) return "not applicable / not computed";
+  const due = deadline.dueAt ? escapeIncidentReportText(deadline.dueAt) : "unknown";
+  const extended = deadline.extendedDueAt
+    ? ` (extended: ${escapeIncidentReportText(deadline.extendedDueAt)})`
+    : "";
+  return `${escapeIncidentReportText(deadline.label)} — due ${due}${extended} (${deadline.status}; ${escapeIncidentReportText(deadline.citation)})`;
+}
+
 /** Render the escaped plain-text draft report. Every dynamic value is escaped. */
 export function renderIncidentReportDraftText(pack: IncidentReportPack): string {
-  const deadlineLine = pack.deadline
-    ? `${escapeIncidentReportText(pack.deadline.label)} — due ${pack.deadline.dueAt ? escapeIncidentReportText(pack.deadline.dueAt) : "unknown"} (${pack.deadline.status}; ${escapeIncidentReportText(pack.deadline.citation)})`
-    : "not applicable / not computed";
+  const deadlineLine = formatDeadlineLine(pack.deadline);
   const lines = [
     "DRAFT — NOT FILED — legal_conformance: NOT_ASSESSED",
     `DORA major ICT incident report pack — ${stageLabel(pack.stage)}`,
@@ -2975,9 +3077,7 @@ export function renderIncidentReportDraftHtml(pack: IncidentReportPack): string 
               `<li>${e(unknown.field)}: ${e(unknown.reason)}${unknown.owner ? ` (owner: ${e(unknown.owner)})` : ""}${unknown.dueAt ? ` (due: ${e(unknown.dueAt)})` : ""}</li>`,
           )
           .join("\n");
-  const deadline = pack.deadline
-    ? `${e(pack.deadline.label)} — due ${pack.deadline.dueAt ? e(pack.deadline.dueAt) : "unknown"} (${e(pack.deadline.status)}; ${e(pack.deadline.citation)})`
-    : "not applicable / not computed";
+  const deadline = formatDeadlineLine(pack.deadline);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -3103,6 +3203,7 @@ export function parseIncidentReportPack(data: unknown): IncidentReportPack {
       "externalFiling",
       "legal_conformance",
       "reportContext",
+      "doraExtension",
       "deadline",
       "fields",
       "unknowns",
@@ -3139,6 +3240,10 @@ export function parseIncidentReportPack(data: unknown): IncidentReportPack {
     externalFiling: false,
     legal_conformance: LEGAL_CONFORMANCE,
     reportContext: parseDoraReportContext(obj.reportContext, "report pack.reportContext"),
+    doraExtension:
+      obj.doraExtension === null
+        ? null
+        : parseDoraExtensionOptions(obj.doraExtension, "report pack.doraExtension"),
     deadline:
       obj.deadline === null ? null : parseDeadline(obj.deadline, "report pack.deadline"),
     fields: obj.fields.map((entry, index) =>
@@ -3169,9 +3274,13 @@ export function buildIncidentReportPack(
     options.generatedAt ?? formatInstant(nowMs),
     "generatedAt",
   );
+  const doraExtension =
+    options.doraExtension === undefined
+      ? undefined
+      : parseDoraExtensionOptions(options.doraExtension);
   const deadlines = computeIncidentDeadlines(incident, {
     now: options.now,
-    doraExtension: options.doraExtension,
+    doraExtension,
   });
   const deadline = deadlines.find((entry) => entry.regime === "DORA" && entry.stage === stage) ?? null;
   const fields = deriveDoraReportFields(incident, stage, context);
@@ -3185,6 +3294,7 @@ export function buildIncidentReportPack(
     externalFiling: false,
     legal_conformance: LEGAL_CONFORMANCE,
     reportContext: context,
+    doraExtension: doraExtension ?? null,
     deadline,
     fields,
     unknowns: structuredClone(incident.unknowns),

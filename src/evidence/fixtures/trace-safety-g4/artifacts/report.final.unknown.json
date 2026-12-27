@@ -30,6 +30,7 @@
     "authorityIncidentReference": null,
     "competentAuthority": "BaFin (fixture)"
   },
+  "doraExtension": null,
   "deadline": {
     "id": "DORA:final",
     "regime": "DORA",
@@ -299,6 +300,6 @@
   "signature": {
     "alg": "Ed25519",
     "kid": "incident-report-2026",
-    "value": "lPEoHcuhokbGsuLir6Olg_J_Qks2-KGMtfRuibTEh7M48_WOiSl0mN97YhK2IaugPkh3sjikNpzWW2JZUvWMDQ"
+    "value": "QN_FuVk2BZN3dI9yyPdwCHkkJrSH6OjHArIUxLfTzGKazVQZWOvapkfGq0OCrhX4pyIjcB2Mnk5tQLdlVZa9DQ"
   }
 }

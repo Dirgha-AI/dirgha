@@ -22,21 +22,27 @@
   for later classification; intermediate 72h after the initial notification
   submission; updated intermediate on recovery; final one month after the
   intermediate/latest updated intermediate; optional Art. 5(4)–(6) weekend/
-  bank-holiday extension), GDPR Art. 33(1) 72h, BSIG §32(1) / NIS2 Art.
-  23(4) 24h/72h/one month, CRA Art. 14(2)/(4) 24h/72h plus 14 days after a
-  remedy is available (vulnerability) or one month after the 72h
-  notification (incident), and AI Act Art. 73(2)–(4) 15/2/10 days.
+  bank-holiday extension with per-stage eligibility and excluded stages for
+  the Art. 5(5)/(6) carve-outs, applied to the operative deadline status,
+  warnings and draft deadline line), GDPR Art. 33(1) 72h, BSIG §32(1) /
+  NIS2 Art. 23(4) 24h/72h/one month, CRA Art. 14(2)/(4) 24h/72h plus 14 days
+  after a remedy is available (vulnerability) or one month after the 72h
+  notification (incident), and AI Act Art. 73(2)–(4) 15/2/10 days (with the
+  Art. 73(4) immediate-notification wording for death).
   `buildIncidentReportPack` produces `evidence.incident-report-pack/1`
   initial/intermediate/final DORA drafts aligned with ITS (EU) 2025/302
   Annex I, always `status: "DRAFT"` and `externalFiling: false`, preserving
   unknowns (missing or explicitly unknown required fields prevent
   `complete`), requiring a confirmed root cause and prevention actions for
-  the final report, and escaping every dynamic value in the plain-text and
-  HTML drafts. `src/evidence/incident-verify.ts` adds offline verification
+  the final report, recording the `reportContext` and `doraExtension` inputs
+  used for the deadline, and escaping every dynamic value in the plain-text
+  and HTML drafts. `src/evidence/incident-verify.ts` adds offline verification
   (`evidence.incident-verification/1`) with separate `verified` and
-  `complete`, deadline warnings, and `legal_conformance` always
-  `NOT_ASSESSED`. `dirgha evidence incident verify|deadlines|report` adds the
-  CLI. Deterministic fixtures live under
+  `complete`, deadline warnings, notification stage/ordering checks, signed
+  pack context/extension comparison, optional signing-time key validity, and
+  `legal_conformance` always `NOT_ASSESSED`. `dirgha evidence incident
+  verify|deadlines|report` adds the CLI with `--dora-extension*` and
+  `--key-validity-at-signing` flags. Deterministic fixtures live under
   `src/evidence/fixtures/trace-safety-g4/`; tests are in
   `src/evidence/__tests__/incident.test.ts` and
   `src/cli/subcommands/__tests__/evidence-g4.test.ts`; docs are in

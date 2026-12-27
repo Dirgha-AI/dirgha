@@ -11,11 +11,17 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { evidenceSubcommand } from "../evidence.js";
-import { G4_FIXTURE_NOW } from "../../../evidence/__tests__/support/g4-fixtures.js";
-import type {
-  IncidentDeadline,
-  IncidentReportPack,
-  IncidentVerificationReport,
+import {
+  G4_FIXTURE_NOW,
+  G4_KEY_IDS,
+  buildG4FixturePackage,
+} from "../../../evidence/__tests__/support/g4-fixtures.js";
+import {
+  buildIncidentReportPack,
+  signIncidentReportPack,
+  type IncidentDeadline,
+  type IncidentReportPack,
+  type IncidentVerificationReport,
 } from "../../../evidence/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -378,5 +384,207 @@ describe("dirgha evidence incident report", () => {
     );
     expect(invalidStage).toBe(2);
     expect(stderrText()).toContain("--stage must be initial, intermediate or final");
+  });
+});
+
+describe("dirgha evidence incident DORA extension and historical trust flags", () => {
+  it("records DORA extension inputs in report packs and prints extended deadlines", async () => {
+    const reportExit = await evidenceSubcommand.run(
+      [
+        "incident",
+        "report",
+        CASE,
+        "--stage",
+        "initial",
+        "--report-context",
+        REPORT_CONTEXT,
+        "--now",
+        G4_FIXTURE_NOW,
+        "--dora-extension-eligible",
+        "all",
+        "--dora-extension-utc-offset",
+        "60",
+      ],
+      { cwd: directory },
+    );
+    expect(reportExit).toBe(0);
+    const pack = JSON.parse(stdoutText()) as IncidentReportPack;
+    expect(pack.doraExtension).toEqual({ eligible: true, utcOffsetMinutes: 60 });
+    expect(pack.deadline?.extendedDueAt).toBe("2026-12-28T11:00:00Z");
+    expect(pack.draftText).toContain("(extended: 2026-12-28T11:00:00Z)");
+
+    stdout.mockClear();
+    const deadlinesExit = await evidenceSubcommand.run(
+      [
+        "incident",
+        "deadlines",
+        CASE,
+        "--now",
+        G4_FIXTURE_NOW,
+        "--dora-extension-eligible",
+        "all",
+        "--dora-extension-utc-offset",
+        "60",
+      ],
+      { cwd: directory },
+    );
+    expect(deadlinesExit).toBe(0);
+    const deadlines = JSON.parse(stdoutText()) as IncidentDeadline[];
+    expect(deadlines.find((deadline) => deadline.id === "DORA:initial")?.extendedDueAt).toBe(
+      "2026-12-28T11:00:00Z",
+    );
+
+    stdout.mockClear();
+    const finalOnlyExit = await evidenceSubcommand.run(
+      [
+        "incident",
+        "deadlines",
+        CASE,
+        "--now",
+        G4_FIXTURE_NOW,
+        "--dora-extension-eligible",
+        "final",
+        "--dora-extension-utc-offset",
+        "60",
+      ],
+      { cwd: directory },
+    );
+    expect(finalOnlyExit).toBe(0);
+    const finalOnly = JSON.parse(stdoutText()) as IncidentDeadline[];
+    expect(finalOnly.find((deadline) => deadline.id === "DORA:initial")?.extendedDueAt).toBeNull();
+  });
+
+  it("verifies a signed extended pack without flags and compares supplied flags", async () => {
+    const fixture = buildG4FixturePackage();
+    const unsigned = buildIncidentReportPack(fixture.incident, {
+      stage: "initial",
+      reportContext: fixture.reportContext,
+      now: G4_FIXTURE_NOW,
+      doraExtension: { eligible: true, utcOffsetMinutes: 60 },
+    });
+    const signed = signIncidentReportPack(unsigned, fixture.keys.report, G4_KEY_IDS.report);
+    const packPath = join(directory, "extended-pack.json");
+    await writeFile(packPath, JSON.stringify(signed), "utf8");
+
+    const recordedExit = await evidenceSubcommand.run(
+      verifyArgs(["--report-pack", packPath, "--stage", "initial"]),
+      { cwd: directory },
+    );
+    expect(recordedExit).toBe(0);
+    const recorded = JSON.parse(stdoutText()) as IncidentVerificationReport;
+    expect(recorded.verified).toBe(true);
+    expect(
+      recorded.deadlines.find((deadline) => deadline.id === "DORA:initial")?.extendedDueAt,
+    ).toBe("2026-12-28T11:00:00Z");
+
+    stdout.mockClear();
+    const matchingExit = await evidenceSubcommand.run(
+      verifyArgs([
+        "--report-pack",
+        packPath,
+        "--stage",
+        "initial",
+        "--dora-extension-eligible",
+        "all",
+        "--dora-extension-utc-offset",
+        "60",
+      ]),
+      { cwd: directory },
+    );
+    expect(matchingExit).toBe(0);
+
+    stdout.mockClear();
+    const mismatchedExit = await evidenceSubcommand.run(
+      verifyArgs([
+        "--report-pack",
+        packPath,
+        "--stage",
+        "initial",
+        "--dora-extension-eligible",
+        "none",
+      ]),
+      { cwd: directory },
+    );
+    expect(mismatchedExit).toBe(1);
+    const mismatched = JSON.parse(stdoutText()) as IncidentVerificationReport;
+    expect(mismatched.verified).toBe(false);
+    expect(mismatched.errors.join(" ")).toContain("report.dora_extension");
+  });
+
+  it("verifies with signing-time key validity at a later clock", async () => {
+    const expiredExit = await evidenceSubcommand.run(
+      verifyArgs([
+        "--report-pack",
+        REPORT_INITIAL,
+        "--stage",
+        "initial",
+        "--now",
+        "2027-06-01T00:00:00Z",
+      ]),
+      { cwd: directory },
+    );
+    expect(expiredExit).toBe(1);
+    const expired = JSON.parse(stdoutText()) as IncidentVerificationReport;
+    expect(expired.errors.join(" ")).toContain("trust.key");
+
+    stdout.mockClear();
+    const historicalExit = await evidenceSubcommand.run(
+      verifyArgs([
+        "--report-pack",
+        REPORT_INITIAL,
+        "--stage",
+        "initial",
+        "--now",
+        "2027-06-01T00:00:00Z",
+        "--key-validity-at-signing",
+      ]),
+      { cwd: directory },
+    );
+    expect(historicalExit).toBe(0);
+    const historical = JSON.parse(stdoutText()) as IncidentVerificationReport;
+    expect(historical.verified).toBe(true);
+  });
+
+  it("exits 2 for invalid DORA extension flags", async () => {
+    const badStage = await evidenceSubcommand.run(
+      ["incident", "deadlines", CASE, "--dora-extension-eligible", "bogus"],
+      { cwd: directory },
+    );
+    expect(badStage).toBe(2);
+    expect(stderrText()).toContain("--dora-extension-eligible");
+
+    stderr.mockClear();
+    const badOffset = await evidenceSubcommand.run(
+      [
+        "incident",
+        "deadlines",
+        CASE,
+        "--dora-extension-eligible",
+        "all",
+        "--dora-extension-utc-offset",
+        "9999",
+      ],
+      { cwd: directory },
+    );
+    expect(badOffset).toBe(2);
+    expect(stderrText()).toContain("--dora-extension-utc-offset");
+
+    stderr.mockClear();
+    const extensionPath = join(directory, "extension.json");
+    await writeFile(extensionPath, JSON.stringify({ eligible: true }), "utf8");
+    const combined = await evidenceSubcommand.run(
+      [
+        "incident",
+        "deadlines",
+        CASE,
+        "--dora-extension",
+        extensionPath,
+        "--dora-extension-eligible",
+        "all",
+      ],
+      { cwd: directory },
+    );
+    expect(combined).toBe(2);
+    expect(stderrText()).toContain("--dora-extension cannot be combined");
   });
 });

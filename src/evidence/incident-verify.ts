@@ -33,6 +33,8 @@ import {
   escapeIncidentReportText,
   formatIncidentInstant,
   incidentTimelineEventDigest,
+  parseDoraExtensionOptions,
+  parseDoraReportContext,
   parseIncidentCase,
   parseIncidentReportPack,
   parseIncidentTimelineInput,
@@ -213,6 +215,13 @@ export function verifyIncidentCase(
   if (options.reportPack !== undefined) {
     suppliedPack = parseIncidentReportPack(options.reportPack);
   }
+  const suppliedExtension =
+    options.doraExtension === undefined
+      ? undefined
+      : parseDoraExtensionOptions(options.doraExtension);
+  const recordedExtension: DoraExtensionOptions | undefined =
+    suppliedPack?.doraExtension ?? undefined;
+  const effectiveExtension = suppliedPack ? recordedExtension : suppliedExtension;
 
   // --- time ---------------------------------------------------------------
   checks.warn(
@@ -520,10 +529,80 @@ export function verifyIncidentCase(
     checks.pass("root_cause.evidence_refs", "root cause evidence refs resolve to case evidenceRefs");
   }
 
+  // --- notifications ------------------------------------------------------
+  const notificationErrors: string[] = [];
+  const awareness = incident.trigger.awarenessAt;
+  const submittedByStage = new Map<string, string[]>();
+  for (const record of incident.notifications) {
+    if (record.submittedAt === null) continue;
+    const key = `${record.regime}:${record.stage}`;
+    const list = submittedByStage.get(key) ?? [];
+    list.push(record.submittedAt);
+    submittedByStage.set(key, list);
+    if (awareness && timestampMs(record.submittedAt) < timestampMs(awareness)) {
+      notificationErrors.push(
+        `${record.id} (${record.regime}:${record.stage}): submittedAt is before awarenessAt`,
+      );
+    }
+  }
+  const earliestSubmission = (regime: IncidentRegime, stage: string): string | null => {
+    const list = submittedByStage.get(`${regime}:${stage}`);
+    if (!list || list.length === 0) return null;
+    return list.reduce((min, value) => (timestampMs(value) < timestampMs(min) ? value : min));
+  };
+  const latestSubmission = (regime: IncidentRegime, stages: readonly string[]): string | null => {
+    let latest: string | null = null;
+    for (const stage of stages) {
+      const list = submittedByStage.get(`${regime}:${stage}`);
+      if (!list) continue;
+      for (const value of list) {
+        if (latest === null || timestampMs(value) > timestampMs(latest)) latest = value;
+      }
+    }
+    return latest;
+  };
+  const doraInitial = earliestSubmission("DORA", "initial");
+  const doraIntermediate = earliestSubmission("DORA", "intermediate");
+  const doraUpdated = earliestSubmission("DORA", "updated_intermediate");
+  const doraFinal = earliestSubmission("DORA", "final");
+  if (doraInitial && doraIntermediate && timestampMs(doraIntermediate) < timestampMs(doraInitial)) {
+    notificationErrors.push("DORA intermediate submittedAt is before the initial notification");
+  }
+  if (doraInitial && doraUpdated && timestampMs(doraUpdated) < timestampMs(doraInitial)) {
+    notificationErrors.push("DORA updated_intermediate submittedAt is before the initial notification");
+  }
+  const doraFinalAnchor = latestSubmission("DORA", ["intermediate", "updated_intermediate"]);
+  if (doraFinal && doraFinalAnchor && timestampMs(doraFinal) < timestampMs(doraFinalAnchor)) {
+    notificationErrors.push("DORA final submittedAt is before the latest intermediate report");
+  }
+  const nis2Notification = earliestSubmission("NIS2_BSIG", "notification_72h");
+  const nis2Final = earliestSubmission("NIS2_BSIG", "final");
+  if (nis2Notification && nis2Final && timestampMs(nis2Final) < timestampMs(nis2Notification)) {
+    notificationErrors.push("NIS2_BSIG final submittedAt is before the 72h incident notification");
+  }
+  const craNotification = earliestSubmission("CRA", "notification_72h");
+  const craFinal = earliestSubmission("CRA", "final");
+  if (
+    incident.classification.regimes.CRA?.track === "INCIDENT" &&
+    craNotification &&
+    craFinal &&
+    timestampMs(craFinal) < timestampMs(craNotification)
+  ) {
+    notificationErrors.push("CRA final submittedAt is before the 72h incident notification");
+  }
+  if (notificationErrors.length > 0) {
+    checks.fail("notifications.order", notificationErrors.join("; "));
+  } else {
+    checks.pass(
+      "notifications.order",
+      "notification submission times are ordered against awareness and prior stages",
+    );
+  }
+
   // --- deadlines ----------------------------------------------------------
   const deadlines = computeIncidentDeadlines(incident, {
     now: new Date(nowMs),
-    doraExtension: options.doraExtension,
+    doraExtension: effectiveExtension,
   });
   const deadlineWarnings: IncidentDeadlineWarning[] = deadlines
     .filter((deadline) => deadline.status === "DUE" || deadline.status === "OVERDUE" || deadline.status === "LATE")
@@ -562,6 +641,40 @@ export function verifyIncidentCase(
     );
     checks.pass("report.draft_state", `report pack status ${suppliedPack.status} (externalFiling false)`);
     checks.pass("report.legal_conformance", `legal_conformance ${suppliedPack.legal_conformance}`);
+    if (options.reportContext !== undefined) {
+      const suppliedContext = parseDoraReportContext(options.reportContext);
+      const contextMatch =
+        canonicalizeJcs(suppliedContext) === canonicalizeJcs(suppliedPack.reportContext);
+      checks.add(
+        "report.context",
+        "integrity",
+        contextMatch,
+        contextMatch
+          ? "supplied report context matches the signed report pack"
+          : "supplied report context differs from the signed report pack",
+      );
+    } else {
+      checks.pass("report.context", "report pack reportContext used");
+    }
+    if (suppliedExtension !== undefined) {
+      const extensionMatch =
+        canonicalizeJcs(suppliedExtension) === canonicalizeJcs(recordedExtension ?? null);
+      checks.add(
+        "report.dora_extension",
+        "integrity",
+        extensionMatch,
+        extensionMatch
+          ? "supplied DORA extension options match the signed report pack"
+          : "supplied DORA extension options differ from the signed report pack",
+      );
+    } else {
+      checks.pass(
+        "report.dora_extension",
+        recordedExtension
+          ? "report pack records DORA extension inputs; using them for deadline verification"
+          : "report pack records no DORA extension",
+      );
+    }
     const expectedFields = deriveDoraReportFields(
       incident,
       suppliedPack.stage,

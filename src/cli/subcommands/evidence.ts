@@ -42,8 +42,10 @@ import {
   createEvidenceBundle,
   evidenceLedgerPath,
   exportJsonl,
+  parseDoraExtensionOptions,
   parseEvidenceBundle,
   parseJsonl,
+  releaseKeyValidityError,
   renderAuthorityReportText,
   renderIncidentDeadlinesText,
   renderIncidentVerificationText,
@@ -55,6 +57,8 @@ import {
   verifyReleaseAuthority,
   verifyReleaseDossier,
   verifyReleaseWithAuthority,
+  timestampMs,
+  type DoraExtensionOptions,
   type IncidentReportStage,
 } from "../../evidence/index.js";
 
@@ -104,20 +108,31 @@ Commands:
   incident verify <case.json> --timeline <timeline.jsonl|timeline.json>
          --trust-store <trust.json> [--stage initial|intermediate|final]
          [--report-context <context.json>] [--report-pack <pack.json>]
-         [--now <RFC3339>] [--out <report.json>] [--text]
+         [--dora-extension <path> | --dora-extension-eligible <all|none|stages>
+          [--dora-extension-holidays <YYYY-MM-DD,...>] [--dora-extension-utc-offset <minutes>]]
+         [--key-validity-at-signing] [--now <RFC3339>] [--out <report.json>] [--text]
       Verify an evidence.incident/1 case, its append-only signed timeline and
       an optional signed DORA report pack draft offline. Reports verified and
       complete separately; legal_conformance is always NOT_ASSESSED and
-      externalFiling is always false. Exit 0 verified and complete, 1
-      verification or completeness failure, 2 invalid input.
-  incident deadlines <case.json> [--now <RFC3339>] [--out <deadlines.json>] [--text]
+      externalFiling is always false. A signed pack's recorded report context
+      and DORA extension inputs are used for verification; supplied
+      --report-context/--dora-extension-* options are compared against them.
+      Exit 0 verified and complete, 1 verification or completeness failure,
+      2 invalid input.
+  incident deadlines <case.json> [--dora-extension <path> | --dora-extension-eligible <all|none|stages>
+         [--dora-extension-holidays <YYYY-MM-DD,...>] [--dora-extension-utc-offset <minutes>]]
+         [--now <RFC3339>] [--out <deadlines.json>] [--text]
       Compute per-regime incident deadlines (DORA, GDPR, NIS2/BSIG, CRA,
-      AI Act) from the case classification and notification records.
+      AI Act) from the case classification and notification records. DORA
+      Art. 5(4)-(6) extension options apply to the operative deadline status.
   incident report <case.json> --stage initial|intermediate|final
-         [--report-context <context.json>] [--now <RFC3339>]
-         [--out <pack.json>] [--text]
+         [--report-context <context.json>]
+         [--dora-extension <path> | --dora-extension-eligible <all|none|stages>
+          [--dora-extension-holidays <YYYY-MM-DD,...>] [--dora-extension-utc-offset <minutes>]]
+         [--now <RFC3339>] [--out <pack.json>] [--text]
       Build an unsigned DORA report pack draft (status DRAFT, externalFiling
-      false, unknowns preserved). --text prints the escaped draft report.
+      false, unknowns preserved) recording any DORA extension inputs.
+      --text prints the escaped draft report.
   path
       Print the local evidence ledger path.
 
@@ -138,6 +153,17 @@ Options:
   --stage <stage>       Incident report stage: initial, intermediate or final.
   --report-context <path>  Customer-supplied DORA report context JSON.
   --report-pack <path>  Signed incident report pack JSON (evidence.incident-report-pack/1).
+  --dora-extension <path>  DORA RTS 2025/301 Art. 5(4)-(6) extension options JSON.
+  --dora-extension-eligible <all|none|stages>
+                        Eligible stages: all, none, or a comma-separated list of
+                        initial, intermediate, final (Art. 5(5)/(6) carve-outs).
+  --dora-extension-holidays <YYYY-MM-DD,...>
+                        Bank holidays in the reporting entity's Member State.
+  --dora-extension-utc-offset <minutes>
+                        Fixed UTC offset in minutes for noon of the next working day.
+  --key-validity-at-signing
+                        Evaluate signing keys at each signature's signing time
+                        (historical trust) instead of the verification clock.
   --authority-policy <path>  Authority policy JSON (evidence.authority-policy/1) for verify.
   --authority-root <path>    Pinned root public key PEM for verify with authority policy.
   --policy <path>       Authority policy JSON for the authority command.
@@ -168,6 +194,11 @@ interface ParsedArgs {
   readonly stage?: IncidentReportStage;
   readonly reportContext?: string;
   readonly reportPack?: string;
+  readonly doraExtension?: string;
+  readonly doraExtensionEligible?: string;
+  readonly doraExtensionHolidays?: string;
+  readonly doraExtensionUtcOffset?: number;
+  readonly keyValidityAtSigning: boolean;
   readonly authorityPolicy?: string;
   readonly authorityRoot?: string;
   readonly policy?: string;
@@ -195,6 +226,11 @@ function parseArgs(argv: string[]): ParsedArgs {
   let stage: IncidentReportStage | undefined;
   let reportContext: string | undefined;
   let reportPack: string | undefined;
+  let doraExtension: string | undefined;
+  let doraExtensionEligible: string | undefined;
+  let doraExtensionHolidays: string | undefined;
+  let doraExtensionUtcOffset: number | undefined;
+  let keyValidityAtSigning = false;
   let authorityPolicy: string | undefined;
   let authorityRoot: string | undefined;
   let policy: string | undefined;
@@ -223,6 +259,11 @@ function parseArgs(argv: string[]): ParsedArgs {
         stage,
         reportContext,
         reportPack,
+        doraExtension,
+        doraExtensionEligible,
+        doraExtensionHolidays,
+        doraExtensionUtcOffset,
+        keyValidityAtSigning,
         authorityPolicy,
         authorityRoot,
         policy,
@@ -310,6 +351,60 @@ function parseArgs(argv: string[]): ParsedArgs {
       if (!reportPack) errors.push("--report-pack requires a path");
       continue;
     }
+    if (argument === "--dora-extension") {
+      doraExtension = argv[++index];
+      if (!doraExtension) errors.push("--dora-extension requires a path");
+      continue;
+    }
+    if (argument === "--dora-extension-eligible") {
+      const value = argv[++index];
+      if (!value) {
+        errors.push("--dora-extension-eligible requires all, none or a stage list");
+      } else if (value === "all" || value === "none") {
+        doraExtensionEligible = value;
+      } else {
+        const tokens = value.split(",").map((token) => token.trim()).filter((token) => token.length > 0);
+        if (
+          tokens.length === 0 ||
+          tokens.some((token) => token !== "initial" && token !== "intermediate" && token !== "final")
+        ) {
+          errors.push(
+            "--dora-extension-eligible must be all, none or a comma-separated list of initial, intermediate, final",
+          );
+        } else {
+          doraExtensionEligible = value;
+        }
+      }
+      continue;
+    }
+    if (argument === "--dora-extension-holidays") {
+      const value = argv[++index];
+      if (!value) {
+        errors.push("--dora-extension-holidays requires a comma-separated list of YYYY-MM-DD dates");
+      } else {
+        const days = value.split(",").map((day) => day.trim()).filter((day) => day.length > 0);
+        if (days.length === 0 || days.some((day) => !/^\d{4}-\d{2}-\d{2}$/.test(day))) {
+          errors.push("--dora-extension-holidays must be a comma-separated list of YYYY-MM-DD dates");
+        } else {
+          doraExtensionHolidays = value;
+        }
+      }
+      continue;
+    }
+    if (argument === "--dora-extension-utc-offset") {
+      const value = argv[++index];
+      const parsedValue = value === undefined ? Number.NaN : Number(value);
+      if (!Number.isSafeInteger(parsedValue) || parsedValue < -720 || parsedValue > 840) {
+        errors.push("--dora-extension-utc-offset must be an integer between -720 and 840");
+      } else {
+        doraExtensionUtcOffset = parsedValue;
+      }
+      continue;
+    }
+    if (argument === "--key-validity-at-signing") {
+      keyValidityAtSigning = true;
+      continue;
+    }
     if (argument === "--authority-policy") {
       authorityPolicy = argv[++index];
       if (!authorityPolicy) errors.push("--authority-policy requires a path");
@@ -369,6 +464,11 @@ function parseArgs(argv: string[]): ParsedArgs {
     stage,
     reportContext,
     reportPack,
+    doraExtension,
+    doraExtensionEligible,
+    doraExtensionHolidays,
+    doraExtensionUtcOffset,
+    keyValidityAtSigning,
     authorityPolicy,
     authorityRoot,
     policy,
@@ -421,6 +521,57 @@ async function readDossierPackage(
     throw new ReleaseInputError(`dossier path is not a file or directory: ${path}`);
   }
   return { data: await readJsonFile(path, "dossier"), dir: dirname(path), displayPath: path };
+}
+
+async function resolveDoraExtension(
+  parsed: ParsedArgs,
+): Promise<DoraExtensionOptions | undefined> {
+  const flagUsed =
+    parsed.doraExtensionEligible !== undefined ||
+    parsed.doraExtensionHolidays !== undefined ||
+    parsed.doraExtensionUtcOffset !== undefined;
+  if (parsed.doraExtension !== undefined) {
+    if (flagUsed) {
+      throw new ReleaseInputError(
+        "--dora-extension cannot be combined with --dora-extension-eligible/--dora-extension-holidays/--dora-extension-utc-offset",
+      );
+    }
+    const data = await readJsonFile(parsed.doraExtension, "DORA extension options");
+    return parseDoraExtensionOptions(data);
+  }
+  if (!flagUsed) return undefined;
+  if (parsed.doraExtensionEligible === undefined) {
+    throw new ReleaseInputError(
+      "--dora-extension-eligible is required when using --dora-extension-* flags",
+    );
+  }
+  let eligible: boolean | { initial: boolean; intermediate: boolean; final: boolean };
+  if (parsed.doraExtensionEligible === "all") {
+    eligible = true;
+  } else if (parsed.doraExtensionEligible === "none") {
+    eligible = false;
+  } else {
+    const tokens = parsed.doraExtensionEligible
+      .split(",")
+      .map((token) => token.trim())
+      .filter((token) => token.length > 0);
+    eligible = {
+      initial: tokens.includes("initial"),
+      intermediate: tokens.includes("intermediate"),
+      final: tokens.includes("final"),
+    };
+  }
+  const options: Record<string, unknown> = { eligible };
+  if (parsed.doraExtensionHolidays !== undefined) {
+    options.holidays = parsed.doraExtensionHolidays
+      .split(",")
+      .map((day) => day.trim())
+      .filter((day) => day.length > 0);
+  }
+  if (parsed.doraExtensionUtcOffset !== undefined) {
+    options.utcOffsetMinutes = parsed.doraExtensionUtcOffset;
+  }
+  return parseDoraExtensionOptions(options);
 }
 
 export const evidenceSubcommand: Subcommand = {
@@ -479,11 +630,16 @@ export const evidenceSubcommand: Subcommand = {
           const reportPackData = parsed.reportPack
             ? await readJsonFile(parsed.reportPack, "report pack")
             : undefined;
+          const doraExtension = await resolveDoraExtension(parsed);
           const report = verifyIncidentCase(caseData, timelineText, trustStoreData, {
             now: parsed.now,
             stage: parsed.stage,
             reportContext: reportContextData,
             reportPack: reportPackData,
+            doraExtension,
+            keyValidityAt: parsed.keyValidityAtSigning
+              ? (key, signedAt) => releaseKeyValidityError(key, timestampMs(signedAt) * 1000)
+              : undefined,
           });
           const output = parsed.text
             ? renderIncidentVerificationText(report)
@@ -498,7 +654,11 @@ export const evidenceSubcommand: Subcommand = {
             return 2;
           }
           const caseData = await readJsonFile(parsed.positionals[1]!, "incident case");
-          const deadlines = computeIncidentDeadlines(caseData, { now: parsed.now });
+          const doraExtension = await resolveDoraExtension(parsed);
+          const deadlines = computeIncidentDeadlines(caseData, {
+            now: parsed.now,
+            doraExtension,
+          });
           const output = parsed.text
             ? renderIncidentDeadlinesText(deadlines)
             : `${JSON.stringify(deadlines, null, 2)}\n`;
@@ -521,10 +681,12 @@ export const evidenceSubcommand: Subcommand = {
           const reportContextData = parsed.reportContext
             ? await readJsonFile(parsed.reportContext, "report context")
             : undefined;
+          const doraExtension = await resolveDoraExtension(parsed);
           const pack = buildIncidentReportPack(caseData, {
             stage: parsed.stage,
             reportContext: reportContextData,
             now: parsed.now,
+            doraExtension,
           });
           const output = parsed.text ? pack.draftText : `${JSON.stringify(pack, null, 2)}\n`;
           if (parsed.out) await writeFile(parsed.out, output, "utf8");

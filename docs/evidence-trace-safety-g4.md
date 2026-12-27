@@ -20,7 +20,7 @@ is always `false`. The product never contacts an authority or files a report.
 |---|---|
 | `evidence.incident/1` | Signed incident case: release, model, environment, trigger/time, owner, evidence refs, impact, unknowns, root cause, prevention actions, notifications, per-regime classification, timeline head. |
 | `evidence.incident-timeline-event/1` | Signed append-only timeline event chained by `previousEventHash`/`eventHash` and bound into the case `timelineHead`. |
-| `evidence.incident-report-pack/1` | Signed DORA report pack draft for one stage (`initial`, `intermediate` or `final`), always `status: "DRAFT"` and `externalFiling: false`. |
+| `evidence.incident-report-pack/1` | Signed DORA report pack draft for one stage (`initial`, `intermediate` or `final`), always `status: "DRAFT"` and `externalFiling: false`, recording the `reportContext` and any `doraExtension` inputs used to compute its deadline. |
 | `evidence.incident-verification/1` | Offline verification report with `verified`, `complete`, per-regime deadlines, deadline warnings, checks and limitations. |
 
 Every envelope is Ed25519-signed over the RFC 8785 canonical JSON of every
@@ -45,7 +45,7 @@ verification time (or a supplied historical key-validity resolver).
 | `rootCause` | `{ status: UNKNOWN|SUSPECTED|CONFIRMED, summary, category, detail, determinedAt, evidenceRefs[] }`. |
 | `preventionActions` | `{ id, description, owner, status, dueAt?, completedAt? }[]` — actions to avoid repetition. |
 | `unknowns` | Explicit `{ field, reason, owner?, dueAt? }[]`; preserved in every report pack and matched by ITS field id or case path. |
-| `notifications` | `{ id, regime, stage, submittedAt, recipient?, channel?, receiptRef?, receiptDigest?, note? }[]` — facts recorded by the accountable owner; the product never submits. |
+| `notifications` | `{ id, regime, stage, submittedAt, recipient?, channel?, receiptRef?, receiptDigest?, note? }[]` — facts recorded by the accountable owner; the product never submits. `stage` must be a valid stage for the regime (`INCIDENT_NOTIFICATION_STAGES`), and verification checks that `submittedAt` is not before `awarenessAt` and that later stages are not submitted before the stages they follow (`notifications.order`). |
 | `classification` | `{ status, severity, regimes, history }` — per-regime decisions with append-only history. |
 | `timelineHead` | `{ count, headDigest, chainDigest }` over the signed timeline events. |
 | `signature` | `{ alg: "Ed25519", kid, value }` or `null` for an unsigned draft. |
@@ -134,7 +134,7 @@ carries `id` (`REGIME:stage`), `regime`, `stage`, `label`, `citation`, `rule`,
 | `CRA:notification_72h` | awareness | **72h** after becoming aware | CRA Art. 14(2)(b), Art. 14(4)(b) |
 | `CRA:final` (vulnerability) | availability of a corrective or mitigating measure | **14 days** after the measure is available | CRA Art. 14(2)(c) |
 | `CRA:final` (incident) | submission of the 72h incident notification | **One month** after that submission | CRA Art. 14(4)(c) |
-| `AI_ACT:serious_incident_notification` | awareness | **15 days** normally; **2 days** for widespread infringement or serious critical-infrastructure incidents; **10 days** for death of a person | AI Act Art. 73(2), Art. 73(3), Art. 73(4) |
+| `AI_ACT:serious_incident_notification` | awareness | **15 days** normally; **2 days** for widespread infringement or serious critical-infrastructure incidents; **10 days** for death of a person (immediately after the provider or deployer has established, or as soon as it suspects, a causal relationship, and in any event not later than 10 days after awareness) | AI Act Art. 73(2), Art. 73(3), Art. 73(4) |
 
 DORA clocks are not NIS2 24/72h clocks. The DORA initial deadline is
 `min(awareness + 24h, classification + 4h)` when classification occurs within
@@ -146,24 +146,44 @@ the status is `UNKNOWN`.
 RTS (EU) 2025/301 Art. 5(3) requires a delay explanation to the competent
 authority without undue delay and no later than the missed time limit;
 Art. 5(4)–(6) allow a weekend/bank-holiday extension to noon of the next
-working day for eligible entities (not credit institutions, central
-counterparties, trading venue operators or other essential/important NIS2
-entities, and subject to competent-authority decisions for significant or
-systemic entities). `doraExtension: { eligible, holidays?, utcOffsetMinutes? }`
-computes `extendedDueAt` only when `eligible` is true and the due instant
-falls on a weekend or supplied holiday; the caller is responsible for the
-entity-eligibility decision and the Member State's holidays and UTC offset.
+working day for eligible entities. Art. 5(5)/(6) exclude credit
+institutions, central counterparties, trading venue operators and other
+essential/important NIS2 entities from the initial and intermediate
+extensions, while the final report remains eligible; significant or systemic
+entities are subject to competent-authority decisions.
+
+`doraExtension` is `{ eligible, excludedStages?, holidays?, utcOffsetMinutes? }`:
+
+- `eligible` is `true`, `false`, or a per-stage object
+  `{ initial?, intermediate?, final? }` (omitted stages default to `false`).
+- `excludedStages` lists `initial`, `intermediate` and/or `final` stages that
+  are never extended, overriding `eligible`.
+- `holidays` lists `YYYY-MM-DD` bank holidays in the reporting entity's
+  Member State; `utcOffsetMinutes` is a fixed offset in minutes (`-720` to
+  `840`) used to determine the local date and noon of the next working day.
+  The offset is fixed for the whole extension; DST transitions are not
+  modelled, so the caller must supply the offset in force on the due date.
+- The caller remains responsible for the entity-eligibility decision and the
+  Member State's holidays and offset.
+
+When a DORA stage is eligible and its `dueAt` falls on a weekend or supplied
+holiday, `extendedDueAt` is noon local time on the next working day.
+`extendedDueAt` is the operative deadline: `status`, `warningAt`,
+`remainingMs`, `MET`/`LATE` comparisons, deadline warnings and the report
+pack's deadline line all use `extendedDueAt ?? dueAt`. `dueAt` keeps the
+unadjusted clock for transparency.
 
 ### Deadline statuses and warnings
 
 `status` is one of `NOT_APPLICABLE`, `UNKNOWN` (missing awareness,
 classification, remedy or other anchor), `AWAITING_TRIGGER` (clock starts on
 a later submission), `PENDING`, `DUE` (inside the warning window),
-`OVERDUE`, `MET` (submitted at or before `dueAt`) or `LATE` (submitted after
-`dueAt`). `warningAt` is `dueAt` minus `min(24h, max(1h, window/4))`, where
-`window` is `dueAt - anchorAt`. Verification reports `deadlineWarnings` for
-`DUE`, `OVERDUE` and `LATE` clocks; a deadline warning is a fact, not an
-integrity failure.
+`OVERDUE`, `MET` (submitted at or before the effective deadline
+`extendedDueAt ?? dueAt`) or `LATE` (submitted after it). `warningAt` is the
+effective deadline minus `min(24h, max(1h, window/4))`, where `window` is
+the effective deadline minus `anchorAt`. Verification reports
+`deadlineWarnings` for `DUE`, `OVERDUE` and `LATE` clocks; a deadline
+warning is a fact, not an integrity failure.
 
 ## DORA report pack drafts (`evidence.incident-report-pack/1`)
 
@@ -173,6 +193,16 @@ customer-supplied `reportContext` (submitting entity, entity type, contacts,
 parent undertaking, reporting currency, authority reference, competent
 authority). The pack is always `status: "DRAFT"`, `externalFiling: false` and
 `legal_conformance: "NOT_ASSESSED"`. `signIncidentReportPack` signs it.
+
+The pack records the normalized `reportContext` and the `doraExtension`
+inputs used to compute its deadline (`null` when no extension options were
+supplied). Because both are inside the signed pack, a verifier recomputes the
+same deadline without re-supplying them; if a caller does supply
+`--report-context` or `--dora-extension-*` alongside a signed pack, the
+verifier compares them against the recorded values (`report.context`,
+`report.dora_extension`) and fails on mismatch. The draft text and HTML
+deadline line shows the unadjusted due time and, when present,
+`(extended: <extendedDueAt>)`.
 
 Field numbering follows Commission Implementing Regulation (EU) 2025/302
 Annex I where applicable: general information `1.1`–`1.15` on every stage;
@@ -215,7 +245,33 @@ dirgha evidence incident report src/evidence/fixtures/trace-safety-g4/case.json 
   --stage initial \
   --report-context src/evidence/fixtures/trace-safety-g4/report-context.json \
   --now 2026-12-27T10:00:00Z --text
+
+# apply a DORA Art. 5(4)-(6) extension (all stages, UTC+1) and record it in the pack
+dirgha evidence incident report src/evidence/fixtures/trace-safety-g4/case.json \
+  --stage initial \
+  --report-context src/evidence/fixtures/trace-safety-g4/report-context.json \
+  --dora-extension-eligible all --dora-extension-utc-offset 60 \
+  --now 2026-12-27T10:00:00Z
+
+# verify a signed pack at a later clock using signing-time key validity
+dirgha evidence incident verify src/evidence/fixtures/trace-safety-g4/case.json \
+  --timeline src/evidence/fixtures/trace-safety-g4/timeline.jsonl \
+  --trust-store src/evidence/fixtures/trace-safety-g4/trust-store.json \
+  --report-pack src/evidence/fixtures/trace-safety-g4/report-initial.json \
+  --stage initial --now 2027-06-01T00:00:00Z --key-validity-at-signing
 ```
+
+`incident verify`, `incident deadlines` and `incident report` accept
+`--dora-extension <path>` (a JSON options file) or the flag form
+`--dora-extension-eligible <all|none|initial,intermediate,final>` with
+optional `--dora-extension-holidays <YYYY-MM-DD,...>` and
+`--dora-extension-utc-offset <minutes>`; the two forms cannot be combined.
+`incident verify` also accepts `--key-validity-at-signing`, which evaluates
+each signing key at its signature's signing time instead of the verification
+clock. That preserves historical verification after a key's `notAfter`, but
+it also means a compromised key remains trusted for signatures dated inside
+its validity window; archival verification should record both the signing
+time and the verification clock.
 
 `incident verify` exits `0` when `verified` and `complete` are both true, `1`
 when a report was produced but verification or completeness failed, and `2`
@@ -237,12 +293,16 @@ store contains public keys only.
 `evidence.incident-verification/1`:
 
 - `verified` is true when every integrity check passes: case signature under
-  a trusted key valid at the verification time, timeline signatures and hash
-  chain, `timelineHead` binding, classification consistency, trigger
-  ordering, record timestamps not in the future beyond the skew allowance,
-  root-cause evidence refs, and (when a report pack is supplied) its
-  signature, incident binding, field derivation, unknown preservation,
-  completeness consistency, escaped draft text/HTML and deadline binding.
+  a trusted key valid at the verification time (or at the signature's signing
+  time when `keyValidityAt` is supplied), timeline signatures and hash chain,
+  `timelineHead` binding, classification consistency, trigger ordering,
+  notification stage/ordering (`notifications.order`), record timestamps not
+  in the future beyond the skew allowance, root-cause evidence refs, and
+  (when a report pack is supplied) its signature, incident binding, field
+  derivation, unknown preservation, completeness consistency, escaped draft
+  text/HTML, deadline binding, recorded report context and recorded DORA
+  extension inputs (compared against any supplied `reportContext` /
+  `doraExtension` via `report.context` and `report.dora_extension`).
 - `complete` is true only when `verified` is true and the report pack for the
   requested stage has no missing or explicitly unknown required fields.
 - `legal_conformance` is always `NOT_ASSESSED`; `externalFiling` and

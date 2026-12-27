@@ -21,6 +21,7 @@ import {
 } from "./support/g4-fixtures.js";
 import {
   INCIDENT_CASE_SCHEMA,
+  INCIDENT_NOTIFICATION_STAGES,
   INCIDENT_REPORT_PACK_SCHEMA,
   INCIDENT_TIMELINE_EVENT_SCHEMA,
   INCIDENT_VERIFICATION_SCHEMA,
@@ -35,14 +36,17 @@ import {
   createIncidentCase,
   createIncidentTimelineEvent,
   escapeIncidentReportText,
+  parseDoraExtensionOptions,
   parseIncidentCase,
   parseIncidentReportPack,
   parseIncidentTimelineInput,
+  releaseKeyValidityError,
   renderIncidentVerificationText,
   signIncidentCase,
   signIncidentReportPack,
   signIncidentTimelineEvent,
   timelineHeadFor,
+  timestampMs,
   verifyIncidentCase,
   type IncidentCase,
   type IncidentCaseInput,
@@ -508,6 +512,118 @@ describe("deadline engine", () => {
     expect(holiday.extendedDueAt).toBe("2026-12-29T11:00:00Z");
   });
 
+  it("applies the Art. 5(4) extension to operative status, warnings and draft deadline lines", () => {
+    const extension = { eligible: true, utcOffsetMinutes: 60 };
+    const incident = makeCase({ notifications: [] });
+    const due = deadlineFor(incident, "DORA:initial", "2026-12-28T08:00:00Z", extension);
+    expect(due.dueAt).toBe("2026-12-27T11:00:00Z");
+    expect(due.extendedDueAt).toBe("2026-12-28T11:00:00Z");
+    expect(due.status).toBe("DUE");
+    expect(deadlineFor(incident, "DORA:initial", "2026-12-28T02:00:00Z", extension).status).toBe(
+      "PENDING",
+    );
+    expect(deadlineFor(incident, "DORA:initial", "2026-12-28T12:00:00Z", extension).status).toBe(
+      "OVERDUE",
+    );
+
+    const submitted = makeCase({
+      notifications: [
+        {
+          id: "notif-dora-initial",
+          regime: "DORA",
+          stage: "initial",
+          submittedAt: "2026-12-28T10:00:00Z",
+        },
+      ],
+    });
+    const met = deadlineFor(submitted, "DORA:initial", "2026-12-28T10:30:00Z", extension);
+    expect(met.status).toBe("MET");
+    expect(met.extendedDueAt).toBe("2026-12-28T11:00:00Z");
+
+    const pack = buildIncidentReportPack(incident, {
+      stage: "initial",
+      reportContext: FIXTURE.reportContext,
+      now: "2026-12-28T08:00:00Z",
+      doraExtension: extension,
+    });
+    expect(pack.deadline?.status).toBe("DUE");
+    expect(pack.deadline?.extendedDueAt).toBe("2026-12-28T11:00:00Z");
+    expect(pack.draftText).toContain("(extended: 2026-12-28T11:00:00Z)");
+    expect(pack.draftHtml).toContain("(extended: 2026-12-28T11:00:00Z)");
+
+    const signed = signIncidentCase(incident, FIXTURE.keys.incident, G4_KEY_IDS.incident);
+    const dueReport = verify(signed, [], { now: "2026-12-28T08:00:00Z", doraExtension: extension });
+    expect(dueReport.verified).toBe(true);
+    expect(dueReport.deadlineWarnings).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "DORA:initial", status: "DUE" })]),
+    );
+    const pendingReport = verify(signed, [], {
+      now: "2026-12-28T02:00:00Z",
+      doraExtension: extension,
+    });
+    expect(pendingReport.deadlineWarnings.some((warning) => warning.id === "DORA:initial")).toBe(
+      false,
+    );
+    const overdueReport = verify(signed, [], {
+      now: "2026-12-28T12:00:00Z",
+      doraExtension: extension,
+    });
+    expect(overdueReport.deadlineWarnings).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "DORA:initial", status: "OVERDUE" })]),
+    );
+  });
+
+  it("applies Art. 5(5)/(6) per-stage eligibility and excluded stages", () => {
+    const incident = makeCase({
+      notifications: [
+        {
+          id: "notif-dora-initial",
+          regime: "DORA",
+          stage: "initial",
+          submittedAt: "2026-12-27T09:30:00Z",
+        },
+        {
+          id: "notif-dora-intermediate",
+          regime: "DORA",
+          stage: "intermediate",
+          submittedAt: "2026-12-30T09:30:00Z",
+        },
+      ],
+    });
+    const perStage = {
+      eligible: { initial: false, intermediate: false, final: true },
+      utcOffsetMinutes: 60,
+    };
+    const initial = deadlineFor(incident, "DORA:initial", G4_FIXTURE_NOW, perStage);
+    expect(initial.extendedDueAt).toBeNull();
+    expect(initial.dueAt).toBe("2026-12-27T11:00:00Z");
+    const intermediate = deadlineFor(incident, "DORA:intermediate", G4_FIXTURE_NOW, perStage);
+    expect(intermediate.extendedDueAt).toBeNull();
+    const final = deadlineFor(incident, "DORA:final", G4_FIXTURE_NOW, perStage);
+    expect(final.dueAt).toBe("2027-01-30T09:30:00Z");
+    expect(final.extendedDueAt).toBe("2027-02-01T11:00:00Z");
+
+    const excluded = {
+      eligible: true,
+      excludedStages: ["initial", "intermediate"],
+      utcOffsetMinutes: 60,
+    };
+    expect(deadlineFor(incident, "DORA:initial", G4_FIXTURE_NOW, excluded).extendedDueAt).toBeNull();
+    expect(
+      deadlineFor(incident, "DORA:intermediate", G4_FIXTURE_NOW, excluded).extendedDueAt,
+    ).toBeNull();
+    expect(deadlineFor(incident, "DORA:final", G4_FIXTURE_NOW, excluded).extendedDueAt).toBe(
+      "2027-02-01T11:00:00Z",
+    );
+
+    expect(() => parseDoraExtensionOptions({ eligible: true, excludedStages: ["bogus"] })).toThrow(
+      ReleaseInputError,
+    );
+    expect(() => parseDoraExtensionOptions({ eligible: { initial: true, bogus: true } })).toThrow(
+      ReleaseInputError,
+    );
+  });
+
   it("computes the GDPR 72h clock and not-applicable MINOR classification", () => {
     const incident = makeCase({ notifications: [] }, [gdprDecision()]);
     const gdpr = deadlineFor(incident, "GDPR:authority_notification", "2026-12-27T09:00:00Z");
@@ -960,6 +1076,69 @@ describe("report pack drafts", () => {
     expect(failedCheckIds(wrongHtmlReport)).toContain("report.draft_html");
   });
 
+  it("binds DORA extension inputs into the signed pack and verifies them", () => {
+    const extension = { eligible: true, utcOffsetMinutes: 60 };
+    const incident = signIncidentCase(
+      makeCase({ notifications: [] }),
+      FIXTURE.keys.incident,
+      G4_KEY_IDS.incident,
+    );
+    const unsigned = buildIncidentReportPack(incident, {
+      stage: "initial",
+      reportContext: FIXTURE.reportContext,
+      now: G4_FIXTURE_NOW,
+      doraExtension: extension,
+    });
+    expect(unsigned.doraExtension).toEqual(extension);
+    expect(unsigned.deadline?.extendedDueAt).toBe("2026-12-28T11:00:00Z");
+    const pack = signIncidentReportPack(unsigned, FIXTURE.keys.report, G4_KEY_IDS.report);
+
+    const recorded = verify(incident, [], { reportPack: pack, stage: "initial" });
+    expect(recorded.verified).toBe(true);
+    expect(recorded.checks.find((check) => check.id === "report.dora_extension")?.result).toBe(
+      "PASS",
+    );
+    const initial = recorded.deadlines.find((deadline) => deadline.id === "DORA:initial");
+    expect(initial?.extendedDueAt).toBe("2026-12-28T11:00:00Z");
+    expect(initial?.status).toBe("PENDING");
+
+    const matching = verify(incident, [], {
+      reportPack: pack,
+      stage: "initial",
+      doraExtension: extension,
+    });
+    expect(matching.verified).toBe(true);
+
+    const mismatched = verify(incident, [], {
+      reportPack: pack,
+      stage: "initial",
+      doraExtension: { eligible: false },
+    });
+    expect(mismatched.verified).toBe(false);
+    expect(failedCheckIds(mismatched)).toContain("report.dora_extension");
+    expect(
+      mismatched.deadlines.find((deadline) => deadline.id === "DORA:initial")?.extendedDueAt,
+    ).toBe("2026-12-28T11:00:00Z");
+  });
+
+  it("compares a supplied report context against the signed pack", () => {
+    const matching = verify(FIXTURE.incident, FIXTURE.timeline, {
+      reportPack: FIXTURE.packs.initial,
+      stage: "initial",
+      reportContext: FIXTURE.reportContext,
+    });
+    expect(matching.verified).toBe(true);
+    expect(matching.checks.find((check) => check.id === "report.context")?.result).toBe("PASS");
+
+    const mismatched = verify(FIXTURE.incident, FIXTURE.timeline, {
+      reportPack: FIXTURE.packs.initial,
+      stage: "initial",
+      reportContext: { ...FIXTURE.reportContext, entityName: "Other Bank AG" },
+    });
+    expect(mismatched.verified).toBe(false);
+    expect(failedCheckIds(mismatched)).toContain("report.context");
+  });
+
   it("derives a pack when none is supplied and reports stage completeness", () => {
     const initial = verify(FIXTURE.incident, FIXTURE.timeline, {
       stage: "initial",
@@ -1104,6 +1283,117 @@ describe("incident verification", () => {
         expect.objectContaining({ id: "DORA:initial", status: "OVERDUE" }),
       ]),
     );
+  });
+
+  it("validates notification stages and ordering against awareness and prior stages", () => {
+    expect(() =>
+      makeCase({
+        notifications: [
+          {
+            id: "notif-bogus",
+            regime: "DORA",
+            stage: "notification_72h",
+            submittedAt: "2026-12-27T09:30:00Z",
+          },
+        ],
+      }),
+    ).toThrow(ReleaseInputError);
+    expect(INCIDENT_NOTIFICATION_STAGES.DORA).toContain("updated_intermediate");
+
+    const beforeAwareness = signIncidentCase(
+      makeCase({
+        notifications: [
+          {
+            id: "notif-dora-initial",
+            regime: "DORA",
+            stage: "initial",
+            submittedAt: "2026-12-27T05:00:00Z",
+          },
+        ],
+      }),
+      FIXTURE.keys.incident,
+      G4_KEY_IDS.incident,
+    );
+    expect(failedCheckIds(verify(beforeAwareness, []))).toContain("notifications.order");
+
+    const intermediateBeforeInitial = signIncidentCase(
+      makeCase({
+        notifications: [
+          {
+            id: "notif-dora-initial",
+            regime: "DORA",
+            stage: "initial",
+            submittedAt: "2026-12-27T09:30:00Z",
+          },
+          {
+            id: "notif-dora-intermediate",
+            regime: "DORA",
+            stage: "intermediate",
+            submittedAt: "2026-12-27T08:00:00Z",
+          },
+        ],
+      }),
+      FIXTURE.keys.incident,
+      G4_KEY_IDS.incident,
+    );
+    expect(failedCheckIds(verify(intermediateBeforeInitial, []))).toContain("notifications.order");
+
+    const finalBeforeIntermediate = signIncidentCase(
+      makeCase({
+        notifications: [
+          {
+            id: "notif-dora-initial",
+            regime: "DORA",
+            stage: "initial",
+            submittedAt: "2026-12-27T09:30:00Z",
+          },
+          {
+            id: "notif-dora-intermediate",
+            regime: "DORA",
+            stage: "intermediate",
+            submittedAt: "2026-12-30T09:30:00Z",
+          },
+          {
+            id: "notif-dora-final",
+            regime: "DORA",
+            stage: "final",
+            submittedAt: "2026-12-29T09:30:00Z",
+          },
+        ],
+      }),
+      FIXTURE.keys.incident,
+      G4_KEY_IDS.incident,
+    );
+    expect(failedCheckIds(verify(finalBeforeIntermediate, []))).toContain("notifications.order");
+  });
+
+  it("uses the AI Act Art. 73(4) immediate notification wording for death", () => {
+    const death = makeCase({ notifications: [] }, [aiActDecision({ aiActCategory: "DEATH" })]);
+    const deadline = deadlineFor(death, "AI_ACT:serious_incident_notification");
+    expect(deadline.citation).toBe("AI Act Art. 73(4)");
+    expect(deadline.rule).toContain(
+      "Immediately after the provider or deployer has established, or as soon as it suspects, a causal relationship",
+    );
+    expect(deadline.rule).toContain("not later than 10 days");
+  });
+
+  it("evaluates signing keys at signing time with a historical resolver", () => {
+    const at2027 = verify(FIXTURE.incident, FIXTURE.timeline, {
+      now: "2027-06-01T00:00:00Z",
+      reportPack: FIXTURE.packs.initial,
+      stage: "initial",
+    });
+    expect(at2027.verified).toBe(false);
+    expect(failedCheckIds(at2027)).toContain("trust.key");
+
+    const historical = verify(FIXTURE.incident, FIXTURE.timeline, {
+      now: "2027-06-01T00:00:00Z",
+      reportPack: FIXTURE.packs.initial,
+      stage: "initial",
+      keyValidityAt: (key, signedAt) => releaseKeyValidityError(key, timestampMs(signedAt) * 1000),
+    });
+    expect(historical.verified).toBe(true);
+    expect(failedCheckIds(historical)).toEqual([]);
   });
 
   it("renders escaped verification text", () => {
