@@ -385,7 +385,13 @@ function parseSavvyTrustStore(data: Record<string, unknown>): ReleaseTrustKey[] 
       publicKeyPem: pem,
       status: entry.status,
       ...(typeof entry.not_before === "string" ? { notBefore: entry.not_before } : {}),
-      ...(typeof entry.revoked_at === "string" ? { revokedAt: entry.revoked_at } : {}),
+      // The Savvy/trace-safety trust-store format fails closed on
+      // `status: "revoked"` unconditionally, even when `revoked_at` is in the
+      // future; do not pass `revoked_at` through as historical trust. An
+      // active key with a past `revoked_at` still fails via the clock check.
+      ...(entry.status === "active" && typeof entry.revoked_at === "string"
+        ? { revokedAt: entry.revoked_at }
+        : {}),
     });
   });
   return keys;

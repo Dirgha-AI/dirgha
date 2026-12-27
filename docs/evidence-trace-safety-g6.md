@@ -24,7 +24,7 @@ adapters, adapter versions, source formats and source versions fail closed.
 | `savvy.signed-v1` | `1` | record `kind` (e.g. `action`) | Exact Savvy signed-v1 record keys, `v: 1`, `seq`/`prev` shape, RFC 8785 body hash, forbidden payload keys, Ed25519 signature over `savvy-receipt-v1\0` + JCS(`{v,seq,prev,kind,payload,hash}`) against a trusted key whose `key_id` is `ed25519:<sha256(raw public key)>`. | `domain`, `source_kind`, `payload_kind`, `status`, `seq`, `prev`, `record_hash`. |
 | `savvy.legacy-hash-chain` | `1` | record `kind` | Exact legacy record keys `{seq, prev, kind, payload, hash}`, RFC 8785 hash `sha256(JCS({seq, prev, kind, payload}))`, forbidden payload keys. There is no signature, so the result is always `legacy-unchecked`. | Same projection with `domain: "savvy.legacy-hash-chain"`. |
 | `dirgha.decision-receipt` | `1` | `decision` | `dirgha.decision-receipt/1` required fields, decision vocabulary (`ALLOW`, `DENY`, `INDETERMINATE`, `ESCALATE`), `fieldDigests` when present, issuer fingerprint and Ed25519 signature against a trusted key. An unsigned receipt (`signature: null`) is `legacy-unchecked`. | `domain`, `action_id`, `action_digest`, `decision`, `reason_code`, `issued_at`, `issuer`, `receipt_id`, `policy_keys`, approval/obligation/evidence-ref counts, `outcome_ref`. |
-| `abundance.order-receipt` | `1` | `order-receipt` | `abundance.order-receipt.v1` required fields and enums (terms, execution, financial, approvals, disputes, events), digest formats (`sha256:<64 hex>`). The receipt bundle carries no signature, so the result is always `legacy-unchecked`. | `domain`, `job_id`, `generated_at`, `terms_digest`, `accepted_terms_digest`, `execution_state`, `funds_state`, `paid`, `ledger_transaction_refs`, `operation_request_digests`, `execution_receipt_digests`, `approval_input_digests`, `chain_head`, `chain_valid`. |
+| `abundance.order-receipt` | `1` | `order-receipt` | `abundance.order-receipt.v1` key fields and enums (schema, job_id, generated_at, terms, execution, financial, approvals, disputes, events), digest formats (`sha256:<64 hex>`). The receipt bundle carries no signature, so the result is always `legacy-unchecked`. | `domain`, `job_id`, `generated_at`, `terms_digest`, `accepted_terms_digest`, `execution_state`, `funds_state`, `paid`, `ledger_transaction_refs`, `operation_request_digests`, `execution_receipt_digests`, `approval_input_digests`, `chain_head`, `chain_valid`. |
 
 ### Abundance source note
 
@@ -39,7 +39,10 @@ execution-receipt digests, approval input digests, ledger transaction
 references and the event chain head, which is the closest real match to the
 brief's "mandate/action/execution digests, settlement reference". The receipt
 bundle is unsigned, so the bridge maps it to `legacy-unchecked` and never
-claims verified authorization or settlement.
+claims verified authorization or settlement. The adapter validates the
+bundle's key fields, enums and digest formats; it is not a full Abundance
+schema validator, so a malformed bundle the Abundance schema would reject
+can still be bridged as `legacy-unchecked` (never `verified`).
 
 ### Savvy source note
 
@@ -107,16 +110,19 @@ the canonical layer even when `entry_hash` is recomputed.
 
 ## Trust stores
 
-- **Bridge trust store** (`--trust-store`): `evidence.trust-store/1` with the
-  bridge signing key(s). Key validity (`notBefore`, `notAfter`, `revokedAt`,
-  `status`) is evaluated at the verification clock; a key revoked with a
-  `revokedAt` after the verification time remains valid for that historical
-  check.
+- **Bridge trust store** (`--trust-store`) or **pinned bridge public key**
+  (`--bridge-public-key`): `evidence.trust-store/1` with the bridge signing
+  key(s), or a single pinned Ed25519 public key PEM. Key validity
+  (`notBefore`, `notAfter`, `revokedAt`, `status`) is evaluated at the
+  verification clock; a key revoked with a `revokedAt` after the verification
+  time remains valid for that historical check.
 - **Source trust store** (`--source-trust-store`): either
   `evidence.trust-store/1` (usable for every signed source) or the Savvy /
-  trace-safety `dirgha.trace-safety-trust-store/v1` format. Signed sources
-  without a source trust store fail closed with `trust_store_required`; an
-  unsigned source needs no key.
+  trace-safety `dirgha.trace-safety-trust-store/v1` format. In the Savvy
+  format a key with `status: "revoked"` fails closed unconditionally, even
+  when `revoked_at` is in the future; an `active` key with a past
+  `revoked_at` also fails. Signed sources without a source trust store fail
+  closed with `trust_store_required`; an unsigned source needs no key.
 
 ## CLI
 
@@ -126,7 +132,8 @@ dirgha evidence bridge emit <source.json|source.jsonl> --source <format> \
   [--source-trust-store <trust.json>] [--now <RFC3339>] \
   [--seq <n>] [--prev-hash <hex>] [--out <entries.jsonl>]
 
-dirgha evidence bridge verify <entries.jsonl> --trust-store <bridge-trust.json> \
+dirgha evidence bridge verify <entries.jsonl> \
+  (--trust-store <bridge-trust.json> | --bridge-public-key <public.pem>) \
   [--source-trust-store <trust.json>] [--now <RFC3339>] \
   [--out <report.json>] [--text]
 ```

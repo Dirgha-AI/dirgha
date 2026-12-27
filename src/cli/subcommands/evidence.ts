@@ -162,7 +162,7 @@ Commands:
       equal their RFC 8785 canonical encoding); Dirgha and Abundance inputs
       are JSON objects or arrays. Native verification runs before emitting;
       an unverifiable source is refused. Exit 0 emitted, 2 invalid input.
-  bridge verify <entries.jsonl> --trust-store <bridge-trust.json>
+  bridge verify <entries.jsonl> (--trust-store <bridge-trust.json> | --bridge-public-key <public.pem>)
          [--source-trust-store <trust.json>] [--now <RFC3339>]
          [--out <report.json>] [--text]
       Verify canonical bridge entries offline: chain linkage, canonical
@@ -179,7 +179,8 @@ Options:
   --in <path>           Verify a bundle file instead of the local ledger.
   --key <path>          Trusted Ed25519 public key PEM for bundle verification.
   --profile <path>      Release profile JSON (evidence.release-profile/1).
-  --trust-store <path>  Trust store JSON (evidence.trust-store/1) for release dossiers.
+  --trust-store <path>  Trust store JSON (evidence.trust-store/1) for release dossiers
+                        and bridge verify.
   --anchor <path>       External anchor JSON (evidence.anchor/1), supplied separately
                         from the dossier package.
   --max-anchor-age-ms <ms>
@@ -210,6 +211,8 @@ Options:
                         dirgha.decision-receipt or abundance.order-receipt.
   --bridge-key <path>   Bridge Ed25519 private key PEM for bridge emit.
   --bridge-key-id <id>  Bridge signing key id for bridge emit.
+  --bridge-public-key <path>  Pinned bridge Ed25519 public key PEM for bridge verify
+                        (instead of --trust-store).
   --source-trust-store <path>  Source trust store JSON (evidence.trust-store/1 or
                         dirgha.trace-safety-trust-store/v1) for native source verification.
   --seq <n>             Starting chain sequence for bridge emit (default 0).
@@ -253,6 +256,7 @@ interface ParsedArgs {
   readonly source?: string;
   readonly bridgeKey?: string;
   readonly bridgeKeyId?: string;
+  readonly bridgePublicKey?: string;
   readonly sourceTrustStore?: string;
   readonly seq?: number;
   readonly prevHash?: string;
@@ -291,6 +295,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   let source: string | undefined;
   let bridgeKey: string | undefined;
   let bridgeKeyId: string | undefined;
+  let bridgePublicKey: string | undefined;
   let sourceTrustStore: string | undefined;
   let seq: number | undefined;
   let prevHash: string | undefined;
@@ -330,6 +335,7 @@ function parseArgs(argv: string[]): ParsedArgs {
         source,
         bridgeKey,
         bridgeKeyId,
+        bridgePublicKey,
         sourceTrustStore,
         seq,
         prevHash,
@@ -509,6 +515,11 @@ function parseArgs(argv: string[]): ParsedArgs {
       if (!bridgeKeyId) errors.push("--bridge-key-id requires a key id");
       continue;
     }
+    if (argument === "--bridge-public-key") {
+      bridgePublicKey = argv[++index];
+      if (!bridgePublicKey) errors.push("--bridge-public-key requires a path");
+      continue;
+    }
     if (argument === "--source-trust-store") {
       sourceTrustStore = argv[++index];
       if (!sourceTrustStore) errors.push("--source-trust-store requires a path");
@@ -576,6 +587,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     source,
     bridgeKey,
     bridgeKeyId,
+    bridgePublicKey,
     sourceTrustStore,
     seq,
     prevHash,
@@ -975,9 +987,15 @@ export const evidenceSubcommand: Subcommand = {
             stderr.write("dirgha evidence bridge verify requires <entries.jsonl>\n");
             return 2;
           }
-          if (!parsed.trustStore) {
+          if (!parsed.trustStore && !parsed.bridgePublicKey) {
             stderr.write(
-              "dirgha evidence bridge verify requires --trust-store <bridge-trust.json>\n",
+              "dirgha evidence bridge verify requires --trust-store <bridge-trust.json> or --bridge-public-key <public.pem>\n",
+            );
+            return 2;
+          }
+          if (parsed.trustStore && parsed.bridgePublicKey) {
+            stderr.write(
+              "pass either --trust-store or --bridge-public-key, not both\n",
             );
             return 2;
           }
@@ -987,12 +1005,18 @@ export const evidenceSubcommand: Subcommand = {
             stderr.write("bridge entries file is empty\n");
             return 2;
           }
-          const bridgeTrustStore = await readJsonFile(parsed.trustStore, "bridge trust store");
+          const bridgeTrustStore = parsed.trustStore
+            ? await readJsonFile(parsed.trustStore, "bridge trust store")
+            : undefined;
+          const bridgePublicKey = parsed.bridgePublicKey
+            ? await readTextFile(parsed.bridgePublicKey, "bridge public key")
+            : undefined;
           const sourceTrustStore = parsed.sourceTrustStore
             ? await readJsonFile(parsed.sourceTrustStore, "source trust store")
             : undefined;
           const report = verifyBridgeChain(entries, {
-            bridgeTrustStore,
+            ...(bridgeTrustStore !== undefined ? { bridgeTrustStore } : {}),
+            ...(bridgePublicKey !== undefined ? { bridgePublicKey } : {}),
             ...(sourceTrustStore !== undefined ? { sourceTrustStore } : {}),
             ...(parsed.now !== undefined ? { now: parsed.now } : {}),
           });

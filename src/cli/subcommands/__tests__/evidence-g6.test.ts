@@ -5,6 +5,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import { createPublicKey } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -292,6 +293,94 @@ describe("dirgha evidence bridge verify", () => {
     expect(expired).toBe(1);
     const expiredReport = JSON.parse(stdoutText()) as BridgeVerificationReport;
     expect(expiredReport.entries[0]!.errors).toContain("key_expired");
+  });
+
+  it("verifies with a pinned bridge public key instead of a trust store", async () => {
+    const fixture = buildG6FixturePackage();
+    const publicKeyPath = join(directory, "bridge-public.pem");
+    await writeFile(
+      publicKeyPath,
+      createPublicKey(fixture.keys.bridge).export({ type: "spki", format: "pem" }).toString(),
+      "utf8",
+    );
+    const exit = await evidenceSubcommand.run(
+      [
+        "bridge",
+        "verify",
+        ENTRIES,
+        "--bridge-public-key",
+        publicKeyPath,
+        "--source-trust-store",
+        SOURCE_TRUST,
+        "--now",
+        G6_FIXTURE_NOW,
+      ],
+      { cwd: directory },
+    );
+    expect(exit).toBe(1);
+    const report = JSON.parse(stdoutText()) as BridgeVerificationReport;
+    expect(report.chain.ok).toBe(true);
+    expect(report.counts).toEqual({ total: 5, verified: 3, legacyUnchecked: 2, failed: 0 });
+    expect(report.entries.map((entry) => entry.state)).toEqual([
+      "verified",
+      "verified",
+      "verified",
+      "legacy-unchecked",
+      "legacy-unchecked",
+    ]);
+  });
+
+  it("fails with a wrong pinned bridge public key", async () => {
+    const fixture = buildG6FixturePackage();
+    const wrongPublicKeyPath = join(directory, "wrong-bridge-public.pem");
+    await writeFile(
+      wrongPublicKeyPath,
+      createPublicKey(fixture.keys.wrong).export({ type: "spki", format: "pem" }).toString(),
+      "utf8",
+    );
+    const exit = await evidenceSubcommand.run(
+      [
+        "bridge",
+        "verify",
+        ENTRIES,
+        "--bridge-public-key",
+        wrongPublicKeyPath,
+        "--source-trust-store",
+        SOURCE_TRUST,
+        "--now",
+        G6_FIXTURE_NOW,
+      ],
+      { cwd: directory },
+    );
+    expect(exit).toBe(1);
+    const report = JSON.parse(stdoutText()) as BridgeVerificationReport;
+    expect(report.entries[0]!.errors).toContain("receipt signature_invalid");
+  });
+
+  it("rejects combining --trust-store and --bridge-public-key", async () => {
+    const fixture = buildG6FixturePackage();
+    const publicKeyPath = join(directory, "bridge-public.pem");
+    await writeFile(
+      publicKeyPath,
+      createPublicKey(fixture.keys.bridge).export({ type: "spki", format: "pem" }).toString(),
+      "utf8",
+    );
+    const exit = await evidenceSubcommand.run(
+      [
+        "bridge",
+        "verify",
+        ENTRIES,
+        "--trust-store",
+        BRIDGE_TRUST,
+        "--bridge-public-key",
+        publicKeyPath,
+        "--now",
+        G6_FIXTURE_NOW,
+      ],
+      { cwd: directory },
+    );
+    expect(exit).toBe(2);
+    expect(stderrText()).toContain("pass either --trust-store or --bridge-public-key, not both");
   });
 
   it("rejects invalid verify inputs with exit 2", async () => {

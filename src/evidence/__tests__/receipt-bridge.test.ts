@@ -680,6 +680,97 @@ describe("G6 wrong key and key lifecycle", () => {
     });
     expect(report.entries[0]!.errors).toContain("native_verification_failed: key_id_mismatch");
   });
+
+  it("fails a Savvy-format revoked key even when revoked_at is in the future", () => {
+    const fixture = buildG6FixturePackage();
+    const revoked = {
+      schema: "dirgha.trace-safety-trust-store/v1",
+      keys: [
+        {
+          key_id: fixture.savvyKeyId,
+          public_key_pem: pem(fixture.keys.savvy),
+          status: "revoked",
+          revoked_at: "2026-12-28T00:00:00Z",
+        },
+      ],
+    };
+    const report = verifyBridgeChain(fixture.entries, {
+      bridgeTrustStore: fixture.bridgeTrustStore,
+      sourceTrustStore: revoked,
+      now: G6_FIXTURE_NOW,
+    });
+    expect(report.verified).toBe(false);
+    expect(report.state).toBe("failed");
+    expect(report.entries[0]!.state).toBe("failed");
+    expect(report.entries[0]!.errors).toContain("native_verification_failed: key_revoked");
+    expect(report.entries[1]!.errors).toContain("native_verification_failed: key_revoked");
+  });
+
+  it("fails a Savvy-format revoked key without revoked_at", () => {
+    const fixture = buildG6FixturePackage();
+    const revoked = {
+      schema: "dirgha.trace-safety-trust-store/v1",
+      keys: [
+        {
+          key_id: fixture.savvyKeyId,
+          public_key_pem: pem(fixture.keys.savvy),
+          status: "revoked",
+        },
+      ],
+    };
+    const report = verifyBridgeChain(fixture.entries, {
+      bridgeTrustStore: fixture.bridgeTrustStore,
+      sourceTrustStore: revoked,
+      now: G6_FIXTURE_NOW,
+    });
+    expect(report.verified).toBe(false);
+    expect(report.entries[0]!.errors).toContain("native_verification_failed: key_revoked");
+  });
+
+  it("fails a Savvy-format active key whose revoked_at is in the past", () => {
+    const fixture = buildG6FixturePackage();
+    const revoked = {
+      schema: "dirgha.trace-safety-trust-store/v1",
+      keys: [
+        {
+          key_id: fixture.savvyKeyId,
+          public_key_pem: pem(fixture.keys.savvy),
+          status: "active",
+          revoked_at: "2026-12-26T00:00:00Z",
+        },
+      ],
+    };
+    const report = verifyBridgeChain(fixture.entries, {
+      bridgeTrustStore: fixture.bridgeTrustStore,
+      sourceTrustStore: revoked,
+      now: G6_FIXTURE_NOW,
+    });
+    expect(report.verified).toBe(false);
+    expect(report.entries[0]!.errors).toContain("native_verification_failed: key_revoked");
+  });
+
+  it("accepts a Savvy-format active key whose revoked_at is in the future", () => {
+    const fixture = buildG6FixturePackage();
+    const active = {
+      schema: "dirgha.trace-safety-trust-store/v1",
+      keys: [
+        {
+          key_id: fixture.savvyKeyId,
+          public_key_pem: pem(fixture.keys.savvy),
+          status: "active",
+          revoked_at: "2026-12-28T00:00:00Z",
+        },
+      ],
+    };
+    const report = verifyBridgeChain(fixture.entries, {
+      bridgeTrustStore: fixture.bridgeTrustStore,
+      sourceTrustStore: active,
+      now: G6_FIXTURE_NOW,
+    });
+    expect(report.entries[0]!.state).toBe("verified");
+    expect(report.entries[1]!.state).toBe("verified");
+    expect(report.entries[0]!.errors).toEqual([]);
+  });
 });
 
 describe("G6 unknown versions fail closed", () => {

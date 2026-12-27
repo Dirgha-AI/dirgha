@@ -248,8 +248,9 @@ the divergences are documented limitations, not silent gaps.
   (`dirgha.decision-receipt/1`, signed or unsigned) and
   `abundance.order-receipt` (`abundance.order-receipt.v1` order/escrow
   receipt bundle, unsigned, always `legacy-unchecked`).
-- Verification: `dirgha evidence bridge verify <entries.jsonl> --trust-store
-  <bridge-trust.json> [--source-trust-store <trust.json>] [--now <RFC3339>]`
+- Verification: `dirgha evidence bridge verify <entries.jsonl> (--trust-store
+  <bridge-trust.json> | --bridge-public-key <public.pem>)
+  [--source-trust-store <trust.json>] [--now <RFC3339>]`
   emits `evidence.bridge-verification/1` and checks chain linkage, canonical
   receipt signatures, source digest binding, kind/meaning validation and
   native source verification. Per-entry state is `verified`,
