@@ -73,8 +73,13 @@ export function dictationFormProblem(
   if (!form.enabled) return null;
   const endpoint = form.endpoint.trim();
   if (!endpoint) return "endpoint";
-  if (endpoint !== "local" && !/^https?:\/\/[^\s/]+/i.test(endpoint)) {
-    return "endpoint";
+  if (endpoint !== "local") {
+    // Mirror the server's endpoint trust-boundary rules: absolute http(s) URL
+    // with a host, no embedded credentials, no query or fragment.
+    if (!/^https?:\/\/[^\s/?#]+/i.test(endpoint)) return "endpoint";
+    if (/[?#]/.test(endpoint)) return "endpoint";
+    const authority = endpoint.replace(/^https?:\/\//i, "").split("/")[0];
+    if (authority.includes("@")) return "endpoint";
   }
   if (!form.model.trim()) return "model";
   const timeout = Number(form.timeoutSeconds);

@@ -108,6 +108,15 @@ describe("dictation settings helpers", () => {
     expect(dictationFormProblem({ ...base, endpoint: "" })).toBe("endpoint");
     expect(dictationFormProblem({ ...base, endpoint: "ftp://host" })).toBe("endpoint");
     expect(dictationFormProblem({ ...base, endpoint: "http://" })).toBe("endpoint");
+    expect(
+      dictationFormProblem({ ...base, endpoint: "http://127.0.0.1:8000/v1?x=1" }),
+    ).toBe("endpoint");
+    expect(
+      dictationFormProblem({ ...base, endpoint: "http://127.0.0.1:8000/v1#frag" }),
+    ).toBe("endpoint");
+    expect(
+      dictationFormProblem({ ...base, endpoint: "http://user:pass@127.0.0.1:8000/v1" }),
+    ).toBe("endpoint");
     expect(dictationFormProblem({ ...base, model: "  " })).toBe("model");
     expect(dictationFormProblem({ ...base, timeoutSeconds: "0" })).toBe("timeoutSeconds");
     expect(dictationFormProblem({ ...base, timeoutSeconds: "601" })).toBe("timeoutSeconds");
