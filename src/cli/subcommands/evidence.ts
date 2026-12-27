@@ -39,16 +39,19 @@ Commands:
       Verify a bundle file, or every local receipt when --in is omitted.
       A trusted public key is required.
   verify <dossier> --profile <profile.json> --trust-store <trust.json>
-         [--anchor <anchor.json>] [--deployment <receipt.json>]
-         [--rollback <receipt.json>] [--now <RFC3339>] [--out <report.json>] [--text]
+         [--anchor <anchor.json>] [--max-anchor-age-ms <ms>]
+         [--deployment <receipt.json>] [--rollback <receipt.json>]
+         [--now <RFC3339>] [--out <report.json>] [--text]
       Verify an evidence.release/1 release dossier offline against a profile.
       Reports verified and complete separately; legal_conformance is always
       NOT_ASSESSED. Optional G3 inputs: --anchor verifies an evidence.anchor/1
       external anchor against the chain checkpoint and release digest (without
-      it the report is not truncation-resistant); --deployment verifies an
-      evidence.deployment/1 deployed-instance receipt; --rollback verifies an
-      evidence.rollback/1 rollback or safe-stop receipt. Exit 0 verified and
-      complete, 1 verification or completeness failure, 2 invalid input.
+      it the report is not truncation-resistant); --max-anchor-age-ms fails an
+      anchor older than the given age relative to the verification clock;
+      --deployment verifies an evidence.deployment/1 deployed-instance receipt;
+      --rollback verifies an evidence.rollback/1 rollback or safe-stop receipt.
+      Exit 0 verified and complete, 1 verification or completeness failure,
+      2 invalid input.
   path
       Print the local evidence ledger path.
 
@@ -60,6 +63,9 @@ Options:
   --trust-store <path>  Trust store JSON (evidence.trust-store/1) for release dossiers.
   --anchor <path>       External anchor JSON (evidence.anchor/1), supplied separately
                         from the dossier package.
+  --max-anchor-age-ms <ms>
+                        Maximum anchor age in milliseconds relative to the
+                        verification clock; an older anchor fails anchor.stale.
   --deployment <path>   Deployed-instance receipt JSON (evidence.deployment/1).
   --rollback <path>     Rollback or safe-stop receipt JSON (evidence.rollback/1).
   --now <RFC3339>       Verification time for release dossiers (not trusted time).
@@ -80,6 +86,7 @@ interface ParsedArgs {
   readonly profile?: string;
   readonly trustStore?: string;
   readonly anchor?: string;
+  readonly maxAnchorAgeMs?: number;
   readonly deployment?: string;
   readonly rollback?: string;
   readonly now?: string;
@@ -97,6 +104,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   let profile: string | undefined;
   let trustStore: string | undefined;
   let anchor: string | undefined;
+  let maxAnchorAgeMs: number | undefined;
   let deployment: string | undefined;
   let rollback: string | undefined;
   let now: string | undefined;
@@ -106,7 +114,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]!;
     if (argument === "--help" || argument === "-h") {
-      return { command: "help", positional, out, input, key, profile, trustStore, anchor, deployment, rollback, now, format, text, errors };
+      return { command: "help", positional, out, input, key, profile, trustStore, anchor, maxAnchorAgeMs, deployment, rollback, now, format, text, errors };
     }
     if (argument === "--json") continue;
     if (argument === "--text") {
@@ -143,6 +151,16 @@ function parseArgs(argv: string[]): ParsedArgs {
       if (!anchor) errors.push("--anchor requires a path");
       continue;
     }
+    if (argument === "--max-anchor-age-ms") {
+      const value = argv[++index];
+      const parsedValue = value === undefined ? Number.NaN : Number(value);
+      if (!Number.isSafeInteger(parsedValue) || parsedValue < 0) {
+        errors.push("--max-anchor-age-ms must be a non-negative integer");
+      } else {
+        maxAnchorAgeMs = parsedValue;
+      }
+      continue;
+    }
     if (argument === "--deployment") {
       deployment = argv[++index];
       if (!deployment) errors.push("--deployment requires a path");
@@ -172,7 +190,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     else if (positional === undefined) positional = argument;
     else errors.push(`unexpected argument: ${argument}`);
   }
-  return { command, positional, out, input, key, profile, trustStore, anchor, deployment, rollback, now, format, text, errors };
+  return { command, positional, out, input, key, profile, trustStore, anchor, maxAnchorAgeMs, deployment, rollback, now, format, text, errors };
 }
 
 async function loadPublicKey(path: string): Promise<KeyObject> {
@@ -249,6 +267,7 @@ export const evidenceSubcommand: Subcommand = {
           parsed.positional !== undefined ||
           parsed.trustStore !== undefined ||
           parsed.anchor !== undefined ||
+          parsed.maxAnchorAgeMs !== undefined ||
           parsed.deployment !== undefined ||
           parsed.rollback !== undefined ||
           parsed.now !== undefined;
@@ -298,6 +317,7 @@ export const evidenceSubcommand: Subcommand = {
               now: parsed.now,
               anchor: anchorData,
               anchorPath: parsed.anchor,
+              maxAnchorAgeMs: parsed.maxAnchorAgeMs,
               deployment: deploymentData,
               rollback: rollbackData,
             },

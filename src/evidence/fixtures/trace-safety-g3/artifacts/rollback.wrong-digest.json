@@ -8,12 +8,12 @@
   },
   "instance": {
     "instanceId": "inst-fixture-prod-01",
-    "environment": "fixture-production",
+    "environment": "fixture-staging",
     "endpoints": [
       "https://fixture-prod-01.example.test"
     ]
   },
-  "deploymentReceiptDigest": "sha256:700e839be7495ab5f3a5bd5461cd31a8b8b1c41e88f9f280a8040bd5b6bc708a",
+  "deploymentReceiptDigest": "sha256:6365a81f291baf36c1f178487c15b648f5a1dd383bcc449d15ff5104bd638df6",
   "requestedBy": {
     "identity": "fixture-deployer@example.test",
     "keyId": "release-signer-2026"
@@ -36,6 +36,6 @@
   "signature": {
     "alg": "Ed25519",
     "kid": "release-signer-2026",
-    "value": "hNWqQ-yz_2H57zbqXN5tNOCJeO6bSwLq0heonOVgXUXBMkHn71hgND2pr7NhigUo21rdhmtKGi392_vaRVQrAg"
+    "value": "8db93EUSPrJZikR2B7T7jbYbdBIdIT2xz8tUh_Fkb4Cg9fLwjgZJD8VITLoIfTrEZzKvnDeM5UxxW46laHoxAw"
   }
 }

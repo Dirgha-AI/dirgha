@@ -32,20 +32,27 @@ time. `legal_conformance` is always `NOT_ASSESSED` and `trustedTime` is always
 ```bash
 dirgha evidence verify <dossier> --profile <profile.json> \
   --trust-store <trust.json> \
-  [--anchor <anchor.json>] [--deployment <receipt.json>] \
-  [--rollback <receipt.json>] [--now <RFC3339>] [--out <report.json>] [--text]
+  [--anchor <anchor.json>] [--max-anchor-age-ms <ms>] \
+  [--deployment <receipt.json>] [--rollback <receipt.json>] \
+  [--now <RFC3339>] [--out <report.json>] [--text]
 ```
 
 - `--anchor <anchor.json>` verifies an `evidence.anchor/1` external anchor
   against the dossier's chain checkpoint and release digest. Without an
   anchor the report records `truncationResistant: false` and a
   `anchor.absent` warning: a standalone checkpoint is not truncation-resistant.
+- `--max-anchor-age-ms <ms>` fails an anchor older than the given age
+  relative to the verification clock (`anchor.stale`).
 - `--deployment <receipt.json>` verifies an `evidence.deployment/1` receipt
-  against the dossier's release digest and folds its checks into the report.
+  against the dossier's release digest and pins its environment to
+  `dossier.deployment.environment` when the dossier declares a deployment.
 - `--rollback <receipt.json>` verifies an `evidence.rollback/1` rollback or
-  safe-stop receipt against the dossier's release digest (and, when a
-  deployment receipt is also supplied, against its digest when the rollback
-  receipt links one).
+  safe-stop receipt against the dossier's release digest. When a deployment
+  receipt is also supplied, the rollback receipt's instance id and environment
+  are pinned to that deployment receipt's instance (and its
+  `deploymentReceiptDigest`, when present, must match the deployment receipt
+  digest); when only the dossier is supplied, the environment is pinned to
+  `dossier.deployment.environment` when present.
 
 Exit codes are unchanged: `0` when `verified` and `complete` are both true,
 `1` when a report was produced but verification or completeness failed, `2`
@@ -76,7 +83,9 @@ domain is separate from the release signer. Negative artifacts live under
 `deployment.failed.json`, `deployment.pending.json`,
 `rollback.not-observed.json`, `rollback.failed.json`,
 `rollback.tampered.json`, `rollback.wrong-digest.json`,
-`rollback.wrong-deployment-link.json`, ...), and `truncated/` is a package
+`rollback.wrong-deployment-link.json`, `rollback.wrong-instance.json`,
+`deployment.wrong-environment.json`, `deployment.keyid-mismatch.json`,
+`anchor.keyid-mismatch.json`, ...), and `truncated/` is a package
 whose ledger and checkpoint were both cut to one receipt and re-signed while
 the original external anchor still covers two.
 
@@ -98,6 +107,17 @@ verification time, the release digest and release id against the dossier, the
 instance id, environment, config digest and endpoint list, that `startedAt`
 and `observedAt` are not in the future beyond the skew allowance (default
 120 s), and that `observedAt` is at or after `startedAt`.
+
+Instance-field pinning is explicit. In dossier verification the receipt's
+environment is pinned to `dossier.deployment.environment` when the dossier
+declares a deployment; a disagreement fails `deployment.environment`. The
+standalone verifier pins `expectedInstanceId`, `expectedEnvironment` and
+`expectedConfigDigest` when the caller supplies them. When no expected value
+is supplied, the check passes with a detail that says the signed value and
+that no expected value was supplied to pin against — it never claims a
+binding that was not checked. Declared actor `keyId`s (`deployer.keyId`,
+`result.observer.keyId`) are compared with `signature.kid`; a mismatch is a
+`deployment.actor_keys` warning, not a failure.
 
 The observed-result predicate is separate from integrity:
 
@@ -133,8 +153,18 @@ The observed successful rollback/safe-stop predicate is:
 When a deployment receipt is supplied alongside the rollback receipt, a
 `deploymentReceiptDigest` that disagrees with the deployment receipt digest
 fails `rollback.deployment_link`; a rollback receipt without a link adds a
-warning. The rollback receipt is a separate signed envelope: it never mutates
-the dossier, the ledger or the checkpoint, so prior receipts are preserved.
+warning. The rollback receipt's instance id and environment are pinned to the
+supplied deployment receipt's instance, so a rollback receipt for a different
+instance or environment fails `rollback.instance_id`/`rollback.environment`
+and does not satisfy `rollback.observed` or `complete: true`. When only the
+dossier is supplied, the environment is pinned to
+`dossier.deployment.environment` when present; without an expected value the
+check reports the signed value and says no expected value was supplied to pin
+against. Declared actor `keyId`s (`requestedBy.keyId`,
+`result.observer.keyId`) are compared with `signature.kid`; a mismatch is a
+`rollback.actor_keys` warning. The rollback receipt is a separate signed
+envelope: it never mutates the dossier, the ledger or the checkpoint, so prior
+receipts are preserved.
 
 ## Signed externally anchored head (`evidence.anchor/1`)
 
@@ -152,11 +182,15 @@ the dossier, the ledger or the checkpoint, so prior receipts are preserved.
 
 The anchor is supplied separately from the dossier package. When the anchor
 file resolves inside the dossier package directory, `anchor.detached` fails:
-an anchor stored with the mutable package files is not detached. The anchor
-is verified for:
+an anchor stored with the mutable package files is not detached. The check
+resolves real paths when the files exist, so a symlink outside the package
+pointing at a file inside it also fails. When `anchorPath` and `dossierDir`
+are not both supplied, `anchor.detached` is a warning (not a pass): the report
+does not assert a detachment it did not check. The anchor is verified for:
 
 - **Signature and key validity** under the trust store at the verification
-  time.
+  time. Declared `signer.keyId` is compared with `signature.kid`; a mismatch
+  is an `anchor.actor_keys` warning.
 - **Release binding**: `anchor.release.releaseDigest` and `releaseId` match
   the dossier.
 - **Checkpoint binding**: `count`, `headDigest`, `chainDigest`, `createdAt`
@@ -168,7 +202,10 @@ is verified for:
   `anchor.truncation`), and the report is `verified: false`, `complete: false`.
 - **Freshness**: `anchor.issuedAt` must not predate the checkpoint's
   `createdAt`; an optional `maxAnchorAgeMs` freshness window can be supplied
-  by the caller. Either failure is reported as `stale anchor`.
+  by the caller (or `--max-anchor-age-ms` on the CLI). Either failure is
+  reported as `stale anchor`. When the checkpoint `createdAt` is unavailable
+  or not a valid RFC 3339 timestamp, the stale detail notes that the
+  checkpoint comparison was skipped.
 - **Clock skew**: `anchor.issuedAt` must not be in the future of the
   verification clock beyond the skew allowance.
 - **Trusted time**: `trustedTime` stays `false`. An anchor that claims
@@ -196,20 +233,21 @@ The `evidence.release-verification/1` report adds:
   supplied.
 
 `verified` remains integrity-only (any `integrity` check failure, including
-anchor, deployment or rollback signature, binding, truncation, staleness or
-time-source failures). `complete` requires `verified` and no `completeness`
-check failure: missing/unknown required clauses, missing required artifacts,
-and G3 predicate failures (a `PENDING` or `FAILED` deployment result, or an
-unobserved/failed rollback or safe-stop).
+anchor, deployment or rollback signature, binding, instance/environment pin,
+truncation, staleness or time-source failures). `complete` requires `verified`
+and no `completeness` check failure: missing/unknown required clauses, missing
+required artifacts, and G3 predicate failures (a `PENDING` or `FAILED`
+deployment result, or an unobserved/failed rollback or safe-stop). Actor
+`keyId` mismatches are warnings and do not change `verified` or `complete`.
 
 New built-in clause ids:
 
 | Clause id | Satisfied when |
 |---|---|
 | `chain.anchor` | An external anchor is supplied, verifies, binds the checkpoint and release digest, is fresh and the ledger is not truncated against it. |
-| `deployment.instance` | A deployed-instance receipt is supplied and verifies (signature, key, release digest, instance id, environment, config digest, endpoints, time). |
+| `deployment.instance` | A deployed-instance receipt is supplied and verifies (signature, key, release digest, instance id, environment, config digest, endpoints, time), including the dossier environment pin when `dossier.deployment` is present. |
 | `deployment.observed` | The deployment receipt verifies and its observed result is `SUCCEEDED`. `PENDING` is reported as `unknown`; `FAILED` as `missing`. |
-| `rollback.observed` | A rollback or safe-stop receipt verifies and its observed result is `SUCCEEDED`. `PENDING` is reported as `unknown`; `FAILED` as `missing`. |
+| `rollback.observed` | A rollback or safe-stop receipt verifies (including the instance/environment pins against the supplied deployment receipt or dossier environment) and its observed result is `SUCCEEDED`. `PENDING` is reported as `unknown`; `FAILED` as `missing`. |
 
 ## Standalone library verification
 
@@ -220,7 +258,9 @@ digests and standalone verifiers:
   expectedReleaseId?, expectedInstanceId?, expectedEnvironment?,
   expectedConfigDigest?, now?, maxFutureSkewMs? })` →
   `evidence.deployment-verification/1` with `verified`, `observed`,
-  `deployed`, `legal_conformance: NOT_ASSESSED`, `trustedTime: false`.
+  `deployed`, `legal_conformance: NOT_ASSESSED`, `trustedTime: false`. The
+  `expected*` fields pin the signed instance fields when supplied; without
+  them the check detail says no expected value was supplied to pin against.
 - `verifyRollbackReceipt(receipt, { trustStore, expectedReleaseDigest,
   expectedReleaseId?, expectedInstanceId?, expectedEnvironment?,
   expectedDeploymentReceiptDigest?, now?, maxFutureSkewMs? })` →
@@ -230,7 +270,9 @@ digests and standalone verifiers:
   expectedReleaseDigest, expectedReleaseId?, now?, maxFutureSkewMs?,
   maxAnchorAgeMs?, anchorPath?, dossierDir? })` →
   `evidence.anchor-verification/1` with `verified`, `truncationResistant`;
-  the checkpoint's own signature is also checked when present.
+  the checkpoint's own signature is also checked when present, and
+  `detached` is a warning when `anchorPath`/`dossierDir` are not both
+  supplied.
 
 ## Negative cases covered by tests
 
@@ -244,10 +286,16 @@ release; tampered deployment, rollback, anchor and checkpoint file; stale
 anchor predating the checkpoint and older than `maxAnchorAgeMs`; future-dated
 anchor; a standalone-valid chain truncated against the external anchor (both
 re-signed-together and G1 `tamper-truncate`); claimed trusted time failing
-closed with `trustedTime: false`; anchor stored inside the dossier package;
-unknown and expired keys; rollback deployment-link mismatch and missing link;
-missing anchor not called truncation-resistant; malformed envelopes and
-options; and report-text escaping.
+closed with `trustedTime: false`; anchor stored inside the dossier package
+and an anchor symlinked from outside the package to a file inside it; anchor
+detachment unchecked (warning, not pass); unknown and expired keys; rollback
+deployment-link mismatch and missing link; a rollback receipt for a different
+instance or environment (against the deployment receipt and against the
+dossier environment); a deployment receipt for a different environment than
+the dossier; declared actor `keyId` mismatches (warning); missing checkpoint
+and skipped stale comparison details; `--max-anchor-age-ms` freshness and
+invalid values; missing anchor not called truncation-resistant; malformed
+envelopes and options; and report-text escaping.
 
 ## Boundaries and follow-ups
 
@@ -259,7 +307,8 @@ options; and report-text escaping.
   token) is not implemented; a claimed qualified source fails closed and
   `trustedTime` remains `false`.
 - **No authority/role/key lifecycle (G2).** The receipts bind signer
-  identities and key ids as signed fields and check key validity at the
+  identities and key ids as signed fields, compare declared actor key ids
+  with `signature.kid` (a mismatch is a warning) and check key validity at the
   verification time; they do not prove the signer was authorized for the
   deployer, rollback or anchor role.
 - **No network calls or WORM claim.** The anchor is checked as a supplied

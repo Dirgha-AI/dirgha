@@ -8,7 +8,7 @@
   },
   "instance": {
     "instanceId": "inst-fixture-prod-01",
-    "environment": "fixture-production",
+    "environment": "fixture-staging",
     "endpoints": [
       "https://fixture-prod-01.example.test"
     ]
@@ -36,6 +36,6 @@
   "signature": {
     "alg": "Ed25519",
     "kid": "release-signer-2026",
-    "value": "CQG1uizY3NyRE77CkiL_MUDTidPCXOtuTk8Tj47aSA2X5ldymrSezeinJB6oBQjclgEBcJkfHNFYRFiwHzN1DA"
+    "value": "xzWotq0T1V7ursmqm0r2g91_bbRc2FIz1ZkSn4dp9GtLLGWwu17G9XKDUGTSd5ZiVfqCF2v_ec_dN0BLzMozCQ"
   }
 }
