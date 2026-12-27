@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **244**
-- Risky flows: **130**
+- Scanned files: **245**
+- Risky flows: **131**
 - Dry-run covered: **11**
-- Accepted risk: **119** (97 from documented root defaults)
+- Accepted risk: **120** (98 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -68,6 +68,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:monitor` | monitor.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:node` | node.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:policy` | policy.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:pr-receipt` | pr-receipt.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:pr` | pr.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:receipt` | receipt.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:receipts` | receipts.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
