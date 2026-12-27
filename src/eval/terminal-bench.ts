@@ -17,7 +17,7 @@
 
 import { readFile } from 'node:fs/promises';
 import type { EvalBudget } from './budget.js';
-import { runEvalSuite, type TaskExecutor } from './runner.js';
+import { runEvalSuite, type RunEvalOutcome, type TaskExecutor } from './runner.js';
 import { createSandbox } from './sandbox.js';
 import { verifyCommand } from './verifier.js';
 import type { EvalReport, EvalResult, EvalTask } from './types.js';
@@ -40,6 +40,8 @@ export interface TerminalBenchConfig {
   budget?: EvalBudget;
   onProgress?: (done: number, total: number, result: EvalResult) => void;
   taskTimeoutMs?: number;
+  /** Called with the run's stop reason (completed, budget or aborted). */
+  onStop?: (reason: RunEvalOutcome['stoppedReason']) => void;
 }
 
 const EXECUTOR_REQUIRED =
@@ -195,5 +197,6 @@ export async function runTerminalBench(config: TerminalBenchConfig): Promise<Eva
     ...(config.onProgress !== undefined ? { onProgress: config.onProgress } : {}),
     ...(config.taskTimeoutMs !== undefined ? { taskTimeoutMs: config.taskTimeoutMs } : {}),
   });
+  config.onStop?.(outcome.stoppedReason);
   return outcome.report;
 }

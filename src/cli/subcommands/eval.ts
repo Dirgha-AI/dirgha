@@ -27,6 +27,7 @@ import {
   planBench,
   renderBenchSummary,
   runBench,
+  validateBenchDataset,
   type BenchSuiteId,
 } from '../../eval/bench.js';
 import { evaluateGate, type GateDecision, type GatePolicy } from '../../eval/gate.js';
@@ -120,6 +121,12 @@ function stringFlag(flags: ParsedFlags['flags'], name: string): string | undefin
   if (value === undefined) return undefined;
   if (typeof value !== 'string') usage(`--${name} requires a value`);
   return value;
+}
+
+/** True for `--flag` and `--flag=true`; `--flag=false` is false. */
+function flagEnabled(flags: ParsedFlags['flags'], name: string): boolean {
+  const value = flags[name];
+  return value === true || value === 'true';
 }
 
 function positiveIntegerFlag(flags: ParsedFlags['flags'], name: string): number | undefined {
@@ -570,6 +577,8 @@ async function benchCommand(
   const datasetPath = resolve(cwd, datasetValue);
   const limit = positiveIntegerFlag(flags, 'limit');
   const taskTimeoutMs = positiveIntegerFlag(flags, 'task-timeout-ms');
+  const sandboxParentValue = stringFlag(flags, 'sandbox-parent');
+  const sandboxParent = sandboxParentValue !== undefined ? resolve(cwd, sandboxParentValue) : undefined;
   const out = stringFlag(flags, 'out');
   const budgetValue = stringFlag(flags, 'budget-usd');
   let budget: { maxUsd: number } | undefined;
@@ -588,7 +597,8 @@ async function benchCommand(
     model = (await loadConfig(cwd)).model;
   }
 
-  if (flags['dry-run'] === true) {
+  const jsonOut = flagEnabled(flags, 'json');
+  if (flagEnabled(flags, 'dry-run')) {
     const plan = await planBench({
       suite,
       datasetPath,
@@ -599,13 +609,17 @@ async function benchCommand(
     if (out !== undefined) {
       const outPath = resolve(cwd, out);
       await writeFile(outPath, planJson, 'utf8');
-      if (flags.json === true) stderr.write(`plan: ${outPath}\n`);
+      if (jsonOut) stderr.write(`plan: ${outPath}\n`);
       else stdout.write(`plan: ${outPath}\n`);
     }
-    if (flags.json === true) writeStdout(planJson);
+    if (jsonOut) writeStdout(planJson);
     else writeStdout(`${renderBenchSummary(plan)}\n`);
     return 0;
   }
+
+  // Validate the dataset (schema, duplicate ids, non-empty) before building
+  // an executor, so a malformed dataset never reaches the model path.
+  await validateBenchDataset(suite, datasetPath);
 
   // The single heavy import of this command: dry runs never reach this line.
   const { createAgentLoopExecutor } = await import('../../eval/executors/agent-loop.js');
@@ -623,6 +637,7 @@ async function benchCommand(
       records: recordsById,
       ...(testCommand !== undefined ? { testCommand } : {}),
       ...(repoCache !== undefined ? { repoCache: resolve(cwd, repoCache) } : {}),
+      ...(sandboxParent !== undefined ? { sandboxParent } : {}),
       ...(taskTimeoutMs !== undefined ? { testTimeoutMs: taskTimeoutMs } : {}),
     });
   }
@@ -635,6 +650,7 @@ async function benchCommand(
     cwd,
     ...(limit !== undefined ? { limit } : {}),
     ...(budget !== undefined ? { budget } : {}),
+    ...(sandboxParent !== undefined ? { sandboxParent } : {}),
     ...(taskTimeoutMs !== undefined ? { taskTimeoutMs } : {}),
     onProgress: (done, total, result) => {
       stderr.write(`[${done}/${total}] ${result.taskId}: ${result.ok ? 'pass' : 'fail'}\n`);
@@ -645,10 +661,10 @@ async function benchCommand(
   if (out !== undefined) {
     const outPath = resolve(cwd, out);
     await writeFile(outPath, reportJson, 'utf8');
-    if (flags.json === true) stderr.write(`report: ${outPath}\n`);
+    if (jsonOut) stderr.write(`report: ${outPath}\n`);
     else stdout.write(`report: ${outPath}\n`);
   }
-  if (flags.json === true) writeStdout(reportJson);
+  if (jsonOut) writeStdout(reportJson);
   else writeStdout(`${renderBenchSummary(report)}\n`);
 
   const allFailed = report.total > 0 && report.passed === 0;

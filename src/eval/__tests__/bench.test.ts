@@ -102,7 +102,7 @@ describe('planBench', () => {
       model: 'm-1',
       selectedTasks: 2,
       taskIds: ['django__django-11099', 'django__django-11100'],
-      executor: 'agent-loop',
+      executor: 'swe-bench-harness',
     });
     expect(plan.dataset.path).toBe(path);
     expect(plan.dataset.tasks).toBe(2);
@@ -126,6 +126,7 @@ describe('planBench', () => {
     const path = await writeJsonl('tb.jsonl', [terminalRecord(), terminalRecord({ task_id: 'task-2' })]);
     const plan = await planBench({ suite: 'terminal-bench', datasetPath: path, model: 'm' });
     expect(plan.taskIds).toEqual(['task-1', 'task-2']);
+    expect(plan.executor).toBe('agent-loop');
     expect(plan.honesty).toEqual(benchHonestyNotes('terminal-bench'));
   });
 
@@ -139,6 +140,17 @@ describe('planBench', () => {
     await writeFile(bad, '{"instance_id": "x"}\n', 'utf8');
     await expect(planBench({ suite: 'swe-bench-lite', datasetPath: bad, model: 'm' })).rejects.toThrow(
       /bad\.jsonl:1: repo: expected a string/,
+    );
+  });
+
+  it('rejects duplicate task ids', async () => {
+    const swe = await writeJsonl('dup-swe.jsonl', [sweRecord(), sweRecord()]);
+    await expect(planBench({ suite: 'swe-bench-lite', datasetPath: swe, model: 'm' })).rejects.toThrow(
+      /dup-swe\.jsonl: duplicate task id: django__django-11099/,
+    );
+    const tb = await writeJsonl('dup-tb.jsonl', [terminalRecord(), terminalRecord()]);
+    await expect(planBench({ suite: 'terminal-bench', datasetPath: tb, model: 'm' })).rejects.toThrow(
+      /dup-tb\.jsonl: duplicate task id: task-1/,
     );
   });
 
@@ -197,7 +209,9 @@ describe('runBench', () => {
     expect(report.bench.dataset.tasks).toBe(2);
     expect(report.bench.fingerprint.datasetHash).toBe(report.bench.dataset.sha256);
     expect(report.bench.fingerprint.gitSha).toBe(GIT.sha);
+    expect(report.bench.fingerprint.harnessRecipe).toBe('eval-bench');
     expect(report.bench.fingerprintHash).toMatch(/^[0-9a-f]{16}$/);
+    expect(report.bench.stoppedReason).toBe('completed');
     expect(report.bench.honesty).toEqual(benchHonestyNotes('swe-bench-lite'));
   });
 
@@ -264,6 +278,47 @@ describe('runBench', () => {
     expect(report.bench.passAt1).toBe(0.5);
   });
 
+  it('records a budget stop and says so in the honesty notes', async () => {
+    const path = await writeJsonl('swe.jsonl', [
+      sweRecord(),
+      sweRecord({ instance_id: 'django__django-11100' }),
+    ]);
+    const execute: TaskExecutor = async (task) => ({
+      result: {
+        taskId: task.id,
+        ok: true,
+        reason: 'pass',
+        durationMs: 1,
+        usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.2 },
+      },
+    });
+    const report = await runBench({
+      suite: 'swe-bench-lite',
+      datasetPath: path,
+      model: 'm',
+      execute,
+      budget: { maxUsd: 0.1 },
+      cwd: dir,
+      git: GIT,
+    });
+    expect(report.total).toBe(1);
+    expect(report.bench.stoppedReason).toBe('budget');
+    expect(report.bench.honesty).toContain(
+      'The run stopped early (budget): pass@1 covers only the tasks that ran, not the whole dataset.',
+    );
+    expect(renderBenchSummary(report)).toContain('stopped: budget');
+  });
+
+  it('rejects duplicate task ids at run time', async () => {
+    const path = await writeJsonl('dup.jsonl', [terminalRecord(), terminalRecord()]);
+    const execute: TaskExecutor = async (task) => ({
+      result: { taskId: task.id, ok: true, reason: 'pass', durationMs: 1 },
+    });
+    await expect(
+      runBench({ suite: 'terminal-bench', datasetPath: path, model: 'm', execute, cwd: dir, git: GIT }),
+    ).rejects.toThrow(/duplicate task id: task-1/);
+  });
+
   it('rejects an empty dataset', async () => {
     const empty = join(dir, 'empty.jsonl');
     await writeFile(empty, '', 'utf8');
@@ -284,7 +339,7 @@ describe('renderBenchSummary', () => {
     expect(text).toContain('bench plan (dry run)');
     expect(text).toContain('suite: swe-bench-lite');
     expect(text).toContain('selected: 1 task(s)');
-    expect(text).toContain('executor: agent-loop (not started in a dry run)');
+    expect(text).toContain('executor: swe-bench-harness (not started in a dry run)');
     expect(text).toContain('  - Single attempt per task');
   });
 

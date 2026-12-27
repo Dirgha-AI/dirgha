@@ -19,6 +19,7 @@ import {
   renderTestCommand,
   resolveRepoSource,
   shellQuote,
+  testPatchPaths,
 } from '../executors/swe-bench.js';
 import type { TaskContext, TaskExecutor } from '../runner.js';
 import { parseSweBenchRecord, runSweBench, type SweBenchRecord } from '../swe-bench.js';
@@ -128,6 +129,16 @@ describe('swe-bench executor helpers', () => {
       "pytest -q 'tests/a.py::test_one' 'tests/b.py::test_two'",
     );
     expect(renderTestCommand('make test', entry)).toBe('make test');
+  });
+
+  it('extracts the paths a test patch touches', () => {
+    expect(testPatchPaths(testPatch)).toEqual(['extra.txt']);
+    expect(
+      testPatchPaths(
+        'diff --git a/tests/test_a.py b/tests/test_a.py\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1 +1 @@\n-a\n+b\n',
+      ),
+    ).toEqual(['tests/test_a.py']);
+    expect(testPatchPaths('')).toEqual([]);
   });
 
   it('resolves the clone source from cache, base URL or the record verbatim', () => {
@@ -245,6 +256,32 @@ describe('createSweBenchExecutor', () => {
       execute: orphanExecute,
     });
     expect(orphanReport.results[0].reason).toBe('swe-bench: no record for task orphan');
+  });
+
+  it('resets the files test_patch touches before applying it, so an agent edit cannot block it', async () => {
+    const entry = record();
+    const datasetPath = await writeDataset([entry]);
+    const strictCommand =
+      'node -e "const fs=require(\'fs\');process.exit(fs.readFileSync(\'value.txt\',\'utf8\').trim()===\'fixed\'&&fs.readFileSync(\'extra.txt\',\'utf8\').trim()===\'added\'?0:1)"';
+    const conflictingAgent: TaskExecutor = async (task, context?: TaskContext) => {
+      const cwd = context?.cwd;
+      if (cwd === undefined) throw new Error('agent: missing cwd');
+      await writeFile(join(cwd, 'value.txt'), 'fixed\n', 'utf8');
+      await writeFile(join(cwd, 'extra.txt'), 'agent-junk\n', 'utf8');
+      return { result: { taskId: task.id, ok: true, reason: 'agent loop stopped: end_turn', durationMs: 1 } };
+    };
+    const execute = createSweBenchExecutor({
+      model: 'm',
+      records: new Map([[entry.instance_id, entry]]),
+      agentExecutor: conflictingAgent,
+      repoBase: '',
+      testCommand: strictCommand,
+      sandboxParent,
+    });
+    const report = await runSweBench({ datasetPath, model: 'm', suite: 'lite', execute });
+    expect(report.passed).toBe(1);
+    expect(report.results[0].reason).toContain('tests: command passed');
+    expect(await readdir(sandboxParent)).toEqual([]);
   });
 
   it('fails the task when the record test_patch does not apply', async () => {

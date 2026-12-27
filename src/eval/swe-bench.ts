@@ -21,7 +21,7 @@
 
 import { readFile } from 'node:fs/promises';
 import type { EvalBudget } from './budget.js';
-import { runEvalSuite, type TaskExecutor } from './runner.js';
+import { runEvalSuite, type RunEvalOutcome, type TaskExecutor } from './runner.js';
 import type { EvalReport, EvalResult, EvalTask } from './types.js';
 
 export interface SweBenchRecord {
@@ -45,6 +45,8 @@ export interface SweBenchConfig {
   budget?: EvalBudget;
   onProgress?: (done: number, total: number, result: EvalResult) => void;
   taskTimeoutMs?: number;
+  /** Called with the run's stop reason (completed, budget or aborted). */
+  onStop?: (reason: RunEvalOutcome['stoppedReason']) => void;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -189,5 +191,6 @@ export async function runSweBench(config: SweBenchConfig): Promise<EvalReport> {
     ...(config.onProgress !== undefined ? { onProgress: config.onProgress } : {}),
     ...(config.taskTimeoutMs !== undefined ? { taskTimeoutMs: config.taskTimeoutMs } : {}),
   });
+  config.onStop?.(outcome.stoppedReason);
   return outcome.report;
 }

@@ -784,7 +784,7 @@ dirgha eval bench --suite <swe-bench-lite|swe-bench-verified|terminal-bench> --d
 - `run` loads the suite with `loadEvalSuite`, converts it with `toEvalTasks`
   and executes it with `runEvalSuite` through the agent-loop executor, which
   is imported lazily (the only heavy dependency in the module). `--model` (or
-  `--m`) sets the model; when omitted it comes from the CLI config.
+  `-m`) sets the model; when omitted it comes from the CLI config.
   `--budget-usd` sets `maxUsd`. Progress goes to stderr. Without `--out` the
   Markdown report is printed to stdout; with `--out` it is written there
   (`.json` or `.md`, via `writeReport`). `--trajectories <dir>` writes
@@ -800,18 +800,23 @@ dirgha eval bench --suite <swe-bench-lite|swe-bench-verified|terminal-bench> --d
 - `replay` reads a trajectories JSONL file with `readTrajectoriesJsonl` and
   prints a summary, or the report JSON with `--json`.
 - `bench` runs a benchmark dataset: `--suite` picks the track, `--dataset`
-  is the JSONL file, `--limit` keeps the first n tasks, `--model` (or `--m`)
-  defaults to the CLI config model, `--budget-usd` caps spend and
-  `--task-timeout-ms` is the per-task wall-clock limit. `--dry-run` validates
-  the dataset, hashes it and prints the plan (JSON with `--json`, written to
-  `--out` when given) without importing the agent-loop executor or starting a
-  task. A real run imports the agent-loop executor lazily, runs the track
-  through `runBench` and prints the summary (or the report JSON with
-  `--json`, redacted); `--out` writes the `BenchReport` JSON. Terminal-Bench
-  tasks run the agent loop inside the task sandbox (`{ cwd: sandbox.dir }`);
-  SWE-bench tasks use `createSweBenchExecutor` with `--test-command` and
-  `--repo-cache`. Progress goes to stderr; a run where every task failed
-  exits `1`.
+  is the JSONL file, `--limit` keeps the first n tasks, `--model` (or `-m`)
+  defaults to the CLI config model, `--budget-usd` caps spend,
+  `--task-timeout-ms` is the per-task wall-clock limit and
+  `--sandbox-parent` places the sandboxes of both tracks. `--dry-run`
+  validates the dataset (duplicate task ids are rejected), hashes it and
+  prints the plan (JSON with `--json`, written to `--out` when given) without
+  importing the agent-loop executor or starting a task; the plan names the
+  executor the run would use (`agent-loop` for Terminal-Bench,
+  `swe-bench-harness` for SWE-bench). A real run imports the agent-loop
+  executor lazily, runs the track through `runBench` and prints the summary
+  (or the report JSON with `--json`, redacted); `--out` writes the
+  `BenchReport` JSON. Terminal-Bench tasks run the agent loop inside the task
+  sandbox (`{ cwd: sandbox.dir }`); SWE-bench tasks use
+  `createSweBenchExecutor` with `--test-command` and `--repo-cache`. The
+  report records `stoppedReason` (`completed`, `budget` or `aborted`) and adds
+  an honesty note when the run stopped before the whole dataset. Progress goes
+  to stderr; a run where every task failed exits `1`.
 
 `gate`, `report`, `replay` and `bench --dry-run` do not import the kernel,
 providers or tools. A usage error exits `2`; a runtime error or a failed gate
@@ -901,8 +906,13 @@ or `npm test` for the full offline suite.
   repository at `base_commit` (network or `--repo-cache`), runs the agent in
   the checkout, applies `test_patch` and runs `--test-command` (default
   `python3 -m pytest -q {tests}`), so repositories whose suite needs another
-  runner must pass it. The report's `passAt1` is one attempt per task and
-  `costUsd` is provider-reported usage (0 when the provider reports no price).
+  runner must pass it. After the agent finishes, the executor captures the
+  agent's diff, resets the checkout to `base_commit`, re-applies that patch,
+  resets the files the record's `test_patch` touches and applies `test_patch`
+  — the official harness order — so a test run never sees an unpatched tree.
+  The report's `passAt1` is one attempt per task, `costUsd` is
+  provider-reported usage (0 when the provider reports no price), and
+  `stoppedReason` is `completed` unless a budget or abort ended the run early.
 - **`EvalReport` is unvalidated at the boundary.** Producers derive the
   totals, and `EVAL_REPORT_SCHEMA` exists, but nothing enforces it
   automatically.

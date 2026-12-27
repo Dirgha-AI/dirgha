@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { EvalBudget } from './budget.js';
 import { collectFingerprint, fingerprintKey, type EvalFingerprint } from './fingerprint.js';
-import type { TaskExecutor } from './runner.js';
+import type { RunEvalOutcome, TaskExecutor } from './runner.js';
 import { loadSweBenchTasks, runSweBench } from './swe-bench.js';
 import { loadTerminalBenchTasks, runTerminalBench } from './terminal-bench.js';
 import type { EvalReport, EvalResult, EvalTask } from './types.js';
@@ -55,6 +55,8 @@ export interface BenchDatasetInfo extends DatasetDigest {
   path: string;
 }
 
+export type BenchStoppedReason = RunEvalOutcome['stoppedReason'];
+
 export interface BenchMeta {
   suite: BenchSuiteId;
   dataset: BenchDatasetInfo;
@@ -66,6 +68,8 @@ export interface BenchMeta {
   fingerprint: EvalFingerprint;
   /** Short stable key over the reproducibility fields (16 hex chars). */
   fingerprintHash: string;
+  /** `completed` when every selected task ran; `budget` or `aborted` when the run stopped early. */
+  stoppedReason: BenchStoppedReason;
   honesty: string[];
 }
 
@@ -100,12 +104,12 @@ export interface BenchPlan {
   selectedTasks: number;
   /** First ten selected task ids, in dataset order. */
   taskIds: string[];
-  executor: 'agent-loop';
+  executor: 'agent-loop' | 'swe-bench-harness';
   honesty: string[];
 }
 
 /** What the number means, and what it does not: attached to every plan and report. */
-export function benchHonestyNotes(suite: BenchSuiteId): string[] {
+export function benchHonestyNotes(suite: BenchSuiteId, stoppedReason: BenchStoppedReason = 'completed'): string[] {
   const notes = [
     'Single attempt per task: pass@1 = passed / total, with no retries and no best-of-n.',
     'Cost is the sum of provider-reported usage; a provider that reports no price contributes 0.',
@@ -117,7 +121,12 @@ export function benchHonestyNotes(suite: BenchSuiteId): string[] {
     );
   } else {
     notes.push(
-      "Each task clones the record's repository at base_commit, runs the agent loop in the checkout, applies the record's test_patch and runs the configured test command over FAIL_TO_PASS and PASS_TO_PASS; the test command decides pass.",
+      "Each task clones the record's repository at base_commit, runs the agent loop in the checkout, resets to base_commit, re-applies the agent's patch, resets the files the record's test_patch touches, applies test_patch and runs the configured test command over FAIL_TO_PASS and PASS_TO_PASS; the test command decides pass.",
+    );
+  }
+  if (stoppedReason !== 'completed') {
+    notes.push(
+      `The run stopped early (${stoppedReason}): pass@1 covers only the tasks that ran, not the whole dataset.`,
     );
   }
   return notes;
@@ -137,6 +146,27 @@ function selectTasks(tasks: EvalTask[], limit: number | undefined): EvalTask[] {
   return tasks.slice(0, limit);
 }
 
+/** Duplicate task ids are malformed across the eval spine; a benchmark dataset is no exception. */
+function assertUniqueTaskIds(tasks: readonly EvalTask[], datasetPath: string): void {
+  const seen = new Set<string>();
+  for (const task of tasks) {
+    if (seen.has(task.id)) throw new Error(`${datasetPath}: duplicate task id: ${task.id}`);
+    seen.add(task.id);
+  }
+}
+
+/**
+ * Load and validate a benchmark dataset without running anything: the same
+ * checks `planBench` and `runBench` apply (record schema, duplicate ids,
+ * non-empty), so a caller can fail before constructing an executor.
+ */
+export async function validateBenchDataset(suite: BenchSuiteId, datasetPath: string): Promise<EvalTask[]> {
+  const tasks = await loadBenchTasks(suite, datasetPath);
+  assertUniqueTaskIds(tasks, datasetPath);
+  if (tasks.length === 0) throw new Error(`${datasetPath}: dataset contains no tasks`);
+  return tasks;
+}
+
 export async function planBench(opts: {
   suite: BenchSuiteId;
   datasetPath: string;
@@ -144,8 +174,8 @@ export async function planBench(opts: {
   limit?: number;
 }): Promise<BenchPlan> {
   const digest = await digestDataset(opts.datasetPath);
-  const tasks = selectTasks(await loadBenchTasks(opts.suite, opts.datasetPath), opts.limit);
-  if (tasks.length === 0) throw new Error(`${opts.datasetPath}: dataset contains no tasks`);
+  const allTasks = await validateBenchDataset(opts.suite, opts.datasetPath);
+  const tasks = selectTasks(allTasks, opts.limit);
   const plan: BenchPlan = {
     schemaVersion: 1,
     dryRun: true,
@@ -154,7 +184,7 @@ export async function planBench(opts: {
     dataset: { path: opts.datasetPath, ...digest },
     selectedTasks: tasks.length,
     taskIds: tasks.slice(0, 10).map((task) => task.id),
-    executor: 'agent-loop',
+    executor: opts.suite === 'terminal-bench' ? 'agent-loop' : 'swe-bench-harness',
     honesty: benchHonestyNotes(opts.suite),
   };
   if (opts.limit !== undefined) plan.limit = opts.limit;
@@ -163,15 +193,19 @@ export async function planBench(opts: {
 
 export async function runBench(opts: BenchOptions): Promise<BenchReport> {
   const digest = await digestDataset(opts.datasetPath);
-  const tasks = selectTasks(await loadBenchTasks(opts.suite, opts.datasetPath), opts.limit);
-  if (tasks.length === 0) throw new Error(`${opts.datasetPath}: dataset contains no tasks`);
+  const allTasks = await validateBenchDataset(opts.suite, opts.datasetPath);
+  const tasks = selectTasks(allTasks, opts.limit);
   const allowed = new Set(tasks.map((task) => task.id));
   const taskFilter = (id: string): boolean => allowed.has(id);
+  let stoppedReason: BenchStoppedReason = 'completed';
   const shared = {
     datasetPath: opts.datasetPath,
     model: opts.model,
     taskFilter,
     execute: opts.execute,
+    onStop: (reason: BenchStoppedReason) => {
+      stoppedReason = reason;
+    },
     ...(opts.budget !== undefined ? { budget: opts.budget } : {}),
     ...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {}),
     ...(opts.taskTimeoutMs !== undefined ? { taskTimeoutMs: opts.taskTimeoutMs } : {}),
@@ -197,6 +231,7 @@ export async function runBench(opts: BenchOptions): Promise<BenchReport> {
   const fingerprint = await collectFingerprint({
     cwd: opts.cwd ?? process.cwd(),
     model: opts.model,
+    harnessRecipe: 'eval-bench',
     suite: { suite: opts.suite, datasetSha256: digest.sha256, tasks: tasks.map((task) => task.id) },
     datasetHash: digest.sha256,
     ...(opts.git !== undefined ? { git: opts.git } : {}),
@@ -214,7 +249,8 @@ export async function runBench(opts: BenchOptions): Promise<BenchReport> {
       tokens: { input, output },
       fingerprint,
       fingerprintHash: fingerprintKey(fingerprint),
-      honesty: benchHonestyNotes(opts.suite),
+      stoppedReason,
+      honesty: benchHonestyNotes(opts.suite, stoppedReason),
     },
   };
 }
@@ -228,7 +264,7 @@ export function renderBenchSummary(value: BenchReport | BenchPlan): string {
       `dataset: ${value.dataset.path} (sha256 ${value.dataset.sha256}, ${value.dataset.bytes} bytes, ${value.dataset.tasks} tasks)`,
       `selected: ${value.selectedTasks} task(s)${value.limit !== undefined ? ` (limit ${value.limit})` : ''}`,
       `tasks: ${value.taskIds.join(', ')}${value.selectedTasks > value.taskIds.length ? ', ...' : ''}`,
-      'executor: agent-loop (not started in a dry run)',
+      `executor: ${value.executor} (not started in a dry run)`,
       'notes:',
       ...value.honesty.map((note) => `  - ${note}`),
     ];
@@ -244,6 +280,7 @@ export function renderBenchSummary(value: BenchReport | BenchPlan): string {
     `tokens: ${bench.tokens.input} in / ${bench.tokens.output} out`,
     `duration: ${value.durationMs} ms`,
     `fingerprint: ${bench.fingerprintHash}`,
+    ...(bench.stoppedReason === 'completed' ? [] : [`stopped: ${bench.stoppedReason}`]),
     'notes:',
     ...bench.honesty.map((note) => `  - ${note}`),
   ];

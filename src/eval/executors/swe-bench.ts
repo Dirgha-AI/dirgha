@@ -21,8 +21,8 @@
  */
 
 import { execFile } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { rm, writeFile } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
 import type { ProviderRegistry } from '../../providers/index.js';
 import type { TaskContext, TaskExecution, TaskExecutor } from '../runner.js';
 import { createSandbox } from '../sandbox.js';
@@ -91,6 +91,25 @@ export function resolveRepoSource(
   const base = opts.repoBase ?? 'https://github.com';
   if (base === '') return record.repo;
   return `${base.replace(/\/+$/, '')}/${record.repo}.git`;
+}
+
+/**
+ * Paths a unified diff touches, from its `diff --git a/<old> b/<new>` headers.
+ * Used to reset the files a record's `test_patch` touches before applying it,
+ * the way the official harness checks out the test files at `base_commit`.
+ */
+export function testPatchPaths(patch: string): string[] {
+  const paths = new Set<string>();
+  for (const line of patch.split(/\r?\n/)) {
+    const match = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
+    if (match === null) continue;
+    let path = match[2];
+    if (path.startsWith('"') && path.endsWith('"') && path.length >= 2) {
+      path = path.slice(1, -1);
+    }
+    if (path.length > 0) paths.add(path);
+  }
+  return [...paths];
 }
 
 /** Fill `{tests}` with the shell-quoted FAIL_TO_PASS + PASS_TO_PASS ids. */
@@ -165,11 +184,35 @@ export function createSweBenchExecutor(opts: SweBenchExecutorOptions): TaskExecu
           : { result, trajectory: execution.trajectory };
       }
 
+      // Capture the agent's work as a patch, then rebuild the tree the way the
+      // official harness does: clean base + model patch + test_patch.
       await runGit(['add', '-A'], repoDir);
       const diff = await runGit(['diff', '--cached', '--binary', 'HEAD'], repoDir);
-      const patchBytes = diff.ok ? Buffer.byteLength(diff.stdout, 'utf8') : 0;
+      const modelPatch = diff.ok ? diff.stdout : '';
+      const patchBytes = Buffer.byteLength(modelPatch, 'utf8');
+
+      const reset = await runGit(['reset', '--hard', '--quiet', record.base_commit], repoDir);
+      if (!reset.ok) return fail(`checkout reset failed: ${reset.message}`);
+      await runGit(['clean', '-fdxq'], repoDir);
+
+      if (modelPatch.trim().length > 0) {
+        const modelPatchPath = join(sandbox.dir, 'model.patch');
+        await writeFile(modelPatchPath, modelPatch, 'utf8');
+        const appliedModel = await runGit(['apply', '--whitespace=nowarn', modelPatchPath], repoDir);
+        if (!appliedModel.ok) return fail(`model patch failed to apply: ${appliedModel.message}`);
+      }
 
       if (record.test_patch.trim().length > 0) {
+        for (const path of testPatchPaths(record.test_patch)) {
+          const restored = await runGit(['checkout', record.base_commit, '--', path], repoDir);
+          if (!restored.ok) {
+            await runGit(['rm', '-f', '--ignore-unmatch', '--quiet', '--', path], repoDir);
+            const target = resolve(repoDir, path);
+            if (target.startsWith(repoDir + sep)) {
+              await rm(target, { recursive: true, force: true });
+            }
+          }
+        }
         const patchPath = join(sandbox.dir, 'test.patch');
         await writeFile(patchPath, record.test_patch, 'utf8');
         const applied = await runGit(['apply', '--whitespace=nowarn', patchPath], repoDir);

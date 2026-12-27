@@ -239,21 +239,23 @@
   and wraps the resulting report with the dataset digest (sha256, bytes, task
   count), `passAt1` (passed / total, one attempt per task), cost and token
   totals summed from result usage, the reproducibility fingerprint and its
-  16-hex key, and honesty notes stating what the number does and does not
+  16-hex hash, and honesty notes stating what the number does and does not
   mean. `planBench` is the dry run: it validates the dataset and lists the
   selected task ids without creating a sandbox, importing the agent-loop
   executor or calling a model. `src/eval/executors/swe-bench.ts` adds
   `createSweBenchExecutor`: per task it clones the record's repository at
   `base_commit` (from `repoCache` or `repoBase`), runs the agent loop inside
-  the checkout, captures the agent's diff, applies the record's `test_patch`
-  and runs the test command over `FAIL_TO_PASS` and `PASS_TO_PASS` (default
-  `python3 -m pytest -q {tests}`, `{tests}` shell-quoted; a template without
-  `{tests}` runs verbatim). `TaskExecutor` now receives an optional
-  `{ cwd }` context: `runTerminalBench` passes the task sandbox directory and
+  the checkout, captures the agent's diff, resets the checkout to
+  `base_commit`, re-applies the captured patch, resets the files the record's
+  `test_patch` touches, applies `test_patch` and runs the test command over
+  `FAIL_TO_PASS` and `PASS_TO_PASS` (default `python3 -m pytest -q {tests}`,
+  `{tests}` shell-quoted; a template without `{tests}` runs verbatim).
+  `TaskExecutor` now receives an optional `{ cwd }` context:
+  `runTerminalBench` passes the task sandbox directory and
   `createAgentLoopExecutor` runs the agent there, so a Terminal-Bench task's
   setup command, agent and test command share one sandbox. `runSweBench` and
-  `runTerminalBench` accept optional `budget`, `onProgress` and
-  `taskTimeoutMs`, and `SweBenchConfig.suite` accepts `verified`.
+  `runTerminalBench` accept optional `budget`, `onProgress`, `taskTimeoutMs`
+  and `onStop`, and `SweBenchConfig.suite` accepts `verified`.
   `dirgha eval bench --suite <swe-bench-lite|swe-bench-verified|terminal-bench>
   --dataset <tasks.jsonl> [--model M] [--limit N] [--out report.json]
   [--budget-usd N] [--sandbox-parent dir] [--task-timeout-ms N]

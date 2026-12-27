@@ -9,8 +9,9 @@
  * the same fake the regression track uses.
  */
 
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -614,5 +615,78 @@ describe('dirgha eval bench', () => {
     const report = JSON.parse(stdoutText());
     expect(report.schemaVersion).toBe(1);
     expect(report.bench.suite).toBe('terminal-bench');
+  });
+
+  it('treats --dry-run=true as a dry run and never imports the executor', async () => {
+    const dataset = await writeBenchDataset('tb-eq.jsonl', [terminalRecord()]);
+    const code = await evalSubcommand.run(
+      ['bench', '--suite', 'terminal-bench', '--dataset', dataset, '--model', 'm', '--dry-run=true'],
+      { cwd: directory },
+    );
+    expect(code).toBe(0);
+    expect(stub.createCalls).toBe(0);
+    expect(stdoutText()).toContain('bench plan (dry run)');
+  });
+
+  it('rejects duplicate task ids in the dataset', async () => {
+    const dataset = await writeBenchDataset('tb-dup.jsonl', [terminalRecord(), terminalRecord()]);
+    const code = await evalSubcommand.run(
+      ['bench', '--suite', 'terminal-bench', '--dataset', dataset, '--model', 'm'],
+      { cwd: directory },
+    );
+    expect(code).toBe(1);
+    expect(stderrText()).toContain('duplicate task id: task-1');
+    expect(stub.createCalls).toBe(0);
+  });
+
+  it('runs a SWE-bench dataset in a sandbox under --sandbox-parent', async () => {
+    const repo = join(directory, 'origin');
+    await mkdir(repo);
+    const git = (args: string[]): string =>
+      execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+    git(['init', '--quiet']);
+    git(['config', 'user.email', 'eval@example.com']);
+    git(['config', 'user.name', 'Eval Bench']);
+    git(['config', 'commit.gpgsign', 'false']);
+    await writeFile(join(repo, 'value.txt'), 'broken\n', 'utf8');
+    git(['add', '.']);
+    git(['commit', '--quiet', '-m', 'base']);
+    const baseCommit = git(['rev-parse', 'HEAD']);
+    const cacheDir = join(directory, 'cache');
+    await mkdir(cacheDir);
+    execFileSync('git', ['clone', '--quiet', repo, join(cacheDir, 'local__repo')], { encoding: 'utf8' });
+    const dataset = await writeBenchDataset('swe-local.jsonl', [
+      sweRecord({ repo: 'local/repo', base_commit: baseCommit, test_patch: '' }),
+    ]);
+    const sandboxParent = join(directory, 'sandboxes');
+    await mkdir(sandboxParent);
+    const cwds: string[] = [];
+    stub.executor = async (task, context) => {
+      if (context?.cwd !== undefined) cwds.push(context.cwd);
+      return { result: makeResult(task.id, true, { reason: 'agent loop stopped: end_turn' }) };
+    };
+    const code = await evalSubcommand.run(
+      [
+        'bench',
+        '--suite',
+        'swe-bench-lite',
+        '--dataset',
+        dataset,
+        '--model',
+        'm',
+        '--sandbox-parent',
+        sandboxParent,
+        '--repo-cache',
+        cacheDir,
+        '--test-command',
+        'exit 0',
+      ],
+      { cwd: directory },
+    );
+    expect(code).toBe(0);
+    expect(cwds).toHaveLength(1);
+    expect(cwds[0].startsWith(sandboxParent)).toBe(true);
+    expect(stdoutText()).toContain('pass@1: 1/1 (100.00%)');
+    expect(stdoutText()).toContain('bench report: swe-bench-lite');
   });
 });
