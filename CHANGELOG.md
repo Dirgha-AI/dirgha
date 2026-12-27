@@ -98,6 +98,16 @@
   `docs/architecture/{DIAGRAMS,OUTBOX-IDEMPOTENCY,RUNNER-SANDBOX}.md`,
   `docs/trust/CSA-STAR-L1.md`, `docs/product/{01-WHAT-DIRGHA-IS-NOW,AGENT-GUIDE}.md`,
   `README.md`, `deploy/README.md`, `deploy/helm/dirgha/README.md`.
+- **Desktop preview build 2.2.9.** The desktop app version is bumped to `2.2.9`
+  in `desktop/package.json`, `desktop/package-lock.json`,
+  `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml` and
+  `desktop/src-tauri/Cargo.lock` so the `desktop-preview-v2.2.9` tag builds
+  installers named `Dirgha_2.2.9_*` with the merged desktop fixes (#522
+  telemetry consent dialog, #523 Windows npm CLI shim, #524 dictation settings
+  UI, #509 one-click local model setup, #525 standalone `dirgha` executable,
+  #527 `dirgha doctor` human output). `docs/desktop/RELEASE.md` and
+  `desktop/README.md` name the new version. Preview installers remain unsigned;
+  signed installers still need a credentialed `desktop-v*` tag run.
 - **`dirgha doctor` now prints one plain verdict and four lines a person can act on.**
   On a terminal the summary opens with `Ready`, `Ready, with N thing(s) to fix`
   or `Not ready` and one sentence saying what it means, then groups what
