@@ -81,14 +81,10 @@ provider registry `pr autofix` uses and adds its findings to the review
 artifact with `source: "model"`. The model is asked for a JSON array of
 `{file, line, category, severity, confidence, message}` objects; fenced or
 bare JSON and an object with a `findings` array are accepted. A finding that
-names a file outside the diff, a line that is not in the diff for that file, a
-non-positive line, an unknown category or severity, an invalid side, or a
-duplicate is dropped with a reason instead of being coerced; a missing
-confidence defaults to 0.5 and out-of-range values are clamped to `[0, 1]`.
-Fenced replies are scanned block by block and the first block that parses as
-JSON wins, so an earlier ```diff fence in the reply does not hide the
-findings; the diff itself is wrapped in a fence longer than any backtick run
-it contains. `--max-findings=<n>` caps how many model findings are kept
+names a file outside the diff, a non-positive line, an unknown category or
+severity, or a duplicate is dropped with a reason instead of being coerced; a
+missing confidence defaults to 0.5 and out-of-range values are clamped to
+`[0, 1]`. `--max-findings=<n>` caps how many model findings are kept
 (default 20), and diffs longer than 60 000 characters are truncated with a
 note in the prompt and `truncated: true` in the summary.
 
@@ -121,11 +117,12 @@ scanned. Error-level rules become `high` severity and warnings become
 `medium`, with confidence 0.9.
 
 `--security-external` (alone or with `--security`) also runs the local
-external scanners (gitleaks, semgrep, trivy) over the working directory and
-keeps only findings whose file is in the diff: a finding on an added line
-keeps its line, one on another line of a changed file is attached to the
-first added line with a warning, and one outside the diff is dropped with a
-warning. A scanner that is not installed is reported as skipped, and a
+external scanners (gitleaks, semgrep, trivy — the built-in directory scanner
+is left out because the diff pass already covers it) over the working
+directory and keeps only findings whose file is in the diff: a finding on an
+added line keeps its line, one on another line of a changed file is attached
+to the first added line with a warning, and findings outside the diff are
+dropped and summarized in one warning. A scanner that is not installed is reported as skipped, and a
 scanner that fails is reported as failed — neither fails the review. External
 findings use confidence 0.8 and carry `[scanner:ruleId]` in the message.
 

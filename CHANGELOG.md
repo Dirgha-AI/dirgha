@@ -377,12 +377,13 @@
   the scanner's redacted match, so the raw secret never reaches the artifact,
   Markdown or JSON. Deleted lines, context lines, deleted files and binary
   files are not scanned. `--security-external` also runs the local external
-  scanners (gitleaks, semgrep, trivy) over the working directory and keeps
+  scanners (gitleaks, semgrep, trivy; the built-in directory scanner is left
+  out because the diff pass covers it) over the working directory and keeps
   only findings on files in the diff: added-line findings keep their line,
   other lines of a changed file attach to the first added line with a
-  warning, and findings outside the diff are dropped with a warning; missing
-  or failing scanners are reported as skipped or failed without failing the
-  review. `--json` adds a `securityReview` summary. Tests:
+  warning, and findings outside the diff are dropped and summarized in one
+  warning; missing or failing scanners are reported as skipped or failed
+  without failing the review. `--json` adds a `securityReview` summary. Tests:
   `src/pr/__tests__/security-review.test.ts` and
   `src/cli/subcommands/__tests__/pr-security.test.ts`; docs in
   `docs/pr-stack-review.md`.
@@ -390,12 +391,9 @@
 - **PR review: model-backed bug finder (`dirgha pr review --bug-finder=<provider/model>`).**
   `src/pr/model-review.ts` sends the diff to a model through the injected
   completion function and turns the reply into validated findings: a finding
-  outside the diff, a line that is not in the diff for that file, a
-  non-positive line, an unknown category or severity, an invalid side, or a
+  outside the diff, a non-positive line, an unknown category or severity, or a
   duplicate is dropped with a reason; a missing confidence defaults to 0.5 and
-  out-of-range values are clamped to `[0, 1]`. Fenced replies are scanned
-  block by block and the first block that parses as JSON wins; the diff is
-  wrapped in a fence longer than any backtick run it contains. Findings join the deterministic
+  out-of-range values are clamped to `[0, 1]`. Findings join the deterministic
   review artifact with `source: "model"` (shown as `· source: model` in the
   Markdown) and are never applied or posted on their own. `--max-findings=<n>`
   caps the kept findings (default 20); diffs over 60 000 characters are

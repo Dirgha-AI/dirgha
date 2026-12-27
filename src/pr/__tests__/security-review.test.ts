@@ -145,8 +145,17 @@ describe('runExternalSecurityScan', () => {
       },
     ]);
     expect(result.summary.warnings.some((line) => line.includes('gitleaks: skipped'))).toBe(true);
-    expect(result.summary.warnings.some((line) => line.includes('src/other.ts') && line.includes('outside the diff'))).toBe(true);
+    expect(result.summary.warnings).toContain('1 finding(s) outside the diff were skipped');
+    expect(result.summary.warnings.some((line) => line.includes('src/other.ts'))).toBe(false);
     expect(result.summary.warnings.some((line) => line.includes('not on an added line; attached to src/a.ts:2'))).toBe(true);
+  });
+
+  it('excludes the built-in directory scanner from the external default set', async () => {
+    const runner = fakeRunner({});
+    const result = await runExternalSecurityScan(DIFF, { cwd: '/tmp', runner });
+    expect(result.summary.requested).not.toContain('dirgha-builtin-secrets');
+    expect(result.summary.requested.length).toBeGreaterThan(0);
+    expect(result.summary.skipped).toEqual(result.summary.requested);
   });
 
   it('records a scanner error as a warning instead of failing the review', async () => {

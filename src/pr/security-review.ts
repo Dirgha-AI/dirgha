@@ -17,6 +17,7 @@ import {
   type ArnikoScannerName,
   type ScannerCommandRunner,
 } from '../modules/arniko/local-scan.js';
+import { ARNIKO_SCAN_PROFILES } from '../modules/arniko/scan-profile.js';
 import type { FindingInput, FindingSeverity } from './types.js';
 
 export interface AddedLine {
@@ -144,14 +145,18 @@ export async function runExternalSecurityScan(
     }
     set.add(entry.line);
   }
+  const defaultScanners = ARNIKO_SCAN_PROFILES.local.scanners.filter(
+    (name) => name !== 'dirgha-builtin-secrets',
+  );
   const report = await runArnikoScan({
     targetDir: options.cwd,
-    ...(options.scanners ? { scanners: options.scanners } : {}),
+    scanners: options.scanners ?? [...defaultScanners],
     ...(options.runner ? { runner: options.runner } : {}),
   });
   const warnings: string[] = [];
   const findings: FindingInput[] = [];
   const seen = new Set<string>();
+  let outsideDiff = 0;
   for (const result of report.results) {
     if (result.status === 'skipped_cli_missing') {
       warnings.push(`${result.scanner}: skipped (${result.detail})`);
@@ -169,9 +174,7 @@ export async function runExternalSecurityScan(
       const file = normalizeFindingPath(finding.file);
       const added = addedByFile.get(file);
       if (!added) {
-        warnings.push(
-          `${result.scanner}: finding '${finding.ruleId}' in ${file} is outside the diff and was skipped`,
-        );
+        outsideDiff += 1;
         continue;
       }
       let line = finding.line;
@@ -196,6 +199,9 @@ export async function runExternalSecurityScan(
         source: 'security',
       });
     }
+  }
+  if (outsideDiff > 0) {
+    warnings.push(`${outsideDiff} finding(s) outside the diff were skipped`);
   }
   findings.sort(
     (a, b) =>
