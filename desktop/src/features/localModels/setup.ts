@@ -156,30 +156,73 @@ const LOCAL_CONNECTION_LABELS: Record<LocalRuntimeId, string> = {
   lmstudio: "LM Studio (local)",
 };
 
+/** An existing connection, as far as id collision handling needs to know. */
+export interface ExistingConnection {
+  id: string;
+  apiBase?: string | null;
+  manualModels?: readonly string[];
+}
+
+/**
+ * Collision-free connection id, matching the connection editor's
+ * `nextConnectionId` convention (`ollama`, `ollama-2`, `ollama-3`, …).
+ */
+export function localConnectionId(
+  runtimeId: LocalRuntimeId,
+  existingIds: Iterable<string> = [],
+): string {
+  const existing = new Set(existingIds);
+  if (!existing.has(runtimeId)) return runtimeId;
+  let suffix = 2;
+  while (existing.has(`${runtimeId}-${suffix}`)) suffix += 1;
+  return `${runtimeId}-${suffix}`;
+}
+
 /**
  * The `provider/upsert` payload that makes a local model usable in Sessions.
  * Ollama uses its own template; llama.cpp and LM Studio are OpenAI-compatible
  * servers, which the `vllm` local template already models (it requires an
  * explicit base URL and needs no key).
+ *
+ * An existing connection is reused only when it is the same runtime pointing
+ * at the same local endpoint (its manual model list is kept and extended);
+ * any other id collision gets a new id instead of silently overwriting the
+ * person's connection.
  */
 export function connectionForLocalModel(
   runtimeId: LocalRuntimeId,
   modelId: string,
   baseUrl: string,
+  existing: readonly ExistingConnection[] = [],
 ): ConnectionMutation {
   const template = runtimeId === "ollama" ? "ollama" : "vllm";
+  const apiBase = openAiBaseUrl(baseUrl);
+  const sameEndpoint = existing.find(
+    (connection) =>
+      connection.id === runtimeId &&
+      (connection.apiBase ?? "").trim().replace(/\/+$/, "") === apiBase,
+  );
+  const id = sameEndpoint
+    ? sameEndpoint.id
+    : localConnectionId(
+        runtimeId,
+        existing.map((connection) => connection.id),
+      );
+  const manualModels = sameEndpoint
+    ? [...new Set([...(sameEndpoint.manualModels ?? []), modelId])]
+    : [modelId];
   return {
-    id: runtimeId,
+    id,
     label: LOCAL_CONNECTION_LABELS[runtimeId],
     template,
     adapter: "openai_compat",
     protocol: "auto",
     auth: "none",
     compat: {},
-    apiBase: openAiBaseUrl(baseUrl),
+    apiBase,
     apiKeyEnv: null,
     modelCatalog: "manual",
-    manualModels: [modelId],
+    manualModels,
     enabled: true,
   };
 }

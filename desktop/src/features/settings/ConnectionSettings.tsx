@@ -305,6 +305,7 @@ export function ConnectionSettings({
         <div className={styles.addActions}>
           <label className={styles.addSelect}>
             <select
+              id="connection-add-provider"
               aria-label={t("settings.connections.addProvider", "Add provider")}
               value=""
               disabled={busy || saving}

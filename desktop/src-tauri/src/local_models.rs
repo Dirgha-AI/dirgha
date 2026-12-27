@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
@@ -91,37 +91,43 @@ pub struct PullOutcome {
     pub error: Option<String>,
 }
 
-/// One cancel flag per in-flight pull, keyed by model id.
+/// One cancel flag per in-flight pull, keyed by a unique pull id so a second
+/// pull of the same model can never orphan the first pull's flag.
 #[derive(Default)]
 pub struct PullRegistry {
-    pulls: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    next_id: AtomicU64,
+    pulls: Mutex<HashMap<u64, (String, Arc<AtomicBool>)>>,
 }
 
 impl PullRegistry {
-    fn register(&self, model: &str) -> Arc<AtomicBool> {
+    fn register(&self, model: &str) -> (u64, Arc<AtomicBool>) {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let flag = Arc::new(AtomicBool::new(false));
         if let Ok(mut pulls) = self.pulls.lock() {
-            pulls.insert(model.to_owned(), Arc::clone(&flag));
+            pulls.insert(id, (model.to_owned(), Arc::clone(&flag)));
         }
-        flag
+        (id, flag)
     }
 
     fn cancel(&self, model: &str) -> bool {
         match self.pulls.lock() {
-            Ok(pulls) => match pulls.get(model) {
-                Some(flag) => {
-                    flag.store(true, Ordering::SeqCst);
-                    true
+            Ok(pulls) => {
+                let mut cancelled = false;
+                for (registered, flag) in pulls.values() {
+                    if registered == model {
+                        flag.store(true, Ordering::SeqCst);
+                        cancelled = true;
+                    }
                 }
-                None => false,
-            },
+                cancelled
+            }
             Err(_) => false,
         }
     }
 
-    fn release(&self, model: &str) {
+    fn release(&self, id: u64) {
         if let Ok(mut pulls) = self.pulls.lock() {
-            pulls.remove(model);
+            pulls.remove(&id);
         }
     }
 }
@@ -501,11 +507,42 @@ async fn probe_openai_compatible(
     status
 }
 
+fn failed_runtime(id: &str, label: &str, base_url: &str, error: String) -> LocalRuntimeStatus {
+    LocalRuntimeStatus {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        base_url: base_url.to_owned(),
+        reachable: false,
+        installed: false,
+        version: None,
+        models: Vec::new(),
+        error: Some(format!("probe task failed: {error}")),
+    }
+}
+
 pub(crate) async fn probe_runtimes() -> Result<LocalRuntimeProbe, BridgeError> {
     let client = http_client(PROBE_TIMEOUT)?;
-    let ollama = probe_ollama(&client).await;
-    let llamacpp = probe_openai_compatible(&client, "llamacpp", "llama.cpp", LLAMACPP_BASE, false).await;
-    let lmstudio = probe_openai_compatible(&client, "lmstudio", "LM Studio", LMSTUDIO_BASE, false).await;
+    // Probe all three runtimes concurrently so a filtered port cannot add its
+    // timeout to the others (worst case stays one PROBE_TIMEOUT, not three).
+    let ollama_client = client.clone();
+    let ollama_task = tauri::async_runtime::spawn(async move { probe_ollama(&ollama_client).await });
+    let llamacpp_client = client.clone();
+    let llamacpp_task = tauri::async_runtime::spawn(async move {
+        probe_openai_compatible(&llamacpp_client, "llamacpp", "llama.cpp", LLAMACPP_BASE, false).await
+    });
+    let lmstudio_client = client.clone();
+    let lmstudio_task = tauri::async_runtime::spawn(async move {
+        probe_openai_compatible(&lmstudio_client, "lmstudio", "LM Studio", LMSTUDIO_BASE, false).await
+    });
+    let ollama = ollama_task
+        .await
+        .unwrap_or_else(|error| failed_runtime("ollama", "Ollama", OLLAMA_BASE, error.to_string()));
+    let llamacpp = llamacpp_task
+        .await
+        .unwrap_or_else(|error| failed_runtime("llamacpp", "llama.cpp", LLAMACPP_BASE, error.to_string()));
+    let lmstudio = lmstudio_task
+        .await
+        .unwrap_or_else(|error| failed_runtime("lmstudio", "LM Studio", LMSTUDIO_BASE, error.to_string()));
     Ok(LocalRuntimeProbe {
         runtimes: vec![ollama, llamacpp, lmstudio],
     })
@@ -576,9 +613,9 @@ pub(crate) async fn pull_ollama_model(
                 true,
             )
         })?;
-    let cancel = registry.register(model);
+    let (pull_id, cancel) = registry.register(model);
     let result = pull_ollama_stream(app, &client, model, &cancel).await;
-    registry.release(model);
+    registry.release(pull_id);
     result
 }
 
@@ -616,7 +653,10 @@ async fn pull_ollama_stream(
         return Err(BridgeError::new("LOCAL_MODEL_PULL_FAILED", message, false));
     }
     let mut response = response;
-    let mut buffer = String::new();
+    // Buffer raw bytes and split on `\n` before decoding: a multi-byte UTF-8
+    // character can straddle two HTTP chunks, and decoding each chunk on its
+    // own would corrupt that JSON line.
+    let mut buffer: Vec<u8> = Vec::new();
     let mut last: Option<PullProgress> = None;
     loop {
         if cancel.load(Ordering::SeqCst) {
@@ -659,9 +699,10 @@ async fn pull_ollama_stream(
                 });
             }
         };
-        buffer.push_str(&String::from_utf8_lossy(&chunk));
-        while let Some(index) = buffer.find('\n') {
-            let line: String = buffer.drain(..=index).collect();
+        buffer.extend_from_slice(&chunk);
+        while let Some(index) = buffer.iter().position(|byte| *byte == b'\n') {
+            let line_bytes: Vec<u8> = buffer.drain(..=index).collect();
+            let line = String::from_utf8_lossy(&line_bytes);
             let Some(progress) = parse_pull_line(model, &line) else {
                 continue;
             };
@@ -686,7 +727,8 @@ async fn pull_ollama_stream(
             last = Some(progress);
         }
     }
-    if let Some(progress) = parse_pull_line(model, &buffer) {
+    let tail = String::from_utf8_lossy(&buffer);
+    if let Some(progress) = parse_pull_line(model, &tail) {
         if let Some(error) = &progress.error {
             emit(&progress);
             return Ok(PullOutcome {
@@ -916,12 +958,28 @@ mod tests {
     #[test]
     fn pull_registry_cancels_only_registered_models() {
         let registry = PullRegistry::default();
-        let flag = registry.register("llama3.2:3b");
-        assert!(!flag.load(Ordering::SeqCst));
+        let (first_id, first) = registry.register("llama3.2:3b");
+        assert!(!first.load(Ordering::SeqCst));
         assert!(registry.cancel("llama3.2:3b"));
-        assert!(flag.load(Ordering::SeqCst));
+        assert!(first.load(Ordering::SeqCst));
         assert!(!registry.cancel("qwen2.5-coder:7b"));
-        registry.release("llama3.2:3b");
+        registry.release(first_id);
+        assert!(!registry.cancel("llama3.2:3b"));
+    }
+
+    #[test]
+    fn pull_registry_keeps_two_pulls_of_the_same_model_independent() {
+        let registry = PullRegistry::default();
+        let (first_id, first) = registry.register("llama3.2:3b");
+        let (second_id, second) = registry.register("llama3.2:3b");
+        assert_ne!(first_id, second_id);
+        assert!(registry.cancel("llama3.2:3b"));
+        assert!(first.load(Ordering::SeqCst));
+        assert!(second.load(Ordering::SeqCst));
+        registry.release(first_id);
+        // Releasing the first pull must not drop the second pull's flag.
+        assert!(registry.cancel("llama3.2:3b"));
+        registry.release(second_id);
         assert!(!registry.cancel("llama3.2:3b"));
     }
 }

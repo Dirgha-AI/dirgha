@@ -194,6 +194,59 @@ describe("LocalModelSetup", () => {
     expect(screen.getByText(/Works offline/)).toBeTruthy();
   });
 
+  it("does not overwrite an existing connection with the same id", async () => {
+    const transport = fakeTransport({
+      probes: [probe(runtime("ollama", { reachable: true, installed: true }))],
+    });
+    const controller = fakeController();
+    (controller as unknown as { catalog: unknown }).catalog = {
+      connections: [
+        {
+          id: "ollama",
+          label: "Ollama (remote)",
+          providerName: "ollama",
+          adapter: "openai_compat",
+          apiBase: "http://192.168.1.50:11434/v1",
+          apiKeyEnv: null,
+          modelCatalog: "manual",
+          manualModels: ["custom"],
+          manualModelEntries: [],
+          configured: true,
+          credentialSource: "not_required",
+          local: true,
+          enabled: true,
+          explicit: true,
+        },
+      ],
+      templates: [],
+      configPath: "",
+      credentialPath: "",
+    };
+    const onSetDefaultModel = vi.fn(async () => true);
+    render(
+      <LocalModelSetup
+        controller={controller}
+        transport={transport}
+        onSetDefaultModel={onSetDefaultModel}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Download & connect" }));
+    await waitFor(() => {
+      expect(screen.getByText("Local model ready")).toBeTruthy();
+    });
+    expect(controller.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "ollama-2",
+        apiBase: "http://127.0.0.1:11434/v1",
+        manualModels: ["qwen2.5-coder:7b"],
+      }),
+    );
+    expect(controller.test).toHaveBeenCalledWith("ollama-2", "qwen2.5-coder:7b", {
+      mode: "quick",
+    });
+    expect(onSetDefaultModel).toHaveBeenCalledWith("ollama-2", "qwen2.5-coder:7b");
+  });
+
   it("shows download progress while pulling", async () => {
     let finish: (outcome: PullOutcome) => void = () => {};
     const transport = fakeTransport({

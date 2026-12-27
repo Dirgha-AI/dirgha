@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   connectionForLocalModel,
+  localConnectionId,
   openAiBaseUrl,
   planLocalSetup,
   pullBytesLabel,
@@ -222,6 +223,51 @@ describe("connectionForLocalModel", () => {
     );
     expect(openAiBaseUrl("http://127.0.0.1:11434")).toBe(
       "http://127.0.0.1:11434/v1",
+    );
+  });
+
+  it("reuses an existing connection only when it is the same local endpoint", () => {
+    const reused = connectionForLocalModel(
+      "ollama",
+      "qwen2.5-coder:7b",
+      "http://127.0.0.1:11434",
+      [
+        {
+          id: "ollama",
+          apiBase: "http://127.0.0.1:11434/v1/",
+          manualModels: ["llama3.2:3b"],
+        },
+      ],
+    );
+    expect(reused.id).toBe("ollama");
+    expect(reused.manualModels).toEqual(["llama3.2:3b", "qwen2.5-coder:7b"]);
+  });
+
+  it("derives a new id instead of overwriting a different connection", () => {
+    const other = connectionForLocalModel(
+      "ollama",
+      "qwen2.5-coder:7b",
+      "http://127.0.0.1:11434",
+      [{ id: "ollama", apiBase: "http://192.168.1.50:11434/v1", manualModels: ["custom"] }],
+    );
+    expect(other.id).toBe("ollama-2");
+    expect(other.manualModels).toEqual(["qwen2.5-coder:7b"]);
+    expect(other.apiBase).toBe("http://127.0.0.1:11434/v1");
+
+    const third = connectionForLocalModel(
+      "ollama",
+      "qwen2.5-coder:7b",
+      "http://127.0.0.1:11434",
+      [{ id: "ollama" }, { id: "ollama-2" }],
+    );
+    expect(third.id).toBe("ollama-3");
+  });
+
+  it("matches the connection editor's id convention", () => {
+    expect(localConnectionId("llamacpp")).toBe("llamacpp");
+    expect(localConnectionId("llamacpp", ["llamacpp"])).toBe("llamacpp-2");
+    expect(localConnectionId("llamacpp", ["llamacpp", "llamacpp-2"])).toBe(
+      "llamacpp-3",
     );
   });
 });

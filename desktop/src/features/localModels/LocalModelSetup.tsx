@@ -183,15 +183,19 @@ export function LocalModelSetup({
       setPhase("connecting");
       setActionError(null);
       try {
-        await controller.upsert(
-          connectionForLocalModel(runtimeId, modelId, baseUrl),
+        const connection = connectionForLocalModel(
+          runtimeId,
+          modelId,
+          baseUrl,
+          controller.catalog?.connections ?? [],
         );
-        await controller.test(runtimeId, modelId, { mode: "quick" });
+        await controller.upsert(connection);
+        await controller.test(connection.id, modelId, { mode: "quick" });
         if (onSetDefaultModel) {
-          await onSetDefaultModel(runtimeId, modelId);
+          await onSetDefaultModel(connection.id, modelId);
         }
         if (!mounted.current) return;
-        setReadyInfo({ connectionId: runtimeId, modelId, label });
+        setReadyInfo({ connectionId: connection.id, modelId, label });
         setPhase("ready");
         void refresh();
       } catch (cause) {

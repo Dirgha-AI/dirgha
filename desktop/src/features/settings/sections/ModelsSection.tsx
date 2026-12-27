@@ -34,9 +34,7 @@ export function ModelsSection({
   const focusCloudProviderPicker = () => {
     const section = document.getElementById(SETTINGS_ANCHORS.providers);
     section?.scrollIntoView?.({ block: "start", behavior: "smooth" });
-    section
-      ?.querySelector<HTMLSelectElement>("select[aria-label]")
-      ?.focus();
+    document.getElementById("connection-add-provider")?.focus();
   };
   return (
     <div className={styles.settingsGrid}>
