@@ -195,7 +195,7 @@ function runInfo(id: string, json: boolean): number {
         inputPerM: entry.inputPerM,
         outputPerM: entry.outputPerM,
         contextWindow: entry.contextWindow ?? contextWindowFor(entry.id),
-        configured: configured(entry.provider),
+        configured: isProviderConfigured(entry.provider),
       }]));
       return 0;
     }
@@ -206,7 +206,7 @@ function runInfo(id: string, json: boolean): number {
     stdout.write(`  input / M      ${priceText(entry.inputPerM)}\n`);
     stdout.write(`  output / M     ${priceText(entry.outputPerM)}\n`);
     const env = PROVIDER_ENV[entry.provider] ?? '';
-    const marker = configured(entry.provider) ? 'configured' : env ? `set ${env} to enable` : 'no key required';
+    const marker = isProviderConfigured(entry.provider) ? 'configured' : env ? `set ${env} to enable` : 'no key required';
     stdout.write(`  configured?    ${marker}\n\n`);
     return 0;
   }
