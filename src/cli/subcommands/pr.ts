@@ -30,6 +30,7 @@ import { stdin, stdout, stderr } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import type { Subcommand, SubcommandCtx } from './index.js';
 import { parseFlags } from '../flags.js';
+import { runPrReceipt } from './pr-receipt.js';
 import { execCommandRunner } from '../../git/runner.js';
 import { draftPullRequest, submitPullRequest } from '../../git/pr.js';
 import { loadConfig } from '../config.js';
@@ -37,6 +38,7 @@ import { ProviderRegistry } from '../../providers/index.js';
 import {
   applyPatchWithGit,
   buildModelReviewPrompt,
+  buildPrReviewReceiptPayload,
   buildReviewArtifact,
   collectReviewDiff,
   createModelFixProposer,
@@ -55,13 +57,17 @@ import {
   resolvePullRequestNumber,
   restackStacks,
   runAutofixLoop,
-  runModelReview,
+  runModelReview as runBugFinderReview,
   runShip,
   type CompleteFn,
+  signPrReviewReceipt,
   type FindingInput,
   type ReviewArtifact,
   type StackPullRequest,
 } from '../../pr/index.js';
+import { loadReviewCriteria, reviewClientFromEnv, runModelReview } from '../../pr/review-adapter.js';
+import { providerForRef, type WorkItem } from '../../work/index.js';
+import { prFixSubcommand } from './pr-fix.js';
 
 function printPrHelp(): void {
   stdout.write(`Usage: dirgha pr <command> [options]
@@ -77,14 +83,16 @@ Commands:
   review [--step] [--base=<branch>] [--head=<branch>] [--diff=<file>]
          [--annotations=<file>] [--out=<file>] [--md=<file>] [--json]
          [--post] [--pr=<n>] [--dry-run]
-         [--model=<m>] [--max-findings=<n>]
+         [--model=<m>] [--bug-finder=<m>] [--max-findings=<n>]
       Walk the diff hunk by hunk, accept annotations, and emit a deterministic
       JSON + Markdown review artifact. --post posts the Markdown as a PR
       comment (--pr=<n> or the current branch's PR); --dry-run prints the
-      command instead of posting. --model runs a model-backed bug finder over
-      the diff and adds its findings to the artifact (source: model, never
-      auto-applied); --model --dry-run prints the prompt without calling the
-      model.
+      command instead of posting. --model runs the model review adapter
+      (requires DIRGHA_REVIEW_BASE_URL or OPENAI_BASE_URL and
+      DIRGHA_REVIEW_MODEL). --bug-finder runs a model-backed bug finder over
+      the diff through the provider registry and adds its findings to the
+      artifact (source: model, never auto-applied); --bug-finder --dry-run
+      prints the prompt without calling the model.
   open [--base=<branch>] [--head=<branch>] [--title=<t>] [--body=<b>]
        [--summary=<s>] [--apply] [--json]
       Draft a pull request from the branch's commits and diffstat. Dry-run by
@@ -100,6 +108,13 @@ Commands:
        [--summary=<s>] [--annotations=<file>] [--no-post] [--apply] [--json]
       One command for the PR loop: push -> open -> review -> post. Dry-run by
       default; --apply performs the steps. Never merges.
+  receipt <create|verify|dossier> [options]
+      Signed, offline-verifiable PR receipts (pr.review, pr.merge.decision,
+      pr.dossier). Run 'dirgha pr receipt help'.
+  fix --artifact <review.json> [--proposals <file> | --proposer model]
+      [--approve <all|ids>] [--apply] [--max-attempts <n>] [--json]
+      Bounded autofix for review findings with an approval gate (dry-run by
+      default). Run 'dirgha pr fix --help'.
 `);
 }
 
@@ -281,15 +296,15 @@ export async function runReview(
       }
     }
 
-    if (flags.model === true) {
-      throw new Error('--model requires a value (for example --model=<provider/model>).');
+    if (flags['bug-finder'] === true) {
+      throw new Error('--bug-finder requires a value (for example --bug-finder=<provider/model>).');
     }
     if (flags['max-findings'] === true) {
       throw new Error('--max-findings requires a value.');
     }
-    const modelFlag = typeof flags.model === 'string' ? flags.model : undefined;
-    if (modelFlag !== undefined && modelFlag.trim() === '') {
-      throw new Error('--model requires a non-empty value.');
+    const bugFinderFlag = typeof flags['bug-finder'] === 'string' ? flags['bug-finder'] : undefined;
+    if (bugFinderFlag !== undefined && bugFinderFlag.trim() === '') {
+      throw new Error('--bug-finder requires a non-empty value.');
     }
     let modelReview:
       | {
@@ -299,7 +314,7 @@ export async function runReview(
           truncated: boolean;
         }
       | undefined;
-    if (modelFlag !== undefined) {
+    if (bugFinderFlag !== undefined) {
       const maxFindings =
         typeof flags['max-findings'] === 'string' ? Number(flags['max-findings']) : undefined;
       if (maxFindings !== undefined && (!Number.isInteger(maxFindings) || maxFindings < 1)) {
@@ -315,41 +330,97 @@ export async function runReview(
         if (flags.json === true && !withPost) {
           target.write(
             `${JSON.stringify(
-              { dryRun: true, model: modelFlag, system: built.system, prompt: built.prompt, truncated: built.truncated },
+              { dryRun: true, model: bugFinderFlag, system: built.system, prompt: built.prompt, truncated: built.truncated },
               null,
               2,
             )}\n`,
           );
         } else {
           target.write(
-            `Dry run: model review prompt for ${modelFlag} (nothing was sent).\n\n[system]\n${built.system}\n\n[user]\n${built.prompt}\n`,
+            `Dry run: model review prompt for ${bugFinderFlag} (nothing was sent).\n\n[system]\n${built.system}\n\n[user]\n${built.prompt}\n`,
           );
         }
         if (!withPost) return 0;
       } else {
-        const complete = deps.complete ?? createModelComplete(modelFlag);
-        const result = await runModelReview({
+        const complete = deps.complete ?? createModelComplete(bugFinderFlag);
+        const result = await runBugFinderReview({
           diffText,
           complete,
           ...(maxFindings !== undefined ? { maxFindings } : {}),
         });
         annotations.push(...result.findings);
         modelReview = {
-          model: modelFlag,
+          model: bugFinderFlag,
           findings: result.findings.length,
           dropped: result.dropped,
           truncated: result.truncated,
         };
         if (flags.json !== true) {
           stderr.write(
-            `Model review (${modelFlag}): ${result.findings.length} finding(s)${result.dropped.length > 0 ? `, ${result.dropped.length} dropped` : ''}${result.truncated ? ' (diff truncated)' : ''}\n`,
+            `Model review (${bugFinderFlag}): ${result.findings.length} finding(s)${result.dropped.length > 0 ? `, ${result.dropped.length} dropped` : ''}${result.truncated ? ' (diff truncated)' : ''}\n`,
           );
         }
       }
     }
 
-    const artifact = buildReviewArtifact({ diffText, base, head, findings: annotations });
-    const jsonText = `${JSON.stringify(artifact, null, 2)}\n`;
+    const workItemRef = typeof flags['work-item'] === 'string' ? flags['work-item'] : undefined;
+    let workItem: WorkItem | undefined;
+    if (workItemRef) {
+      const resolved = providerForRef(workItemRef, undefined, { cwd });
+      workItem = await resolved.provider.get(resolved.id);
+    }
+    const modelName = typeof flags.model === 'string' ? flags.model : undefined;
+    let artifact;
+    let reviewer: { kind: 'human' | 'model' | 'agent'; name: string; model?: string; provider?: string };
+    if (modelName) {
+      const configured = reviewClientFromEnv(process.env, { model: modelName });
+      if (!configured) {
+        throw new Error('--model requires DIRGHA_REVIEW_BASE_URL (or OPENAI_BASE_URL) and DIRGHA_REVIEW_MODEL.');
+      }
+      const criteria = await loadReviewCriteria(cwd, typeof flags.criteria === 'string' ? flags.criteria : undefined);
+      const reviewed = await runModelReview({
+        diffText,
+        base,
+        head,
+        workItem,
+        criteria,
+        client: configured.client,
+        reviewer: modelName,
+        model: configured.model,
+        provider: configured.provider,
+      });
+      artifact =
+        annotations.length > 0
+          ? buildReviewArtifact({ diffText, base, head, findings: [...annotations, ...reviewed.findings] })
+          : reviewed.artifact;
+      reviewer = reviewed.reviewer;
+    } else {
+      artifact = buildReviewArtifact({ diffText, base, head, findings: annotations });
+      reviewer = { kind: 'human', name: typeof flags.reviewer === 'string' ? flags.reviewer : 'human' };
+    }
+    if (typeof flags['receipt-out'] === 'string') {
+      if (typeof flags.key !== 'string' || typeof flags['key-id'] !== 'string') {
+        throw new Error('--receipt-out requires --key <private.pem> and --key-id <id>.');
+      }
+      const payload = buildPrReviewReceiptPayload({
+        artifact,
+        workItem: workItem
+          ? {
+              source: workItem.source,
+              id: workItem.externalId,
+              external_id: workItem.externalId,
+              title: workItem.title,
+              ...(workItem.url ? { url: workItem.url } : {}),
+            }
+          : undefined,
+        repo: typeof flags.repo === 'string' ? flags.repo : undefined,
+        headSha: typeof flags['head-sha'] === 'string' ? flags['head-sha'] : undefined,
+        reviewer,
+        costUsd: typeof flags['cost-usd'] === 'string' ? Number(flags['cost-usd']) : undefined,
+      });
+      const receipt = signPrReviewReceipt(payload, await readFile(flags.key, 'utf8'), { keyId: flags['key-id'] });
+      await writeFile(flags['receipt-out'], `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
+    }    const jsonText = `${JSON.stringify(artifact, null, 2)}\n`;
     const markdown = renderReviewMarkdown(artifact);
 
     let postResult:
@@ -632,6 +703,14 @@ export const prSubcommand: Subcommand = {
     if (sub === 'open') return runOpen(flags, cwd);
     if (sub === 'autofix') return runAutofix(flags, cwd);
     if (sub === 'ship') return runShipCli(flags, cwd);
+    if (sub === 'receipt') return runPrReceipt(positionals.slice(1), flags, cwd);
+    if (sub === 'fix') {
+      const fixIndex = argv.indexOf('fix');
+      return prFixSubcommand.run(
+        fixIndex >= 0 ? [...argv.slice(0, fixIndex), ...argv.slice(fixIndex + 1)] : argv,
+        ctx,
+      );
+    }
     stderr.write(`Unknown pr command '${sub}'. Run 'dirgha pr --help'.\n`);
     return 1;
   },

@@ -7,6 +7,7 @@
 
 import { contextWindowFor } from '../../intelligence/prices.js';
 import { renderRuntimeStatus } from '../../observability/status.js';
+import { enrichProviderKeyError } from '../provider-defaults.js';
 import type { SlashCommand } from './types.js';
 
 export const statusCommand: SlashCommand = {
@@ -35,13 +36,26 @@ export const statusCommand: SlashCommand = {
       }
     }
 
-    return renderRuntimeStatus({
+    // A missing provider key is a normal first-run state, not a crash: show
+    // the status block with the provider marked unavailable and one
+    // actionable line instead of letting ProviderError escape as a stack.
+    let provider: string | undefined;
+    let providerError: string | undefined;
+    try {
+      provider = ctx.getProvider()?.id;
+    } catch (err) {
+      providerError = err instanceof Error ? err.message : String(err);
+    }
+
+    const output = renderRuntimeStatus({
       model,
-      provider: ctx.getProvider()?.id,
+      provider: provider ?? (providerError ? 'unavailable' : undefined),
       sessionId: ctx.sessionId,
       startedAtMs,
       contextTokens,
       contextWindow: contextWindowFor(model),
     });
+    if (!providerError) return output;
+    return `${output}\n  note           : ${enrichProviderKeyError(providerError)}`;
   },
 };

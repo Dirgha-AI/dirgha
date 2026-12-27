@@ -16,6 +16,8 @@
  * known or not. The lists below were enumerated from actual
  * `flags.<name>` / `flags["<name>"]` reads across src/cli (2026-12-16);
  * add a flag here when a subcommand starts reading it as a string.
+ * Flags for the SANC-309 work/PR/merge/agent stack are registered together
+ * so the stacked branches do not conflict in this file.
  */
 
 export interface ParsedFlags {
@@ -74,6 +76,10 @@ const BOOLEAN_FLAGS = new Set<string>([
   // Guard receipt opt-out (on by default when an identity key exists).
   "no-receipts",
   "no-self-test",
+  // Headless MCP opt-out: `ask`/`run` load configured MCP servers by default.
+  "no-mcp",
+  // dirgha models route: restrict to providers whose key is set.
+  "configured-only",
 ]);
 
 /**
@@ -176,15 +182,22 @@ const VALUE_FLAGS = new Set<string>([
   "max-findings",
   "max-bytes",
   "max-cost-usd",
+  "max-identical-content-repeats",
+  "max-identical-errors",
+  "max-identical-refusals",
+  "max-no-progress-turns",
   "max-price",
+  "max-repeated-tool-calls",
   "max-sandbox-calls",
   "max-sandbox-ms",
   "max-tokens",
   "max-tool-calls",
   "max-turns",
+  "max-turns-without-progress",
   "message",
   "mode",
   "model",
+  "bug-finder",
   "name",
   "note",
   "org",
@@ -201,6 +214,7 @@ const VALUE_FLAGS = new Set<string>([
   "preset",
   "profile",
   "provider",
+  "provider-timeout-ms",
   "pubkey",
   "reason",
   "release-version",
@@ -238,8 +252,51 @@ const VALUE_FLAGS = new Set<string>([
   "suite",
   "task-timeout-ms",
   "test-command",
-]);
+  // dirgha models route: budget, capability needs, price caps and rank limit.
+  "budget",
+  "max-input-price",
+  "max-output-price",
+  "needs",
+  "pr",
+  "criteria",
+  "receipt",
+  "receipt-out",
+  "proposer",
+  "approve",
+  "work-item",
+  "secret-env",
+  "title",
+  "description",
+  "team",
+  "project",
+  "label",
+  "priority",
+  "ref",
+  "plan",
+  "rationale",
+  "evidence",
+  "owner",
+  "reviewer",
+  "checks",
+  "findings",
+  "policy-file",
+  "changelog",
+  "decision-file",
+  "webhook-secret",
+  "linear-key",
+  "base-url",
+  "api-key",
+  "findings-file",
+  "review",
+  "dossier",
+  "decision-out",
+  "merge",
+  "cost-usd",
+  "head-sha",
+  "reviewer-kind",
 
+  "proposals",
+]);
 /**
  * Single-letter flags callers read as strings (-m model, -t temperature,
  * -s system, -a accept alias in verify).

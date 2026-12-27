@@ -2,8 +2,47 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Release-truth gate: version, manifest, naming and security-pack drift now fail CI.**
+  `scripts/release-truth.mjs` (`npm run release:truth`, wired into the
+  `docs-freeze` CI job and `docs:gates`) ties the security and trust pack to
+  `package.json` 2.2.8: it checks package-lock, `modules.manifest.json`
+  (validated by `check-modules-manifest.mjs`), the latest compatibility
+  manifest, the `docs/MODULES.md` table and `docs/RELEASES.md` install hints
+  (an unpublished package is not an install command); requires a release
+  pointer in every security and trust document; rejects stale
+  `CHANGELOG.md` / claim-marker / `Dirgha X.Y.Z` pointers and known stale
+  negative claims (quorum, retention sweep, WebAuthn/TOTP step-up, desktop
+  contract counts, "no telemetry"); rejects retracted figures (and the
+  retracted CodeQL pair) in public markdown docs; checks the publish trigger
+  against the security overview; fails on any orphan security or trust
+  document; and runs
+  `docs-truth` and the evidence-index check. `scripts/docs-truth.mjs` now
+  limits the allowlist to qualitative-claim findings (a version, tag, link,
+  file or evidence finding always fails) and treats `docs/release/**` as
+  historical records; `scripts/evidence-index.mjs` counts Rust integration
+  tests and Python `test_*.py` files as evidence.
+  Tests: `scripts/__tests__/release-truth.test.mjs`,
+  `scripts/docs-truth.test.mjs`, `scripts/evidence-index.test.mjs`.
+  Docs: `docs/security/OVERVIEW.md`, `docs/security/QUESTIONNAIRE.md`,
+  `docs/security/SECURITY-QUESTIONNAIRE.md`, `docs/security/DISCLOSURE.md`,
+  `docs/security/DATA-FLOW.md`, `docs/security/SOC2-GAP.md`,
+  `docs/trust/*.md`, `docs/RELEASES.md`, `docs/privacy/DATA-RESIDENCY.md`,
+  `README.md`, `SECURITY.md`.
+
 ### Changed
 
+- **Security pack re-reviewed at 2.2.8; orphan docs pruned to zero.**
+  `docs/security/QUESTIONNAIRE.md` and `SECURITY-QUESTIONNAIRE.md` are
+  re-reviewed against 2.2.8 (retention sweep, optional m-of-n quorum, TOTP
+  and WebAuthn step-up verifiers, 48 h / 14-day disclosure window);
+  `DISCLOSURE.md` moves from 2.2.3 to 2.2.8; the trust documents carry a
+  release pointer. Evidence markers were added to feature docs whose backing
+  tests exist in the repo, `docs/evidence-index.config.json` excludes
+  records, policies, guides and design notes with a reason, and the orphan
+  budget is now 0 (was 127; 121 orphans).
+  Tests: `scripts/__tests__/release-truth.test.mjs`.
 - **`dirgha doctor` now prints one plain verdict and four lines a person can act on.**
   On a terminal the summary opens with `Ready`, `Ready, with N thing(s) to fix`
   or `Not ready` and one sentence saying what it means, then groups what
@@ -79,6 +118,70 @@
 
 ### Fixed
 
+- **CLI first-run fixes: provider-aware default model, live onboarding
+  default, working REPL `/exit`, and honest `models` output.**
+  A stored provider key now changes the default model: when no config layer
+  chose one, `loadConfig` resolves the default from the authenticated
+  provider (`src/cli/provider-defaults.ts`) — `OPENROUTER_API_KEY` alone
+  defaults to the live free model `nvidia/nemotron-3.5-lightning:free`
+  instead of failing on `DEEPSEEK_API_KEY`. Missing-key errors now name the
+  stored keys and print a ready-to-run `-m <model>` hint. Onboarding
+  validates the OpenRouter default against the live `/models` catalogue
+  (`src/cli/live-catalogue.ts`) and replaces a retired model with a verified
+  live free one; `dirgha setup` uses the same default. The Ink REPL's
+  `/exit`, `/quit` and `/stop` now terminate the process (`process.exit(0)`),
+  `/status` renders one actionable line when the provider key is missing
+  instead of a stack trace, and slash-dispatch stack traces are gated behind
+  `DIRGHA_DEBUG=1`. `dirgha models default --help` prints usage instead of
+  overwriting the default with `--help`; `dirgha models default` prints the
+  resolved model on stdout with provider, key status and source on stderr;
+  `dirgha models list` marks only
+  keyed providers as configured; `models info` knows
+  `nvidia/nemotron-3.5-lightning:free` and flags retired free models as
+  unavailable; `z-ai/*:free` routes to OpenRouter instead of native Z.AI,
+  and `accounts/fireworks/*` routes to Fireworks instead of OpenRouter.
+  Tests: `src/cli/__tests__/provider-defaults.test.ts`,
+  `src/cli/__tests__/live-catalogue.test.ts`,
+  `src/cli/__tests__/default-model-config.test.ts`,
+  `src/cli/subcommands/__tests__/models-first-run.test.ts`,
+  `src/tui/__tests__/ink-exit.test.tsx`, plus additions to
+  `src/cli/__tests__/onboarding.test.ts`,
+  `src/cli/__tests__/first-run-harness.test.ts`,
+  `src/cli/slash/__tests__/observability.test.ts`,
+  `src/cli/slash/__tests__/registry.test.ts` and
+  `src/providers/__tests__/dispatch.test.ts`.
+- **Desktop first-run fixes: the model picker no longer offers unusable models, raw connection errors become next steps, and a hung startup times out at 15 s.**
+  In the composer model picker, rows for a connection whose credential is
+  missing (or that is disabled) are disabled and the dialog shows an inline
+  **Connect OpenAI** button that opens Settings → Agent config; the composer
+  chip reads **No model connected** when no provider is usable. Raw sidecar
+  errors — `ConnectError: [Errno 111] Connection refused`, `HTTP 401/404/429/5xx`,
+  timeouts, `LLM connection 'openai' is disabled or has no credential`, and git
+  `fatal: not a git repository` — map through `desktop/src/app/errorText.ts` to a
+  sentence with a next step (for example "Ollama isn't running at
+  http://localhost:11434 — start it with `ollama serve`, then refresh."). The
+  provider dialog's Fetch models error and the "Needs attention" card now name
+  the failed check and the next step. The Tauri sidecar's `initialize`
+  handshake times out at 15 s (was 45 s) with a `STARTUP_TIMEOUT` error, a
+  **Retry** action and a pointer to Settings → General → Diagnostics; the
+  Python app-server writes a PID record, removes stale SQLite lock files
+  (`*.migration.lock`, `*.application.lock`) only when the recorded PID is dead, and turns SIGTERM/SIGINT into a clean shutdown that
+  releases its locks (`app_server/startup_locks.py`). Polish in the same pass:
+  Savvy shows one install line instead of two, Usage data shows a local
+  date/time, the Computer panel links to Settings → General → Computer use and
+  the install command, Inspector tabs wrap instead of scrolling, Settings →
+  General has an in-page jump nav, Settings is pinned at the sidebar bottom, a
+  **Skip to main content** link skips the sidebar, the trust banner explains
+  what trusting grants, the Control plane empty state shows the start command,
+  and the consent dialog links the privacy policy. Tests:
+  `desktop/src/app/errorText.test.ts`, `ModelPicker.test.tsx`,
+  `ConnectionVerification.test.tsx`, `ChangesPanel.test.tsx`,
+  `SavvySettings.test.tsx`, `ComputerUsePanel.test.tsx`,
+  `TelemetrySettingsCard.test.tsx`, `onboardingChecklist.logic.test.ts`,
+  `runtimeNoticeText.test.ts`, `App.test.tsx`, `app_server/test_startup_locks.py`;
+  the fresh-install Ollama template is now in the screenshot fixture
+  (`desktop/src/screenshot/sceneData.ts`).
+
 - **Desktop agent panel finds the npm CLI shim on Windows.**
   `agent_cli` spawned `Command::new("dirgha")`, and `CreateProcess` only
   appends `.exe` to a bare name, so a Windows machine with the npm install
@@ -116,11 +219,18 @@
   hit-test, raw mouse click, Enter/Tab/Escape, body-only scroll).
   `desktop/bundle-budget.json` refreshed (`telemetryClient.css` 1.1 → 1.3 KB
   gz; total gzip +0.0%).
+
+- **Headless `ask` and `run` now load configured MCP servers.** Previously only the interactive `main.ts` loaded MCP servers, so a headless run never exposed MCP tools and the eval harness's MCP task failed 0/3. `src/cli/headless-mcp.ts` resolves the same configuration sources as the interactive CLI — persistent `~/.dirgha/mcp.json`, project `.mcp.json` / `.cursor/mcp.json` (walking up from `--cwd`), `config.mcpServers` (wins on name collision), and the opt-in Savvy MCP injection — and bridges each server's tools into the headless registry as `<server>_<tool>`. Bridged tool names are added to the headless allowlist by exact name (`headlessAllowedTools` / `extraAllowedTools`), and every call still passes through the headless permission engine and the Guard decision log (one record and signed `guard.decision` receipt per call when an identity key exists). `--no-mcp` disables MCP loading for a run; clean mode never loads MCP servers. Tests: `src/cli/__tests__/headless-mcp.test.ts` (project `.mcp.json` merge, bridged tool execution, `runHeadless` and `ask` calling `shop_lookup_price` with a signed receipt, `--no-mcp`), `src/safety/__tests__/headless-policy.test.ts` (exact-name allowlist). Docs: `docs/CLI-HOOKS-HEADLESS.md`.
+- **Loop guard no longer aborts normal test-fix-retest loops, and its thresholds are configurable.** The identical-failure defaults were 2 (`maxIdenticalRefusals`, `maxIdenticalErrors`, `maxIdenticalContentRepeats`) and 5 (`maxRepeatedToolCalls`), hardcoded in `agent-loop.ts`; a model that fixed a test and re-ran the same failing command was aborted on the second failure (the eval harness lost one short task and four of six long-horizon runs to this). Defaults are now 6 for identical refusals, identical error text and identical error content, 8 for repeated identical tool calls, and 6 for `no_progress_turns` (three consecutive failing calls also aborted legitimate exploration during the dry run); `output_stagnation` still stops three identical assistant turns. Thresholds are configurable via `--max-identical-refusals`, `--max-identical-errors`, `--max-repeated-tool-calls`, `--max-identical-content-repeats`, `--max-turns-without-progress`, `--max-no-progress-turns`, the `DIRGHA_LOOP_GUARD_*` environment variables, or a `loopGuard` block in config (flags win over env, env wins over config; non-positive or non-finite values are ignored). Tests: `src/subagents/__tests__/loop-guard.test.ts`, `src/kernel/__tests__/goal-loop.test.ts`, `src/cli/__tests__/headless-loop-guard.test.ts`, `src/cli/__tests__/headless-options.test.ts`. Docs: `docs/architecture/GOAL-LOOPS.md`, `docs/CLI-HOOKS-HEADLESS.md`.
+- **Provider request timeout is configurable, and OpenRouter's default is 300 s instead of 90 s.** The 90 s timeout was hardcoded per provider and could not be raised from the CLI, so a long free-model prompt timed out at turn 1 in the eval harness. `ProviderRegistry` now accepts a registry-level `timeoutMs` applied to every provider whose own config does not set one; `ask`, `run`, `verify` and the interactive path pass `--provider-timeout-ms <ms>`, `DIRGHA_PROVIDER_TIMEOUT_MS`, or `config.providerTimeoutMs`. OpenRouter's built-in default is 300 s (matching its own comment); other providers keep their defaults unless overridden. Tests: `src/providers/__tests__/registry-timeout.test.ts`, `src/cli/__tests__/headless-options.test.ts`.
+- **Windows shell falls back to `py` when `python`/`python3` is the WindowsApps Store alias.** On Windows, `python` and `python3` on PATH are often the Microsoft Store app-execution aliases that exit 9009 ("Python was not found"); the laptop test-drive lost a task to this while another CLI ran `py -m pytest`. The shell tool now detects the alias (`where python`/`where python3` resolving under `WindowsApps`, or missing) and `py` availability, rewrites a leading `python`/`python3` command (including after `&&`, `||`, `;`, `|`) to `py`, and retries once with `py` when a command exits 9009 with the Windows "python was not found / is not recognized" stderr message (a real interpreter that legitimately exits 9009 is never re-run). The Windows tool description now tells the model to use `py`. Tests: `src/tools/__tests__/shell-windows-python.test.ts` (pure helpers with injected probes; the Windows spawn path runs on Windows CI).
+- **Next publish includes the `ask` guard decision-log wiring.** The npm-published `@dirgha/code@2.2.8` predates the guard decision-log wiring in `dirgha ask` (no `guard.decision` receipts); repo main already has it, and the next publish from main ships it together with the fixes above. No publish is performed by this change.
+- **`fs_write` creates missing parent directories by default.** The tool's documented contract already said it creates parent directories as needed, but the code only did so when the model passed `createDirs: true`; during the eval dry run both Nemotron models failed a long-horizon task after `fs_write test/api.test.mjs` returned ENOENT and then repeated the same failing write. `fs_write` now creates parent directories unless `createDirs: false` is passed explicitly; the path is still validated against the workspace before any directory is created. Tests: `src/tools/__tests__/fs-write.test.ts`.
 - **Packaging drift cleared and one canonical latency note.** `modules.manifest.json` and `docs/MODULES.md` now record Dirgha Guard 1.3.3 (tagged v1.3.3), Dirgha Scan 0.3.0 (package and Cargo workspace aligned; npm publish pending), Dirgha Computer Use 0.2.0, Dirgha Mail 0.1.1, Dirgha Health 0.2.2 and Dirgha Witness 0.1.0, with the PyPI name collisions (`hetu`, `abundance`, `savvy`) stated. `docs/compatibility/manifest-2026-12-27.json` records the tested combination. `docs/RELEASES.md` adds the separate-module install path, the module publish step and the record of the failed `v2.2.4`–`v2.2.7` publish runs. `bin/build-native.mjs` reads the version from `package.json` instead of a hardcoded 2.1.2. The `@dirgha/code` description now says the local scan engine is built in and the full Dirgha Scan engine is a separate module. `publish.yml` triggers on `v*` tags. `docs/validation/benchmarks/LATENCY.md` is the single canonical latency note: it separates the in-process `@dirgha/code` WASM gate (p50 7.57 µs allow, 7.61 µs deny) and TypeScript receipt verifier (p50 149.78 µs) from the in-process native Rust `lokahi-gate` microbenchmark (p50 0.581 µs), the subprocess per-decision row (p50 16.074 µs) and the end-to-end row, and states that no HTTP row is claimed.
 
 ### Added
 
-- **PR review: model-backed bug finder (`dirgha pr review --model=<provider/model>`).**
+- **PR review: model-backed bug finder (`dirgha pr review --bug-finder=<provider/model>`).**
   `src/pr/model-review.ts` sends the diff to a model through the injected
   completion function and turns the reply into validated findings: a finding
   outside the diff, a line that is not in the diff for that file, a
@@ -133,12 +243,72 @@
   Markdown) and are never applied or posted on their own. `--max-findings=<n>`
   caps the kept findings (default 20); diffs over 60 000 characters are
   truncated with a note in the prompt and `truncated: true` in the summary.
-  `--model --dry-run` prints the prompt without calling the model, and
+  `--bug-finder --dry-run` prints the prompt without calling the model, and
   `--json` adds a `modelReview` summary to the output. Tests:
   `src/pr/__tests__/model-review.test.ts` and
   `src/cli/subcommands/__tests__/pr-model.test.ts`; docs in
   `docs/pr-stack-review.md`.
+- **Voice engine ported from Sancho into the CLI (`dirgha voice` and `/voice`).**
+  `src/voice/` now carries a provider catalogue, fallback chain, streaming
+  plumbing, dictation state machine, read-back TTS, voice intents and speech
+  packs, with no new npm dependencies. Speech-to-text providers: Groq
+  (default `whisper-large-v3-turbo`), OpenAI, OpenRouter audio, self-hosted
+  sancho-speech (`DIRGHA_SPEECH_URL`), a custom OpenAI-compatible
+  `whisper-http` endpoint, local whisper.cpp, local parakeet-mlx and Sarvam
+  Saaras (realtime streaming contract, not live-verified). Without
+  `--provider` the chain keeps the historical Groq → OpenAI order and falls
+  through on failure; an explicit `--provider`/`--engine` or `--model` is
+  strict. `--language`/`--lang`, `--seconds`, `--auto-stop` (3 s silence
+  endpointing, 12 s no-speech flush, 60 s cap), `--device`, `--stream`,
+  `--speak`, `--tts-provider`, `--voice`, `--out`, `--base-url`, `--api-key`,
+  `--json` and `--verbose` are available on both `dirgha voice` and `/voice`.
+  `dirgha voice --list` now lists audio input devices (previously documented
+  but not implemented). Low-confidence (< 0.55) or empty transcripts go to
+  repair (exit 1) and are never sent to `dirgha ask`; `/voice --review` holds
+  a transcript for `/voice confirm` or `/voice reject`, and spoken
+  confirm/reject intents resolve it. TTS providers: OpenAI, HeyGen Voice
+  Turbo via OpenRouter (PCM16 → WAV, 2500-char cap, `bram`/`nadine` voices),
+  self-hosted Piper, Sarvam Bulbul and the system engine (`say`/`espeak`).
+  `dirgha voice engines`, `engines licence <id>`, `--packs`,
+  `--install-pack` and `--remove-pack` expose the engine catalogue and the
+  fail-closed SHA-256-verified speech pack store under `~/.dirgha/voice/packs`
+  (the sherpa-onnx runtime is not bundled, so installing a pack does not yet
+  change transcription). Telemetry events carry surface, locale, adapter,
+  outcome and timing only — never transcript text. Docs: `docs/voice.md`.
+  Tests: `src/voice/__tests__/` (10 files, 149 tests).
 
+- **Model selection: type-to-filter fuzzy picker, partial `-m/--model` ids, and model-id shell completion.**
+  Every model-selection surface now shares one ranked fuzzy matcher
+  (`src/intelligence/model-search.ts`): case-insensitive exact > prefix >
+  substring > subsequence matching over the model id, display label and
+  provider, with the default model and recently used models
+  (`~/.dirgha/recent-models.json`) marked and sorted first when the query is
+  empty. The Ink TUI picker (`src/tui/ink/components/ModelPicker.tsx`) and a
+  new dependency-free readline picker (`src/cli/model-picker.ts`, used by the
+  readline REPL `/model` and `/models` and by `dirgha models list` on a TTY)
+  share the same state machine (`src/cli/model-picker-state.ts`): type to
+  filter live, arrow keys or j/k to move (j/k type once a query is started),
+  Enter to pick, Esc to clear then cancel, Backspace to edit, Ctrl-U to clear,
+  Tab to complete, 1-9 to jump; each row shows provider, in/out price per
+  million tokens and a `free` tag; "no matches" names the query; the list
+  scrolls when longer than the terminal. `dirgha models list [query]` filters
+  and ranks the catalogue (`--no-pick` keeps the static table on a TTY;
+  non-TTY and `--json` output are unchanged); `dirgha models default|info`
+  and `-m/--model` (main, `fleet`, `ask`, `run`, `chat`, `resume`, `verify`,
+  `audit-codebase`) accept a partial id when it matches exactly one model and
+  exit with the candidate list when ambiguous. `dirgha completion
+  <bash|zsh|fish>` completes model ids and aliases after `-m/--model` and
+  `dirgha models info|default`. Tests:
+  `src/intelligence/__tests__/model-search.test.ts`,
+  `src/intelligence/__tests__/model-catalogue.test.ts`,
+  `src/intelligence/__tests__/recent-models.test.ts`,
+  `src/cli/__tests__/model-picker-state.test.ts`,
+  `src/cli/__tests__/model-picker.test.ts`,
+  `src/cli/__tests__/model-flag.test.ts`,
+  `src/cli/slash/__tests__/model.test.ts`,
+  `src/cli/subcommands/__tests__/models.test.ts`,
+  `src/tui/ink/components/__tests__/model-picker.integration.test.ts`,
+  `src/__tests__/model-picker.test.ts`.
 - **Desktop: one-click local model setup (hardware check, runtime detection,
   download, default model).** The Models settings page now opens with a
   "Run a model on this computer" card. Native Tauri commands
@@ -285,6 +455,83 @@
   `src/eval/__tests__/swe-bench-executor.test.ts` and the new `dirgha eval
   bench` cases in `src/cli/subcommands/__tests__/eval.test.ts`; docs in
   `docs/eval-harness.md`. No benchmark numbers are claimed.
+- **Deterministic model router: `dirgha models route`.** `src/intelligence/model-router.ts`
+  ranks the provider catalogues for a task (`code`, `review`, `plan`,
+  `chat`, `vision`, `long-context`, `tools`) and a budget (`cheap`,
+  `balanced`, `best`): hard requirements (tool calling, vision, thinking,
+  a 200,000-token context window, `--needs`, `--max-input-price`,
+  `--max-output-price`, `--provider`, `--configured-only`) filter the list,
+  every survivor is scored 0–1 on capability, context and cost with
+  budget-specific weights, and ties break on price then model id so the same
+  request always returns the same model. Each decision carries the chosen
+  model, the ranked candidates with their score breakdown and reasons, and
+  every rejected model with its reason; `--json` emits the CLI JSON
+  envelope. `src/providers/catalogues.ts` now holds the single aggregate of
+  the per-provider catalogues and provider environment map, shared by the
+  router, the `/models` picker and `dirgha models list`/`info`. `dirgha models route [--task K]
+  [--budget cheap|balanced|best] [--needs tools,vision,thinking,long-context]
+  [--max-input-price N] [--max-output-price N] [--provider P]
+  [--configured-only] [--limit N] [--json]` exits 0 with a chosen model, 1
+  when nothing meets the requirements and 2 on a usage error. Tests:
+  `src/intelligence/__tests__/model-router.test.ts` and
+  `src/cli/subcommands/__tests__/models-route.test.ts`; docs in
+  `docs/models-route.md`.
+
+- **Audit tooling: SOC 2 evidence-bundle builder, crypto-review harness and Rust KATs.**
+  `scripts/soc2-evidence-bundle.mjs` builds a deterministic evidence zip from a
+  clean git HEAD (refuses a dirty worktree, hashes every evidence file named by
+  `docs/security/soc2-controls.json`, optionally runs the evidence commands and
+  writes a `.sha256` sidecar; two builds at the same HEAD are byte-identical).
+  `scripts/crypto-review-harness.mjs` runs offline checks over Ed25519, BLAKE3,
+  RFC 8785 JCS, RFC 6962 roots/inclusion/consistency proofs, the offline
+  verifier CLI and the gate demo, and writes a JSON/Markdown report.
+  `crates/dirgha-core/tests/crypto_kat.rs` and
+  `crates/lokahi-gate/tests/gate_kat.rs` add the BLAKE3, RFC 8032 Ed25519,
+  S+L malleability, ML-DSA-44 and gate digest/verdict known-answer tests to
+  `cargo test`. `docs/security/soc2-controls.json` maps 51 controls to
+  repository evidence and named gaps; it is a readiness map, not an audit or
+  certification. Tests: `scripts/__tests__/soc2-evidence-bundle.test.mjs`,
+  `scripts/__tests__/crypto-review-harness.test.mjs`.
+
+- **Model review adapter and bounded autofix CLI.** `src/pr/review-adapter.ts`
+  turns a diff (plus optional work-item context and `REVIEW.md` /
+  `.dirgha/review.md` criteria) into the existing deterministic
+  `ReviewArtifact` through an injectable `ReviewModelClient`; the default
+  client speaks the OpenAI-compatible `/chat/completions` wire and reads
+  `DIRGHA_REVIEW_BASE_URL`, `DIRGHA_REVIEW_API_KEY`, `DIRGHA_REVIEW_MODEL`
+  (no key is stored). `dirgha pr review --model <name>` runs the model
+  review, validates findings against the diff (fails closed on invalid
+  findings), and can sign a `pr.review` receipt with `--receipt-out`.
+  `dirgha pr fix` wires the existing bounded autofix loop to a CLI: proposals
+  come from `--proposals <file>` or `--proposer model`, nothing is written
+  without `--apply` and `--approve <all|ids>`, every accepted patch is
+  applied with `git apply --check`/`git apply`, and a fresh model review
+  decides whether the finding disappeared. Tests:
+  `src/pr/__tests__/review-adapter.test.ts`,
+  `src/cli/subcommands/__tests__/pr-fix.test.ts`,
+  `src/cli/subcommands/__tests__/pr-review-model.test.ts`.
+- **PR receipts (`dirgha pr receipt`).** `src/pr/receipt.ts` adds three
+  canonical `dirgha.receipt/v1` kinds — `pr.review` (review artifact digest,
+  diff digest, findings summary, work item, reviewer, model, cost),
+  `pr.merge.decision` (exact head SHA, every gate result, allow/refuse
+  verdict and reasons) and `pr.dossier` (links the work item, plan, review
+  receipt and merge decision receipt by digest) — registered in
+  `src/receipts/kinds.ts` with payload markers and summaries.
+  `dirgha pr receipt create|verify|dossier` signs with Ed25519, verifies
+  offline with the shared verifier, and is dry-run when no key is supplied.
+  Tests: `src/pr/__tests__/receipt.test.ts`,
+  `src/cli/subcommands/__tests__/pr-receipt.test.ts`.
+- **Work items (`dirgha work`).** `src/work/` adds a tracker-neutral
+  `WorkItem` model with three providers — local (`.dirgha/work/items.json`),
+  Linear (GraphQL; `LINEAR_API_KEY` / `DIRGHA_LINEAR_API_KEY`), and GitHub
+  (`gh` CLI; `--repo owner/name`) — plus
+  `dirgha work list|show|new|start|link|comment|providers`. `work start`
+  extracts acceptance criteria, computes a deterministic branch name and
+  writes a plan artifact; it is dry-run by default and only creates the
+  branch and moves the item to `in_progress` with `--apply`. `work link`
+  comments the PR link and moves the item to `in_review` (dry-run by
+  default). Tests: `src/work/__tests__/work.test.ts`,
+  `src/cli/subcommands/__tests__/work.test.ts`.
 - **Trace-Safety G9: AI system, model and GPAI governance pack.**
   `src/evidence/ai-governance.ts` adds Ed25519-signed records over RFC 8785
   canonical JSON: `evidence.ai-system/1` (system identity and version,
@@ -908,6 +1155,22 @@
   workflow wiring) and the update-policy tests.
 
 ### Fixed
+
+- **Audit fixes: ACP workspace-write precedence, red-team self-audit cgroup floor and consistency-bundle size binding.**
+  `createPolicyEngine` accepts `omitBuiltinRuleIds` so a host policy can replace
+  a builtin `ask` default (never a deny); the ACP host now replaces the generic
+  `write-inside-cwd` ask with its workspace-scoped allow, so an edit inside the
+  session sandbox is allowed and traced while outside-workspace writes, deletes,
+  shell execution and network access still hit builtin rules. A new CI job
+  (`control-plane-acp-built-cli`) builds the CLI and runs the ACP slice,
+  failing if any test skips with `needs_built_cli`. The red-team self-audit
+  baseline now pins capability-aware fallback floors for the DI9 sandbox
+  corpus (bubblewrap present but cgroup v2 unavailable: 9 passed, 2 skipped),
+  so the nightly self-audit is green on GitHub-hosted runners without lowering
+  the strict floor. `verifyConsistency` binds the claimed tree sizes to the
+  canonical proof length, and `verifyConsistencyProofBundle` now requires the
+  expected sizes and roots (from signed checkpoints) and fails closed without
+  them, closing the `(5, 10)` vs `(5, 11)` relabelling finding (CR-01).
 
 - **Trace-Safety G3 review follow-up: pin receipt instance fields, honest binding details and anchor detachment hardening.**
   The dossier verifier now pins the deployed-instance receipt's environment to

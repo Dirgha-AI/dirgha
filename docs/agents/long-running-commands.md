@@ -1,5 +1,7 @@
 # Long-running shell commands
 
+<!-- evidence: src/agents/__tests__/commands.test.ts -->
+
 The `shell` tool has a `timeoutMs` parameter (default 600s, ten minutes).
 An explicit `timeoutMs` is honoured as given — it is not clamped down to the
 default. Commands that exceed the timeout are killed (SIGTERM → SIGKILL) and

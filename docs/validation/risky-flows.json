@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 242,
-    "riskyFlows": 129,
+    "scannedFiles": 246,
+    "riskyFlows": 132,
     "dryRunCovered": 11,
-    "acceptedRisk": 118,
-    "acceptedRiskFromDefaults": 96,
+    "acceptedRisk": 121,
+    "acceptedRiskFromDefaults": 99,
     "unclassified": 0
   },
   "flows": [
@@ -483,6 +483,32 @@
       "classificationSource": "root-default"
     },
     {
+      "id": "cli:pr-fix",
+      "file": "src/cli/subcommands/pr-fix.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "pr-fix.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:pr-receipt",
+      "file": "src/cli/subcommands/pr-receipt.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "pr-receipt.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
       "id": "cli:pr",
       "file": "src/cli/subcommands/pr.ts",
       "riskCategories": [
@@ -812,6 +838,19 @@
         "test": "src/cli/subcommands/__tests__/wallet.test.ts"
       },
       "classificationSource": "registry-entry"
+    },
+    {
+      "id": "cli:work",
+      "file": "src/cli/subcommands/work.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "work.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
     },
     {
       "id": "fleet:apply-back",

@@ -1,5 +1,7 @@
 # Stacked pull requests, guided review, bounded autofix and ship
 
+<!-- evidence: src/pr/__tests__/review.test.ts -->
+
 The `dirgha pr` command and `src/pr/` module add the pull-request loop on top
 of the injectable git/forge helpers in `src/git/`: stacked pull requests,
 guided review, a bounded autofix loop, a one-command ship flow and a
@@ -62,14 +64,19 @@ when omitted, from `gh pr view --json number` on the current branch. Add
 
 ## Model-backed bug finder
 
+`--model=<m>` on `pr review` is the separate model review adapter
+(`src/pr/review-adapter.ts`), which requires `DIRGHA_REVIEW_BASE_URL` (or
+`OPENAI_BASE_URL`) and `DIRGHA_REVIEW_MODEL`. The provider-registry bug
+finder below uses `--bug-finder=<provider/model>`.
+
 ```bash
-dirgha pr review --base=main --model=<provider/model> --json
-dirgha pr review --diff=change.diff --model=<provider/model> --max-findings=10 \
+dirgha pr review --base=main --bug-finder=<provider/model> --json
+dirgha pr review --diff=change.diff --bug-finder=<provider/model> --max-findings=10 \
   --out=review.json --md=review.md
-dirgha pr review --diff=change.diff --model=<provider/model> --dry-run
+dirgha pr review --diff=change.diff --bug-finder=<provider/model> --dry-run
 ```
 
-`--model=<provider/model>` sends the diff to a model through the same
+`--bug-finder=<provider/model>` sends the diff to a model through the same
 provider registry `pr autofix` uses and adds its findings to the review
 artifact with `source: "model"`. The model is asked for a JSON array of
 `{file, line, category, severity, confidence, message}` objects; fenced or
@@ -90,11 +97,11 @@ hand-written annotations in the same artifact, keep their `source` in the
 Markdown (`· source: model`), and go through the same validation. With
 `--json` the output is `{ "artifact": ..., "modelReview": { "model",
 "findings", "dropped", "truncated" } }` (plus `post` when `--post` is
-used). `--model --dry-run` prints the system and user prompt without calling
+used). `--bug-finder --dry-run` prints the system and user prompt without calling
 the model; `--dry-run --json` returns the same prompt as JSON. With
 `--post` as well, the prompt goes to stderr and the post dry run still
-prints its placeholder command. A bare `--model` or `--max-findings` flag
-(no value) and an empty `--model=` exit 1 with an explicit error. A model
+prints its placeholder command. A bare `--bug-finder` or `--max-findings` flag
+(no value) and an empty `--bug-finder=` exit 1 with an explicit error. A model
 call that fails exits 1 with the provider error and writes no artifact.
 
 ## Open a pull request

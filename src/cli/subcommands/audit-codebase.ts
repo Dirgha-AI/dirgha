@@ -136,7 +136,19 @@ export const auditCodebaseSubcommand: Subcommand = {
     const root = parseArg(argv, 'root') ?? join(process.cwd(), 'src');
     const out = parseArg(argv, 'out') ?? join(process.cwd(), 'docs', 'audits', `AUDIT-${new Date().toISOString().slice(0, 10)}.md`);
     const concurrency = Number.parseInt(parseArg(argv, 'concurrency') ?? '4', 10);
-    const model = resolveModelAlias(parseArg(argv, 'm') ?? parseArg(argv, 'model') ?? 'hy3');
+    const explicitModel = parseArg(argv, 'm') ?? parseArg(argv, 'model');
+    let model: string;
+    if (explicitModel !== undefined) {
+      const { resolveModelFlag } = await import('../model-flag.js');
+      const resolved = resolveModelFlag(explicitModel);
+      if (resolved.error) {
+        stderr.write(`${resolved.error}\n`);
+        return 2;
+      }
+      model = resolved.model;
+    } else {
+      model = resolveModelAlias('hy3');
+    }
     const maxTurns = Number.parseInt(parseArg(argv, 'max-turns') ?? '15', 10);
     const perAgentTimeoutMs = parseInt(parseArg(argv, 'timeout-per-agent') ?? '90', 10) * 1000;
 

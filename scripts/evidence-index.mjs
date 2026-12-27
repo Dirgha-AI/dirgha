@@ -24,6 +24,9 @@
  *   - the doc itself links to a test file or carries
  *     `<!-- evidence: path/to.test.ts -->`.
  *
+ * Test files are JS/TS `*.test.*` / `*.spec.*` files, Rust integration tests
+ * under a `tests/` directory, and Python `test_*.py` files.
+ *
  * Exclusions live in docs/evidence-index.config.json as
  * `{ "exclude": [{ "glob": "docs/release/**", "reason": "..." }] }`: records
  * such as release notes and ADRs are documentation, not feature claims.
@@ -49,7 +52,7 @@ export const DEFAULT_ROOT = path.resolve(HERE, "..");
 export const INDEX_PATH = "docs/EVIDENCE-INDEX.md";
 const CONFIG_PATH = "docs/evidence-index.config.json";
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "coverage", ".venv"]);
-const TEST_FILE = /\.(test|spec)\.(ts|tsx|mjs|js|cjs|mts)$/;
+const TEST_FILE = /\.(test|spec)\.(ts|tsx|mjs|js|cjs|mts)$|(^|\/)tests?\/[^/]+\.(rs|py)$|(^|\/)test_[^/]+\.py$/;
 const GENERIC_STEMS = new Set([
   "README",
   "index",

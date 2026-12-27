@@ -1,5 +1,7 @@
 # Optimizer Loops (AV10)
 
+<!-- evidence: src/cli/subcommands/__tests__/lazy-manifest.test.ts src/cli/subcommands/__tests__/optimize.test.ts -->
+
 Performance, database/schema, and infrastructure optimizer loops that produce
 measured findings and **approval-gated drafts**. Nothing in this surface
 auto-applies, pushes, tags, or publishes. Every draft starts in

@@ -31,7 +31,7 @@ Subcommands:
   identity <show|list|create|import|export|verify|rotate|revoke|attest>
                                       Dirgha ID: did:key identity, trust store,
                                       rotation/revocation, attestation hook
-  models <list|default|info> ...      Model catalogue + default
+  models <list|default|info> ...      Model catalogue + default (list: type to filter)
   modules [list|show <id>] [--json]   Dirgha module map, versions, licences
                                       and local presence (alias: --modules)
   memory <list|show|add|remove> ...   Long-term memory in ~/.dirgha/memory
@@ -113,10 +113,10 @@ Subcommands:
                                       real policy verdicts, verified trace
   web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
                                       cost / ledger), never binds 0.0.0.0
-  completion <bash|zsh|fish>          Print a shell completion script
+  completion <bash|zsh|fish>          Print a shell completion script (verbs + model ids)
 
 Options:
-  -m, --model <id>                    Model id (default from config)
+  -m, --model <id>                    Model id, alias, or unique partial id (default from config)
   -t, --temperature <n>               Sampling temperature
   -s, --system <text>                 System prompt
       --max-turns <n>                 Max agent turns

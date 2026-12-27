@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 
+import { gitErrorText } from "../../app/errorText";
 import type { Thread } from "../../generated/app-server";
 import { confirmAction } from "../../platform/confirmAction";
 import type { CodeWorkbenchController } from "../workbench/useCodeWorkbench";
@@ -116,7 +117,7 @@ export function ChangesPanel({
       )}
 
       {workbench.gitError ? (
-        <InspectorEmpty label={workbench.gitError} compact />
+        <InspectorEmpty label={gitErrorText(workbench.gitError, t)} compact />
       ) : workbench.diffs.length ? (
         <HunkReview
           thread={thread}

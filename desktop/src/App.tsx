@@ -744,6 +744,18 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       data-sidebar-collapsed={sidebarHidden || undefined}
       data-pane-expanded={ui.threadExpanded ? "thread" : undefined}
     >
+      <a
+        className={styles.skipLink}
+        href="#main-workspace"
+        onClick={(event) => {
+          event.preventDefault();
+          const target = document.getElementById("main-workspace");
+          target?.focus();
+          target?.scrollIntoView?.({ block: "start" });
+        }}
+      >
+        {t("app.skipToMain", "Skip to main content")}
+      </a>
       {sidebarHidden ? null : (
         <DesktopSidebar
         id={NAVIGATION_ID}
@@ -843,6 +855,8 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       ) : null}
 
       <section
+        id="main-workspace"
+        tabIndex={-1}
         className={styles.workspace}
         aria-label={t("app.workspaceRegion", "Workspace")}
         aria-labelledby={
@@ -1038,7 +1052,15 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
 
             {selectedProject && selectedProject.trustState !== "trusted" ? (
               <div className={styles.trustNotice} role="status">
-                <p>{t("app.trust.inline", "Agent execution is paused until this folder is trusted.")}</p>
+                <div className={styles.trustCopy}>
+                  <p>{t("app.trust.inline", "Agent execution is paused until this folder is trusted.")}</p>
+                  <small>
+                    {t(
+                      "app.trust.inlineNote",
+                      "Trusted folders can run agent tools and shell commands in this workspace.",
+                    )}
+                  </small>
+                </div>
                 <button
                   type="button"
                   aria-label={t("app.trust.inlineAction", "Trust folder now")}
@@ -1099,6 +1121,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   disabledReason={disabledReason}
                   transcriptMode={transcript.mode}
                   onTranscriptModeChange={transcript.selectMode}
+                  onConfigureModel={() => ui.openSettings("agent-config")}
                   onModelChange={(
                     connectionId,
                     model,
@@ -1267,6 +1290,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 openInNewWindow.open({ kind: "file", path })
               }
               openInNewWindowReason={openInNewWindow.disabledReason}
+              onOpenSettings={() => ui.openSettings("general")}
             />
           </Suspense>
         </section>

@@ -44,7 +44,7 @@ const DIFF = [
   '',
 ].join('\n');
 
-describe('dirgha pr review --model', () => {
+describe('dirgha pr review --bug-finder', () => {
   let directory: string;
   let diffPath: string;
 
@@ -85,7 +85,7 @@ describe('dirgha pr review --model', () => {
     const mdPath = join(directory, 'review.md');
     const cap = captureOutput();
     try {
-      const code = await runReview(parseFlags(['--model=scripted-model', `--diff=${diffPath}`, `--md=${mdPath}`, '--json']).flags, directory,
+      const code = await runReview(parseFlags(['--bug-finder=scripted-model', `--diff=${diffPath}`, `--md=${mdPath}`, '--json']).flags, directory,
         { complete },
       );
       expect(code).toBe(0);
@@ -143,7 +143,7 @@ describe('dirgha pr review --model', () => {
       ]);
     const cap = captureOutput();
     try {
-      const code = await runReview(parseFlags(['--model=scripted-model', `--diff=${diffPath}`, `--annotations=${annotationsPath}`, '--json']).flags, directory,
+      const code = await runReview(parseFlags(['--bug-finder=scripted-model', `--diff=${diffPath}`, `--annotations=${annotationsPath}`, '--json']).flags, directory,
         { complete },
       );
       expect(code).toBe(0);
@@ -163,7 +163,7 @@ describe('dirgha pr review --model', () => {
     };
     const cap = captureOutput();
     try {
-      const code = await runReview(parseFlags(['--model=scripted-model', `--diff=${diffPath}`, '--dry-run', '--max-findings=3']).flags, directory,
+      const code = await runReview(parseFlags(['--bug-finder=scripted-model', `--diff=${diffPath}`, '--dry-run', '--max-findings=3']).flags, directory,
         { complete },
       );
       expect(code).toBe(0);
@@ -176,7 +176,7 @@ describe('dirgha pr review --model', () => {
 
     const jsonCap = captureOutput();
     try {
-      const code = await runReview(parseFlags(['--model=scripted-model', `--diff=${diffPath}`, '--dry-run', '--json']).flags, directory,
+      const code = await runReview(parseFlags(['--bug-finder=scripted-model', `--diff=${diffPath}`, '--dry-run', '--json']).flags, directory,
         { complete },
       );
       expect(code).toBe(0);
@@ -188,31 +188,31 @@ describe('dirgha pr review --model', () => {
     }
   });
 
-  it('rejects a bare --model or --max-findings flag', async () => {
+  it('rejects a bare --bug-finder or --max-findings flag', async () => {
     const bareModel = captureOutput();
     try {
-      const code = await runReview(parseFlags([`--diff=${diffPath}`, '--model']).flags, directory, {
+      const code = await runReview(parseFlags([`--diff=${diffPath}`, '--bug-finder']).flags, directory, {
         complete: async () => '[]',
       });
       expect(code).toBe(1);
-      expect(bareModel.stderr).toContain('--model requires a value');
+      expect(bareModel.stderr).toContain('--bug-finder requires a value');
     } finally {
       bareModel.restore();
     }
     const emptyModel = captureOutput();
     try {
-      const code = await runReview(parseFlags([`--diff=${diffPath}`, '--model=']).flags, directory, {
+      const code = await runReview(parseFlags([`--diff=${diffPath}`, '--bug-finder=']).flags, directory, {
         complete: async () => '[]',
       });
       expect(code).toBe(1);
-      expect(emptyModel.stderr).toContain('--model requires a non-empty value');
+      expect(emptyModel.stderr).toContain('--bug-finder requires a non-empty value');
     } finally {
       emptyModel.restore();
     }
     const bareMax = captureOutput();
     try {
       const code = await runReview(
-        parseFlags([`--diff=${diffPath}`, '--model=scripted-model', '--max-findings']).flags,
+        parseFlags([`--diff=${diffPath}`, '--bug-finder=scripted-model', '--max-findings']).flags,
         directory,
         { complete: async () => '[]' },
       );
@@ -223,14 +223,14 @@ describe('dirgha pr review --model', () => {
     }
   });
 
-  it('keeps --post --dry-run output when combined with --model --dry-run', async () => {
+  it('keeps --post --dry-run output when combined with --bug-finder --dry-run', async () => {
     const complete: CompleteFn = async () => {
       throw new Error('should not be called');
     };
     const cap = captureOutput();
     try {
       const code = await runReview(
-        parseFlags([`--diff=${diffPath}`, '--model=scripted-model', '--dry-run', '--post']).flags,
+        parseFlags([`--diff=${diffPath}`, '--bug-finder=scripted-model', '--dry-run', '--post']).flags,
         directory,
         { complete },
       );
@@ -246,7 +246,7 @@ describe('dirgha pr review --model', () => {
   it('rejects an invalid --max-findings value', async () => {
     const cap = captureOutput();
     try {
-      const code = await runReview(parseFlags(['--model=scripted-model', `--diff=${diffPath}`, '--max-findings=0']).flags, directory,
+      const code = await runReview(parseFlags(['--bug-finder=scripted-model', `--diff=${diffPath}`, '--max-findings=0']).flags, directory,
         { complete: async () => '[]' },
       );
       expect(code).toBe(1);
@@ -259,7 +259,7 @@ describe('dirgha pr review --model', () => {
   it('fails closed when the model call throws', async () => {
     const cap = captureOutput();
     try {
-      const code = await runReview(parseFlags(['--model=scripted-model', `--diff=${diffPath}`, '--json']).flags, directory, {
+      const code = await runReview(parseFlags(['--bug-finder=scripted-model', `--diff=${diffPath}`, '--json']).flags, directory, {
         complete: async () => {
           throw new Error('provider unavailable');
         },

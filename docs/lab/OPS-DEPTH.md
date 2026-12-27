@@ -1,5 +1,7 @@
 # Lab operations depth
 
+<!-- evidence: packages/lab-fleet/tests/drill.test.ts packages/lab-ops/tests/job-scheduler-race.test.ts packages/lab-optimize/tests/multi-objective.test.ts -->
+
 This document covers the persistent campaign state, constrained
 multi-objective search, atomic job claiming, and the deterministic fleet
 health/rollback drill. Everything is offline: no network access, no hardware

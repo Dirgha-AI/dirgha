@@ -1,5 +1,7 @@
 # Desktop agent panel
 
+<!-- evidence: src/__tests__/agent-a2a.test.ts -->
+
 The desktop app's **Agent inbox** (`desktop/src/features/agents/`) is a
 management page over the M14 mailbox and M19 task lifecycle
 (`docs/agent-bus.md`): one session's inbox with read state, its tasks in

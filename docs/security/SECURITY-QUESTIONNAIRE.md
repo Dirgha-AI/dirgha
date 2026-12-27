@@ -1,8 +1,10 @@
 # Security review questionnaire — answer pack
 
+<!-- evidence: packages/control-plane/test/approval-step-up.test.ts packages/control-plane/test/auth-lockout.test.ts packages/control-plane/test/mfa.test.ts packages/control-plane/test/saml.test.ts scripts/__tests__/release-truth.test.mjs -->
+
 **Scope.** Answers for a pilot or enterprise security reviewer, grounded in
-this public repository at the current release (see `package.json` and
-`CHANGELOG.md`; last reviewed 21 December 2026). Every answer names the
+this public repository at the current release (`CHANGELOG.md` 2.2.8; last
+reviewed 27 December 2026). Every answer names the
 evidence path that proves it and carries one status:
 
 - **Verified-with-file** — the behaviour is implemented or documented in the
@@ -358,17 +360,25 @@ approvals that cannot name a digest do not count.
 `src/approvals/model.ts`; `src/approvals/store.ts`; `docs/APPROVALS.md`.
 
 ### Q4.5 — What approval features are not shipped?
-**Answer.** Multi-steward routing and k-of-n approvals are not shipped. The
-canonical approval `stepUp` hook's default verifier only requires a listed
-method and a proof string of at least 8 characters; wiring real WebAuthn/TOTP
-verifiers behind the `StepUpVerifier` hook remains a follow-up. Desktop/web
-approval-center rendering of all canonical fields and a durable-runner-backed
-`ApprovalWaiter` are also listed follow-ups.
+**Answer.** Optional m-of-n quorum is shipped on the control-plane approval
+queue (`quorum: { m, n }`, CLI `--quorum=2-of-3`; votes are distinct signed
+S2 tickets, deny wins, one ticket one vote ever, fail closed without a
+verifier), and the native Rust S2 path stays single-approver. The built-in
+TOTP step-up verifier and the env-gated WebAuthn step-up verifier
+(`DIRGHA_WEBAUTHN_STEP_UP_ENABLED=1`) are wired behind the `StepUpVerifier`
+seam; the historical presence/shape default only applies when no verifier is
+configured. Not shipped: multi-steward routing (assigning specific stewards),
+desktop/web approval-center rendering of all canonical fields, and a
+durable-runner-backed `ApprovalWaiter`.
 
-**Status:** Gap
+**Status:** Partial
 
-**Evidence:** `docs/safety.md` "S2 approvals"; `docs/APPROVALS.md` "State
-rules", "Remaining UN4 follow-ups".
+**Evidence:** `docs/APPROVALS.md` "m-of-n quorum", "State rules", "Remaining
+UN4 follow-ups"; `packages/control-plane/src/approvals/quorum.ts`;
+`packages/control-plane/src/approvals/totp-stepup.ts`;
+`packages/control-plane/src/auth/webauthn.ts`;
+`packages/control-plane/test/approval-quorum.test.ts`;
+`packages/control-plane/test/approval-stepup-webauthn.test.ts`.
 
 ### Q4.6 — What are the stated limits of the policy gate?
 **Answer.** The gate is a pattern-based first pass: it will miss some harmful
@@ -575,9 +585,15 @@ prefix is a valid chain unless `expectedHead`/`expectedCount` is pinned). Local
 trust is trust-on-first-use by default and can be defeated by an attacker who
 controls the OS account and deletes or rolls back both workspace and external
 identity metadata; independently provisioned keys and separately controlled
-checkpoint storage are required for stronger guarantees. There is no automatic
-retention/purge for traces, scans or approvals, no bulk tenant-wide export
-bundle, no legal hold, and no deletion audit log.
+checkpoint storage are required for stronger guarantees. A scheduled retention
+sweep deletes expired approvals after a grace window, rotated audit exports,
+closed rate-limit windows, elapsed lockouts, dead sessions/invites/share
+tokens, expired single-use rows, terminal operational rows, terminal contact
+submissions, billing webhook dedupe rows, the event replay stream and the cost
+ledger; there is no automatic retention/purge for traces, evidence bundles,
+scans, run records, audit chains, billing orders, pilot records, users or
+policies, no bulk tenant-wide export bundle, no legal hold, and no deletion
+audit log.
 
 **Status:** Partial
 
@@ -966,8 +982,10 @@ gaps include missing WebAuthn passkey sign-in, SSO-enforced MFA, session-anomaly
 detection and an account-unlock UI (the API-level admin unlock for workspace
 members exists; no UI), pattern-based gate without an independent
 assessment, no HA, application-level encryption absent for DB/volume/backups,
-limited secret masking, no per-tenant keys or cryptographic erasure, no
-automatic retention for most tables, no workspace delete endpoint, no
+limited secret masking, no per-tenant keys or cryptographic erasure, a
+retention sweep that covers expired and terminal operational rows but not
+traces, evidence bundles, scans, run records, audit chains, billing orders,
+pilot records, users or policies, no workspace delete endpoint, no
 DPA/sub-processor list for a hosted service in-tree, no privacy notice beyond
 telemetry, no data-subject request workflow, and no legal hold or deletion
 audit log.
@@ -1147,8 +1165,14 @@ failure also downgrades allow/ask to deny (`guard.audit_unavailable`). A
 TypeScript process crash can leave a stale ledger lock that fails closed until
 an operator confirms no writer is active and removes it. Audit coverage is
 limited to instrumented Dirgha paths; direct OS actions and third-party
-behaviour are not recorded. Most control-plane tables have no automatic
-retention/purge, and there is no built-in deletion-audit log.
+behaviour are not recorded. A scheduled retention sweep covers expired
+approvals, rotated audit exports, closed rate-limit windows, elapsed lockouts,
+dead sessions/invites/share tokens, expired single-use rows, terminal
+operational rows, terminal contact submissions, billing webhook dedupe rows,
+the event replay stream and the cost ledger; traces, evidence bundles, scans,
+run records, audit chains, billing orders, pilot records, users and policies
+have no automatic retention/purge, and there is no built-in deletion-audit
+log.
 
 **Status:** Partial
 

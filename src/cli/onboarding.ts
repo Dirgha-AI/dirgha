@@ -26,6 +26,10 @@ import { createInterface } from "node:readline";
 import { detectProviderFromKey, PROVIDER_DEFAULTS } from "./first-run.js";
 import { isOfflineMode } from "../providers/offline.js";
 import { isCleanMode } from "./clean-mode.js";
+import {
+  validateOpenRouterDefault,
+  type LiveModelValidation,
+} from "./live-catalogue.js";
 
 export type LocalServerKind = "ollama" | "lmstudio";
 
@@ -393,6 +397,15 @@ export interface OnboardingOptions {
   probeLocal?: () => Promise<LocalServerPair> | LocalServerPair;
   persistConfig?: (home: string, patch: OnboardingPersistPatch) => void;
   saveKey?: (envVar: string, value: string) => Promise<void> | void;
+  /**
+   * Override live-catalogue validation of the BYOK default model. Defaults
+   * to validating OpenRouter's default against its live `/models` endpoint.
+   */
+  validateModel?: (
+    envVar: string,
+    apiKey: string,
+    candidate: string,
+  ) => Promise<LiveModelValidation> | LiveModelValidation;
 }
 
 export interface OnboardingResult {
@@ -683,7 +696,26 @@ export async function runOnboarding(
     return { outcome: "exit", actions, state, local };
   }
   const envVar = detectProviderFromKey(key);
-  const model = PROVIDER_DEFAULTS[envVar] ?? "auto";
+  const staticDefault = PROVIDER_DEFAULTS[envVar] ?? "auto";
+  let model = staticDefault;
+  let validationNote = "";
+  if (envVar === "OPENROUTER_API_KEY") {
+    const validate =
+      options.validateModel ??
+      ((_envVar: string, apiKey: string, candidate: string) =>
+        validateOpenRouterDefault({ candidate, apiKey, env }));
+    try {
+      const result = await validate(envVar, key, staticDefault);
+      if (result.model) model = result.model;
+      if (result.adjusted) {
+        validationNote = ` (validated against the live OpenRouter catalogue; ${staticDefault} is no longer available)`;
+      } else if (result.validated) {
+        validationNote = " (validated against the live OpenRouter catalogue)";
+      }
+    } catch {
+      /* keep the static default when validation fails */
+    }
+  }
   try {
     await saveKey(envVar, key);
     persistConfig(home, { model, provider: "byok" });
@@ -694,7 +726,7 @@ export async function runOnboarding(
     return { outcome: "exit", actions, state, local };
   }
   write(
-    `\n  Key saved as ${envVar}. Default model set to ${model}.\n\n`,
+    `\n  Key saved as ${envVar}. Default model set to ${model}${validationNote}.\n\n`,
   );
   return { outcome: "launch", actions, state, model, provider: "byok", local };
 }

@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  MerkleTree,
   TrustStore,
   buildConsistencyProof,
   buildInclusionProof,
@@ -13,6 +14,7 @@ import {
   createCheckpoint,
   createReceiptChain,
   createSignedCheckpoint,
+  entryLeafBytes,
   publishCheckpointAnchor,
   signCheckpoint,
   publicKeyRawBytes,
@@ -210,12 +212,64 @@ describe("receipt hash chain and Merkle checkpoints", () => {
       expect(verifyInclusionProofBundle(bundle, "0".repeat(64))).toBe(false);
     }
     const consistency = buildConsistencyProof(entries, 2);
+    const expected = {
+      firstSize: 2,
+      secondSize: entries.length,
+      firstRootHex: new MerkleTree(entries.slice(0, 2).map(entryLeafBytes)).rootHex(),
+      secondRootHex: checkpoint.merkle_root,
+    };
+    expect(verifyConsistencyProofBundle(consistency, expected)).toBe(true);
+    expect(verifyConsistencyProofBundle({ ...consistency, proof: [] }, expected)).toBe(false);
+    expect(verifyConsistencyProofBundle({ ...consistency, second_size: 4 }, expected)).toBe(false);
     expect(
-      verifyConsistencyProofBundle(consistency, {
-        secondRootHex: checkpoint.merkle_root,
+      verifyConsistencyProofBundle({ ...consistency, second_root_hex: "0".repeat(64) }, expected),
+    ).toBe(false);
+    expect(
+      verifyConsistencyProofBundle(consistency, { ...expected, secondRootHex: "0".repeat(64) }),
+    ).toBe(false);
+    expect(verifyConsistencyProofBundle(consistency, undefined as never)).toBe(false);
+  });
+
+  it("rejects a consistency bundle whose claimed size does not match the signed checkpoint (CR-01)", () => {
+    const { entries, checkpoint } = makeLedger(11);
+    const firstRoot = new MerkleTree(entries.slice(0, 5).map(entryLeafBytes)).rootHex();
+    const root10 = new MerkleTree(entries.slice(0, 10).map(entryLeafBytes)).rootHex();
+    const root11 = checkpoint.merkle_root;
+    const bundle = buildConsistencyProof(entries, 5);
+    expect(bundle.second_size).toBe(11);
+    expect(bundle.second_root_hex).toBe(root11);
+
+    // A proof for (5, 11) relabelled as (5, 10) with the 11-leaf root.
+    const forged = { ...bundle, second_size: 10 };
+    // Expected values from the signed checkpoints for sizes 5 and 10.
+    expect(
+      verifyConsistencyProofBundle(forged, {
+        firstSize: 5,
+        secondSize: 10,
+        firstRootHex: firstRoot,
+        secondRootHex: root10,
+      }),
+    ).toBe(false);
+    // Expected values from the signed checkpoint for size 11 reject the claim.
+    expect(
+      verifyConsistencyProofBundle(forged, {
+        firstSize: 5,
+        secondSize: 11,
+        firstRootHex: firstRoot,
+        secondRootHex: root11,
+      }),
+    ).toBe(false);
+    // Missing expectation fails closed.
+    expect(verifyConsistencyProofBundle(forged as never)).toBe(false);
+    // The honest bundle verifies against the signed-checkpoint expectation.
+    expect(
+      verifyConsistencyProofBundle(bundle, {
+        firstSize: 5,
+        secondSize: 11,
+        firstRootHex: firstRoot,
+        secondRootHex: root11,
       }),
     ).toBe(true);
-    expect(verifyConsistencyProofBundle({ ...consistency, proof: [] })).toBe(false);
   });
 
   it("verifies optional anchors and runs the anchor hook", async () => {
