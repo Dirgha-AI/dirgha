@@ -32,6 +32,12 @@
  * `dirgha.receipt-chain-entry/v1` entries, and offline verification of the
  * chain, source digest binding, kind/meaning validation and native source
  * verification. Legacy or unsigned sources stay `legacy-unchecked`.
+ * `ai-incident verify|deadlines|draft|role` and `ai-log adapt|export|verify`
+ * cover Trace-Safety G13: the AI incident record, role classification per
+ * intended purpose, AI Act Art. 73 deadlines (via the G4 engine), the
+ * notification draft (always DRAFT, externalFiling false), and the
+ * logging/records adapter with controlled retention and reissue persistence.
+ * No external filing is performed.
  *
  * `ai verify <pack.json>` verifies an `evidence.ai-governance-pack/1` pack
  * offline (AI system record, GPAI model record, oversight events, change
@@ -58,13 +64,18 @@ import {
   BridgeInputError,
   EvidenceLedger,
   ReleaseInputError,
+  adaptAiLogRecord,
   aiActApplicability,
+  aiLogBindingFromIncident,
+  buildAiIncidentDraft,
   buildCraReportPack,
   buildIncidentReportPack,
   buildSecurityAdvisory,
   classifyAiDeployment,
+  computeAiIncidentDeadlines,
   computeIncidentDeadlines,
   computeVulnerabilityDeadlines,
+  createAiLogExport,
   createEvidenceBundle,
   createVulnerabilityReport,
   detectBridgeSource,
@@ -75,11 +86,15 @@ import {
   exportJsonl,
   evaluateSupportPeriod,
   parseBridgeEntries,
+  parseAiRoleClassification,
   parseDoraExtensionOptions,
   parseEvidenceBundle,
   parseJsonl,
   releaseKeyValidityError,
   renderAiGovernanceReportText,
+  renderAiIncidentVerificationText,
+  renderAiLogVerificationText,
+  renderAiRoleClassificationText,
   renderAuthorityReportText,
   renderBridgeReportText,
   renderIncidentDeadlinesText,
@@ -87,7 +102,12 @@ import {
   renderReleaseAuthorityReportText,
   renderReleaseReportText,
   renderVulnerabilityVerificationText,
+  signAiIncidentDraft,
+  signAiLogExport,
+  signAiRoleClassification,
   verifyAiGovernancePack,
+  verifyAiIncident,
+  verifyAiLogExport,
   verifyAuthorityAttestation,
   verifyBridgeChain,
   verifyBundle,
@@ -99,6 +119,9 @@ import {
   timestampMs,
   type AdvisoryPublicationState,
   type AiDeploymentProfile,
+  type AiLogAdaptOptions,
+  type AiLogBinding,
+  type AiLogSourceFormat,
   type BridgeSourceFormat,
   type CraReportStage,
   type DoraExtensionOptions,
@@ -252,6 +275,49 @@ Commands:
       verified and complete separately; legal_conformance is always
       NOT_ASSESSED and externalFiling is always false. Exit 0 verified and
       complete, 1 verification or completeness failure, 2 invalid input.
+  ai-incident verify <record.json> --trust-store <trust.json>
+         [--log-export <export.json>] [--case <g4-case.json>]
+         [--timeline <timeline.jsonl|timeline.json>] [--draft <draft.json>]
+         [--key-validity-at-signing] [--now <RFC3339>] [--out <report.json>] [--text]
+      Verify an evidence.ai-incident/1 record, its role classification and
+      optional linked G4 case/timeline, signed log export and signed Art. 73
+      notification draft offline. Reports verified and complete separately;
+      legal_conformance is always NOT_ASSESSED and externalFiling is always
+      false. Exit 0 verified and complete, 1 verification or completeness
+      failure, 2 invalid input.
+  ai-incident deadlines <record.json> [--now <RFC3339>] [--out <deadlines.json>] [--text]
+      Compute AI Act Art. 73 deadlines (15 days normally, 2 days widespread
+      or critical-infrastructure disruption, 10 days death) via the G4 engine.
+  ai-incident draft <record.json> [--key <private.pem> --key-id <id>]
+         [--now <RFC3339>] [--out <draft.json>] [--text]
+      Build an AI Act serious-incident notification draft (status DRAFT,
+      externalFiling false, legal_conformance NOT_ASSESSED, unknowns
+      preserved). --text prints the escaped draft.
+  ai-incident role <role.json> [--key <private.pem> --key-id <id>]
+         [--out <role.json>] [--text]
+      Validate (and optionally sign) an evidence.ai-role-classification/1
+      record asserting provider or deployer per intended purpose.
+  ai-log adapt <source.json> --source <format> --retention <policy>
+         [--logical-id <id>] [--options <options.json>] [--incident <record.json>]
+         [--supersedes <previous-record.json>] [--reissue-reason <text>]
+         [--now <RFC3339>] [--out <record.json>]
+      Adapt a source log record (savvy.signed-v1, savvy.legacy-hash-chain,
+      dirgha.decision-receipt, model-version-record, policy-version-record,
+      other) into an evidence.ai-log-record/1 record preserving required
+      fields and provenance, with controlled retention (ART_19_PROVIDER,
+      ART_26_DEPLOYER or CUSTOM; at least six months for high-risk logs).
+  ai-log export <records.json|records.jsonl> --export-id <id>
+         [--incident <record.json>] [--key <private.pem> --key-id <id>]
+         [--now <RFC3339>] [--out <export.json>]
+      Build (and optionally sign) an evidence.ai-log-export/1 export with a
+      hash chain, retention summary and reissue persistence.
+  ai-log verify <export.json> --trust-store <trust.json>
+         [--incident <record.json>] [--key-validity-at-signing]
+         [--now <RFC3339>] [--out <report.json>] [--text]
+      Verify an evidence.ai-log-export/1 export offline: signature, chain,
+      source digests, field provenance, retention minimums, reissue
+      persistence and optional incident binding. Exit 0 verified and
+      complete, 1 verification or completeness failure, 2 invalid input.
   path
       Print the local evidence ledger path.
 
@@ -294,12 +360,25 @@ Options:
   --key-validity-at-signing
                         Evaluate signing keys at each signature's signing time
                         (historical trust) instead of the verification clock.
+  --key-id <id>         Signing key id for ai-incident draft|role and ai-log export.
+  --log-export <path>   Signed AI log export JSON (evidence.ai-log-export/1).
+  --case <path>         Linked G4 incident case JSON (evidence.incident/1).
+  --draft <path>        Signed AI Act notification draft JSON (evidence.ai-incident-draft/1).
+  --incident <path>     AI incident record JSON (evidence.ai-incident/1).
+  --source <format>     Source format. Bridge: savvy.signed-v1, savvy.legacy-hash-chain,
+                        dirgha.decision-receipt or abundance.order-receipt. AI log:
+                        savvy.signed-v1, savvy.legacy-hash-chain, dirgha.decision-receipt,
+                        model-version-record, policy-version-record or other.
+  --logical-id <id>     Stable logical id for a log record across reissues.
+  --retention <policy>  Log retention policy: ART_19_PROVIDER, ART_26_DEPLOYER or CUSTOM.
+  --options <path>      Log adapt options JSON (binding, retention, reissueReason, unknowns).
+  --supersedes <path>   Previous log record JSON when reissuing a log.
+  --reissue-reason <text>  Reason for reissuing a log record.
+  --export-id <id>      Export id for ai-log export.
   --authority-policy <path>  Authority policy JSON (evidence.authority-policy/1) for verify.
   --authority-root <path>    Pinned root public key PEM for verify with authority policy.
   --policy <path>       Authority policy JSON for the authority command.
   --root <path>         Pinned root public key PEM for the authority command.
-  --source <format>     Bridge source format: savvy.signed-v1, savvy.legacy-hash-chain,
-                        dirgha.decision-receipt or abundance.order-receipt.
   --bridge-key <path>   Bridge Ed25519 private key PEM for bridge emit.
   --bridge-key-id <id>  Bridge signing key id for bridge emit.
   --bridge-public-key <path>  Pinned bridge Ed25519 public key PEM for bridge verify
@@ -350,13 +429,24 @@ interface ParsedArgs {
   readonly doraExtensionHolidays?: string;
   readonly doraExtensionUtcOffset?: number;
   readonly keyValidityAtSigning: boolean;
+  readonly keyId?: string;
+  readonly logExport?: string;
+  readonly casePath?: string;
+  readonly draft?: string;
+  readonly incident?: string;
+  readonly source?: string;
+  readonly logicalId?: string;
+  readonly retention?: string;
+  readonly options?: string;
+  readonly supersedes?: string;
+  readonly reissueReason?: string;
+  readonly exportId?: string;
   readonly authorityPolicy?: string;
   readonly authorityRoot?: string;
   readonly policy?: string;
   readonly root?: string;
   readonly deploymentProfile?: string;
   readonly subjectDigest?: string;
-  readonly source?: string;
   readonly bridgeKey?: string;
   readonly bridgeKeyId?: string;
   readonly bridgePublicKey?: string;
@@ -398,13 +488,24 @@ function parseArgs(argv: string[]): ParsedArgs {
   let doraExtensionHolidays: string | undefined;
   let doraExtensionUtcOffset: number | undefined;
   let keyValidityAtSigning = false;
+  let keyId: string | undefined;
+  let logExport: string | undefined;
+  let casePath: string | undefined;
+  let draft: string | undefined;
+  let incident: string | undefined;
+  let source: string | undefined;
+  let logicalId: string | undefined;
+  let retention: string | undefined;
+  let options: string | undefined;
+  let supersedes: string | undefined;
+  let reissueReason: string | undefined;
+  let exportId: string | undefined;
   let authorityPolicy: string | undefined;
   let authorityRoot: string | undefined;
   let policy: string | undefined;
   let root: string | undefined;
   let deploymentProfile: string | undefined;
   let subjectDigest: string | undefined;
-  let source: string | undefined;
   let bridgeKey: string | undefined;
   let bridgeKeyId: string | undefined;
   let bridgePublicKey: string | undefined;
@@ -447,13 +548,24 @@ function parseArgs(argv: string[]): ParsedArgs {
         doraExtensionHolidays,
         doraExtensionUtcOffset,
         keyValidityAtSigning,
+        keyId,
+        logExport,
+        casePath,
+        draft,
+        incident,
+        source,
+        logicalId,
+        retention,
+        options,
+        supersedes,
+        reissueReason,
+        exportId,
         authorityPolicy,
         authorityRoot,
         policy,
         root,
         deploymentProfile,
         subjectDigest,
-        source,
         bridgeKey,
         bridgeKeyId,
         bridgePublicKey,
@@ -650,6 +762,66 @@ function parseArgs(argv: string[]): ParsedArgs {
       keyValidityAtSigning = true;
       continue;
     }
+    if (argument === "--key-id") {
+      keyId = argv[++index];
+      if (!keyId) errors.push("--key-id requires an id");
+      continue;
+    }
+    if (argument === "--log-export") {
+      logExport = argv[++index];
+      if (!logExport) errors.push("--log-export requires a path");
+      continue;
+    }
+    if (argument === "--case") {
+      casePath = argv[++index];
+      if (!casePath) errors.push("--case requires a path");
+      continue;
+    }
+    if (argument === "--draft") {
+      draft = argv[++index];
+      if (!draft) errors.push("--draft requires a path");
+      continue;
+    }
+    if (argument === "--incident") {
+      incident = argv[++index];
+      if (!incident) errors.push("--incident requires a path");
+      continue;
+    }
+    if (argument === "--source") {
+      source = argv[++index];
+      if (!source) errors.push("--source requires a format");
+      continue;
+    }
+    if (argument === "--logical-id") {
+      logicalId = argv[++index];
+      if (!logicalId) errors.push("--logical-id requires an id");
+      continue;
+    }
+    if (argument === "--retention") {
+      retention = argv[++index];
+      if (!retention) errors.push("--retention requires a policy");
+      continue;
+    }
+    if (argument === "--options") {
+      options = argv[++index];
+      if (!options) errors.push("--options requires a path");
+      continue;
+    }
+    if (argument === "--supersedes") {
+      supersedes = argv[++index];
+      if (!supersedes) errors.push("--supersedes requires a path");
+      continue;
+    }
+    if (argument === "--reissue-reason") {
+      reissueReason = argv[++index];
+      if (!reissueReason) errors.push("--reissue-reason requires text");
+      continue;
+    }
+    if (argument === "--export-id") {
+      exportId = argv[++index];
+      if (!exportId) errors.push("--export-id requires an id");
+      continue;
+    }
     if (argument === "--authority-policy") {
       authorityPolicy = argv[++index];
       if (!authorityPolicy) errors.push("--authority-policy requires a path");
@@ -684,11 +856,6 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (argument === "--subject-digest") {
       subjectDigest = argv[++index];
       if (!subjectDigest) errors.push("--subject-digest requires a sha256:<64 hex> digest");
-      continue;
-    }
-    if (argument === "--source") {
-      source = argv[++index];
-      if (!source) errors.push("--source requires a format");
       continue;
     }
     if (argument === "--bridge-key") {
@@ -773,13 +940,24 @@ function parseArgs(argv: string[]): ParsedArgs {
     doraExtensionHolidays,
     doraExtensionUtcOffset,
     keyValidityAtSigning,
+    keyId,
+    logExport,
+    casePath,
+    draft,
+    incident,
+    source,
+    logicalId,
+    retention,
+    options,
+    supersedes,
+    reissueReason,
+    exportId,
     authorityPolicy,
     authorityRoot,
     policy,
     root,
     deploymentProfile,
     subjectDigest,
-    source,
     bridgeKey,
     bridgeKeyId,
     bridgePublicKey,
@@ -835,6 +1013,37 @@ async function readJsonFile(path: string, label: string): Promise<unknown> {
   } catch {
     throw new ReleaseInputError(`malformed ${label} JSON: ${path}`);
   }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseLogRecordsInput(text: string): unknown[] {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return [];
+  if (trimmed.startsWith("[")) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed) as unknown;
+    } catch {
+      throw new ReleaseInputError("malformed log records JSON");
+    }
+    if (!Array.isArray(parsed)) {
+      throw new ReleaseInputError("log records must be an array or JSONL");
+    }
+    return parsed;
+  }
+  return trimmed
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 0)
+    .map((line, index) => {
+      try {
+        return JSON.parse(line) as unknown;
+      } catch {
+        throw new ReleaseInputError(`malformed log records JSONL at line ${index + 1}`);
+      }
+    });
 }
 
 async function readDossierPackage(
@@ -1229,6 +1438,274 @@ export const evidenceSubcommand: Subcommand = {
           return report.verified && report.complete ? 0 : 1;
         }
         stderr.write(`Unknown vulnerability command: ${subcommand ?? "(missing)"}\n${HELP}`);
+        return 2;
+      }
+      if (parsed.command === "ai-incident") {
+        const subcommand = parsed.positionals[0];
+        if (subcommand === "verify") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence ai-incident verify requires <record.json>\n");
+            return 2;
+          }
+          if (!parsed.trustStore) {
+            stderr.write(
+              "dirgha evidence ai-incident verify requires --trust-store <trust.json>\n",
+            );
+            return 2;
+          }
+          if (parsed.timeline && !parsed.casePath) {
+            stderr.write("--timeline requires --case <g4-case.json>\n");
+            return 2;
+          }
+          const recordData = await readJsonFile(parsed.positionals[1]!, "AI incident record");
+          const trustStoreData = await readJsonFile(parsed.trustStore, "trust store");
+          const logExportData = parsed.logExport
+            ? await readJsonFile(parsed.logExport, "log export")
+            : undefined;
+          const caseData = parsed.casePath
+            ? await readJsonFile(parsed.casePath, "G4 incident case")
+            : undefined;
+          const timelineText = parsed.timeline
+            ? await readTextFile(parsed.timeline, "G4 incident timeline")
+            : undefined;
+          const draftData = parsed.draft
+            ? await readJsonFile(parsed.draft, "AI incident draft")
+            : undefined;
+          const report = verifyAiIncident(recordData, {
+            now: parsed.now,
+            trustStore: trustStoreData,
+            logExport: logExportData,
+            case: caseData,
+            timeline: timelineText,
+            draft: draftData,
+            keyValidityAt: parsed.keyValidityAtSigning
+              ? (key, signedAt) => releaseKeyValidityError(key, timestampMs(signedAt) * 1000)
+              : undefined,
+          });
+          const output = parsed.text
+            ? renderAiIncidentVerificationText(report)
+            : `${JSON.stringify(report, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return report.verified && report.complete ? 0 : 1;
+        }
+        if (subcommand === "deadlines") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence ai-incident deadlines requires <record.json>\n");
+            return 2;
+          }
+          const recordData = await readJsonFile(parsed.positionals[1]!, "AI incident record");
+          const deadlines = computeAiIncidentDeadlines(recordData, { now: parsed.now });
+          const output = parsed.text
+            ? renderIncidentDeadlinesText(deadlines)
+            : `${JSON.stringify(deadlines, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        if (subcommand === "draft") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence ai-incident draft requires <record.json>\n");
+            return 2;
+          }
+          if (parsed.key && !parsed.keyId) {
+            stderr.write("--key requires --key-id for ai-incident draft\n");
+            return 2;
+          }
+          if (parsed.keyId && !parsed.key) {
+            stderr.write("--key-id requires --key <private.pem> for ai-incident draft\n");
+            return 2;
+          }
+          const recordData = await readJsonFile(parsed.positionals[1]!, "AI incident record");
+          let draft = buildAiIncidentDraft(recordData, { now: parsed.now });
+          if (parsed.key) {
+            const privateKey = await readTextFile(parsed.key, "signing key");
+            draft = signAiIncidentDraft(draft, privateKey, parsed.keyId!);
+          }
+          const output = parsed.text ? draft.draftText : `${JSON.stringify(draft, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        if (subcommand === "role") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence ai-incident role requires <role.json>\n");
+            return 2;
+          }
+          if (parsed.key && !parsed.keyId) {
+            stderr.write("--key requires --key-id for ai-incident role\n");
+            return 2;
+          }
+          if (parsed.keyId && !parsed.key) {
+            stderr.write("--key-id requires --key <private.pem> for ai-incident role\n");
+            return 2;
+          }
+          const roleData = await readJsonFile(parsed.positionals[1]!, "AI role classification");
+          let role = parseAiRoleClassification(roleData);
+          if (parsed.key) {
+            const privateKey = await readTextFile(parsed.key, "signing key");
+            role = signAiRoleClassification(role, privateKey, parsed.keyId!);
+          }
+          const output = parsed.text
+            ? renderAiRoleClassificationText(role)
+            : `${JSON.stringify(role, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        stderr.write(`Unknown ai-incident command: ${subcommand ?? "(missing)"}\n${HELP}`);
+        return 2;
+      }
+      if (parsed.command === "ai-log") {
+        const subcommand = parsed.positionals[0];
+        if (subcommand === "adapt") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence ai-log adapt requires <source.json>\n");
+            return 2;
+          }
+          if (!parsed.source) {
+            stderr.write("dirgha evidence ai-log adapt requires --source <format>\n");
+            return 2;
+          }
+          const sourceData = await readJsonFile(parsed.positionals[1]!, "log source");
+          const optionsData = parsed.options
+            ? await readJsonFile(parsed.options, "log adapt options")
+            : {};
+          if (!isPlainObject(optionsData)) {
+            throw new ReleaseInputError("log adapt options must be an object");
+          }
+          const incidentData = parsed.incident
+            ? await readJsonFile(parsed.incident, "AI incident record")
+            : undefined;
+          const supersedesData = parsed.supersedes
+            ? await readJsonFile(parsed.supersedes, "previous log record")
+            : undefined;
+          const incidentBinding = incidentData ? aiLogBindingFromIncident(incidentData) : undefined;
+          const optionsBinding = isPlainObject(optionsData.binding) ? optionsData.binding : {};
+          const binding: AiLogBinding = {
+            model: (optionsBinding.model ?? incidentBinding?.model ?? null) as AiLogBinding["model"],
+            policy: (optionsBinding.policy ?? incidentBinding?.policy ?? null) as AiLogBinding["policy"],
+            release: (optionsBinding.release ?? incidentBinding?.release ?? null) as AiLogBinding["release"],
+            actor: (optionsBinding.actor ?? null) as AiLogBinding["actor"],
+          };
+          const optionsRetention = isPlainObject(optionsData.retention)
+            ? optionsData.retention
+            : {};
+          const retentionPolicy = parsed.retention ?? optionsRetention.policy;
+          if (typeof retentionPolicy !== "string" || retentionPolicy.length === 0) {
+            stderr.write(
+              "dirgha evidence ai-log adapt requires --retention <ART_19_PROVIDER|ART_26_DEPLOYER|CUSTOM> or options.retention.policy\n",
+            );
+            return 2;
+          }
+          const adaptOptions: AiLogAdaptOptions = {
+            format: parsed.source as AiLogSourceFormat,
+            logicalId:
+              parsed.logicalId ??
+              (typeof optionsData.logicalId === "string" ? optionsData.logicalId : undefined),
+            recordId:
+              typeof optionsData.recordId === "string" ? optionsData.recordId : undefined,
+            occurredAt:
+              typeof optionsData.occurredAt === "string" ? optionsData.occurredAt : undefined,
+            kind: optionsData.kind as AiLogAdaptOptions["kind"],
+            recordedAt:
+              typeof optionsData.recordedAt === "string" ? optionsData.recordedAt : undefined,
+            binding,
+            retention: {
+              ...(optionsRetention as Record<string, unknown>),
+              policy: retentionPolicy as AiLogAdaptOptions["retention"]["policy"],
+            },
+            supersedes: supersedesData as AiLogAdaptOptions["supersedes"],
+            reissuedAt:
+              typeof optionsData.reissuedAt === "string" ? optionsData.reissuedAt : undefined,
+            reissueReason:
+              parsed.reissueReason ??
+              (typeof optionsData.reissueReason === "string"
+                ? optionsData.reissueReason
+                : undefined),
+            unknowns: Array.isArray(optionsData.unknowns)
+              ? (optionsData.unknowns as AiLogAdaptOptions["unknowns"])
+              : undefined,
+            now: parsed.now,
+          };
+          const record = adaptAiLogRecord(sourceData, adaptOptions);
+          const output = `${JSON.stringify(record, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        if (subcommand === "export") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence ai-log export requires <records.json|records.jsonl>\n");
+            return 2;
+          }
+          if (!parsed.exportId) {
+            stderr.write("dirgha evidence ai-log export requires --export-id <id>\n");
+            return 2;
+          }
+          if (parsed.key && !parsed.keyId) {
+            stderr.write("--key requires --key-id for ai-log export\n");
+            return 2;
+          }
+          if (parsed.keyId && !parsed.key) {
+            stderr.write("--key-id requires --key <private.pem> for ai-log export\n");
+            return 2;
+          }
+          const recordsText = await readTextFile(parsed.positionals[1]!, "log records");
+          const records = parseLogRecordsInput(recordsText);
+          const incidentData = parsed.incident
+            ? await readJsonFile(parsed.incident, "AI incident record")
+            : undefined;
+          const binding = incidentData ? aiLogBindingFromIncident(incidentData) : undefined;
+          let exported = createAiLogExport({
+            exportId: parsed.exportId,
+            generatedAt: parsed.now,
+            incidentId: binding?.incidentId ?? null,
+            release: binding?.release ?? null,
+            model: binding?.model ?? null,
+            policy: binding?.policy ?? null,
+            records: records as Parameters<typeof createAiLogExport>[0]["records"],
+            now: parsed.now,
+          });
+          if (parsed.key) {
+            const privateKey = await readTextFile(parsed.key, "signing key");
+            exported = signAiLogExport(exported, privateKey, parsed.keyId!);
+          }
+          const output = `${JSON.stringify(exported, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        if (subcommand === "verify") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence ai-log verify requires <export.json>\n");
+            return 2;
+          }
+          if (!parsed.trustStore) {
+            stderr.write("dirgha evidence ai-log verify requires --trust-store <trust.json>\n");
+            return 2;
+          }
+          const exportedData = await readJsonFile(parsed.positionals[1]!, "log export");
+          const trustStoreData = await readJsonFile(parsed.trustStore, "trust store");
+          const incidentData = parsed.incident
+            ? await readJsonFile(parsed.incident, "AI incident record")
+            : undefined;
+          const report = verifyAiLogExport(exportedData, {
+            now: parsed.now,
+            trustStore: trustStoreData,
+            incident: incidentData,
+            keyValidityAt: parsed.keyValidityAtSigning
+              ? (key, signedAt) => releaseKeyValidityError(key, timestampMs(signedAt) * 1000)
+              : undefined,
+          });
+          const output = parsed.text
+            ? renderAiLogVerificationText(report)
+            : `${JSON.stringify(report, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return report.verified && report.complete ? 0 : 1;
+        }
+        stderr.write(`Unknown ai-log command: ${subcommand ?? "(missing)"}\n${HELP}`);
         return 2;
       }
       if (parsed.command === "authority") {
