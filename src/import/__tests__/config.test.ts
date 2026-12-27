@@ -518,6 +518,39 @@ describe("planConfigImport — hardening", () => {
     expect(forcedFile.content).toContain("Claude rule.");
   });
 
+  it("skips targets whose directory path contains a symlink", async () => {
+    const cwd = tempDir("dirgha-import-cwd-");
+    const home = tempDir("dirgha-import-home-");
+    const outside = tempDir("dirgha-import-outside-");
+    write(cwd, ".claude/skills/s1/SKILL.md", "---\nname: s1\n---\nBody.\n");
+    write(cwd, ".claude/agents/a1.md", "---\nname: a1\ndescription: A1\n---\nBody.\n");
+    mkdirSync(join(cwd, ".dirgha"), { recursive: true });
+    symlinkSync(outside, join(cwd, ".dirgha/skills"));
+    symlinkSync(outside, join(cwd, ".dirgha/agents"));
+    const plan = planConfigImport({ cwd, home, sources: ["claude"], force: true });
+    const byDisplay = Object.fromEntries(plan.files.map((file) => [file.display, file]));
+    expect(byDisplay[".dirgha/skills/s1/"]!.action).toBe("skip");
+    expect(byDisplay[".dirgha/skills/s1/"]!.reason).toContain("symlinked directory");
+    expect(byDisplay[".dirgha/agents/a1.md"]!.action).toBe("skip");
+    expect(byDisplay[".dirgha/agents/a1.md"]!.reason).toContain("symlinked directory");
+    const result = await applyConfigImport(plan);
+    expect(result.written).toEqual([]);
+    expect(existsSync(join(outside, "s1"))).toBe(false);
+    expect(existsSync(join(outside, "a1.md"))).toBe(false);
+  });
+
+  it("skips user-scope targets when ~/.dirgha is a symlink", () => {
+    const cwd = tempDir("dirgha-import-cwd-");
+    const home = tempDir("dirgha-import-home-");
+    const outside = tempDir("dirgha-import-outside-");
+    write(home, ".claude/skills/s1/SKILL.md", "---\nname: s1\n---\nBody.\n");
+    symlinkSync(outside, join(home, ".dirgha"));
+    const plan = planConfigImport({ cwd, home, scope: "user", sources: ["claude"] });
+    const skill = plan.files.find((file) => file.display === ".dirgha/skills/s1/")!;
+    expect(skill.action).toBe("skip");
+    expect(skill.reason).toContain("symlinked directory");
+  });
+
   it("treats an existing MCP server with the same settings in a different key order as unchanged", () => {
     const cwd = tempDir("dirgha-import-cwd-");
     const home = tempDir("dirgha-import-home-");

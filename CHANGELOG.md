@@ -143,7 +143,8 @@
   output carries metadata only (never MCP env values, headers or bearer
   tokens). Hardening: sources over 1 MiB and oversized existing targets are
   skipped with a warning instead of silently dropped or rewritten; symlinked
-  targets are replaced with regular files instead of written through; a
+  target files are replaced with regular files instead of written through and
+  targets whose directory path contains a symlink are skipped; a
   valid `.mcp.json` without `mcpServers` keeps its other keys and a
   non-object `mcpServers` is skipped; MCP settings compare regardless of key
   order; `tools: "*"` maps to `tools: [*]` while an empty or fully unmapped

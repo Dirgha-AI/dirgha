@@ -29,7 +29,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { asString, parseMarkdownDocument } from "../agents/frontmatter.js";
 import { parseTomlSubset, type TomlTable } from "./toml.js";
 
@@ -154,6 +154,23 @@ function readExistingTarget(path: string): { text: string | null; tooLarge: bool
   } catch {
     return { text: null, tooLarge: false };
   }
+}
+
+/** True when a directory component between `base` and `target` is a symlink. */
+function hasSymlinkDirComponent(base: string, target: string): boolean {
+  const rel = relative(base, target);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return false;
+  const parts = rel.split(sep).filter(Boolean);
+  let current = base;
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    current = join(current, parts[i]!);
+    try {
+      if (lstatSync(current).isSymbolicLink()) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 /** JSON with object keys sorted recursively, for order-insensitive equality. */
@@ -1056,6 +1073,18 @@ export function planConfigImport(options: ImportConfigOptions): ImportConfigPlan
       warnings,
     ),
   );
+
+  const base = scope === "project" ? cwd : home;
+  for (const file of files) {
+    if (file.action === "skip" || file.action === "unchanged") continue;
+    const targets = file.files
+      ? file.files.map((entry) => join(file.path, entry.rel))
+      : [file.path];
+    if (targets.some((target) => hasSymlinkDirComponent(base, target))) {
+      file.action = "skip";
+      file.reason = "target path contains a symlinked directory; not written";
+    }
+  }
 
   files.sort((a, b) => a.display.localeCompare(b.display));
   return {

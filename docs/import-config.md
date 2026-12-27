@@ -73,8 +73,10 @@ nothing loads. The plan records that as a warning.
 - **Skills** — the whole skill directory is copied (source symlinks skipped,
   capped at 100 files / 1 MiB). If any target file exists with different
   content the skill is skipped unless `--force` is passed. A symlink at a
-  target path is replaced with a regular file (temp file + rename), never
-  written through.
+  target file path is replaced with a regular file (temp file + rename),
+  never written through; a target whose directory path contains a symlink
+  (for example `.dirgha/skills` or `~/.dirgha` linked elsewhere) is skipped
+  with a reason instead of writing through the link.
 - **Subagents** — peer tool names are mapped to Dirgha tools
   (`Read`→`fs_read`, `Write`→`fs_write`, `Edit`/`MultiEdit`/`NotebookEdit`→
   `fs_edit`, `Bash`→`shell`, `Grep`→`search_grep`, `Glob`→`search_glob`,
