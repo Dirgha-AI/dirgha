@@ -17,12 +17,21 @@
 //!   panel renders as its missing-CLI state instead of an empty inbox.
 //!
 //! The CLI is resolved in one order (`cli_program`): `DIRGHA_CLI_PATH` as an
-//! explicit override (useful where the npm shim is a `.cmd` file a plain
-//! `Command::new("dirgha")` cannot resolve), then the copy bundled beside the
-//! frozen app-server, then `dirgha` on PATH. The bundled copy is what a user
-//! without `npm install -g @dirgha/code` gets: `desktop/scripts/build-sidecar.py`
-//! copies it into the onedir root that Tauri ships as `app-server/`, which is
-//! the same placement `app_server/kernel.py` resolves the kernel from.
+//! explicit override, then the copy bundled beside the frozen app-server, then
+//! the launcher on PATH, then the bare `dirgha` name. The bundled copy is what
+//! a user without `npm install -g @dirgha/code` gets:
+//! `desktop/scripts/build-sidecar.py` copies it into the onedir root that
+//! Tauri ships as `app-server/`, which is the same placement
+//! `app_server/kernel.py` resolves the kernel from.
+//!
+//! On Windows the PATH step searches the directories for `dirgha.exe`,
+//! `dirgha.cmd` and `dirgha.bat` in PATHEXT order: `CreateProcess` only
+//! appends `.exe` to a bare name, while the npm install is a `dirgha.cmd`
+//! shim, so a plain `Command::new("dirgha")` reported the CLI as missing on a
+//! machine that had it installed. The resolved `.cmd`/`.bat` path still goes
+//! through `Command::arg` per element; Rust runs batch files through
+//! `cmd.exe /c` with its own escaping, so the argv-array safety property is
+//! unchanged.
 
 use crate::sidecar::BridgeError;
 use serde::Serialize;
@@ -153,16 +162,78 @@ fn packaged_cli_path() -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// Explicit override, then the bundled copy, then the bare name for PATH.
-fn resolve_cli(explicit: Option<PathBuf>, packaged: Option<PathBuf>) -> String {
+/// Launcher extensions a Windows PATH search has to consider. `CreateProcess`
+/// only appends `.exe` to a bare name, but `npm install -g @dirgha/code`
+/// installs a `dirgha.cmd` shim (and some setups wrap it in a `.bat`).
+const WINDOWS_CLI_EXTENSIONS: &[&str] = &[".exe", ".cmd", ".bat"];
+
+/// The extensions to try on Windows, in PATHEXT order, limited to the forms a
+/// CLI launcher can take. Missing defaults are appended so a trimmed PATHEXT
+/// cannot hide an installed shim.
+fn windows_path_extensions(pathext: Option<&str>) -> Vec<String> {
+    let raw = pathext.unwrap_or(".COM;.EXE;.BAT;.CMD");
+    let mut extensions: Vec<String> = raw
+        .split(';')
+        .map(|ext| ext.trim().to_ascii_lowercase())
+        .filter(|ext| WINDOWS_CLI_EXTENSIONS.contains(&ext.as_str()))
+        .collect();
+    for ext in WINDOWS_CLI_EXTENSIONS {
+        if !extensions.iter().any(|seen| seen == ext) {
+            extensions.push((*ext).to_owned());
+        }
+    }
+    extensions
+}
+
+/// Find `dirgha.exe` / `dirgha.cmd` / `dirgha.bat` in the given PATH
+/// directories, in extension order. Pure so the Windows search is unit-tested
+/// on every platform.
+fn find_cli_on_path(dirs: &[PathBuf], extensions: &[String]) -> Option<PathBuf> {
+    for dir in dirs {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        for ext in extensions {
+            let candidate = dir.join(format!("{CLI_BINARY}{ext}"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// The CLI launcher on PATH when it is a Windows shim a bare `dirgha` lookup
+/// would miss. Elsewhere the OS resolves the bare name itself.
+#[cfg(windows)]
+fn path_cli() -> Option<PathBuf> {
+    let path = env::var_os("PATH")?;
+    let dirs: Vec<PathBuf> = env::split_paths(&path).collect();
+    let pathext = env::var("PATHEXT").ok();
+    find_cli_on_path(&dirs, &windows_path_extensions(pathext.as_deref()))
+}
+
+#[cfg(not(windows))]
+fn path_cli() -> Option<PathBuf> {
+    None
+}
+
+/// Explicit override, then the bundled copy, then the PATH launcher (the
+/// Windows `.cmd`/`.bat` shim), then the bare name for the OS to resolve.
+fn resolve_cli(
+    explicit: Option<PathBuf>,
+    packaged: Option<PathBuf>,
+    on_path: Option<PathBuf>,
+) -> String {
     explicit
         .or(packaged)
+        .or(on_path)
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|| CLI_BINARY.to_owned())
 }
 
 pub(crate) fn cli_program() -> String {
-    resolve_cli(explicit_cli_path(), packaged_cli_path())
+    resolve_cli(explicit_cli_path(), packaged_cli_path(), path_cli())
 }
 
 /// Spawn `dirgha <argv...>` and hand back its raw output. Blocking by design:
@@ -252,7 +323,7 @@ mod tests {
         let executable = dir.join("Dirgha");
         let bundled = bundled_stand_in(&executable);
 
-        let resolved = resolve_cli(None, first_existing(&executable));
+        let resolved = resolve_cli(None, first_existing(&executable), None);
 
         assert_eq!(resolved, bundled.to_string_lossy().into_owned());
         assert_ne!(resolved, CLI_BINARY);
@@ -289,7 +360,7 @@ mod tests {
         let explicit = dir.join("custom-dirgha");
         fs::write(&explicit, b"#!/bin/sh\nexit 0\n").expect("explicit stand-in");
 
-        let resolved = resolve_cli(Some(explicit.clone()), first_existing(&executable));
+        let resolved = resolve_cli(Some(explicit.clone()), first_existing(&executable), None);
 
         assert_eq!(resolved, explicit.to_string_lossy().into_owned());
         assert_ne!(resolved, bundled.to_string_lossy().into_owned());
@@ -305,7 +376,7 @@ mod tests {
         let executable = dir.join("Dirgha");
 
         assert_eq!(first_existing(&executable), None);
-        assert_eq!(resolve_cli(None, None), CLI_BINARY);
+        assert_eq!(resolve_cli(None, None, None), CLI_BINARY);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -367,5 +438,98 @@ mod tests {
         );
         assert!(validate_argv(&argv(&["agent"])).is_ok());
         assert!(validate_argv(&argv(&["agent", "send", "ses_b"])).is_ok());
+    }
+
+    /// The npm install on Windows is a `dirgha.cmd` shim; a bare
+    /// `Command::new("dirgha")` only finds `dirgha.exe`, so the PATH step has
+    /// to return the full shim path.
+    #[test]
+    fn windows_path_shim_is_found_when_only_cmd_is_installed() {
+        let dir = scratch_dir("path-cmd");
+        let shim = dir.join("dirgha.cmd");
+        fs::write(&shim, b"@echo off\r\n").expect("cmd shim");
+
+        let found = find_cli_on_path(
+            std::slice::from_ref(&dir),
+            &windows_path_extensions(None),
+        );
+
+        assert_eq!(found, Some(shim.clone()));
+        assert_eq!(
+            resolve_cli(None, None, found),
+            shim.to_string_lossy().into_owned()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// PATHEXT order decides between an `.exe` and a `.cmd` in the same
+    /// directory, and the search skips empty PATH entries.
+    #[test]
+    fn windows_path_search_follows_pathext_and_skips_empty_dirs() {
+        let dir = scratch_dir("path-order");
+        let exe = dir.join("dirgha.exe");
+        let cmd = dir.join("dirgha.cmd");
+        fs::write(&exe, b"MZ").expect("exe stand-in");
+        fs::write(&cmd, b"@echo off\r\n").expect("cmd stand-in");
+        let dirs = vec![PathBuf::new(), dir.clone()];
+
+        assert_eq!(
+            find_cli_on_path(&dirs, &windows_path_extensions(None)),
+            Some(exe.clone())
+        );
+        assert_eq!(
+            find_cli_on_path(&dirs, &windows_path_extensions(Some(".CMD;.EXE"))),
+            Some(cmd.clone())
+        );
+        // A trimmed PATHEXT still tries the launcher forms it omitted.
+        assert_eq!(
+            windows_path_extensions(Some(".EXE")),
+            vec![".exe".to_owned(), ".cmd".to_owned(), ".bat".to_owned()]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A `.bat` wrapper is the last launcher form, and a directory with no
+    /// launcher yields nothing so the resolver keeps the bare name.
+    #[test]
+    fn windows_path_search_finds_bat_and_reports_none_when_absent() {
+        let dir = scratch_dir("path-bat");
+        let bat = dir.join("dirgha.bat");
+        fs::write(&bat, b"@echo off\r\n").expect("bat stand-in");
+        let extensions = windows_path_extensions(None);
+
+        assert_eq!(
+            find_cli_on_path(std::slice::from_ref(&dir), &extensions),
+            Some(bat)
+        );
+        let empty = scratch_dir("path-empty");
+        assert_eq!(
+            find_cli_on_path(std::slice::from_ref(&empty), &extensions),
+            None
+        );
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&empty);
+    }
+
+    /// The override and the bundled copy both win over the PATH shim.
+    #[test]
+    fn explicit_and_packaged_win_over_the_path_shim() {
+        let dir = scratch_dir("path-priority");
+        let executable = dir.join("Dirgha");
+        let bundled = bundled_stand_in(&executable);
+        let explicit = dir.join("custom-dirgha");
+        let shim = dir.join("dirgha.cmd");
+        fs::write(&explicit, b"#!/bin/sh\nexit 0\n").expect("explicit stand-in");
+        fs::write(&shim, b"@echo off\r\n").expect("cmd shim");
+
+        assert_eq!(
+            resolve_cli(Some(explicit.clone()), Some(bundled.clone()), Some(shim.clone())),
+            explicit.to_string_lossy().into_owned()
+        );
+        assert_eq!(
+            resolve_cli(None, Some(bundled.clone()), Some(shim)),
+            bundled.to_string_lossy().into_owned()
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }
