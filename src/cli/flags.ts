@@ -288,6 +288,10 @@ const VALUE_FLAGS = new Set<string>([
   "review",
   "dossier",
   "decision-out",
+  "merge",
+  "cost-usd",
+  "head-sha",
+  "reviewer-kind",
 ]);
 
 /**

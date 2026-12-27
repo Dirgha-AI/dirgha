@@ -476,6 +476,17 @@
   certification. Tests: `scripts/__tests__/soc2-evidence-bundle.test.mjs`,
   `scripts/__tests__/crypto-review-harness.test.mjs`.
 
+- **PR receipts (`dirgha pr receipt`).** `src/pr/receipt.ts` adds three
+  canonical `dirgha.receipt/v1` kinds — `pr.review` (review artifact digest,
+  diff digest, findings summary, work item, reviewer, model, cost),
+  `pr.merge.decision` (exact head SHA, every gate result, allow/refuse
+  verdict and reasons) and `pr.dossier` (links the work item, plan, review
+  receipt and merge decision receipt by digest) — registered in
+  `src/receipts/kinds.ts` with payload markers and summaries.
+  `dirgha pr receipt create|verify|dossier` signs with Ed25519, verifies
+  offline with the shared verifier, and is dry-run when no key is supplied.
+  Tests: `src/pr/__tests__/receipt.test.ts`,
+  `src/cli/subcommands/__tests__/pr-receipt.test.ts`.
 - **Work items (`dirgha work`).** `src/work/` adds a tracker-neutral
   `WorkItem` model with three providers — local (`.dirgha/work/items.json`),
   Linear (GraphQL; `LINEAR_API_KEY` / `DIRGHA_LINEAR_API_KEY`), and GitHub
