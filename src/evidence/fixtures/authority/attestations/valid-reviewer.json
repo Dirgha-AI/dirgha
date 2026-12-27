@@ -1,0 +1,15 @@
+{
+  "schema": "evidence.authority-attestation/1",
+  "attestationId": "att-valid-reviewer",
+  "subject": "dave@example.test",
+  "role": "reviewer",
+  "workloadIdentity": "spiffe://acme/security/reviewer",
+  "customerRole": "security_reviewer",
+  "subjectDigest": "sha256:242e2056a9c89b5d59fa9a3e4d82d77df290828c163168d7547456222d2883ba",
+  "issuedAt": "2026-12-26T20:30:00Z",
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "dave-reviewer-1",
+    "value": "Au9gyw33TPOsGvO6ICFZvZa9O8FGupJ0tCAY7Ldc52ZGFFHIAJ3tk19fzw8Ws8t73dJz6BUETpsM2cVFizduDg"
+  }
+}

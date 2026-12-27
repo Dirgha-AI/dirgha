@@ -1,0 +1,15 @@
+{
+  "schema": "evidence.authority-attestation/1",
+  "attestationId": "att-revoked-forever",
+  "subject": "ivan@example.test",
+  "role": "reviewer",
+  "workloadIdentity": "spiffe://acme/security/reviewer",
+  "customerRole": "security_reviewer",
+  "subjectDigest": "sha256:242e2056a9c89b5d59fa9a3e4d82d77df290828c163168d7547456222d2883ba",
+  "issuedAt": "2026-12-26T20:00:00Z",
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "ivan-revoked-forever",
+    "value": "fvIntD19DaHznX4cp7oTog9DwfqVLiFC1BjKyCoNml_78IyaYReFN5jCi8qbSMEMyQMfQNq3vAQ4R-8mUeryDg"
+  }
+}

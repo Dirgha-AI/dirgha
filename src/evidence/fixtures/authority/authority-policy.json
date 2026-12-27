@@ -1,0 +1,386 @@
+{
+  "schema": "evidence.authority-policy/1",
+  "policyId": "acme-release-authority",
+  "version": "1",
+  "issuedAt": "2026-01-01T00:00:00Z",
+  "description": "Synthetic G2 authority policy: roles, workload/customer-role bindings, key epochs and rotation overlap.",
+  "root": {
+    "keyId": "authority-root-2026",
+    "algorithm": "Ed25519",
+    "fingerprint": "key:sha256:9f34d852941dfb8d15911babe997d026f884f63dd8c22d04c3419ceee0fd77f2"
+  },
+  "keys": [
+    {
+      "keyId": "release-signer-2026",
+      "epoch": 1,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAukJFjoO6eSa6i48+mrnKrw8cSRjdqMVRCE966xBlt0s=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-01-01T00:00:00Z",
+      "rotatedTo": "release-signer-2027"
+    },
+    {
+      "keyId": "release-signer-2027",
+      "epoch": 2,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALfBBJfABWvtHzoU674dyCU/5SYwUyxueEpc8KSfaD6Y=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-12-01T00:00:00Z",
+      "notAfter": "2028-01-01T00:00:00Z",
+      "rotatedFrom": "release-signer-2026"
+    },
+    {
+      "keyId": "alice-approver-1",
+      "epoch": 1,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAp/bfr484uJuozmSbWU+R5NAf3Ff5yUk99DteUKmYc2c=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-01-01T00:00:00Z",
+      "rotatedTo": "alice-approver-2"
+    },
+    {
+      "keyId": "alice-approver-2",
+      "epoch": 2,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAK8KACzMW4Akgn/11fasZzPCuhLx66QZU4egXEtJw9lM=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-12-01T00:00:00Z",
+      "notAfter": "2028-01-01T00:00:00Z",
+      "rotatedFrom": "alice-approver-1"
+    },
+    {
+      "keyId": "bob-deployer-1",
+      "epoch": 1,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA1i8Bah79Hk/feT60LNhEceG6nwzwTRKHtcxx9hYofLg=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-06-01T00:00:00Z"
+    },
+    {
+      "keyId": "carol-author-1",
+      "epoch": 1,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEANLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-06-01T00:00:00Z"
+    },
+    {
+      "keyId": "dave-reviewer-1",
+      "epoch": 1,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAEqQVksi3wX1AWeeym2Ho/5bHQV8vgDNI8vAX4Fueodo=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-06-01T00:00:00Z"
+    },
+    {
+      "keyId": "dave-reviewer-2",
+      "epoch": 1,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAVLDYHQ+n0A5KfWAN+rpvKyIDWyL+M14X7fX5qluwUHQ=\n-----END PUBLIC KEY-----\n",
+      "status": "revoked",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-06-01T00:00:00Z",
+      "revokedAt": "2026-12-20T00:00:00Z",
+      "revocationReason": "superseded"
+    },
+    {
+      "keyId": "erin-issue-1",
+      "epoch": 1,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA4006AbYRLhQp6tYWaEBfTvS+T4hTq+5QedKKxsE//dA=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-06-01T00:00:00Z"
+    },
+    {
+      "keyId": "frank-clinical-1",
+      "epoch": 1,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAdQgmwoGk9pGkH/sD7xtCh1aOv8UuxcyonZU+WgCTq9U=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-06-01T00:00:00Z"
+    },
+    {
+      "keyId": "grace-reviewer-1",
+      "epoch": 1,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAgyClGXfYw4yopJJ8Zw31gh5El2GUXhXp77JqFQnSMOo=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-06-01T00:00:00Z"
+    },
+    {
+      "keyId": "heidi-reviewer-1",
+      "epoch": 1,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAbUT5Ofgp1DWYvN7dqQ3gHbafqlDKoz6MbDKKS5ANTaw=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-06-01T00:00:00Z"
+    },
+    {
+      "keyId": "ivan-revoked-forever",
+      "epoch": 1,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAiyN9eI6Oqu9VDG0SWCP6RfH9X8KbLIi9+HERlHH8ExI=\n-----END PUBLIC KEY-----\n",
+      "status": "revoked",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-06-01T00:00:00Z",
+      "revokedAt": null,
+      "revocationReason": "compromised"
+    },
+    {
+      "keyId": "unbound-signer-1",
+      "epoch": 1,
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAAU5NkixZajgK38nu1yLoNYIvEjZ2FpPkurth4a+7BPE=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-06-01T00:00:00Z"
+    }
+  ],
+  "roles": [
+    {
+      "role": "author",
+      "customerRoles": [
+        "engineer",
+        "release_engineer",
+        "release_manager"
+      ],
+      "workloadIdentities": [
+        "ci://acme/release-pipeline",
+        "spiffe://acme/eng/author",
+        "spiffe://acme/release/approver"
+      ],
+      "requiresSignature": false
+    },
+    {
+      "role": "reviewer",
+      "customerRoles": [
+        "security_reviewer",
+        "release_manager"
+      ],
+      "workloadIdentities": [
+        "spiffe://acme/security/reviewer",
+        "spiffe://acme/release/approver"
+      ],
+      "distinctFrom": [
+        "author"
+      ],
+      "requiresSignature": false
+    },
+    {
+      "role": "approver",
+      "customerRoles": [
+        "release_manager",
+        "clinical_approver"
+      ],
+      "workloadIdentities": [
+        "spiffe://acme/release/approver",
+        "spiffe://acme/clinical/approver"
+      ],
+      "distinctFrom": [
+        "author"
+      ],
+      "requiresSignature": true
+    },
+    {
+      "role": "deployer",
+      "customerRoles": [
+        "deployment_operator"
+      ],
+      "workloadIdentities": [
+        "spiffe://acme/deploy/operator"
+      ],
+      "requiresSignature": true
+    },
+    {
+      "role": "customer",
+      "customerRoles": [
+        "customer_acceptance"
+      ],
+      "workloadIdentities": [
+        "spiffe://acme/customer/acceptance"
+      ],
+      "requiresSignature": false
+    },
+    {
+      "role": "issue_authority",
+      "customerRoles": [
+        "security_lead"
+      ],
+      "workloadIdentities": [
+        "spiffe://acme/security/advisory"
+      ],
+      "requiresSignature": true
+    }
+  ],
+  "authorities": [
+    {
+      "authorityId": "authority-release-bot",
+      "subject": "release-bot@example.test",
+      "workloadIdentity": "ci://acme/release-pipeline",
+      "customerRole": "release_engineer",
+      "roles": [
+        "author"
+      ],
+      "keyIds": [
+        "release-signer-2026",
+        "release-signer-2027"
+      ],
+      "validFrom": "2026-01-01T00:00:00Z",
+      "validUntil": null,
+      "status": "active"
+    },
+    {
+      "authorityId": "authority-alice",
+      "subject": "alice@example.test",
+      "workloadIdentity": "spiffe://acme/release/approver",
+      "customerRole": "release_manager",
+      "roles": [
+        "author",
+        "approver"
+      ],
+      "keyIds": [
+        "alice-approver-1",
+        "alice-approver-2"
+      ],
+      "validFrom": "2026-01-01T00:00:00Z",
+      "validUntil": null,
+      "status": "active"
+    },
+    {
+      "authorityId": "authority-bob",
+      "subject": "bob@example.test",
+      "workloadIdentity": "spiffe://acme/deploy/operator",
+      "customerRole": "deployment_operator",
+      "roles": [
+        "deployer"
+      ],
+      "keyIds": [
+        "bob-deployer-1"
+      ],
+      "validFrom": "2026-01-01T00:00:00Z",
+      "validUntil": null,
+      "status": "active"
+    },
+    {
+      "authorityId": "authority-carol",
+      "subject": "carol@example.test",
+      "workloadIdentity": "spiffe://acme/eng/author",
+      "customerRole": "engineer",
+      "roles": [
+        "author"
+      ],
+      "keyIds": [
+        "carol-author-1"
+      ],
+      "validFrom": "2026-01-01T00:00:00Z",
+      "validUntil": null,
+      "status": "active"
+    },
+    {
+      "authorityId": "authority-dave",
+      "subject": "dave@example.test",
+      "workloadIdentity": "spiffe://acme/security/reviewer",
+      "customerRole": "security_reviewer",
+      "roles": [
+        "reviewer"
+      ],
+      "keyIds": [
+        "dave-reviewer-1",
+        "dave-reviewer-2"
+      ],
+      "validFrom": "2026-01-01T00:00:00Z",
+      "validUntil": null,
+      "status": "active"
+    },
+    {
+      "authorityId": "authority-erin",
+      "subject": "erin@example.test",
+      "workloadIdentity": "spiffe://acme/security/advisory",
+      "customerRole": "security_lead",
+      "roles": [
+        "issue_authority"
+      ],
+      "keyIds": [
+        "erin-issue-1"
+      ],
+      "validFrom": "2026-01-01T00:00:00Z",
+      "validUntil": null,
+      "status": "active"
+    },
+    {
+      "authorityId": "authority-frank",
+      "subject": "frank@example.test",
+      "workloadIdentity": "spiffe://acme/clinical/approver",
+      "customerRole": "clinical_approver",
+      "roles": [
+        "approver"
+      ],
+      "keyIds": [
+        "frank-clinical-1"
+      ],
+      "validFrom": "2026-01-01T00:00:00Z",
+      "validUntil": null,
+      "status": "active"
+    },
+    {
+      "authorityId": "authority-grace",
+      "subject": "grace@example.test",
+      "workloadIdentity": "spiffe://acme/security/reviewer",
+      "customerRole": "security_reviewer",
+      "roles": [
+        "reviewer"
+      ],
+      "keyIds": [
+        "grace-reviewer-1"
+      ],
+      "validFrom": "2026-01-01T00:00:00Z",
+      "validUntil": "2026-12-01T00:00:00Z",
+      "status": "active"
+    },
+    {
+      "authorityId": "authority-heidi",
+      "subject": "heidi@example.test",
+      "workloadIdentity": "spiffe://acme/security/reviewer",
+      "customerRole": "security_reviewer",
+      "roles": [
+        "reviewer"
+      ],
+      "keyIds": [
+        "heidi-reviewer-1"
+      ],
+      "validFrom": "2026-01-01T00:00:00Z",
+      "validUntil": null,
+      "status": "revoked",
+      "revokedAt": "2026-12-20T00:00:00Z"
+    },
+    {
+      "authorityId": "authority-ivan",
+      "subject": "ivan@example.test",
+      "workloadIdentity": "spiffe://acme/security/reviewer",
+      "customerRole": "security_reviewer",
+      "roles": [
+        "reviewer"
+      ],
+      "keyIds": [
+        "ivan-revoked-forever"
+      ],
+      "validFrom": "2026-01-01T00:00:00Z",
+      "validUntil": null,
+      "status": "active"
+    }
+  ],
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "authority-root-2026",
+    "value": "4ZN7KbJSz5un-bUFYHnND18GmEm1d2SVi0xCxlDq8qWY0oKA74f5UPAm7eKdU_hjIaWxDCswjbyIkPN_FOu_Ag"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "schema": "evidence.release-profile/1",
+  "profileId": "pilot-release-baseline",
+  "version": "1",
+  "description": "Synthetic pilot profile: source, build, policy, test/scan/SBOM annexes, approver, deployment outcome, sensitivity manifest, customer acceptance and chain checkpoint.",
+  "required": {
+    "clauses": [
+      "source.review_diff",
+      "source.tree_digest",
+      "build.provenance",
+      "build.image_digest",
+      "policy.digest",
+      "policy.head",
+      "approver",
+      "deployment.identity",
+      "deployment.outcome",
+      "sensitivity.manifest",
+      "customer.acceptance",
+      "chain.checkpoint"
+    ],
+    "artifacts": [
+      "tests",
+      "scan",
+      "sbom"
+    ]
+  },
+  "expected": {
+    "policyDigest": "sha256:98ed60e2e85b57d4e351e0bfad570befaa066e629c837220eb4b5b8dbef9c5c1",
+    "policyHead": "sha256:b0b3a38c5b87ea5fc7337882cd6b645ea584252eaa8db3bd4a504ec42412d51c",
+    "imageDigest": "sha256:8810c61dc998e2ef39791e76b6377bcb78d6b99809e08aeff51ba98216529ece",
+    "sourceCommit": "dcdb85993a2a6200979f24c406f0eb64c3febfa9",
+    "treeDigest": "sha256:d5799e59b4379e081beefaebc3d913f62221107e7b8115ea0ff645a6f16095e0"
+  }
+}

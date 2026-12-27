@@ -53,6 +53,7 @@ import {
   parseReleaseTrustStore,
   releaseKeyValidityError,
   type ReleaseSignature,
+  type ReleaseTrustKey,
   type ReleaseTrustStore,
 } from "./release-dossier.js";
 import {
@@ -228,12 +229,22 @@ export interface G3VerifyClock {
   maxFutureSkewMs: number;
 }
 
+/**
+ * Optional historical key-validity resolver for G3 envelopes. When supplied,
+ * the signing key is checked at the envelope's signing time (`startedAt` for
+ * deployment receipts, `requestedAt` for rollback receipts, `issuedAt` for
+ * anchors and `createdAt` for the anchor checkpoint) instead of the
+ * verification clock. Return `null` when valid or a reason string when not.
+ */
+export type G3KeyValidityAt = (key: ReleaseTrustKey, signedAt: string) => string | null;
+
 export interface DeploymentCheckOptions {
   expectedReleaseDigest: string;
   expectedReleaseId?: string;
   expectedInstanceId?: string;
   expectedEnvironment?: string;
   expectedConfigDigest?: string;
+  keyValidityAt?: G3KeyValidityAt;
 }
 
 export interface DeploymentCheckOutcome {
@@ -248,6 +259,7 @@ export interface RollbackCheckOptions {
   expectedInstanceId?: string;
   expectedEnvironment?: string;
   expectedDeploymentReceiptDigest?: string;
+  keyValidityAt?: G3KeyValidityAt;
 }
 
 export interface RollbackCheckOutcome {
@@ -266,6 +278,7 @@ export interface AnchorCheckOptions {
   maxAnchorAgeMs?: number;
   anchorPath?: string;
   dossierDir?: string;
+  keyValidityAt?: G3KeyValidityAt;
 }
 
 export interface AnchorCheckOutcome {
@@ -282,6 +295,7 @@ export interface DeploymentVerifyOptions {
   expectedConfigDigest?: string;
   now?: string | Date;
   maxFutureSkewMs?: number;
+  keyValidityAt?: G3KeyValidityAt;
 }
 
 export interface DeploymentVerificationReport {
@@ -320,6 +334,7 @@ export interface RollbackVerifyOptions {
   expectedDeploymentReceiptDigest?: string;
   now?: string | Date;
   maxFutureSkewMs?: number;
+  keyValidityAt?: G3KeyValidityAt;
 }
 
 export interface RollbackVerificationReport {
@@ -359,6 +374,7 @@ export interface AnchorVerifyOptions {
   maxAnchorAgeMs?: number;
   anchorPath?: string;
   dossierDir?: string;
+  keyValidityAt?: G3KeyValidityAt;
 }
 
 export interface AnchorVerificationReport {
@@ -760,6 +776,8 @@ function checkEnvelopeSignature(
   checks: CheckCollector,
   prefix: string,
   label: string,
+  signedAt: string,
+  keyValidityAt?: G3KeyValidityAt,
 ): void {
   const signatureId = `${prefix}signature`;
   const keyId = `${prefix}key`;
@@ -774,9 +792,23 @@ function checkEnvelopeSignature(
     checks.fail(signatureId, `cannot verify signature: unknown key ${signature.kid}`);
     return;
   }
-  const keyError = releaseKeyValidityError(key, clock.nowMs * 1000);
-  if (keyError) checks.fail(keyId, `${keyError}: ${key.keyId}`);
-  else checks.pass(keyId, `key ${key.keyId} is active and valid at the verification time`);
+  const keyError = keyValidityAt
+    ? keyValidityAt(key, signedAt)
+    : releaseKeyValidityError(key, clock.nowMs * 1000);
+  if (keyError) {
+    checks.fail(keyId, `${keyError}: ${key.keyId}`);
+  } else if (keyValidityAt) {
+    checks.pass(keyId, `key ${key.keyId} is valid at signing time ${signedAt}`);
+    const verificationError = releaseKeyValidityError(key, clock.nowMs * 1000);
+    if (verificationError) {
+      checks.warn(
+        `${keyId}_at_verification`,
+        `key ${key.keyId} is ${verificationError} at the verification time but was valid at signing time ${signedAt}`,
+      );
+    }
+  } else {
+    checks.pass(keyId, `key ${key.keyId} is active and valid at the verification time`);
+  }
   if (decodeBase64UrlSignature(signature.value) === null) {
     checks.fail(signatureId, "signature encoding invalid");
     return;
@@ -893,6 +925,8 @@ export function collectDeploymentChecks(
     checks,
     prefix,
     "deployment receipt",
+    receipt.startedAt,
+    options.keyValidityAt,
   );
   checkReleaseBindingChecks(receipt.release, options, checks, prefix);
   checkActorKeyIds(
@@ -1006,6 +1040,8 @@ export function collectRollbackChecks(
     checks,
     prefix,
     "rollback receipt",
+    receipt.requestedAt,
+    options.keyValidityAt,
   );
   checkReleaseBindingChecks(receipt.release, options, checks, prefix);
   checkActorKeyIds(
@@ -1141,6 +1177,8 @@ export function collectAnchorChecks(
     checks,
     prefix,
     "anchor",
+    anchor.issuedAt,
+    options.keyValidityAt,
   );
   checkReleaseBindingChecks(anchor.release, options, checks, prefix);
   checkActorKeyIds(
@@ -1349,6 +1387,7 @@ export function verifyDeploymentReceipt(
       expectedInstanceId: options.expectedInstanceId,
       expectedEnvironment: options.expectedEnvironment,
       expectedConfigDigest: options.expectedConfigDigest,
+      keyValidityAt: options.keyValidityAt,
     },
     checks,
   );
@@ -1407,6 +1446,7 @@ export function verifyRollbackReceipt(
       expectedInstanceId: options.expectedInstanceId,
       expectedEnvironment: options.expectedEnvironment,
       expectedDeploymentReceiptDigest: options.expectedDeploymentReceiptDigest,
+      keyValidityAt: options.keyValidityAt,
     },
     checks,
   );
@@ -1474,9 +1514,30 @@ export function verifyEvidenceAnchor(
         `cannot verify checkpoint signature: unknown key ${checkpointKid ?? "(missing)"}`,
       );
     } else {
-      const keyError = releaseKeyValidityError(checkpointKey, clock.nowMs * 1000);
-      if (keyError) checks.fail("checkpoint.key", `${keyError}: ${checkpointKey.keyId}`);
-      else checks.pass("checkpoint.key", `checkpoint key ${checkpointKey.keyId} is active and valid`);
+      const checkpointCreatedAt =
+        typeof options.checkpoint.createdAt === "string" ? options.checkpoint.createdAt : null;
+      const keyError = options.keyValidityAt
+        ? checkpointCreatedAt === null
+          ? "invalid_checkpoint_timestamp"
+          : options.keyValidityAt(checkpointKey, checkpointCreatedAt)
+        : releaseKeyValidityError(checkpointKey, clock.nowMs * 1000);
+      if (keyError) {
+        checks.fail("checkpoint.key", `${keyError}: ${checkpointKey.keyId}`);
+      } else if (options.keyValidityAt) {
+        checks.pass(
+          "checkpoint.key",
+          `checkpoint key ${checkpointKey.keyId} is valid at signing time ${checkpointCreatedAt}`,
+        );
+        const verificationError = releaseKeyValidityError(checkpointKey, clock.nowMs * 1000);
+        if (verificationError) {
+          checks.warn(
+            "checkpoint.key_at_verification",
+            `checkpoint key ${checkpointKey.keyId} is ${verificationError} at the verification time but was valid at signing time ${checkpointCreatedAt}`,
+          );
+        }
+      } else {
+        checks.pass("checkpoint.key", `checkpoint key ${checkpointKey.keyId} is active and valid`);
+      }
       const result = verifyEvidenceCheckpoint(options.checkpoint, checkpointKey.publicKeyPem);
       checks.add(
         "checkpoint.signature",
@@ -1504,6 +1565,7 @@ export function verifyEvidenceAnchor(
       maxAnchorAgeMs: options.maxAnchorAgeMs,
       anchorPath: options.anchorPath,
       dossierDir: options.dossierDir,
+      keyValidityAt: options.keyValidityAt,
     },
     checks,
   );

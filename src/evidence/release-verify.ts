@@ -51,6 +51,7 @@ import {
   type ReleaseArtifactRef,
   type ReleaseDossier,
   type ReleaseProfile,
+  type ReleaseTrustKey,
   type ReleaseTrustStore,
 } from "./release-dossier.js";
 import {
@@ -158,6 +159,15 @@ export interface ReleaseVerifyOptions {
   rollback?: unknown;
   /** Optional maximum anchor age in milliseconds relative to the verification clock. */
   maxAnchorAgeMs?: number;
+  /**
+   * Optional historical key-validity resolver. When supplied, each signing
+   * key is checked against the signature's signing time (dossier `createdAt`,
+   * checkpoint `createdAt`, canonical ledger receipt `issuedAt`, deployment
+   * receipt `startedAt`, rollback receipt `requestedAt`, anchor `issuedAt`)
+   * instead of the verification clock. Return `null` when valid or a reason
+   * string when not.
+   */
+  keyValidityAt?: (key: ReleaseTrustKey, signedAt: string) => string | null;
 }
 
 const LIMITATIONS = [
@@ -354,9 +364,17 @@ export async function verifyReleaseDossier(
       checks.fail("trust.key", `unknown key: ${signature.kid}`);
       checks.fail("signature.dossier", `cannot verify signature: unknown key ${signature.kid}`);
     } else {
-      const keyError = releaseKeyValidityError(key, nowMicros);
+      const keyError = options.keyValidityAt
+        ? options.keyValidityAt(key, dossier.createdAt)
+        : releaseKeyValidityError(key, nowMicros);
       if (keyError) checks.fail("trust.key", `${keyError}: ${key.keyId}`);
-      else checks.pass("trust.key", `key ${key.keyId} is active and valid at the verification time`);
+      else
+        checks.pass(
+          "trust.key",
+          options.keyValidityAt
+            ? `key ${key.keyId} is valid at signing time ${dossier.createdAt}`
+            : `key ${key.keyId} is active and valid at the verification time`,
+        );
       const sigBytes = decodeBase64UrlSignature(signature.value);
       if (sigBytes === null) {
         checks.fail("signature.dossier", "signature encoding invalid");
@@ -656,9 +674,23 @@ export async function verifyReleaseDossier(
       if (!cpKey) {
         checks.fail("chain.checkpoint_key", `unknown checkpoint key: ${cpKid ?? "(missing)"}`);
       } else {
-        const keyError = releaseKeyValidityError(cpKey, nowMicros);
+        const cpCreatedAt =
+          isRecord(checkpoint) && typeof checkpoint.createdAt === "string"
+            ? checkpoint.createdAt
+            : null;
+        const keyError = options.keyValidityAt
+          ? cpCreatedAt === null
+            ? "invalid_checkpoint_timestamp"
+            : options.keyValidityAt(cpKey, cpCreatedAt)
+          : releaseKeyValidityError(cpKey, nowMicros);
         if (keyError) checks.fail("chain.checkpoint_key", `${keyError}: ${cpKey.keyId}`);
-        else checks.pass("chain.checkpoint_key", `checkpoint key ${cpKey.keyId} is active and valid`);
+        else
+          checks.pass(
+            "chain.checkpoint_key",
+            options.keyValidityAt
+              ? `checkpoint key ${cpKey.keyId} is valid at signing time ${cpCreatedAt}`
+              : `checkpoint key ${cpKey.keyId} is active and valid`,
+          );
         const cpErrors = checkpointReceiptErrors(checkpoint, receipts, cpKey.publicKeyPem);
         checkpointOk = cpErrors.length === 0 && keyError === null;
         const coveringCount =
@@ -701,7 +733,12 @@ export async function verifyReleaseDossier(
           receiptErrors.push(`receipt ${index}: unknown issuer key ${issuer}`);
           return;
         }
-        const keyError = releaseKeyValidityError(key, nowMicros);
+        const issuedAt = typeof receipt.issuedAt === "string" ? receipt.issuedAt : null;
+        const keyError = options.keyValidityAt
+          ? issuedAt === null
+            ? "invalid_receipt_timestamp"
+            : options.keyValidityAt(key, issuedAt)
+          : releaseKeyValidityError(key, nowMicros);
         if (keyError) {
           receiptErrors.push(`receipt ${index}: ${keyError} (${key.keyId})`);
           return;
@@ -739,6 +776,7 @@ export async function verifyReleaseDossier(
         maxAnchorAgeMs: options.maxAnchorAgeMs,
         anchorPath: options.anchorPath,
         dossierDir: options.dossierDir,
+        keyValidityAt: options.keyValidityAt,
       },
       checks,
       "anchor.",
@@ -773,6 +811,7 @@ export async function verifyReleaseDossier(
         expectedReleaseDigest: releaseDigest,
         expectedReleaseId: dossier.releaseId,
         expectedEnvironment: dossierEnvironment,
+        keyValidityAt: options.keyValidityAt,
       },
       checks,
       "deployment.",
@@ -806,6 +845,7 @@ export async function verifyReleaseDossier(
         expectedDeploymentReceiptDigest: parsedDeployment
           ? deploymentReceiptDigest(parsedDeployment)
           : undefined,
+        keyValidityAt: options.keyValidityAt,
       },
       checks,
       "rollback.",

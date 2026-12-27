@@ -34,6 +34,40 @@
   `src/evidence/__tests__/deployment-receipt.test.ts` and
   `src/cli/subcommands/__tests__/evidence-g3.test.ts`; docs are in
   `docs/evidence-trace-safety-g3.md`.
+- **G2 authority layer: roles, authority grants, key lifecycle and historical trust.**
+  `src/evidence/authority.ts` defines `evidence.authority-policy/1` (roles
+  `author`, `reviewer`, `approver`, `deployer`, `customer`,
+  `issue_authority`; role definitions with allowed customer roles, workload
+  identities, `requiresSignature` and four-eyes `distinctFrom`; authority
+  grants binding subject, workload identity, customer role, roles, key ids and
+  a valid-at window; key records with epochs, validity windows, revocation
+  and reciprocal rotation links) and `evidence.authority-attestation/1`
+  signed statements binding a subject, role, workload identity, customer role,
+  payload digest and signing time. The policy is signed by a root key pinned
+  out of band (public key PEM and/or fingerprint); it carries no root key
+  material, so an attacker-rooted replacement fails. `src/evidence/authority-verify.ts`
+  verifies the pinned root, policy signature, key lifecycle and historical
+  trust at each signature's signing time (dossier `createdAt`, checkpoint
+  `createdAt`, canonical ledger receipt `issuedAt`, deployment receipt
+  `startedAt`, rollback receipt `requestedAt`, anchor `issuedAt`, approval
+  `approvedAt`, attestation `issuedAt`), role/authority grants,
+  workload/customer-role bindings,
+  four-eyes separation and deployment deployer authority; a key or grant that
+  is expired or revoked at verification time but was valid at signing time is
+  reported as a warning, and a failed key id is never retried against another
+  key. `dirgha evidence authority verify <attestation> --policy <policy.json>
+  --root <root.pem> [--now <RFC3339>] [--subject-digest <sha256:...>]` and
+  `dirgha evidence authority verify-dossier <dossier> --policy <policy.json>
+  --root <root.pem>` emit `evidence.authority-verification/1`;
+  `dirgha evidence verify <dossier> --profile <profile.json>
+  --authority-policy <policy.json> --authority-root <root.pem>` emits
+  `evidence.release-authority-verification/1` and checks release integrity,
+  completeness and authority together. Deterministic fixtures live under
+  `src/evidence/fixtures/authority/`; tests are in
+  `src/evidence/__tests__/authority.test.ts` and
+  `src/cli/subcommands/__tests__/evidence-authority.test.ts`; docs are in
+  `docs/evidence-authority.md`. `legal_conformance` remains
+  `NOT_ASSESSED` and `trustedTime` remains `false`.
 
 - **`evidence.release/1` signed release dossier and profile-driven offline completeness verifier.**
   `src/evidence/release-dossier.ts` defines the `evidence.release/1` envelope
