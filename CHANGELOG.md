@@ -48,8 +48,10 @@
   material, so an attacker-rooted replacement fails. `src/evidence/authority-verify.ts`
   verifies the pinned root, policy signature, key lifecycle and historical
   trust at each signature's signing time (dossier `createdAt`, checkpoint
-  `createdAt`, receipt `issuedAt`, approval `approvedAt`, attestation
-  `issuedAt`), role/authority grants, workload/customer-role bindings,
+  `createdAt`, canonical ledger receipt `issuedAt`, deployment receipt
+  `startedAt`, rollback receipt `requestedAt`, anchor `issuedAt`, approval
+  `approvedAt`, attestation `issuedAt`), role/authority grants,
+  workload/customer-role bindings,
   four-eyes separation and deployment deployer authority; a key or grant that
   is expired or revoked at verification time but was valid at signing time is
   reported as a warning, and a failed key id is never retried against another

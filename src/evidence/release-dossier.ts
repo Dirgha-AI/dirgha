@@ -759,8 +759,11 @@ export function parseReleaseTrustStore(data: unknown): ReleaseTrustStore {
 
 /**
  * First clock-policy failure for a trust key at `nowMicros`, or `null`.
- * Precedence: malformed timestamp, revoked status/instant, not-yet-valid,
- * expired (`now >= notAfter`). Equality at `notAfter` is already expired.
+ * Precedence: malformed timestamp, revoked status without a revocation
+ * instant (revoked for all time), revoked at/after `revokedAt`, not-yet-valid,
+ * expired (`now >= notAfter`). Equality at `notAfter` is already expired. A
+ * key revoked with `revokedAt` remains valid for signatures made before
+ * `revokedAt` (historical trust).
  */
 export function releaseKeyValidityError(
   key: ReleaseTrustKey,
@@ -776,7 +779,7 @@ export function releaseKeyValidityError(
   ) {
     return "invalid_key_timestamp";
   }
-  if (key.status === "revoked") return "key_revoked";
+  if (key.status === "revoked" && revokedAt === null) return "key_revoked";
   if (revokedAt !== null && nowMicros >= revokedAt) return "key_revoked";
   if (notBefore !== null && nowMicros < notBefore) return "key_not_yet_valid";
   if (notAfter !== null && nowMicros >= notAfter) return "key_expired";

@@ -39,14 +39,24 @@ import {
   authorityTrustStore,
   createAuthorityAttestation,
   createAuthorityPolicy,
+  createDeploymentReceipt,
+  createEvidenceAnchor,
+  createRollbackReceipt,
+  deploymentReceiptDigest,
   evaluateAuthority,
   parseAuthorityAttestation,
   parseAuthorityPolicy,
   parseReleaseTrustStore,
+  releaseDossierDigest,
   renderAuthorityReportText,
   signAuthorityAttestation,
   signAuthorityPolicy,
+  signDeploymentReceipt,
+  signEvidenceAnchor,
+  signReleaseDossier,
+  signRollbackReceipt,
   verifyAuthorityAttestation,
+  verifyDeploymentReceipt,
   verifyReleaseAuthority,
   verifyReleaseWithAuthority,
   type AuthorityPolicy,
@@ -125,6 +135,9 @@ async function verifyCombined(
     now?: string;
     policy?: unknown;
     rootPublicKeyPem?: string;
+    deployment?: unknown;
+    rollback?: unknown;
+    anchor?: unknown;
   } = {},
 ): Promise<ReleaseAuthorityVerificationReport> {
   const directory = await tempDir();
@@ -138,8 +151,99 @@ async function verifyCombined(
       dossierPath: name,
       rootPublicKeyPem: options.rootPublicKeyPem ?? fixture.rootPublicKeyPem,
       now: options.now ?? AUTHORITY_FIXTURE_NOW,
+      deployment: options.deployment,
+      rollback: options.rollback,
+      anchor: options.anchor,
     },
   );
+}
+
+function buildHistoricalG3Artifacts(fixture: AuthorityFixturePackage) {
+  const dossier = fixture.dossiers.valid!.dossier;
+  const release = {
+    releaseId: dossier.releaseId,
+    releaseDigest: releaseDossierDigest(dossier),
+  };
+  const checkpoint = JSON.parse(
+    fixture.dossiers.valid!.files["annex/checkpoint.json"]!,
+  ) as Parameters<typeof createEvidenceAnchor>[0]["checkpoint"];
+  const deployment = signDeploymentReceipt(
+    createDeploymentReceipt({
+      receiptId: "dep-authority-historical",
+      release,
+      instance: {
+        instanceId: "inst-authority-01",
+        environment: "fixture-staging",
+        configDigest: `sha256:${"a".repeat(64)}`,
+        endpoints: ["https://authority-01.example.test"],
+      },
+      deployer: {
+        identity: AUTHORITY_FIXTURE_SUBJECTS.bob,
+        keyId: AUTHORITY_FIXTURE_KEY_IDS.releaseSigner1,
+      },
+      startedAt: "2026-12-26T21:10:00Z",
+      result: {
+        status: "SUCCEEDED",
+        observedAt: "2026-12-26T21:12:00Z",
+        digest: `sha256:${"b".repeat(64)}`,
+        observer: {
+          identity: "fixture-observer@example.test",
+          keyId: AUTHORITY_FIXTURE_KEY_IDS.releaseSigner1,
+        },
+        detail: "fixture deployment observed healthy",
+      },
+    }),
+    fixture.keys.releaseSigner1,
+    AUTHORITY_FIXTURE_KEY_IDS.releaseSigner1,
+  );
+  const rollback = signRollbackReceipt(
+    createRollbackReceipt({
+      receiptId: "rb-authority-historical",
+      action: "rollback",
+      release,
+      instance: {
+        instanceId: "inst-authority-01",
+        environment: "fixture-staging",
+        endpoints: ["https://authority-01.example.test"],
+      },
+      deploymentReceiptDigest: deploymentReceiptDigest(deployment),
+      requestedBy: {
+        identity: AUTHORITY_FIXTURE_SUBJECTS.bob,
+        keyId: AUTHORITY_FIXTURE_KEY_IDS.releaseSigner1,
+      },
+      requestedAt: "2026-12-26T21:20:00Z",
+      result: {
+        status: "SUCCEEDED",
+        observedAt: "2026-12-26T21:21:00Z",
+        digest: `sha256:${"c".repeat(64)}`,
+        observer: {
+          identity: "fixture-observer@example.test",
+          keyId: AUTHORITY_FIXTURE_KEY_IDS.releaseSigner1,
+        },
+        detail: "fixture rollback observed",
+      },
+      restoredTo: { releaseId: "rel-authority-previous", version: "0.0.0-fixture-prev" },
+    }),
+    fixture.keys.releaseSigner1,
+    AUTHORITY_FIXTURE_KEY_IDS.releaseSigner1,
+  );
+  const anchor = signEvidenceAnchor(
+    createEvidenceAnchor({
+      anchorId: "anchor-authority-historical",
+      location: "customer-controlled-store://fixture/anchor",
+      release,
+      checkpoint,
+      issuedAt: "2026-12-26T21:05:00Z",
+      timeSource: { id: "fixture-external-log", kind: "external-log", trusted: false },
+      signer: {
+        identity: AUTHORITY_FIXTURE_SUBJECTS.releaseBot,
+        keyId: AUTHORITY_FIXTURE_KEY_IDS.releaseSigner1,
+      },
+    }),
+    fixture.keys.releaseSigner1,
+    AUTHORITY_FIXTURE_KEY_IDS.releaseSigner1,
+  );
+  return { deployment, rollback, anchor };
 }
 
 function check(report: AuthorityVerificationReport, id: string) {
@@ -504,6 +608,45 @@ describe("roles, authority subjects and four-eyes", () => {
     expect(check(report, "separation.approver.author")?.result).toBe("PASS");
     expect(check(report, "separation.reviewer.author")?.result).toBe("PASS");
   });
+
+  it("warns instead of passing separation when a distinctFrom counterpart has no approval", () => {
+    const fixture = buildAuthorityFixturePackage();
+    const dossier = structuredClone(fixture.dossiers.valid!.dossier);
+    dossier.approvals = (dossier.approvals ?? []).filter((approval) => approval.role !== "author");
+    const signed = signReleaseDossier(
+      dossier,
+      fixture.keys.releaseSigner1,
+      AUTHORITY_FIXTURE_KEY_IDS.releaseSigner1,
+    );
+    const report = verifyReleaseAuthority(signed, fixture.policy, {
+      rootPublicKeyPem: fixture.rootPublicKeyPem,
+      now: AUTHORITY_FIXTURE_NOW,
+    });
+    expect(report.verified).toBe(true);
+    expect(check(report, "separation.approver.author")?.result).toBe("WARN");
+    expect(check(report, "separation.reviewer.author")?.result).toBe("WARN");
+    expect(check(report, "separation.approver.author")?.detail).toContain(
+      "no author approval present",
+    );
+  });
+
+  it("rejects a dossier signer whose grant has no release-authority role", () => {
+    const fixture = buildAuthorityFixturePackage();
+    const policy = structuredClone(fixture.policy) as AuthorityPolicy;
+    const grant = policy.authorities.find(
+      (entry) => entry.authorityId === "authority-release-bot",
+    )!;
+    grant.roles = ["deployer"];
+    grant.workloadIdentity = AUTHORITY_FIXTURE_WORKLOADS.bob;
+    grant.customerRole = AUTHORITY_FIXTURE_CUSTOMER_ROLES.deploymentOperator;
+    const signedPolicy = signAuthorityPolicy(policy, fixture.keys.root);
+    const report = verifyDossierAuthority(fixture, "valid", { policy: signedPolicy });
+    expect(report.verified).toBe(false);
+    expect(report.errors.join("\n")).toContain("authority.dossier_signer_binding");
+    expect(check(report, "authority.dossier_signer_binding")?.detail).toContain(
+      "release-authority role",
+    );
+  });
 });
 
 describe("release dossier authority verification", () => {
@@ -673,6 +816,107 @@ describe("combined release and authority verification", () => {
       "PASS",
     );
     expect(report.warnings.join("\n")).toContain("valid at signing time");
+  });
+
+  it("verifies historical G3 deployment, rollback and anchor receipts at signing time", async () => {
+    const fixture = buildAuthorityFixturePackage();
+    const { deployment, rollback, anchor } = buildHistoricalG3Artifacts(fixture);
+    const report = await verifyCombined(fixture, "valid", {
+      now: AUTHORITY_FIXTURE_EXPIRED_NOW,
+      deployment,
+      rollback,
+      anchor,
+    });
+    expect(report.verified).toBe(true);
+    expect(report.complete).toBe(true);
+    expect(report.release.verified).toBe(true);
+    expect(report.authority.verified).toBe(true);
+    expect(report.errors).toEqual([]);
+    for (const prefix of ["deployment", "rollback", "anchor"]) {
+      expect(report.release.checks.find((entry) => entry.id === `${prefix}.key`)?.result).toBe(
+        "PASS",
+      );
+      expect(
+        report.release.checks.find((entry) => entry.id === `${prefix}.key_at_verification`)
+          ?.result,
+      ).toBe("WARN");
+    }
+    expect(
+      report.release.checks.find((entry) => entry.id === "anchor.checkpoint_binding")?.result,
+    ).toBe("PASS");
+    expect(report.release.checks.find((entry) => entry.id === "anchor.truncation")?.result).toBe(
+      "PASS",
+    );
+    expect(report.warnings.join("\n")).toContain("valid at signing time");
+
+    const current = await verifyCombined(fixture, "valid", { deployment, rollback, anchor });
+    expect(current.verified).toBe(true);
+    expect(current.complete).toBe(true);
+    expect(
+      current.release.checks.find((entry) => entry.id === "deployment.key_at_verification"),
+    ).toBeUndefined();
+  });
+
+  it("treats a revoked-with-revokedAt key as valid before revocation and warns at verification", async () => {
+    const fixture = buildAuthorityFixturePackage();
+    const dossier = fixture.dossiers.valid!.dossier;
+    const release = {
+      releaseId: dossier.releaseId,
+      releaseDigest: releaseDossierDigest(dossier),
+    };
+    const deployment = signDeploymentReceipt(
+      createDeploymentReceipt({
+        receiptId: "dep-authority-revoked-at",
+        release,
+        instance: {
+          instanceId: "inst-authority-01",
+          environment: "fixture-staging",
+          configDigest: `sha256:${"d".repeat(64)}`,
+          endpoints: ["https://authority-01.example.test"],
+        },
+        deployer: {
+          identity: AUTHORITY_FIXTURE_SUBJECTS.dave,
+          keyId: AUTHORITY_FIXTURE_KEY_IDS.dave2,
+        },
+        startedAt: "2026-12-19T00:00:00Z",
+        result: {
+          status: "SUCCEEDED",
+          observedAt: "2026-12-19T00:05:00Z",
+          digest: `sha256:${"e".repeat(64)}`,
+          observer: {
+            identity: "fixture-observer@example.test",
+            keyId: AUTHORITY_FIXTURE_KEY_IDS.dave2,
+          },
+        },
+      }),
+      fixture.keys.dave2,
+      AUTHORITY_FIXTURE_KEY_IDS.dave2,
+    );
+    const trustStore = authorityTrustStore(fixture.policy);
+    const beforeRevocation = verifyDeploymentReceipt(deployment, {
+      trustStore,
+      expectedReleaseDigest: release.releaseDigest,
+      expectedReleaseId: release.releaseId,
+      now: "2026-12-19T12:00:00Z",
+    });
+    expect(beforeRevocation.verified).toBe(true);
+    expect(beforeRevocation.errors).toEqual([]);
+
+    const report = await verifyCombined(fixture, "valid", {
+      now: AUTHORITY_FIXTURE_NOW,
+      deployment,
+    });
+    expect(report.verified).toBe(true);
+    expect(report.complete).toBe(true);
+    expect(report.release.checks.find((entry) => entry.id === "deployment.key")?.result).toBe(
+      "PASS",
+    );
+    const verification = report.release.checks.find(
+      (entry) => entry.id === "deployment.key_at_verification",
+    );
+    expect(verification?.result).toBe("WARN");
+    expect(verification?.detail).toContain("key_revoked");
+    expect(verification?.detail).toContain("valid at signing time 2026-12-19T00:00:00Z");
   });
 
   it("fails the combined verdict for expired, not-yet-valid, unknown and tampered releases", async () => {

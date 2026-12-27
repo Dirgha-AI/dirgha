@@ -763,6 +763,12 @@ describe("key validity", () => {
     expect(
       releaseKeyValidityError({ ...baseKey, revokedAt: "2026-12-26T22:00:01Z" }, now),
     ).toBeNull();
+    expect(
+      releaseKeyValidityError(
+        { ...baseKey, status: "revoked", revokedAt: "2026-12-26T22:00:01Z" },
+        now,
+      ),
+    ).toBeNull();
     expect(releaseKeyValidityError({ ...baseKey, notBefore: "not-a-time" }, now)).toBe(
       "invalid_key_timestamp",
     );

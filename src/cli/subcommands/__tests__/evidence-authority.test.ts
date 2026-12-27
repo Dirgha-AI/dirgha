@@ -13,6 +13,17 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { evidenceSubcommand } from "../evidence.js";
+import {
+  createDeploymentReceipt,
+  releaseDossierDigest,
+  signDeploymentReceipt,
+  type ReleaseDossier,
+} from "../../../evidence/index.js";
+import {
+  AUTHORITY_FIXTURE_KEY_IDS,
+  AUTHORITY_FIXTURE_SUBJECTS,
+  buildAuthorityFixturePackage,
+} from "../../../evidence/__tests__/support/authority-fixtures.js";
 import type {
   AuthorityVerificationReport,
   ReleaseAuthorityVerificationReport,
@@ -376,6 +387,74 @@ describe("dirgha evidence verify with authority policy", () => {
     expect(report.release.verified).toBe(true);
     expect(report.authority.verified).toBe(true);
     expect(report.warnings.join("\n")).toContain("valid at signing time");
+  });
+
+  it("verifies a historical release with a G3 deployment receipt at signing time", async () => {
+    const fixture = buildAuthorityFixturePackage();
+    const dossier = JSON.parse(
+      await readFile(join(dossierPath("valid"), "dossier.json"), "utf8"),
+    ) as ReleaseDossier;
+    const release = {
+      releaseId: dossier.releaseId,
+      releaseDigest: releaseDossierDigest(dossier),
+    };
+    const deployment = signDeploymentReceipt(
+      createDeploymentReceipt({
+        receiptId: "dep-authority-cli-historical",
+        release,
+        instance: {
+          instanceId: "inst-authority-01",
+          environment: "fixture-staging",
+          configDigest: `sha256:${"a".repeat(64)}`,
+          endpoints: ["https://authority-01.example.test"],
+        },
+        deployer: {
+          identity: AUTHORITY_FIXTURE_SUBJECTS.bob,
+          keyId: AUTHORITY_FIXTURE_KEY_IDS.releaseSigner1,
+        },
+        startedAt: "2026-12-26T21:10:00Z",
+        result: {
+          status: "SUCCEEDED",
+          observedAt: "2026-12-26T21:12:00Z",
+          digest: `sha256:${"b".repeat(64)}`,
+          observer: {
+            identity: "fixture-observer@example.test",
+            keyId: AUTHORITY_FIXTURE_KEY_IDS.releaseSigner1,
+          },
+        },
+      }),
+      fixture.keys.releaseSigner1,
+      AUTHORITY_FIXTURE_KEY_IDS.releaseSigner1,
+    );
+    const deploymentFile = join(directory, "deployment.json");
+    await writeFile(deploymentFile, JSON.stringify(deployment), "utf8");
+    const exit = await evidenceSubcommand.run(
+      [
+        "verify",
+        dossierPath("valid"),
+        "--profile",
+        PROFILE,
+        "--authority-policy",
+        POLICY,
+        "--authority-root",
+        ROOT,
+        "--deployment",
+        deploymentFile,
+        "--now",
+        EXPIRED_NOW,
+      ],
+      { cwd: directory },
+    );
+    expect(exit).toBe(0);
+    const report = JSON.parse(stdoutText()) as ReleaseAuthorityVerificationReport;
+    expect(report.verified).toBe(true);
+    expect(report.complete).toBe(true);
+    expect(report.release.checks.find((entry) => entry.id === "deployment.key")?.result).toBe(
+      "PASS",
+    );
+    expect(
+      report.release.checks.find((entry) => entry.id === "deployment.key_at_verification")?.result,
+    ).toBe("WARN");
   });
 
   it("renders escaped combined text with --text", async () => {

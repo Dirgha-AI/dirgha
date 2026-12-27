@@ -162,8 +162,10 @@ export interface ReleaseVerifyOptions {
   /**
    * Optional historical key-validity resolver. When supplied, each signing
    * key is checked against the signature's signing time (dossier `createdAt`,
-   * checkpoint `createdAt`, receipt `issuedAt`) instead of the verification
-   * clock. Return `null` when valid or a reason string when not.
+   * checkpoint `createdAt`, canonical ledger receipt `issuedAt`, deployment
+   * receipt `startedAt`, rollback receipt `requestedAt`, anchor `issuedAt`)
+   * instead of the verification clock. Return `null` when valid or a reason
+   * string when not.
    */
   keyValidityAt?: (key: ReleaseTrustKey, signedAt: string) => string | null;
 }
@@ -774,6 +776,7 @@ export async function verifyReleaseDossier(
         maxAnchorAgeMs: options.maxAnchorAgeMs,
         anchorPath: options.anchorPath,
         dossierDir: options.dossierDir,
+        keyValidityAt: options.keyValidityAt,
       },
       checks,
       "anchor.",
@@ -808,6 +811,7 @@ export async function verifyReleaseDossier(
         expectedReleaseDigest: releaseDigest,
         expectedReleaseId: dossier.releaseId,
         expectedEnvironment: dossierEnvironment,
+        keyValidityAt: options.keyValidityAt,
       },
       checks,
       "deployment.",
@@ -841,6 +845,7 @@ export async function verifyReleaseDossier(
         expectedDeploymentReceiptDigest: parsedDeployment
           ? deploymentReceiptDigest(parsedDeployment)
           : undefined,
+        keyValidityAt: options.keyValidityAt,
       },
       checks,
       "rollback.",

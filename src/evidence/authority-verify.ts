@@ -414,10 +414,13 @@ function verifyPolicyRootAndSignature(
   }
 
   const epochs = new Set(policy.keys.map((key) => key.epoch));
+  // Rotation-chain consistency (reciprocal links, strictly increasing epochs,
+  // one grant per key) is enforced by parseAuthorityPolicy before this check;
+  // this PASS summarizes the parsed policy's key inventory and cannot fail.
   checks.pass(
     "lifecycle.keys",
     "lifecycle",
-    `${policy.keys.length} key(s) across ${epochs.size} epoch(s); rotation chains consistent`,
+    `${policy.keys.length} key(s) across ${epochs.size} epoch(s); rotation chains validated at policy parse time`,
   );
 
   return { policy, policyDigest, rootFingerprint: root.fingerprint, nowMs, nowMicros, maxFutureSkewMs };
@@ -482,6 +485,8 @@ interface SignerBindingResult {
   grantStateAtVerification: AuthorityGrantStateResult | null;
 }
 
+const RELEASE_SIGNER_ROLES: readonly AuthorityRole[] = ["author", "issue_authority"];
+
 function evaluateSignerBinding(
   policy: AuthorityPolicy,
   keyId: string,
@@ -497,7 +502,19 @@ function evaluateSignerBinding(
       grantStateAtVerification: null,
     };
   }
-  for (const grant of grants) {
+  const signerGrants = grants.filter((grant) =>
+    grant.roles.some((role) => RELEASE_SIGNER_ROLES.includes(role)),
+  );
+  if (signerGrants.length === 0) {
+    const first = grants[0]!;
+    return {
+      bound: false,
+      authorityId: first.authorityId,
+      detail: `key ${keyId} is bound to authority ${first.authorityId} with roles ${first.roles.join(", ")}, none of which is a release-authority role (${RELEASE_SIGNER_ROLES.join(", ")})`,
+      grantStateAtVerification: authorityGrantStateAt(first, nowMicros),
+    };
+  }
+  for (const grant of signerGrants) {
     const state = authorityGrantStateAt(grant, atMicros);
     if (state.valid) {
       return {
@@ -508,7 +525,7 @@ function evaluateSignerBinding(
       };
     }
   }
-  const first = grants[0]!;
+  const first = signerGrants[0]!;
   const state = authorityGrantStateAt(first, atMicros);
   return {
     bound: false,
@@ -995,11 +1012,23 @@ export function verifyReleaseAuthority(
   for (const roleDef of policy.roles) {
     const distinctFrom = roleDef.distinctFrom ?? [];
     for (const otherRole of distinctFrom) {
+      const roleApprovals = dossierApprovals.filter((approval) => approval.role === roleDef.role);
+      const otherApprovals = dossierApprovals.filter((approval) => approval.role === otherRole);
+      if (roleApprovals.length === 0 || otherApprovals.length === 0) {
+        const missing = [
+          ...(roleApprovals.length === 0 ? [roleDef.role] : []),
+          ...(otherApprovals.length === 0 ? [otherRole] : []),
+        ];
+        checks.warn(
+          `separation.${roleDef.role}.${otherRole}`,
+          "separation",
+          `separation ${roleDef.role}/${otherRole} not evaluated: no ${missing.join(" or ")} approval present`,
+        );
+        continue;
+      }
       const conflicts: string[] = [];
-      for (const first of dossierApprovals) {
-        if (first.role !== roleDef.role) continue;
-        for (const second of dossierApprovals) {
-          if (second.role !== otherRole) continue;
+      for (const first of roleApprovals) {
+        for (const second of otherApprovals) {
           if (first.identity === second.identity) conflicts.push(first.identity);
         }
       }

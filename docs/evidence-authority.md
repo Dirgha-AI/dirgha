@@ -54,7 +54,9 @@ role. A valid key used for another subject fails with
 
 Four-eyes is configured per role with `distinctFrom` (for example
 `approver.distinctFrom: ["author"]`). When the same subject holds both roles
-in one dossier, verification fails with `separation.approver.author`.
+in one dossier, verification fails with `separation.approver.author`. When
+either side of a `distinctFrom` pair has no approval in the dossier, the
+separation check is reported as `WARN` (not evaluated) rather than `PASS`.
 
 ## Key lifecycle and historical trust
 
@@ -77,12 +79,13 @@ A key revoked with `revokedAt` remains valid for signatures made before
 `revokedAt` (historical trust); a revoked key with no timestamp never
 authenticates old material. Verification checks each signature against the
 key state at its signing time — dossier `createdAt`, checkpoint `createdAt`,
-receipt `issuedAt`, approval `approvedAt` or attestation `issuedAt` — and
-reports the state at the verification clock separately. A key that is
-expired or revoked at verification time but was valid at signing time
-produces a `WARN`, not a silent acceptance or a retry with another key.
-Verification never retries a failed key id against another key bound to the
-same authority.
+canonical ledger receipt `issuedAt`, deployment receipt `startedAt`,
+rollback receipt `requestedAt`, anchor `issuedAt`, approval `approvedAt` or
+attestation `issuedAt` — and reports the state at the verification clock
+separately. A key that is expired or revoked at verification time but was
+valid at signing time produces a `WARN`, not a silent acceptance or a retry
+with another key. Verification never retries a failed key id against another
+key bound to the same authority.
 
 ## Attestations (`evidence.authority-attestation/1`)
 
@@ -97,7 +100,8 @@ member except `signature`.
 approvals and deployment deployer against the authority policy:
 
 - the dossier signing key must be a policy key valid at `dossier.createdAt`
-  and bound to an authority grant valid at that time;
+  and bound to an authority grant with a release-authority role (`author` or
+  `issue_authority`) valid at that time;
 - every approval must match a grant authorizing its role at `approvedAt`,
   with the grant's workload identity and customer role allowed for the role;
 - a role with `requiresSignature: true` must name a key bound to the grant
@@ -107,11 +111,14 @@ approvals and deployment deployer against the authority policy:
 
 `verifyReleaseWithAuthority` combines the G1 release verifier with the G2
 authority verifier. The authority policy supplies the trust store and a
-historical key-validity resolver, so dossier, checkpoint and receipt
+historical key-validity resolver, so dossier (`createdAt`), checkpoint
+(`createdAt`), canonical ledger receipt (`issuedAt`), deployment receipt
+(`startedAt`), rollback receipt (`requestedAt`) and anchor (`issuedAt`)
 signatures are checked at their signing times rather than only at the
-verification clock. `verified` requires both release integrity and authority
-verification; `complete` requires both release completeness and authority
-verification.
+verification clock; a key that is expired or revoked at verification time but
+was valid at signing time is reported as a `WARN`. `verified` requires both
+release integrity and authority verification; `complete` requires both
+release completeness and authority verification.
 
 ## CLI
 
@@ -191,4 +198,6 @@ malformed policy/attestation input.
 - No legal conformance, certification, CE marking, WORM storage or trusted
   time is claimed or implied.
 - G3 (deployed-instance/rollback/kill receipt and externally anchored head)
-  remains separate work.
+  has its own verifier and CLI commands; in combined authority mode the
+  supplied G3 inputs are verified with the same signing-time key-validity
+  resolver as the dossier and checkpoint.
