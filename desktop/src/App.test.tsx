@@ -2731,7 +2731,7 @@ describe("desktop command center", () => {
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "MCP" }));
     await screen.findByRole("heading", { name: "MCP Servers" });
-    expect(runtime.calls).toContain("mcp/list");
+    await waitFor(() => expect(runtime.calls).toContain("mcp/list"));
 
     fireEvent.click(screen.getByRole("button", { name: "Skills" }));
     await screen.findByRole("heading", { name: "Skills" });
