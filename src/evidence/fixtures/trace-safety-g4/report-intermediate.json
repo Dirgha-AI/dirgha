@@ -1,0 +1,398 @@
+{
+  "schema": "evidence.incident-report-pack/1",
+  "incidentId": "INC-2026-12-27-001",
+  "stage": "intermediate",
+  "generatedAt": "2026-12-27T10:00:00Z",
+  "status": "DRAFT",
+  "externalFiling": false,
+  "legal_conformance": "NOT_ASSESSED",
+  "reportContext": {
+    "submittingEntityName": "Fixture Bank AG",
+    "submittingEntityCode": "LEI-FIXTURE-000000000001",
+    "entityName": "Fixture Bank AG",
+    "entityLei": "LEI-FIXTURE-000000000001",
+    "entityType": "credit institution",
+    "primaryContact": {
+      "name": "Fixture Primary Contact",
+      "email": "primary.contact@example.test",
+      "phone": "+49 30 0000001"
+    },
+    "secondaryContact": {
+      "name": "Fixture Secondary Contact",
+      "email": "secondary.contact@example.test",
+      "phone": "+49 30 0000002"
+    },
+    "parentUndertaking": {
+      "name": "Fixture Group AG",
+      "lei": "LEI-FIXTURE-GROUP-0000001"
+    },
+    "reportingCurrency": "EUR",
+    "authorityIncidentReference": null,
+    "competentAuthority": "BaFin (fixture)"
+  },
+  "deadline": {
+    "id": "DORA:intermediate",
+    "regime": "DORA",
+    "stage": "intermediate",
+    "label": "DORA intermediate report",
+    "citation": "RTS (EU) 2025/301 Art. 5(1)(b)",
+    "rule": "At the latest within 72h from the submission of the initial notification; updated intermediate report without undue delay and in any case when regular activities are recovered.",
+    "anchor": "initial_submission",
+    "anchorAt": "2026-12-27T09:30:00Z",
+    "dueAt": "2026-12-30T09:30:00Z",
+    "extendedDueAt": null,
+    "warningAt": "2026-12-29T15:30:00Z",
+    "submittedAt": null,
+    "status": "PENDING",
+    "remainingMs": 257400000
+  },
+  "fields": [
+    {
+      "id": "1.1",
+      "label": "Type of submission",
+      "path": "stage",
+      "value": "Intermediate report",
+      "required": true
+    },
+    {
+      "id": "1.2",
+      "label": "Name of the entity submitting the report",
+      "path": "reportContext.submittingEntityName",
+      "value": "Fixture Bank AG",
+      "required": true
+    },
+    {
+      "id": "1.3",
+      "label": "Identification code of the entity submitting the report",
+      "path": "reportContext.submittingEntityCode",
+      "value": "LEI-FIXTURE-000000000001",
+      "required": true
+    },
+    {
+      "id": "1.4",
+      "label": "Type of the affected financial entity",
+      "path": "reportContext.entityType",
+      "value": "credit institution",
+      "required": true
+    },
+    {
+      "id": "1.5",
+      "label": "Name of the financial entity affected (if different from submitting entity)",
+      "path": "reportContext.entityName",
+      "value": "Fixture Bank AG",
+      "required": false
+    },
+    {
+      "id": "1.6",
+      "label": "LEI code of the financial entity affected (if different from submitting entity)",
+      "path": "reportContext.entityLei",
+      "value": "LEI-FIXTURE-000000000001",
+      "required": false
+    },
+    {
+      "id": "1.7",
+      "label": "Primary contact person name",
+      "path": "reportContext.primaryContact.name",
+      "value": "Fixture Primary Contact",
+      "required": true
+    },
+    {
+      "id": "1.8",
+      "label": "Primary contact person email",
+      "path": "reportContext.primaryContact.email",
+      "value": "primary.contact@example.test",
+      "required": true
+    },
+    {
+      "id": "1.9",
+      "label": "Primary contact person telephone",
+      "path": "reportContext.primaryContact.phone",
+      "value": "+49 30 0000001",
+      "required": true
+    },
+    {
+      "id": "1.10",
+      "label": "Second contact person name",
+      "path": "reportContext.secondaryContact.name",
+      "value": "Fixture Secondary Contact",
+      "required": true
+    },
+    {
+      "id": "1.11",
+      "label": "Second contact person email",
+      "path": "reportContext.secondaryContact.email",
+      "value": "secondary.contact@example.test",
+      "required": true
+    },
+    {
+      "id": "1.12",
+      "label": "Second contact person telephone",
+      "path": "reportContext.secondaryContact.phone",
+      "value": "+49 30 0000002",
+      "required": true
+    },
+    {
+      "id": "1.13",
+      "label": "Name of the ultimate parent undertaking (where applicable)",
+      "path": "reportContext.parentUndertaking.name",
+      "value": "Fixture Group AG",
+      "required": false
+    },
+    {
+      "id": "1.14",
+      "label": "LEI code of the ultimate parent undertaking (where applicable)",
+      "path": "reportContext.parentUndertaking.lei",
+      "value": "LEI-FIXTURE-GROUP-0000001",
+      "required": false
+    },
+    {
+      "id": "1.15",
+      "label": "Reporting currency",
+      "path": "reportContext.reportingCurrency",
+      "value": "EUR",
+      "required": true
+    },
+    {
+      "id": "3.1",
+      "label": "Incident reference code provided by the competent authority (where applicable)",
+      "path": "reportContext.authorityIncidentReference",
+      "value": null,
+      "required": false
+    },
+    {
+      "id": "3.2",
+      "label": "Date and time of occurrence of the major ICT-related incident",
+      "path": "trigger.occurredAt",
+      "value": "2026-12-27T06:00:00Z",
+      "required": true
+    },
+    {
+      "id": "3.3",
+      "label": "Date and time when services, activities or operations have been recovered",
+      "path": "recovery.recoveredAt",
+      "value": "2026-12-27T08:30:00Z",
+      "required": true
+    },
+    {
+      "id": "3.4",
+      "label": "Number of clients affected",
+      "path": "impact.clientsAffected",
+      "value": 1200,
+      "required": true
+    },
+    {
+      "id": "3.5",
+      "label": "Percentage of clients affected",
+      "path": "impact.clientsAffectedPercent",
+      "value": 4.5,
+      "required": true
+    },
+    {
+      "id": "3.6",
+      "label": "Number of financial counterparts affected",
+      "path": "impact.financialCounterpartsAffected",
+      "value": 3,
+      "required": true
+    },
+    {
+      "id": "3.7",
+      "label": "Percentage of financial counterparts affected",
+      "path": "impact.financialCounterpartsAffectedPercent",
+      "value": 2,
+      "required": true
+    },
+    {
+      "id": "3.8",
+      "label": "Impact on relevant clients or financial counterparts",
+      "path": "impact.relevantClientsImpact",
+      "value": "No material impact on relevant clients; service restored within the same business day",
+      "required": true
+    },
+    {
+      "id": "3.9",
+      "label": "Number of affected transactions",
+      "path": "impact.transactionsAffected",
+      "value": 450,
+      "required": true
+    },
+    {
+      "id": "3.10",
+      "label": "Percentage of affected transactions",
+      "path": "impact.transactionsAffectedPercent",
+      "value": 3.2,
+      "required": true
+    },
+    {
+      "id": "3.11",
+      "label": "Value of affected transactions",
+      "path": "impact.transactionsValue",
+      "value": 250000,
+      "required": true
+    },
+    {
+      "id": "3.12",
+      "label": "Information on whether the numbers are actual or estimates, or whether there has not been any impact",
+      "path": "impact.impactNumbersEstimated",
+      "value": false,
+      "required": true
+    },
+    {
+      "id": "3.13",
+      "label": "Reputational impact",
+      "path": "impact.reputationalImpact",
+      "value": false,
+      "required": true
+    },
+    {
+      "id": "3.14",
+      "label": "Contextual information about the reputational impact",
+      "path": "impact.reputationalContext",
+      "value": null,
+      "required": false
+    },
+    {
+      "id": "3.15",
+      "label": "Duration of the major ICT-related incident (hours)",
+      "path": "impact.durationHours",
+      "value": 2.5,
+      "required": true
+    },
+    {
+      "id": "3.16",
+      "label": "Service downtime (hours)",
+      "path": "impact.serviceDowntimeHours",
+      "value": 1.5,
+      "required": true
+    },
+    {
+      "id": "3.17",
+      "label": "Information on whether the numbers for duration and service downtime are actual or estimates",
+      "path": "impact.durationIsEstimate",
+      "value": false,
+      "required": true
+    },
+    {
+      "id": "3.18",
+      "label": "Types of impact in the Member States",
+      "path": "impact.memberStatesAffected",
+      "value": [
+        "DE"
+      ],
+      "required": true
+    },
+    {
+      "id": "3.19",
+      "label": "Description of how the incident has an impact in other Member States",
+      "path": "impact.geographicalSpreadDescription",
+      "value": "Impact confined to Germany; no cross-border impact identified",
+      "required": true
+    },
+    {
+      "id": "3.20",
+      "label": "Materiality thresholds for the classification criterion 'Data losses'",
+      "path": "impact.dataLosses",
+      "value": "availability: yes; authenticity: no; integrity: no; confidentiality: no",
+      "required": true
+    },
+    {
+      "id": "3.21",
+      "label": "Description of the data losses",
+      "path": "impact.dataLosses.description",
+      "value": "Temporary unavailability of the affected release service; no data modification or disclosure identified",
+      "required": true
+    },
+    {
+      "id": "3.22",
+      "label": "Classification criterion 'Critical services affected'",
+      "path": "impact.criticalServicesAffected",
+      "value": true,
+      "required": true
+    },
+    {
+      "id": "3.22.description",
+      "label": "Description of affected critical services",
+      "path": "impact.criticalServicesDescription",
+      "value": "Release pipeline supporting a critical or important function was unavailable during the incident",
+      "required": true
+    },
+    {
+      "id": "3.23",
+      "label": "Type of the major ICT-related incident",
+      "path": "impact.incidentType",
+      "value": "availability_incident",
+      "required": true
+    },
+    {
+      "id": "3.25",
+      "label": "Threats and techniques used by the threat actor (where applicable)",
+      "path": "impact.threatActorTechniques",
+      "value": "No threat actor identified; misconfiguration",
+      "required": false
+    },
+    {
+      "id": "3.27",
+      "label": "Information about affected functional areas and business processes",
+      "path": "impact.affectedFunctionalAreas",
+      "value": [
+        "release pipeline",
+        "deployment automation"
+      ],
+      "required": true
+    },
+    {
+      "id": "3.28",
+      "label": "Affected infrastructure components supporting business processes",
+      "path": "impact.affectedInfrastructure",
+      "value": [
+        "ci-runner-01",
+        "deployment-controller"
+      ],
+      "required": true
+    },
+    {
+      "id": "3.29",
+      "label": "Information about affected infrastructure components supporting business processes",
+      "path": "impact.affectedInfrastructureDescription",
+      "value": "Release runner and deployment controller in the fixture production environment",
+      "required": false
+    },
+    {
+      "id": "3.30",
+      "label": "Impact on the financial interest of clients",
+      "path": "impact.clientFinancialImpact",
+      "value": "No direct financial impact on clients identified",
+      "required": true
+    },
+    {
+      "id": "3.31",
+      "label": "Reporting to other authorities (where applicable)",
+      "path": "impact.otherAuthorityReporting",
+      "value": "No other authority reporting identified at the time of this draft",
+      "required": false
+    },
+    {
+      "id": "3.33",
+      "label": "Temporary actions/measures taken or planned to be taken to recover from the incident",
+      "path": "recovery.temporaryMeasures",
+      "value": "Disabled the affected pipeline step and rolled back to the previous release",
+      "required": true
+    },
+    {
+      "id": "3.35",
+      "label": "Indicators of compromise (where applicable)",
+      "path": "impact.indicatorsOfCompromise",
+      "value": [],
+      "required": true
+    }
+  ],
+  "unknowns": [],
+  "missingFields": [],
+  "complete": true,
+  "draftText": "DRAFT — NOT FILED — legal_conformance: NOT_ASSESSED\nDORA major ICT incident report pack — Intermediate report\nIncident: INC-2026-12-27-001\nStage: intermediate\nStatus: DRAFT\nExternal filing: false (no automatic filing; the accountable owner files manually through the competent authority's channel)\nGenerated at: 2026-12-27T10:00:00Z\nDeadline: DORA intermediate report — due 2026-12-30T09:30:00Z (PENDING; RTS (EU) 2025/301 Art. 5(1)(b))\nComplete: true\nMissing required fields: (none)\n\nFields:\n  [1.1] Type of submission: Intermediate report\n  [1.2] Name of the entity submitting the report: Fixture Bank AG\n  [1.3] Identification code of the entity submitting the report: LEI-FIXTURE-000000000001\n  [1.4] Type of the affected financial entity: credit institution\n  [1.5] Name of the financial entity affected (if different from submitting entity): Fixture Bank AG\n  [1.6] LEI code of the financial entity affected (if different from submitting entity): LEI-FIXTURE-000000000001\n  [1.7] Primary contact person name: Fixture Primary Contact\n  [1.8] Primary contact person email: primary.contact@example.test\n  [1.9] Primary contact person telephone: +49 30 0000001\n  [1.10] Second contact person name: Fixture Secondary Contact\n  [1.11] Second contact person email: secondary.contact@example.test\n  [1.12] Second contact person telephone: +49 30 0000002\n  [1.13] Name of the ultimate parent undertaking (where applicable): Fixture Group AG\n  [1.14] LEI code of the ultimate parent undertaking (where applicable): LEI-FIXTURE-GROUP-0000001\n  [1.15] Reporting currency: EUR\n  [3.1] Incident reference code provided by the competent authority (where applicable): [MISSING]\n  [3.2] Date and time of occurrence of the major ICT-related incident: 2026-12-27T06:00:00Z\n  [3.3] Date and time when services, activities or operations have been recovered: 2026-12-27T08:30:00Z\n  [3.4] Number of clients affected: 1200\n  [3.5] Percentage of clients affected: 4.5\n  [3.6] Number of financial counterparts affected: 3\n  [3.7] Percentage of financial counterparts affected: 2\n  [3.8] Impact on relevant clients or financial counterparts: No material impact on relevant clients; service restored within the same business day\n  [3.9] Number of affected transactions: 450\n  [3.10] Percentage of affected transactions: 3.2\n  [3.11] Value of affected transactions: 250000\n  [3.12] Information on whether the numbers are actual or estimates, or whether there has not been any impact: false\n  [3.13] Reputational impact: false\n  [3.14] Contextual information about the reputational impact: [MISSING]\n  [3.15] Duration of the major ICT-related incident (hours): 2.5\n  [3.16] Service downtime (hours): 1.5\n  [3.17] Information on whether the numbers for duration and service downtime are actual or estimates: false\n  [3.18] Types of impact in the Member States: DE\n  [3.19] Description of how the incident has an impact in other Member States: Impact confined to Germany; no cross-border impact identified\n  [3.20] Materiality thresholds for the classification criterion &#39;Data losses&#39;: availability: yes; authenticity: no; integrity: no; confidentiality: no\n  [3.21] Description of the data losses: Temporary unavailability of the affected release service; no data modification or disclosure identified\n  [3.22] Classification criterion &#39;Critical services affected&#39;: true\n  [3.22.description] Description of affected critical services: Release pipeline supporting a critical or important function was unavailable during the incident\n  [3.23] Type of the major ICT-related incident: availability_incident\n  [3.25] Threats and techniques used by the threat actor (where applicable): No threat actor identified; misconfiguration\n  [3.27] Information about affected functional areas and business processes: release pipeline, deployment automation\n  [3.28] Affected infrastructure components supporting business processes: ci-runner-01, deployment-controller\n  [3.29] Information about affected infrastructure components supporting business processes: Release runner and deployment controller in the fixture production environment\n  [3.30] Impact on the financial interest of clients: No direct financial impact on clients identified\n  [3.31] Reporting to other authorities (where applicable): No other authority reporting identified at the time of this draft\n  [3.33] Temporary actions/measures taken or planned to be taken to recover from the incident: Disabled the affected pipeline step and rolled back to the previous release\n  [3.35] Indicators of compromise (where applicable): \n\nUnknowns:\n  (none)\n\nLimitations:\n  - Draft content only; no external filing, no legal conformance or certification claim.\n  - Unknown fields are preserved and prevent complete=true until supplied.\n  - Field numbering follows Commission Implementing Regulation (EU) 2025/302 Annex I where applicable; this pack is not a claim of full ITS schema validation.\n",
+  "draftHtml": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>DRAFT — DORA major ICT incident report pack — Intermediate report</title>\n</head>\n<body>\n<h1>DRAFT — DORA major ICT incident report pack — Intermediate report</h1>\n<p><strong>Status:</strong> DRAFT — not filed. External filing: false. Legal conformance: NOT_ASSESSED.</p>\n<p><strong>Incident:</strong> INC-2026-12-27-001 · <strong>Stage:</strong> intermediate · <strong>Generated at:</strong> 2026-12-27T10:00:00Z</p>\n<p><strong>Deadline:</strong> DORA intermediate report — due 2026-12-30T09:30:00Z (PENDING; RTS (EU) 2025/301 Art. 5(1)(b))</p>\n<p><strong>Complete:</strong> true · <strong>Missing required fields:</strong> (none)</p>\n<table>\n<thead><tr><th>Field</th><th>Label</th><th>Value</th><th>Requirement</th></tr></thead>\n<tbody>\n<tr><td>1.1</td><td>Type of submission</td><td>Intermediate report</td><td>required</td></tr>\n<tr><td>1.2</td><td>Name of the entity submitting the report</td><td>Fixture Bank AG</td><td>required</td></tr>\n<tr><td>1.3</td><td>Identification code of the entity submitting the report</td><td>LEI-FIXTURE-000000000001</td><td>required</td></tr>\n<tr><td>1.4</td><td>Type of the affected financial entity</td><td>credit institution</td><td>required</td></tr>\n<tr><td>1.5</td><td>Name of the financial entity affected (if different from submitting entity)</td><td>Fixture Bank AG</td><td>optional</td></tr>\n<tr><td>1.6</td><td>LEI code of the financial entity affected (if different from submitting entity)</td><td>LEI-FIXTURE-000000000001</td><td>optional</td></tr>\n<tr><td>1.7</td><td>Primary contact person name</td><td>Fixture Primary Contact</td><td>required</td></tr>\n<tr><td>1.8</td><td>Primary contact person email</td><td>primary.contact@example.test</td><td>required</td></tr>\n<tr><td>1.9</td><td>Primary contact person telephone</td><td>+49 30 0000001</td><td>required</td></tr>\n<tr><td>1.10</td><td>Second contact person name</td><td>Fixture Secondary Contact</td><td>required</td></tr>\n<tr><td>1.11</td><td>Second contact person email</td><td>secondary.contact@example.test</td><td>required</td></tr>\n<tr><td>1.12</td><td>Second contact person telephone</td><td>+49 30 0000002</td><td>required</td></tr>\n<tr><td>1.13</td><td>Name of the ultimate parent undertaking (where applicable)</td><td>Fixture Group AG</td><td>optional</td></tr>\n<tr><td>1.14</td><td>LEI code of the ultimate parent undertaking (where applicable)</td><td>LEI-FIXTURE-GROUP-0000001</td><td>optional</td></tr>\n<tr><td>1.15</td><td>Reporting currency</td><td>EUR</td><td>required</td></tr>\n<tr><td>3.1</td><td>Incident reference code provided by the competent authority (where applicable)</td><td>[MISSING]</td><td>optional</td></tr>\n<tr><td>3.2</td><td>Date and time of occurrence of the major ICT-related incident</td><td>2026-12-27T06:00:00Z</td><td>required</td></tr>\n<tr><td>3.3</td><td>Date and time when services, activities or operations have been recovered</td><td>2026-12-27T08:30:00Z</td><td>required</td></tr>\n<tr><td>3.4</td><td>Number of clients affected</td><td>1200</td><td>required</td></tr>\n<tr><td>3.5</td><td>Percentage of clients affected</td><td>4.5</td><td>required</td></tr>\n<tr><td>3.6</td><td>Number of financial counterparts affected</td><td>3</td><td>required</td></tr>\n<tr><td>3.7</td><td>Percentage of financial counterparts affected</td><td>2</td><td>required</td></tr>\n<tr><td>3.8</td><td>Impact on relevant clients or financial counterparts</td><td>No material impact on relevant clients; service restored within the same business day</td><td>required</td></tr>\n<tr><td>3.9</td><td>Number of affected transactions</td><td>450</td><td>required</td></tr>\n<tr><td>3.10</td><td>Percentage of affected transactions</td><td>3.2</td><td>required</td></tr>\n<tr><td>3.11</td><td>Value of affected transactions</td><td>250000</td><td>required</td></tr>\n<tr><td>3.12</td><td>Information on whether the numbers are actual or estimates, or whether there has not been any impact</td><td>false</td><td>required</td></tr>\n<tr><td>3.13</td><td>Reputational impact</td><td>false</td><td>required</td></tr>\n<tr><td>3.14</td><td>Contextual information about the reputational impact</td><td>[MISSING]</td><td>optional</td></tr>\n<tr><td>3.15</td><td>Duration of the major ICT-related incident (hours)</td><td>2.5</td><td>required</td></tr>\n<tr><td>3.16</td><td>Service downtime (hours)</td><td>1.5</td><td>required</td></tr>\n<tr><td>3.17</td><td>Information on whether the numbers for duration and service downtime are actual or estimates</td><td>false</td><td>required</td></tr>\n<tr><td>3.18</td><td>Types of impact in the Member States</td><td>DE</td><td>required</td></tr>\n<tr><td>3.19</td><td>Description of how the incident has an impact in other Member States</td><td>Impact confined to Germany; no cross-border impact identified</td><td>required</td></tr>\n<tr><td>3.20</td><td>Materiality thresholds for the classification criterion &#39;Data losses&#39;</td><td>availability: yes; authenticity: no; integrity: no; confidentiality: no</td><td>required</td></tr>\n<tr><td>3.21</td><td>Description of the data losses</td><td>Temporary unavailability of the affected release service; no data modification or disclosure identified</td><td>required</td></tr>\n<tr><td>3.22</td><td>Classification criterion &#39;Critical services affected&#39;</td><td>true</td><td>required</td></tr>\n<tr><td>3.22.description</td><td>Description of affected critical services</td><td>Release pipeline supporting a critical or important function was unavailable during the incident</td><td>required</td></tr>\n<tr><td>3.23</td><td>Type of the major ICT-related incident</td><td>availability_incident</td><td>required</td></tr>\n<tr><td>3.25</td><td>Threats and techniques used by the threat actor (where applicable)</td><td>No threat actor identified; misconfiguration</td><td>optional</td></tr>\n<tr><td>3.27</td><td>Information about affected functional areas and business processes</td><td>release pipeline, deployment automation</td><td>required</td></tr>\n<tr><td>3.28</td><td>Affected infrastructure components supporting business processes</td><td>ci-runner-01, deployment-controller</td><td>required</td></tr>\n<tr><td>3.29</td><td>Information about affected infrastructure components supporting business processes</td><td>Release runner and deployment controller in the fixture production environment</td><td>optional</td></tr>\n<tr><td>3.30</td><td>Impact on the financial interest of clients</td><td>No direct financial impact on clients identified</td><td>required</td></tr>\n<tr><td>3.31</td><td>Reporting to other authorities (where applicable)</td><td>No other authority reporting identified at the time of this draft</td><td>optional</td></tr>\n<tr><td>3.33</td><td>Temporary actions/measures taken or planned to be taken to recover from the incident</td><td>Disabled the affected pipeline step and rolled back to the previous release</td><td>required</td></tr>\n<tr><td>3.35</td><td>Indicators of compromise (where applicable)</td><td></td><td>required</td></tr>\n</tbody>\n</table>\n<h2>Unknowns</h2>\n<ul>\n<li>(none)</li>\n</ul>\n<p>Draft content only; no external filing, no legal conformance or certification claim.</p>\n</body>\n</html>\n",
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "incident-report-2026",
+    "value": "Z6Pq_z2jm4CjmflHfB1vpleK19l8CUwyp8B1AWWt0CWk0I6cnsR3SmfE46ntnkvjO-oqcxtFCLjbaD8E1NzfDg"
+  }
+}

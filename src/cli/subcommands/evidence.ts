@@ -20,6 +20,12 @@
  * root; `authority verify-dossier <dossier>` verifies only the authority
  * bindings and historical key state of a release dossier.
  *
+ * `incident verify|deadlines|report` covers Trace-Safety G4: offline
+ * verification of an `evidence.incident/1` case, its append-only signed
+ * timeline and an optional `evidence.incident-report-pack/1` DORA draft;
+ * per-regime deadline computation; and escaped DORA report pack draft
+ * generation. No external filing is performed.
+ *
  * Licensed under the Apache License, Version 2.0.
  */
 
@@ -31,19 +37,25 @@ import type { Subcommand, SubcommandCtx } from "./index.js";
 import {
   EvidenceLedger,
   ReleaseInputError,
+  buildIncidentReportPack,
+  computeIncidentDeadlines,
   createEvidenceBundle,
   evidenceLedgerPath,
   exportJsonl,
   parseEvidenceBundle,
   parseJsonl,
   renderAuthorityReportText,
+  renderIncidentDeadlinesText,
+  renderIncidentVerificationText,
   renderReleaseAuthorityReportText,
   renderReleaseReportText,
   verifyAuthorityAttestation,
   verifyBundle,
+  verifyIncidentCase,
   verifyReleaseAuthority,
   verifyReleaseDossier,
   verifyReleaseWithAuthority,
+  type IncidentReportStage,
 } from "../../evidence/index.js";
 
 const HELP = `Usage: dirgha evidence <command> [options]
@@ -89,6 +101,23 @@ Commands:
       Verify only the authority bindings and historical key state of a
       release dossier (no profile or trust store). Exit 0 verified, 1
       verification failure, 2 invalid input.
+  incident verify <case.json> --timeline <timeline.jsonl|timeline.json>
+         --trust-store <trust.json> [--stage initial|intermediate|final]
+         [--report-context <context.json>] [--report-pack <pack.json>]
+         [--now <RFC3339>] [--out <report.json>] [--text]
+      Verify an evidence.incident/1 case, its append-only signed timeline and
+      an optional signed DORA report pack draft offline. Reports verified and
+      complete separately; legal_conformance is always NOT_ASSESSED and
+      externalFiling is always false. Exit 0 verified and complete, 1
+      verification or completeness failure, 2 invalid input.
+  incident deadlines <case.json> [--now <RFC3339>] [--out <deadlines.json>] [--text]
+      Compute per-regime incident deadlines (DORA, GDPR, NIS2/BSIG, CRA,
+      AI Act) from the case classification and notification records.
+  incident report <case.json> --stage initial|intermediate|final
+         [--report-context <context.json>] [--now <RFC3339>]
+         [--out <pack.json>] [--text]
+      Build an unsigned DORA report pack draft (status DRAFT, externalFiling
+      false, unknowns preserved). --text prints the escaped draft report.
   path
       Print the local evidence ledger path.
 
@@ -105,6 +134,10 @@ Options:
                         verification clock; an older anchor fails anchor.stale.
   --deployment <path>   Deployed-instance receipt JSON (evidence.deployment/1).
   --rollback <path>     Rollback or safe-stop receipt JSON (evidence.rollback/1).
+  --timeline <path>     Incident timeline JSONL or JSON array (evidence.incident-timeline-event/1).
+  --stage <stage>       Incident report stage: initial, intermediate or final.
+  --report-context <path>  Customer-supplied DORA report context JSON.
+  --report-pack <path>  Signed incident report pack JSON (evidence.incident-report-pack/1).
   --authority-policy <path>  Authority policy JSON (evidence.authority-policy/1) for verify.
   --authority-root <path>    Pinned root public key PEM for verify with authority policy.
   --policy <path>       Authority policy JSON for the authority command.
@@ -131,6 +164,10 @@ interface ParsedArgs {
   readonly maxAnchorAgeMs?: number;
   readonly deployment?: string;
   readonly rollback?: string;
+  readonly timeline?: string;
+  readonly stage?: IncidentReportStage;
+  readonly reportContext?: string;
+  readonly reportPack?: string;
   readonly authorityPolicy?: string;
   readonly authorityRoot?: string;
   readonly policy?: string;
@@ -154,6 +191,10 @@ function parseArgs(argv: string[]): ParsedArgs {
   let maxAnchorAgeMs: number | undefined;
   let deployment: string | undefined;
   let rollback: string | undefined;
+  let timeline: string | undefined;
+  let stage: IncidentReportStage | undefined;
+  let reportContext: string | undefined;
+  let reportPack: string | undefined;
   let authorityPolicy: string | undefined;
   let authorityRoot: string | undefined;
   let policy: string | undefined;
@@ -178,6 +219,10 @@ function parseArgs(argv: string[]): ParsedArgs {
         maxAnchorAgeMs,
         deployment,
         rollback,
+        timeline,
+        stage,
+        reportContext,
+        reportPack,
         authorityPolicy,
         authorityRoot,
         policy,
@@ -244,6 +289,27 @@ function parseArgs(argv: string[]): ParsedArgs {
       if (!rollback) errors.push("--rollback requires a path");
       continue;
     }
+    if (argument === "--timeline") {
+      timeline = argv[++index];
+      if (!timeline) errors.push("--timeline requires a path");
+      continue;
+    }
+    if (argument === "--stage") {
+      const value = argv[++index];
+      if (value === "initial" || value === "intermediate" || value === "final") stage = value;
+      else errors.push("--stage must be initial, intermediate or final");
+      continue;
+    }
+    if (argument === "--report-context") {
+      reportContext = argv[++index];
+      if (!reportContext) errors.push("--report-context requires a path");
+      continue;
+    }
+    if (argument === "--report-pack") {
+      reportPack = argv[++index];
+      if (!reportPack) errors.push("--report-pack requires a path");
+      continue;
+    }
     if (argument === "--authority-policy") {
       authorityPolicy = argv[++index];
       if (!authorityPolicy) errors.push("--authority-policy requires a path");
@@ -299,6 +365,10 @@ function parseArgs(argv: string[]): ParsedArgs {
     maxAnchorAgeMs,
     deployment,
     rollback,
+    timeline,
+    stage,
+    reportContext,
+    reportPack,
     authorityPolicy,
     authorityRoot,
     policy,
@@ -382,6 +452,87 @@ export const evidenceSubcommand: Subcommand = {
         if (parsed.out) await writeFile(parsed.out, json, "utf8");
         else stdout.write(json);
         return 0;
+      }
+      if (parsed.command === "incident") {
+        const subcommand = parsed.positionals[0];
+        if (subcommand === "verify") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence incident verify requires <case.json>\n");
+            return 2;
+          }
+          if (!parsed.timeline) {
+            stderr.write(
+              "dirgha evidence incident verify requires --timeline <timeline.jsonl|timeline.json>\n",
+            );
+            return 2;
+          }
+          if (!parsed.trustStore) {
+            stderr.write("dirgha evidence incident verify requires --trust-store <trust.json>\n");
+            return 2;
+          }
+          const caseData = await readJsonFile(parsed.positionals[1]!, "incident case");
+          const timelineText = await readTextFile(parsed.timeline, "incident timeline");
+          const trustStoreData = await readJsonFile(parsed.trustStore, "trust store");
+          const reportContextData = parsed.reportContext
+            ? await readJsonFile(parsed.reportContext, "report context")
+            : undefined;
+          const reportPackData = parsed.reportPack
+            ? await readJsonFile(parsed.reportPack, "report pack")
+            : undefined;
+          const report = verifyIncidentCase(caseData, timelineText, trustStoreData, {
+            now: parsed.now,
+            stage: parsed.stage,
+            reportContext: reportContextData,
+            reportPack: reportPackData,
+          });
+          const output = parsed.text
+            ? renderIncidentVerificationText(report)
+            : `${JSON.stringify(report, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return report.verified && report.complete ? 0 : 1;
+        }
+        if (subcommand === "deadlines") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence incident deadlines requires <case.json>\n");
+            return 2;
+          }
+          const caseData = await readJsonFile(parsed.positionals[1]!, "incident case");
+          const deadlines = computeIncidentDeadlines(caseData, { now: parsed.now });
+          const output = parsed.text
+            ? renderIncidentDeadlinesText(deadlines)
+            : `${JSON.stringify(deadlines, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        if (subcommand === "report") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence incident report requires <case.json>\n");
+            return 2;
+          }
+          if (!parsed.stage) {
+            stderr.write(
+              "dirgha evidence incident report requires --stage initial|intermediate|final\n",
+            );
+            return 2;
+          }
+          const caseData = await readJsonFile(parsed.positionals[1]!, "incident case");
+          const reportContextData = parsed.reportContext
+            ? await readJsonFile(parsed.reportContext, "report context")
+            : undefined;
+          const pack = buildIncidentReportPack(caseData, {
+            stage: parsed.stage,
+            reportContext: reportContextData,
+            now: parsed.now,
+          });
+          const output = parsed.text ? pack.draftText : `${JSON.stringify(pack, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        stderr.write(`Unknown incident command: ${subcommand ?? "(missing)"}\n${HELP}`);
+        return 2;
       }
       if (parsed.command === "authority") {
         const subcommand = parsed.positionals[0];
