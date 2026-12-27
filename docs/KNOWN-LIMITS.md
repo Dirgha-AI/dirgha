@@ -196,8 +196,13 @@ process-wide (and `status` evaluates them); the workspace-scoped response adds
 series are bounded (LRU cap and per-workspace latency cap) and absent for
 unauthenticated or unattributed requests, and they are not exposed on `/metrics`;
 latency quantiles cover the bounded retained window, which can be shorter than
-`windowSeconds`; and no live SLO deployment, dashboard or alerting record is in
-this repository. The endpoint is a snapshot, not a tenant SLA report.
+`windowSeconds`. The repository ships a synthetic probe and burn-rate alert
+script (`scripts/slo-synthetic.mjs`), a static status-page generator
+(`scripts/status-page.mjs`) and a 30-day burn simulator
+(`scripts/slo-burn-simulate.mjs`), but no hosted probe deployment, hosted
+status page or live alerting record is in this repository; the scheduled
+workflow skips until `DIRGHA_SYNTHETIC_ENABLED` is set. The endpoint is a
+snapshot, not a tenant SLA report.
 
 ## Runtime conversion to Rust
 

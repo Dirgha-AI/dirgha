@@ -38,12 +38,12 @@
 
 ## 3. Response targets
 
-Per `SECURITY.md` §1:
+Per `SECURITY.md` §1, the response targets are acknowledgement within 48 hours and a remediation status update within 14 days.
 
 | Step | Target |
 |---|---|
-| Acknowledgement | within **48 hours** of receipt |
-| Remediation status update | within **14 days** |
+| Acknowledgement | within 48 hours of receipt |
+| Remediation status update | within 14 days |
 | Patch, CVE, and CSAF publication | **No fixed deadline is guaranteed.** Timing depends on severity, reproducibility, and maintainer capacity. |
 
 What these targets cover: acknowledgement of receipt and a status update
