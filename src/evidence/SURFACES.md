@@ -130,6 +130,34 @@ the divergences are documented limitations, not silent gaps.
   `source: "native-e2e-stub"`) remains simulated test evidence and is not a
   production receipt.
 
+## 7. Release dossier (`evidence.release/1`)
+
+- Code: `src/evidence/release-dossier.ts` (schema, trust store, signing) and
+  `src/evidence/release-verify.ts` (profile-driven offline verifier).
+- Record: `schema`, `releaseId`, `createdAt`, `subject { product, version,
+  commit }`, optional `source` (review diff ref + commits, tree digest,
+  attested source digest), `build` (provenance ref, image digest,
+  reproducibility), `policy` (id, version, digest, head, artifact ref),
+  `annexes[]` (id, kind, path, sha256, bytes), `approvals[]` (role, identity,
+  approvedAt), `deployment` (environment, target, deployer, deployedAt,
+  outcome), `sensitivity` (classification, personal-data/secrets flags,
+  manifest), `customerAcceptance`, `clauses` (`present` / `unknown` /
+  `not_applicable`), `chain` (ledger + checkpoint refs) and `signature
+  {alg:"Ed25519", kid, value}`.
+- Signature: Ed25519 over the RFC 8785 canonical payload (everything except
+  `signature`). Keys come from an out-of-band `evidence.trust-store/1` trust
+  store; key validity is checked at the caller-supplied verification time.
+- Verification: `dirgha evidence verify <dossier> --profile <profile.json>
+  --trust-store <trust.json>` reports `verified` (integrity: signature, key
+  validity, hashes/lengths, chain/checkpoint, expected bindings) and
+  `complete` (profile clauses/artifacts) separately, with `missing`,
+  `unknown` and `not_applicable` clauses kept apart. `legal_conformance` is
+  always `NOT_ASSESSED`; `trustedTime` is always `false`.
+- vs canonical: a dossier is an envelope over the canonical evidence layer,
+  not a replacement receipt. Its `chain` section binds a canonical ledger and
+  signed checkpoint; it does not grant permission or prove legal conformance.
+  Docs: `docs/evidence-release-dossier.md`.
+
 ## Known limitations (accepted, documented)
 
 1. Four verdict vocabularies coexist (`DENY` canonical, `REFUSE` in the
