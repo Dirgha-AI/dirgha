@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as net from "node:net";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
@@ -17,6 +17,9 @@ import {
   formatGatewayListenError,
   nativeBuildRemediation,
   isSourceCheckout,
+  detectConfiguredProviders,
+  findGitRoot,
+  providerDisplayName,
 } from "./dirgha.mjs";
 import { createPolicyEngine } from "../dist/safety/policy.js";
 
@@ -729,6 +732,64 @@ test("doctor human summary: --verbose reveals the internal detail", () => {
   }
   // The clean summary still comes first.
   assert.ok(text.startsWith(DOCTOR_READY_TEXT));
+});
+
+test("doctor human summary: source-checkout gate fix is an executable command", () => {
+  const text = renderDoctorReport(DOCTOR_NOT_READY_GATE_REPORT, {
+    context: { ...DOCTOR_READY_CONTEXT, sourceCheckout: true },
+  });
+  assert.match(
+    text,
+    /Policy gate     Not working — run: git checkout -- extensions\/firefox-mv3\/lokahi_gate\.wasm/,
+  );
+  assert.match(text, /Next: git checkout -- extensions\/firefox-mv3\/lokahi_gate\.wasm/);
+});
+
+test("doctor provider detection reads env, keys.json and keypool.json", () => {
+  const home = mkdtempSync(path.join(tmpdir(), "dirgha-doctor-home-"));
+  const savedHome = process.env.HOME;
+  const savedDeepseek = process.env.DEEPSEEK_API_KEY;
+  try {
+    process.env.HOME = home;
+    delete process.env.DEEPSEEK_API_KEY;
+    mkdirSync(path.join(home, ".dirgha"), { recursive: true });
+    writeFileSync(
+      path.join(home, ".dirgha", "keys.json"),
+      JSON.stringify({ OPENROUTER_API_KEY: "dummy-key" }),
+    );
+    writeFileSync(
+      path.join(home, ".dirgha", "keypool.json"),
+      JSON.stringify({
+        GROQ_API_KEY: [
+          { id: "1", value: "dummy", label: "a", priority: 0, addedAt: "", lastUsedAt: null, exhaustedUntil: null },
+        ],
+      }),
+    );
+    assert.deepEqual(detectConfiguredProviders(), ["Groq", "OpenRouter"]);
+    process.env.DEEPSEEK_API_KEY = "dummy";
+    assert.deepEqual(detectConfiguredProviders(), ["DeepSeek", "Groq", "OpenRouter"]);
+    assert.equal(providerDisplayName("nvidia"), "NVIDIA NIM");
+    assert.equal(providerDisplayName("openrouter"), "OpenRouter");
+  } finally {
+    if (savedHome === undefined) delete process.env.HOME;
+    else process.env.HOME = savedHome;
+    if (savedDeepseek === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = savedDeepseek;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("doctor workspace check walks up to the git root", () => {
+  const root = findGitRoot(path.join(__dirname, ".."));
+  assert.ok(root);
+  assert.ok(existsSync(path.join(root, ".git")));
+  assert.equal(findGitRoot(path.join(root, "src", "cli")), root);
+  const outside = mkdtempSync(path.join(tmpdir(), "dirgha-no-git-"));
+  try {
+    assert.equal(findGitRoot(outside), null);
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
 });
 
 test("doctor prints the human summary only on a TTY without --json", () => {

@@ -19,8 +19,11 @@
   `Ready, with N things to fix` exit 0; `Not ready` exits 1. The extended
   `--v1` / `--strict` doctor prints the same verdict and four groups, with
   every raw check behind `--verbose` (implied by `--v1`), and its `--json`
-  envelope is unchanged. `checkMemoryStore` now probes writability with an
-  explicit policy instead of failing on the default memory-write opt-in.
+  envelope is unchanged; it recognises every provider `dirgha keys set`
+  accepts (env, `keys.json`, `keypool.json`), not only the five it probes.
+  `checkMemoryStore` now probes writability with an explicit policy instead
+  of failing on the default memory-write opt-in, and sweeps a leftover bare
+  `doctor-probe` entry.
   Tests: `bin/dirgha.test.mjs` (snapshot tests for ready, warning, not-ready
   and verbose states; TTY and `--json` contract) and
   `src/cli/subcommands/__tests__/doctor-human.test.ts` (same four states for

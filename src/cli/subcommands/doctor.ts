@@ -19,7 +19,7 @@ import { stat, access, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stdout } from "node:process";
-import { constants, statSync } from "node:fs";
+import { constants, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { fail, isJsonFlag, emitJson, ok } from "../json.js";
@@ -378,7 +378,7 @@ async function checkMemoryStore(): Promise<CheckResult> {
     try {
       const all = await store.listTrusted();
       for (const m of all) {
-        if (/^doctor-probe-\d+/.test(m.id)) {
+        if (/^doctor-probe(-\d+)?$/.test(m.id)) {
           await store.remove(m.id).catch(() => {});
         }
       }
@@ -692,6 +692,97 @@ const PROVIDER_ENV_BY_LABEL: Record<string, string> = {
   "Google AI": "GEMINI_API_KEY",
 };
 
+/** Display names for provider ids found in keys.json, keypool.json or env. */
+const PROVIDER_DISPLAY: Record<string, string> = {
+  openrouter: "OpenRouter",
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  gemini: "Google Gemini",
+  google: "Google Gemini",
+  "nvidia-nim": "NVIDIA NIM",
+  nvidia: "NVIDIA NIM",
+  deepseek: "DeepSeek",
+  groq: "Groq",
+  mistral: "Mistral",
+  fireworks: "Fireworks AI",
+  together: "Together AI",
+  xai: "xAI",
+  cerebras: "Cerebras",
+  deepinfra: "DeepInfra",
+  perplexity: "Perplexity",
+  cohere: "Cohere",
+  kimi: "Kimi (Moonshot)",
+  zai: "Z.AI / GLM",
+  glm: "Z.AI / GLM",
+};
+
+const PROVIDER_ENV_ORDER: ReadonlyArray<readonly [string, string]> = [
+  ["OPENROUTER_API_KEY", "openrouter"],
+  ["ANTHROPIC_API_KEY", "anthropic"],
+  ["OPENAI_API_KEY", "openai"],
+  ["GEMINI_API_KEY", "gemini"],
+  ["GOOGLE_API_KEY", "gemini"],
+  ["NVIDIA_API_KEY", "nvidia-nim"],
+  ["DEEPSEEK_API_KEY", "deepseek"],
+  ["GROQ_API_KEY", "groq"],
+  ["MISTRAL_API_KEY", "mistral"],
+  ["FIREWORKS_API_KEY", "fireworks"],
+  ["TOGETHER_API_KEY", "together"],
+  ["XAI_API_KEY", "xai"],
+  ["CEREBRAS_API_KEY", "cerebras"],
+  ["DEEPINFRA_API_KEY", "deepinfra"],
+  ["PERPLEXITY_API_KEY", "perplexity"],
+  ["COHERE_API_KEY", "cohere"],
+  ["KIMI_API_KEY", "kimi"],
+  ["ZAI_API_KEY", "zai"],
+  ["GLM_API_KEY", "zai"],
+];
+
+function providerDisplayName(id: string): string {
+  const key = id.toLowerCase().replace(/_api_key$/, "");
+  return PROVIDER_DISPLAY[key] ?? key;
+}
+
+/**
+ * Providers configured in env, keys.json or keypool.json. The extended
+ * doctor probes five hosted providers; this keeps the summary honest for
+ * every provider `dirgha keys set` accepts.
+ */
+function detectConfiguredProviders(): string[] {
+  const ids = new Set<string>();
+  const readStore = (name: string, pool: boolean): void => {
+    try {
+      const parsed = JSON.parse(
+        readFileSync(join(homedir(), ".dirgha", name), "utf8"),
+      ) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== "object") return;
+      for (const [key, val] of Object.entries(parsed)) {
+        const present = pool
+          ? Array.isArray(val) &&
+            val.some(
+              (entry) =>
+                entry !== null &&
+                typeof entry === "object" &&
+                typeof (entry as { value?: unknown }).value === "string" &&
+                (entry as { value: string }).value.trim().length > 0,
+            )
+          : typeof val === "string" && val.trim().length > 0;
+        if (present) ids.add(key.toLowerCase().replace(/_api_key$/, ""));
+      }
+    } catch {
+      // no store yet
+    }
+  };
+  readStore("keys.json", false);
+  readStore("keypool.json", true);
+  for (const [envName, id] of PROVIDER_ENV_ORDER) {
+    if (process.env[envName] && process.env[envName]!.trim().length > 0) ids.add(id);
+  }
+  const names = new Set<string>();
+  for (const id of ids) names.add(providerDisplayName(id));
+  return Array.from(names).sort((a, b) => a.localeCompare(b));
+}
+
 const LOCAL_MODEL_LABELS = new Set(["Ollama", "llama.cpp"]);
 
 const TOOL_CHECK_NAMES = new Set([
@@ -728,7 +819,11 @@ function formatNameList(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-function modelProviderGroup(results: CheckResult[], strict: boolean): HumanGroup {
+function modelProviderGroup(
+  results: CheckResult[],
+  strict: boolean,
+  configuredProviders: string[],
+): HumanGroup {
   const connected: string[] = [];
   const issues: HumanIssue[] = [];
   for (const result of results) {
@@ -745,7 +840,7 @@ function modelProviderGroup(results: CheckResult[], strict: boolean): HumanGroup
         });
       } else if (result.status === "warn" && !/unset/i.test(result.detail)) {
         issues.push({
-          text: `${result.name} unreachable — check your network, then run: dirgha doctor`,
+          text: `${result.name} unavailable — check your network or key, then run: dirgha doctor`,
           fix: "dirgha doctor",
           blocking: false,
         });
@@ -768,6 +863,9 @@ function modelProviderGroup(results: CheckResult[], strict: boolean): HumanGroup
   }
   if (connected.length > 0) {
     return { value: `${formatNameList(connected)} connected`, issue: false, blocking: false };
+  }
+  if (configuredProviders.length > 0) {
+    return { value: `${formatNameList(configuredProviders)} connected`, issue: false, blocking: false };
   }
   const fix = "dirgha keys set OPENROUTER_API_KEY <key>";
   return {
@@ -1005,16 +1103,23 @@ export function doctorVerdict(
  */
 export function renderDoctorHumanReport(
   results: CheckResult[],
-  options: { color?: boolean; strict?: boolean; verbose?: boolean; gatePresent?: boolean } = {},
+  options: {
+    color?: boolean;
+    strict?: boolean;
+    verbose?: boolean;
+    gatePresent?: boolean;
+    configuredProviders?: string[];
+  } = {},
 ): string {
   const color = options.color === true;
   const strict = options.strict === true;
   const verbose = options.verbose === true;
   const gatePresent = options.gatePresent !== false;
+  const configuredProviders = options.configuredProviders ?? detectConfiguredProviders();
   const verdict = doctorVerdict(results, { strict });
 
   const groups = [
-    { label: "Model provider", group: modelProviderGroup(results, strict) },
+    { label: "Model provider", group: modelProviderGroup(results, strict, configuredProviders) },
     { label: "Policy gate", group: policyGateGroup(results, strict, gatePresent) },
     { label: "Tools", group: toolsGroup(results, strict) },
     { label: "Workspace", group: workspaceGroup(results, strict) },
@@ -1190,6 +1295,7 @@ export const doctorSubcommand: Subcommand = {
           strict,
           verbose,
           gatePresent,
+          configuredProviders: detectConfiguredProviders(),
           color: process.stdout.isTTY === true && !process.env.NO_COLOR,
         }),
       );

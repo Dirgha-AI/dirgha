@@ -333,7 +333,7 @@ const PROVIDER_ENV_ORDER = [
   ["GLM_API_KEY", "zai"],
 ];
 
-function providerDisplayName(id) {
+export function providerDisplayName(id) {
   const key = String(id).toLowerCase().replace(/_api_key$/, "");
   return PROVIDER_DISPLAY[key] ?? key;
 }
@@ -344,7 +344,7 @@ function providerDisplayName(id) {
  * include the always-present `ollama-local-gguf` placeholder, so the human
  * summary can tell "connected" from "not connected".
  */
-function detectConfiguredProviders() {
+export function detectConfiguredProviders() {
   const ids = new Set();
   const keysPath = path.join(os.homedir(), ".dirgha", "keys.json");
   try {
@@ -400,7 +400,7 @@ async function probeLocalModel() {
   return null;
 }
 
-function findGitRoot(startDir) {
+export function findGitRoot(startDir) {
   let dir = path.resolve(startDir);
   for (;;) {
     if (fs.existsSync(path.join(dir, ".git"))) return dir;
@@ -526,8 +526,8 @@ export function renderDoctorReport(report, options = {}) {
     gateIssue = true;
     gateBlocking = true;
     if (sourceCheckout) {
-      gateFix = "restore extensions/firefox-mv3/lokahi_gate.wasm";
-      gateValue = "Not working — restore extensions/firefox-mv3/lokahi_gate.wasm, then run: dirgha doctor";
+      gateFix = "git checkout -- extensions/firefox-mv3/lokahi_gate.wasm";
+      gateValue = `Not working — run: ${gateFix}`;
     } else {
       gateFix = "npm install -g @dirgha/code";
       gateValue = `Not working — run: ${gateFix}`;

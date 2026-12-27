@@ -34,7 +34,10 @@ The first line is one of `Ready`, `Ready, with N thing(s) to fix` or `Not ready`
 followed by one sentence saying what it means. Each of the four lines says what
 is set up, or what is missing and the command that fixes it (for example
 `No model provider connected — run: dirgha keys set OPENROUTER_API_KEY <key>`).
-`Ready` and `Ready, with N things to fix` exit `0`; `Not ready` exits `1`.
+`Workspace` is `Ready` when `~/.dirgha` is writable, there is at least 100 MB
+free and the current folder is inside a git repository; otherwise the line
+names the fix (for example `git init`). `Ready` and `Ready, with N things to
+fix` exit `0`; `Not ready` exits `1`.
 
 `dirgha doctor --verbose` adds a `Details` section with the internal fields:
 package and platform, Node version, the policy gate's red-team result and size,

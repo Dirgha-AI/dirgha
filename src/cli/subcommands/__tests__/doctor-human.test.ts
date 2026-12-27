@@ -19,6 +19,11 @@ const PROVIDER_ENV = [
 
 const stripAnsi = (text: string): string => text.replace(/\u001b\[[0-9;]*m/g, "");
 
+const render = (
+  checks: Parameters<typeof renderDoctorHumanReport>[0],
+  options: Parameters<typeof renderDoctorHumanReport>[1] = {},
+): string => renderDoctorHumanReport(checks, { configuredProviders: [], ...options });
+
 const FIXTURE = [
   { name: "node", status: "pass" as const, detail: "v22.11.0" },
   {
@@ -112,7 +117,7 @@ Next: dirgha doctor
 
 describe("doctor human summary", () => {
   it("renders one verdict, four plain groups and the next command", () => {
-    const text = renderDoctorHumanReport(FIXTURE);
+    const text = render(FIXTURE);
     expect(text).toBe(FIXTURE_TEXT);
     expect(text.split("\n")[0]).toMatch(/^Not ready — /);
     expect(text).toContain("  Model provider  ");
@@ -124,7 +129,7 @@ describe("doctor human summary", () => {
   });
 
   it("ready state: verdict, four lines, no internal detail", () => {
-    const text = renderDoctorHumanReport(READY_CHECKS);
+    const text = render(READY_CHECKS);
     expect(text).toBe(READY_TEXT);
     for (const hidden of ["sqlite-vec", "kb_chunks", "db-errors", "api.dirgha.ai", "playwright", "lsp", "Ollama", "llama.cpp", "PASS", "WARN", "FAIL"]) {
       expect(text).not.toContain(hidden);
@@ -132,21 +137,31 @@ describe("doctor human summary", () => {
   });
 
   it("warning state: counts the missing setup steps and names each fix", () => {
-    const text = renderDoctorHumanReport(WARNING_CHECKS);
+    const text = render(WARNING_CHECKS);
     expect(text).toBe(WARNING_TEXT);
     expect(text).toMatch(/^Ready, with 2 things to fix — /);
     expect(text).toContain("No model provider connected — run: dirgha keys set OPENROUTER_API_KEY <key>");
     expect(text).toContain("No git repository in this folder — run: git init");
   });
 
+  it("recognises a configured provider the extended probes do not cover", () => {
+    const checks = READY_CHECKS.map((check) =>
+      check.name === "OpenRouter"
+        ? { name: "OpenRouter", status: "warn" as const, detail: "OPENROUTER_API_KEY unset (skip auth check)" }
+        : check,
+    );
+    const text = render(checks, { configuredProviders: ["DeepSeek"] });
+    expect(text).toBe(READY_TEXT.replace("OpenRouter connected", "DeepSeek connected"));
+  });
+
   it("not-ready state: a gating failure is explicit and names the fix", () => {
-    const text = renderDoctorHumanReport(NOT_READY_CHECKS);
+    const text = render(NOT_READY_CHECKS);
     expect(text).toBe(NOT_READY_TEXT);
     expect(text).toMatch(/^Not ready — Dirgha cannot run until the problem below is fixed\./);
   });
 
   it("not-ready state: a missing policy gate module is reported and gates", () => {
-    const text = renderDoctorHumanReport(READY_CHECKS, { gatePresent: false });
+    const text = render(READY_CHECKS, { gatePresent: false });
     expect(text).toContain("  Policy gate     Not working — run: npm install -g @dirgha/code\n");
     expect(text).toContain("Next: npm install -g @dirgha/code\n");
     expect(text.startsWith("Not ready — ")).toBe(true);
@@ -157,30 +172,30 @@ describe("doctor human summary", () => {
       ...READY_CHECKS,
       { name: "stack.content:lokahi", status: "fail" as const, detail: "digest mismatch" },
     ];
-    const text = renderDoctorHumanReport(checks, { strict: true });
+    const text = render(checks, { strict: true });
     expect(text).toMatch(/^Not ready — Dirgha cannot run until the problem below is fixed\./);
     expect(text).toContain("  Policy gate     Not working — run: dirgha doctor --strict --verbose\n");
     expect(text).toContain("Next: dirgha doctor --strict --verbose\n");
     expect(text).not.toContain("stack.content:lokahi");
-    expect(renderDoctorHumanReport(checks, { strict: true, verbose: true })).toContain("stack.content:lokahi");
+    expect(render(checks, { strict: true, verbose: true })).toContain("stack.content:lokahi");
   });
 
   it("colours only the verdict, so a NO_COLOR reader gets the same bytes", () => {
-    const colored = renderDoctorHumanReport(READY_CHECKS, { color: true });
+    const colored = render(READY_CHECKS, { color: true });
     expect(colored).toMatch(/\u001b\[32mReady\u001b\[39m/);
     expect(stripAnsi(colored)).toBe(READY_TEXT);
 
-    const warning = renderDoctorHumanReport(WARNING_CHECKS, { color: true });
+    const warning = render(WARNING_CHECKS, { color: true });
     expect(warning).toMatch(/\u001b\[33mReady, with 2 things to fix\u001b\[39m/);
     expect(stripAnsi(warning)).toBe(WARNING_TEXT);
 
-    const notReady = renderDoctorHumanReport(NOT_READY_CHECKS, { color: true });
+    const notReady = render(NOT_READY_CHECKS, { color: true });
     expect(notReady).toMatch(/\u001b\[31mNot ready\u001b\[39m/);
     expect(stripAnsi(notReady)).toBe(NOT_READY_TEXT);
   });
 
   it("--verbose shows every raw check and its detail", () => {
-    const text = renderDoctorHumanReport(READY_CHECKS, { verbose: true });
+    const text = render(READY_CHECKS, { verbose: true });
     expect(text.startsWith(READY_TEXT)).toBe(true);
     expect(text).toContain("\nDetails\n");
     for (const check of READY_CHECKS) {
@@ -206,10 +221,10 @@ describe("doctor human summary", () => {
     expect(strict.exitCode).toBe(1);
     expect(strict.diagnosis).toContain("OpenRouter");
 
-    const relaxedText = renderDoctorHumanReport(advisory, { strict: false });
+    const relaxedText = render(advisory, { strict: false });
     expect(relaxedText).toMatch(/^Ready, with 1 thing to fix — /);
     expect(relaxedText).toContain("OpenRouter key rejected — run: dirgha keys set OPENROUTER_API_KEY <key>");
-    const strictText = renderDoctorHumanReport(advisory, { strict: true });
+    const strictText = render(advisory, { strict: true });
     expect(strictText).toMatch(/^Not ready — /);
   });
 
@@ -225,8 +240,8 @@ describe("doctor human summary", () => {
     expect(doctorVerdict(warned).status).toBe("READY");
     expect(doctorVerdict(warned).exitCode).toBe(0);
     // Optional extras stay out of the default summary and appear with --verbose.
-    expect(renderDoctorHumanReport(warned)).not.toContain("playwright");
-    expect(renderDoctorHumanReport(warned, { verbose: true })).toContain("WARN");
+    expect(render(warned)).not.toContain("playwright");
+    expect(render(warned, { verbose: true })).toContain("WARN");
   });
 
   it("keeps the exit code identical to the historical gate in every mode", () => {
