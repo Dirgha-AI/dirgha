@@ -198,11 +198,13 @@ the divergences are documented limitations, not silent gaps.
   `evidence.authority-verification/1`; `dirgha evidence verify <dossier>
   --profile <profile.json> --authority-policy <policy.json> --authority-root
   <root.pem>` emits `evidence.release-authority-verification/1` combining
-  the G1 release report with the authority report. Key validity is evaluated
-  at each signature's signing time (historical trust); a key or grant that
-  is expired or revoked at verification time is a warning, not a silent
-  acceptance. `legal_conformance` is always `NOT_ASSESSED`; `trustedTime` is
-  always `false`.
+  the G1 release report with the authority report. Combined mode also
+  accepts G3 `--anchor`, `--max-anchor-age-ms`, `--deployment` and
+  `--rollback` inputs and evaluates their signing keys at signing time. Key
+  validity is evaluated at each signature's signing time (historical trust);
+  a key or grant that is expired or revoked at verification time is a
+  warning, not a silent acceptance. `legal_conformance` is always
+  `NOT_ASSESSED`; `trustedTime` is always `false`.
 - vs canonical: the authority layer authorizes roles and key lifecycle; it
   does not replace the canonical receipt or the release dossier envelope.
   Docs: `docs/evidence-authority.md`.

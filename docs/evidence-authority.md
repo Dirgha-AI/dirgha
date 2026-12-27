@@ -182,12 +182,15 @@ and rotation-chain validation; historical verification after rotation,
 expiry and revocation; role mismatch (a deployment operator signing a
 clinical approval); wrong authority subject; unknown subject; unknown key;
 workload-identity and customer-role mismatch; missing required signature;
-four-eyes violation; expired and revoked grants; historical grant
-revocation; unbound dossier signer; deployer role mismatch; tampered and
-unsigned policies, attestations and dossiers; attacker-root policy
-replacement; root key reused as an operational key; wrong root key id pin;
-policy validity windows; future timestamps; subject-digest mismatch; and
-malformed policy/attestation input.
+four-eyes violation; unevaluated four-eyes separation reported as `WARN`;
+expired and revoked grants; historical grant revocation; revoked-with-
+`revokedAt` keys valid before revocation; historical G3 deployment,
+rollback and anchor receipts verified at signing time; unbound dossier
+signer; dossier signer bound only to a non-release-authority grant;
+deployer role mismatch; tampered and unsigned policies, attestations and
+dossiers; attacker-root policy replacement; root key reused as an
+operational key; wrong root key id pin; policy validity windows; future
+timestamps; subject-digest mismatch; and malformed policy/attestation input.
 
 ## Boundaries and follow-ups
 
