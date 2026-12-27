@@ -66,6 +66,12 @@ import type {
   UserRow,
   UserSettingsRow,
   WorkspaceKeyRow,
+  WorkspaceKeyVersionRow,
+  SiemConfigRow,
+  SiemCheckpointRow,
+  SiemDeadLetterRow,
+  WorkspaceRetentionPolicyRow,
+  DeletionReceiptRow,
   WorkspaceMembershipView,
   WorkspacePlanRow,
   WorkspaceRow,
@@ -1040,6 +1046,9 @@ export interface CreateContactSubmissionInput {
 }
 
 export class Repository {
+  /** Nesting depth for `transaction`; >0 means a SAVEPOINT is in use. */
+  private transactionDepth = 0;
+
   readonly db: DatabaseSync;
 
   /**
@@ -1063,9 +1072,35 @@ export class Repository {
     this.db.close();
   }
 
-  /** Synchronous transaction helper for multi-statement writes. */
+  /**
+   * Synchronous transaction helper for multi-statement writes. A nested call
+   * runs inside a SAVEPOINT so a helper that wraps its own writes (key
+   * creation, for example) composes with a caller's transaction instead of
+   * failing with "cannot start a transaction within a transaction".
+   */
   transaction<T>(work: () => T): T {
+    if (this.transactionDepth > 0) {
+      const savepoint = `dirgha_sp_${this.transactionDepth}`;
+      this.db.exec(`SAVEPOINT ${savepoint}`);
+      this.transactionDepth += 1;
+      try {
+        const result = work();
+        this.db.exec(`RELEASE ${savepoint}`);
+        return result;
+      } catch (error) {
+        try {
+          this.db.exec(`ROLLBACK TO ${savepoint}`);
+          this.db.exec(`RELEASE ${savepoint}`);
+        } catch {
+          // savepoint already released
+        }
+        throw error;
+      } finally {
+        this.transactionDepth -= 1;
+      }
+    }
     this.db.exec("BEGIN IMMEDIATE");
+    this.transactionDepth = 1;
     try {
       const result = work();
       this.db.exec("COMMIT");
@@ -1077,6 +1112,8 @@ export class Repository {
         // transaction already closed
       }
       throw error;
+    } finally {
+      this.transactionDepth = 0;
     }
   }
 
@@ -4339,4 +4376,557 @@ export class Repository {
       ranAt: str(row.ran_at),
     }));
   }
+  // ── workspace signing key versions ───────────────────────────────────────
+  listWorkspaceKeyVersions(workspaceId: string): WorkspaceKeyVersionRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM workspace_key_versions WHERE workspace_id = ? ORDER BY version ASC")
+      .all(workspaceId) as Row[];
+    return rows.map(toKeyVersion);
+  }
+
+  workspaceKeyVersionById(id: string): WorkspaceKeyVersionRow | undefined {
+    const row = this.db.prepare("SELECT * FROM workspace_key_versions WHERE id = ?").get(id) as Row | undefined;
+    return row ? toKeyVersion(row) : undefined;
+  }
+
+  workspaceKeyVersionByFingerprint(workspaceId: string, fingerprint: string): WorkspaceKeyVersionRow | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM workspace_key_versions WHERE workspace_id = ? AND key_fingerprint = ?")
+      .get(workspaceId, fingerprint) as Row | undefined;
+    return row ? toKeyVersion(row) : undefined;
+  }
+
+  nextWorkspaceKeyVersion(workspaceId: string): number {
+    const row = this.db
+      .prepare("SELECT COALESCE(MAX(version), 0) AS max_version FROM workspace_key_versions WHERE workspace_id = ?")
+      .get(workspaceId) as Row | undefined;
+    return num(row?.max_version) + 1;
+  }
+
+  insertWorkspaceKeyVersion(input: {
+    id: string;
+    workspaceId: string;
+    version: number;
+    publicKeyPem: string;
+    privateKeyCiphertext: string;
+    keyFingerprint: string;
+    algorithm: string;
+    custody: string;
+    status: "active" | "retired" | "revoked";
+    createdAt: string;
+  }): WorkspaceKeyVersionRow {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_key_versions
+           (id, workspace_id, version, public_key_pem, private_key_ciphertext, key_fingerprint, algorithm, custody, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.version,
+        input.publicKeyPem,
+        input.privateKeyCiphertext,
+        input.keyFingerprint,
+        input.algorithm,
+        input.custody,
+        input.status,
+        input.createdAt,
+      );
+    return this.workspaceKeyVersionById(input.id) as WorkspaceKeyVersionRow;
+  }
+
+  retireWorkspaceKeyVersion(workspaceId: string, id: string, at: string): boolean {
+    const result = this.db
+      .prepare(
+        "UPDATE workspace_key_versions SET status = 'retired', retired_at = ? WHERE workspace_id = ? AND id = ? AND status = 'active'",
+      )
+      .run(at, workspaceId, id);
+    return Number(result.changes) > 0;
+  }
+
+  revokeWorkspaceKeyVersion(workspaceId: string, id: string, at: string): boolean {
+    const result = this.db
+      .prepare(
+        "UPDATE workspace_key_versions SET status = 'revoked', revoked_at = ? WHERE workspace_id = ? AND id = ? AND status = 'retired'",
+      )
+      .run(at, workspaceId, id);
+    return Number(result.changes) > 0;
+  }
+
+  /**
+   * Re-encrypt every sealed workspace key with `rewrap` in one transaction.
+   * Both the active-key pointer and the version history are rewritten so the
+   * two never disagree about the ciphertext under a fingerprint.
+   */
+  rewrapWorkspaceKeyCiphertexts(rewrap: (ciphertext: string) => string): number {
+    return this.transaction(() => {
+      // One old ciphertext maps to one new ciphertext, so the active pointer
+      // and its version row stay byte-identical after the rewrap.
+      const memo = new Map<string, string>();
+      const rewrapOnce = (ciphertext: string): string => {
+        const cached = memo.get(ciphertext);
+        if (cached !== undefined) return cached;
+        const next = rewrap(ciphertext);
+        memo.set(ciphertext, next);
+        return next;
+      };
+      const versions = this.db
+        .prepare("SELECT id, private_key_ciphertext FROM workspace_key_versions")
+        .all() as Row[];
+      const updateVersion = this.db.prepare(
+        "UPDATE workspace_key_versions SET private_key_ciphertext = ? WHERE id = ?",
+      );
+      let updated = 0;
+      for (const row of versions) {
+        const next = rewrapOnce(str(row.private_key_ciphertext));
+        if (next !== str(row.private_key_ciphertext)) {
+          updateVersion.run(next, str(row.id));
+          updated += 1;
+        }
+      }
+      const keys = this.db.prepare("SELECT workspace_id, private_key_ciphertext FROM workspace_keys").all() as Row[];
+      const updateKey = this.db.prepare(
+        "UPDATE workspace_keys SET private_key_ciphertext = ? WHERE workspace_id = ?",
+      );
+      for (const row of keys) {
+        const next = rewrapOnce(str(row.private_key_ciphertext));
+        if (next !== str(row.private_key_ciphertext)) {
+          updateKey.run(next, str(row.workspace_id));
+        }
+      }
+      return updated;
+    });
+  }
+
+  // ── SIEM export ──────────────────────────────────────────────────────────
+  siemConfig(workspaceId: string): SiemConfigRow | undefined {
+    const row = this.db.prepare("SELECT * FROM siem_configs WHERE workspace_id = ?").get(workspaceId) as
+      | Row
+      | undefined;
+    return row ? toSiemConfig(row) : undefined;
+  }
+
+  upsertSiemConfig(input: SiemConfigRow): SiemConfigRow {
+    this.db
+      .prepare(
+        `INSERT INTO siem_configs
+           (workspace_id, enabled, sink_type, format, url, host, port, transport, secret_ciphertext, batch_size, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(workspace_id) DO UPDATE SET
+           enabled = excluded.enabled,
+           sink_type = excluded.sink_type,
+           format = excluded.format,
+           url = excluded.url,
+           host = excluded.host,
+           port = excluded.port,
+           transport = excluded.transport,
+           secret_ciphertext = excluded.secret_ciphertext,
+           batch_size = excluded.batch_size,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        input.workspaceId,
+        input.enabled ? 1 : 0,
+        input.sinkType,
+        input.format,
+        input.url,
+        input.host,
+        input.port,
+        input.transport,
+        input.secretCiphertext,
+        input.batchSize,
+        input.updatedBy,
+        input.updatedAt,
+      );
+    return this.siemConfig(input.workspaceId) as SiemConfigRow;
+  }
+
+  deleteSiemConfig(workspaceId: string): boolean {
+    const result = this.db.prepare("DELETE FROM siem_configs WHERE workspace_id = ?").run(workspaceId);
+    return Number(result.changes) > 0;
+  }
+
+  listEnabledSiemConfigs(): SiemConfigRow[] {
+    const rows = this.db.prepare("SELECT * FROM siem_configs WHERE enabled = 1 ORDER BY workspace_id ASC").all() as Row[];
+    return rows.map(toSiemConfig);
+  }
+
+  siemCheckpoint(workspaceId: string): SiemCheckpointRow {
+    const row = this.db.prepare("SELECT * FROM siem_checkpoints WHERE workspace_id = ?").get(workspaceId) as
+      | Row
+      | undefined;
+    if (!row) {
+      return {
+        workspaceId,
+        lastRowid: 0,
+        lastSequence: 0,
+        lastEventId: null,
+        lastDigest: null,
+        consecutiveFailures: 0,
+        lastError: null,
+        lastDeliveryAt: null,
+        updatedAt: "",
+      };
+    }
+    return toSiemCheckpoint(row);
+  }
+
+  saveSiemCheckpoint(input: SiemCheckpointRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO siem_checkpoints
+           (workspace_id, last_rowid, last_sequence, last_event_id, last_digest, consecutive_failures, last_error, last_delivery_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(workspace_id) DO UPDATE SET
+           last_rowid = excluded.last_rowid,
+           last_sequence = excluded.last_sequence,
+           last_event_id = excluded.last_event_id,
+           last_digest = excluded.last_digest,
+           consecutive_failures = excluded.consecutive_failures,
+           last_error = excluded.last_error,
+           last_delivery_at = excluded.last_delivery_at,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        input.workspaceId,
+        Math.trunc(input.lastRowid),
+        Math.trunc(input.lastSequence),
+        input.lastEventId,
+        input.lastDigest,
+        Math.trunc(input.consecutiveFailures),
+        input.lastError,
+        input.lastDeliveryAt,
+        input.updatedAt,
+      );
+  }
+
+  recordSiemFailure(workspaceId: string, error: string, at: string): number {
+    const current = this.siemCheckpoint(workspaceId);
+    const failures = current.consecutiveFailures + 1;
+    this.saveSiemCheckpoint({ ...current, consecutiveFailures: failures, lastError: error.slice(0, 500), updatedAt: at });
+    return failures;
+  }
+
+  listEventsAfterRowid(workspaceId: string, afterRowid: number, limit: number): Array<EventRow & { rowid: number }> {
+    const rows = this.db
+      .prepare(
+        "SELECT rowid AS event_rowid, * FROM events WHERE workspace_id = ? AND rowid > ? ORDER BY rowid ASC LIMIT ?",
+      )
+      .all(workspaceId, Math.trunc(afterRowid), Math.trunc(limit)) as Row[];
+    return rows.map((row) => ({
+      id: str(row.id),
+      workspaceId: str(row.workspace_id),
+      type: str(row.type),
+      payloadJson: str(row.payload_json),
+      createdAt: str(row.created_at),
+      rowid: num(row.event_rowid),
+    }));
+  }
+
+  countEventsAfterRowid(workspaceId: string, afterRowid: number): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS total FROM events WHERE workspace_id = ? AND rowid > ?")
+      .get(workspaceId, Math.trunc(afterRowid)) as Row | undefined;
+    return num(row?.total);
+  }
+
+  insertSiemDeadLetter(input: {
+    id: string;
+    workspaceId: string;
+    sinkType: string;
+    format: string;
+    eventIds: string[];
+    payloadJson: string;
+    error: string;
+    attempts: number;
+    createdAt: string;
+  }): SiemDeadLetterRow {
+    this.db
+      .prepare(
+        `INSERT INTO siem_dead_letters
+           (id, workspace_id, sink_type, format, event_ids_json, payload_json, error, attempts, created_at, replayed_at, replay_count)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.sinkType,
+        input.format,
+        JSON.stringify(input.eventIds),
+        input.payloadJson,
+        input.error.slice(0, 500),
+        Math.trunc(input.attempts),
+        input.createdAt,
+      );
+    return this.siemDeadLetterById(input.id) as SiemDeadLetterRow;
+  }
+
+  siemDeadLetterById(id: string): SiemDeadLetterRow | undefined {
+    const row = this.db.prepare("SELECT * FROM siem_dead_letters WHERE id = ?").get(id) as Row | undefined;
+    return row ? toSiemDeadLetter(row) : undefined;
+  }
+
+  listSiemDeadLetters(workspaceId: string, limit = 100): SiemDeadLetterRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM siem_dead_letters WHERE workspace_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
+      .all(workspaceId, Math.min(Math.max(Math.trunc(limit), 1), 500)) as Row[];
+    return rows.map(toSiemDeadLetter);
+  }
+
+  markSiemDeadLetterReplayed(id: string, at: string): boolean {
+    const result = this.db
+      .prepare(
+        "UPDATE siem_dead_letters SET replayed_at = ?, replay_count = replay_count + 1 WHERE id = ?",
+      )
+      .run(at, id);
+    return Number(result.changes) > 0;
+  }
+
+  // ── per-workspace retention policy, legal hold and deletion receipts ─────
+  workspaceRetentionPolicy(workspaceId: string): WorkspaceRetentionPolicyRow | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM workspace_retention_policies WHERE workspace_id = ?")
+      .get(workspaceId) as Row | undefined;
+    return row ? toRetentionPolicy(row) : undefined;
+  }
+
+  upsertWorkspaceRetentionPolicy(input: WorkspaceRetentionPolicyRow): WorkspaceRetentionPolicyRow {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_retention_policies
+           (workspace_id, trace_retention_days, evidence_retention_days, run_retention_days, scan_retention_days,
+            desktop_retention_days, backup_retention_days, legal_hold, legal_hold_reason, legal_hold_set_by,
+            legal_hold_set_at, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(workspace_id) DO UPDATE SET
+           trace_retention_days = excluded.trace_retention_days,
+           evidence_retention_days = excluded.evidence_retention_days,
+           run_retention_days = excluded.run_retention_days,
+           scan_retention_days = excluded.scan_retention_days,
+           desktop_retention_days = excluded.desktop_retention_days,
+           backup_retention_days = excluded.backup_retention_days,
+           legal_hold = excluded.legal_hold,
+           legal_hold_reason = excluded.legal_hold_reason,
+           legal_hold_set_by = excluded.legal_hold_set_by,
+           legal_hold_set_at = excluded.legal_hold_set_at,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        input.workspaceId,
+        Math.trunc(input.traceRetentionDays),
+        Math.trunc(input.evidenceRetentionDays),
+        Math.trunc(input.runRetentionDays),
+        Math.trunc(input.scanRetentionDays),
+        Math.trunc(input.desktopRetentionDays),
+        Math.trunc(input.backupRetentionDays),
+        input.legalHold ? 1 : 0,
+        input.legalHoldReason,
+        input.legalHoldSetBy,
+        input.legalHoldSetAt,
+        input.updatedBy,
+        input.updatedAt,
+      );
+    return this.workspaceRetentionPolicy(input.workspaceId) as WorkspaceRetentionPolicyRow;
+  }
+
+  listWorkspacesWithRetentionPolicy(): WorkspaceRetentionPolicyRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM workspace_retention_policies ORDER BY workspace_id ASC")
+      .all() as Row[];
+    return rows.map(toRetentionPolicy);
+  }
+
+  insertDeletionReceipt(input: DeletionReceiptRow): DeletionReceiptRow {
+    this.db
+      .prepare(
+        `INSERT INTO deletion_receipts
+           (id, workspace_id, policy_json, cutoffs_json, deleted_json, total_deleted, digest, signature,
+            signer_fingerprint, restore_expiry_at, purged_at, purged_by, source, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.policyJson,
+        input.cutoffsJson,
+        input.deletedJson,
+        Math.trunc(input.totalDeleted),
+        input.digest,
+        input.signature,
+        input.signerFingerprint,
+        input.restoreExpiryAt,
+        input.purgedAt,
+        input.purgedBy,
+        input.source,
+        input.createdAt,
+      );
+    return this.deletionReceiptById(input.workspaceId, input.id) as DeletionReceiptRow;
+  }
+
+  deletionReceiptById(workspaceId: string, id: string): DeletionReceiptRow | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM deletion_receipts WHERE workspace_id = ? AND id = ?")
+      .get(workspaceId, id) as Row | undefined;
+    return row ? toDeletionReceipt(row) : undefined;
+  }
+
+  listDeletionReceipts(workspaceId: string, limit = 100): DeletionReceiptRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM deletion_receipts WHERE workspace_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
+      .all(workspaceId, Math.min(Math.max(Math.trunc(limit), 1), 500)) as Row[];
+    return rows.map(toDeletionReceipt);
+  }
+
+  countWorkspaceRowsOlderThan(table: WorkspacePurgeTable, workspaceId: string, cutoffIso: string): number {
+    const safe = assertPurgeTable(table);
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS total FROM ${safe} WHERE workspace_id = ? AND created_at <= ?`)
+      .get(workspaceId, cutoffIso) as Row | undefined;
+    return num(row?.total);
+  }
+
+  purgeWorkspaceRowsOlderThan(
+    table: WorkspacePurgeTable,
+    workspaceId: string,
+    cutoffIso: string,
+    limit: number,
+  ): number {
+    const safe = assertPurgeTable(table);
+    const result = this.db
+      .prepare(
+        `DELETE FROM ${safe} WHERE rowid IN (
+           SELECT rowid FROM ${safe} WHERE workspace_id = ? AND created_at <= ? ORDER BY created_at ASC LIMIT ?
+         )`,
+      )
+      .run(workspaceId, cutoffIso, Math.trunc(limit));
+    return Number(result.changes);
+  }
+
+}
+
+export type WorkspacePurgeTable = "traces" | "evidence_bundles" | "run_records" | "scans" | "desktop_evidence";
+
+const WORKSPACE_PURGE_TABLES: ReadonlySet<string> = new Set<WorkspacePurgeTable>([
+  "traces",
+  "evidence_bundles",
+  "run_records",
+  "scans",
+  "desktop_evidence",
+]);
+
+/** Table names are interpolated into SQL, so only the allow-listed five pass. */
+function assertPurgeTable(table: WorkspacePurgeTable): WorkspacePurgeTable {
+  if (!WORKSPACE_PURGE_TABLES.has(table)) throw new Error(`unsupported purge table: ${String(table)}`);
+  return table;
+}
+
+function toKeyVersion(row: Row): WorkspaceKeyVersionRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    version: num(row.version),
+    publicKeyPem: str(row.public_key_pem),
+    privateKeyCiphertext: str(row.private_key_ciphertext),
+    keyFingerprint: str(row.key_fingerprint),
+    algorithm: str(row.algorithm),
+    custody: str(row.custody),
+    status: str(row.status) as WorkspaceKeyVersionRow["status"],
+    createdAt: str(row.created_at),
+    retiredAt: nullableStr(row.retired_at),
+    revokedAt: nullableStr(row.revoked_at),
+  };
+}
+
+function toSiemConfig(row: Row): SiemConfigRow {
+  return {
+    workspaceId: str(row.workspace_id),
+    enabled: num(row.enabled) === 1,
+    sinkType: str(row.sink_type) as SiemConfigRow["sinkType"],
+    format: str(row.format) as SiemConfigRow["format"],
+    url: nullableStr(row.url),
+    host: nullableStr(row.host),
+    port: row.port === null || row.port === undefined ? null : num(row.port),
+    transport: nullableStr(row.transport) as SiemConfigRow["transport"],
+    secretCiphertext: nullableStr(row.secret_ciphertext),
+    batchSize: num(row.batch_size),
+    updatedBy: str(row.updated_by),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toSiemCheckpoint(row: Row): SiemCheckpointRow {
+  return {
+    workspaceId: str(row.workspace_id),
+    lastRowid: num(row.last_rowid),
+    lastSequence: num(row.last_sequence),
+    lastEventId: nullableStr(row.last_event_id),
+    lastDigest: nullableStr(row.last_digest),
+    consecutiveFailures: num(row.consecutive_failures),
+    lastError: nullableStr(row.last_error),
+    lastDeliveryAt: nullableStr(row.last_delivery_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toSiemDeadLetter(row: Row): SiemDeadLetterRow {
+  let eventIds: string[] = [];
+  try {
+    const parsed: unknown = JSON.parse(str(row.event_ids_json));
+    if (Array.isArray(parsed)) eventIds = parsed.filter((entry): entry is string => typeof entry === "string");
+  } catch {
+    eventIds = [];
+  }
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    sinkType: str(row.sink_type),
+    format: str(row.format),
+    eventIds,
+    payloadJson: str(row.payload_json),
+    error: str(row.error),
+    attempts: num(row.attempts),
+    createdAt: str(row.created_at),
+    replayedAt: nullableStr(row.replayed_at),
+    replayCount: num(row.replay_count),
+  };
+}
+
+function toRetentionPolicy(row: Row): WorkspaceRetentionPolicyRow {
+  return {
+    workspaceId: str(row.workspace_id),
+    traceRetentionDays: num(row.trace_retention_days),
+    evidenceRetentionDays: num(row.evidence_retention_days),
+    runRetentionDays: num(row.run_retention_days),
+    scanRetentionDays: num(row.scan_retention_days),
+    desktopRetentionDays: num(row.desktop_retention_days),
+    backupRetentionDays: num(row.backup_retention_days),
+    legalHold: num(row.legal_hold) === 1,
+    legalHoldReason: nullableStr(row.legal_hold_reason),
+    legalHoldSetBy: nullableStr(row.legal_hold_set_by),
+    legalHoldSetAt: nullableStr(row.legal_hold_set_at),
+    updatedBy: str(row.updated_by),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function toDeletionReceipt(row: Row): DeletionReceiptRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    policyJson: str(row.policy_json),
+    cutoffsJson: str(row.cutoffs_json),
+    deletedJson: str(row.deleted_json),
+    totalDeleted: num(row.total_deleted),
+    digest: str(row.digest),
+    signature: nullableStr(row.signature),
+    signerFingerprint: nullableStr(row.signer_fingerprint),
+    restoreExpiryAt: str(row.restore_expiry_at),
+    purgedAt: str(row.purged_at),
+    purgedBy: str(row.purged_by),
+    source: str(row.source) as DeletionReceiptRow["source"],
+    createdAt: str(row.created_at),
+  };
 }

@@ -10,13 +10,18 @@ import { deployEnvIssues, formatDeployEnvIssues, EXIT_CONFIG } from "./deploy/en
 import { startBillingReconciliationScheduler } from "./billing/scheduler.ts";
 import { startAutomationScheduler } from "./automations/store.ts";
 import { startRetentionScheduler } from "./retention/service.ts";
+import { startSiemScheduler } from "./siem/exporter.ts";
+import { withResolvedMasterKey } from "./kms/master-key.ts";
 
 export interface RunningServer {
   url: string;
   close(): Promise<void>;
 }
 
-export async function startServer(config: AppConfig = loadConfig()): Promise<RunningServer> {
+export async function startServer(initialConfig: AppConfig = loadConfig()): Promise<RunningServer> {
+  // With KMS configured the master key is unwrapped through the KMS here; a
+  // KMS failure throws and the process refuses to start (fail closed).
+  const config = await withResolvedMasterKey(initialConfig);
   const repo = new Repository(config.dbPath);
   const events = new EventBus();
   // With WebAuthn enabled a `webauthn` proof is verified by the in-tree
@@ -56,12 +61,15 @@ export async function startServer(config: AppConfig = loadConfig()): Promise<Run
   // Automatic retention sweep for expired approvals, rotated audit exports and
   // closed rate-limit windows. Off when DIRGHA_RETENTION_INTERVAL_MS=0.
   const retention = startRetentionScheduler(app.ctx);
+  // SIEM export flush for every enabled workspace sink. Off when
+  // DIRGHA_SIEM_INTERVAL_MS=0; manual flush routes still work.
+  const siem = startSiemScheduler(app.ctx);
   process.stdout.write(
     `dirgha control plane listening on ${url} (db: ${config.dbPath}, master key: ${
-      config.masterKey ? "configured" : "NOT configured - policy signing will refuse"
+      config.masterKey ? (config.kms ? "configured (KMS envelope)" : "configured") : "NOT configured - policy signing will refuse"
     }, billing reconciliation: ${reconciliation ? `every ${reconciliation.intervalMs}ms` : "off"}, automations: ${
       automations ? `every ${automations.intervalMs}ms` : "off"
-    })\n`,
+    }, siem: ${siem ? `every ${siem.intervalMs}ms` : "off"})\n`,
   );
 
   return {
@@ -69,6 +77,7 @@ export async function startServer(config: AppConfig = loadConfig()): Promise<Run
     async close() {
       automations?.stop();
       retention?.stop();
+      siem?.stop();
       reconciliation?.stop();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       repo.close();
@@ -94,7 +103,14 @@ if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}` || proc
     process.exit(EXIT_CONFIG);
   }
 
-  const running = await startServer(config);
+  let running: RunningServer;
+  try {
+    running = await startServer(config);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`dirgha-control-plane: startup error: ${message}\n`);
+    process.exit(EXIT_CONFIG);
+  }
   const shutdown = async (): Promise<void> => {
     await running.close();
     process.exit(0);

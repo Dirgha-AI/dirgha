@@ -2183,6 +2183,135 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS saml_assertions_expiry_idx ON saml_assertions(expires_at);
   `,
+  `
+  -- ENT-INTEGRATIONS wave 1: key versions, passkey login challenges, SIEM
+  -- export state and per-workspace retention/purge. Additive and forward-only.
+
+  -- Versioned workspace signing keys. \`workspace_keys\` stays the active-key
+  -- pointer; every key ever minted gets a row here so a retired key can still
+  -- verify the receipts it signed and a revoked key cannot. Existing keys are
+  -- backfilled as version 1.
+  CREATE TABLE IF NOT EXISTS workspace_key_versions (
+    id                     TEXT PRIMARY KEY,
+    workspace_id           TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    version                INTEGER NOT NULL,
+    public_key_pem         TEXT NOT NULL,
+    private_key_ciphertext TEXT NOT NULL,
+    key_fingerprint        TEXT NOT NULL,
+    algorithm              TEXT NOT NULL,
+    custody                TEXT NOT NULL DEFAULT 'local',
+    status                 TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired','revoked')),
+    created_at             TEXT NOT NULL,
+    retired_at             TEXT,
+    revoked_at             TEXT,
+    UNIQUE (workspace_id, version),
+    UNIQUE (workspace_id, key_fingerprint)
+  );
+  CREATE INDEX IF NOT EXISTS workspace_key_versions_workspace_idx
+    ON workspace_key_versions(workspace_id, status, version);
+  INSERT OR IGNORE INTO workspace_key_versions
+    (id, workspace_id, version, public_key_pem, private_key_ciphertext, key_fingerprint, algorithm, custody, status, created_at)
+  SELECT 'wkv_' || workspace_id, workspace_id, 1, public_key_pem, private_key_ciphertext, key_fingerprint, algorithm, 'local', 'active', created_at
+  FROM workspace_keys;
+
+  -- Passkey sign-in challenges: \`login\` joins \`register\` and \`step_up\`, and a
+  -- login challenge may be unbound (discoverable credential) so \`user_id\` is
+  -- nullable. Rebuild the table; existing rows are preserved.
+  CREATE TABLE webauthn_challenges_v2 (
+    token_hash TEXT PRIMARY KEY,
+    user_id    TEXT,
+    purpose    TEXT NOT NULL CHECK (purpose IN ('register','step_up','login')),
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  INSERT INTO webauthn_challenges_v2 (token_hash, user_id, purpose, expires_at, created_at)
+    SELECT token_hash, user_id, purpose, expires_at, created_at FROM webauthn_challenges;
+  DROP TABLE webauthn_challenges;
+  ALTER TABLE webauthn_challenges_v2 RENAME TO webauthn_challenges;
+  CREATE INDEX IF NOT EXISTS webauthn_challenges_expires_idx ON webauthn_challenges(expires_at);
+  CREATE INDEX IF NOT EXISTS webauthn_challenges_user_idx ON webauthn_challenges(user_id);
+
+  -- SIEM export: one sink configuration per workspace, a replay-safe
+  -- checkpoint (rowid of the last acknowledged event), and a dead-letter
+  -- queue for batches the destination permanently refused.
+  CREATE TABLE IF NOT EXISTS siem_configs (
+    workspace_id      TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+    enabled           INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+    sink_type         TEXT NOT NULL CHECK (sink_type IN ('webhook','syslog')),
+    format            TEXT NOT NULL DEFAULT 'json' CHECK (format IN ('json','cef')),
+    url               TEXT,
+    host              TEXT,
+    port              INTEGER,
+    transport         TEXT CHECK (transport IS NULL OR transport IN ('tcp','udp','tls')),
+    secret_ciphertext TEXT,
+    batch_size        INTEGER NOT NULL DEFAULT 100,
+    updated_by        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS siem_checkpoints (
+    workspace_id         TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+    last_rowid           INTEGER NOT NULL DEFAULT 0,
+    last_sequence        INTEGER NOT NULL DEFAULT 0,
+    last_event_id        TEXT,
+    last_digest          TEXT,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    last_error           TEXT,
+    last_delivery_at     TEXT,
+    updated_at           TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS siem_dead_letters (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    sink_type      TEXT NOT NULL,
+    format         TEXT NOT NULL,
+    event_ids_json TEXT NOT NULL,
+    payload_json   TEXT NOT NULL,
+    error          TEXT NOT NULL,
+    attempts       INTEGER NOT NULL,
+    created_at     TEXT NOT NULL,
+    replayed_at    TEXT,
+    replay_count   INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS siem_dead_letters_workspace_idx
+    ON siem_dead_letters(workspace_id, created_at DESC);
+
+  -- Per-workspace TTL retention policy, legal hold and signed deletion
+  -- receipts. A purge deletes only rows older than the policy cutoff, never
+  -- while a legal hold is active, and records what it removed.
+  CREATE TABLE IF NOT EXISTS workspace_retention_policies (
+    workspace_id            TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+    trace_retention_days    INTEGER NOT NULL,
+    evidence_retention_days INTEGER NOT NULL,
+    run_retention_days      INTEGER NOT NULL,
+    scan_retention_days     INTEGER NOT NULL,
+    desktop_retention_days  INTEGER NOT NULL,
+    backup_retention_days   INTEGER NOT NULL,
+    legal_hold              INTEGER NOT NULL DEFAULT 0 CHECK (legal_hold IN (0,1)),
+    legal_hold_reason       TEXT,
+    legal_hold_set_by       TEXT,
+    legal_hold_set_at       TEXT,
+    updated_by              TEXT NOT NULL,
+    updated_at              TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS deletion_receipts (
+    id                  TEXT PRIMARY KEY,
+    workspace_id        TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    policy_json         TEXT NOT NULL,
+    cutoffs_json        TEXT NOT NULL,
+    deleted_json        TEXT NOT NULL,
+    total_deleted       INTEGER NOT NULL,
+    digest              TEXT NOT NULL,
+    signature           TEXT,
+    signer_fingerprint  TEXT,
+    restore_expiry_at   TEXT NOT NULL,
+    purged_at           TEXT NOT NULL,
+    purged_by           TEXT NOT NULL,
+    source              TEXT NOT NULL DEFAULT 'primary' CHECK (source IN ('primary','restored_backup')),
+    created_at          TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS deletion_receipts_workspace_idx
+    ON deletion_receipts(workspace_id, created_at DESC);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

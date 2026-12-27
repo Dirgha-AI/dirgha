@@ -427,6 +427,78 @@
   handler for the Linear Agent webhook receiver. Docs: `docs/work-items.md`.
   Tests: `src/work/__tests__/linear-like.test.ts` and
   `src/cli/subcommands/__tests__/work-linear.test.ts` (22 tests, offline).
+- **Control plane: SIEM export, per-workspace TTL retention/purge, versioned
+  signing keys with KMS/HSM custody, and passkey sign-in (ENT-INTEGRATIONS
+  wave 1).**
+  - **SIEM export** (`packages/control-plane/src/siem/`): one sink per workspace
+    (`GET/PUT/DELETE /api/v1/workspaces/:id/siem`) — HTTPS webhook (JSON or
+    CEF, optional HMAC-SHA256 signature over the exact body) or RFC 5424 syslog
+    over TCP, UDP or TLS (JSON or CEF, octet-counted framing). Every event is a
+    `dirgha.siem.event.v1` envelope with correlation ids, classification
+    (approval requested/approved/denied/expired/cancelled/applied, trace
+    ingest and `trace.tamper_detected`, evidence/scan ingest, policy signing,
+    auth lockout unlock, passkey login/revocation, key rotation/revocation,
+    retention purge/policy/legal hold, SIEM configuration), a redaction
+    contract (`dirgha.redaction.v1`: secret-shaped keys and raw restricted
+    inputs replaced with `[redacted]`, long strings truncated) and a
+    per-workspace integrity digest chain. Delivery is replay-safe: a checkpoint
+    on the last acknowledged event, retry on network/429/5xx with identical
+    ids/sequences/digests, dead-letter queue with admin replay after permanent
+    4xx or `DIRGHA_SIEM_MAX_ATTEMPTS` failures, and a periodic flush scheduler
+    (`DIRGHA_SIEM_INTERVAL_MS`). Endpoints: `POST …/siem/flush`, `POST
+    …/siem/test`, `GET …/siem/dead-letters`, `POST
+    …/siem/dead-letters/:id/replay`. Tests:
+    `packages/control-plane/test/siem-export.test.ts` (real HTTP webhook
+    receiver, real TCP and UDP syslog receivers, outage/recovery with no loss
+    or duplicates, dead-letter replay, CEF and RFC 5424 parsing, redaction).
+  - **Per-workspace TTL retention/purge** (`packages/control-plane/src/retention/`):
+    `GET/PUT /api/v1/workspaces/:id/retention` sets TTL days for traces,
+    evidence bundles, run records, scans and desktop evidence (0 = keep
+    forever) plus `backupRetentionDays`; `POST …/retention/legal-hold` blocks
+    purge with `409 legal_hold_active`; `POST …/retention/preview` and
+    `{ dryRun: true }` delete nothing; `POST …/retention/purge` deletes only
+    rows older than the cutoff in bounded batches, journals every batch in
+    `retention_journal`, and writes a signed `dirgha.deletion-receipt.v1`
+    receipt (digest, Ed25519 signature when a workspace key exists, per-table
+    counts, `restoreExpiryAt`); `GET …/retention/receipts[/:id]` returns the
+    receipt with a fresh verification verdict. The retention scheduler purges
+    every workspace with a policy on each tick (legal holds skipped), and a
+    restored backup copy is purged by the same engine with `source:
+    "restored_backup"`. Tests:
+    `packages/control-plane/test/retention-purge.test.ts`.
+  - **Versioned signing keys, rotation and KMS/HSM custody**
+    (`packages/control-plane/src/kms/`, `src/policies/keys.ts`):
+    `workspace_key_versions` keeps every key ever minted (`active` → `retired`
+    → `revoked`); `GET /api/v1/workspaces/:id/keys`,
+    `POST …/keys/rotate` (old receipts keep verifying against the retired key,
+    new writes use the new fingerprint) and `POST …/keys/:keyId/revoke`
+    (retired keys only; revoked keys fail closed with `signer_key_revoked`).
+    With `DIRGHA_KMS_PROVIDER=aws-kms` the master key is stored wrapped by a
+    KMS/HSM CMK (`DIRGHA_MASTER_KEY_CIPHERTEXT`) and unwrapped at startup via
+    the AWS KMS JSON 1.1 API with SigV4; a KMS outage refuses startup.
+    `rotateMasterKey` re-wraps every sealed workspace key in one transaction
+    and wraps the new master key under the CMK. Runbook:
+    `docs/security/KEY-CUSTODY.md`. Tests:
+    `packages/control-plane/test/kms-rotation.test.ts` (fake KMS over loopback
+    HTTP, rotation drill, revocation, master-key rewrap, audit export across
+    rotation).
+  - **Passkey sign-in (WebAuthn)** (`packages/control-plane/src/auth/webauthn.ts`):
+    `POST /api/v1/auth/webauthn/login/options` (optional `email` binds the
+    challenge and names `allowCredentials`; no email uses a discoverable
+    credential) and `POST /api/v1/auth/webauthn/login/verify` issue the same
+    session cookie + CSRF token as password login, mark the last login, clear
+    the email lockout bucket and append `auth.passkey.login` to the user's
+    workspaces. Failures are `401 passkey_login_failed` with a named reason and
+    count toward the login lockout buckets (IP always, email when bound).
+    `DELETE /api/v1/auth/webauthn/credentials[/:id]` revokes one or all
+    passkeys (recovery via password + TOTP login and re-enrolment). Tests:
+    `packages/control-plane/test/passkey-login.test.ts` (real P-256
+    assertions, refusals, lockout, recovery, revocation).
+  - Docs: `packages/control-plane/README.md` (new sections and env table),
+    `docs/security/KEY-CUSTODY.md`, `docs/security/QUESTIONNAIRE.md` rows
+    7/9/10/11/13, `docs/KNOWN-LIMITS.md`; the four new suites join
+    `npm run test:security` and the CI security-gate pin.
+
 - **Desktop: one-click local model setup (hardware check, runtime detection,
   download, default model).** The Models settings page now opens with a
   "Run a model on this computer" card. Native Tauri commands

@@ -21,6 +21,8 @@ import {
   RETENTION_MAX_DAYS as APP_RETENTION_MAX_DAYS,
   type RetentionConfig,
 } from "./retention/config.ts";
+import { loadKmsConfig, type KmsConfig } from "./kms/config.ts";
+import { loadSiemConfig, type SiemRuntimeConfig } from "./siem/config.ts";
 import type { BillingProviderId } from "./types.ts";
 
 export type OAuthProviderId = "github" | "google";
@@ -223,6 +225,13 @@ export interface AppConfig {
    * historic server-signed vote path (`DIRGHA_APPROVAL_APPROVER_RING` unset).
    */
   approvalApproverRing?: ApprovalApproverKey[];
+  /**
+   * KMS/HSM envelope-key custody. When set, the master key is unwrapped from
+   * `wrappedMasterKey` through the KMS at startup; off when undefined.
+   */
+  kms?: KmsConfig;
+  /** SIEM exporter runtime knobs (scheduler period, batch size, retries). */
+  siem?: SiemRuntimeConfig;
 }
 
 /** One registered approver key; the same shape the local store accepts. */
@@ -647,6 +656,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       requireUserVerification: env.DIRGHA_WEBAUTHN_REQUIRE_USER_VERIFICATION !== "0",
     },
     approvalApproverRing: approvalApproverRing(env.DIRGHA_APPROVAL_APPROVER_RING),
+    kms: loadKmsConfig(env),
+    siem: loadSiemConfig(env),
     pilot: {
       workspaceId: strFromEnv(env.DIRGHA_PILOT_WORKSPACE_ID),
       intakeLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_LIMIT, 5),

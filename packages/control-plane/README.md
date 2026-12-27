@@ -66,6 +66,18 @@ summary — skips are counted separately, never silently absorbed into passes.
 | `HOST` | `127.0.0.1` | Bind address. Keep it loopback for a local install. |
 | `DIRGHA_DB_PATH` | `data/control-plane.sqlite` | SQLite file. WAL mode, foreign keys on. |
 | `DIRGHA_MASTER_KEY` | *(none)* | AES-256-GCM key that encrypts workspace Ed25519 private keys at rest. Accepts 64 hex chars or base64 for 32 bytes; any other string is SHA-256 derived. **Without it, policy signing refuses with `503 master_key_unconfigured`.** |
+| `DIRGHA_KMS_PROVIDER` | *(none)* | Set to `aws-kms` to unwrap the master key through a KMS/HSM instead of reading it in plaintext. Any other value is a startup refusal. |
+| `DIRGHA_KMS_ENDPOINT` | *(required with KMS)* | KMS API endpoint (`https://kms.<region>.amazonaws.com` or a local proxy). |
+| `DIRGHA_KMS_KEY_ID` | *(required with KMS)* | Symmetric CMK id, key id or ARN that wraps the master key. |
+| `DIRGHA_KMS_REGION` | `us-east-1` | Region used for SigV4 signing. |
+| `DIRGHA_MASTER_KEY_CIPHERTEXT` | *(none)* | Base64 KMS ciphertext blob of the wrapped master key; unwrapped once at startup. A KMS outage refuses startup (no plaintext fallback). |
+| `DIRGHA_KMS_ACCESS_KEY_ID` / `DIRGHA_KMS_SECRET_ACCESS_KEY` / `DIRGHA_KMS_SESSION_TOKEN` | *(none)* | Optional SigV4 credentials (set id + secret together). Omit when the endpoint needs no credentials (local proxy). |
+| `DIRGHA_KMS_TIMEOUT_MS` | `5000` | Per-request KMS timeout (100–60000 ms). |
+| `DIRGHA_SIEM_INTERVAL_MS` | `60000` | SIEM flush period; `0` disables the timer (manual flush still works). |
+| `DIRGHA_SIEM_BATCH_SIZE` | `100` | Default events per batch when a workspace sink omits `batchSize`. |
+| `DIRGHA_SIEM_MAX_ATTEMPTS` | `5` | Consecutive retryable failures before a batch is dead-lettered. |
+| `DIRGHA_SIEM_TIMEOUT_MS` | `5000` | Per-delivery timeout (100–60000 ms). |
+| `DIRGHA_SIEM_MAX_BATCHES_PER_RUN` | `20` | Upper bound on batches drained by one flush. |
 | `CORS_ORIGIN` | `http://localhost:5173` | The one origin allowed to call with credentials. |
 | `DIRGHA_SESSION_TTL_HOURS` | `168` | Session lifetime. |
 | `DIRGHA_APPROVAL_TTL_SECONDS` | `45` | Default S2 approval window (Ahimsa "silence = refusal"). |
@@ -345,6 +357,26 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | POST | `/api/v1/traces/verify` | any | Verify an uploaded bundle offline. |
 | GET | `/api/v1/traces?workspaceId=` | viewer | Ledger with valid/invalid counts. |
 | GET | `/api/v1/traces/export?workspaceId=` | admin | Audit bundle in JSON or NDJSON, with `x-dirgha-bundle-digest`. |
+| GET | `/api/v1/workspaces/:id/keys` | viewer | Active signing key plus every key version (public material only). |
+| POST | `/api/v1/workspaces/:id/keys/rotate` | admin | Retire the active key and mint a new version; old receipts keep verifying. |
+| POST | `/api/v1/workspaces/:id/keys/:keyId/revoke` | admin | Revoke a retired key version so its receipts fail closed. |
+| GET | `/api/v1/workspaces/:id/siem` | viewer | SIEM sink config (secret redacted) and export status. |
+| PUT | `/api/v1/workspaces/:id/siem` | admin | Configure the webhook or syslog sink (JSON or CEF). |
+| DELETE | `/api/v1/workspaces/:id/siem` | admin | Remove the SIEM sink. |
+| POST | `/api/v1/workspaces/:id/siem/flush` | admin | Flush pending events to the sink now. |
+| POST | `/api/v1/workspaces/:id/siem/test` | admin | Send one synthetic `siem.test` event through the sink. |
+| GET | `/api/v1/workspaces/:id/siem/dead-letters` | admin | List permanently refused batches. |
+| POST | `/api/v1/workspaces/:id/siem/dead-letters/:deadLetterId/replay` | admin | Re-deliver a dead-lettered batch. |
+| GET | `/api/v1/workspaces/:id/retention` | viewer | Effective retention policy, legal hold and eligible counts. |
+| PUT | `/api/v1/workspaces/:id/retention` | admin | Set per-workspace TTL days (0 = keep forever). |
+| POST | `/api/v1/workspaces/:id/retention/legal-hold` | admin | Place or lift a legal hold (reason required to place). |
+| POST | `/api/v1/workspaces/:id/retention/preview` | admin | Dry-run: cutoffs and eligible counts, deletes nothing. |
+| POST | `/api/v1/workspaces/:id/retention/purge` | admin | Run the TTL purge and write a signed deletion receipt. |
+| GET | `/api/v1/workspaces/:id/retention/receipts` | viewer | Deletion receipts with verification status. |
+| GET | `/api/v1/workspaces/:id/retention/receipts/:receiptId` | viewer | One deletion receipt with verification status. |
+| POST | `/api/v1/auth/webauthn/login/options` | — | Start a passkey sign-in (optional `email` to bind the challenge). |
+| POST | `/api/v1/auth/webauthn/login/verify` | — | Verify a passkey assertion and issue the session cookie + CSRF token. |
+| DELETE | `/api/v1/auth/webauthn/credentials` | session | Revoke every passkey on the account (recovery). |
 | GET | `/api/v1/traces/:id` | viewer | One bundle with entries and public key. |
 | POST | `/api/v1/scans/ingest` | approver | SARIF / CycloneDX / arniko JSON / OpenVEX / CSAF. |
 | GET | `/api/v1/scans?workspaceId=` | viewer | Findings grouped by the six evidence states. |
@@ -443,6 +475,153 @@ backup policy, as described above.
 Malformed retention configuration is refused at startup (`EXIT_CONFIG`), not
 silently converted to a different policy. `DIRGHA_RETENTION_INTERVAL_MS=0`
 disables the timer; a manual `runRetention` call still works.
+
+### Workspace retention and purge
+
+Each workspace can set its own TTL policy (`GET/PUT /api/v1/workspaces/:id/retention`):
+`traceRetentionDays`, `evidenceRetentionDays`, `runRetentionDays`,
+`scanRetentionDays`, `desktopRetentionDays` and `backupRetentionDays`
+(1–3650; `0` means keep forever for the five data tables; `backupRetentionDays`
+must be at least 1). Defaults are 365 / 365 / 180 / 180 / 180 / 35 days.
+
+- **Legal hold.** `POST …/retention/legal-hold` with `{ active: true, reason }`
+  blocks every purge for the workspace with `409 legal_hold_active` until an
+  admin lifts it. The reason, actor and timestamp are stored on the policy.
+- **Preview and dry run.** `POST …/retention/preview` and
+  `POST …/retention/purge` with `{ dryRun: true }` return cutoffs and eligible
+  counts per table and delete nothing.
+- **Purge.** `POST …/retention/purge` deletes rows whose `created_at` is at or
+  before the cutoff in `traces`, `evidence_bundles`, `run_records`, `scans` and
+  `desktop_evidence`, in bounded batches. Every batch is journaled in
+  `retention_journal` in the same transaction as the delete.
+- **Deletion receipt.** Each purge writes a `dirgha.deletion-receipt.v1` row
+  with the policy snapshot, cutoffs, per-table counts, a SHA-256 digest and —
+  when a workspace key is available — an Ed25519 signature. The receipt records
+  `restoreExpiryAt` (purge time + `backupRetentionDays`). `GET …/retention/receipts`
+  and `GET …/retention/receipts/:id` return the receipt with a fresh
+  verification verdict (`valid`, `digestValid`, `signatureValid`, `keyStatus`);
+  a tampered row fails with `digest_mismatch`.
+- **Restored backups.** Running the same purge against a restored database copy
+  with `{ source: "restored_backup" }` removes the resurrected rows and records
+  a second receipt marked `restored_backup`.
+- **Automated.** The retention scheduler runs the workspace purge for every
+  workspace with a stored policy on each tick (startup + `DIRGHA_RETENTION_INTERVAL_MS`),
+  skipping legal holds; the receipt's `purgedBy` is `system:scheduler`.
+
+What the workspace purge does **not** touch: append-only audit chains
+(`approval_audit`, `approval_votes`, `shared_project_audit`,
+`billing_reconciliation_audit`), billing orders, pilot records, users,
+policies, keys, SIEM state or the receipts themselves. Those remain governed by
+the global dead-row sweep above or by explicit tenant deletion.
+
+### SIEM export
+
+One sink per workspace (`PUT /api/v1/workspaces/:id/siem`):
+
+- **Webhook** — `{ type: "webhook", url, format: "json" | "cef", secret?, batchSize? }`.
+  HTTPS (or HTTP for a local collector); URLs with embedded credentials are
+  refused. `secret` is sealed with `DIRGHA_MASTER_KEY` and used to HMAC-SHA256
+  the exact body (`x-dirgha-signature: sha256=<hex>`); responses only ever say
+  `hasSecret`.
+- **Syslog** — `{ type: "syslog", host, port, transport: "tcp" | "udp" | "tls", format }`.
+  RFC 5424 messages (facility 13, severity mapped from the event severity,
+  structured data `[dirgha@32473 …]`), octet-counted framing on TCP/TLS and one
+  datagram per message on UDP.
+
+Every event is a `dirgha.siem.event.v1` envelope: `id`, per-workspace
+`sequence`, `type`, `category`, `action`, `outcome`, `severity` (0–10),
+`occurredAt`, `correlation` (`workspaceId`, `actorId`, `actorKind`, `runId`,
+`approvalId`, `incidentId`, `requestId`, `traceId`), `redaction`
+(`dirgha.redaction.v1` + `fieldsRedacted`) and `integrity` (`payloadDigest`,
+`prevDigest`, `digest`). The digest chains each exported event to the previous
+one, so a receiver can detect a dropped, reordered or edited event.
+
+Classification covers approval requested/approved/denied/expired/cancelled/
+applied, trace ingest and tamper detection (`trace.ingested` with
+`valid: false` → `trace.tamper_detected`, outcome `deny`, severity 8), evidence
+and scan ingest, policy signing, auth lockout unlock, passkey login/revocation,
+key rotation/revocation, retention purge/policy/legal hold and SIEM
+configuration. Unknown types export as `category: "other"`.
+
+Redaction is part of the schema: secret-shaped keys (`password`, `secret`,
+`token`, `authorization`, `cookie`, `csrf`, `apiKey`, `privateKey`,
+`credential`, `sessionId`, `totp`, `recoveryCode`, …) and raw restricted inputs
+(`input`, `inputJson`, `prompt`, `transcript`, `content`, `messages`, `env`,
+`stdout`, `stderr`, `command`, `args`, `diff`, `patch`, `code`, …) are replaced
+with `[redacted]` and named in `fieldsRedacted`; strings over 512 characters
+are truncated; depth, array length and key count are bounded.
+
+Delivery is replay-safe: the checkpoint is the `rowid` of the last acknowledged
+event plus the last sequence and chain digest. A retryable failure (network,
+timeout, 429, 5xx) leaves the checkpoint untouched and the next flush re-sends
+the identical batch (same ids, sequences and digests). A permanent 4xx or
+`DIRGHA_SIEM_MAX_ATTEMPTS` consecutive failures moves the batch to
+`siem_dead_letters` and advances the checkpoint so one poison batch cannot
+block the stream; `POST …/siem/dead-letters/:id/replay` re-delivers it. The
+scheduler flushes every enabled sink every `DIRGHA_SIEM_INTERVAL_MS` (default
+60 s; `0` disables the timer). Delivery is at-least-once: receivers should
+deduplicate on `id`/`sequence`.
+
+### Signing-key rotation and KMS/HSM custody
+
+`workspace_keys` remains the active-key pointer; `workspace_key_versions`
+keeps every key ever minted (`active` → `retired` → `revoked`).
+
+- `POST /api/v1/workspaces/:id/keys/rotate` retires the active version and
+  mints a new Ed25519 keypair. Receipts signed before the rotation still verify
+  against the retired public key (`verifyWithWorkspaceKeys` tries the active key
+  first, then retired keys, and resolves a named fingerprint to its version);
+  new writes use the new fingerprint.
+- `POST /api/v1/workspaces/:id/keys/:keyId/revoke` revokes a retired version so
+  its receipts fail closed with `signer_key_revoked`. The active key cannot be
+  revoked directly (`409 active_key_not_revocable`): rotate first.
+- **KMS/HSM envelope custody.** With `DIRGHA_KMS_PROVIDER=aws-kms` the master
+  key is stored wrapped by a KMS CMK (`DIRGHA_MASTER_KEY_CIPHERTEXT`) and
+  unwrapped through KMS `Decrypt` at startup; workspace keys stay sealed under
+  it. Requests use the AWS KMS JSON 1.1 protocol with SigV4 when credentials are
+  configured. A KMS outage or an unknown ciphertext refuses startup — there is
+  no plaintext fallback. `rotateMasterKey` (see `docs/security/KEY-CUSTODY.md`)
+  re-wraps every sealed workspace key under a new master key in one transaction
+  and wraps the new master key under the CMK; the old master key stops
+  decrypting immediately while every existing signature still verifies.
+
+### Passkey sign-in (WebAuthn)
+
+With `DIRGHA_WEBAUTHN_STEP_UP_ENABLED=1` (plus `DIRGHA_WEBAUTHN_RP_ID` and
+`DIRGHA_WEBAUTHN_ORIGINS`) the same ES256 verifier serves enrolment, passkey
+sign-in and approval step-up:
+
+1. `POST /api/v1/auth/webauthn/login/options` with an optional `{ email }`.
+   With an email the challenge is bound to that account and `allowCredentials`
+   names its passkeys; without one the challenge is unbound for a discoverable
+   credential. An unknown email returns the same shape with an empty list.
+2. `POST /api/v1/auth/webauthn/login/verify` with the assertion
+   (`credentialId`, `clientDataJSON`, `authenticatorData`, `signature`). On
+   success it issues the same `dirgha_session` cookie + CSRF token as password
+   login, marks the user's last login, clears the email lockout bucket and
+   appends `auth.passkey.login` to each workspace the user belongs to. Every
+   refusal is `401 passkey_login_failed` with a named `details.reason`
+   (`webauthn_origin_not_allowed`, `webauthn_signature_invalid`,
+   `webauthn_challenge_unknown`, `webauthn_challenge_expired`,
+   `webauthn_credential_unknown`, `webauthn_counter_regressed`,
+   `webauthn_type_invalid`, `webauthn_user_presence_missing`,
+   `webauthn_user_verification_missing`, `webauthn_rp_id_mismatch`).
+3. Failed sign-ins count toward the same login lockout buckets as password
+   login: the IP bucket always, and the email bucket when the challenge was
+   bound to an account. A locked bucket returns `429 account_locked` before the
+   signature is checked.
+4. **Recovery and revocation.** Password (+ TOTP) login remains available; a
+   user can hold up to 10 passkeys (backup keys), delete one with
+   `DELETE /api/v1/auth/webauthn/credentials/:id` or all with
+   `DELETE /api/v1/auth/webauthn/credentials`, then enrol a replacement. Both
+   revocations append `auth.passkey.revoked` to the user's workspaces.
+
+Limits: ES256 (P-256) only; attestation is accepted only as `fmt: "none"` and
+never validated; user verification is required unless
+`DIRGHA_WEBAUTHN_REQUIRE_USER_VERIFICATION=0`; passkey sign-in is treated as a
+complete authentication when user verification is required (it does not also
+ask for TOTP); there is no cross-browser CI test — the suite drives real P-256
+assertions in-process.
 
 ### Failed-login lockout and approval step-up
 
@@ -789,10 +968,13 @@ the claim/heartbeat/checkpoint/complete/events API contract.
 - **CSRF**: double-submit. The readable `dirgha_csrf` cookie and the
   `x-dirgha-csrf` header must match each other *and* the hash stored on the
   session row. Bearer-token callers are exempt (no ambient credential).
-- **Signing keys**: one Ed25519 keypair per workspace, private key encrypted
-  with AES-256-GCM under `DIRGHA_MASTER_KEY`. Signatures use the same wire
-  format as `dirgha policy sign`: `ed25519:<base64>` over RFC 8785 canonical
-  JSON, plus `signer_key_fingerprint`.
+- **Signing keys**: one active Ed25519 keypair per workspace, private key
+  encrypted with AES-256-GCM under `DIRGHA_MASTER_KEY` (which a KMS/HSM can
+  hold wrapped). Every key ever minted is kept in `workspace_key_versions` so
+  rotation preserves old-receipt verification and revocation fails closed.
+  Signatures use the same wire format as `dirgha policy sign`:
+  `ed25519:<base64>` over RFC 8785 canonical JSON, plus
+  `signer_key_fingerprint`.
 - **Traces**: SHA-256 hash chain over canonical entries, Ed25519 signature over
   the chain head. Editing an entry breaks the chain; recomputing the chain
   cannot forge the signature. Bundles produced offline by the CLI verify here,
@@ -1055,5 +1237,6 @@ ring the historic server-signed vote path is unchanged: the server signs the
 vote with the workspace key and no approver ticket is verified. An approver
 mints a ticket with `dirgha policy approve --tool=<tool> --input='<json>'
 --key=<approver.private.pem> --approver=<approver-id>`. Non-coverage:
-no in-tree ticket minting UI, passkey sign-in, HA and encryption-at-rest
-remain out of scope.
+no in-tree ticket minting UI, HA, encryption-at-rest, outbound SCIM, RFC 3161
+TSA timestamps, ticketing connectors or signed desktop installers remain out of
+scope.

@@ -162,10 +162,13 @@ quorum and approver tickets (`approval-quorum.test.ts`,
 `approval-quorum-ticket.test.ts`), session step-up and the injected step-up
 verifier (`approval-step-up.test.ts`, `approval-stepup-verifier.test.ts`),
 failed-login lockout (`auth-lockout.test.ts`), persisted rate limits
-(`rate-limit-retention.test.ts`) and retention coverage
-(`retention-coverage.test.ts`). Between the two jobs ten security-critical
-files are gated, and `scripts/__tests__/ci-control-plane-security-gate.test.mjs`
-fails if any of them stops being run by a workflow.
+(`rate-limit-retention.test.ts`), retention coverage
+(`retention-coverage.test.ts`), SIEM export (`siem-export.test.ts`), workspace
+TTL purge (`retention-purge.test.ts`), key rotation and KMS custody
+(`kms-rotation.test.ts`) and passkey sign-in (`passkey-login.test.ts`). Between
+the two jobs fourteen security-critical files are gated, and
+`scripts/__tests__/ci-control-plane-security-gate.test.mjs` fails if any of
+them stops being run by a workflow.
 
 The full `npm run test:control-plane` glob (112 `*.test.ts` files at the time
 of writing) now runs in CI: the `.github/workflows/ci.yml`
@@ -179,6 +182,32 @@ demo and e2e slices skip with the machine-readable `needs_built_cli` reason,
 which `test/skip-allowlist.test.ts` permits; and there is no chaos or
 fault-injection test against a real process kill, and no multi-host failover:
 recovery is lease expiry on one host with one SQLite writer.
+
+## Enterprise integrations (ENT-INTEGRATIONS wave 1)
+
+Implemented in the control plane and tested offline: SIEM export (webhook and
+RFC 5424 syslog over TCP/UDP/TLS, JSON and CEF, HMAC-signed webhook, replay-safe
+checkpoint, dead-letter queue and replay), per-workspace TTL retention/purge
+with legal hold, journaled batches and signed deletion receipts (including a
+restored-backup purge), versioned workspace signing keys with rotation and
+revocation, KMS/HSM envelope custody of the master key (AWS KMS JSON 1.1 with
+SigV4) and passkey sign-in (WebAuthn ES256, email-bound or discoverable,
+lockout, recovery and revocation).
+
+Limits that remain: SIEM delivery is at-least-once (receivers deduplicate on
+`id`/`sequence`), redaction is key-pattern based rather than content
+classification, and TLS syslog is implemented but not exercised by a CI
+integration test (TCP, UDP and HTTP are). The TTL purge covers `traces`,
+`evidence_bundles`, `run_records`, `scans` and `desktop_evidence`; append-only
+audit chains, billing, pilot records, users and policies are not removed by it,
+and there is still no `DELETE /api/v1/workspaces/:id`. KMS custody is envelope
+encryption only — the workspace Ed25519 key is unwrapped in process memory and
+there is no remote asymmetric signing where the key never leaves the HSM; the
+KMS client is tested against a local fake KMS over HTTP, not a live cloud
+account. Passkeys are ES256 only with `fmt: "none"` attestation (never
+validated), and there is no cross-browser CI test. Not in this wave: outbound
+SCIM, RFC 3161 TSA timestamps, ticketing/ITSM connectors, signed desktop
+installers and the Rust SBOM.
 
 ## Observability and the SLO window
 

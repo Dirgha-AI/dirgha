@@ -1,0 +1,438 @@
+/**
+ * Workspace TTL purge engine.
+ *
+ * A purge removes tenant rows whose `created_at` is at or before the policy
+ * cutoff for their table: traces, evidence bundles, run records, scans and
+ * desktop evidence. It never runs while a legal hold is active, deletes in
+ * bounded batches, journals every batch in `retention_journal`, and writes a
+ * signed `deletion_receipt` (digest + Ed25519 signature when a workspace key
+ * is available) that an admin can list and verify afterwards.
+ *
+ * Restore-expiry handling: a receipt records `restoreExpiryAt` — the date the
+ * deployment's backups that predate the purge are expected to have expired.
+ * Running the same engine against a restored copy (`source: "restored_backup"`)
+ * removes the resurrected rows and records a second receipt, so the deletion
+ * is provable on both primary storage and a restored backup.
+ */
+
+import type { AppConfig } from "../config.ts";
+import type { Repository, WorkspacePurgeTable } from "../db/repository.ts";
+import { ApiError } from "../http/errors.ts";
+import { canonicalizeJcs, newId, sha256Hex, signCanonical } from "../lib/crypto.ts";
+import { loadPrivateKey, verifyWithWorkspaceKeys } from "../policies/keys.ts";
+import type { DeletionReceiptRow } from "../types.ts";
+import {
+  RETENTION_POLICY_DAY_MS,
+  resolveWorkspaceRetentionPolicy,
+  type WorkspaceRetentionPolicy,
+} from "./policy.ts";
+
+export const DELETION_RECEIPT_SCHEMA = "dirgha.deletion-receipt.v1" as const;
+
+const MAX_BATCHES_PER_TABLE = 10_000;
+
+interface PurgeTableSpec {
+  table: WorkspacePurgeTable;
+  field: keyof Pick<
+    WorkspaceRetentionPolicy,
+    | "traceRetentionDays"
+    | "evidenceRetentionDays"
+    | "runRetentionDays"
+    | "scanRetentionDays"
+    | "desktopRetentionDays"
+  >;
+}
+
+const PURGE_TABLES: PurgeTableSpec[] = [
+  { table: "traces", field: "traceRetentionDays" },
+  { table: "evidence_bundles", field: "evidenceRetentionDays" },
+  { table: "run_records", field: "runRetentionDays" },
+  { table: "scans", field: "scanRetentionDays" },
+  { table: "desktop_evidence", field: "desktopRetentionDays" },
+];
+
+export type PurgeCutoffs = Record<WorkspacePurgeTable, string | null>;
+
+export function computePurgeCutoffs(policy: WorkspaceRetentionPolicy, now: Date): PurgeCutoffs {
+  const cutoffs = {} as PurgeCutoffs;
+  for (const spec of PURGE_TABLES) {
+    const days = policy[spec.field];
+    cutoffs[spec.table] = days > 0 ? new Date(now.getTime() - days * RETENTION_POLICY_DAY_MS).toISOString() : null;
+  }
+  return cutoffs;
+}
+
+export interface WorkspacePurgePreview {
+  workspaceId: string;
+  policy: WorkspaceRetentionPolicy;
+  cutoffs: PurgeCutoffs;
+  counts: Record<WorkspacePurgeTable, number>;
+  totalEligible: number;
+  legalHold: boolean;
+  legalHoldReason: string | null;
+  now: string;
+}
+
+export function previewWorkspacePurge(
+  repo: Repository,
+  workspaceId: string,
+  now: Date,
+  policyOverride?: WorkspaceRetentionPolicy,
+): WorkspacePurgePreview {
+  const policy = policyOverride ?? resolveWorkspaceRetentionPolicy(repo, workspaceId);
+  const cutoffs = computePurgeCutoffs(policy, now);
+  const counts = {} as Record<WorkspacePurgeTable, number>;
+  let totalEligible = 0;
+  for (const spec of PURGE_TABLES) {
+    const cutoff = cutoffs[spec.table];
+    const count = cutoff ? repo.countWorkspaceRowsOlderThan(spec.table, workspaceId, cutoff) : 0;
+    counts[spec.table] = count;
+    totalEligible += count;
+  }
+  return {
+    workspaceId,
+    policy,
+    cutoffs,
+    counts,
+    totalEligible,
+    legalHold: policy.legalHold,
+    legalHoldReason: policy.legalHoldReason,
+    now: now.toISOString(),
+  };
+}
+
+export interface DeletionReceiptCore {
+  schema: typeof DELETION_RECEIPT_SCHEMA;
+  id: string;
+  workspaceId: string;
+  policy: {
+    traceRetentionDays: number;
+    evidenceRetentionDays: number;
+    runRetentionDays: number;
+    scanRetentionDays: number;
+    desktopRetentionDays: number;
+    backupRetentionDays: number;
+  };
+  cutoffs: PurgeCutoffs;
+  deletedByTable: Partial<Record<WorkspacePurgeTable, number>>;
+  totalDeleted: number;
+  purgedAt: string;
+  purgedBy: string;
+  source: "primary" | "restored_backup";
+  restoreExpiryAt: string;
+}
+
+export interface DeletionReceiptDto extends DeletionReceiptCore {
+  digest: string;
+  signature: string | null;
+  signerFingerprint: string | null;
+  signatureStatus: "signed" | "unsigned-digest-only";
+  createdAt: string;
+}
+
+function policySnapshot(policy: WorkspaceRetentionPolicy): DeletionReceiptCore["policy"] {
+  return {
+    traceRetentionDays: policy.traceRetentionDays,
+    evidenceRetentionDays: policy.evidenceRetentionDays,
+    runRetentionDays: policy.runRetentionDays,
+    scanRetentionDays: policy.scanRetentionDays,
+    desktopRetentionDays: policy.desktopRetentionDays,
+    backupRetentionDays: policy.backupRetentionDays,
+  };
+}
+
+function parseJson<T>(raw: string, fallback: T): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function deletionReceiptDto(row: DeletionReceiptRow): DeletionReceiptDto {
+  const core: DeletionReceiptCore = {
+    schema: DELETION_RECEIPT_SCHEMA,
+    id: row.id,
+    workspaceId: row.workspaceId,
+    policy: parseJson(row.policyJson, policySnapshot(resolveWorkspaceRetentionPolicyFallback())),
+    cutoffs: parseJson(row.cutoffsJson, {} as PurgeCutoffs),
+    deletedByTable: parseJson(row.deletedJson, {}),
+    totalDeleted: row.totalDeleted,
+    purgedAt: row.purgedAt,
+    purgedBy: row.purgedBy,
+    source: row.source,
+    restoreExpiryAt: row.restoreExpiryAt,
+  };
+  return {
+    ...core,
+    digest: row.digest,
+    signature: row.signature,
+    signerFingerprint: row.signerFingerprint,
+    signatureStatus: row.signature ? "signed" : "unsigned-digest-only",
+    createdAt: row.createdAt,
+  };
+}
+
+function resolveWorkspaceRetentionPolicyFallback(): WorkspaceRetentionPolicy {
+  return {
+    workspaceId: "",
+    traceRetentionDays: 0,
+    evidenceRetentionDays: 0,
+    runRetentionDays: 0,
+    scanRetentionDays: 0,
+    desktopRetentionDays: 0,
+    backupRetentionDays: 1,
+    legalHold: false,
+    legalHoldReason: null,
+    legalHoldSetBy: null,
+    legalHoldSetAt: null,
+    updatedBy: "default",
+    updatedAt: "",
+  };
+}
+
+export interface DeletionReceiptVerification {
+  valid: boolean;
+  digestValid: boolean;
+  signatureValid: boolean | null;
+  signatureStatus: "signed" | "unsigned-digest-only";
+  reason?: string;
+  signerFingerprint?: string | null;
+  keyStatus?: string;
+}
+
+/** Recompute the receipt digest and, when signed, verify the signature against the key history. */
+export function verifyDeletionReceipt(
+  repo: Repository,
+  row: DeletionReceiptRow,
+): DeletionReceiptVerification {
+  const dto = deletionReceiptDto(row);
+  const { digest, signature, signerFingerprint, signatureStatus, createdAt: _createdAt, ...core } = dto;
+  const recomputed = sha256Hex(canonicalizeJcs(core));
+  if (recomputed !== digest) {
+    return {
+      valid: false,
+      digestValid: false,
+      signatureValid: signature ? false : null,
+      signatureStatus,
+      reason: "digest_mismatch",
+    };
+  }
+  if (!signature) {
+    return { valid: true, digestValid: true, signatureValid: null, signatureStatus, reason: "unsigned_digest_only" };
+  }
+  const verified = verifyWithWorkspaceKeys(repo, row.workspaceId, { ...core, digest }, signature, signerFingerprint);
+  return {
+    valid: verified.valid,
+    digestValid: true,
+    signatureValid: verified.valid,
+    signatureStatus,
+    ...(verified.reason ? { reason: verified.reason } : {}),
+    signerFingerprint,
+    ...(verified.status ? { keyStatus: verified.status } : {}),
+  };
+}
+
+export interface RunWorkspacePurgeOptions {
+  now?: Date;
+  actor: string;
+  dryRun?: boolean;
+  source?: "primary" | "restored_backup";
+  policyOverride?: WorkspaceRetentionPolicy;
+}
+
+export interface RunWorkspacePurgeResult {
+  dryRun: boolean;
+  preview: WorkspacePurgePreview;
+  receipt: DeletionReceiptDto | null;
+  verification: DeletionReceiptVerification | null;
+}
+
+function emitPurgeEvent(
+  repo: Repository,
+  workspaceId: string,
+  receipt: DeletionReceiptDto,
+  actor: string,
+  nowIso: string,
+): void {
+  const payload = {
+    workspaceId,
+    receiptId: receipt.id,
+    digest: receipt.digest,
+    totalDeleted: receipt.totalDeleted,
+    deletedByTable: receipt.deletedByTable,
+    source: receipt.source,
+    restoreExpiryAt: receipt.restoreExpiryAt,
+    actorUserId: actor,
+  };
+  repo.appendEvent({
+    id: newId("evt"),
+    workspaceId,
+    type: "retention.purged",
+    payloadJson: JSON.stringify(payload),
+    createdAt: nowIso,
+  });
+}
+
+/**
+ * Run one workspace purge. With `dryRun` nothing is deleted and no receipt is
+ * written. A legal hold refuses with 409 `legal_hold_active`.
+ */
+export function runWorkspacePurge(
+  repo: Repository,
+  config: Pick<AppConfig, "masterKey">,
+  workspaceId: string,
+  options: RunWorkspacePurgeOptions,
+): RunWorkspacePurgeResult {
+  const now = options.now ?? new Date();
+  const nowIso = now.toISOString();
+  const policy = options.policyOverride ?? resolveWorkspaceRetentionPolicy(repo, workspaceId);
+  const preview = previewWorkspacePurge(repo, workspaceId, now, policy);
+  if (options.dryRun) {
+    return { dryRun: true, preview, receipt: null, verification: null };
+  }
+  if (policy.legalHold) {
+    throw new ApiError(
+      409,
+      "legal_hold_active",
+      `Workspace is on legal hold${policy.legalHoldReason ? `: ${policy.legalHoldReason}` : ""}; purge refused`,
+      { workspaceId, legalHoldReason: policy.legalHoldReason },
+    );
+  }
+
+  const deletedByTable: Partial<Record<WorkspacePurgeTable, number>> = {};
+  let totalDeleted = 0;
+  for (const spec of PURGE_TABLES) {
+    const cutoff = preview.cutoffs[spec.table];
+    if (!cutoff) continue;
+    let deletedForTable = 0;
+    for (let batch = 0; batch < MAX_BATCHES_PER_TABLE; batch += 1) {
+      const removed = repo.transaction(() => {
+        const count = repo.purgeWorkspaceRowsOlderThan(spec.table, workspaceId, cutoff, 500);
+        if (count > 0) {
+          repo.journalRetention({ table: spec.table, cutoffIso: cutoff, deleted: count, ranAt: nowIso });
+        }
+        return count;
+      });
+      if (removed <= 0) break;
+      deletedForTable += removed;
+      if (removed < 500) break;
+    }
+    if (deletedForTable > 0) {
+      deletedByTable[spec.table] = deletedForTable;
+      totalDeleted += deletedForTable;
+    }
+  }
+
+  const source = options.source ?? "primary";
+  const restoreExpiryAt = new Date(
+    now.getTime() + policy.backupRetentionDays * RETENTION_POLICY_DAY_MS,
+  ).toISOString();
+  const core: DeletionReceiptCore = {
+    schema: DELETION_RECEIPT_SCHEMA,
+    id: newId("dlr"),
+    workspaceId,
+    policy: policySnapshot(policy),
+    cutoffs: preview.cutoffs,
+    deletedByTable,
+    totalDeleted,
+    purgedAt: nowIso,
+    purgedBy: options.actor,
+    source,
+    restoreExpiryAt,
+  };
+  const digest = sha256Hex(canonicalizeJcs(core));
+
+  let signature: string | null = null;
+  let signerFingerprint: string | null = null;
+  try {
+    const keyRow = repo.workspaceKey(workspaceId);
+    if (keyRow && config.masterKey) {
+      const privateKeyPem = loadPrivateKey(repo, config as AppConfig, workspaceId);
+      if (privateKeyPem) {
+        signature = signCanonical({ ...core, digest }, privateKeyPem);
+        signerFingerprint = keyRow.keyFingerprint;
+      }
+    }
+  } catch {
+    signature = null;
+    signerFingerprint = null;
+  }
+
+  const row = repo.insertDeletionReceipt({
+    id: core.id,
+    workspaceId,
+    policyJson: JSON.stringify(core.policy),
+    cutoffsJson: JSON.stringify(core.cutoffs),
+    deletedJson: JSON.stringify(core.deletedByTable),
+    totalDeleted: core.totalDeleted,
+    digest,
+    signature,
+    signerFingerprint,
+    restoreExpiryAt,
+    purgedAt: nowIso,
+    purgedBy: options.actor,
+    source,
+    createdAt: nowIso,
+  });
+  const receipt = deletionReceiptDto(row);
+  const verification = verifyDeletionReceipt(repo, row);
+  emitPurgeEvent(repo, workspaceId, receipt, options.actor, nowIso);
+  return { dryRun: false, preview, receipt, verification };
+}
+
+export interface ScheduledPurgeOutcome {
+  workspaceId: string;
+  skipped: "legal_hold" | "error" | null;
+  totalDeleted: number;
+  receiptId: string | null;
+  error?: string;
+}
+
+export interface PurgeLogger {
+  error?(message: string, fields?: Record<string, unknown>): void;
+}
+
+/**
+ * Run the TTL purge for every workspace that has a stored policy. Legal holds
+ * are skipped (not an error); a failure in one workspace is logged and never
+ * stops the others.
+ */
+export function runScheduledWorkspacePurges(
+  repo: Repository,
+  config: Pick<AppConfig, "masterKey">,
+  now: Date,
+  logger?: PurgeLogger,
+): ScheduledPurgeOutcome[] {
+  const outcomes: ScheduledPurgeOutcome[] = [];
+  for (const row of repo.listWorkspacesWithRetentionPolicy()) {
+    if (row.legalHold) {
+      outcomes.push({ workspaceId: row.workspaceId, skipped: "legal_hold", totalDeleted: 0, receiptId: null });
+      continue;
+    }
+    try {
+      const result = runWorkspacePurge(repo, config, row.workspaceId, {
+        now,
+        actor: "system:scheduler",
+        source: "primary",
+      });
+      outcomes.push({
+        workspaceId: row.workspaceId,
+        skipped: null,
+        totalDeleted: result.receipt?.totalDeleted ?? 0,
+        receiptId: result.receipt?.id ?? null,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      logger?.error?.("workspace purge failed", { workspaceId: row.workspaceId, error: message });
+      outcomes.push({
+        workspaceId: row.workspaceId,
+        skipped: "error",
+        totalDeleted: 0,
+        receiptId: null,
+        error: message,
+      });
+    }
+  }
+  return outcomes;
+}
