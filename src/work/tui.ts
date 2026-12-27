@@ -73,7 +73,12 @@ export function updateTuiColumns(state: TuiState, columns: BoardColumn[], messag
   const columnIndex = Math.min(state.columnIndex, Math.max(0, columns.length - 1));
   const rowCount = columns[columnIndex]?.items.length ?? 0;
   const rowIndex = Math.min(state.rowIndex, Math.max(0, rowCount - 1));
-  return { ...state, columns, columnIndex, rowIndex, message: message ?? state.message };
+  let detail = state.detail;
+  if (detail) {
+    const fresh = columns.flatMap((column) => column.items).find((item) => item.id === detail!.item.id);
+    if (fresh) detail = { ...detail, item: fresh };
+  }
+  return { ...state, columns, columnIndex, rowIndex, detail, message: message ?? state.message };
 }
 
 function nextStatus(status: WorkItemStatus): WorkItemStatus {
@@ -109,8 +114,9 @@ export function reduceTuiKey(state: TuiState, key: TuiKey): { state: TuiState; a
   }
 
   if (state.mode === 'search' || state.mode === 'comment') {
+    const returnMode: TuiMode = state.detail ? 'detail' : 'board';
     if (name === 'escape') {
-      return { state: { ...state, mode: 'board', input: '' } };
+      return { state: { ...state, mode: returnMode, input: '' } };
     }
     if (name === 'return' || name === 'enter') {
       const value = state.input.trim();
@@ -120,10 +126,10 @@ export function reduceTuiKey(state: TuiState, key: TuiKey): { state: TuiState; a
           action: { type: 'search', query: value },
         };
       }
-      const item = selectedTuiItem(state);
-      if (!item || !value) return { state: { ...state, mode: 'board', input: '' } };
+      const item = state.detail?.item ?? selectedTuiItem(state);
+      if (!item || !value) return { state: { ...state, mode: returnMode, input: '' } };
       return {
-        state: { ...state, mode: 'board', input: '', message: `Comment added to ${item.id}.` },
+        state: { ...state, mode: returnMode, input: '', message: `Comment added to ${item.id}.` },
         action: { type: 'comment', item, body: value },
       };
     }
@@ -146,9 +152,14 @@ export function reduceTuiKey(state: TuiState, key: TuiKey): { state: TuiState; a
     if (name === 's') {
       const item = state.detail?.item;
       if (!item) return { state: { ...state, mode: 'board', detail: undefined } };
+      const status = nextStatus(item.status);
       return {
-        state: { ...state, message: `Moving ${item.id} to ${nextStatus(item.status)}.` },
-        action: { type: 'set_status', item, status: nextStatus(item.status) },
+        state: {
+          ...state,
+          detail: { ...state.detail!, item: { ...item, status } },
+          message: `Moving ${item.id} to ${status}.`,
+        },
+        action: { type: 'set_status', item, status },
       };
     }
     if (name === 'c') {

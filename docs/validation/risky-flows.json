@@ -17,9 +17,9 @@
   "counts": {
     "scannedFiles": 249,
     "riskyFlows": 135,
-    "dryRunCovered": 11,
-    "acceptedRisk": 124,
-    "acceptedRiskFromDefaults": 102,
+    "dryRunCovered": 12,
+    "acceptedRisk": 123,
+    "acceptedRiskFromDefaults": 101,
     "unclassified": 0
   },
   "flows": [
@@ -871,12 +871,14 @@
       "riskCategories": [
         "mutation"
       ],
-      "entryPoint": "work.ts module",
+      "entryPoint": "dirgha work agent/start/link (dry-run by default; --apply executes)",
       "dryRun": {
-        "mode": "accepted-risk",
-        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+        "mode": "supported",
+        "flag": "apply",
+        "guard": "runWorkItemAgentSession",
+        "test": "src/work/__tests__/linear-like.test.ts"
       },
-      "classificationSource": "root-default"
+      "classificationSource": "registry-entry"
     },
     {
       "id": "fleet:apply-back",

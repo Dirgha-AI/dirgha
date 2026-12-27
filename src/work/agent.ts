@@ -117,8 +117,8 @@ export async function pickNextWorkItem(
 }
 
 export function parsePullRequest(output: string): { pr?: number; prUrl?: string } {
-  const urlMatch = /https:\/\/github\.com\/[^\s)]+\/pull\/(\d+)/.exec(output);
-  if (urlMatch) return { pr: Number(urlMatch[1]), prUrl: urlMatch[0] };
+  const urlMatch = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/(\d+)/.exec(output);
+  if (urlMatch) return { pr: Number(urlMatch[1]), prUrl: urlMatch[0].replace(/[.,;:!?]+$/, '') };
   const numberMatch = /\bPR\s*#(\d+)\b/i.exec(output);
   if (numberMatch) return { pr: Number(numberMatch[1]) };
   return {};
@@ -143,8 +143,10 @@ async function defaultRunCommand(
   command: string,
   options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number },
 ): Promise<WorkAgentCommandResult> {
+  const shell = process.platform === 'win32' ? (process.env.ComSpec ?? 'cmd.exe') : '/bin/sh';
+  const shellArgs = process.platform === 'win32' ? ['/d', '/s', '/c', command] : ['-c', command];
   try {
-    const result = await execFileAsync('/bin/sh', ['-c', command], {
+    const result = await execFileAsync(shell, shellArgs, {
       cwd: options.cwd,
       env: options.env,
       timeout: options.timeoutMs ?? 600_000,
@@ -348,11 +350,16 @@ export type WorkItemAgentHandler = (context: WorkAgentSessionContext) => Promise
  * Build an `onSession`-shaped handler that runs the native work-item loop.
  *
  * The webhook receiver can pass this as `onSession`: it resolves the local
- * item named by `context.issue.identifier` (falling back to the next ready
- * item), runs the command, links the PR, comments and closes.
+ * item named by `context.issue.identifier`, runs the command, links the PR,
+ * comments and closes. Dry-run by default (`apply: true` to execute). An
+ * unknown identifier is refused unless `pickFallback: true`; only a session
+ * without an identifier picks the next ready item.
  */
 export function createWorkItemAgentHandler(
-  options: Omit<RunWorkItemAgentOptions, 'itemId'> & { resolveItem?: (context: WorkAgentSessionContext) => Promise<string | undefined> },
+  options: Omit<RunWorkItemAgentOptions, 'itemId'> & {
+    resolveItem?: (context: WorkAgentSessionContext) => Promise<string | undefined>;
+    pickFallback?: boolean;
+  },
 ): WorkItemAgentHandler {
   return async (context) => {
     let itemId: string | undefined;
@@ -363,10 +370,15 @@ export function createWorkItemAgentHandler(
         const found = await options.provider.get(context.issue.identifier);
         itemId = found.id;
       } catch {
+        if (!options.pickFallback) {
+          throw new WorkItemError(
+            `Work item '${context.issue.identifier}' not found; refusing to pick an unrelated item.`,
+          );
+        }
         itemId = undefined;
       }
     }
-    const result = await runWorkItemAgentSession({ ...options, itemId, apply: options.apply ?? true });
+    const result = await runWorkItemAgentSession({ ...options, itemId, apply: options.apply === true });
     if (!result.picked) {
       throw new WorkItemError('No ready work items to pick up.');
     }

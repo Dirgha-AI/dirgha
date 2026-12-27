@@ -96,9 +96,8 @@ export function matchesWorkItemFilter(item: WorkItem, filter: WorkItemFilter): b
   }
   if (filter.team !== undefined && lower(item.team) !== lower(filter.team)) return false;
   if (filter.parent !== undefined) {
-    const wanted = lower(filter.parent);
-    const parent = lower(item.parent);
-    if (parent !== wanted && parent !== wanted.replace(/^local:/, '')) return false;
+    const normalizeRef = (value: string | undefined) => lower(value).replace(/^local:/, '');
+    if (normalizeRef(item.parent) !== normalizeRef(filter.parent)) return false;
   }
   if (filter.repo !== undefined && lower(item.repo) !== lower(filter.repo)) return false;
   return true;

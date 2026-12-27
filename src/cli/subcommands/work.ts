@@ -69,11 +69,13 @@ import {
   recordWorkDecision,
   verifyWorkDecisions,
   workDecisionSummary,
+  queryWorkItems,
   renderBoard,
   runWorkItemAgentSession,
   runWorkTui,
   workItemFileStem,
   workItemToMarkdown,
+  type WorkAgentCommandRunner,
   type WorkCycle,
   type WorkDecisionKey,
   type WorkDecisionVerification,
@@ -280,6 +282,8 @@ function requireLocal(provider: WorkItemProvider, feature: string): void {
 
 export interface WorkCliDeps {
   runner?: CommandRunner;
+  /** Injectable shell command runner for `work agent` tests. */
+  runCommand?: WorkAgentCommandRunner;
   /** Injectable provider factory for tests. */
   createProvider?: typeof createWorkItemProvider;
 }
@@ -294,6 +298,30 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       repo: typeof flags.repo === 'string' ? flags.repo : undefined,
       runner,
     };
+  }
+
+  async function listProviderItems(
+    provider: WorkItemProvider,
+    source: WorkItemSource,
+    filter: WorkItemFilter,
+    sort: WorkItemSort | undefined,
+    limit: number | undefined,
+  ): Promise<WorkItem[]> {
+    if (source === 'local') {
+      return provider.list({
+        ...filter,
+        ...(sort ? { sort: sort.field, order: sort.order } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      });
+    }
+    // Linear and GitHub only apply status/limit server-side; filter, sort and
+    // limit locally so the new flags never silently return unfiltered items.
+    const items = await provider.list({ status: filter.status });
+    return queryWorkItems(items, {
+      ...filter,
+      ...(sort ? { sort: sort.field, order: sort.order } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    });
   }
 
   async function runList(flags: Record<string, string | boolean>, cwd: string): Promise<number> {
@@ -311,11 +339,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       if (!provider.runView) throw new Error(`Provider '${source}' does not support saved views.`);
       items = await provider.runView(viewName, { limit });
     } else {
-      items = await provider.list({
-        ...filter,
-        ...(sort ? { sort: sort.field, order: sort.order } : {}),
-        ...(limit !== undefined ? { limit } : {}),
-      });
+      items = await listProviderItems(provider, source, filter, sort, limit);
     }
     if (flags.json) {
       stdout.write(`${JSON.stringify({ provider: source, items }, null, 2)}\n`);
@@ -740,9 +764,14 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     const filter = buildFilter(flags);
     const sort = buildSort(flags) ?? { field: 'priority' as const, order: 'asc' as const };
     if (flags.tui === true) {
-      return runWorkTui({ provider, filter, sort });
+      return runWorkTui({
+        provider,
+        filter,
+        sort,
+        ...(flags['no-color'] === true ? { color: false } : {}),
+      });
     }
-    const items = await provider.list({ ...filter, sort: sort.field, order: sort.order });
+    const items = await listProviderItems(provider, source, filter, sort, undefined);
     const columns = buildBoard(items, { sort });
     if (flags.json) {
       stdout.write(`${JSON.stringify(boardToJson(columns), null, 2)}\n`);
@@ -758,7 +787,24 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     const provider = makeProvider({ source, ...providerOptions(flags, cwd) });
     const filter = buildFilter(flags);
     const sort = buildSort(flags) ?? { field: 'priority' as const, order: 'asc' as const };
-    return runWorkTui({ provider, filter, sort });
+    const tuiProvider: WorkItemProvider =
+      source === 'local'
+        ? provider
+        : {
+            source: provider.source,
+            list: async (options = {}) =>
+              listProviderItems(provider, source, { ...filter, ...options }, sort, options.limit),
+            get: (id) => provider.get(id),
+            create: (input) => provider.create(input),
+            update: (id, input) => provider.update(id, input),
+            comment: (id, body) => provider.comment(id, body),
+          };
+    return runWorkTui({
+      provider: tuiProvider,
+      filter,
+      sort,
+      ...(flags['no-color'] === true ? { color: false } : {}),
+    });
   }
 
   async function runSearch(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
@@ -766,7 +812,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (!query) throw new Error('work search requires a query.');
     const source = asSource(flags.provider) ?? 'local';
     const provider = makeProvider({ source, ...providerOptions(flags, cwd) });
-    const items = await provider.list({ ...buildFilter(flags), query });
+    const items = await listProviderItems(provider, source, { ...buildFilter(flags), query }, undefined, undefined);
     if (flags.json) stdout.write(`${JSON.stringify({ query, items }, null, 2)}\n`);
     else if (items.length === 0) stdout.write(`No work items match '${query}'.\n`);
     else for (const item of items) printItem(item);
@@ -830,6 +876,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       pr: parseIntegerFlag('pr', flags.pr),
       apply: flags.apply === true,
       runner,
+      ...(deps.runCommand ? { runCommand: deps.runCommand } : {}),
       closeOnSuccess: flags['keep-open'] !== true,
       branch: flags['no-branch'] !== true,
     });

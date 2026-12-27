@@ -83,13 +83,27 @@ describe('local work tracker — Linear-like native features', () => {
     await expect(provider.updateProject!('missing', { status: 'started' })).rejects.toThrow("Project 'missing' not found");
 
     const a = await provider.create({ title: 'A', project: 'Parser' });
-    const b = await provider.create({ title: 'B', project: 'Parser' });
+    const b = await provider.create({ title: 'B', project: 'project-1' });
     const c = await provider.create({ title: 'C', project: 'Parser' });
+    expect(b.project).toBe('Parser');
     await provider.update(a.id, { status: 'done' });
     await provider.update(b.id, { status: 'canceled' });
     const items = await provider.list();
     expect(projectProgress(items, 'Parser')).toEqual({ total: 3, done: 1, canceled: 1, open: 1, percent: 50 });
     expect(c.project).toBe('Parser');
+    expect((await provider.list({ project: 'project-1' })).map((item) => item.id)).toEqual([a.id, b.id, c.id]);
+
+    const renamed = await provider.updateProject!('Parser', { name: 'Parser v2' });
+    expect(renamed.name).toBe('Parser v2');
+    expect((await provider.get(a.id)).project).toBe('Parser v2');
+    expect((await provider.list({ project: 'Parser v2' })).map((item) => item.id)).toEqual([a.id, b.id, c.id]);
+    expect(projectProgress(await provider.list(), 'Parser v2')).toEqual({
+      total: 3,
+      done: 1,
+      canceled: 1,
+      open: 1,
+      percent: 50,
+    });
   });
 
   it('adds and removes bidirectional relations and rejects bad targets', async () => {
@@ -122,6 +136,7 @@ describe('local work tracker — Linear-like native features', () => {
     const child = await provider.create({ title: 'Child', parent: parent.id });
     expect(child.parent).toBe(parent.id);
     expect((await provider.list({ parent: parent.id })).map((item) => item.id)).toEqual([child.id]);
+    expect((await provider.list({ parent: 'local-1' })).map((item) => item.id)).toEqual([child.id]);
 
     await expect(provider.update(parent.id, { parent: child.id })).rejects.toThrow('would create a parent cycle');
     await expect(provider.update(parent.id, { parent: parent.id })).rejects.toThrow('cannot be its own parent');
@@ -297,6 +312,20 @@ describe('local work tracker — Linear-like native features', () => {
     const back = reduceTuiKey(detail.state, { name: 'q' });
     expect(back.state.mode).toBe('board');
 
+    const detailMove = reduceTuiKey(detail.state, { name: 's' });
+    expect(detailMove.action).toMatchObject({ type: 'set_status', item: { id: 'local:local-1' }, status: 'in_progress' });
+    expect(detailMove.state.detail?.item.status).toBe('in_progress');
+    await provider.update('local:local-1', { status: 'in_progress' });
+    const refreshed = updateTuiColumns(detailMove.state, buildBoard(await provider.list()));
+    expect(refreshed.detail?.item.status).toBe('in_progress');
+    const detailCommentStart = reduceTuiKey(refreshed, { name: 'c' });
+    expect(detailCommentStart.state.mode).toBe('comment');
+    let detailCommentState = detailCommentStart.state;
+    for (const char of 'ok') detailCommentState = reduceTuiKey(detailCommentState, { name: char, sequence: char }).state;
+    const detailCommentSubmit = reduceTuiKey(detailCommentState, { name: 'return' });
+    expect(detailCommentSubmit.action).toMatchObject({ type: 'comment', item: { id: 'local:local-1' }, body: 'ok' });
+    expect(detailCommentSubmit.state.mode).toBe('detail');
+
     const commentStart = reduceTuiKey(state, { name: 'c' });
     expect(commentStart.state.mode).toBe('comment');
     let commentState = commentStart.state;
@@ -358,6 +387,10 @@ describe('work-item agent loop', () => {
       prUrl: 'https://github.com/Dirgha-AI/dirgha/pull/541',
     });
     expect(parsePullRequest('PR #77 ready')).toEqual({ pr: 77 });
+    expect(parsePullRequest('see https://github.com/o/r/pull/12.')).toEqual({
+      pr: 12,
+      prUrl: 'https://github.com/o/r/pull/12',
+    });
     expect(parsePullRequest('no pull request here')).toEqual({});
   });
 
@@ -474,8 +507,27 @@ describe('work-item agent loop', () => {
     expect((await provider.get(item.id)).status).toBe('done');
 
     const second = await provider.create({ title: 'Next item' });
-    const picked = await handler({ sessionId: 's-2', issue: { identifier: 'missing-id' } });
+    const picked = await handler({ sessionId: 's-2' });
     expect(picked.summary).toBe('done\nPR #12');
     expect((await provider.get(second.id)).status).toBe('done');
+
+    await expect(handler({ sessionId: 's-3', issue: { identifier: 'missing-id' } })).rejects.toThrow(
+      'refusing to pick an unrelated item',
+    );
+  });
+
+  it('dry-runs by default in the onSession handler', async () => {
+    const provider = createLocalProvider({ cwd: directory });
+    const item = await provider.create({ title: 'Dry item' });
+    const handler = createWorkItemAgentHandler({
+      provider,
+      cwd: directory,
+      command: 'dirgha run',
+      runner: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+      runCommand: async () => ({ exitCode: 0, stdout: 'PR #1', stderr: '' }),
+    });
+    const outcome = await handler({ sessionId: 's-dry', issue: { identifier: item.id } });
+    expect(outcome.summary).toContain('Dirgha finished');
+    expect((await provider.get(item.id)).status).toBe('planned');
   });
 });

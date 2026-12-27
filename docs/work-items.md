@@ -71,8 +71,10 @@ in progress.
 
 `createWorkItemAgentHandler` returns an `onSession`-shaped function
 (`context -> { summary, prUrl? }`) that resolves the local item named by
-`context.issue.identifier` (falling back to the next ready item) and runs the
-same loop. The Linear Agent webhook receiver can pass it directly as
+`context.issue.identifier` and runs the same loop. It is dry-run by default
+(`apply: true` to execute), refuses an unknown identifier unless
+`pickFallback: true`, and only picks the next ready item when the session has
+no identifier. The Linear Agent webhook receiver can pass it directly as
 `onSession`, so agent sessions operate on Dirgha's own work items rather than
 depending on Linear.
 

@@ -286,6 +286,17 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
     return found.id;
   }
 
+  async function resolveProjectName(value: string): Promise<string> {
+    const trimmed = value.trim();
+    if (!trimmed) return '';
+    const data = await loadProjects();
+    const wanted = trimmed.toLowerCase();
+    const found = data.projects.find(
+      (project) => project.id.toLowerCase() === wanted || project.name.toLowerCase() === wanted,
+    );
+    return found ? found.name : trimmed;
+  }
+
   async function updateItem(id: string, input: WorkItemUpdateInput): Promise<WorkItem> {
     const data = await loadItems();
     const index = findItemIndex(data.items, id);
@@ -341,7 +352,8 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
       }
     }
     if (input.project !== undefined) {
-      const project = input.project.trim() || undefined;
+      const resolved = await resolveProjectName(input.project);
+      const project = resolved || undefined;
       if (project !== current.project) {
         updated.project = project;
         activity.push({ type: 'project_changed', detail: project ?? 'none' });
@@ -482,7 +494,12 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         );
         if (found) cycle = found.id;
       }
-      return queryWorkItems(data.items, { ...listOptions, cycle });
+      let project = listOptions.project;
+      if (project !== undefined && project.trim() !== '') {
+        const resolved = await resolveProjectName(project);
+        if (resolved) project = resolved;
+      }
+      return queryWorkItems(data.items, { ...listOptions, cycle, project });
     },
 
     async get(id: string): Promise<WorkItem> {
@@ -514,6 +531,8 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
       if (input.cycle !== undefined && input.cycle.trim() !== '') {
         cycle = await resolveCycleId(input.cycle);
       }
+      const project =
+        input.project !== undefined ? (await resolveProjectName(input.project)) || undefined : undefined;
       const description = input.description ?? '';
       const item: WorkItem = {
         source: 'local',
@@ -524,7 +543,7 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         status,
         priority: input.priority,
         team: input.team,
-        project: input.project,
+        project,
         assignee: input.assignee,
         cycle,
         parent,
@@ -762,8 +781,22 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         updatedAt: now().toISOString(),
       };
       if (!updated.name) throw new WorkItemError('Project name is required.');
+      const oldName = current.name;
       data.projects[index] = updated;
       await writeFileAtomic(projectsPath, data);
+      if (updated.name !== oldName) {
+        const itemsData = await loadItems();
+        let changed = false;
+        for (const item of itemsData.items) {
+          if ((item.project ?? '').trim().toLowerCase() === oldName.trim().toLowerCase()) {
+            item.project = updated.name;
+            item.updatedAt = now().toISOString();
+            changed = true;
+            await appendActivity({ item: item.id, type: 'project_changed', detail: updated.name });
+          }
+        }
+        if (changed) await writeFileAtomic(path, itemsData);
+      }
       return updated;
     },
 

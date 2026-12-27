@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWorkSubcommand } from '../work.js';
 import type { CommandRunner } from '../../../git/runner.js';
+import type { WorkItem, WorkItemProvider } from '../../../work/index.js';
 
 function captureOutput(): { stdout: string; stderr: string; restore(): void } {
   const out: string[] = [];
@@ -168,14 +169,17 @@ describe('dirgha work — native Linear-like CLI', () => {
     );
     expect(project.code).toBe(0);
     expect(project.json).toMatchObject({ id: 'project-1', name: 'Parser', lead: 'salik', status: 'started' });
-    await runJson(cmd, ['update', 'local-1', '--project', 'Parser', '--status', 'done', '--json'], directory);
+    const assigned = await runJson(cmd, ['update', 'local-1', '--project', 'project-1', '--status', 'done', '--json'], directory);
+    expect(assigned.json).toMatchObject({ project: 'Parser', status: 'done' });
     const shown = await runJson(cmd, ['project', 'show', 'Parser', '--json'], directory);
     expect(shown.code).toBe(0);
     expect(shown.json).toMatchObject({ progress: { total: 1, done: 1, percent: 100 } });
     const projects = await runJson(cmd, ['project', 'list', '--json'], directory);
     expect((projects.json as { projects: Array<{ progress: { percent: number } }> }).projects[0]!.progress.percent).toBe(100);
-    const updated = await runJson(cmd, ['project', 'update', 'Parser', '--status', 'completed', '--json'], directory);
-    expect(updated.json).toMatchObject({ status: 'completed' });
+    const updated = await runJson(cmd, ['project', 'update', 'Parser', '--status', 'completed', '--name', 'Parser v2', '--json'], directory);
+    expect(updated.json).toMatchObject({ status: 'completed', name: 'Parser v2' });
+    const renamed = await runJson(cmd, ['project', 'show', 'Parser v2', '--json'], directory);
+    expect(renamed.json).toMatchObject({ project: { name: 'Parser v2' }, progress: { total: 1, done: 1, percent: 100 } });
   });
 
   it('filters, searches, sorts and runs saved views', async () => {
@@ -260,13 +264,26 @@ describe('dirgha work — native Linear-like CLI', () => {
       gitCalls.push([command, ...args]);
       return { exitCode: 0, stdout: '', stderr: '' };
     };
-    const cmd = createWorkSubcommand({ runner });
+    let commandCalls = 0;
+    const cmd = createWorkSubcommand({
+      runner,
+      runCommand: async (command) => {
+        commandCalls += 1;
+        if (command.includes('exit 3')) return { exitCode: 3, stdout: '', stderr: 'boom' };
+        return {
+          exitCode: 0,
+          stdout: 'Implemented\nhttps://github.com/Dirgha-AI/dirgha/pull/777\n',
+          stderr: '',
+        };
+      },
+    });
     await runJson(cmd, ['new', '--title', 'Fix parser', '--description', '## Acceptance\n- [ ] tests pass\n', '--json'], directory);
 
     const dry = await runJson(cmd, ['agent', 'local-1', '--command', 'echo hi', '--json'], directory);
     expect(dry.code).toBe(0);
     expect(dry.json).toMatchObject({ dry_run: true, picked: true, branch: 'local-1-fix-parser' });
     expect(gitCalls).toHaveLength(0);
+    expect(commandCalls).toBe(0);
     expect((dry.json as { steps: Array<{ step: string }> }).steps.map((step) => step.step)).toEqual([
       'pick',
       'plan',
@@ -290,6 +307,7 @@ describe('dirgha work — native Linear-like CLI', () => {
       status: 'done',
     });
     expect(gitCalls).toEqual([['git', 'checkout', '-b', 'local-1-fix-parser', 'main']]);
+    expect(commandCalls).toBe(1);
     const raw = JSON.parse(await readFile(join(directory, '.dirgha/work/items.json'), 'utf8')) as {
       items: Array<{ status: string; comments: Array<{ body: string }> }>;
     };
@@ -300,6 +318,55 @@ describe('dirgha work — native Linear-like CLI', () => {
     const failed = await runJson(cmd, ['agent', 'local-2', '--command', 'exit 3', '--apply', '--no-branch', '--json'], directory);
     expect(failed.code).toBe(1);
     expect(failed.json).toMatchObject({ exit_code: 3, status: 'in_progress' });
+  });
+
+  it('filters, sorts and limits locally for providers that ignore query flags', async () => {
+    const items: WorkItem[] = [
+      {
+        source: 'linear',
+        id: 'linear:ENG-1',
+        externalId: 'ENG-1',
+        title: 'Fix parser',
+        description: '',
+        status: 'planned',
+        priority: 3,
+        labels: [],
+        acceptance: [],
+      },
+      {
+        source: 'linear',
+        id: 'linear:ENG-2',
+        externalId: 'ENG-2',
+        title: 'Write docs',
+        description: '',
+        status: 'planned',
+        priority: 1,
+        labels: [],
+        acceptance: [],
+      },
+    ];
+    const fake: WorkItemProvider = {
+      source: 'linear',
+      list: async () => items,
+      get: async (id) => items.find((item) => item.id === id || item.externalId === id) ?? items[0]!,
+      create: async () => items[0]!,
+      update: async () => items[0]!,
+      comment: async () => {},
+    };
+    const cmd = createWorkSubcommand({ createProvider: () => fake });
+    const filtered = await runJson(cmd, ['list', '--provider', 'linear', '--query', 'parser', '--json'], directory);
+    expect(filtered.code).toBe(0);
+    expect((filtered.json as { items: Array<{ id: string }> }).items.map((item) => item.id)).toEqual(['linear:ENG-1']);
+
+    const sorted = await runJson(
+      cmd,
+      ['list', '--provider', 'linear', '--sort', 'priority', '--order', 'asc', '--limit', '1', '--json'],
+      directory,
+    );
+    expect((sorted.json as { items: Array<{ id: string }> }).items.map((item) => item.id)).toEqual(['linear:ENG-2']);
+
+    const searched = await runJson(cmd, ['search', 'docs', '--provider', 'linear', '--json'], directory);
+    expect((searched.json as { items: Array<{ id: string }> }).items.map((item) => item.id)).toEqual(['linear:ENG-2']);
   });
 
   it('reports local capabilities in providers', async () => {
