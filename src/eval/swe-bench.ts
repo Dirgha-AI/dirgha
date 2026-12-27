@@ -20,8 +20,9 @@
  */
 
 import { readFile } from 'node:fs/promises';
-import { runEvalSuite, type TaskExecutor } from './runner.js';
-import type { EvalReport, EvalTask } from './types.js';
+import type { EvalBudget } from './budget.js';
+import { runEvalSuite, type RunEvalOutcome, type TaskExecutor } from './runner.js';
+import type { EvalReport, EvalResult, EvalTask } from './types.js';
 
 export interface SweBenchRecord {
   instance_id: string;
@@ -37,10 +38,15 @@ export interface SweBenchRecord {
 export interface SweBenchConfig {
   datasetPath: string;
   model: string;
-  suite: 'lite' | 'full';
+  suite: 'lite' | 'verified' | 'full';
   taskFilter?: (taskId: string) => boolean;
   /** Required at runtime: the executor owns checkout, patch and test execution. */
   execute?: TaskExecutor;
+  budget?: EvalBudget;
+  onProgress?: (done: number, total: number, result: EvalResult) => void;
+  taskTimeoutMs?: number;
+  /** Called with the run's stop reason (completed, budget or aborted). */
+  onStop?: (reason: RunEvalOutcome['stoppedReason']) => void;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -119,16 +125,17 @@ function toEvalTask(record: SweBenchRecord): EvalTask {
 }
 
 /**
- * Load a SWE-bench JSONL file. Blank lines are skipped; malformed JSON or a
- * malformed record rejects with the dataset path and 1-based line number.
+ * Load a SWE-bench JSONL file into validated records. Blank lines are
+ * skipped; malformed JSON or a malformed record rejects with the dataset path
+ * and 1-based line number.
  */
-export async function loadSweBenchTasks(
+export async function loadSweBenchRecords(
   datasetPath: string,
   opts: { taskFilter?: (id: string) => boolean } = {},
-): Promise<EvalTask[]> {
+): Promise<SweBenchRecord[]> {
   const text = await readFile(datasetPath, 'utf8');
   const lines = text.split(/\r?\n/);
-  const tasks: EvalTask[] = [];
+  const records: SweBenchRecord[] = [];
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (line.trim().length === 0) continue;
@@ -146,9 +153,22 @@ export async function loadSweBenchTasks(
       throw new Error(`${datasetPath}:${lineNumber}: ${errorMessage(error)}`);
     }
     if (opts.taskFilter !== undefined && !opts.taskFilter(record.instance_id)) continue;
-    tasks.push(toEvalTask(record));
+    records.push(record);
   }
-  return tasks;
+  return records;
+}
+
+/**
+ * Load a SWE-bench JSONL file as eval tasks. Blank lines are skipped;
+ * malformed JSON or a malformed record rejects with the dataset path and
+ * 1-based line number.
+ */
+export async function loadSweBenchTasks(
+  datasetPath: string,
+  opts: { taskFilter?: (id: string) => boolean } = {},
+): Promise<EvalTask[]> {
+  const records = await loadSweBenchRecords(datasetPath, opts);
+  return records.map(toEvalTask);
 }
 
 /**
@@ -167,6 +187,10 @@ export async function runSweBench(config: SweBenchConfig): Promise<EvalReport> {
     model: config.model,
     tasks,
     execute: config.execute,
+    ...(config.budget !== undefined ? { budget: config.budget } : {}),
+    ...(config.onProgress !== undefined ? { onProgress: config.onProgress } : {}),
+    ...(config.taskTimeoutMs !== undefined ? { taskTimeoutMs: config.taskTimeoutMs } : {}),
   });
+  config.onStop?.(outcome.stoppedReason);
   return outcome.report;
 }
