@@ -234,6 +234,38 @@
   new `dirgha pr` cases in `src/cli/subcommands/__tests__/pr.test.ts`; docs
   in `docs/pr-stack-review.md`.
 
+- **Benchmark runner: `dirgha eval bench`.** `src/eval/bench.ts` wires the
+  SWE-bench Lite/Verified and Terminal-Bench tracks to an injected executor
+  and wraps the resulting report with the dataset digest (sha256, bytes, task
+  count), `passAt1` (passed / total, one attempt per task), cost and token
+  totals summed from result usage, the reproducibility fingerprint and its
+  16-hex hash, and honesty notes stating what the number does and does not
+  mean. `planBench` is the dry run: it validates the dataset and lists the
+  selected task ids without creating a sandbox, importing the agent-loop
+  executor or calling a model. `src/eval/executors/swe-bench.ts` adds
+  `createSweBenchExecutor`: per task it clones the record's repository at
+  `base_commit` (from `repoCache` or `repoBase`), runs the agent loop inside
+  the checkout, captures the agent's diff, resets the checkout to
+  `base_commit`, re-applies the captured patch, resets the files the record's
+  `test_patch` touches, applies `test_patch` and runs the test command over
+  `FAIL_TO_PASS` and `PASS_TO_PASS` (default `python3 -m pytest -q {tests}`,
+  `{tests}` shell-quoted; a template without `{tests}` runs verbatim).
+  `TaskExecutor` now receives an optional `{ cwd }` context:
+  `runTerminalBench` passes the task sandbox directory and
+  `createAgentLoopExecutor` runs the agent there, so a Terminal-Bench task's
+  setup command, agent and test command share one sandbox. `runSweBench` and
+  `runTerminalBench` accept optional `budget`, `onProgress`, `taskTimeoutMs`
+  and `onStop`, and `SweBenchConfig.suite` accepts `verified`.
+  `dirgha eval bench --suite <swe-bench-lite|swe-bench-verified|terminal-bench>
+  --dataset <tasks.jsonl> [--model M] [--limit N] [--out report.json]
+  [--budget-usd N] [--sandbox-parent dir] [--task-timeout-ms N]
+  [--test-command CMD] [--repo-cache dir] [--dry-run] [--json]` prints the
+  plan on `--dry-run` and the report otherwise; the report is still an
+  `EvalReport`, so `dirgha eval report` and `dirgha eval gate` read it
+  unchanged. Tests: `src/eval/__tests__/bench.test.ts`,
+  `src/eval/__tests__/swe-bench-executor.test.ts` and the new `dirgha eval
+  bench` cases in `src/cli/subcommands/__tests__/eval.test.ts`; docs in
+  `docs/eval-harness.md`. No benchmark numbers are claimed.
 - **Trace-Safety G9: AI system, model and GPAI governance pack.**
   `src/evidence/ai-governance.ts` adds Ed25519-signed records over RFC 8785
   canonical JSON: `evidence.ai-system/1` (system identity and version,
