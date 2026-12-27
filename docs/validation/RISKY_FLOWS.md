@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **246**
-- Risky flows: **132**
+- Scanned files: **247**
+- Risky flows: **133**
 - Dry-run covered: **11**
-- Accepted risk: **121** (99 from documented root defaults)
+- Accepted risk: **122** (100 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -64,6 +64,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:login` | login.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:logout` | logout.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:lsp` | lsp.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:merge` | merge.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:models` | models.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:monitor` | monitor.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:node` | node.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |

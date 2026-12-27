@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 246,
-    "riskyFlows": 132,
+    "scannedFiles": 247,
+    "riskyFlows": 133,
     "dryRunCovered": 11,
-    "acceptedRisk": 121,
-    "acceptedRiskFromDefaults": 99,
+    "acceptedRisk": 122,
+    "acceptedRiskFromDefaults": 100,
     "unclassified": 0
   },
   "flows": [
@@ -424,6 +424,19 @@
         "mutation"
       ],
       "entryPoint": "lsp.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:merge",
+      "file": "src/cli/subcommands/merge.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "merge.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
