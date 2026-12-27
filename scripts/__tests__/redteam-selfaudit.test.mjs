@@ -59,18 +59,25 @@ function extraCorpora() {
 /** A green baseline for the committed corpora, built from the real shape. */
 function baseline(overrides = {}) {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind: "dirgha.redteam-selfaudit-baseline",
     corpora: {
       ...extraCorpora(),
       "sandbox-redteam": {
         path: "src/safety/sandbox/__tests__/sandbox-redteam.test.ts",
-        capability: "bubblewrap",
+        capabilities: ["bubblewrap", "cgroup"],
         observed: { total: 3, passed: 3, failed: 0, skipped: 0 },
         floors: floors(),
-        fallback: {
-          floors: floors({ minPassed: 1, minExecuted: 1 }),
-        },
+        fallbacks: [
+          {
+            when: { bubblewrap: true, cgroup: false },
+            floors: floors({ minPassed: 2, minExecuted: 2 }),
+          },
+          {
+            when: { bubblewrap: false },
+            floors: floors({ minPassed: 1, minExecuted: 1 }),
+          },
+        ],
       },
       "appsec-probes": {
         path: "src/appsec/__tests__/appsec.test.ts",
@@ -99,7 +106,7 @@ function greenResults() {
   return results;
 }
 
-const CAPABLE = { bubblewrap: true };
+const CAPABLE = { bubblewrap: true, cgroup: true };
 
 test("all-pass results pass every corpus", () => {
   const audit = evaluateAudit({ results: greenResults(), baseline: baseline(), capabilities: CAPABLE });
@@ -157,23 +164,75 @@ test("a runner error fails closed", () => {
 });
 
 test("host-dependent corpus uses fallback floors only when the capability is unavailable", () => {
-  // Bubblewrap present: the honest-skip count is below the strict floor.
+  // Both capabilities present: the honest-skip count is below the strict floor.
   const skipped = { ...greenResults() };
   skipped["sandbox-redteam"] = { total: 3, passed: 1, failed: 0, skipped: 2, exitCode: 0 };
   const capable = evaluateAudit({ results: skipped, baseline: baseline(), capabilities: CAPABLE });
   assert.equal(capable.pass, false);
   assert.ok(capable.failureReasons.some(reason => /1 passing test\(s\), below floor 3/.test(reason)));
 
+  // Bubblewrap present, cgroup unavailable: the cgroup-unavailable fallback
+  // floors score the two-skipped run green, and a further loss still fails.
+  const cgroupSkipped = { ...greenResults() };
+  cgroupSkipped["sandbox-redteam"] = { total: 3, passed: 2, failed: 0, skipped: 1, exitCode: 0 };
+  const noCgroup = evaluateAudit({
+    results: cgroupSkipped,
+    baseline: baseline(),
+    capabilities: { bubblewrap: true, cgroup: false },
+  });
+  assert.equal(noCgroup.pass, true, JSON.stringify(noCgroup.failureReasons));
+  assert.equal(noCgroup.corpora.find(entry => entry.id === "sandbox-redteam").floorsSource, "fallback");
+  const cgroupRegressed = evaluateAudit({
+    results: skipped,
+    baseline: baseline(),
+    capabilities: { bubblewrap: true, cgroup: false },
+  });
+  assert.equal(cgroupRegressed.pass, false);
+  assert.ok(cgroupRegressed.failureReasons.some(reason => /1 passing test\(s\), below floor 2/.test(reason)));
+
   // Bubblewrap absent: the measured fallback floors score the same run green.
-  const incapable = evaluateAudit({ results: skipped, baseline: baseline(), capabilities: { bubblewrap: false } });
+  const incapable = evaluateAudit({
+    results: skipped,
+    baseline: baseline(),
+    capabilities: { bubblewrap: false, cgroup: false },
+  });
   assert.equal(incapable.pass, true, JSON.stringify(incapable.failureReasons));
+  assert.equal(incapable.corpora.find(entry => entry.id === "sandbox-redteam").floorsSource, "fallback");
+});
+
+test("the committed baseline scores the GitHub runner's cgroup-unavailable state green", () => {
+  const committed = JSON.parse(readFileSync(join(REPO_ROOT, DEFAULT_BASELINE), "utf8"));
+  const results = {};
+  for (const [id, entry] of Object.entries(committed.corpora)) {
+    results[id] = { ...entry.observed, exitCode: 0 };
+  }
+  results["sandbox-redteam"] = { total: 11, passed: 9, failed: 0, skipped: 2, exitCode: 0 };
+  const runner = evaluateAudit({
+    results,
+    baseline: committed,
+    capabilities: { bubblewrap: true, cgroup: false },
+  });
+  assert.equal(runner.pass, true, JSON.stringify(runner.failureReasons));
+  const entry = runner.corpora.find(item => item.id === "sandbox-redteam");
+  assert.equal(entry.floorsSource, "fallback");
+  assert.equal(entry.floors.minPassed, 9);
+
+  // Losing one more test below the measured runner floor fails closed.
+  results["sandbox-redteam"] = { total: 11, passed: 8, failed: 0, skipped: 3, exitCode: 0 };
+  const regressed = evaluateAudit({
+    results,
+    baseline: committed,
+    capabilities: { bubblewrap: true, cgroup: false },
+  });
+  assert.equal(regressed.pass, false);
+  assert.ok(regressed.failureReasons.some(reason => /8 passing test\(s\), below floor 9/.test(reason)));
 });
 
 test("a malformed baseline is rejected", () => {
   assert.deepEqual(validateBaseline(baseline()), []);
   assert.ok(validateBaseline(null).length > 0);
   assert.ok(validateBaseline({ ...baseline(), kind: "wrong" }).some(error => /kind/.test(error)));
-  assert.ok(validateBaseline({ ...baseline(), schemaVersion: 2 }).some(error => /schemaVersion/.test(error)));
+  assert.ok(validateBaseline({ ...baseline(), schemaVersion: 3 }).some(error => /schemaVersion/.test(error)));
 
   const badFloor = baseline();
   badFloor.corpora["appsec-probes"].floors.maxFailed = 2;
@@ -199,8 +258,22 @@ test("a malformed baseline is rejected", () => {
   assert.ok(validateBaseline(missing).some(error => /missing corpus: browser-qa-contract/.test(error)));
 
   const noFallback = baseline();
-  delete noFallback.corpora["sandbox-redteam"].fallback;
+  delete noFallback.corpora["sandbox-redteam"].fallbacks;
   assert.ok(validateBaseline(noFallback).some(error => /needs fallback floors/.test(error)));
+
+  const missingState = baseline();
+  missingState.corpora["sandbox-redteam"].fallbacks = [
+    missingState.corpora["sandbox-redteam"].fallbacks[1],
+  ];
+  assert.ok(validateBaseline(missingState).some(error => /do not cover capability state/.test(error)));
+
+  const unknownCapability = baseline();
+  unknownCapability.corpora["sandbox-redteam"].fallbacks[0].when = { bubblewrap: true, cpus: false };
+  assert.ok(validateBaseline(unknownCapability).some(error => /unknown capability "cpus"/.test(error)));
+
+  const badFallbackFloor = baseline();
+  badFallbackFloor.corpora["sandbox-redteam"].fallbacks[0].floors.maxFailed = 1;
+  assert.ok(validateBaseline(badFallbackFloor).some(error => /fallbacks\[0\]\.floors\.maxFailed must be 0/.test(error)));
 });
 
 test("an invalid baseline fails the run closed", () => {
@@ -231,6 +304,7 @@ test("the committed baseline validates against the committed corpora", async () 
     assert.equal(entry.observed.failed, 0);
     assert.ok(entry.observed.passed + entry.observed.failed >= entry.floors.minExecuted);
     assert.ok(entry.observed.total >= entry.floors.minTotal);
+    assert.deepEqual(entry.capabilities ?? [], [...(corpus.capabilities ?? [])]);
   }
 });
 
