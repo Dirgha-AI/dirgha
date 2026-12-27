@@ -16,9 +16,9 @@
  * batch call as one final event.
  */
 
-import { extractMonoPcm16Wav, ProviderStreamAbortedError } from "../asr-stream.js";
+import { extractMonoPcm16Wav } from "../asr-stream.js";
 import { detectAudioFormat, fromBase64 } from "../audio-format.js";
-import { ProviderHttpError } from "../errors.js";
+import { ProviderHttpError, ProviderStreamAbortedError } from "../errors.js";
 import type { AsrCall, AsrProvider, AsrStreamEvent, AsrTranscription, TtsCall, TtsProvider, TtsSynthesis } from "../types.js";
 
 export const SARVAM_ENDPOINTS = {

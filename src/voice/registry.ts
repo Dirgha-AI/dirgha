@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { iterateAsrStream, transcriptionFromFinals } from "./asr-stream.js";
 import { ASR_TIMEOUT_MS, VoiceError, mapProviderError, withTimeout } from "./errors.js";
-import { findExecutable, findLocalTtsBinary, createLocalParakeetProvider, createLocalWhisperProvider, type LocalRunner } from "./providers/local.js";
+import { findExecutable, createLocalParakeetProvider, createLocalWhisperProvider, type LocalRunner } from "./providers/local.js";
 import { createOpenRouterAsrProvider } from "./providers/openrouter-audio.js";
 import { createSanchoSpeechAsrProvider, createSanchoSpeechTtsProvider } from "./providers/sancho-speech.js";
 import { createSarvamAsrProvider, createSarvamTtsProvider, type SarvamSocketFactory } from "./providers/sarvam.js";
@@ -25,6 +25,7 @@ import {
   createLocalTtsProvider,
   createOpenAiTtsProvider,
   createOpenRouterTtsProvider,
+  findLocalTtsBinary,
 } from "./providers/tts.js";
 import {
   GROQ_DEFAULT_MODEL,
@@ -486,7 +487,7 @@ export function resolveTtsPlan(
   config: VoiceConfigFile = readVoiceConfig(),
   platform: NodeJS.Platform = process.platform,
 ): VoicePlan {
-  const languageTag = (flags.voice !== undefined ? "" : "") || (env.DIRGHA_VOICE_LANGUAGE ?? config.language ?? "en").trim() || "en";
+  const languageTag = (env.DIRGHA_VOICE_LANGUAGE ?? config.language ?? "en").trim() || "en";
   const explicitProvider = flags.ttsProvider?.trim();
   if (explicitProvider !== undefined && explicitProvider.length > 0) {
     const canonical = resolveAlias(TTS_ALIASES, explicitProvider) ?? explicitProvider.toLowerCase();
