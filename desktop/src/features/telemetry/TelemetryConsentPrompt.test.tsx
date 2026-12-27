@@ -153,4 +153,53 @@ describe("TelemetryConsentPrompt", () => {
     render(<TelemetryConsentPrompt client={createTelemetryClient({ storage })} />);
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
+
+  it("keeps both answers pinned outside the scrolling body and the list behind a disclosure", () => {
+    const storage = memoryStorage();
+    render(<TelemetryConsentPrompt client={createTelemetryClient({ storage })} />);
+
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Share anonymous usage data?",
+    });
+    const body = screen.getByTestId("telemetry-consent-body");
+    const footer = screen.getByTestId("telemetry-consent-footer");
+    const keepOff = screen.getByTestId("telemetry-keep-off");
+    const optIn = screen.getByTestId("telemetry-opt-in");
+    const list = screen.getByTestId("telemetry-event-list");
+    const exclusions = screen.getByTestId("telemetry-exclusions");
+
+    // The footer is a sibling of the scrolling body, not inside it, so the
+    // two answers cannot scroll out of view when the event list is opened.
+    expect(dialog.contains(body)).toBe(true);
+    expect(dialog.contains(footer)).toBe(true);
+    expect(body.contains(footer)).toBe(false);
+    expect(footer.contains(keepOff)).toBe(true);
+    expect(footer.contains(optIn)).toBe(true);
+    expect(dialog.getAttribute("aria-describedby")).toBe(body.id);
+
+    // The full list is one disclosure away and closed by default.
+    const details = list.closest("details");
+    expect(details).not.toBeNull();
+    expect(details?.open).toBe(false);
+    expect(details?.contains(exclusions)).toBe(true);
+    expect(body.contains(details)).toBe(true);
+    const summary = details?.querySelector("summary");
+    expect(summary?.textContent).toBe("See the 4 events and what is never sent");
+    expect(summary?.tabIndex).toBeGreaterThanOrEqual(0);
+  });
+
+  it("opens the event list from its summary without moving focus off the answers", () => {
+    const storage = memoryStorage();
+    render(<TelemetryConsentPrompt client={createTelemetryClient({ storage })} />);
+
+    const summary = screen
+      .getByText("See the 4 events and what is never sent")
+      .closest("summary") as HTMLElement;
+    const details = summary.closest("details") as HTMLDetailsElement;
+    fireEvent.click(summary);
+    expect(details.open).toBe(true);
+    // The default answer still holds focus, so Enter cannot opt in by accident.
+    expect(document.activeElement).toBe(screen.getByTestId("telemetry-keep-off"));
+    expect(screen.getByTestId("telemetry-opt-in").tabIndex).toBeGreaterThanOrEqual(0);
+  });
 });

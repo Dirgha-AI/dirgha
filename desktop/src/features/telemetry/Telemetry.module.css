@@ -2,7 +2,12 @@
  * Settings. Both render the same catalog list, so the words a user approves
  * are the words the sender is held to. Layout is one column at every width:
  * the lists are already dense, and a two-column grid at 1440 would make the
- * pairs harder to read, not easier. */
+ * pairs harder to read, not easier.
+ *
+ * The first-run dialog stays compact: the question and the two answers are
+ * pinned (the footer never scrolls), and the full event list opens behind a
+ * disclosure inside the scrolling body. That keeps both buttons on screen at
+ * the default window, the 360×680 minimum and 125% scaling. */
 
 .backdrop {
   position: fixed;
@@ -10,18 +15,20 @@
   inset: 0;
   display: grid;
   place-items: center;
-  padding: clamp(12px, 3vw, 28px);
+  padding: clamp(8px, 2vw, 20px);
   background: var(--scrim);
   backdrop-filter: blur(8px);
 }
 
 .dialog {
-  display: grid;
-  width: min(560px, 100%);
-  max-height: min(720px, calc(100vh - 40px));
-  overflow-y: auto;
-  gap: 14px;
-  padding: clamp(16px, 3vw, 22px);
+  display: flex;
+  flex-direction: column;
+  width: min(520px, 100%);
+  max-height: min(560px, calc(100vh - 24px));
+  max-height: min(560px, calc(100dvh - 24px));
+  overflow: hidden;
+  gap: 12px;
+  padding: clamp(14px, 2.5vw, 20px);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
   background: var(--surface-raised);
@@ -34,11 +41,21 @@
 }
 
 .dialog h2 {
+  flex: none;
   margin: 0;
   font-family: var(--font-display);
   font-size: var(--text-lg);
   font-weight: var(--weight-display);
   letter-spacing: var(--tracking-tight);
+}
+
+.dialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .intro,
@@ -55,15 +72,66 @@
   font-size: var(--text-xs);
 }
 
-.dialog footer,
-.card footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 7px;
+.details {
+  flex: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-code);
 }
 
-.dialog footer button,
+.detailsSummary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  line-height: 1.4;
+  cursor: pointer;
+  list-style: none;
+}
+
+.detailsSummary::-webkit-details-marker {
+  display: none;
+}
+
+.detailsSummary::before {
+  content: "▸";
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: 10px;
+}
+
+.details[open] .detailsSummary::before {
+  content: "▾";
+}
+
+.detailsSummary:hover {
+  color: var(--text-primary);
+}
+
+.detailsSummary:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+.detailsBody {
+  display: grid;
+  gap: 8px;
+  padding: 0 10px 10px;
+}
+
+.dialogFooter {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.dialogFooter button,
 .card button {
   display: inline-flex;
   min-height: 32px;
@@ -79,19 +147,19 @@
   font-weight: var(--weight-bold);
 }
 
-.dialog footer button:hover,
+.dialogFooter button:hover,
 .card button:hover {
   border-color: var(--border-emphasis);
   color: var(--text-primary);
 }
 
-.dialog footer .accept {
+.dialogFooter .accept {
   border-color: var(--signal);
   background: var(--signal);
   color: var(--text-on-accent);
 }
 
-.dialog footer .accept:hover {
+.dialogFooter .accept:hover {
   border-color: var(--signal-strong);
   background: var(--signal-strong);
   color: var(--text-on-accent);
@@ -226,7 +294,7 @@
 }
 
 @media (max-width: 520px) {
-  .dialog footer button {
+  .dialogFooter button {
     flex: 1 1 auto;
   }
 }
