@@ -119,6 +119,18 @@ export const freshSettings: SettingsSnapshot = {
       apiBase: null,
       local: false,
     },
+    // The real fresh-install catalog also carries the built-in Ollama
+    // template: configured=true, no credential required, not yet saved by
+    // the user (explicit=false). It must not count as a usable provider.
+    {
+      id: "ollama",
+      name: "ollama",
+      label: "Ollama",
+      configured: true,
+      credentialSource: "not_required",
+      apiBase: "http://localhost:11434/v1",
+      local: true,
+    },
   ],
   models: [],
 };

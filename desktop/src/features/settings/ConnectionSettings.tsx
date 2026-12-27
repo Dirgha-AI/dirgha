@@ -21,6 +21,7 @@ import type {
 import { Dialog } from "../../components/Dialog";
 import { confirmAction } from "../../platform/confirmAction";
 import type { ConnectionCatalogController } from "./useConnectionCatalog";
+import { connectionErrorText } from "../../app/errorText";
 import { ConnectionVerification } from "./ConnectionVerification";
 import { ModelListEditor } from "./ModelListEditor";
 import { type Draft, emptyDraft, connectionMutation } from "./connectionDraft";
@@ -186,6 +187,11 @@ export function ConnectionSettings({
 
   const fetchModels = async () => {
     if (!editing || editingId === null) return;
+    const context = {
+      label: editing.label,
+      apiBase: editing.apiBase,
+      local: selectedTemplate?.local ?? false,
+    };
     setModelFetchState({
       editorId: editingId,
       loading: true,
@@ -201,19 +207,21 @@ export function ConnectionSettings({
         loading: false,
         error:
           result.models.length === 0
-            ? (result.error ??
-              t(
-                "settings.connections.noModelsListed",
-                "The provider listed no models. Add them by hand.",
-              ))
+            ? result.error
+              ? connectionErrorText(result.error, context, t)
+              : t(
+                  "settings.connections.noModelsListed",
+                  "The provider listed no models. Add them by hand.",
+                )
             : null,
         models: result.models,
       });
     } catch (cause) {
+      const raw = cause instanceof Error ? cause.message : String(cause);
       setModelFetchState({
         editorId: editingId,
         loading: false,
-        error: cause instanceof Error ? cause.message : String(cause),
+        error: connectionErrorText(raw, context, t),
         models: null,
       });
     }
@@ -399,8 +407,28 @@ export function ConnectionSettings({
                   </small>
                 </p>
                 {connection.auth === "oauth" ? <ProviderLogin connection={connection} controller={controller} /> : null}
+                {result?.status === "error" ? (
+                  <p className={styles.connectionReason} role="note">
+                    {connectionErrorText(
+                      result.error ??
+                        result.stages.find((stage) => stage.status === "failed")
+                          ?.detail ??
+                        null,
+                      {
+                        label: connection.label,
+                        apiBase: connection.apiBase,
+                        local: connection.local,
+                      },
+                      t,
+                    )}
+                  </p>
+                ) : null}
                 {result ? (
-                  <ConnectionVerification result={result} compact />
+                  <ConnectionVerification
+                    result={result}
+                    compact
+                    connection={connection}
+                  />
                 ) : testingId === connection.id ? (
                   <p className={styles.loading}>
                     {t("settings.connections.checking", "Checking…")}

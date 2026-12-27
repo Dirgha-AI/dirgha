@@ -188,6 +188,16 @@ export function SavvySettings({ runtime }: SavvySettingsProps) {
   }
 
   const enabled = status.enabled;
+  // One install line, never two: the status sentence names the state and
+  // this line carries the command (the server's hint when present).
+  const installHint =
+    status.hint ??
+    (enabled && !status.installed
+      ? t(
+          "settings.savvy.installHint",
+          "Install it with pip install dirgha-savvy (or set SAVVY_BIN); Desktop does not install it.",
+        )
+      : null);
 
   return (
     <section
@@ -246,7 +256,7 @@ export function SavvySettings({ runtime }: SavvySettingsProps) {
                 )
               : t(
                   "settings.savvy.statusEnabledMissing",
-                  "Dirgha Computer Use preference enabled, but no savvy executable was found. Install it with pip install dirgha-savvy (or set SAVVY_BIN); Desktop does not install it.",
+                  "Dirgha Computer Use preference enabled, but no savvy executable was found.",
                 )
             : t("settings.savvy.statusDisabled", "Dirgha Computer Use is disabled.")}
       </p>
@@ -255,9 +265,9 @@ export function SavvySettings({ runtime }: SavvySettingsProps) {
           {fallbackError}
         </p>
       ) : null}
-      {status.hint ? (
+      {installHint ? (
         <p className={savvyStyles.status} role="note">
-          {status.hint}
+          {installHint}
         </p>
       ) : null}
       {status.warning ? (

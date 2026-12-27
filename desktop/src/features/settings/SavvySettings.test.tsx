@@ -122,6 +122,8 @@ describe("SavvySettings", () => {
     expect(toggle).toHaveProperty("checked", true);
     expect(screen.getByRole("status").textContent).toMatch(/no savvy executable was found/i);
     expect(screen.getByRole("note").textContent).toContain("pip install dirgha-savvy");
+    // One install line, not two near-identical sentences.
+    expect(screen.getAllByText(/pip install dirgha-savvy/)).toHaveLength(1);
   });
 
   it("falls back to localStorage when no runtime is available and says so", async () => {

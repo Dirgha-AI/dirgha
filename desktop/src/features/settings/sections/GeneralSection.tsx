@@ -23,12 +23,41 @@ import { UpdatesCard } from "./UpdatesCard";
 import styles from "../../management/ManagementWorkspace.module.css";
 import { TelemetrySettingsCard } from "../../telemetry/TelemetrySettingsCard";
 import { WindowsCard } from "../../windows/WindowsCard";
+import { SETTINGS_ANCHORS } from "../settingsAnchors";
+
+const GENERAL_ANCHORS = [
+  { id: SETTINGS_ANCHORS.permissions, labelKey: "settings.general.jump.permissions", label: "Permissions" },
+  { id: SETTINGS_ANCHORS.language, labelKey: "settings.general.jump.language", label: "Language" },
+  { id: SETTINGS_ANCHORS.appearance, labelKey: "settings.general.jump.appearance", label: "Appearance" },
+  { id: SETTINGS_ANCHORS.savvy, labelKey: "settings.general.jump.savvy", label: "Computer use" },
+  { id: SETTINGS_ANCHORS.updates, labelKey: "settings.general.jump.updates", label: "Updates" },
+  { id: SETTINGS_ANCHORS.telemetry, labelKey: "settings.general.jump.telemetry", label: "Usage data" },
+  { id: SETTINGS_ANCHORS.diagnostics, labelKey: "settings.general.jump.diagnostics", label: "Diagnostics" },
+] as const;
 
 export function GeneralSection(props: SettingsSectionProps) {
   const { runtime, project, settings, busy, scope, onUpdate } = props;
   const { t } = useTranslation();
   return (
     <div className={styles.settingsGrid}>
+      <nav
+        className={styles.sectionNav}
+        aria-label={t("settings.general.onThisPage", "On this page")}
+      >
+        {GENERAL_ANCHORS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => {
+              document
+                .getElementById(item.id)
+                ?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+            }}
+          >
+            {t(item.labelKey, item.label)}
+          </button>
+        ))}
+      </nav>
       <PermissionCard
         settings={settings}
         busy={busy}

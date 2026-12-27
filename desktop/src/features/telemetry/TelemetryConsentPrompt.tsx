@@ -83,7 +83,14 @@ export function TelemetryConsentPrompt({
           {t(
             "settings.telemetry.consentHonest",
             "This build has no telemetry endpoint configured, so answering records your choice only — nothing leaves your machine yet.",
-          )}
+          )}{" "}
+          <a
+            href="https://dirgha.ai/privacy"
+            target="_blank"
+            rel="noreferrer"
+          >
+            {t("settings.telemetry.consentPrivacy", "Read the privacy policy")}
+          </a>
         </p>
         <details className={styles.details}>
           <summary className={styles.detailsSummary}>

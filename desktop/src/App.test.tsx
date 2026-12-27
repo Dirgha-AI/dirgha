@@ -2234,12 +2234,28 @@ describe("desktop command center", () => {
     await waitFor(() => expect(runtime.updateInstallCount).toBe(1));
   });
 
+  it("offers a skip link that moves focus to the main workspace", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+
+    const skip = await screen.findByRole("link", {
+      name: "Skip to main content",
+    });
+    fireEvent.click(skip);
+    expect(document.activeElement?.id).toBe("main-workspace");
+  });
+
   it("lets an untrusted project be trusted from the inline callout", async () => {
     const untrusted = { ...project, trustState: "untrusted" as const };
     const runtime = new TestRuntime([untrusted], [thread], []);
     render(<App runtime={runtime} />);
 
     expect(await screen.findByText("Agent execution is paused until this folder is trusted.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Trusted folders can run agent tools and shell commands in this workspace.",
+      ),
+    ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Trust folder now" }));
     await waitFor(() => expect(runtime.calls).toContain("project/update"));
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -4148,7 +4164,7 @@ describe("desktop command center", () => {
 
     expect(
       await screen.findByText(
-        "LLM connection 'openai' is disabled or has no credential",
+        "OpenAI isn't connected yet — add an API key or choose a local model.",
       ),
     ).toBeTruthy();
 

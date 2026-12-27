@@ -50,6 +50,38 @@
 
 ### Fixed
 
+- **Desktop first-run fixes: the model picker no longer offers unusable models, raw connection errors become next steps, and a hung startup times out at 15 s.**
+  In the composer model picker, rows for a connection whose credential is
+  missing (or that is disabled) are disabled and the dialog shows an inline
+  **Connect OpenAI** button that opens Settings → Agent config; the composer
+  chip reads **No model connected** when no provider is usable. Raw sidecar
+  errors — `ConnectError: [Errno 111] Connection refused`, `HTTP 401/404/429/5xx`,
+  timeouts, `LLM connection 'openai' is disabled or has no credential`, and git
+  `fatal: not a git repository` — map through `desktop/src/app/errorText.ts` to a
+  sentence with a next step (for example "Ollama isn't running at
+  http://localhost:11434 — start it with `ollama serve`, then refresh."). The
+  provider dialog's Fetch models error and the "Needs attention" card now name
+  the failed check and the next step. The Tauri sidecar's `initialize`
+  handshake times out at 15 s (was 45 s) with a `STARTUP_TIMEOUT` error, a
+  **Retry** action and a pointer to Settings → General → Diagnostics; the
+  Python app-server writes a PID record, removes stale `*.lock` files only when
+  the recorded PID is dead, and turns SIGTERM/SIGINT into a clean shutdown that
+  releases its locks (`app_server/startup_locks.py`). Polish in the same pass:
+  Savvy shows one install line instead of two, Usage data shows a local
+  date/time, the Computer panel links to Settings → General → Computer use and
+  the install command, Inspector tabs wrap instead of scrolling, Settings →
+  General has an in-page jump nav, Settings is pinned at the sidebar bottom, a
+  **Skip to main content** link skips the sidebar, the trust banner explains
+  what trusting grants, the Control plane empty state shows the start command,
+  and the consent dialog links the privacy policy. Tests:
+  `desktop/src/app/errorText.test.ts`, `ModelPicker.test.tsx`,
+  `ConnectionVerification.test.tsx`, `ChangesPanel.test.tsx`,
+  `SavvySettings.test.tsx`, `ComputerUsePanel.test.tsx`,
+  `TelemetrySettingsCard.test.tsx`, `onboardingChecklist.logic.test.ts`,
+  `runtimeNoticeText.test.ts`, `App.test.tsx`, `app_server/test_startup_locks.py`;
+  the fresh-install Ollama template is now in the screenshot fixture
+  (`desktop/src/screenshot/sceneData.ts`).
+
 - **Desktop first-run telemetry consent dialog is compact and its buttons stay clickable.**
   The dialog used to open as a 720px-tall scrolling wall of the full event
   catalog, scrolled to the bottom, with the two answers inside the scroll

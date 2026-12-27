@@ -82,6 +82,8 @@ export interface InspectorProps {
   onOpenInNewWindow?(path: string): void | Promise<unknown>;
   /** Stated reason the host cannot open a second window (web build). */
   openInNewWindowReason?: string | null;
+  /** Opens Settings from a panel that points at a settings card. */
+  onOpenSettings?: () => void;
   /** Optional Savvy bridge client; enables the Savvy-backed panels. */
   savvyClient?: SavvyTaskClient | null;
 }
@@ -158,6 +160,7 @@ export function InspectorView({
   lspRegistry,
   onOpenInNewWindow,
   openInNewWindowReason,
+  onOpenSettings,
   workbench,
   showClose = true,
   savvyClient = null,
@@ -386,7 +389,12 @@ export function InspectorView({
         {tab === "browser" ? (
           <BrowserUsePanel bridge={desktopBrowserBridge ?? savvyBrowserBridge} />
         ) : null}
-        {tab === "computer" ? <ComputerUsePanel client={savvyClient} /> : null}
+        {tab === "computer" ? (
+          <ComputerUsePanel
+            client={savvyClient}
+            onOpenSettings={onOpenSettings}
+          />
+        ) : null}
         {tab === "browser" ? <BrowserUsePanel /> : null}
         {tab === "tests" ? (
           <TestsPanel
