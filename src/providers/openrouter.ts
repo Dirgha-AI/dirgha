@@ -61,8 +61,10 @@ export class OpenRouterProvider implements Provider {
     // OR's free-tier models (hy3, ling, etc.) can take 30–60 s for the
     // first byte on long prompts; multi-turn coding sprints need more
     // headroom. 300 s leaves the timer well above legitimate latency
-    // without making a genuine hang invisible.
-    this.timeoutMs = config.timeoutMs ?? 90_000;
+    // without making a genuine hang invisible. Override with
+    // `--provider-timeout-ms`, DIRGHA_PROVIDER_TIMEOUT_MS, or
+    // `config.providerTimeoutMs`.
+    this.timeoutMs = config.timeoutMs ?? 300_000;
     this.appName = config.appName ?? "dirgha-cli";
     this.appUrl = config.appUrl ?? "https://dirgha.ai";
   }

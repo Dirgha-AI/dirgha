@@ -577,6 +577,27 @@ if (flags.otel === true) {
   if (config.localBaseUrl && !process.env["LLAMACPP_URL"]) {
     process.env["LLAMACPP_URL"] = config.localBaseUrl;
   }
+  {
+    const { parseLoopGuardFlags, parseProviderTimeoutFlag } = await import(
+      "./headless-options.js"
+    );
+    const loopGuardFlags = parseLoopGuardFlags(flags);
+    for (const message of loopGuardFlags.errors) {
+      process.stderr.write(`[dirgha] warn: ${message}; ignoring\n`);
+    }
+    if (Object.keys(loopGuardFlags.loopGuard).length > 0) {
+      config.loopGuard = {
+        ...(config.loopGuard ?? {}),
+        ...loopGuardFlags.loopGuard,
+      };
+    }
+    const providerTimeoutFlag = parseProviderTimeoutFlag(flags);
+    if (providerTimeoutFlag.error) {
+      process.stderr.write(`[dirgha] warn: ${providerTimeoutFlag.error}; ignoring\n`);
+    } else if (providerTimeoutFlag.timeoutMs !== undefined) {
+      config.providerTimeoutMs = providerTimeoutFlag.timeoutMs;
+    }
+  }
 
   // Accessibility & theme resolution. `--theme` is validated here so a
   // typo fails loudly instead of silently falling back to dark. Plain and
@@ -727,7 +748,11 @@ if (flags.otel === true) {
   };
   const hasBudgetCaps = Object.keys(budgetCaps).length > 0;
 
-  const providers = new ProviderRegistry();
+  const providers = new ProviderRegistry(
+    config.providerTimeoutMs !== undefined
+      ? { timeoutMs: config.providerTimeoutMs }
+      : {},
+  );
   const sessions = createSessionStore();
 
   // Load MCP servers lazily: defer spawning child processes until the first
@@ -745,58 +770,16 @@ if (flags.otel === true) {
   const lazyLoadMcp = async (): Promise<void> => {
     if (mcpLazyLoaded) return;
     mcpLazyLoaded = true;
+    if (flags["no-mcp"] === true) return;
     try {
-      const { isCleanMode } = await import("./clean-mode.js");
-      if (isCleanMode()) return;
-      const { loadMcpConfig, loadProjectMcpServers } = await import("../mcp/mcp-config.js");
-      const persistedEntries = await loadMcpConfig();
-      const persistedSpecs: Record<string, import("../mcp/loader.js").McpServerSpec> = {};
-      for (const [n, entry] of Object.entries(persistedEntries)) {
-        if (entry.type === "stdio" && entry.command) {
-          persistedSpecs[n] = {
-            command: entry.command,
-            ...(entry.args !== undefined ? { args: entry.args } : {}),
-            ...(entry.env !== undefined ? { env: entry.env } : {}),
-            ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
-          };
-        } else if (entry.type === "http" && entry.url) {
-          persistedSpecs[n] = {
-            url: entry.url,
-            ...(entry.bearerToken !== undefined ? { bearerToken: entry.bearerToken } : {}),
-            ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
-          };
-        }
-      }
-      const projectEntries = await loadProjectMcpServers(cwd());
-      const projectSpecs: Record<string, import("../mcp/loader.js").McpServerSpec> = {};
-      for (const [n, entry] of Object.entries(projectEntries)) {
-        if (entry.type === "stdio" && entry.command) {
-          projectSpecs[n] = {
-            command: entry.command,
-            ...(entry.args !== undefined ? { args: entry.args } : {}),
-            ...(entry.env !== undefined ? { env: entry.env } : {}),
-            ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
-          };
-        } else if (entry.type === "http" && entry.url) {
-          projectSpecs[n] = {
-            url: entry.url,
-            ...(entry.bearerToken !== undefined ? { bearerToken: entry.bearerToken } : {}),
-            ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
-          };
-        }
-      }
-      const merged = { ...persistedSpecs, ...projectSpecs, ...(config.mcpServers ?? {}) };
-      // Opt-in Savvy MCP (default OFF): inject only when the user enabled
-      // it in ~/.dirgha/config.json, no explicit `savvy` server exists, and
-      // the executable is present. Missing binary warns but never crashes.
-      const { applySavvyMcpInjection, readSavvyEnabled } = await import("../mcp/savvy-mcp.js");
-      const savvyResult = applySavvyMcpInjection(merged, {
-        enabled: readSavvyEnabled(),
+      const { resolveConfiguredMcpSpecs } = await import("./headless-mcp.js");
+      const { specs, warnings } = await resolveConfiguredMcpSpecs({
+        cwd: cwd(),
+        config,
       });
-      if (savvyResult.warning) {
-        process.stderr.write(`warning: ${savvyResult.warning}\n`);
+      for (const warning of warnings) {
+        process.stderr.write(`warning: ${warning}\n`);
       }
-      const specs = savvyResult.specs;
       if (Object.keys(specs).length > 0) {
         const { loadMcpServers } = await import("../mcp/loader.js");
         const mcp = await loadMcpServers(specs, {
@@ -1366,6 +1349,9 @@ if (flags.otel === true) {
     session,
     progressLedger,
     ...(hasBudgetCaps ? { budget: budgetCaps } : {}),
+    ...(config.loopGuard && Object.keys(config.loopGuard).length > 0
+      ? { loopGuard: config.loopGuard }
+      : {}),
     ...(tracer !== null ? { tracer } : {}),
     ledger,
     runId: sessionId,
