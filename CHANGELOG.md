@@ -120,6 +120,22 @@
 
 ### Added
 
+- **PR review: model-backed bug finder (`dirgha pr review --model=<provider/model>`).**
+  `src/pr/model-review.ts` sends the diff to a model through the injected
+  completion function and turns the reply into validated findings: a finding
+  outside the diff, a non-positive line, an unknown category or severity, or a
+  duplicate is dropped with a reason; a missing confidence defaults to 0.5 and
+  out-of-range values are clamped to `[0, 1]`. Findings join the deterministic
+  review artifact with `source: "model"` (shown as `· source: model` in the
+  Markdown) and are never applied or posted on their own. `--max-findings=<n>`
+  caps the kept findings (default 20); diffs over 60 000 characters are
+  truncated with a note in the prompt and `truncated: true` in the summary.
+  `--model --dry-run` prints the prompt without calling the model, and
+  `--json` adds a `modelReview` summary to the output. Tests:
+  `src/pr/__tests__/model-review.test.ts` and
+  `src/cli/subcommands/__tests__/pr-model.test.ts`; docs in
+  `docs/pr-stack-review.md`.
+
 - **Desktop: one-click local model setup (hardware check, runtime detection,
   download, default model).** The Models settings page now opens with a
   "Run a model on this computer" card. Native Tauri commands

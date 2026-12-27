@@ -173,6 +173,7 @@ const VALUE_FLAGS = new Set<string>([
   "manifest-path",
   "md",
   "max-attempts",
+  "max-findings",
   "max-bytes",
   "max-cost-usd",
   "max-price",

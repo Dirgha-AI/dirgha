@@ -36,6 +36,7 @@ import { loadConfig } from '../config.js';
 import { ProviderRegistry } from '../../providers/index.js';
 import {
   applyPatchWithGit,
+  buildModelReviewPrompt,
   buildReviewArtifact,
   collectReviewDiff,
   createModelFixProposer,
@@ -54,6 +55,7 @@ import {
   resolvePullRequestNumber,
   restackStacks,
   runAutofixLoop,
+  runModelReview,
   runShip,
   type CompleteFn,
   type FindingInput,
@@ -75,10 +77,14 @@ Commands:
   review [--step] [--base=<branch>] [--head=<branch>] [--diff=<file>]
          [--annotations=<file>] [--out=<file>] [--md=<file>] [--json]
          [--post] [--pr=<n>] [--dry-run]
+         [--model=<m>] [--max-findings=<n>]
       Walk the diff hunk by hunk, accept annotations, and emit a deterministic
       JSON + Markdown review artifact. --post posts the Markdown as a PR
       comment (--pr=<n> or the current branch's PR); --dry-run prints the
-      command instead of posting.
+      command instead of posting. --model runs a model-backed bug finder over
+      the diff and adds its findings to the artifact (source: model, never
+      auto-applied); --model --dry-run prints the prompt without calling the
+      model.
   open [--base=<branch>] [--head=<branch>] [--title=<t>] [--body=<b>]
        [--summary=<s>] [--apply] [--json]
       Draft a pull request from the branch's commits and diffstat. Dry-run by
@@ -217,9 +223,10 @@ async function runStack(
   }
 }
 
-async function runReview(
+export async function runReview(
   flags: Record<string, string | boolean>,
   cwd: string,
+  deps: { complete?: CompleteFn } = {},
 ): Promise<number> {
   try {
     const base = typeof flags.base === 'string' ? flags.base : 'main';
@@ -274,6 +281,62 @@ async function runReview(
       }
     }
 
+    const modelFlag = typeof flags.model === 'string' ? flags.model : undefined;
+    let modelReview:
+      | {
+          model: string;
+          findings: number;
+          dropped: Array<{ index?: number; reason: string }>;
+          truncated: boolean;
+        }
+      | undefined;
+    if (modelFlag !== undefined) {
+      const maxFindings =
+        typeof flags['max-findings'] === 'string' ? Number(flags['max-findings']) : undefined;
+      if (maxFindings !== undefined && (!Number.isInteger(maxFindings) || maxFindings < 1)) {
+        throw new Error('--max-findings must be a positive integer.');
+      }
+      if (flags['dry-run'] === true) {
+        const built = buildModelReviewPrompt(
+          diffText,
+          maxFindings !== undefined ? { maxFindings } : {},
+        );
+        if (flags.json === true) {
+          stdout.write(
+            `${JSON.stringify(
+              { dryRun: true, model: modelFlag, system: built.system, prompt: built.prompt, truncated: built.truncated },
+              null,
+              2,
+            )}\n`,
+          );
+        } else {
+          stdout.write(
+            `Dry run: model review prompt for ${modelFlag} (nothing was sent).\n\n[system]\n${built.system}\n\n[user]\n${built.prompt}\n`,
+          );
+        }
+        return 0;
+      }
+      const complete = deps.complete ?? createModelComplete(modelFlag);
+      const result = await runModelReview({
+        diffText,
+        complete,
+        model: modelFlag,
+        ...(maxFindings !== undefined ? { maxFindings } : {}),
+      });
+      annotations.push(...result.findings);
+      modelReview = {
+        model: modelFlag,
+        findings: result.findings.length,
+        dropped: result.dropped,
+        truncated: result.truncated,
+      };
+      if (flags.json !== true) {
+        stderr.write(
+          `Model review (${modelFlag}): ${result.findings.length} finding(s)${result.dropped.length > 0 ? `, ${result.dropped.length} dropped` : ''}${result.truncated ? ' (diff truncated)' : ''}\n`,
+        );
+      }
+    }
+
     const artifact = buildReviewArtifact({ diffText, base, head, findings: annotations });
     const jsonText = `${JSON.stringify(artifact, null, 2)}\n`;
     const markdown = renderReviewMarkdown(artifact);
@@ -311,11 +374,21 @@ async function runReview(
     if (wroteMd) await writeFile(flags.md as string, markdown, 'utf8');
 
     if (flags.json) {
-      stdout.write(
-        postResult
-          ? `${JSON.stringify({ artifact, post: postResult }, null, 2)}\n`
-          : jsonText,
-      );
+      if (postResult || modelReview) {
+        stdout.write(
+          `${JSON.stringify(
+            {
+              artifact,
+              ...(modelReview ? { modelReview } : {}),
+              ...(postResult ? { post: postResult } : {}),
+            },
+            null,
+            2,
+          )}\n`,
+        );
+      } else {
+        stdout.write(jsonText);
+      }
     } else if (!(wroteJson && wroteMd)) {
       stdout.write(markdown);
     }
