@@ -118,7 +118,7 @@ interface SelfAuditCorpus {
   title: string;
   path: string;
   filter: string | null;
-  capability: string | null;
+  capabilities?: readonly string[];
 }
 
 interface SelfAuditEntry {

@@ -327,6 +327,23 @@
   `src/intelligence/__tests__/model-router.test.ts` and
   `src/cli/subcommands/__tests__/models-route.test.ts`; docs in
   `docs/models-route.md`.
+
+- **Audit tooling: SOC 2 evidence-bundle builder, crypto-review harness and Rust KATs.**
+  `scripts/soc2-evidence-bundle.mjs` builds a deterministic evidence zip from a
+  clean git HEAD (refuses a dirty worktree, hashes every evidence file named by
+  `docs/security/soc2-controls.json`, optionally runs the evidence commands and
+  writes a `.sha256` sidecar; two builds at the same HEAD are byte-identical).
+  `scripts/crypto-review-harness.mjs` runs offline checks over Ed25519, BLAKE3,
+  RFC 8785 JCS, RFC 6962 roots/inclusion/consistency proofs, the offline
+  verifier CLI and the gate demo, and writes a JSON/Markdown report.
+  `crates/dirgha-core/tests/crypto_kat.rs` and
+  `crates/lokahi-gate/tests/gate_kat.rs` add the BLAKE3, RFC 8032 Ed25519,
+  S+L malleability, ML-DSA-44 and gate digest/verdict known-answer tests to
+  `cargo test`. `docs/security/soc2-controls.json` maps 51 controls to
+  repository evidence and named gaps; it is a readiness map, not an audit or
+  certification. Tests: `scripts/__tests__/soc2-evidence-bundle.test.mjs`,
+  `scripts/__tests__/crypto-review-harness.test.mjs`.
+
 - **Trace-Safety G9: AI system, model and GPAI governance pack.**
   `src/evidence/ai-governance.ts` adds Ed25519-signed records over RFC 8785
   canonical JSON: `evidence.ai-system/1` (system identity and version,
@@ -950,6 +967,22 @@
   workflow wiring) and the update-policy tests.
 
 ### Fixed
+
+- **Audit fixes: ACP workspace-write precedence, red-team self-audit cgroup floor and consistency-bundle size binding.**
+  `createPolicyEngine` accepts `omitBuiltinRuleIds` so a host policy can replace
+  a builtin `ask` default (never a deny); the ACP host now replaces the generic
+  `write-inside-cwd` ask with its workspace-scoped allow, so an edit inside the
+  session sandbox is allowed and traced while outside-workspace writes, deletes,
+  shell execution and network access still hit builtin rules. A new CI job
+  (`control-plane-acp-built-cli`) builds the CLI and runs the ACP slice,
+  failing if any test skips with `needs_built_cli`. The red-team self-audit
+  baseline now pins capability-aware fallback floors for the DI9 sandbox
+  corpus (bubblewrap present but cgroup v2 unavailable: 9 passed, 2 skipped),
+  so the nightly self-audit is green on GitHub-hosted runners without lowering
+  the strict floor. `verifyConsistency` binds the claimed tree sizes to the
+  canonical proof length, and `verifyConsistencyProofBundle` now requires the
+  expected sizes and roots (from signed checkpoints) and fails closed without
+  them, closing the `(5, 10)` vs `(5, 11)` relabelling finding (CR-01).
 
 - **Trace-Safety G3 review follow-up: pin receipt instance fields, honest binding details and anchor detachment hardening.**
   The dossier verifier now pins the deployed-instance receipt's environment to
