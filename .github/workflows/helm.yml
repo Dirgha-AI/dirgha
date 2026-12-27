@@ -41,3 +41,23 @@ jobs:
         run: helm template dirgha deploy/helm/dirgha > /tmp/rendered.yaml
       - name: Render the chart with enterprise values
         run: helm template dirgha deploy/helm/dirgha -f deploy/helm/dirgha/values-enterprise.yaml > /tmp/rendered-enterprise.yaml
+      - name: Enterprise overlay is non-HA (one replica, SQLite, no DSN, no HPA/PDB)
+        run: |
+          grep -q 'replicas: 1' /tmp/rendered-enterprise.yaml
+          ! grep -q 'DIRGHA_DATABASE_URL' /tmp/rendered-enterprise.yaml
+          ! grep -q 'kind: HorizontalPodAutoscaler' /tmp/rendered-enterprise.yaml
+          ! grep -q 'kind: PodDisruptionBudget' /tmp/rendered-enterprise.yaml
+      - name: Chart rejects Postgres and multi-replica values
+        run: |
+          if helm template dirgha deploy/helm/dirgha --set database.type=postgres > /tmp/pg.yaml 2> /tmp/pg.err; then
+            echo "expected database.type=postgres to fail"; exit 1
+          fi
+          grep -q 'SQLite only' /tmp/pg.err
+          if helm template dirgha deploy/helm/dirgha --set replicaCount=3 > /tmp/ha.yaml 2> /tmp/ha.err; then
+            echo "expected replicaCount=3 to fail"; exit 1
+          fi
+          grep -q 'single-writer' /tmp/ha.err
+          if helm template dirgha deploy/helm/dirgha --set hpa.enabled=true --set hpa.maxReplicas=3 > /tmp/hpa.yaml 2> /tmp/hpa.err; then
+            echo "expected hpa.maxReplicas=3 to fail"; exit 1
+          fi
+          grep -q 'single-writer' /tmp/hpa.err

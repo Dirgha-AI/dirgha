@@ -76,9 +76,11 @@
   (SQLite online backup + volume archive, quarterly restore drill).
   (`deploy/README.md`; `deploy/compose/README.md`;
   `docs/pilot-operations.md`.)
-- The enterprise Helm overlay ships `replicaCount: 3`, but the server
-  store is SQLite with no Postgres driver, so it is not HA — the repo
-  states this explicitly as a "read it wrong" trap.
+- The Helm chart runs one replica on SQLite and rejects `replicaCount > 1`,
+  `database.type: postgres` and `hpa.maxReplicas > 1` at render time; the
+  enterprise overlay is a non-HA overlay. The server store is SQLite with no
+  Postgres driver, so it is not HA. HA/Postgres is a proposed design only
+  (`docs/design/store-ha-design.md`, not implemented).
   (`docs/ARCHITECTURE.md`; `docs/KNOWN-LIMITS.md`.)
 
 **Gaps.**
@@ -210,8 +212,10 @@
 
 - An independent penetration test and a SOC 2 Type I observation period
   (both already stated roadmap items in `README.md` and `docs/safety.md`).
-- An HA design (external database, multi-writer store, multi-replica and
-  failover proof) before any availability claim.
+- An HA design is required before any availability claim: external database,
+  multi-writer store, multi-replica and failover proof; the proposed design
+  and its acceptance criteria are in `docs/design/store-ha-design.md` (not
+  implemented).
 - Multi-tenant isolation testing and per-tenant key/encryption design.
 - Retention for the remaining data classes (traces, evidence bundles, scans,
   run records, audit chains, billing orders, pilot records, users, policies),

@@ -66,7 +66,7 @@ the project owner rather than a documentation gap:
 - Independent assurance: every “audit” row is answered by a self-assessment.
 - Personnel controls: screening, training and segregation of duties are not documented because
   there is no personnel function to document.
-- Regional failover and a contractual availability commitment.
+- Regional failover and a contractual availability commitment (not implemented).
 
 ## Submission checklist (for the owner, not for the repository)
 

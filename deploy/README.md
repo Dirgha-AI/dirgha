@@ -96,7 +96,7 @@ helm install dirgha deploy/helm/dirgha \
   --namespace dirgha --create-namespace \
   --set image.digest=sha256:<digest>
 
-# Enterprise overlay (HA replicas, Postgres, OIDC + SCIM secret refs,
+# Enterprise overlay (non-HA: one replica on SQLite, OIDC + SCIM secret refs,
 # stricter NetworkPolicy egress, ServiceMonitor):
 helm install dirgha deploy/helm/dirgha \
   --namespace dirgha --create-namespace \
@@ -104,11 +104,15 @@ helm install dirgha deploy/helm/dirgha \
   --set image.digest=sha256:<digest>
 ```
 
+The chart runs one replica on SQLite and rejects `replicaCount > 1` and
+`database.type: postgres` at render time; HA/Postgres is roadmap only
+(`docs/design/store-ha-design.md`).
+
 Pin `image.digest` (the value printed by `scripts/cloud-smoke.sh`) for any
-real deployment, create the referenced Secrets (master key, optional
-database DSN) in the target namespace, and make sure the `/data` volume is
-writable by uid/gid `10001` — the same ownership trap as the EFS access
-point above. See `helm/dirgha/README.md` for the chart's values contract.
+real deployment, create the referenced Secrets (master key) in the target
+namespace, and make sure the `/data` volume is writable by uid/gid `10001` —
+the same ownership trap as the EFS access point above. See
+`helm/dirgha/README.md` for the chart's values contract.
 
 ## What is not claimed
 
