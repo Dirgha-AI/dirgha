@@ -433,6 +433,19 @@ function defaultChain(list: readonly VoiceProviderInfo[], env: Readonly<Record<s
   return chain;
 }
 
+/** Merges per-call `--base-url` / `--api-key` overrides into the env used for availability checks. */
+function availabilityEnvFor(
+  info: VoiceProviderInfo,
+  env: Readonly<Record<string, string | undefined>>,
+  overrides: { readonly baseUrl?: string; readonly apiKey?: string },
+): Readonly<Record<string, string | undefined>> {
+  if (overrides.baseUrl === undefined && overrides.apiKey === undefined) return env;
+  const merged: Record<string, string | undefined> = { ...env };
+  if (overrides.baseUrl !== undefined && info.baseUrlEnv !== undefined) merged[info.baseUrlEnv] = overrides.baseUrl;
+  if (overrides.apiKey !== undefined && info.envKeys.length > 0) merged[info.envKeys[0]!] = overrides.apiKey;
+  return merged;
+}
+
 export function resolveAsrPlan(
   flags: VoiceFlags,
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -450,7 +463,7 @@ export function resolveAsrPlan(
       });
     }
     const model = flags.model?.trim() || (config.provider === info.id ? config.model : undefined) || info.defaultModel;
-    const availability = providerAvailability(info, env, platform, model);
+    const availability = providerAvailability(info, availabilityEnvFor(info, env, flags), platform, model);
     if (!availability.available) {
       throw new VoiceError(availability.code ?? "no_api_key",
         `Provider "${info.id}" is not available: ${availability.reason ?? "not configured"}.`, {
@@ -467,7 +480,7 @@ export function resolveAsrPlan(
         hint: "Pass --provider with --model, or run dirgha voice --models.",
       });
     }
-    const availability = providerAvailability(info, env, platform, explicitModel);
+    const availability = providerAvailability(info, availabilityEnvFor(info, env, flags), platform, explicitModel);
     if (!availability.available) {
       throw new VoiceError(availability.code ?? "no_api_key",
         `Provider "${info.id}" for model "${explicitModel}" is not available: ${availability.reason ?? "not configured"}.`);
@@ -495,7 +508,13 @@ export function resolveAsrPlan(
 }
 
 export function resolveTtsPlan(
-  flags: { readonly ttsProvider?: string; readonly ttsModel?: string; readonly voice?: string },
+  flags: {
+    readonly ttsProvider?: string;
+    readonly ttsModel?: string;
+    readonly voice?: string;
+    readonly baseUrl?: string;
+    readonly apiKey?: string;
+  },
   env: Readonly<Record<string, string | undefined>> = process.env,
   config: VoiceConfigFile = readVoiceConfig(),
   platform: NodeJS.Platform = process.platform,
@@ -511,7 +530,7 @@ export function resolveTtsPlan(
       });
     }
     const model = flags.ttsModel?.trim() || (config.tts?.provider === info.id ? config.tts.model : undefined) || info.defaultModel;
-    const availability = providerAvailability(info, env, platform);
+    const availability = providerAvailability(info, availabilityEnvFor(info, env, flags), platform);
     if (!availability.available) {
       throw new VoiceError("tts_unavailable", `TTS provider "${info.id}" is not available: ${availability.reason ?? "not configured"}.`);
     }
@@ -522,7 +541,7 @@ export function resolveTtsPlan(
   if (configuredId.length > 0) {
     const canonical = resolveAlias(TTS_ALIASES, configuredId) ?? configuredId.toLowerCase();
     const info = findProvider(TTS_PROVIDERS, canonical);
-    if (info !== undefined && providerAvailability(info, env, platform).available) {
+    if (info !== undefined && providerAvailability(info, availabilityEnvFor(info, env, flags), platform).available) {
       chain.push({ provider: info, model: (config.tts?.provider === info.id ? config.tts?.model : undefined) || info.defaultModel });
     }
   }

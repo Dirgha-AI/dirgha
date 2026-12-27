@@ -57,6 +57,19 @@ describe("resolveAsrPlan", () => {
     expect(() => resolveAsrPlan({ provider: "nope" }, { GROQ_API_KEY: "g" }, {}, "linux")).toThrowError(/Unknown voice provider/);
   });
 
+  it("lets per-call --base-url and --api-key satisfy availability", () => {
+    const custom = resolveAsrPlan({ provider: "whisper-http", baseUrl: "http://127.0.0.1:9/asr" }, {}, {}, "linux");
+    expect(custom.candidates[0]?.provider.id).toBe("whisper-http");
+    const keyed = resolveAsrPlan({ provider: "groq", apiKey: "synthetic" }, {}, {}, "linux");
+    expect(keyed.candidates[0]?.provider.id).toBe("groq");
+    const inferred = resolveAsrPlan({ model: "whisper-1", apiKey: "synthetic" }, {}, {}, "linux");
+    expect(inferred.candidates[0]?.provider.id).toBe("openai");
+    const tts = resolveTtsPlan({ ttsProvider: "openai-tts", apiKey: "synthetic" }, {}, {}, "linux");
+    expect(tts.candidates[0]?.provider.id).toBe("openai-tts");
+    const speechTts = resolveTtsPlan({ ttsProvider: "sancho-speech-tts", baseUrl: "http://speech.local" }, {}, {}, "linux");
+    expect(speechTts.candidates[0]?.provider.id).toBe("sancho-speech-tts");
+  });
+
   it("accepts provider aliases (--engine whisper.cpp, parakeet, speech)", () => {
     const bin = fakeBinDir(["whisper-cli"]);
     const model = join(mkdtempSync(join(tmpdir(), "dirgha-voice-model-")), "ggml-base.en.bin");

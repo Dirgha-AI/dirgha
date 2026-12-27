@@ -92,6 +92,17 @@ describe("dirgha voice CLI", () => {
     expect(result.out).toBe("plain words\n");
   });
 
+  it("accepts --base-url for whisper-http without any env key", async () => {
+    const fetch = vi.fn(async () => jsonResponse({ text: "custom endpoint words" })) as unknown as typeof fetch;
+    const result = await run(["--file", fixtureFile(), "--provider", "whisper-http", "--base-url", "http://127.0.0.1:9/asr"], {
+      env: {},
+      fetch,
+      platform: "linux",
+    });
+    expect(result.code).toBe(0);
+    expect(result.out).toBe("custom endpoint words\n");
+  });
+
   it("falls through to the next configured provider and reports attempts with --verbose", async () => {
     const urls: string[] = [];
     const fetch = vi.fn(async (url: string | URL | Request) => {

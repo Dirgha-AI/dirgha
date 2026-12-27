@@ -227,7 +227,18 @@ async function speakTranscript(
 ): Promise<boolean> {
   let ttsPlan: VoicePlan;
   try {
-    ttsPlan = resolveTtsPlan({ ttsProvider: args.ttsProvider, ttsModel: args.ttsModel, voice: args.voice }, env, config, platform);
+    ttsPlan = resolveTtsPlan(
+      {
+        ttsProvider: args.ttsProvider,
+        ttsModel: args.ttsModel,
+        voice: args.voice,
+        ...(args.baseUrl === undefined ? {} : { baseUrl: args.baseUrl }),
+        ...(args.apiKey === undefined ? {} : { apiKey: args.apiKey }),
+      },
+      env,
+      config,
+      platform,
+    );
   } catch (error) {
     writeErr(deps, `❌ ${describeVoiceError(error)}\n`);
     return false;
