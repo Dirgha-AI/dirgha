@@ -18,7 +18,7 @@ import type { AgentEvent, Message, StopReason, ToolExecutor } from '../../kernel
 import { createSystemRuntime, type RunRuntime } from '../../kernel/runtime.js';
 import { ProviderRegistry } from '../../providers/index.js';
 import { builtInTools, createToolExecutor, createToolRegistry } from '../../tools/index.js';
-import type { TaskExecution, TaskExecutor } from '../runner.js';
+import type { TaskContext, TaskExecution, TaskExecutor } from '../runner.js';
 import {
   addUsage,
   appendStep,
@@ -135,9 +135,9 @@ function createEventRecorder(trajectory: TrajectoryRecord, runtime: RunRuntime):
 export function createAgentLoopExecutor(opts: AgentLoopExecutorOptions): TaskExecutor {
   const providers = opts.providers ?? new ProviderRegistry();
   const runtime = opts.runtime ?? createSystemRuntime();
-  return async (task: EvalTask): Promise<TaskExecution> => {
+  return async (task: EvalTask, context?: TaskContext): Promise<TaskExecution> => {
     const started = runtime.now();
-    const cwd = opts.cwd ?? process.cwd();
+    const cwd = context?.cwd ?? opts.cwd ?? process.cwd();
     const sessionId = runtime.id();
     const events = createEventStream();
     const registry = createToolRegistry(builtInTools);
