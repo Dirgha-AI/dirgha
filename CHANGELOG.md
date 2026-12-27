@@ -38,8 +38,8 @@
   re-reviewed against 2.2.8 (retention sweep, optional m-of-n quorum, TOTP
   and WebAuthn step-up verifiers, 48 h / 14-day disclosure window);
   `DISCLOSURE.md` moves from 2.2.3 to 2.2.8; the trust documents carry a
-  release pointer. Evidence markers were added to feature docs that already
-  cited their backing tests, `docs/evidence-index.config.json` excludes
+  release pointer. Evidence markers were added to feature docs whose backing
+  tests exist in the repo, `docs/evidence-index.config.json` excludes
   records, policies, guides and design notes with a reason, and the orphan
   budget is now 0 (was 127; 121 orphans).
   Tests: `scripts/__tests__/release-truth.test.mjs`.
