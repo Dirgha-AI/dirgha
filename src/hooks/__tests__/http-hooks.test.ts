@@ -122,6 +122,23 @@ describe("http hook config normalization", () => {
     expect(defs[3]!.invalid).toContain("requires a url");
   });
 
+  it("redacts query tokens and userinfo in the invalid-url message", () => {
+    const defs = normalizeHookDefinitions({
+      session_start: [
+        { type: "http", url: "https://user:pass@example.com:abc/hook?token=abc123" },
+        { type: "http", url: "ftp://user:pass@example.com/hook?token=abc123" },
+      ],
+    });
+    for (const def of defs) {
+      expect(def.invalid).toBeTruthy();
+      expect(def.invalid).not.toContain("abc123");
+      expect(def.invalid).not.toContain("pass");
+    }
+    expect(defs[0]!.invalid).toContain("invalid http hook url");
+    expect(defs[0]!.invalid).toContain("https://<redacted>@example.com:abc/hook?<redacted>");
+    expect(defs[1]!.invalid).toContain("http or https");
+  });
+
   it("redacts query tokens in the display command even for invalid URLs", () => {
     const defs = normalizeHookDefinitions({
       pre_tool: [

@@ -171,7 +171,7 @@ function validateHttpUrl(url: string): string | undefined {
   try {
     parsed = new URL(url);
   } catch {
-    return `invalid http hook url '${url}'`;
+    return `invalid http hook url '${redactHookUrl(url)}'`;
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return `http hook url must use http or https (got ${parsed.protocol})`;
@@ -442,7 +442,7 @@ export function buildHookPayload(
   return { ...base, event: def.sourceEvent, hookEvent: def.event };
 }
 
-/** Redact query/hash from a URL for display and audit; invalid URLs are cut at the first ? or #. */
+/** Redact userinfo, query and hash from a URL for display and audit; invalid URLs are cut at the first ? or #. */
 export function redactHookUrl(url: string): string {
   if (!url) return url;
   try {
@@ -451,9 +451,10 @@ export function redactHookUrl(url: string): string {
     const hash = parsed.hash ? "#<redacted>" : "";
     return `${parsed.protocol}//${parsed.host}${parsed.pathname}${query}${hash}`;
   } catch {
-    const cut = url.search(/[?#]/);
-    if (cut < 0) return url;
-    return url.slice(0, cut) + (url[cut] === "#" ? "#<redacted>" : "?<redacted>");
+    const safe = url.replace(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/?#@]*@/, "$1<redacted>@");
+    const cut = safe.search(/[?#]/);
+    if (cut < 0) return safe;
+    return safe.slice(0, cut) + (safe[cut] === "#" ? "#<redacted>" : "?<redacted>");
   }
 }
 
