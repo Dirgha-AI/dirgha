@@ -29,12 +29,14 @@ import {
   type RouteTask,
 } from '../../intelligence/model-router.js';
 import { PRICES, contextWindowFor } from '../../intelligence/prices.js';
-import { PROVIDER_ENV, isProviderConfigured } from '../../providers/catalogues.js';
+import { isProviderConfigured } from '../../providers/catalogues.js';
 import { refreshAllModels, readCache, writeCache, isCacheFresh, type ModelsCache } from '../../intelligence/models-refresh.js';
-import { listProviders } from '../../auth/providers.js';
+import { findProviderById, listProviders } from '../../auth/providers.js';
+import { routeModel as providerForModel } from '../../providers/dispatch.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { parseFlags, type ParsedFlags } from '../flags.js';
 import { fail, isJsonFlag, emitJson, ok } from '../json.js';
+import { authenticatedProviderEnvs } from '../provider-defaults.js';
 import { buildModelCatalogue } from '../../intelligence/model-catalogue.js';
 import {
   filterModels,
@@ -45,6 +47,9 @@ import {
 import { readRecentModelsSync, recordRecentModel } from '../../intelligence/recent-models.js';
 import { runModelPickerDetached } from '../model-picker.js';
 import type { Subcommand } from './index.js';
+
+// Providers that need no API key (local runtimes and the hosted account).
+const NO_KEY_PROVIDERS = new Set(['ollama', 'llamacpp', 'cluster', 'machine1', 'dirgha']);
 
 function configPath(): string {
   return join(homedir(), '.dirgha', 'config.json');
@@ -59,6 +64,34 @@ async function readConfig(): Promise<Record<string, unknown>> {
 async function writeConfig(cfg: Record<string, unknown>): Promise<void> {
   await mkdir(join(homedir(), '.dirgha'), { recursive: true });
   await writeFile(configPath(), JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+}
+
+/**
+ * Env vars that authenticate a provider, from the shared provider registry.
+ * Returns `[]` for providers that need no key and `null` for an unknown
+ * provider — never treats "unmapped" as configured (the old bug that marked
+ * nine unkeyed providers as configured).
+ */
+function providerEnvVars(provider: string): readonly string[] | null {
+  if (NO_KEY_PROVIDERS.has(provider)) return [];
+  const info = findProviderById(provider);
+  return info ? info.envVars : null;
+}
+
+function configured(provider: string): boolean {
+  const envVars = providerEnvVars(provider);
+  if (envVars === null) return false;
+  if (envVars.length === 0) return true;
+  return envVars.some((env) => Boolean(process.env[env]?.trim().length));
+}
+
+function configuredLabel(provider: string): string {
+  const envVars = providerEnvVars(provider);
+  if (envVars === null) return 'unknown provider';
+  if (envVars.length === 0) return provider === 'dirgha' ? 'account sign-in' : 'no key required';
+  const present = envVars.find((env) => Boolean(process.env[env]?.trim().length));
+  if (present) return 'configured';
+  return `set ${envVars[0]} to enable`;
 }
 
 function priceText(value: number): string {
@@ -127,24 +160,48 @@ async function runList(json: boolean, query: string, interactive: boolean): Prom
     byProvider.set(row.provider, bucket);
   }
   for (const [provider, rows] of byProvider) {
-    const env = PROVIDER_ENV[provider] ?? '';
-    const marker = isProviderConfigured(provider)
-      ? style(defaultTheme.success, 'configured')
-      : style(defaultTheme.muted, env ? `set ${env} to enable` : 'no key required');
+    const label = configuredLabel(provider);
+    const marker = configured(provider)
+      ? style(defaultTheme.success, label)
+      : style(defaultTheme.muted, label);
     stdout.write(`\n${style(defaultTheme.userPrompt, provider)}  (${marker})\n`);
     for (const row of rows) {
-      stdout.write(`  ${row.model.padEnd(44)}  in ${priceText(row.inputPerM).padEnd(10)} out ${priceText(row.outputPerM)}\n`);
+      const retired = row.retired ? `  ${style(defaultTheme.muted, '(unavailable)')}` : '';
+      stdout.write(`  ${row.model.padEnd(44)}  in ${priceText(row.inputPerM).padEnd(10)} out ${priceText(row.outputPerM)}${retired}\n`);
     }
   }
   stdout.write(`\nUse \`dirgha models default <id>\` to persist a new default.\n`);
   return 0;
 }
 
-async function runDefault(id: string | undefined): Promise<number> {
+async function runDefault(id: string | undefined, cwd: string): Promise<number> {
   if (!id) {
     const cfg = await readConfig();
-    const current = typeof cfg.model === 'string' ? cfg.model : process.env.DIRGHA_MODEL ?? '(using DEFAULT_CONFIG)';
+    const { loadConfig } = await import('../config.js');
+    const loaded = await loadConfig(cwd);
+    const current = loaded.model;
+    let provider = 'unknown';
+    try { provider = providerForModel(current); } catch { /* unknown bare id */ }
+    const envVars = providerEnvVars(provider);
+    let keyStatus: string;
+    if (envVars === null) keyStatus = 'unknown provider';
+    else if (envVars.length === 0) keyStatus = provider === 'dirgha' ? 'account sign-in' : 'no key required';
+    else {
+      const present = envVars.find((env) => Boolean(process.env[env]?.trim().length));
+      keyStatus = present
+        ? `${present} set`
+        : `${envVars[0]} missing; run \`dirgha models default <id>\` or pass \`-m <id>\``;
+    }
     stdout.write(`${current}\n`);
+    stderr.write(`  provider ${provider} — ${keyStatus}\n`);
+    if (typeof cfg.model === 'string' && cfg.model.length > 0) {
+      stderr.write(`  source: ${configPath()}\n`);
+    } else if (process.env.DIRGHA_MODEL) {
+      stderr.write(`  source: DIRGHA_MODEL\n`);
+    } else {
+      const stored = authenticatedProviderEnvs();
+      stderr.write(`  source: built-in default${stored.length > 0 ? ` resolved from stored ${stored.join(', ')}` : ' (no provider key stored)'}\n`);
+    }
     return 0;
   }
   const resolved = resolveModelSelection(id, buildModelCatalogue());
@@ -156,6 +213,8 @@ async function runDefault(id: string | undefined): Promise<number> {
   const match = PRICES.find(p => p.model === target);
   if (!match) {
     stderr.write(`${target} is not in the catalogue. Models with no route will still work if the provider accepts it.\n`);
+  } else if (match.retired) {
+    stderr.write(`warning: ${target} is no longer offered by ${match.provider}; pick a live model (for example nvidia/nemotron-3.5-lightning:free).\n`);
   }
   const cfg = await readConfig();
   cfg.model = target;
@@ -205,9 +264,7 @@ function runInfo(id: string, json: boolean): number {
     stdout.write(`  context        ${(entry.contextWindow ?? contextWindowFor(entry.id)).toLocaleString()} tokens\n`);
     stdout.write(`  input / M      ${priceText(entry.inputPerM)}\n`);
     stdout.write(`  output / M     ${priceText(entry.outputPerM)}\n`);
-    const env = PROVIDER_ENV[entry.provider] ?? '';
-    const marker = isProviderConfigured(entry.provider) ? 'configured' : env ? `set ${env} to enable` : 'no key required';
-    stdout.write(`  configured?    ${marker}\n\n`);
+    stdout.write(`  configured?    ${configuredLabel(entry.provider)}\n\n`);
     return 0;
   }
   if (json) {
@@ -222,6 +279,9 @@ function runInfo(id: string, json: boolean): number {
     stdout.write(`\n${style(defaultTheme.accent, row.model)}\n`);
     stdout.write(`  provider       ${row.provider}\n`);
     if (row.family) stdout.write(`  family         ${row.family}\n`);
+    if (row.retired) {
+      stdout.write(`  status         unavailable (no longer offered by ${row.provider})\n`);
+    }
     // Context window comes from the per-row override OR the canonical
     // CONTEXT_WINDOWS map (in prices.ts) — `contextWindowFor` handles
     // both, falls back to DEFAULT_CONTEXT_WINDOW only when neither has
@@ -239,9 +299,7 @@ function runInfo(id: string, json: boolean): number {
     if (row.supportsThinking !== undefined) {
       stdout.write(`  thinking       ${row.supportsThinking ? 'yes' : 'no'}\n`);
     }
-    const env = PROVIDER_ENV[row.provider] ?? '';
-    const marker = isProviderConfigured(row.provider) ? 'configured' : env ? `set ${env} to enable` : 'no key required';
-    stdout.write(`  configured?    ${marker}\n`);
+    stdout.write(`  configured?    ${configuredLabel(row.provider)}\n`);
   }
   stdout.write('\n');
   return 0;
@@ -452,23 +510,43 @@ async function runCacheShow(jsonOut: boolean): Promise<number> {
 export const modelsSubcommand: Subcommand = {
   name: 'models',
   description: 'List, inspect, and refresh the live model catalogue',
-  async run(argv): Promise<number> {
+  async run(argv, ctx): Promise<number> {
     const json = isJsonFlag(argv);
     const noPick = argv.includes('--no-pick');
     const args = argv.filter(a => a !== '--json' && a !== '--no-pick');
     const [op, ...rest] = args;
     const arg = rest[0];
-    if (op === '--help' || op === '-h' || op === 'help') {
+    const isHelp = (token: string | undefined): boolean =>
+      token === '--help' || token === '-h' || token === 'help';
+    if (isHelp(op)) {
       stdout.write(`${usage()}\n  dirgha models refresh\n  dirgha models cache\n`);
       return 0;
     }
     if (!op || op === 'list') {
+      if (isHelp(arg)) {
+        stdout.write(`${usage()}\n`);
+        return 0;
+      }
       const interactive = !json && !noPick && Boolean(process.stdout.isTTY) && Boolean(process.stdin.isTTY);
       return runList(json, rest.join(' '), interactive);
     }
     if (op === 'route') return runRoute(rest, json);
-    if (op === 'default') return runDefault(arg);
+    if (op === 'default') {
+      if (isHelp(arg)) {
+        stdout.write(
+          'usage: dirgha models default [modelId]\n' +
+            '  With no id, prints the resolved default model, its provider and key status.\n' +
+            '  With an id, persists it to ~/.dirgha/config.json.\n',
+        );
+        return 0;
+      }
+      return runDefault(arg, ctx.cwd);
+    }
     if (op === 'info') {
+      if (isHelp(arg)) {
+        stdout.write(`${usage()}\n`);
+        return 0;
+      }
       if (!arg) {
         if (json) {
           emitJson(fail('INVALID_ARGUMENT', 'models info requires a model id', 'usage: dirgha models info <modelId>'));
