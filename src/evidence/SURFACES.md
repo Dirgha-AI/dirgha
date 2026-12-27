@@ -329,9 +329,11 @@ the divergences are documented limitations, not silent gaps.
   clocks are `NOT_APPLICABLE` unless the vulnerability is actively exploited.
 - Verification: Ed25519 over RFC 8785 canonical JSON, trust-store key
   validity at verification time (or signing time with a historical resolver),
-  support-period binding and flagging, advisory binding/rendering/not-affected
-  evidence, report-pack field derivation, unknown preservation, escaped draft
-  text/HTML and deadline binding. `legal_conformance` stays `NOT_ASSESSED`,
+  support-period binding and flagging, advisory binding/severity/exploitation/
+  fixed-version consistency/rendering/not-affected evidence, report-pack field
+  derivation, unknown preservation, escaped draft text/HTML and full deadline
+  binding at the pack's `generatedAt` (summary deadline recomputed at
+  verification time). `legal_conformance` stays `NOT_ASSESSED`,
   `externalFiling` stays `false` and `trustedTime` stays `false`; no network
   calls, no automatic filing and no public disclosure.
 - vs canonical: the vulnerability report, support period, advisory and CRA

@@ -177,8 +177,8 @@ vulnerability report:
 | `product`, `release` | Copied from the report. |
 | `status` | `AFFECTED` (default) or `NOT_AFFECTED`. |
 | `affectedVersions` | Non-empty string array; defaults to `[report.affectedVersionRange]`. |
-| `fixedVersion`, `workaround` | Default to `report.remediation.fixedVersion` / `workaround`; overridable. |
-| `severity`, `exploitation` | Default to the report values; overridable. |
+| `fixedVersion`, `workaround` | Default to `report.remediation.fixedVersion` / `workaround`. `fixedVersion` must match the report for verification (`advisory.fixed_version`); `workaround` is advisory-specific. |
+| `severity`, `exploitation` | Default to the report values; must match the report for verification (`advisory.severity`, `advisory.exploitation`). |
 | `publicationState`, `publishedAt` | `DRAFT` by default with `publishedAt: null`; `PUBLISHED` requires an explicit `publishedAt` at or after `createdAt`. |
 | `notAffected` | `{ statement, evidenceRefs }` or `null`. |
 | `advisoryText`, `advisoryHtml` | Escaped renderings recomputed by the verifier. |
@@ -192,6 +192,14 @@ report's `evidenceRefs`; missing or unresolved evidence throws
 advisory without `notAffected` and an `AFFECTED` advisory with one. The
 verifier checks `advisory.not_affected` against the report evidence refs and
 fails unresolved evidence. Missing data never becomes a not-affected claim.
+
+**Advisory values must match the report.** The verifier compares the advisory
+`severity`, `exploitation` and `fixedVersion` with the report and fails
+`advisory.severity`, `advisory.exploitation` or `advisory.fixed_version` when
+they differ, naming the override in the check detail (for example `advisory
+severity LOW overrides report severity HIGH`). An advisory that needs a
+different assessment requires the report to be updated first; `advisoryId`,
+`title`, `affectedVersions` and `workaround` remain advisory-specific.
 
 **Escaping.** `escapeAdvisoryText` (the G4 `escapeIncidentReportText` helper)
 escapes `& < > " '` and all C0/DEL control characters, including newlines as
@@ -225,6 +233,14 @@ stage's fields from the report. The pack is always `status: "DRAFT"`,
 - **Escaped drafts.** `draftText` and `draftHtml` escape every dynamic value
   with the same helper as the advisory. The JSON pack is the machine truth;
   verification recomputes both renderings and fails if they differ.
+- **Deadline snapshot.** The pack's `deadline` is computed at its
+  `generatedAt` (including `status`, `remainingMs`, `warningAt` and `note`).
+  The verifier recomputes the deadline at the pack's `generatedAt` and binds
+  every field (`report_pack.deadline`), so a signed pack cannot claim a
+  different status or remaining time than the report implies at generation
+  time. The verification summary's `reportPack.deadline` is the deadline
+  recomputed at the verification time, so its status reflects the current
+  clock.
 - **No automatic filing or disclosure.** The pack has no submit path, no
   network call and no credentials. The accountable owner files manually
   through the single reporting platform; `externalFiling` is always `false`.
@@ -289,16 +305,22 @@ deterministic test-only seeds; the trust store contains public keys only.
   and report-pack signatures, record timestamps not in the future beyond the
   skew allowance, report ordering (`report.order`), support product match and
   snapshot binding (`support.product`, `support.binding`), customer evidence
-  ref resolution (`evidence.customer_refs`), advisory binding, not-affected
-  evidence and escaped rendering (`advisory.binding`, `advisory.not_affected`,
+  ref resolution (`evidence.customer_refs`), advisory binding, severity,
+  exploitation and fixed-version consistency, not-affected evidence and
+  escaped rendering (`advisory.binding`, `advisory.severity`,
+  `advisory.exploitation`, `advisory.fixed_version`, `advisory.not_affected`,
   `advisory.rendering`, `advisory.publication`), and (when a report pack is
   supplied) its report binding, field derivation, unknown preservation,
-  completeness consistency, escaped draft text/HTML and deadline binding.
+  completeness consistency, escaped draft text/HTML and full deadline binding
+  against the deadline recomputed at the pack's `generatedAt`
+  (`report_pack.deadline`).
 - `complete` is true only when `verified` is true and the CRA report pack for
   the requested stage has no missing or explicitly unknown required fields.
 - `supportFlagged` is true when the report is outside the support period (or
   the support period record was not supplied and the report snapshot is
   flagged); the flag is a warning, not a verification failure.
+- `reportPack.deadline` in the verification summary is the deadline recomputed
+  at the verification time, not the deadline recorded in the supplied pack.
 - `legal_conformance` is always `NOT_ASSESSED`; `externalFiling` and
   `trustedTime` are always `false`.
 

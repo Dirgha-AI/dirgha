@@ -104,9 +104,11 @@
   vulnerability is never auto-marked not affected.
   `src/evidence/vulnerability-verify.ts` adds offline verification
   (`evidence.vulnerability-verification/1`) with separate `verified` and
-  `complete`, support flagging, advisory binding/rendering/not-affected
-  evidence checks, report-pack field/unknown/completeness/draft/deadline
-  checks and optional signing-time key validity. `dirgha evidence
+  `complete`, support flagging, advisory binding/severity/exploitation/
+  fixed-version/rendering/not-affected evidence checks, report-pack
+  field/unknown/completeness/draft/full-deadline checks (deadline bound at the
+  pack's `generatedAt`; summary deadline recomputed at verification time) and
+  optional signing-time key validity. `dirgha evidence
   vulnerability intake|support|deadlines|advisory|report|verify` adds the CLI.
   Deterministic fixtures live under `src/evidence/fixtures/trace-safety-g12/`;
   tests are in `src/evidence/__tests__/vulnerability.test.ts` and
