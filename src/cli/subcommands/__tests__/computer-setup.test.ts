@@ -636,7 +636,7 @@ describe("dirgha computer setup", () => {
         runner,
         probe,
         configPath,
-        env: { SAVVY_BIN: bin, PATH: "", SAVVY_API_KEY: "sk-test-secret" },
+        env: { SAVVY_BIN: bin, PATH: "", SAVVY_API_KEY: "test-key-value-not-a-secret" },
         platform: "linux",
       },
     );
@@ -644,9 +644,9 @@ describe("dirgha computer setup", () => {
     const body = jsonLine(out);
     expect(body.data.steps[1].status).toBe("pass");
     expect(body.data.steps[1].detail).toContain("API key from SAVVY_API_KEY");
-    expect(seenKeys).toEqual(["sk-test-secret"]);
+    expect(seenKeys).toEqual(["test-key-value-not-a-secret"]);
     const raw = readFileSync(configPath, "utf8");
-    expect(raw).not.toContain("sk-test-secret");
+    expect(raw).not.toContain("test-key-value-not-a-secret");
     expect(readConfig(configPath).savvy.apiKeyEnv).toBe("SAVVY_API_KEY");
   });
 
