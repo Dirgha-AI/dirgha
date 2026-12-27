@@ -88,8 +88,12 @@
    report, or capacity plan in this tree. Performance figures are
    named-hardware measurements, explicitly "no universal SLA."
    (`docs/KNOWN-LIMITS.md`.)
-3. No monitoring/alerting integration, status page, or documented
-   escalation for a self-hosted outage; the operator owns detection.
+3. The repository ships synthetic SLO probes and burn-rate alerts
+   (`scripts/slo-synthetic.mjs`), a static status-page generator
+   (`scripts/status-page.mjs`) and an incident-response runbook
+   (`docs/operations/INCIDENT-RESPONSE-COMMS.md`), but no hosted
+   monitoring/alerting deployment or hosted status page is in this tree;
+   the operator owns detection for a self-hosted outage.
 4. Control-plane listeners are sequential per connection and "not
    hardened for untrusted public exposure" — an availability-relevant
    caveat for any internet-facing deployment. (`docs/safety.md`.)
@@ -201,9 +205,10 @@
   failover proof) before any availability claim.
 - Multi-tenant isolation testing and per-tenant key/encryption design.
 - Automated retention, workspace deletion, and subject-request workflows.
-- A formal incident-response plan with named roles and SLAs, a DPA with a
-  hosted-service sub-processor list, and a dated remediation plan for the
-  three open advisories in `SECURITY.md` §4.
+- A signed SLA and staffed 24x7 rota (the incident-response runbook, on-call
+  rota template and draft SLA schedule exist in `docs/operations/`), a DPA
+  with a hosted-service sub-processor list, and a dated remediation plan for
+  the three open advisories in `SECURITY.md` §4.
 
 Until then the only data-point this repo offers an auditor is the
 offline-verifiable evidence chain itself: six entry kinds, signed
