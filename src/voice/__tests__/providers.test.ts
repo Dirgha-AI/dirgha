@@ -1,4 +1,6 @@
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProviderHttpError, VoiceError, withTimeout } from "../errors.js";
 import { createLocalParakeetProvider, createLocalWhisperProvider, localChildEnv, parseWhisperCppJson } from "../providers/local.js";
@@ -182,7 +184,7 @@ describe("sancho-speech self-hosted adapter", () => {
     }) as typeof fetch;
     const provider = createSanchoSpeechTtsProvider({ baseUrl: "http://speech.local", fetch });
     const out = await provider.speak({ text: "नमस्ते", languageTag: "hi-IN", signal: signal() });
-    expect(out.provider).toBe("sancho-speech");
+    expect(out.provider).toBe("sancho-speech-tts");
     expect(out.model).toBe("piper-hi-pratham");
     expect(out.mime).toBe("audio/wav");
     expect(out.audio).toEqual(WAV_BYTES);
@@ -375,8 +377,10 @@ describe("local engines (whisper.cpp, parakeet-mlx)", () => {
 
   it("runs whisper-cli with the model, input, -oj and language, and reads the JSON sidecar", async () => {
     const calls: Array<{ command: string; args: readonly string[]; env: Readonly<Record<string, string>> }> = [];
+    const modelPath = join(mkdtempSync(join(tmpdir(), "dirgha-voice-model-")), "ggml-base.en.bin");
+    writeFileSync(modelPath, "model");
     const provider = createLocalWhisperProvider({
-      modelPath: "/models/ggml-base.en.bin",
+      modelPath,
       binary: "/usr/bin/whisper-cli",
       env: { PATH: "/usr/bin", GROQ_API_KEY: "must-not-leak" },
       runner: (command, args, options) => {
@@ -391,7 +395,7 @@ describe("local engines (whisper.cpp, parakeet-mlx)", () => {
     expect(out).toMatchObject({ provider: "local-whisper", model: "ggml-base.en.bin", transcript: "local words", languageTag: "en" });
     expect(calls[0]?.command).toBe("/usr/bin/whisper-cli");
     expect(calls[0]?.args).toContain("-m");
-    expect(calls[0]?.args).toContain("/models/ggml-base.en.bin");
+    expect(calls[0]?.args).toContain(modelPath);
     expect(calls[0]?.args).toContain("-oj");
     expect(calls[0]?.args).toContain("-l");
     expect(calls[0]?.args[calls[0].args.indexOf("-l") + 1]).toBe("en");

@@ -55,7 +55,8 @@ describe("RMS level and endpointing", () => {
     detector.pushLevel(0.0, 1000);
     detector.pushLevel(0.1, 2000);
     expect(detector.pushLevel(0.0, 3000)).toBe("continue");
-    expect(detector.pushLevel(0.0, 5000)).toBe("stop");
+    expect(detector.pushLevel(0.0, 5000)).toBe("continue");
+    expect(detector.pushLevel(0.0, 6000)).toBe("stop");
   });
 });
 
@@ -99,8 +100,8 @@ describe("audio input device listing", () => {
       "card 1: USB [USB Audio Device], device 0: USB Audio [USB Audio]",
     ].join("\n");
     expect(parseArecordDevices(raw)).toEqual([
-      { id: "hw:0,0", name: "card 0: PCH — device 0: ALC295 Analog" },
-      { id: "hw:1,0", name: "card 1: USB — device 0: USB Audio" },
+      { id: "hw:0,0", name: "card 0: HDA Intel PCH — device 0: ALC295 Analog" },
+      { id: "hw:1,0", name: "card 1: USB Audio Device — device 0: USB Audio" },
     ]);
   });
 
@@ -133,7 +134,7 @@ describe("audio input device listing", () => {
       run: () => ({ status: 0, stdout: "card 0: PCH [HDA Intel PCH], device 0: ALC295 Analog [ALC295 Analog]\n", stderr: "" }),
     });
     expect(result.recorder).toBe("arecord");
-    expect(result.devices).toEqual([{ id: "hw:0,0", name: "card 0: PCH — device 0: ALC295 Analog" }]);
+    expect(result.devices).toEqual([{ id: "hw:0,0", name: "card 0: HDA Intel PCH — device 0: ALC295 Analog" }]);
     const none = listAudioInputDevices({ env: { PATH: "/nonexistent" }, platform: "linux", run: () => ({ status: 1, stdout: "", stderr: "" }) });
     expect(none).toEqual({ recorder: null, devices: [], raw: "" });
   });

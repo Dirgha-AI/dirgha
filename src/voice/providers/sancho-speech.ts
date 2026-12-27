@@ -13,6 +13,7 @@ import type { AsrCall, AsrProvider, AsrTranscription, TtsCall, TtsProvider, TtsS
 
 export const SANCHO_SPEECH_DEFAULTS = {
   provider: "sancho-speech",
+  ttsProvider: "sancho-speech-tts",
   asrPath: "/v1/stt",
   ttsPath: "/v1/tts",
   asrModel: "whisper-small",
@@ -115,7 +116,7 @@ export function createSanchoSpeechTtsProvider(options: SanchoSpeechOptions): Tts
   const model = options.model ?? SANCHO_SPEECH_DEFAULTS.ttsModel;
 
   return {
-    id: SANCHO_SPEECH_DEFAULTS.provider,
+    id: SANCHO_SPEECH_DEFAULTS.ttsProvider,
     model,
     async speak(call: TtsCall): Promise<TtsSynthesis> {
       const send = fetchImpl ?? globalThis.fetch;
@@ -141,7 +142,7 @@ export function createSanchoSpeechTtsProvider(options: SanchoSpeechOptions): Tts
       }
 
       return {
-        provider: SANCHO_SPEECH_DEFAULTS.provider,
+        provider: SANCHO_SPEECH_DEFAULTS.ttsProvider,
         model,
         audio: new Uint8Array(buf),
         mime: "audio/wav",

@@ -99,7 +99,7 @@ export function createOpenRouterTtsProvider(options: OpenRouterTtsOptions): TtsP
     id: "openrouter-tts",
     model,
     async speak(call: TtsCall): Promise<TtsSynthesis> {
-      const effectiveVoice = call.voice === "kamala" ? HEYGEN_TTS_KAMALA_VOICE : (call.voice ?? voice);
+      const effectiveVoice = call.voice === "kamala" ? HEYGEN_TTS_KAMALA_VOICE : voice;
       const text = call.text.slice(0, HEYGEN_TTS_MAX_CHARS);
       const response = await send(OPENROUTER_TTS_URL, {
         method: "POST",

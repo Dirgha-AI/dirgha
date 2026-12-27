@@ -316,6 +316,8 @@ export function readVoiceConfig(): VoiceConfigFile {
 export interface ProviderAvailability {
   readonly available: boolean;
   readonly reason?: string;
+  /** Typed error code used when an explicit provider/model cannot be resolved. */
+  readonly code?: string;
 }
 
 export function resolveLocalWhisperModelPath(
@@ -337,31 +339,42 @@ export function providerAvailability(
   info: VoiceProviderInfo,
   env: Readonly<Record<string, string | undefined>> = process.env,
   platform: NodeJS.Platform = process.platform,
+  modelOverride?: string,
 ): ProviderAvailability {
   if (info.requires !== undefined) {
     if (findExecutable(info.requires, env) === null) {
-      return { available: false, reason: `'${info.requires}' not found on PATH` };
+      return { available: false, code: "missing_binary", reason: `'${info.requires}' not found on PATH` };
     }
     if (info.id === "local-whisper") {
-      const model = (env.DIRGHA_WHISPER_MODEL ?? "").trim() || info.defaultModel;
+      const model = (modelOverride ?? "").trim() || (env.DIRGHA_WHISPER_MODEL ?? "").trim() || info.defaultModel;
       if (resolveLocalWhisperModelPath(model, env) === null) {
-        return { available: false, reason: "no whisper.cpp model file (pass --model /path/to/ggml-*.bin or set DIRGHA_WHISPER_MODEL)" };
+        return {
+          available: false,
+          code: "missing_model",
+          reason: "no whisper.cpp model file (pass --model /path/to/ggml-*.bin or set DIRGHA_WHISPER_MODEL)",
+        };
       }
     }
     return { available: true };
   }
   if (info.id === "local-tts") {
     return findLocalTtsBinary(env, platform) === null
-      ? { available: false, reason: platform === "darwin" ? "'say' not found" : "'espeak-ng'/'espeak' not found on PATH" }
+      ? {
+          available: false,
+          code: "missing_binary",
+          reason: platform === "darwin" ? "'say' not found" : "'espeak-ng'/'espeak' not found on PATH",
+        }
       : { available: true };
   }
   if (info.baseUrlEnv !== undefined) {
     const url = (env[info.baseUrlEnv] ?? "").trim();
-    return url.length > 0 ? { available: true } : { available: false, reason: `set ${info.baseUrlEnv} or pass --base-url` };
+    return url.length > 0
+      ? { available: true }
+      : { available: false, code: "missing_base_url", reason: `set ${info.baseUrlEnv} or pass --base-url` };
   }
   if (info.envKeys.length > 0) {
     const present = info.envKeys.some((key) => (env[key] ?? "").trim().length > 0);
-    return present ? { available: true } : { available: false, reason: `set ${info.envKeys.join(" or ")}` };
+    return present ? { available: true } : { available: false, code: "no_api_key", reason: `set ${info.envKeys.join(" or ")}` };
   }
   return { available: true };
 }
@@ -437,9 +450,9 @@ export function resolveAsrPlan(
       });
     }
     const model = flags.model?.trim() || (config.provider === info.id ? config.model : undefined) || info.defaultModel;
-    const availability = providerAvailability(info, env, platform);
+    const availability = providerAvailability(info, env, platform, model);
     if (!availability.available) {
-      throw new VoiceError(info.requires !== undefined ? "missing_binary" : info.baseUrlEnv !== undefined ? "missing_base_url" : "no_api_key",
+      throw new VoiceError(availability.code ?? "no_api_key",
         `Provider "${info.id}" is not available: ${availability.reason ?? "not configured"}.`, {
           hint: info.id === "local-whisper" ? "Install whisper.cpp and pass --model /path/to/ggml-*.bin." : `Configure ${info.envKeys.join(" or ") || info.baseUrlEnv || "the provider"} and retry.`,
         });
@@ -454,9 +467,9 @@ export function resolveAsrPlan(
         hint: "Pass --provider with --model, or run dirgha voice --models.",
       });
     }
-    const availability = providerAvailability(info, env, platform);
+    const availability = providerAvailability(info, env, platform, explicitModel);
     if (!availability.available) {
-      throw new VoiceError(info.requires !== undefined ? "missing_binary" : info.baseUrlEnv !== undefined ? "missing_base_url" : "no_api_key",
+      throw new VoiceError(availability.code ?? "no_api_key",
         `Provider "${info.id}" for model "${explicitModel}" is not available: ${availability.reason ?? "not configured"}.`);
     }
     return { languageTag, explicit: true, candidates: [{ provider: info, model: explicitModel }] };
@@ -685,7 +698,8 @@ export async function transcribeWithPlan(options: TranscribeOptions): Promise<Tr
           signal: timeoutSignal,
           ...(options.filename === undefined ? {} : { filename: options.filename }),
         };
-        if (options.stream === true && provider.transcribeStream !== undefined) {
+        if (options.stream === true) {
+          const native = provider.transcribeStream !== undefined;
           const events: AsrStreamEvent[] = [];
           for await (const event of iterateAsrStream(provider, call)) {
             events.push(event);
@@ -695,7 +709,7 @@ export async function transcribeWithPlan(options: TranscribeOptions): Promise<Tr
           if (finals.length === 0) {
             throw new VoiceError("empty_transcript", "The streaming provider returned no final transcript.");
           }
-          return { transcription: transcriptionFromFinals(finals, { provider: provider.id, model: provider.model }), streamed: true };
+          return { transcription: transcriptionFromFinals(finals, { provider: provider.id, model: provider.model }), streamed: native };
         }
         const transcription = await provider.transcribe(call);
         return { transcription, streamed: false };
