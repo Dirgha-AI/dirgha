@@ -95,6 +95,9 @@ Response handling:
 
 The failure policy, strict-profile clamp, matcher and audit rules are the same
 as for command hooks; audit entries add `transport`, `url` and `statusCode`.
+Query strings and fragments are redacted in the display command, the audit
+`url` and dry-run output (invalid URLs are cut at the first `?` or `#`), and
+response bodies are read through a bounded stream that stops at 64 KiB.
 
 ### Inspecting and testing hooks
 

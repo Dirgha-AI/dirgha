@@ -20,6 +20,7 @@ import {
   createHooksRunnerFromConfig,
   describeHookRequest,
   normalizeHookDefinitions,
+  redactHookUrl,
   type HookDefinition,
   type HookLifecycleEvent,
 } from "../../hooks/index.js";
@@ -73,13 +74,7 @@ function resolveEvent(raw: string): HookLifecycleEvent | undefined {
 /** Hide query strings and userinfo so tokens in a webhook URL never print. */
 function displayUrl(url: string | undefined): string {
   if (!url) return "(missing url)";
-  try {
-    const parsed = new URL(url);
-    const query = parsed.search ? "?<redacted>" : "";
-    return `${parsed.protocol}//${parsed.host}${parsed.pathname}${query}`;
-  } catch {
-    return url;
-  }
+  return redactHookUrl(url);
 }
 
 function hookRow(def: HookDefinition): Record<string, unknown> {

@@ -222,6 +222,34 @@ describe("dirgha hooks CLI", () => {
     }
   });
 
+  it("redacts the query token in live JSON output and exits 1 on a veto", async () => {
+    const { url } = await startServer((_body, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ block: true, reason: "no writes today" }));
+    });
+    await writeUserConfig({ pre_tool: [{ type: "http", url: `${url}?token=abc123` }] });
+    const cap = capture();
+    try {
+      const code = await runHooks(["test", "pre_tool", "--json"], { cwd });
+      expect(code).toBe(1);
+      const text = cap.out.join("");
+      expect(text).not.toContain("abc123");
+      const parsed = JSON.parse(text) as {
+        ok: boolean;
+        blocked: boolean;
+        reason: string;
+        results: Array<{ command: string; block?: { reason: string } }>;
+      };
+      expect(parsed.ok).toBe(false);
+      expect(parsed.blocked).toBe(true);
+      expect(parsed.reason).toBe("no writes today");
+      expect(parsed.results[0]!.command).toBe(`POST ${url}?<redacted>`);
+      expect(parsed.results[0]!.block).toEqual({ reason: "no writes today" });
+    } finally {
+      cap.restore();
+    }
+  });
+
   it("rejects unknown events and invalid payloads with exit 2", async () => {
     const cap = capture();
     try {

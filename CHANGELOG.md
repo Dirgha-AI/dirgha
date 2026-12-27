@@ -131,7 +131,10 @@
   URL is a failure under the existing deterministic failure policy (strict
   profiles still fail closed). Redirects are not followed, URLs with embedded
   credentials are rejected, header names/values that could inject headers are
-  dropped, and audit entries record `transport`, `url` and `statusCode`.
+  dropped, and audit entries record `transport`, `url` and `statusCode` with
+  query strings and fragments redacted (the display command, audit `url` and
+  dry-run request all use the same redaction, including for invalid URLs).
+  Response bodies are read through a bounded stream and stop at 64 KiB.
   `dirgha hooks list` shows configured hooks with secrets and query strings
   hidden; `dirgha hooks test <event> [--payload=<json>] [--tool=<name>]
   [--dry-run] [--json]` runs the matching hooks or, with `--dry-run`, prints

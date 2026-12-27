@@ -94,6 +94,15 @@ describe("http hook config normalization", () => {
     });
   });
 
+  it("keeps a command hook when both command and url are set without an explicit type", () => {
+    const defs = normalizeHookDefinitions({
+      pre_tool: [{ command: "node ./guard.mjs", url: "https://hooks.example.com/dirgha" }],
+    });
+    expect(defs).toHaveLength(1);
+    expect(defs[0]).toMatchObject({ transport: "command", command: "node ./guard.mjs" });
+    expect(defs[0]!.url).toBeUndefined();
+  });
+
   it("marks invalid http entries instead of dropping them silently", () => {
     const defs = normalizeHookDefinitions({
       session_start: [
@@ -111,6 +120,23 @@ describe("http hook config normalization", () => {
     expect(defs[0]!.invalid).toContain("http or https");
     expect(defs[1]!.invalid).toContain("credentials");
     expect(defs[3]!.invalid).toContain("requires a url");
+  });
+
+  it("redacts query tokens in the display command even for invalid URLs", () => {
+    const defs = normalizeHookDefinitions({
+      pre_tool: [
+        { type: "http", url: "ftp://example.com/hook?token=abc123" },
+        { type: "http", url: "not a url?token=abc123" },
+        { type: "http", url: "https://hooks.example.com/dirgha?token=abc123#frag" },
+      ],
+    });
+    for (const def of defs) {
+      expect(def.command).not.toContain("abc123");
+      expect(def.command).not.toContain("frag");
+    }
+    expect(defs[0]!.command).toBe("POST ftp://example.com/hook?<redacted>");
+    expect(defs[1]!.command).toBe("POST not a url?<redacted>");
+    expect(defs[2]!.command).toBe("POST https://hooks.example.com/dirgha?<redacted>#<redacted>");
   });
 
   it("drops header names/values that could inject headers", () => {
@@ -168,6 +194,7 @@ describe("http hook request building", () => {
 
     const described = describeHookRequest(def, { sessionId: "s1" });
     expect(described.transport).toBe("http");
+    expect(described.request?.url).toBe("https://hooks.example.com/dirgha?<redacted>");
     expect(described.request?.headers.authorization).toBe("<redacted>");
     expect(described.request?.body).toContain('"event":"pre_tool"');
   });
@@ -243,6 +270,16 @@ describe("http hook execution", () => {
     expect(result.timedOut).toBe(true);
     expect(result.exitCode).toBe(124);
     expect(result.stderr).toContain("timed out");
+  });
+
+  it("caps a large response body at 64 KiB", async () => {
+    const { url } = await startServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("x".repeat(200 * 1024));
+    });
+    const result = await runHookHttp(httpDef({ url }), {});
+    expect(result.ok).toBe(true);
+    expect(result.stdout.length).toBe(64 * 1024);
   });
 
   it("fails closed for an invalid definition without sending", async () => {
@@ -334,6 +371,28 @@ describe("http hooks in the lifecycle runner", () => {
     });
     const strictOutcome = await strict.postTool({ id: "c1", name: "shell", input: {} }, { content: "ok" });
     expect(strictOutcome.blocked).toBe(true);
+  });
+
+  it("redacts query tokens in audit entries and the result command", async () => {
+    const { url } = await startServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    const audits: Array<Record<string, unknown>> = [];
+    const runner = createLifecycleHookRunner({
+      hooks: { pre_tool: [{ type: "http", url: `${url}?token=abc123` }] },
+      profile: "developer",
+      sessionId: "s1",
+      audit: (entry) => {
+        audits.push(entry);
+      },
+      onLog: () => {},
+    });
+    const outcome = await runner.preTool({ id: "c1", name: "shell", input: {} });
+    expect(outcome.blocked).toBe(false);
+    expect(outcome.results[0]!.command).toBe(`POST ${url}?<redacted>`);
+    expect(JSON.stringify(audits)).not.toContain("abc123");
+    expect(audits[0]).toMatchObject({ transport: "http", url: `${url}?<redacted>`, outcome: "ok" });
   });
 
   it("respects tool matchers for http hooks", async () => {

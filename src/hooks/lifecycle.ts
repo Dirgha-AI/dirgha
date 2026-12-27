@@ -224,14 +224,17 @@ export function normalizeHookDefinitions(
         if (!raw || typeof raw !== "object") continue;
         if (raw.type !== undefined && raw.type !== "command" && raw.type !== "http") continue;
         const wantsHttp =
-          raw.type === "http" || (raw.type === undefined && typeof raw.url === "string");
+          raw.type === "http" ||
+          (raw.type === undefined &&
+            typeof raw.url === "string" &&
+            typeof raw.command !== "string");
         if (wantsHttp) {
           const url = typeof raw.url === "string" ? raw.url.trim() : "";
           const def: HookDefinition = {
             event,
             sourceEvent: String(key),
             transport: "http",
-            command: url ? `POST ${url}` : "POST <missing url>",
+            command: url ? `POST ${redactHookUrl(url)}` : "POST <missing url>",
             timeoutMs: normalizeTimeout(raw),
           };
           if (url) {
@@ -439,6 +442,21 @@ export function buildHookPayload(
   return { ...base, event: def.sourceEvent, hookEvent: def.event };
 }
 
+/** Redact query/hash from a URL for display and audit; invalid URLs are cut at the first ? or #. */
+export function redactHookUrl(url: string): string {
+  if (!url) return url;
+  try {
+    const parsed = new URL(url);
+    const query = parsed.search ? "?<redacted>" : "";
+    const hash = parsed.hash ? "#<redacted>" : "";
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname}${query}${hash}`;
+  } catch {
+    const cut = url.search(/[?#]/);
+    if (cut < 0) return url;
+    return url.slice(0, cut) + (url[cut] === "#" ? "#<redacted>" : "?<redacted>");
+  }
+}
+
 export interface HookHttpRequest {
   method: "POST";
   url: string;
@@ -481,17 +499,7 @@ export function buildHookHttpRequest(
       }
     }
   }
-  let url = def.url ?? "";
-  if (opts.redact && url) {
-    try {
-      const parsed = new URL(url);
-      const query = parsed.search ? "?<redacted>" : "";
-      const hash = parsed.hash ? "#<redacted>" : "";
-      url = `${parsed.protocol}//${parsed.host}${parsed.pathname}${query}${hash}`;
-    } catch {
-      /* keep the raw value for invalid URLs; describeHookRequest marks it invalid */
-    }
-  }
+  const url = opts.redact ? redactHookUrl(def.url ?? "") : (def.url ?? "");
   return { method: "POST", url, headers, body };
 }
 
@@ -529,6 +537,46 @@ export function describeHookRequest(
     base.argv = def.command.split(/\s+/).filter(Boolean);
   }
   return base;
+}
+
+async function readBoundedBody(response: Response, limit: number): Promise<string> {
+  const body = response.body;
+  if (!body) {
+    const text = await response.text().catch(() => "");
+    return text.length > limit ? text.slice(0, limit) : text;
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      const remaining = limit - total;
+      if (remaining <= 0) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } catch {
+    /* stream error: keep what was read */
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      /* already released */
+    }
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString("utf8");
 }
 
 export interface RunHookHttpOptions {
@@ -589,11 +637,7 @@ export async function runHookHttp(
       signal: controller.signal,
       redirect: "manual",
     });
-    const rawText = await response.text().catch(() => "");
-    const text =
-      rawText.length > MAX_HOOK_OUTPUT_BYTES
-        ? rawText.slice(0, MAX_HOOK_OUTPUT_BYTES)
-        : rawText;
+    const text = await readBoundedBody(response, MAX_HOOK_OUTPUT_BYTES);
     const ok = response.status >= 200 && response.status < 300;
     let block: { reason: string } | undefined;
     if (ok && text.trim().startsWith("{")) {
@@ -753,7 +797,7 @@ class LifecycleHookRunnerImpl implements LifecycleHookRunner {
         configPolicy: this.configPolicy,
         entryPolicy: def.onFailure,
       });
-      const target = def.transport === "http" ? { url: def.url } : {};
+      const target = def.transport === "http" && def.url ? { url: redactHookUrl(def.url) } : {};
 
       if (result.ok && result.block) {
         const reason = result.block.reason;
