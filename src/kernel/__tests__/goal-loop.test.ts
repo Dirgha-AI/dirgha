@@ -214,6 +214,85 @@ describe("MO6 loop and no-progress detection", () => {
     }
   });
 
+  it("does not abort a test-fix-retest loop under default thresholds", async () => {
+    const session = new FakeSession("loop-retest");
+    const provider = new MockProvider([
+      { type: "tool_use", name: "shell", input: { command: "node --test" } },
+      { type: "tool_use", name: "fs_edit", input: { path: "a.js", oldString: "x", newString: "y" } },
+      { type: "tool_use", name: "shell", input: { command: "node --test" } },
+      { type: "tool_use", name: "fs_edit", input: { path: "a.js", oldString: "x", newString: "y" } },
+      { type: "tool_use", name: "shell", input: { command: "node --test" } },
+      { type: "text", content: "done" },
+    ]);
+    let failures = 0;
+    const executor: ToolExecutor = {
+      async execute(call): Promise<ToolResult> {
+        if (call.name === "shell") {
+          failures += 1;
+          return {
+            content: `failure #${failures}: assertion ${failures} failed`,
+            isError: true,
+          };
+        }
+        return { content: "ok", isError: false };
+      },
+    };
+    const cfg = baseConfig(provider, executor, session);
+    const result = await runAgentLoop(cfg);
+    expect(result.stopReason).toBe("end_turn");
+    expect(failures).toBe(3);
+  });
+
+  it("still aborts a true loop with no progress at the default threshold", async () => {
+    const session = new FakeSession("loop-true-noprogress");
+    const provider = new MockProvider(
+      Array.from({ length: 10 }, (_, i) => ({
+        type: "tool_use" as const,
+        name: `tool_${i}`,
+        input: { attempt: i },
+      })),
+    );
+    let calls = 0;
+    const executor: ToolExecutor = {
+      async execute(): Promise<ToolResult> {
+        calls += 1;
+        // Distinct tool/args/error text each turn so only no_progress_turns can fire.
+        return { content: `distinct failure #${calls}`, isError: true };
+      },
+    };
+    const cfg = baseConfig(provider, executor, session);
+    const result = await runAgentLoop(cfg);
+    expect(result.stopReason).toBe("loop");
+    expect(result.stopDetail?.loopPattern).toBe("no_progress_turns");
+    expect(result.toolCallCount).toBe(6);
+  });
+
+  it("aborts a repeated failing call at the default refusal threshold even with progress between runs", async () => {
+    const session = new FakeSession("loop-true-refusal");
+    const steps: ScriptStep[] = [];
+    for (let i = 0; i < 8; i++) {
+      steps.push({ type: "tool_use", name: "shell", input: { command: "npm test" } });
+      steps.push({ type: "tool_use", name: "fs_read", input: { path: "notes.txt" } });
+    }
+    steps.push({ type: "text", content: "done" });
+    const provider = new MockProvider(steps);
+    let failures = 0;
+    const executor: ToolExecutor = {
+      async execute(call): Promise<ToolResult> {
+        if (call.name === "shell") {
+          failures += 1;
+          return { content: `failure #${failures}`, isError: true };
+        }
+        return { content: "ok", isError: false };
+      },
+    };
+    const cfg = baseConfig(provider, executor, session);
+    const result = await runAgentLoop(cfg);
+    expect(result.stopReason).toBe("loop");
+    expect(result.stopDetail?.loopPattern).toBe("repeated_refusal");
+    expect(failures).toBe(6);
+  });
+
   it("trips output_stagnation on identical assistant turns", async () => {
     const session = new FakeSession("loop-stagnation");
     const provider = new MockProvider(
