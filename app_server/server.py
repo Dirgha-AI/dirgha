@@ -1062,12 +1062,24 @@ def main() -> int:
     # pointing into the mounted bundle; scrub them before any tool command can
     # inherit them (the frozen sidecar does not need them).
     from .env_scrub import scrub_launcher_env
+    from .startup_locks import (
+        clear_stale_locks,
+        install_shutdown_signals,
+        remove_pid_file,
+        write_pid_file,
+    )
 
     scrub_launcher_env()
     paths = resolve_state_paths()
+    # A previous process that died without cleanup leaves lock files behind;
+    # its PID record proves the owner is gone before they are removed.
+    clear_stale_locks(paths.state_dir)
+    pid_file = write_pid_file(paths.state_dir)
+    install_shutdown_signals()
     server = AppServer(ArtifactStore(paths.artifact_dir), state_dir=paths.state_dir)
     try:
         server.serve()
     finally:
         server.close()
+        remove_pid_file(pid_file)
     return 0

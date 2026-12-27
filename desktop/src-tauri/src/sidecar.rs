@@ -23,7 +23,7 @@ const PROTOCOL_VERSION: &str = "1.0";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 // Waited beyond the service's own budget, so its timeout message arrives first.
 const RESPONSE_MARGIN: Duration = Duration::from_secs(5);
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(45);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
 const SHUTDOWN_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const SHUTDOWN_EXIT_GRACE: Duration = Duration::from_secs(35);
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
@@ -230,6 +230,22 @@ impl RpcBridge {
                 Ok(self.status())
             }
             Err(error) => {
+                // A handshake that never answers is a startup timeout, not an
+                // unknown-result mutation: say so, so the shell can offer a
+                // retry instead of a generic failure.
+                let still_running = matches!(
+                    self.lock_process()
+                        .as_mut()
+                        .map(|process| process.child.try_wait()),
+                    Some(Ok(None))
+                );
+                let error = if still_running
+                    && (error.code == "RESULT_UNKNOWN" || error.code == "RESPONSE_TIMEOUT")
+                {
+                    startup_timeout_error()
+                } else {
+                    error
+                };
                 self.mark_crashed(error.message.clone());
                 self.force_kill();
                 Err(error)
@@ -597,6 +613,18 @@ impl RpcBridge {
 /// A side-effecting request whose result is unknown: it may have been
 /// applied. Never reported as retryable; the caller must inspect state,
 /// exactly like the web adapter does (resultUnknownError in errors.ts).
+/// The error the shell shows when the App Server never answers the handshake.
+fn startup_timeout_error() -> BridgeError {
+    BridgeError::new(
+        "STARTUP_TIMEOUT",
+        format!(
+            "The local app server did not start within {} seconds.",
+            STARTUP_TIMEOUT.as_secs()
+        ),
+        true,
+    )
+}
+
 fn result_unknown(method: &str) -> BridgeError {
     BridgeError::new(
         "RESULT_UNKNOWN",
@@ -838,6 +866,15 @@ fn request_timeout(server_info: Option<&Value>, method: &str) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_timeout_is_fifteen_seconds_with_an_actionable_code() {
+        assert_eq!(STARTUP_TIMEOUT, Duration::from_secs(15));
+        let error = startup_timeout_error();
+        assert_eq!(error.code, "STARTUP_TIMEOUT");
+        assert!(error.retryable);
+        assert!(error.message.contains("15 seconds"));
+    }
 
     #[test]
     fn waits_as_long_as_the_service_allows_each_method() {

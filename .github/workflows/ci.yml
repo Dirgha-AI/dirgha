@@ -270,6 +270,9 @@ jobs:
       # X11 hosts without a DRM render node.
       - name: Linux memory env default tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib linux_
+      # The 15 s startup handshake timeout and its actionable error code.
+      - name: Sidecar startup timeout test
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib startup_timeout
       # Stdlib-only: the sidecar bundle rules, including the Rust kernel copy.
       - name: Sidecar build script tests
         run: python3 -m unittest scripts/test_build_sidecar.py -v
@@ -316,6 +319,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: App Server stale-lock cleanup and SIGTERM handling
+        run: python -m unittest app_server.test_startup_locks -v
       # The two modules are stdlib-only themselves, but importing them walks the
       # pinned upstream harness chain, which needs these runtime deps:
       # harness.sandbox -> loguru; core.config -> pydantic, pydantic-settings,

@@ -28,6 +28,8 @@ const PHASE_LABEL: Record<TaskPhase, string> = {
 export interface ComputerUsePanelProps {
   /** Null or omitted means no bridge is attached: the panel says so. */
   client?: SavvyTaskClient | null;
+  /** Opens Settings → General → Computer use so the engine can be enabled. */
+  onOpenSettings?: () => void;
 }
 
 /**
@@ -35,7 +37,10 @@ export interface ComputerUsePanelProps {
  * agent-control state, approve or deny destructive requests, stop or take
  * over, and keep screenshots plus the event log as artifacts.
  */
-export function ComputerUsePanel({ client = null }: ComputerUsePanelProps) {
+export function ComputerUsePanel({
+  client = null,
+  onOpenSettings,
+}: ComputerUsePanelProps) {
   const { t } = useTranslation();
   const run = useComputerTask(client);
   const layout = computerLayout(useViewportWidth());
@@ -70,13 +75,26 @@ export function ComputerUsePanel({ client = null }: ComputerUsePanelProps) {
       </header>
 
       {run.unavailableReason ? (
-        <p className={styles.unavailable} role="alert">
-          {t(
-            "computer.unavailableDetail",
-            "Engine unavailable: {{reason}}. Start a task once the bridge is connected.",
-            { reason: run.unavailableReason },
-          )}
-        </p>
+        <div className={styles.unavailable} role="alert">
+          <p>
+            {t(
+              "computer.unavailableDetail",
+              "Engine unavailable: {{reason}}. Start a task once the bridge is connected.",
+              { reason: run.unavailableReason },
+            )}
+          </p>
+          <p>
+            {t(
+              "computer.unavailableHint",
+              "Enable Dirgha Computer Use in Settings → General → Computer use, then install the CLI with pip install dirgha-savvy.",
+            )}
+          </p>
+          {onOpenSettings ? (
+            <button type="button" onClick={onOpenSettings}>
+              {t("computer.openSettings", "Open Computer use settings")}
+            </button>
+          ) : null}
+        </div>
       ) : null}
       {run.capabilities ? (
         <p className={styles.caps}>

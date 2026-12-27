@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { __setLocaleForTests, initI18n } from "../../app/i18n";
 import { ComputerUsePanel, computerLayout } from "./ComputerUsePanel";
@@ -194,5 +194,23 @@ describe("ComputerUsePanel", () => {
     expect(screen.getByRole("alert").textContent).toContain(
       "Savvy executable not found",
     );
+  });
+
+  it("points an unavailable engine at Settings and the install command", async () => {
+    const onOpenSettings = vi.fn();
+    render(<ComputerUsePanel client={null} onOpenSettings={onOpenSettings} />);
+    await waitFor(() =>
+      expect(screen.getByText("Dirgha Computer Use engine unavailable")).toBeTruthy(),
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Settings → General → Computer use");
+    expect(alert.textContent).toContain("pip install dirgha-savvy");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open Computer use settings" }),
+    );
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(
+      (screen.getByLabelText("Task intent") as HTMLInputElement).disabled,
+    ).toBe(true);
   });
 });
