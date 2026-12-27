@@ -21,6 +21,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import { createPublicKey } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { stdout, stderr } from 'node:process';
 import {
@@ -168,7 +169,7 @@ async function runVerify(flags: Record<string, string | boolean>): Promise<numbe
     reason: result.reason,
     kind: result.kind,
     key_id: result.key_id,
-    payload_sha256: result.receipt_sha256,
+    receipt_sha256: result.receipt_sha256,
     summary: result.kind_summary?.summary,
     errors: result.errors,
   };
@@ -209,10 +210,20 @@ async function runDossier(flags: Record<string, string | boolean>): Promise<numb
   const keyPath = typeof flags.key === 'string' ? flags.key : undefined;
   const keyId = typeof flags['key-id'] === 'string' ? flags['key-id'] : undefined;
   if (!keyPath || !keyId || flags['dry-run'] === true) {
+    stderr.write('warning: dossier inputs were not verified (dry run)\n');
     printPayload(payload, flags, 'pr.dossier');
     return 0;
   }
   const privateKey = await readFile(keyPath, 'utf8');
+  const publicKey = createPublicKey(privateKey);
+  const reviewCheck = verifyPrReviewReceipt(reviewReceipt, { publicKey });
+  if (!reviewCheck.ok) {
+    throw new Error(`Cannot sign dossier: review receipt failed verification (${reviewCheck.reason}).`);
+  }
+  const mergeCheck = verifyPrMergeDecision(mergeReceipt, { publicKey });
+  if (!mergeCheck.ok) {
+    throw new Error(`Cannot sign dossier: merge decision receipt failed verification (${mergeCheck.reason}).`);
+  }
   const receipt = signPrDossier(payload, privateKey, { keyId });
   const text = `${JSON.stringify(receipt, null, 2)}\n`;
   if (typeof flags.out === 'string') await writeFile(flags.out, text, 'utf8');
