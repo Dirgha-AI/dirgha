@@ -17,6 +17,8 @@
  *     `CHANGELOG.md` / claim-marker / `Dirgha X.Y.Z` pointer;
  *   - known stale negative claims (quorum, retention sweep, WebAuthn/TOTP
  *     step-up, desktop contract counts, "no telemetry") do not reappear;
+ *   - retracted figures (and the retracted CodeQL pair) never appear in a
+ *     public markdown doc;
  *   - the publish workflow trigger and the security overview agree;
  *   - no security or trust document is an orphan in docs/EVIDENCE-INDEX.md,
  *     the index is current and the orphan budget is respected;
@@ -146,6 +148,23 @@ const STALE_CLAIMS = [
     pattern: /\bno telemetry\b/i,
     reason: "telemetry is off by default; audit sync is opt-in per gateway",
   },
+];
+
+/** Retracted figures that must never appear in a public doc, page or pitch. */
+const RETRACTED_FIGURES = [
+  "59.3%",
+  "15.8%",
+  "42.9%",
+  "30.2%",
+  "68.3%",
+  "18.4%",
+  "19.2%",
+  "93.9%",
+  "93.8%",
+  "23.2%",
+  "80.9%",
+  "38.6%",
+  "40.1%",
 ];
 
 const SCOPED_FILES = [
@@ -445,6 +464,51 @@ function checkStaleClaims(root, findings) {
   }
 }
 
+function allMarkdownFiles(root) {
+  const files = [];
+  let entries;
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return files;
+  }
+  for (const entry of entries) {
+    if (entry.isFile() && entry.name.endsWith(".md")) files.push(entry.name);
+  }
+  walkMarkdown(root, "docs", files);
+  return [...new Set(files)].sort();
+}
+
+function checkRetractedFigures(root, findings) {
+  for (const file of allMarkdownFiles(root)) {
+    const text = readText(root, file);
+    if (text === null) continue;
+    const lines = text.split("\n");
+    lines.forEach((line, index) => {
+      for (const figure of RETRACTED_FIGURES) {
+        const position = line.indexOf(figure);
+        if (position === -1) continue;
+        if (figure === "93.9%" && /\bCI\b/.test(line) && /[-–]93\.9%/.test(line)) continue;
+        findings.push({
+          kind: "retracted-figure",
+          file,
+          line: index + 1,
+          message: `retracted figure ${figure} must not appear in a public doc`,
+        });
+      }
+      const codeql = /CodeQL[^\n]{0,60}?\b(?:100%|40\.1%)/i.exec(line);
+      if (codeql) {
+        findings.push({
+          kind: "retracted-figure",
+          file,
+          line: index + 1,
+          message: `retracted CodeQL figure "${codeql[0]}" must not appear in a public doc`,
+        });
+      }
+    });
+  }
+}
+
 function checkPublishTrigger(root, findings) {
   const workflow = readText(root, ".github/workflows/publish.yml");
   if (workflow === null) return;
@@ -563,6 +627,7 @@ export function checkReleaseTruth({ root = DEFAULT_ROOT, useGit = fs.existsSync(
   checkReleasePointers(root, version, findings);
   checkStaleVersions(root, version, findings);
   checkStaleClaims(root, findings);
+  checkRetractedFigures(root, findings);
   checkPublishTrigger(root, findings);
   checkEvidence(root, findings);
   checkDocsTruth(root, useGit, findings);

@@ -14,8 +14,10 @@
   pointer in every security and trust document; rejects stale
   `CHANGELOG.md` / claim-marker / `Dirgha X.Y.Z` pointers and known stale
   negative claims (quorum, retention sweep, WebAuthn/TOTP step-up, desktop
-  contract counts, "no telemetry"); checks the publish trigger against the
-  security overview; fails on any orphan security or trust document; and runs
+  contract counts, "no telemetry"); rejects retracted figures (and the
+  retracted CodeQL pair) in public markdown docs; checks the publish trigger
+  against the security overview; fails on any orphan security or trust
+  document; and runs
   `docs-truth` and the evidence-index check. `scripts/docs-truth.mjs` now
   limits the allowlist to qualitative-claim findings (a version, tag, link,
   file or evidence finding always fails) and treats `docs/release/**` as

@@ -92,7 +92,7 @@ after moving a doc or adding a test.
 | `docs/desktop/RELEASE.md` | `desktop/scripts/test_release_workflow.py`<br>`desktop/scripts/test_validate_release_environment.py`<br>`desktop/scripts/test_verify_release_bundle.py`<br>`desktop/src/features/settings/updates/releaseManifest.test.ts`<br>`desktop/src/features/settings/updates/releaseNotes.test.tsx`<br>`desktop/src/features/settings/updates/releasePipeline.test.ts`<br>`packages/science-kit/tests/test_sc8_anchor_release.py`<br>`scripts/__tests__/lab-release-notes.test.mjs`<br>`scripts/__tests__/lab-release.test.mjs`<br>`scripts/__tests__/release-truth.test.mjs`<br>`src/cli/subcommands/__tests__/evidence-release.test.ts`<br>`src/cli/subcommands/__tests__/release.test.ts`<br>`src/evidence/__tests__/release-dossier.test.ts`<br>`src/stack/__tests__/release.test.ts` |
 | `docs/desktop/VISUAL-EVIDENCE.md` | `desktop/src/screenshot/screenshotMatrix.test.ts` |
 | `docs/eval-ci.md` | `scripts/__tests__/run-eval-ci.test.mjs` |
-| `docs/eval-harness.md` | `src/cli/subcommands/__tests__/eval.test.ts` |
+| `docs/eval-harness.md` | `scripts/__tests__/release-truth.test.mjs`<br>`src/cli/subcommands/__tests__/eval.test.ts` |
 | `docs/evidence-authority.md` | `src/cli/subcommands/__tests__/evidence-authority.test.ts`<br>`src/evidence/__tests__/authority.test.ts` |
 | `docs/evidence-release-dossier.md` | `src/evidence/__tests__/release-dossier.test.ts` |
 | `docs/evidence-trace-safety-g12.md` | `src/evidence/__tests__/vulnerability.test.ts` |

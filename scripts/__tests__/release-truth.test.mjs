@@ -241,6 +241,18 @@ test("stale negative claims fail: quorum, retention sweep, no telemetry", (t) =>
   assert.ok(stale.some((finding) => finding.file === "README.md"));
 });
 
+test("retracted figures fail, while a confidence interval is not a retracted figure", (t) => {
+  const root = makeRepo(t, {
+    "README.md": "# Readme\n\nPrecision is 93.8% on real repositories.\n",
+    "docs/eval-harness.md": `# Eval harness\n\n${`<!-- evidence: ${EVIDENCE} -->`}\n\n- pass rate: 2/3 (66.7%, 95% CI 20.8%-93.9%)\n`,
+  });
+  const result = checkReleaseTruth({ root, useGit: false });
+  const retracted = result.findings.filter((finding) => finding.kind === "retracted-figure");
+  assert.equal(retracted.length, 1);
+  assert.equal(retracted[0].file, "README.md");
+  assert.match(retracted[0].message, /93\.8%/);
+});
+
 test("manifest drift fails: MODULES.md table version and unpublished install claim", (t) => {
   const root = makeRepo(t, {
     "docs/MODULES.md": fixtureFiles()["docs/MODULES.md"].replace(
