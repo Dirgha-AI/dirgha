@@ -76,6 +76,8 @@ const BOOLEAN_FLAGS = new Set<string>([
   "no-self-test",
   // Headless MCP opt-out: `ask`/`run` load configured MCP servers by default.
   "no-mcp",
+  // dirgha models route: restrict to providers whose key is set.
+  "configured-only",
 ]);
 
 /**
@@ -246,6 +248,11 @@ const VALUE_FLAGS = new Set<string>([
   "suite",
   "task-timeout-ms",
   "test-command",
+  // dirgha models route: budget, capability needs, price caps and rank limit.
+  "budget",
+  "max-input-price",
+  "max-output-price",
+  "needs",
 ]);
 
 /**
