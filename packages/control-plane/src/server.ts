@@ -29,7 +29,16 @@ export async function startServer(config: AppConfig = loadConfig()): Promise<Run
     stepUpVerifier: config.webauthnStepUp?.enabled ? createStepUpProofVerifier({ repo, config }) : undefined,
   });
   const server = createServer((req, res) => {
-    void app.handle(req, res);
+    app.handle(req, res).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`[control-plane] unhandled request error: ${message}\n`);
+      if (!res.headersSent) {
+        res.writeHead(500, { "content-type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ error: { code: "internal_error", message: "Internal server error" } }));
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
   });
 
   await new Promise<void>((resolve, reject) => {

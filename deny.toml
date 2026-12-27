@@ -1,9 +1,10 @@
 # cargo-deny baseline for the root workspace (T-159). See docs/SUPPLY-CHAIN.md.
 #
-# Tool state at the 2026-12-07 baseline: cargo-deny and cargo-audit are NOT
-# installed on this host, so this file is pinned policy that has not yet been
-# validated by a cargo-deny run. Enforcement starts when the tools are
-# installed (`cargo install cargo-deny cargo-audit` — founder/tooling item).
+# Validated with cargo-deny 0.22.3 against the root workspace lockfile and
+# enforced in CI by .github/workflows/cargo-deny.yml (advisories, bans,
+# licences, sources). The [advisories] table uses the v2 schema: yanked crates
+# are denied, and unsound/unmaintained advisories are reported for the whole
+# graph.
 #
 # The licence allow-list below is grounded in
 # `cargo metadata --format-version 1 --locked` (103 packages in the root
@@ -13,13 +14,12 @@
 # workspace only; desktop/src-tauri is a separate workspace with its own lock.
 
 [advisories]
+version = 2
 db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
-vulnerability = "deny"
-unsound = "warn"
-unmaintained = "warn"
 yanked = "deny"
-notice = "warn"
+unsound = "all"
+unmaintained = "all"
 
 [licenses]
 confidence-threshold = 0.8
