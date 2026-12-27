@@ -370,6 +370,23 @@
 
 ### Added
 
+- **PR review: security pass (`dirgha pr review --security [--security-external]`).**
+  `src/pr/security-review.ts` runs the built-in secret scanner over every
+  added line in the diff and maps hits to new-file line numbers; findings join
+  the review artifact with `category: "security"`, `source: "security"` and
+  the scanner's redacted match, so the raw secret never reaches the artifact,
+  Markdown or JSON. Deleted lines, context lines, deleted files and binary
+  files are not scanned. `--security-external` also runs the local external
+  scanners (gitleaks, semgrep, trivy) over the working directory and keeps
+  only findings on files in the diff: added-line findings keep their line,
+  other lines of a changed file attach to the first added line with a
+  warning, and findings outside the diff are dropped with a warning; missing
+  or failing scanners are reported as skipped or failed without failing the
+  review. `--json` adds a `securityReview` summary. Tests:
+  `src/pr/__tests__/security-review.test.ts` and
+  `src/cli/subcommands/__tests__/pr-security.test.ts`; docs in
+  `docs/pr-stack-review.md`.
+
 - **PR review: model-backed bug finder (`dirgha pr review --bug-finder=<provider/model>`).**
   `src/pr/model-review.ts` sends the diff to a model through the injected
   completion function and turns the reply into validated findings: a finding

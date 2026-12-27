@@ -104,6 +104,36 @@ prints its placeholder command. A bare `--bug-finder` or `--max-findings` flag
 (no value) and an empty `--bug-finder=` exit 1 with an explicit error. A model
 call that fails exits 1 with the provider error and writes no artifact.
 
+## Security review
+
+```bash
+dirgha pr review --base=main --security --json
+dirgha pr review --diff=change.diff --security --out=review.json --md=review.md
+dirgha pr review --diff=change.diff --security-external --json
+```
+
+`--security` runs the built-in secret scanner over every added line in the
+diff and maps each hit to its new-file line number. Findings join the review
+artifact with `category: "security"`, `source: "security"` and the scanner's
+redacted match — the raw secret is never written to the artifact, Markdown or
+JSON. Deleted lines, context lines, deleted files and binary files are not
+scanned. Error-level rules become `high` severity and warnings become
+`medium`, with confidence 0.9.
+
+`--security-external` (alone or with `--security`) also runs the local
+external scanners (gitleaks, semgrep, trivy) over the working directory and
+keeps only findings whose file is in the diff: a finding on an added line
+keeps its line, one on another line of a changed file is attached to the
+first added line with a warning, and one outside the diff is dropped with a
+warning. A scanner that is not installed is reported as skipped, and a
+scanner that fails is reported as failed — neither fails the review. External
+findings use confidence 0.8 and carry `[scanner:ruleId]` in the message.
+
+With `--json` the output adds `securityReview: { "builtin": { "findings",
+"scannedFiles", "scannedLines" }, "external"?: { "requested", "completed",
+"skipped", "failed", "findings", "warnings" } }`. Without `--json` a
+one-line summary goes to stderr and the Markdown review goes to stdout.
+
 ## Issue to PR
 
 ```bash
@@ -219,9 +249,11 @@ npx vitest run --config vitest.offline.config.ts \
   src/pr/__tests__/review.test.ts \
   src/pr/__tests__/model-review.test.ts \
   src/pr/__tests__/issue.test.ts \
+  src/pr/__tests__/security-review.test.ts \
   src/cli/subcommands/__tests__/pr.test.ts \
   src/cli/subcommands/__tests__/pr-model.test.ts \
-  src/cli/subcommands/__tests__/pr-issue.test.ts
+  src/cli/subcommands/__tests__/pr-issue.test.ts \
+  src/cli/subcommands/__tests__/pr-security.test.ts
 npx tsc --noEmit -p tsconfig.json
 npm run lint
 ```
