@@ -5,7 +5,7 @@ listed here as covered by a proof-backed claim (checked by
 `dirgha demo --check`) should be read as out of scope until a proof ID says
 otherwise. [proof:G16.C7]
 
-Last reviewed against the repository: 25 December 2026.
+Last reviewed against the repository: 26 December 2026.
 
 ## Desktop RPC surface
 
