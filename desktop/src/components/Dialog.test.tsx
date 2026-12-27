@@ -104,6 +104,31 @@ describe("Dialog", () => {
     expect(document.activeElement).toBe(first);
   });
 
+  it("wraps to a disclosure summary rather than controls hidden by closed details", () => {
+    render(
+      <Dialog
+        label="Disclosure"
+        backdropClassName="backdrop"
+        onClose={() => {}}
+      >
+        <button type="button">First</button>
+        <details>
+          <summary>Advanced</summary>
+          <button type="button">Hidden advanced action</button>
+        </details>
+      </Dialog>,
+    );
+    const first = screen.getByRole("button", { name: "First" });
+    const summary = screen.getByText("Advanced");
+
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(summary);
+
+    fireEvent.keyDown(summary, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+  });
+
   it("closes on Escape and gives focus back to the opener", () => {
     render(<Harness />);
     const opener = openHarness();
@@ -161,9 +186,17 @@ describe("Dialog", () => {
       const [saved, setSaved] = useState(false);
       const [asking, setAsking] = useState(false);
       return (
-        <Dialog label="Settings" backdropClassName="backdrop" onClose={() => {}}>
+        <Dialog
+          label="Settings"
+          backdropClassName="backdrop"
+          onClose={() => {}}
+        >
           <select aria-label="Scope" />
-          <button type="button" disabled={saved} onClick={() => setAsking(true)}>
+          <button
+            type="button"
+            disabled={saved}
+            onClick={() => setAsking(true)}
+          >
             Save
           </button>
           {asking ? (
@@ -294,9 +327,7 @@ describe("ConfirmHost", () => {
   });
 
   it("gives the native confirm back when it unmounts", async () => {
-    const nativeConfirm = vi
-      .spyOn(window, "confirm")
-      .mockReturnValue(true);
+    const nativeConfirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const { unmount } = render(<ConfirmHost />);
     unmount();
     await expect(confirmAction("Continue?")).resolves.toBe(true);

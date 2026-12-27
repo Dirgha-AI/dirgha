@@ -14,6 +14,8 @@
     "test:memory-gate": "node --test scripts/memory-budget.check.mjs",
     "test:dom-e2e": "vitest run src/e2e/desktopJourneys.test.tsx",
     "test:widths": "node scripts/run-width-matrix.mjs",
+    "test:ux:round4:keyboard": "node --test scripts/round4-keyboard-evidence.test.mjs",
+    "evidence:ux:round4:keyboard": "node scripts/round4-keyboard-evidence.mjs --run",
     "tauri": "tauri",
     "tauri:build": "tauri build",
     "screenshots": "node scripts/desktop-screenshots.mjs"

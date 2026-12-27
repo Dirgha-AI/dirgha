@@ -494,8 +494,9 @@ export function ConnectionSettings({
               <X size={16} />
             </button>
           </header>
-          {editing.template ? (
-            <div className={styles.form}>
+          <div className={styles.editorBody}>
+            {editing.template ? (
+              <div className={styles.form}>
               {controller.error ? (
                 <p className={`${styles.error} ${styles.wide}`}>
                   {controller.error}
@@ -876,7 +877,8 @@ export function ConnectionSettings({
                 </div>
               </details>
             </div>
-          ) : null}
+            ) : null}
+          </div>
           <footer>
             <span>
               {t(
