@@ -22,6 +22,7 @@ import {
   type CustomAgentDefinition,
 } from "./definitions.js";
 import { loadCustomCommands, type CustomCommandDefinition } from "./commands.js";
+import { builtInTools } from "../tools/index.js";
 
 export interface AgentBoardCounts {
   running: number;
@@ -56,6 +57,7 @@ export interface AgentBoardError {
 }
 
 export interface AgentBoard {
+  /** Run counts cover every persisted run; activeOnly only filters `runs`. */
   counts: AgentBoardCounts;
   runs: BackgroundAgentRecord[];
   agents: AgentBoardAgent[];
@@ -121,12 +123,14 @@ export async function buildAgentBoard(options: BuildAgentBoardOptions): Promise<
   const store = options.store ?? new FileDashboardStore();
   const allRuns = store.load();
   const runs = options.activeOnly === true ? allRuns.filter(isActiveRun) : allRuns;
-  const knownTools = [...(options.knownTools ?? [])];
+  const providedTools = options.knownTools ? [...options.knownTools] : [];
+  const knownTools =
+    providedTools.length > 0 ? providedTools : builtInTools.map((tool) => tool.name);
   const [agentResult, commandResult] = await Promise.all([
     loadAgentDefinitions({
       cwd: options.cwd,
       ...(options.userHome !== undefined ? { userHome: options.userHome } : {}),
-      ...(knownTools.length > 0 ? { knownTools } : {}),
+      knownTools,
     }),
     loadCustomCommands({
       cwd: options.cwd,
@@ -142,7 +146,7 @@ export async function buildAgentBoard(options: BuildAgentBoardOptions): Promise<
   const errors = [...agentResult.errors, ...commandResult.errors].sort((a, b) =>
     a.path.localeCompare(b.path),
   );
-  const runCounts = countRuns(runs);
+  const runCounts = countRuns(allRuns);
   return {
     counts: {
       ...runCounts,

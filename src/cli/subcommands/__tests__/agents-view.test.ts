@@ -110,7 +110,7 @@ describe("dirgha agents view", () => {
         runs: Array<{ id: string }>;
       };
       expect(parsed.runs.map((entry) => entry.id)).toEqual(["run-1", "run-2"]);
-      expect(parsed.counts).toMatchObject({ running: 1, queued: 1, done: 0 });
+      expect(parsed.counts).toMatchObject({ running: 1, queued: 1, done: 1 });
     } finally {
       cap.restore();
     }
@@ -130,6 +130,27 @@ describe("dirgha agents view", () => {
       expect(text).toContain("/fix <file>  [project]  Fix an issue");
     } finally {
       cap.restore();
+    }
+  });
+
+  it("exits 1 and lists definition errors when a definition is broken", async () => {
+    write(cwd, ".dirgha/agents/broken.md", "no frontmatter here\n");
+    const cap = capture();
+    try {
+      const code = await runAgents(["view"], { cwd });
+      expect(code).toBe(1);
+      expect(cap.out.join("")).toContain("Definition errors (1)");
+    } finally {
+      cap.restore();
+    }
+    const jsonCap = capture();
+    try {
+      const code = await runAgents(["view", "--json"], { cwd });
+      expect(code).toBe(1);
+      const parsed = JSON.parse(jsonCap.out.join("")) as { errors: unknown[] };
+      expect(parsed.errors.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      jsonCap.restore();
     }
   });
 

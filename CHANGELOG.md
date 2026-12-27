@@ -128,8 +128,11 @@
   queued, done, failed and canceled runs plus definition errors. The text
   board shows the summary line, the run table with each run's task, each
   agent's effective tools and each command's arguments; `--active` limits
-  runs to queued/running/stop-requested; `--json` returns
-  `{ counts, runs, agents, commands, errors }`. Read-only: it never starts
+  the runs list to queued/running/stop-requested while counts still cover
+  every persisted run; `--json` returns
+  `{ counts, runs, agents, commands, errors }`. Effective tools resolve
+  against the built-in tool registry when no list is passed, and `view`
+  exits 1 when a definition error is reported. Read-only: it never starts
   or stops a run. Tests: `src/agents/__tests__/board.test.ts`,
   `src/cli/subcommands/__tests__/agents-view.test.ts`; docs in
   `docs/agents/custom-agents.md`.

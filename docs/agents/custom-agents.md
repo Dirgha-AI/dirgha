@@ -121,7 +121,11 @@ queued, done, failed, canceled, custom agents, commands), the background-run
 table with each run's task, the custom agent definitions with their effective
 tools, the custom commands with their arguments, and any definition errors.
 It is read-only — it never starts or stops a run. `--json` returns
-`{ counts, runs, agents, commands, errors }`.
+`{ counts, runs, agents, commands, errors }`. Counts always cover every
+persisted run; `--active` only filters the runs list. Effective tools are
+resolved against the built-in tool registry when no explicit list is passed.
+`view` exits 1 when any definition error is reported (the board is still
+printed), matching `list`, `commands` and `validate`.
 
 <!-- evidence: src/agents/__tests__/board.test.ts -->
 <!-- evidence: src/cli/subcommands/__tests__/agents-view.test.ts -->

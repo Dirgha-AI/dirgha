@@ -81,7 +81,7 @@ export async function runAgents(argv: string[], ctx?: SubcommandCtx): Promise<nu
       } else {
         stdout.write(`${renderAgentBoard(board)}\n`);
       }
-      return EXIT_OK;
+      return board.errors.length > 0 ? EXIT_FAILED : EXIT_OK;
     }
     case "status": {
       const records = new FileDashboardStore().load();
