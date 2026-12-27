@@ -1,0 +1,45 @@
+{
+  "schema": "evidence.trust-store/1",
+  "keys": [
+    {
+      "keyId": "ai-system-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAjKYxRZB6Lmxfs9wHkcAYm4JS2j5BQ3BLOyyk5SbyXdE=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2028-01-01T00:00:00Z"
+    },
+    {
+      "keyId": "gpai-model-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAxtDHlrtMPJI2Ffjcheb8NRSetrExfeUj06UIVYT1wQk=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2028-01-01T00:00:00Z"
+    },
+    {
+      "keyId": "oversight-operator-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAEf1FcU+Iog3vKTCLb8K7P5l3F8dMBZ26879drcbPlgo=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2028-01-01T00:00:00Z"
+    },
+    {
+      "keyId": "ai-change-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEADjTARcIjcvcIKAac3D34mcAtVczJMqVHDC0VICOmRKo=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2028-01-01T00:00:00Z"
+    },
+    {
+      "keyId": "ai-expired-2025",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEATHGz3CdRP5lL0zkf38xjALLn2vGAl5Ros05DLPFOXjU=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2025-01-01T00:00:00Z",
+      "notAfter": "2026-01-01T00:00:00Z"
+    }
+  ]
+}
