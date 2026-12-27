@@ -292,8 +292,9 @@ const VALUE_FLAGS = new Set<string>([
   "cost-usd",
   "head-sha",
   "reviewer-kind",
-]);
 
+  "proposals",
+]);
 /**
  * Single-letter flags callers read as strings (-m model, -t temperature,
  * -s system, -a accept alias in verify).
