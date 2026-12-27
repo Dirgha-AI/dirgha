@@ -4,6 +4,26 @@
 
 ### Security
 
+- **Open-source security audit fixes: control-plane Host header crash, Helm
+  chart render, cargo-deny policy and vendored mcp pin.**
+  A malformed `Host` header (for example `Host: [::1]' UNION SELECT '`) no
+  longer throws `TypeError: Invalid URL` and exits the control plane:
+  `packages/control-plane/src/app.ts` wraps URL construction in a try/catch
+  and answers `400 invalid_request`, and `packages/control-plane/src/server.ts`
+  attaches a `.catch()` to `app.handle` so an unexpected rejection is logged
+  and answered with `500 internal_error` instead of an unhandled rejection.
+  Tests: `packages/control-plane/test/host-header.test.ts` (raw socket against
+  the test server and the real `startServer` entrypoint). The enterprise Helm
+  chart renders again after splitting the invalid
+  `{{- else $name := ... }}` in
+  `deploy/helm/dirgha/templates/_helpers.tpl`; a new `Helm chart` workflow
+  runs `helm lint` and `helm template` with the default and enterprise values.
+  `deny.toml` is migrated to the cargo-deny 0.22.3 v2 advisories schema
+  (`yanked = "deny"`, `unsound = "all"`, `unmaintained = "all"`) and a new
+  `Cargo deny` workflow runs `cargo deny check` on the root workspace. The
+  vendored `mcp-builder` skill requires `mcp>=1.28.1,<2` (was `mcp>=1.1.0`,
+  which carried 10 advisories). Fixes #513, #514, #516, #517.
+
 - **CLI audit sync is now opt-in, off by default, per gateway, and controlled by the telemetry toggle.**
   Previously, a logged-in CLI pushed each turn's audit records (tool, action,
   resource path, decision, masked inputs) to `https://api.dirgha.ai` (or
@@ -30,13 +50,34 @@
 
 ### Fixed
 
+- **Desktop first-run telemetry consent dialog is compact and its buttons stay clickable.**
+  The dialog used to open as a 720px-tall scrolling wall of the full event
+  catalog, scrolled to the bottom, with the two answers inside the scroll
+  area — at the default 1440×900 window and the 360×680 minimum it read as a
+  giant list and the buttons could sit out of view. It is now 520×270 at the
+  default window: title, the two-sentence explanation, the honest "no
+  endpoint configured" note, a "See the 4 events and what is never sent"
+  disclosure, and a pinned footer with **Keep usage data off** (default
+  focus) and **Share anonymous usage data**. The full event list and
+  exclusions open inside the scrolling body, so the footer never scrolls;
+  the dialog caps at 560px and fits 1152×720 (1440×900 at 125% scaling) and
+  360×680. Enter on the default focus keeps data off, Tab reaches opt-in,
+  Escape keeps data off, Shift+Tab reaches the disclosure. Tests:
+  `desktop/src/features/telemetry/TelemetryConsentPrompt.test.tsx` (footer
+  outside the scrolling body, disclosure closed by default, summary opens
+  without moving focus); recorded dry run
+  `desktop/scripts/telemetry-consent-dry-run.mjs` (100 checks across
+  1440×900, 1152×720, 1024×640, 360×680 and 360×560: in-viewport,
+  hit-test, raw mouse click, Enter/Tab/Escape, body-only scroll).
+  `desktop/bundle-budget.json` refreshed (`telemetryClient.css` 1.1 → 1.3 KB
+  gz; total gzip +0.0%).
+
 - **Headless `ask` and `run` now load configured MCP servers.** Previously only the interactive `main.ts` loaded MCP servers, so a headless run never exposed MCP tools and the eval harness's MCP task failed 0/3. `src/cli/headless-mcp.ts` resolves the same configuration sources as the interactive CLI — persistent `~/.dirgha/mcp.json`, project `.mcp.json` / `.cursor/mcp.json` (walking up from `--cwd`), `config.mcpServers` (wins on name collision), and the opt-in Savvy MCP injection — and bridges each server's tools into the headless registry as `<server>_<tool>`. Bridged tool names are added to the headless allowlist by exact name (`headlessAllowedTools` / `extraAllowedTools`), and every call still passes through the headless permission engine and the Guard decision log (one record and signed `guard.decision` receipt per call when an identity key exists). `--no-mcp` disables MCP loading for a run; clean mode never loads MCP servers. Tests: `src/cli/__tests__/headless-mcp.test.ts` (project `.mcp.json` merge, bridged tool execution, `runHeadless` and `ask` calling `shop_lookup_price` with a signed receipt, `--no-mcp`), `src/safety/__tests__/headless-policy.test.ts` (exact-name allowlist). Docs: `docs/CLI-HOOKS-HEADLESS.md`.
 - **Loop guard no longer aborts normal test-fix-retest loops, and its thresholds are configurable.** The identical-failure defaults were 2 (`maxIdenticalRefusals`, `maxIdenticalErrors`, `maxIdenticalContentRepeats`) and 5 (`maxRepeatedToolCalls`), hardcoded in `agent-loop.ts`; a model that fixed a test and re-ran the same failing command was aborted on the second failure (the eval harness lost one short task and four of six long-horizon runs to this). Defaults are now 6 for identical refusals, identical error text and identical error content, 8 for repeated identical tool calls, and 6 for `no_progress_turns` (three consecutive failing calls also aborted legitimate exploration during the dry run); `output_stagnation` still stops three identical assistant turns. Thresholds are configurable via `--max-identical-refusals`, `--max-identical-errors`, `--max-repeated-tool-calls`, `--max-identical-content-repeats`, `--max-turns-without-progress`, `--max-no-progress-turns`, the `DIRGHA_LOOP_GUARD_*` environment variables, or a `loopGuard` block in config (flags win over env, env wins over config; non-positive or non-finite values are ignored). Tests: `src/subagents/__tests__/loop-guard.test.ts`, `src/kernel/__tests__/goal-loop.test.ts`, `src/cli/__tests__/headless-loop-guard.test.ts`, `src/cli/__tests__/headless-options.test.ts`. Docs: `docs/architecture/GOAL-LOOPS.md`, `docs/CLI-HOOKS-HEADLESS.md`.
 - **Provider request timeout is configurable, and OpenRouter's default is 300 s instead of 90 s.** The 90 s timeout was hardcoded per provider and could not be raised from the CLI, so a long free-model prompt timed out at turn 1 in the eval harness. `ProviderRegistry` now accepts a registry-level `timeoutMs` applied to every provider whose own config does not set one; `ask`, `run`, `verify` and the interactive path pass `--provider-timeout-ms <ms>`, `DIRGHA_PROVIDER_TIMEOUT_MS`, or `config.providerTimeoutMs`. OpenRouter's built-in default is 300 s (matching its own comment); other providers keep their defaults unless overridden. Tests: `src/providers/__tests__/registry-timeout.test.ts`, `src/cli/__tests__/headless-options.test.ts`.
 - **Windows shell falls back to `py` when `python`/`python3` is the WindowsApps Store alias.** On Windows, `python` and `python3` on PATH are often the Microsoft Store app-execution aliases that exit 9009 ("Python was not found"); the laptop test-drive lost a task to this while another CLI ran `py -m pytest`. The shell tool now detects the alias (`where python`/`where python3` resolving under `WindowsApps`, or missing) and `py` availability, rewrites a leading `python`/`python3` command (including after `&&`, `||`, `;`, `|`) to `py`, and retries once with `py` when a command exits 9009 with the Windows "python was not found / is not recognized" stderr message (a real interpreter that legitimately exits 9009 is never re-run). The Windows tool description now tells the model to use `py`. Tests: `src/tools/__tests__/shell-windows-python.test.ts` (pure helpers with injected probes; the Windows spawn path runs on Windows CI).
 - **Next publish includes the `ask` guard decision-log wiring.** The npm-published `@dirgha/code@2.2.8` predates the guard decision-log wiring in `dirgha ask` (no `guard.decision` receipts); repo main already has it, and the next publish from main ships it together with the fixes above. No publish is performed by this change.
 - **`fs_write` creates missing parent directories by default.** The tool's documented contract already said it creates parent directories as needed, but the code only did so when the model passed `createDirs: true`; during the eval dry run both Nemotron models failed a long-horizon task after `fs_write test/api.test.mjs` returned ENOENT and then repeated the same failing write. `fs_write` now creates parent directories unless `createDirs: false` is passed explicitly; the path is still validated against the workspace before any directory is created. Tests: `src/tools/__tests__/fs-write.test.ts`.
-
 - **Packaging drift cleared and one canonical latency note.** `modules.manifest.json` and `docs/MODULES.md` now record Dirgha Guard 1.3.3 (tagged v1.3.3), Dirgha Scan 0.3.0 (package and Cargo workspace aligned; npm publish pending), Dirgha Computer Use 0.2.0, Dirgha Mail 0.1.1, Dirgha Health 0.2.2 and Dirgha Witness 0.1.0, with the PyPI name collisions (`hetu`, `abundance`, `savvy`) stated. `docs/compatibility/manifest-2026-12-27.json` records the tested combination. `docs/RELEASES.md` adds the separate-module install path, the module publish step and the record of the failed `v2.2.4`–`v2.2.7` publish runs. `bin/build-native.mjs` reads the version from `package.json` instead of a hardcoded 2.1.2. The `@dirgha/code` description now says the local scan engine is built in and the full Dirgha Scan engine is a separate module. `publish.yml` triggers on `v*` tags. `docs/validation/benchmarks/LATENCY.md` is the single canonical latency note: it separates the in-process `@dirgha/code` WASM gate (p50 7.57 µs allow, 7.61 µs deny) and TypeScript receipt verifier (p50 149.78 µs) from the in-process native Rust `lokahi-gate` microbenchmark (p50 0.581 µs), the subprocess per-decision row (p50 16.074 µs) and the end-to-end row, and states that no HTTP row is claimed.
 
 ### Added

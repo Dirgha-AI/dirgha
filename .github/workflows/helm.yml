@@ -1,0 +1,43 @@
+# Helm chart render gate (OSS-02): the enterprise chart must lint and render
+# with both the default and the enterprise values before it can be deployed.
+name: Helm chart
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/helm/**"
+      - ".github/workflows/helm.yml"
+  pull_request:
+    paths:
+      - "deploy/helm/**"
+      - ".github/workflows/helm.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: helm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Helm lint and template
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Helm
+        run: |
+          curl -fsSL https://get.helm.sh/helm-v3.16.3-linux-amd64.tar.gz -o /tmp/helm.tar.gz
+          tar -xzf /tmp/helm.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+          helm version --short
+      - name: Lint the chart
+        run: helm lint deploy/helm/dirgha
+      - name: Lint the chart with enterprise values
+        run: helm lint deploy/helm/dirgha -f deploy/helm/dirgha/values-enterprise.yaml
+      - name: Render the chart with default values
+        run: helm template dirgha deploy/helm/dirgha > /tmp/rendered.yaml
+      - name: Render the chart with enterprise values
+        run: helm template dirgha deploy/helm/dirgha -f deploy/helm/dirgha/values-enterprise.yaml > /tmp/rendered-enterprise.yaml

@@ -9,6 +9,11 @@
  * answer as "keep off" — a dismissal is not consent, and the next launch
  * does not ask twice for the same version.
  *
+ * The dialog stays compact: the question and the two answers are always on
+ * screen, and the full event list opens behind a disclosure inside the
+ * scrolling body, so the buttons never leave the viewport at the default,
+ * minimum or 125%-scaled window sizes.
+ *
  * The dialog is mounted by the desktop entry point rather than inside the
  * reusable App shell, because a first-run modal belongs to the shell that
  * has a first run and must not cover every embedded render of App.
@@ -24,6 +29,7 @@ import {
 } from "./TelemetryCatalogView";
 import { createTelemetryClient, type TelemetryClient } from "./telemetryClient";
 import { telemetryConsentState, type TelemetryConsentState } from "./telemetryConsent";
+import { TELEMETRY_EVENTS } from "./telemetryCatalog";
 import styles from "./Telemetry.module.css";
 
 export interface TelemetryConsentPromptProps {
@@ -66,7 +72,7 @@ export function TelemetryConsentPrompt({
       <h2 id={titleId}>
         {t("settings.telemetry.consentTitle", "Share anonymous usage data?")}
       </h2>
-      <div id={bodyId} className={styles.card}>
+      <div id={bodyId} className={styles.dialogBody} data-testid="telemetry-consent-body">
         <p className={styles.intro}>
           {t(
             "settings.telemetry.consentBody",
@@ -79,10 +85,21 @@ export function TelemetryConsentPrompt({
             "This build has no telemetry endpoint configured, so answering records your choice only — nothing leaves your machine yet.",
           )}
         </p>
-        <TelemetryEventList />
-        <TelemetryExclusionList />
+        <details className={styles.details}>
+          <summary className={styles.detailsSummary}>
+            {t(
+              "settings.telemetry.consentDetails",
+              "See the {{count}} events and what is never sent",
+              { count: TELEMETRY_EVENTS.length },
+            )}
+          </summary>
+          <div className={styles.detailsBody}>
+            <TelemetryEventList />
+            <TelemetryExclusionList />
+          </div>
+        </details>
       </div>
-      <footer>
+      <footer className={styles.dialogFooter} data-testid="telemetry-consent-footer">
         <button
           ref={keepOffRef}
           type="button"

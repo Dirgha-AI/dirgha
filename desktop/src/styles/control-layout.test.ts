@@ -36,6 +36,7 @@ const sidebar = readCss("src/features/navigation/DesktopSidebar.module.css");
 const management = readCss(
   "src/features/management/ManagementWorkspace.module.css",
 );
+const telemetry = readCss("src/features/telemetry/Telemetry.module.css");
 
 describe("navigation and form layout contracts", () => {
   it("gives overflowing destinations vertical scroll ownership", () => {
@@ -86,5 +87,26 @@ describe("navigation and form layout contracts", () => {
         '.page[aria-labelledby="science-title"] .emptyState::before',
       ),
     ).toMatch(/display:\s*none/);
+  });
+});
+
+describe("telemetry consent dialog layout contracts", () => {
+  it("keeps the answers in a pinned footer outside the scrolling body", () => {
+    const dialog = declarations(telemetry, ".dialog");
+    expect(dialog).toMatch(/display:\s*flex/);
+    expect(dialog).toMatch(/flex-direction:\s*column/);
+    expect(dialog).toMatch(/overflow:\s*hidden/);
+    expect(dialog).toMatch(/max-height:/);
+    const body = declarations(telemetry, ".dialogBody");
+    expect(body).toMatch(/min-height:\s*0/);
+    expect(body).toMatch(/overflow-y:\s*auto/);
+    const footer = declarations(telemetry, ".dialogFooter");
+    expect(footer).toMatch(/flex:\s*none/);
+  });
+
+  it("keeps the settings card footer aligned like the dialog footer", () => {
+    const footer = declarations(telemetry, ".card footer");
+    expect(footer).toMatch(/display:\s*flex/);
+    expect(footer).toMatch(/justify-content:\s*flex-end/);
   });
 });
