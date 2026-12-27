@@ -456,9 +456,9 @@ if (flags.otel === true) {
       try {
         code = await cmd.run(tail, { cwd: cwd() });
       } catch (err) {
-        process.stderr.write(
-          `[${verb}] ${err instanceof Error ? err.message : String(err)}\n`,
-        );
+        const { enrichProviderKeyError } = await import("./provider-defaults.js");
+        const message = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`[${verb}] ${enrichProviderKeyError(message)}\n`);
       }
       // Telemetry — only sends when user opted in via `dirgha telemetry
       // enable`. We cap the wait at 1s so a slow Posthog response (cold
@@ -1548,8 +1548,15 @@ main().catch(async (err: unknown) => {
     err.name === "ProviderError" &&
     message.includes("_API_KEY is required")
   ) {
-    const { firstRunHint } = await import("./first-run.js");
-    stdout.write(`\nFatal: ${message}\n${firstRunHint()}\n`);
+    const { enrichProviderKeyError, authenticatedProviderEnvs } =
+      await import("./provider-defaults.js");
+    const enriched = enrichProviderKeyError(message);
+    if (authenticatedProviderEnvs().length > 0) {
+      stdout.write(`\nFatal: ${enriched}\n`);
+    } else {
+      const { firstRunHint } = await import("./first-run.js");
+      stdout.write(`\nFatal: ${enriched}\n${firstRunHint()}\n`);
+    }
   } else {
     stdout.write(`\nFatal: ${message}\n`);
   }

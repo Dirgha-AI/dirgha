@@ -286,7 +286,9 @@ export async function runHeadless(
           ).forModel(m))
       )(model);
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const { enrichProviderKeyError } = await import("./provider-defaults.js");
+      const raw = e instanceof Error ? e.message : String(e);
+      const message = enrichProviderKeyError(raw);
       emitter.emit("error", { message, reason: "provider" });
       emitter.emit("run_end", {
         sessionId,

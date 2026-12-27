@@ -11,6 +11,7 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { migrateDeprecatedModel } from "../intelligence/prices.js";
 import { isCleanMode } from "./clean-mode.js";
+import { resolveDefaultModel } from "./provider-defaults.js";
 import type { LspConfig } from "../lsp/config.js";
 import {
   sanitizeRoleModels,
@@ -534,6 +535,30 @@ export async function loadConfig(
   }
 
   const merged = merge(DEFAULT_CONFIG, userPartial, projectPartial, envPartial);
+  // Provider-aware default: when no layer chose a model, resolve it from the
+  // authenticated provider (for example a stored OPENROUTER_API_KEY defaults
+  // to a live OpenRouter model instead of failing on DEEPSEEK_API_KEY).
+  // Clean mode keeps the built-in defaults and never reads user state.
+  if (!clean) {
+    const explicitModel =
+      typeof userPartial.model === "string" ||
+      typeof projectPartial.model === "string" ||
+      typeof envPartial.model === "string";
+    if (!explicitModel) {
+      const resolved = resolveDefaultModel(process.env);
+      merged.model = resolved;
+      const explicitCheap =
+        typeof userPartial.cheapModel === "string" ||
+        typeof projectPartial.cheapModel === "string" ||
+        typeof envPartial.cheapModel === "string";
+      if (!explicitCheap) merged.cheapModel = resolved;
+      const explicitSummary =
+        typeof userPartial.summaryModel === "string" ||
+        typeof projectPartial.summaryModel === "string" ||
+        typeof envPartial.summaryModel === "string";
+      if (!explicitSummary) merged.summaryModel = resolved;
+    }
+  }
   if (clean) {
     // Safe mode: never inherit hooks, MCP servers, or skills from user state.
     delete merged.hooks;

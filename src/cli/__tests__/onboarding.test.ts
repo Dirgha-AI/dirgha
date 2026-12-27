@@ -270,11 +270,19 @@ describe("runOnboarding", () => {
     const home = makeHome();
     const env: NodeJS.ProcessEnv = {};
     const key = "sk-or-v1-onboarding-fixture";
+    const validateModel = vi.fn(
+      async (_envVar: string, _key: string, candidate: string) => ({
+        model: candidate,
+        validated: true,
+        adjusted: false,
+      }),
+    );
     const result = await runOnboarding({
       isTTY: true,
       home,
       env,
       readLine: scripted([key]),
+      validateModel,
       probeLocal: async () => ({
         ollama: {
           kind: "ollama",
@@ -299,7 +307,12 @@ describe("runOnboarding", () => {
     });
     expect(result.outcome).toBe("launch");
     expect(result.actions).toBe(1);
-    expect(result.model).toBe("qwen/qwen3-coder:free");
+    expect(result.model).toBe("nvidia/nemotron-3.5-lightning:free");
+    expect(validateModel).toHaveBeenCalledWith(
+      "OPENROUTER_API_KEY",
+      key,
+      "nvidia/nemotron-3.5-lightning:free",
+    );
     expect(env.OPENROUTER_API_KEY).toBe(key);
     const keys = JSON.parse(
       readFileSync(join(home, ".dirgha", "keys.json"), "utf8"),
@@ -308,7 +321,90 @@ describe("runOnboarding", () => {
     const config = JSON.parse(
       readFileSync(join(home, ".dirgha", "config.json"), "utf8"),
     ) as { model?: string };
-    expect(config.model).toBe("qwen/qwen3-coder:free");
+    expect(config.model).toBe("nvidia/nemotron-3.5-lightning:free");
+  });
+
+  it("replaces a dead onboarding default with the live-catalogue model", async () => {
+    const home = makeHome();
+    const env: NodeJS.ProcessEnv = {};
+    const output: string[] = [];
+    const result = await runOnboarding({
+      isTTY: true,
+      home,
+      env,
+      readLine: scripted(["[redacted]"]),
+      validateModel: async () => ({
+        model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        validated: true,
+        adjusted: true,
+        liveCount: 496,
+      }),
+      probeLocal: async () => ({
+        ollama: {
+          kind: "ollama",
+          label: "Ollama",
+          available: false,
+          url: "u",
+          baseUrl: "u",
+          models: [],
+          reason: "not running",
+        },
+        lmstudio: {
+          kind: "lmstudio",
+          label: "LM Studio",
+          available: false,
+          url: "u",
+          baseUrl: "u",
+          models: [],
+          reason: "not running",
+        },
+      }),
+      write: (s) => output.push(s),
+    });
+    expect(result.outcome).toBe("launch");
+    expect(result.model).toBe("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free");
+    const config = JSON.parse(
+      readFileSync(join(home, ".dirgha", "config.json"), "utf8"),
+    ) as { model?: string };
+    expect(config.model).toBe("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free");
+    expect(output.join("")).toContain("live OpenRouter catalogue");
+  });
+
+  it("keeps the static default when live validation throws", async () => {
+    const home = makeHome();
+    const env: NodeJS.ProcessEnv = {};
+    const result = await runOnboarding({
+      isTTY: true,
+      home,
+      env,
+      readLine: scripted(["[redacted]"]),
+      validateModel: async () => {
+        throw new Error("catalogue unreachable");
+      },
+      probeLocal: async () => ({
+        ollama: {
+          kind: "ollama",
+          label: "Ollama",
+          available: false,
+          url: "u",
+          baseUrl: "u",
+          models: [],
+          reason: "not running",
+        },
+        lmstudio: {
+          kind: "lmstudio",
+          label: "LM Studio",
+          available: false,
+          url: "u",
+          baseUrl: "u",
+          models: [],
+          reason: "not running",
+        },
+      }),
+      write: () => {},
+    });
+    expect(result.outcome).toBe("launch");
+    expect(result.model).toBe("nvidia/nemotron-3.5-lightning:free");
   });
 
   it("reaches first response in <=3 actions with a mock local model on a fresh HOME", async () => {
