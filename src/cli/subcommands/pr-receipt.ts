@@ -26,10 +26,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { stdout, stderr } from 'node:process';
 import {
   buildPrDossierPayload,
-  buildPrMergeDecisionPayload,
   buildPrReviewReceiptPayload,
   signPrDossier,
-  signPrMergeDecision,
   signPrReviewReceipt,
   verifyPrDossier,
   verifyPrMergeDecision,
