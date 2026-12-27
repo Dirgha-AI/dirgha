@@ -24,6 +24,7 @@ import { parseFlags } from '../flags.js';
 import { execCommandRunner, type CommandRunner } from '../../git/runner.js';
 import {
   buildPrMergeDecisionPayload,
+  reviewArtifactSha256,
   signPrMergeDecision,
   type ReviewArtifact,
 } from '../../pr/index.js';
@@ -248,6 +249,7 @@ export function createMergeSubcommand(deps: MergeCliDeps = {}): Subcommand {
       verdict: evaluation.verdict,
       gates: evaluation.gates,
       reasons: evaluation.reasons,
+      ...(reviewArtifact ? { reviewArtifactSha256: reviewArtifactSha256(reviewArtifact) } : {}),
       approver: reviewerName ?? 'dirgha',
     });
 

@@ -477,7 +477,7 @@
   `scripts/__tests__/crypto-review-harness.test.mjs`.
 
 - **Merge gate (`dirgha merge check`).** `src/merge/gate.ts` evaluates a
-  pull request against eleven deterministic gates — full head SHA, not a
+  pull request against ten deterministic gates — full head SHA, not a
   draft, mergeable, required checks green on the exact head (pending,
   skipped, cancelled and failed all refuse), no open high/critical findings
   in the review artifact, an independent reviewer who is not the author,

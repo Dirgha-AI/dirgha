@@ -12,6 +12,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import { createHash } from 'node:crypto';
 import type { ReviewArtifact } from '../pr/types.js';
 
 export type RiskTier = 'low' | 'medium' | 'high' | 'very_high';
@@ -160,21 +161,32 @@ export function evaluateMergeGate(input: MergeGateInput): MergeGateEvaluation {
     }
   }
 
-  // 5. No open high/critical findings in the review artifact.
+  // 5. No open high/critical findings in the review artifact, bound to the PR diff.
   if (!input.reviewArtifact) {
     push('no_open_high_findings', 'fail', 'no review artifact supplied');
+  } else if (typeof input.diffText !== 'string') {
+    push('no_open_high_findings', 'fail', 'no diff supplied to bind the review artifact');
   } else {
-    const high = input.reviewArtifact.findings.filter(
-      (finding) => finding.severity === 'high' || finding.severity === 'critical',
-    );
-    if (high.length === 0) {
-      push('no_open_high_findings', 'pass', `${input.reviewArtifact.findings.length} finding(s), none high or critical`);
-    } else {
+    const diffDigest = createHash('sha256').update(input.diffText).digest('hex');
+    if (diffDigest !== input.reviewArtifact.diffSha256) {
       push(
         'no_open_high_findings',
         'fail',
-        `${high.length} open high/critical finding(s): ${high.map((finding) => `${finding.file}:${finding.line}`).join(', ')}`,
+        `review artifact diff digest does not match the PR diff (artifact ${input.reviewArtifact.diffSha256.slice(0, 12)}, diff ${diffDigest.slice(0, 12)})`,
       );
+    } else {
+      const high = input.reviewArtifact.findings.filter(
+        (finding) => finding.severity === 'high' || finding.severity === 'critical',
+      );
+      if (high.length === 0) {
+        push('no_open_high_findings', 'pass', `${input.reviewArtifact.findings.length} finding(s), none high or critical`);
+      } else {
+        push(
+          'no_open_high_findings',
+          'fail',
+          `${high.length} open high/critical finding(s): ${high.map((finding) => `${finding.file}:${finding.line}`).join(', ')}`,
+        );
+      }
     }
   }
 

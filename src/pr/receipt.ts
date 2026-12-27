@@ -101,6 +101,7 @@ export interface PrMergeDecisionPayload {
   gates: MergeGateResult[];
   reasons: string[];
   review_receipt_sha256?: string;
+  review_artifact_sha256?: string;
   work_item?: PrWorkItemRef;
   approver?: string;
   issued_at: string;
@@ -115,6 +116,7 @@ export interface PrMergeDecisionInput {
   gates: MergeGateResult[];
   reasons?: string[];
   reviewReceipt?: CanonicalReceipt;
+  reviewArtifactSha256?: string;
   workItem?: PrWorkItemRef;
   approver?: string;
   issuedAt?: string;
@@ -268,6 +270,7 @@ export function buildPrMergeDecisionPayload(input: PrMergeDecisionInput): PrMerg
     issued_at: input.issuedAt ?? new Date().toISOString(),
   };
   if (input.reviewReceipt) payload.review_receipt_sha256 = payloadSha256(input.reviewReceipt.payload);
+  if (input.reviewArtifactSha256) payload.review_artifact_sha256 = input.reviewArtifactSha256;
   if (input.workItem) payload.work_item = input.workItem;
   if (input.approver) payload.approver = input.approver;
   return payload;

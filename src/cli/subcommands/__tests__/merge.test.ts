@@ -1,11 +1,11 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMergeSubcommand } from '../merge.js';
 import type { CommandRunner } from '../../../git/runner.js';
-import { verifyPrMergeDecision } from '../../../pr/receipt.js';
+import { reviewArtifactSha256, verifyPrMergeDecision } from '../../../pr/receipt.js';
 import type { ReviewArtifact } from '../../../pr/types.js';
 
 function captureOutput(): { stdout: string; stderr: string; restore(): void } {
@@ -49,7 +49,7 @@ const ARTIFACT: ReviewArtifact = {
   version: 1,
   base: 'main',
   head: 'feat/x',
-  diffSha256: 'a'.repeat(64),
+  diffSha256: createHash('sha256').update(DIFF).digest('hex'),
   files: [{ path: 'src/a.ts', hunks: 1, additions: 1, deletions: 1 }],
   steps: [],
   findings: [],
@@ -156,9 +156,10 @@ describe('dirgha merge CLI', () => {
     }
     const receipt = JSON.parse(await readFile(join(directory, 'merge-receipt.json'), 'utf8')) as {
       kind: string;
-      payload: { head_sha: string; verdict: string };
+      payload: { head_sha: string; verdict: string; review_artifact_sha256?: string };
     };
     expect(receipt.payload.head_sha).toBe(HEAD);
+    expect(receipt.payload.review_artifact_sha256).toBe(reviewArtifactSha256(ARTIFACT));
     const verified = verifyPrMergeDecision(receipt, { publicKey: publicPem, keyId: 'key-1' });
     expect(verified.ok).toBe(true);
   });

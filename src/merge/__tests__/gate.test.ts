@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   defaultRequiredApprovals,
@@ -9,11 +10,22 @@ import type { ReviewArtifact } from '../../pr/types.js';
 
 const HEAD = 'b'.repeat(40);
 
+const DIFF = [
+  'diff --git a/src/a.ts b/src/a.ts',
+  '--- a/src/a.ts',
+  '+++ b/src/a.ts',
+  '@@ -1,2 +1,2 @@',
+  '-const x = 1;',
+  '+const x = 2;',
+  ' export { x };',
+  '',
+].join('\n');
+
 const ARTIFACT: ReviewArtifact = {
   version: 1,
   base: 'main',
   head: 'feat/x',
-  diffSha256: 'a'.repeat(64),
+  diffSha256: createHash('sha256').update(DIFF).digest('hex'),
   files: [{ path: 'src/a.ts', hunks: 1, additions: 1, deletions: 1 }],
   steps: [],
   findings: [
@@ -27,17 +39,6 @@ const ARTIFACT: ReviewArtifact = {
     byCategory: { correctness: 0, security: 0, performance: 0, style: 1, docs: 0, tests: 0, other: 0 },
   },
 };
-
-const DIFF = [
-  'diff --git a/src/a.ts b/src/a.ts',
-  '--- a/src/a.ts',
-  '+++ b/src/a.ts',
-  '@@ -1,2 +1,2 @@',
-  '-const x = 1;',
-  '+const x = 2;',
-  ' export { x };',
-  '',
-].join('\n');
 
 function baseInput(overrides: Partial<MergeGateInput> = {}): MergeGateInput {
   return {
@@ -68,6 +69,15 @@ describe('merge gate', () => {
     expect(result.requiredApprovals).toBe(1);
     expect(result.gates.find((gate) => gate.id === 'checks_green_on_head')?.status).toBe('pass');
     expect(result.gates.find((gate) => gate.id === 'approvals_bound_to_head')?.status).toBe('pass');
+  });
+
+  it('refuses a review artifact whose diff digest does not match the PR diff', () => {
+    const stale = { ...ARTIFACT, diffSha256: 'a'.repeat(64) };
+    const result = evaluateMergeGate(baseInput({ reviewArtifact: stale }));
+    expect(result.verdict).toBe('refuse');
+    const gate = result.gates.find((entry) => entry.id === 'no_open_high_findings');
+    expect(gate?.status).toBe('fail');
+    expect(gate?.detail).toContain('does not match the PR diff');
   });
 
   it('refuses pending, skipped, cancelled and failed checks', () => {
