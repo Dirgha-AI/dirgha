@@ -168,6 +168,19 @@ describe('work decision ledger', () => {
     expect(combined.map((receipt) => receipt.actionId)).toEqual(['priority:local-1']);
   });
 
+  it('matches a bare item id through the recorded external id', async () => {
+    await recordWorkDecision(
+      ledger,
+      { ...BASE, workItemId: 'local:local-1', workItemExternalId: 'local-1' },
+      { privateKey: keys.privateKey, keyId: 'k' },
+    );
+    const byBare = await listWorkDecisions(ledger, { workItemId: 'local-1' });
+    expect(byBare).toHaveLength(1);
+    const byPrefixed = await listWorkDecisions(ledger, { workItemId: 'local:local-1' });
+    expect(byPrefixed).toHaveLength(1);
+    expect(workDecisionSummary(byBare[0]!).workItemExternalId).toBe('local-1');
+  });
+
   it('summarises receipts for CLI output', async () => {
     const receipt = await recordWorkDecision(ledger, BASE, { privateKey: keys.privateKey, keyId: 'k' });
     expect(workDecisionSummary(receipt)).toMatchObject({

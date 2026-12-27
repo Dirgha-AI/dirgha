@@ -24,7 +24,6 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { stdout, stderr } from 'node:process';
@@ -80,11 +79,16 @@ Commands:
          [--key <private.pem> --key-id <id>] [--json]
       Record a signed, offline-verifiable work decision receipt
       (dirgha.decision-receipt/1) in the workspace evidence ledger. Uses the
-      workspace audit key unless --key and --key-id are supplied.
+      workspace audit key (created on first use) unless --key and --key-id
+      are supplied. Receipt ids are deterministic per (action id, item,
+      decision, reason code), so repeating the same decision is rejected by
+      the ledger; pass --action-id to record a distinct decision action.
   decisions [--item <id>] [--decision <d>] [--verify]
             [--public-key <public.pem>] [--json]
-      List recorded work decisions; --verify checks every receipt against
-      --public-key (or the workspace audit key) and exits 1 on any failure.
+      List recorded work decisions; --item accepts the bare (local-1) or
+      provider-prefixed (local:local-1) id. --verify checks every receipt
+      against --public-key (or the workspace audit key) and exits 1 on any
+      failure.
   providers [--json]
 
 Options:
@@ -317,13 +321,16 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     const actionId =
       typeof flags['action-id'] === 'string' && flags['action-id'].trim()
         ? flags['action-id']
-        : `work.decision:${item.id}:${randomUUID().slice(0, 8)}`;
+        : `work.decision:${item.id}:${decisionRaw}:${reasonCode}`;
     let key: WorkDecisionKey;
+    let keySource: 'explicit' | 'workspace-audit';
     if (typeof flags.key === 'string' && typeof flags['key-id'] === 'string') {
       key = { privateKey: await readFile(flags.key, 'utf8'), keyId: flags['key-id'] };
+      keySource = 'explicit';
     } else {
       const keyPair = getOrCreateAuditKeyPair(cwd);
       key = { privateKey: keyPair.privateKey, keyId: `dirgha-cli:${keyPair.pubKeyHex.slice(0, 16)}` };
+      keySource = 'workspace-audit';
     }
     const ledger = new EvidenceLedger(evidenceLedgerPath(cwd));
     const receipt = await recordWorkDecision(
@@ -331,6 +338,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       {
         actionId,
         workItemId: item.id,
+        workItemExternalId: item.externalId,
         decision: decisionRaw as Decision,
         reasonCode,
         rationale: typeof flags.rationale === 'string' ? flags.rationale : undefined,
@@ -340,10 +348,11 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       key,
     );
     const summary = workDecisionSummary(receipt);
-    if (flags.json) stdout.write(`${JSON.stringify({ receipt, summary }, null, 2)}\n`);
+    if (flags.json) stdout.write(`${JSON.stringify({ receipt, summary, key_source: keySource }, null, 2)}\n`);
     else {
+      const keyNote = keySource === 'explicit' ? 'explicit key' : 'workspace audit key, created on first use';
       stdout.write(
-        `Recorded ${summary.decision} for ${summary.workItemId} (${summary.reasonCode}) — receipt ${summary.receiptId ?? 'unsigned'} signed by ${summary.keyId ?? 'unknown'}\n`,
+        `Recorded ${summary.decision} for ${summary.workItemId} (${summary.reasonCode}) — receipt ${summary.receiptId ?? 'unsigned'} signed by ${summary.keyId ?? 'unknown'} (${keyNote})\n`,
       );
     }
     return 0;

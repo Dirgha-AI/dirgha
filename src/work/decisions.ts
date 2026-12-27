@@ -34,6 +34,8 @@ export interface WorkDecisionInput {
   actionId: string;
   /** Work item the decision applies to, e.g. `local-1` or `ENG-123`. */
   workItemId: string;
+  /** Provider-native id (e.g. `local-1`, `ENG-123`) so bare-id filters match. */
+  workItemExternalId?: string;
   decision: Decision;
   /** Machine-readable reason, e.g. `triage.accept`, `priority.set`, `scope.defer`. */
   reasonCode: string;
@@ -66,6 +68,7 @@ export interface WorkDecisionSummary {
   receiptId: string | null;
   actionId: string;
   workItemId: string | null;
+  workItemExternalId: string | null;
   decision: Decision;
   reasonCode: string;
   rationale: string | null;
@@ -122,6 +125,7 @@ export function buildWorkDecisionReceiptInput(input: WorkDecisionInput): Decisio
     ...(input.policy ?? {}),
     kind: WORK_DECISION_POLICY_KIND,
     workItemId: input.workItemId,
+    ...(input.workItemExternalId ? { workItemExternalId: input.workItemExternalId } : {}),
     actor: input.actor ?? 'dirgha',
     ...(input.rationale ? { rationale: input.rationale } : {}),
     ...(input.proposedAction ? { proposedAction: input.proposedAction } : {}),
@@ -173,6 +177,7 @@ export function workDecisionSummary(receipt: DecisionReceipt): WorkDecisionSumma
     receiptId: receipt.receiptId ?? null,
     actionId: receipt.actionId,
     workItemId: text(policy.workItemId),
+    workItemExternalId: text(policy.workItemExternalId),
     decision: receipt.decision,
     reasonCode: receipt.reasonCode,
     rationale: text(policy.rationale),
@@ -192,7 +197,13 @@ export async function listWorkDecisions(
   return receipts.filter((receipt) => {
     if (!isWorkDecisionReceipt(receipt)) return false;
     const policy = receipt.policy as Record<string, unknown>;
-    if (filter.workItemId !== undefined && policy.workItemId !== filter.workItemId) return false;
+    if (
+      filter.workItemId !== undefined &&
+      policy.workItemId !== filter.workItemId &&
+      policy.workItemExternalId !== filter.workItemId
+    ) {
+      return false;
+    }
     if (filter.decision !== undefined && receipt.decision !== filter.decision) return false;
     return true;
   });

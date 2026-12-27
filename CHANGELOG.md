@@ -506,7 +506,10 @@
   proposed action is digested with JCS + SHA-256, the decision (ALLOW, DENY,
   INDETERMINATE, ESCALATE), reason code, rationale and actor are signed in
   the `work.decision` policy block, and receipt ids are deterministic per
-  action so duplicate decisions are rejected. `dirgha work decide <id>`
+  (action id, item, decision, reason code) so repeating the same decision is
+  rejected by the ledger (pass `--action-id` to record a distinct decision
+  action); `dirgha work decisions --item` accepts the bare or
+  provider-prefixed id. `dirgha work decide <id>`
   signs with `--key`/`--key-id` or the workspace audit key; `dirgha work
   decisions [--item] [--decision] [--verify] [--public-key]` lists and
   verifies receipts, exiting 1 on any tamper or wrong key. Tests:

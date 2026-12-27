@@ -89,7 +89,9 @@ describe('dirgha work decide / decisions', () => {
     const recorded = lastJson(output.stdout) as {
       receipt: { schema: string; decision: string; signature: { alg: string; kid: string } };
       summary: { workItemId: string; decision: string; reasonCode: string; actor: string; keyId: string };
+      key_source: string;
     };
+    expect(recorded.key_source).toBe('explicit');
     expect(recorded.receipt.schema).toBe('dirgha.decision-receipt/1');
     expect(recorded.receipt.decision).toBe('ALLOW');
     expect(recorded.receipt.signature).toMatchObject({ alg: 'Ed25519', kid: 'test-key' });
@@ -107,6 +109,30 @@ describe('dirgha work decide / decisions', () => {
     const decisions = lastJson(output.stdout) as { decisions: Array<{ workItemId: string; decision: string }> };
     expect(decisions.decisions).toHaveLength(1);
     expect(decisions.decisions[0]).toMatchObject({ workItemId: 'local:local-1', decision: 'ALLOW' });
+
+    output.clear();
+    const byBare = await sub.run(['decisions', '--item', 'local-1', '--json'], { cwd: dir });
+    expect(byBare).toBe(0);
+    expect((lastJson(output.stdout) as { decisions: unknown[] }).decisions).toHaveLength(1);
+
+    output.clear();
+    const duplicate = await sub.run(
+      [
+        'decide',
+        'local-1',
+        '--decision',
+        'allow',
+        '--reason-code',
+        'triage.accept',
+        '--key',
+        privateKeyPath,
+        '--key-id',
+        'test-key',
+      ],
+      { cwd: dir },
+    );
+    expect(duplicate).toBe(1);
+    expect(output.stderr).toContain('receipt already exists');
   });
 
   it('verifies receipts offline and fails closed on tampering', async () => {
