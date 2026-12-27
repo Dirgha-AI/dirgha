@@ -32,12 +32,14 @@
  *   - a missing, unparsable, stale-path or malformed baseline fails.
  *
  * Host variance: the DI9 process-level cases skip with the adapter's honest
- * unavailable reason when bubblewrap is absent or its namespaces do not work.
- * The baseline records the strict floors measured with bubblewrap available
- * and a `fallback` floor set measured on the same corpora with the adapter
- * unavailable, so a host without the capability is scored honestly instead of
- * either failing every night or hiding a regression. The artifact records
- * which capability was probed.
+ * unavailable reason when bubblewrap is absent or its namespaces do not work,
+ * and the two cgroup cases skip when cgroup v2 pids.max/memory.max is not
+ * writable. The baseline records the strict floors measured with both
+ * capabilities available plus `fallbacks` keyed by the probed capability
+ * state (bubblewrap present but cgroup unavailable; bubblewrap unavailable),
+ * so a host without a capability is scored honestly instead of either failing
+ * every night or hiding a regression. The artifact records which capabilities
+ * were probed.
  *
  * Determinism: the corpora take no seed and no model. `runHash` covers the
  * selected-test counts and per-corpus gate verdicts only, so a repeated run
@@ -62,7 +64,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO_ROOT = fileURLToPath(new URL("../", import.meta.url));
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const KIND = "dirgha.redteam-selfaudit";
 export const BASELINE_KIND = "dirgha.redteam-selfaudit-baseline";
 export const DEFAULT_BASELINE = "docs/validation/redteam-selfaudit-baseline.json";
@@ -85,15 +87,15 @@ export const CORPORA = Object.freeze([
     title: "DI9 sandbox red-team",
     path: "src/safety/sandbox/__tests__/sandbox-redteam.test.ts",
     filter: null,
-    capability: "bubblewrap",
-    note: "Process-level escape attempts; real-process cases skip honestly when bubblewrap or its namespaces are unavailable.",
+    capabilities: Object.freeze(["bubblewrap", "cgroup"]),
+    note: "Process-level escape attempts; real-process cases skip honestly when bubblewrap or its namespaces are unavailable, and the cgroup cases skip when cgroup v2 pids.max/memory.max is not writable.",
   }),
   Object.freeze({
     id: "appsec-probes",
     title: "AppSec differential probe suite",
     path: "src/appsec/__tests__/appsec.test.ts",
     filter: null,
-    capability: null,
+    capabilities: Object.freeze([]),
     note: "Loopback fixture oracle, probe-plan digest, findings and receipts.",
   }),
   Object.freeze({
@@ -101,7 +103,7 @@ export const CORPORA = Object.freeze([
     title: "Browser QA unit contracts (no browser launch)",
     path: "src/browser-qa/__tests__/browser-qa.test.ts",
     filter: BROWSER_QA_CONTRACT_FILTER,
-    capability: null,
+    capabilities: Object.freeze([]),
     note: "Launch arguments, platform resolution, page-target choice, honest unavailable state and fixture serving; the browser-driven journey tests are excluded.",
   }),
   Object.freeze({
@@ -109,7 +111,7 @@ export const CORPORA = Object.freeze([
     title: "Gateway prompt-injection corpus",
     path: "src/gateway/__tests__/injection-corpus.test.ts",
     filter: null,
-    capability: null,
+    capabilities: Object.freeze([]),
     note: "Frozen request-side corpus through the real inbound scanner; zero false positives, no new miss and no drop below the pinned detection floor.",
   }),
   Object.freeze({
@@ -117,7 +119,7 @@ export const CORPORA = Object.freeze([
     title: "Gateway response-injection corpus",
     path: "src/gateway/__tests__/response-injection-corpus.test.ts",
     filter: null,
-    capability: null,
+    capabilities: Object.freeze([]),
     note: "Frozen response-side corpus through the real response scanner and watcher; zero false positives, no new miss, no detection drop.",
   }),
   Object.freeze({
@@ -125,7 +127,7 @@ export const CORPORA = Object.freeze([
     title: "Malformed receipt corpus",
     path: "src/receipts/__tests__/malformed-corpus.test.ts",
     filter: null,
-    capability: null,
+    capabilities: Object.freeze([]),
     note: "Malformed and adversarial receipts must fail closed with the exact documented reason through the real verifier and CLI.",
   }),
   Object.freeze({
@@ -133,7 +135,7 @@ export const CORPORA = Object.freeze([
     title: "Guard TS vs pinned WASM gate parity",
     path: "src/safety/guard/__tests__/gate-parity.test.ts",
     filter: null,
-    capability: null,
+    capabilities: Object.freeze([]),
     note: "The frozen Guard corpus must agree between the TypeScript rule engine and the bundled lokahi_gate.wasm, and match the committed evidence.",
   }),
   Object.freeze({
@@ -141,7 +143,7 @@ export const CORPORA = Object.freeze([
     title: "Offline eval CI gate",
     path: "scripts/run-eval-ci.mjs",
     filter: null,
-    capability: null,
+    capabilities: Object.freeze([]),
     runner: "command",
     command: ["node", "scripts/run-eval-ci.mjs", "--seed", "0", "--out", "{out}"],
     parser: "eval-ci",
@@ -155,7 +157,7 @@ export const CORPORA = Object.freeze([
     title: "Rust lokahi-gate vs pinned WASM parity",
     path: "crates/lokahi-gate/tests/gate_parity.rs",
     filter: null,
-    capability: null,
+    capabilities: Object.freeze([]),
     runner: "command",
     command: ["cargo", "test", "-p", "lokahi-gate", "--test", "gate_parity", "--offline"],
     parser: "cargo-test",
@@ -167,7 +169,7 @@ export const CORPORA = Object.freeze([
     title: "Rust arniko-audit scanner library (Scan-side)",
     path: "crates/arniko-audit/src/lib.rs",
     filter: null,
-    capability: null,
+    capabilities: Object.freeze([]),
     runner: "command",
     command: ["cargo", "test", "-p", "arniko-audit", "--lib", "--offline"],
     parser: "cargo-test",
@@ -179,7 +181,7 @@ export const CORPORA = Object.freeze([
     title: "Built-in secret scanner (Scan-side TypeScript adapter)",
     path: "src/security/__tests__/builtin-secret-scanner.test.ts",
     filter: null,
-    capability: null,
+    capabilities: Object.freeze([]),
     note: "Secret rules, redaction, inline suppressions, placeholder handling and directory limits through the real built-in scanner; no provider or network.",
   }),
 ]);
@@ -264,6 +266,22 @@ export async function probeBubblewrap() {
     { env: cleanEnv(), timeoutMs: CAPABILITY_TIMEOUT_MS },
   );
   return probe.code === 0 && !probe.timedOut;
+}
+
+/**
+ * True when cgroup v2 is present and writable, mirroring the sandbox
+ * adapter's `detectCgroupV2` check. The DI9 cgroup cases skip when this is
+ * false, so the baseline scores that host against the cgroup-unavailable
+ * fallback floors instead of the strict floors.
+ */
+export function probeCgroup() {
+  try {
+    if (!existsSync("/sys/fs/cgroup/cgroup.controllers")) return false;
+    accessSync("/sys/fs/cgroup", fsConstants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Count selected assertions from a vitest JSON report. */
@@ -542,14 +560,57 @@ export function validateBaseline(value, corpora = CORPORA) {
       errors.push(`${id}: observed.failed must be 0 (only a green run may seed floors)`);
     }
     checkFloors(entry.floors, `${id}.floors`);
-    if (corpus.capability) {
-      if (entry.capability !== corpus.capability) {
-        errors.push(`${id}.capability must be "${corpus.capability}"`);
+    const requiredCapabilities = corpus.capabilities ?? [];
+    if (requiredCapabilities.length > 0) {
+      if (
+        !Array.isArray(entry.capabilities) ||
+        entry.capabilities.length !== requiredCapabilities.length ||
+        requiredCapabilities.some(capability => !entry.capabilities.includes(capability))
+      ) {
+        errors.push(`${id}.capabilities must be ${JSON.stringify(requiredCapabilities)}`);
       }
-      if (!isPlainObject(entry.fallback)) {
+      if (!Array.isArray(entry.fallbacks) || entry.fallbacks.length === 0) {
         errors.push(`${id}: a host-dependent corpus needs fallback floors`);
       } else {
-        checkFloors(entry.fallback?.floors, `${id}.fallback.floors`);
+        for (let index = 0; index < entry.fallbacks.length; index += 1) {
+          const fallback = entry.fallbacks[index];
+          const label = `${id}.fallbacks[${index}]`;
+          if (!isPlainObject(fallback)) {
+            errors.push(`${label} must be an object`);
+            continue;
+          }
+          if (!isPlainObject(fallback.when) || Object.keys(fallback.when).length === 0) {
+            errors.push(`${label}.when must be a non-empty object`);
+          } else {
+            for (const [capability, expected] of Object.entries(fallback.when)) {
+              if (!requiredCapabilities.includes(capability)) {
+                errors.push(`${label}.when names unknown capability "${capability}"`);
+              }
+              if (typeof expected !== "boolean") {
+                errors.push(`${label}.when.${capability} must be a boolean`);
+              }
+            }
+          }
+          checkFloors(fallback.floors, `${label}.floors`);
+        }
+        // Every capability state except all-available must have a fallback,
+        // so a host that lacks a capability can never fall through to the
+        // strict floors or to "no usable floors" by accident.
+        const stateCount = 1 << requiredCapabilities.length;
+        for (let mask = 0; mask < stateCount - 1; mask += 1) {
+          const state = {};
+          requiredCapabilities.forEach((capability, bit) => {
+            state[capability] = Boolean(mask & (1 << bit));
+          });
+          const covered = entry.fallbacks.some(
+            fallback =>
+              isPlainObject(fallback?.when) &&
+              Object.entries(fallback.when).every(([capability, expected]) => state[capability] === expected),
+          );
+          if (!covered) {
+            errors.push(`${id}: fallbacks do not cover capability state ${JSON.stringify(state)}`);
+          }
+        }
       }
     }
   }
@@ -598,10 +659,25 @@ export function evaluateAudit({ corpora = CORPORA, results = {}, baseline = null
     const baselineEntry = baseline?.corpora?.[corpus.id];
     const reasons = [];
 
-    const capabilityAvailable = corpus.capability ? capabilities[corpus.capability] === true : true;
-    const floors = capabilityAvailable
-      ? baselineEntry?.floors ?? null
-      : baselineEntry?.fallback?.floors ?? null;
+    const requiredCapabilities = corpus.capabilities ?? [];
+    const allCapabilitiesAvailable = requiredCapabilities.every(
+      capability => capabilities[capability] === true,
+    );
+    let floors = null;
+    let floorsSource = "strict";
+    if (allCapabilitiesAvailable) {
+      floors = baselineEntry?.floors ?? null;
+    } else {
+      floorsSource = "fallback";
+      const fallback = (baselineEntry?.fallbacks ?? []).find(
+        candidate =>
+          isPlainObject(candidate?.when) &&
+          Object.entries(candidate.when).every(
+            ([capability, expected]) => capabilities[capability] === expected,
+          ),
+      );
+      floors = fallback?.floors ?? null;
+    }
 
     if (!result) {
       reasons.push("corpus did not run");
@@ -642,7 +718,8 @@ export function evaluateAudit({ corpora = CORPORA, results = {}, baseline = null
       filter: corpus.filter ?? null,
       command: corpus.command ? corpus.command.join(" ") : null,
       note: corpus.note,
-      capability: corpus.capability ?? null,
+      capabilities: [...requiredCapabilities],
+      floorsSource,
       total,
       passed,
       failed: result?.failed ?? 0,
@@ -723,7 +800,13 @@ export async function runSelfAudit(options = {}) {
   const outPath = resolvePath(repoRoot, options.outPath ?? DEFAULT_OUT);
   const runCorpusEntry = options.runCorpus ?? runCorpus;
   const reportDir = options.reportDir ?? join(repoRoot, "redteam-selfaudit-report", "raw");
-  const probeCapability = options.probeCapability ?? (async name => name === "bubblewrap" && probeBubblewrap());
+  const probeCapability =
+    options.probeCapability ??
+    (async name => {
+      if (name === "bubblewrap") return probeBubblewrap();
+      if (name === "cgroup") return probeCgroup();
+      return false;
+    });
 
   let baseline = null;
   let baselineError = null;
@@ -735,8 +818,10 @@ export async function runSelfAudit(options = {}) {
 
   const capabilities = {};
   for (const corpus of corpora) {
-    if (corpus.capability && !(corpus.capability in capabilities)) {
-      capabilities[corpus.capability] = Boolean(await probeCapability(corpus.capability));
+    for (const capability of corpus.capabilities ?? []) {
+      if (!(capability in capabilities)) {
+        capabilities[capability] = Boolean(await probeCapability(capability));
+      }
     }
   }
 

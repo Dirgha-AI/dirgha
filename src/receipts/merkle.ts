@@ -229,9 +229,38 @@ export function verifyInclusion(
   }
 }
 
+function subproofLength(m: number, size: number, complete: boolean): number {
+  if (m === size) return complete ? 0 : 1;
+  const k = splitIndex(size);
+  if (m <= k) return subproofLength(m, k, complete) + 1;
+  return subproofLength(m - k, size - k, false) + 1;
+}
+
+/**
+ * Number of nodes in the canonical RFC 6962 consistency proof for `(m, n)`.
+ * The verifier uses it to bind the claimed tree sizes to the proof shape: a
+ * proof with a different length cannot be for these sizes.
+ */
+export function consistencyProofLength(m: number, n: number): number {
+  if (!Number.isInteger(m) || !Number.isInteger(n) || m < 0 || n < 0 || m > n) {
+    throw new RangeError(`invalid consistency range ${m}..${n}`);
+  }
+  if (m === 0 || m === n) return 0;
+  return subproofLength(m, n, true);
+}
+
 /**
  * Verify a consistency proof between tree sizes `m` and `n` (`m <= n`).
  * Re-derives both roots instead of trusting the supplied pair. Never throws.
+ *
+ * The proof length binds the claimed sizes to the proof shape, but two
+ * different sizes can share the same shape (for example `(5, 10)` and
+ * `(5, 11)` both have a five-node proof with the same combination pattern).
+ * A proof for the larger tree therefore verifies under the smaller claimed
+ * size when the larger tree's root is supplied. `n` is not authenticated by
+ * this function alone: callers must take the sizes and roots from a signed
+ * checkpoint (or verify a bundle with `verifyConsistencyProofBundle` and the
+ * expected checkpoint values).
  */
 export function verifyConsistency(
   m: number,
@@ -249,6 +278,7 @@ export function verifyConsistency(
     if (first === null || second === null) return false;
     const proofBytes = proofToBuffers(proof);
     if (proofBytes === null) return false;
+    if (proofBytes.length !== consistencyProofLength(m, n)) return false;
     if (m === n) {
       if (proofBytes.length !== 0) return false;
       return first.equals(second);

@@ -10,9 +10,9 @@ import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const defaultPlan = process.env.ACP_FAKE_PLAN ?? "edit";
-/** A prompt may pick the plan: "shell: …", "edit: …", "escalate: …". */
+/** A prompt may pick the plan: "shell: …", "edit: …", "edit-outside: …", "escalate: …". */
 function planFor(text) {
-  const match = /^(edit|shell|escalate|hang|malformed)(?::|$)/i.exec(text ?? "");
+  const match = /^(edit-outside|edit|shell|escalate|hang|malformed)(?::|$)/i.exec(text ?? "");
   return match ? match[1].toLowerCase() : defaultPlan;
 }
 const reportPath = process.env.ACP_FAKE_REPORT;
@@ -71,12 +71,13 @@ async function runPlan(sessionId, promptId, plan) {
     return;
   }
 
-  if (plan === "edit") {
+  if (plan === "edit" || plan === "edit-outside") {
+    const target = plan === "edit-outside" ? "../outside.txt" : "note.txt";
     const answer = await askPermission(sessionId, {
       toolCallId,
-      title: "Edit note.txt",
+      title: `Edit ${target}`,
       kind: "edit",
-      rawInput: { path: "note.txt", content: "b\n" },
+      rawInput: { path: target, content: "b\n" },
     });
     report({ type: "permission", plan, ...answer });
     if (!answer.granted) {
@@ -92,7 +93,7 @@ async function runPlan(sessionId, promptId, plan) {
           sessionUpdate: "tool_call_update",
           toolCallId,
           status: "completed",
-          content: [{ type: "diff", path: "note.txt", oldText: "a\n", newText: "b\n" }],
+          content: [{ type: "diff", path: target, oldText: "a\n", newText: "b\n" }],
         },
       },
     });
@@ -101,7 +102,7 @@ async function runPlan(sessionId, promptId, plan) {
       method: "session/update",
       params: {
         sessionId,
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "edited note.txt" } },
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `edited ${target}` } },
       },
     });
     send({ jsonrpc: "2.0", id: promptId, result: { stopReason: "end_turn" } });

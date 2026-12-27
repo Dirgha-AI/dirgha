@@ -318,7 +318,10 @@ limits. The committed floors live in
 `docs/validation/redteam-selfaudit-baseline.json`; the latest committed run
 (`docs/validation/evidence/redteam-selfaudit.json`) records 181 tests (180
 passed, 1 ignored) across the eleven corpora, and a fresh run reports its own
-counts against the same floors.
+counts against the same floors. Host-dependent corpora pin strict floors plus
+fallback floors for the capability states a host may lack (bubblewrap
+namespaces, cgroup v2 pids/memory), so a runner without cgroup delegation is
+scored against its measured floor instead of failing every night.
 
 `campaign` runs `runAppSecFixtureCampaign` against the in-repo AppSec loopback
 fixture and then `verifyCampaignArtifact` over the written directory: signed
