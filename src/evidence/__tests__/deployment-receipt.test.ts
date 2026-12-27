@@ -11,7 +11,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -102,6 +102,7 @@ async function verifyG3(
     files?: Record<string, string>;
     anchor?: unknown;
     anchorPath?: string;
+    omitAnchorPath?: boolean;
     deployment?: unknown;
     rollback?: unknown;
     profile?: unknown;
@@ -115,9 +116,10 @@ async function verifyG3(
   const directory = await tempDir();
   await writeG3FixturePackage(directory, files);
   const dossier = JSON.parse(files["dossier.json"]!) as unknown;
-  const anchorPath =
-    options.anchorPath ??
-    (options.anchor !== undefined ? join(directory, "..", "g3-anchor.json") : undefined);
+  const anchorPath = options.omitAnchorPath
+    ? undefined
+    : (options.anchorPath ??
+      (options.anchor !== undefined ? join(directory, "..", "g3-anchor.json") : undefined));
   return verifyReleaseDossier(
     dossier,
     options.profile ?? fixture.profile,
@@ -187,7 +189,7 @@ describe("trace-safety G3 fixtures", () => {
       deployed: true,
       status: "SUCCEEDED",
       instanceId: "inst-fixture-prod-01",
-      environment: "fixture-production",
+      environment: "fixture-staging",
     });
     expect(report.rollback).toMatchObject({
       receiptId: "rb-fixture-2026-12-26",
@@ -209,7 +211,9 @@ describe("trace-safety G3 fixtures", () => {
       "anchor.time_skew",
       "anchor.time_source",
       "anchor.detached",
+      "anchor.actor_keys",
       "deployment.signature",
+      "deployment.actor_keys",
       "deployment.release_digest",
       "deployment.instance_id",
       "deployment.environment",
@@ -221,6 +225,7 @@ describe("trace-safety G3 fixtures", () => {
       "rollback.release_digest",
       "rollback.instance_id",
       "rollback.deployment_link",
+      "rollback.actor_keys",
       "rollback.result_observed",
       "rollback.result_succeeded",
     ]) {
@@ -667,6 +672,229 @@ describe("trace-safety G3 negative cases", () => {
   });
 });
 
+describe("G3 review follow-up: instance pinning and honest reporting", () => {
+  it("rejects a rollback receipt for a different instance or environment (S1)", async () => {
+    const fixture = buildG3FixturePackage();
+    const report = await verifyG3({
+      fixture,
+      anchor: fixture.anchor,
+      deployment: fixture.deployment,
+      rollback: artifact(fixture, "rollback.wrong-instance.json"),
+    });
+    expect(report.verified).toBe(false);
+    expect(report.complete).toBe(false);
+    expect(findCheck(report, "rollback.instance_id")?.result).toBe("FAIL");
+    expect(findCheck(report, "rollback.environment")?.result).toBe("FAIL");
+    expect(report.rollback).toMatchObject({ verified: false, succeeded: false });
+    expect(report.clauses.missing).toContain("rollback.observed");
+
+    const wrongInstanceOnly = structuredClone(fixture.rollback);
+    wrongInstanceOnly.instance.instanceId = "inst-other-99";
+    const instanceReport = await verifyG3({
+      fixture,
+      anchor: fixture.anchor,
+      deployment: fixture.deployment,
+      rollback: signRollbackReceipt(
+        wrongInstanceOnly,
+        fixture.keys.valid,
+        RELEASE_FIXTURE_KEY_IDS.valid,
+      ),
+    });
+    expect(findCheck(instanceReport, "rollback.instance_id")?.result).toBe("FAIL");
+    expect(findCheck(instanceReport, "rollback.environment")?.result).toBe("PASS");
+
+    const wrongEnvironmentOnly = structuredClone(fixture.rollback);
+    wrongEnvironmentOnly.instance.environment = "some-other-environment";
+    const environmentReport = await verifyG3({
+      fixture,
+      anchor: fixture.anchor,
+      deployment: fixture.deployment,
+      rollback: signRollbackReceipt(
+        wrongEnvironmentOnly,
+        fixture.keys.valid,
+        RELEASE_FIXTURE_KEY_IDS.valid,
+      ),
+    });
+    expect(findCheck(environmentReport, "rollback.environment")?.result).toBe("FAIL");
+    expect(findCheck(environmentReport, "rollback.instance_id")?.result).toBe("PASS");
+  });
+
+  it("pins a rollback-only receipt environment to the dossier deployment environment (S1)", async () => {
+    const fixture = buildG3FixturePackage();
+    const wrong = structuredClone(fixture.rollback);
+    wrong.instance.environment = "some-other-environment";
+    const report = await verifyG3({
+      fixture,
+      anchor: fixture.anchor,
+      rollback: signRollbackReceipt(wrong, fixture.keys.valid, RELEASE_FIXTURE_KEY_IDS.valid),
+    });
+    expect(report.verified).toBe(false);
+    expect(findCheck(report, "rollback.environment")?.result).toBe("FAIL");
+    expect(report.errors.join("\n")).toContain("environment mismatch: expected fixture-staging");
+  });
+
+  it("pins the deployment receipt environment to the dossier deployment environment (S1/S2)", async () => {
+    const fixture = buildG3FixturePackage();
+    const report = await verifyG3({
+      fixture,
+      anchor: fixture.anchor,
+      deployment: artifact(fixture, "deployment.wrong-environment.json"),
+    });
+    expect(report.verified).toBe(false);
+    expect(findCheck(report, "deployment.environment")?.result).toBe("FAIL");
+    expect(report.errors.join("\n")).toContain("environment mismatch: expected fixture-staging");
+  });
+
+  it("does not claim an instance, environment or config binding without an expected value (S2)", () => {
+    const fixture = buildG3FixturePackage();
+    const releaseDigest = releaseDossierDigest(fixture.base.validDossier);
+    const report = verifyDeploymentReceipt(fixture.deployment, {
+      trustStore: fixture.trustStore,
+      expectedReleaseDigest: releaseDigest,
+      now: G3_FIXTURE_NOW,
+    });
+    expect(report.verified).toBe(true);
+    expect(findCheck(report, "instance_id")?.result).toBe("PASS");
+    expect(findCheck(report, "instance_id")?.detail).toContain(
+      "no expected instance id supplied to pin against",
+    );
+    expect(findCheck(report, "environment")?.detail).toContain(
+      "no expected environment supplied to pin against",
+    );
+    expect(findCheck(report, "config_digest")?.detail).toContain(
+      "no expected config digest supplied to pin against",
+    );
+    expect(findCheck(report, "instance_id")?.detail).not.toContain(" bound");
+  });
+
+  it("warns instead of passing when anchor detachment cannot be checked (S3)", async () => {
+    const fixture = buildG3FixturePackage();
+    const report = await verifyG3({
+      fixture,
+      anchor: fixture.anchor,
+      deployment: fixture.deployment,
+      rollback: fixture.rollback,
+      omitAnchorPath: true,
+    });
+    expect(report.verified).toBe(true);
+    expect(report.complete).toBe(true);
+    expect(report.truncationResistant).toBe(true);
+    expect(findCheck(report, "anchor.detached")?.result).toBe("WARN");
+    expect(report.warnings.join("\n")).toContain("anchor detachment was not checked");
+
+    const checkpoint = JSON.parse(fixture.packages.valid!["annex/checkpoint.json"]!) as unknown;
+    const ledger = fixture.packages.valid!["annex/ledger.jsonl"]!
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as unknown);
+    const standalone = verifyEvidenceAnchor(fixture.anchor, {
+      trustStore: fixture.trustStore,
+      checkpoint,
+      ledgerReceipts: ledger,
+      expectedReleaseDigest: releaseDossierDigest(fixture.base.validDossier),
+      now: G3_FIXTURE_NOW,
+    });
+    expect(standalone.verified).toBe(true);
+    expect(findCheck(standalone, "detached")?.result).toBe("WARN");
+  });
+
+  it("rejects an anchor symlinked from outside the package to a file inside it (N1)", async () => {
+    const fixture = buildG3FixturePackage();
+    const dossierDir = await tempDir("dirgha-g3-pkg-");
+    const outsideDir = await tempDir("dirgha-g3-out-");
+    await writeG3FixturePackage(dossierDir, fixture.packages.valid!);
+    const inside = join(dossierDir, "anchor-inside.json");
+    await writeFile(inside, fixture.artifacts["anchor.valid.json"]!, "utf8");
+    const link = join(outsideDir, "anchor.json");
+    await symlink(inside, link);
+    const report = await verifyReleaseDossier(
+      JSON.parse(fixture.packages.valid!["dossier.json"]!) as unknown,
+      fixture.profile,
+      fixture.trustStore,
+      {
+        dossierDir,
+        dossierPath: "fixture",
+        now: G3_FIXTURE_NOW,
+        anchor: fixture.anchor,
+        anchorPath: link,
+        deployment: fixture.deployment,
+        rollback: fixture.rollback,
+      },
+    );
+    expect(report.verified).toBe(false);
+    expect(findCheck(report, "anchor.detached")?.result).toBe("FAIL");
+    expect(report.errors.join("\n")).toContain(
+      "anchor file is inside the dossier package directory",
+    );
+  });
+
+  it("warns when declared actor keyIds differ from signature.kid (N2)", async () => {
+    const fixture = buildG3FixturePackage();
+    const keyMismatchDeployment = artifact(fixture, "deployment.keyid-mismatch.json");
+    const deployment = await verifyG3({
+      fixture,
+      anchor: fixture.anchor,
+      deployment: keyMismatchDeployment,
+      rollback: relinkRollback(fixture, keyMismatchDeployment),
+    });
+    expect(deployment.verified).toBe(true);
+    expect(deployment.complete).toBe(true);
+    expect(findCheck(deployment, "deployment.actor_keys")?.result).toBe("WARN");
+    expect(deployment.warnings.join("\n")).toContain("deployer.keyId=someone-elses-key");
+    expect(deployment.warnings.join("\n")).toContain("result.observer.keyId=another-key");
+
+    const anchor = await verifyG3({
+      fixture,
+      anchor: artifact(fixture, "anchor.keyid-mismatch.json"),
+      deployment: fixture.deployment,
+      rollback: fixture.rollback,
+    });
+    expect(anchor.verified).toBe(true);
+    expect(findCheck(anchor, "anchor.actor_keys")?.result).toBe("WARN");
+    expect(anchor.warnings.join("\n")).toContain("signer.keyId=someone-elses-key");
+
+    const rollback = structuredClone(fixture.rollback);
+    rollback.requestedBy.keyId = "someone-elses-key";
+    const rollbackReport = await verifyG3({
+      fixture,
+      anchor: fixture.anchor,
+      deployment: fixture.deployment,
+      rollback: signRollbackReceipt(rollback, fixture.keys.valid, RELEASE_FIXTURE_KEY_IDS.valid),
+    });
+    expect(rollbackReport.verified).toBe(true);
+    expect(findCheck(rollbackReport, "rollback.actor_keys")?.result).toBe("WARN");
+  });
+
+  it("reports a missing checkpoint clearly and notes a skipped stale comparison (N3/N4)", () => {
+    const fixture = buildG3FixturePackage();
+    const releaseDigest = releaseDossierDigest(fixture.base.validDossier);
+    const missing = verifyEvidenceAnchor(fixture.anchor, {
+      trustStore: fixture.trustStore,
+      checkpoint: null,
+      expectedReleaseDigest: releaseDigest,
+      now: G3_FIXTURE_NOW,
+    });
+    expect(missing.verified).toBe(false);
+    expect(findCheck(missing, "checkpoint.signature")?.detail).toContain(
+      "checkpoint not supplied or not an object",
+    );
+
+    const checkpoint = JSON.parse(
+      fixture.packages.valid!["annex/checkpoint.json"]!,
+    ) as Record<string, unknown>;
+    checkpoint.createdAt = "not-a-time";
+    const skipped = verifyEvidenceAnchor(fixture.anchor, {
+      trustStore: fixture.trustStore,
+      checkpoint,
+      expectedReleaseDigest: releaseDigest,
+      now: G3_FIXTURE_NOW,
+    });
+    expect(findCheck(skipped, "stale")?.detail).toContain(
+      "checkpoint createdAt comparison skipped",
+    );
+  });
+});
+
 describe("standalone G3 verification", () => {
   it("verifies a deployment receipt and pins instance fields", () => {
     const fixture = buildG3FixturePackage();
@@ -676,7 +904,7 @@ describe("standalone G3 verification", () => {
       expectedReleaseDigest: releaseDigest,
       expectedReleaseId: fixture.base.validDossier.releaseId,
       expectedInstanceId: "inst-fixture-prod-01",
-      expectedEnvironment: "fixture-production",
+      expectedEnvironment: "fixture-staging",
       expectedConfigDigest: fixture.deployment.instance.configDigest,
       now: G3_FIXTURE_NOW,
     });

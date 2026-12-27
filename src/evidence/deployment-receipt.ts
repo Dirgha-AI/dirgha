@@ -28,6 +28,7 @@
  */
 
 import type { KeyObject } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { parseTimestampMicros } from "../receipts/trust-store.js";
 import { canonicalizeJcs, sha256Hex } from "./canonical.js";
@@ -439,10 +440,14 @@ function checkObservedAt(value: unknown, status: string, locator: string): strin
   return checkTimestamp(value, locator);
 }
 
-function checkObservedResult(value: unknown, locator: string): Record<string, unknown> {
+function checkObservedResult(
+  value: unknown,
+  locator: string,
+  statuses: readonly string[] = DEPLOYMENT_RESULT_STATUSES,
+): Record<string, unknown> {
   const result = checkObject(value, locator);
   checkFields(result, ["status", "observedAt", "digest", "observer"], ["detail"], locator);
-  const status = checkEnum(result.status, DEPLOYMENT_RESULT_STATUSES, `${locator}.status`);
+  const status = checkEnum(result.status, statuses, `${locator}.status`);
   checkObservedAt(result.observedAt, status, `${locator}.observedAt`);
   checkDigest(result.digest, `${locator}.digest`);
   checkActor(result.observer, `${locator}.observer`);
@@ -530,7 +535,7 @@ export function parseRollbackReceipt(data: unknown): RollbackReceipt {
   }
   checkActor(receipt.requestedBy, "rollback receipt.requestedBy");
   checkTimestamp(receipt.requestedAt, "rollback receipt.requestedAt");
-  checkObservedResult(receipt.result, "rollback receipt.result");
+  checkObservedResult(receipt.result, "rollback receipt.result", ROLLBACK_RESULT_STATUSES);
   if (action === "rollback") {
     if (!("restoredTo" in receipt)) {
       throw new ReleaseInputError("rollback receipt.restoredTo is required for action rollback");
@@ -813,6 +818,59 @@ function checkReleaseBindingChecks(
   }
 }
 
+function checkExpectedField(
+  actual: string,
+  expected: string | undefined,
+  checks: CheckCollector,
+  id: string,
+  label: string,
+): void {
+  if (expected === undefined) {
+    checks.pass(id, `signed ${label} ${actual}; no expected ${label} supplied to pin against`);
+    return;
+  }
+  const ok = actual === expected;
+  checks.add(
+    id,
+    "integrity",
+    ok,
+    ok
+      ? `${label} ${actual} matches expected ${label}`
+      : `${label} mismatch: expected ${expected}, got ${actual}`,
+  );
+}
+
+function checkActorKeyIds(
+  declared: ReadonlyArray<{ label: string; keyId?: string }>,
+  signature: ReleaseSignature | null,
+  checks: CheckCollector,
+  prefix: string,
+): void {
+  const id = `${prefix}actor_keys`;
+  if (signature === null) {
+    checks.warn(id, "receipt is unsigned; declared actor keyIds were not compared with signature.kid");
+    return;
+  }
+  const declaredIds = declared.filter(
+    (entry): entry is { label: string; keyId: string } => entry.keyId !== undefined,
+  );
+  if (declaredIds.length === 0) {
+    checks.pass(id, `no declared actor keyIds to compare with signature.kid ${signature.kid}`);
+    return;
+  }
+  const mismatches = declaredIds.filter((entry) => entry.keyId !== signature.kid);
+  if (mismatches.length === 0) {
+    checks.pass(id, `declared actor keyId(s) match signature.kid ${signature.kid}`);
+    return;
+  }
+  checks.warn(
+    id,
+    `declared actor keyId mismatch: ${mismatches
+      .map((entry) => `${entry.label}=${entry.keyId}`)
+      .join(", ")}; signature.kid=${signature.kid}`,
+  );
+}
+
 /**
  * Append deployed-instance receipt checks to `checks` and return the
  * integrity/predicate outcome. `prefix` is `""` for a standalone report and
@@ -837,43 +895,40 @@ export function collectDeploymentChecks(
     "deployment receipt",
   );
   checkReleaseBindingChecks(receipt.release, options, checks, prefix);
+  checkActorKeyIds(
+    [
+      { label: "deployer.keyId", keyId: receipt.deployer.keyId },
+      { label: "result.observer.keyId", keyId: receipt.result.observer.keyId },
+    ],
+    receipt.signature,
+    checks,
+    prefix,
+  );
 
-  const instanceOk =
-    options.expectedInstanceId === undefined ||
-    receipt.instance.instanceId === options.expectedInstanceId;
-  checks.add(
+  checkExpectedField(
+    receipt.instance.instanceId,
+    options.expectedInstanceId,
+    checks,
     `${prefix}instance_id`,
-    "integrity",
-    instanceOk,
-    instanceOk
-      ? `instance ${receipt.instance.instanceId} bound`
-      : `instance id mismatch: expected ${options.expectedInstanceId}, got ${receipt.instance.instanceId}`,
+    "instance id",
   );
-  const environmentOk =
-    options.expectedEnvironment === undefined ||
-    receipt.instance.environment === options.expectedEnvironment;
-  checks.add(
+  checkExpectedField(
+    receipt.instance.environment,
+    options.expectedEnvironment,
+    checks,
     `${prefix}environment`,
-    "integrity",
-    environmentOk,
-    environmentOk
-      ? `environment ${receipt.instance.environment} bound`
-      : `environment mismatch: expected ${options.expectedEnvironment}, got ${receipt.instance.environment}`,
+    "environment",
   );
-  const configOk =
-    options.expectedConfigDigest === undefined ||
-    receipt.instance.configDigest === options.expectedConfigDigest;
-  checks.add(
+  checkExpectedField(
+    receipt.instance.configDigest,
+    options.expectedConfigDigest,
+    checks,
     `${prefix}config_digest`,
-    "integrity",
-    configOk,
-    configOk
-      ? `config digest ${receipt.instance.configDigest} bound`
-      : `config digest mismatch: expected ${options.expectedConfigDigest}, got ${receipt.instance.configDigest}`,
+    "config digest",
   );
   checks.pass(
     `${prefix}endpoints`,
-    `${receipt.instance.endpoints.length} endpoint identifier(s) bound: ${receipt.instance.endpoints.join(", ")}`,
+    `${receipt.instance.endpoints.length} endpoint identifier(s) signed: ${receipt.instance.endpoints.join(", ")}`,
   );
 
   const startedMs = timestampMs(receipt.startedAt);
@@ -953,28 +1008,29 @@ export function collectRollbackChecks(
     "rollback receipt",
   );
   checkReleaseBindingChecks(receipt.release, options, checks, prefix);
-
-  const instanceOk =
-    options.expectedInstanceId === undefined ||
-    receipt.instance.instanceId === options.expectedInstanceId;
-  checks.add(
-    `${prefix}instance_id`,
-    "integrity",
-    instanceOk,
-    instanceOk
-      ? `instance ${receipt.instance.instanceId} bound`
-      : `instance id mismatch: expected ${options.expectedInstanceId}, got ${receipt.instance.instanceId}`,
+  checkActorKeyIds(
+    [
+      { label: "requestedBy.keyId", keyId: receipt.requestedBy.keyId },
+      { label: "result.observer.keyId", keyId: receipt.result.observer.keyId },
+    ],
+    receipt.signature,
+    checks,
+    prefix,
   );
-  const environmentOk =
-    options.expectedEnvironment === undefined ||
-    receipt.instance.environment === options.expectedEnvironment;
-  checks.add(
+
+  checkExpectedField(
+    receipt.instance.instanceId,
+    options.expectedInstanceId,
+    checks,
+    `${prefix}instance_id`,
+    "instance id",
+  );
+  checkExpectedField(
+    receipt.instance.environment,
+    options.expectedEnvironment,
+    checks,
     `${prefix}environment`,
-    "integrity",
-    environmentOk,
-    environmentOk
-      ? `environment ${receipt.instance.environment} bound`
-      : `environment mismatch: expected ${options.expectedEnvironment}, got ${receipt.instance.environment}`,
+    "environment",
   );
 
   if (receipt.deploymentReceiptDigest !== undefined) {
@@ -1055,6 +1111,14 @@ export function collectRollbackChecks(
   return { verified, observed, succeeded: verified && succeeded };
 }
 
+function resolveRealOrLexical(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
 /**
  * Append external-anchor checks to `checks` and return the integrity and
  * truncation-resistance outcome. `prefix` is `""` for a standalone report and
@@ -1079,6 +1143,12 @@ export function collectAnchorChecks(
     "anchor",
   );
   checkReleaseBindingChecks(anchor.release, options, checks, prefix);
+  checkActorKeyIds(
+    [{ label: "signer.keyId", keyId: anchor.signer.keyId }],
+    anchor.signature,
+    checks,
+    prefix,
+  );
 
   const checkpoint = isRecord(options.checkpoint) ? options.checkpoint : null;
   if (checkpoint === null) {
@@ -1170,13 +1240,17 @@ export function collectAnchorChecks(
       );
     }
   }
+  const staleSkippedNote =
+    checkpointCreatedMs === null
+      ? " (checkpoint createdAt comparison skipped: checkpoint createdAt unavailable)"
+      : "";
   checks.add(
     `${prefix}stale`,
     "integrity",
     staleReasons.length === 0,
     staleReasons.length === 0
-      ? "anchor is not stale relative to the checkpoint and freshness policy"
-      : `stale anchor: ${staleReasons.join("; ")}`,
+      ? `anchor is not stale relative to the checkpoint and freshness policy${staleSkippedNote}`
+      : `stale anchor: ${staleReasons.join("; ")}${staleSkippedNote}`,
   );
 
   const future = anchorIssuedMs > clock.nowMs + clock.maxFutureSkewMs;
@@ -1207,8 +1281,8 @@ export function collectAnchorChecks(
   );
 
   if (options.anchorPath !== undefined && options.dossierDir !== undefined) {
-    const anchorResolved = resolve(options.anchorPath);
-    const dossierResolved = resolve(options.dossierDir);
+    const anchorResolved = resolveRealOrLexical(options.anchorPath);
+    const dossierResolved = resolveRealOrLexical(options.dossierDir);
     const inside =
       anchorResolved === dossierResolved || anchorResolved.startsWith(dossierResolved + sep);
     checks.add(
@@ -1220,7 +1294,10 @@ export function collectAnchorChecks(
         : "anchor is supplied separately from the dossier package",
     );
   } else {
-    checks.pass(`${prefix}detached`, "anchor is supplied as a separate input");
+    checks.warn(
+      `${prefix}detached`,
+      "anchor detachment was not checked: anchorPath and dossierDir were not both supplied",
+    );
   }
 
   const verified = !prefixIntegrityFailed(checks, prefix);
@@ -1409,7 +1486,10 @@ export function verifyEvidenceAnchor(
       );
     }
   } else {
-    checks.fail("checkpoint.signature", "checkpoint object is unavailable");
+    checks.fail(
+      "checkpoint.signature",
+      "checkpoint not supplied or not an object; checkpoint signature not checked",
+    );
   }
 
   const outcome = collectAnchorChecks(

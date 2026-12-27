@@ -760,6 +760,7 @@ export async function verifyReleaseDossier(
     );
   }
 
+  const dossierEnvironment = dossier.deployment?.environment;
   let parsedDeployment: ReturnType<typeof parseDeploymentReceipt> | null = null;
   let deploymentSummary: DeploymentSummary | undefined;
   if (options.deployment !== undefined) {
@@ -768,7 +769,11 @@ export async function verifyReleaseDossier(
       parsedDeployment,
       trustStore,
       { nowMs, maxFutureSkewMs },
-      { expectedReleaseDigest: releaseDigest, expectedReleaseId: dossier.releaseId },
+      {
+        expectedReleaseDigest: releaseDigest,
+        expectedReleaseId: dossier.releaseId,
+        expectedEnvironment: dossierEnvironment,
+      },
       checks,
       "deployment.",
     );
@@ -796,6 +801,8 @@ export async function verifyReleaseDossier(
       {
         expectedReleaseDigest: releaseDigest,
         expectedReleaseId: dossier.releaseId,
+        expectedInstanceId: parsedDeployment?.instance.instanceId,
+        expectedEnvironment: parsedDeployment?.instance.environment ?? dossierEnvironment,
         expectedDeploymentReceiptDigest: parsedDeployment
           ? deploymentReceiptDigest(parsedDeployment)
           : undefined,

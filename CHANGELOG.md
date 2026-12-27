@@ -286,6 +286,28 @@
 
 ### Fixed
 
+- **Trace-Safety G3 review follow-up: pin receipt instance fields, honest binding details and anchor detachment hardening.**
+  The dossier verifier now pins the deployed-instance receipt's environment to
+  `dossier.deployment.environment` when the dossier declares a deployment, and
+  pins a rollback/safe-stop receipt's instance id and environment to the
+  supplied deployment receipt (or the dossier environment when only the
+  rollback receipt is supplied), so a rollback for a different instance or
+  environment fails `rollback.instance_id`/`rollback.environment` and no
+  longer satisfies `rollback.observed` or `complete: true`. Instance,
+  environment and config-digest checks now say when no expected value was
+  supplied to pin against instead of reporting a binding that was never
+  checked. `anchor.detached` warns (not passes) when `anchorPath`/`dossierDir`
+  are not both supplied, and resolves real paths when the files exist so a
+  symlink outside the package pointing inside fails. Declared actor keyIds
+  (`deployer`, `observer`, `requestedBy`, `signer`) are compared with
+  `signature.kid` and a mismatch is a warning. `dirgha evidence verify` gains
+  `--max-anchor-age-ms <ms>` for anchor freshness; the standalone anchor
+  report names a missing checkpoint clearly and notes when the checkpoint
+  `createdAt` stale comparison was skipped; rollback result statuses validate
+  against `ROLLBACK_RESULT_STATUSES`. Fixtures, tests and
+  `docs/evidence-trace-safety-g3.md` updated; `legal_conformance` stays
+  `NOT_ASSESSED` and `trustedTime` stays `false`.
+
 - **Desktop workspace regions no longer reference a hidden Threads heading.**
   Management destinations use a localised `Workspace` accessible name when
   `thread-title` is absent, including the runtime-startup skeleton, and retains

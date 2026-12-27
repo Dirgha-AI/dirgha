@@ -144,7 +144,7 @@ export function buildG3FixturePackage(): G3FixturePackage {
     release,
     instance: {
       instanceId: "inst-fixture-prod-01",
-      environment: "fixture-production",
+      environment: "fixture-staging",
       configDigest: digest("fixture-instance-config"),
       endpoints: [
         "https://fixture-prod-01.example.test",
@@ -175,7 +175,7 @@ export function buildG3FixturePackage(): G3FixturePackage {
     release,
     instance: {
       instanceId: "inst-fixture-prod-01",
-      environment: "fixture-production",
+      environment: "fixture-staging",
       endpoints: ["https://fixture-prod-01.example.test"],
     },
     deploymentReceiptDigest: deploymentDigest,
@@ -202,7 +202,7 @@ export function buildG3FixturePackage(): G3FixturePackage {
     release,
     instance: {
       instanceId: "inst-fixture-prod-01",
-      environment: "fixture-production",
+      environment: "fixture-staging",
       endpoints: ["https://fixture-prod-01.example.test"],
     },
     deploymentReceiptDigest: deploymentDigest,
@@ -270,6 +270,24 @@ export function buildG3FixturePackage(): G3FixturePackage {
       signDeploymentReceipt(structuredClone(deployment), keys.expired, RELEASE_FIXTURE_KEY_IDS.expired),
     );
   }
+  // deployment.wrong-environment: validly signed but a different environment
+  // than the dossier's declared deployment environment.
+  {
+    const wrong = structuredClone(deployment);
+    wrong.instance.environment = "fixture-production-other";
+    artifacts["deployment.wrong-environment.json"] = artifactText(
+      signDeploymentReceipt(wrong, keys.valid, RELEASE_FIXTURE_KEY_IDS.valid),
+    );
+  }
+  // deployment.keyid-mismatch: declared actor keyIds differ from signature.kid.
+  {
+    const mismatch = structuredClone(deployment);
+    mismatch.deployer.keyId = "someone-elses-key";
+    mismatch.result.observer.keyId = "another-key";
+    artifacts["deployment.keyid-mismatch.json"] = artifactText(
+      signDeploymentReceipt(mismatch, keys.valid, RELEASE_FIXTURE_KEY_IDS.valid),
+    );
+  }
 
   // rollback.not-observed: PENDING with no observedAt.
   {
@@ -309,6 +327,16 @@ export function buildG3FixturePackage(): G3FixturePackage {
     const wrong = structuredClone(rollback);
     wrong.deploymentReceiptDigest = digest("fixture-other-deployment");
     artifacts["rollback.wrong-deployment-link.json"] = artifactText(
+      signRollbackReceipt(wrong, keys.valid, RELEASE_FIXTURE_KEY_IDS.valid),
+    );
+  }
+  // rollback.wrong-instance: links the real deployment receipt digest but
+  // names a different instance and environment.
+  {
+    const wrong = structuredClone(rollback);
+    wrong.instance.instanceId = "inst-completely-different-99";
+    wrong.instance.environment = "some-other-environment";
+    artifacts["rollback.wrong-instance.json"] = artifactText(
       signRollbackReceipt(wrong, keys.valid, RELEASE_FIXTURE_KEY_IDS.valid),
     );
   }
@@ -374,6 +402,14 @@ export function buildG3FixturePackage(): G3FixturePackage {
     );
     artifacts["anchor.expired-key.json"] = artifactText(
       signEvidenceAnchor(structuredClone(anchor), keys.expired, RELEASE_FIXTURE_KEY_IDS.expired),
+    );
+  }
+  // anchor.keyid-mismatch: declared signer.keyId differs from signature.kid.
+  {
+    const mismatch = structuredClone(anchor);
+    mismatch.signer.keyId = "someone-elses-key";
+    artifacts["anchor.keyid-mismatch.json"] = artifactText(
+      signEvidenceAnchor(mismatch, keys.anchor, G3_ANCHOR_KEY_ID),
     );
   }
 

@@ -181,6 +181,16 @@ describe("dirgha evidence verify G3 flags", () => {
       ["--anchor", "anchor.valid.json", "--deployment", "deployment.valid.json", "--rollback", "rollback.tampered.json"],
       "rollback.signature",
     ],
+    [
+      "rollback for a different instance",
+      ["--anchor", "anchor.valid.json", "--deployment", "deployment.valid.json", "--rollback", "rollback.wrong-instance.json"],
+      "rollback.instance_id",
+    ],
+    [
+      "deployment for a different environment",
+      ["--anchor", "anchor.valid.json", "--deployment", "deployment.wrong-environment.json"],
+      "deployment.environment",
+    ],
   ])("exits 1 for %s naming %s", async (_name, flags, expected) => {
     const resolved = flags.map((value) =>
       value.startsWith("anchor.") || value.startsWith("deployment.") || value.startsWith("rollback.")
@@ -292,10 +302,40 @@ describe("dirgha evidence verify G3 flags", () => {
     expect(text).toContain("Legal conformance: NOT_ASSESSED");
   });
 
+  it("fails an anchor older than --max-anchor-age-ms (N6)", async () => {
+    const exit = await evidenceSubcommand.run(
+      validG3Args(["--now", "2026-12-28T22:00:00Z", "--max-anchor-age-ms", "86400000"]),
+      { cwd: directory },
+    );
+    expect(exit).toBe(1);
+    const report = JSON.parse(stdoutText()) as ReleaseVerificationReport;
+    expect(report.verified).toBe(false);
+    expect(report.errors.join("\n")).toContain("anchor.stale");
+    expect(report.errors.join("\n")).toContain("maxAnchorAgeMs 86400000");
+  });
+
+  it("exits 2 on an invalid --max-anchor-age-ms value", async () => {
+    expect(
+      await evidenceSubcommand.run(validG3Args(["--max-anchor-age-ms", "abc"]), {
+        cwd: directory,
+      }),
+    ).toBe(2);
+    expect(stderrText()).toContain("--max-anchor-age-ms must be a non-negative integer");
+    stderr.mockClear();
+    expect(
+      await evidenceSubcommand.run(validG3Args(["--max-anchor-age-ms", "-5"]), {
+        cwd: directory,
+      }),
+    ).toBe(2);
+    expect(stderrText()).toContain("--max-anchor-age-ms must be a non-negative integer");
+    expect(stdoutText()).toBe("");
+  });
+
   it("documents the G3 flags in --help", async () => {
     expect(await evidenceSubcommand.run(["--help"], { cwd: directory })).toBe(0);
     const help = stdoutText();
     expect(help).toContain("--anchor");
+    expect(help).toContain("--max-anchor-age-ms");
     expect(help).toContain("--deployment");
     expect(help).toContain("--rollback");
     expect(help).toContain("evidence.anchor/1");

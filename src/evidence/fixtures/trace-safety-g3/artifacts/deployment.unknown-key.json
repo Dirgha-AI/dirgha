@@ -7,7 +7,7 @@
   },
   "instance": {
     "instanceId": "inst-fixture-prod-01",
-    "environment": "fixture-production",
+    "environment": "fixture-staging",
     "configDigest": "sha256:1698f5ea2ee33786bc1ca21bf417a5e16415d480d11f1436c9fe6de94019483e",
     "endpoints": [
       "https://fixture-prod-01.example.test",
@@ -33,6 +33,6 @@
   "signature": {
     "alg": "Ed25519",
     "kid": "untrusted-key",
-    "value": "9fN2SE2XwSCaD6jUQLiB0GiOK7sL4XHDWAgtGvkCoKYKlKs7CG4mB0XQeGdZ4x_FcaRDxFjyp0LgAn99f_BbBg"
+    "value": "Lk2Cj_44Zz1-bvkA3npzXa0IxCTyDeNl5Lx1F0Dq3SxwmeCdT04rnWWzgUtE54M7JBbSOS1QgrZasREtLk9cCQ"
   }
 }
