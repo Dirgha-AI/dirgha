@@ -352,4 +352,42 @@ describe("dirgha pr loop commands", () => {
       cap.restore();
     }
   });
+
+  it('pr review --post --dry-run without --pr prints the placeholder command without calling gh', async () => {
+    const diffPath = join(directory, 'change.diff');
+    await writeFile(diffPath, DIFF, 'utf8');
+    const cap = captureOutput();
+    try {
+      const code = await prSubcommand.run(
+        ['review', `--diff=${diffPath}`, '--post', '--dry-run'],
+        { cwd: directory },
+      );
+      expect(code).toBe(0);
+      expect(cap.stderr).toContain('Dry run: would run gh pr comment <pr> --body-file <body.md>');
+    } finally {
+      cap.restore();
+    }
+  });
+
+  it('--dry-run wins over --apply in pr open and pr ship', async () => {
+    await initBranch();
+    const cap = captureOutput();
+    try {
+      const openCode = await prSubcommand.run(
+        ['open', '--base=main', '--apply', '--dry-run'],
+        { cwd: directory },
+      );
+      expect(openCode).toBe(0);
+      expect(cap.stdout).toContain('Dry run: would open a pull request');
+      const shipCode = await prSubcommand.run(
+        ['ship', '--base=main', '--apply', '--dry-run'],
+        { cwd: directory },
+      );
+      expect(shipCode).toBe(0);
+      expect(cap.stdout).toContain('Ship plan (dry run)');
+      expect(cap.stdout).toContain('Nothing was pushed, opened or posted');
+    } finally {
+      cap.restore();
+    }
+  });
 });

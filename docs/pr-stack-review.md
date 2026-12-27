@@ -97,13 +97,16 @@ model-backed proposer and re-review (`src/pr/autofix-model.ts`):
 - An approved patch is applied with `git apply --check` then `git apply`. The
   loop never commits, never pushes and never touches the network.
 - After every accepted patch the model re-reviews the finding against the
-  updated file. The finding is dropped only on an explicit
-  `{"resolved": true}`; an unresolved or unparseable reply keeps it.
+  updated file. The finding is dropped only on an explicit resolved verdict
+  (`{"resolved": true}`, or a bare `RESOLVED`); an unresolved or unparseable
+  reply keeps it.
 - Attempts are bounded per finding (`--max-attempts`, default 3). The report
   (`--json` or `--out=<file>`) records each outcome as `fixed`, `bounded`,
   `rejected`, `no-proposal` or `failed`.
-- Preview is the default: proposals are generated and printed, nothing is
-  written. `--apply` is required to write.
+- Preview is the default: proposals are generated and printed and no patch
+  is applied. `--apply` is required to apply a patch; `--dry-run` always wins
+  over `--apply` (in `pr open`, `pr autofix` and `pr ship`). The JSON report
+  is still written when `--out=<file>` is given.
 
 ## Ship: push -> open -> review -> post
 

@@ -286,12 +286,23 @@ async function runReview(
       if (explicitPr !== undefined && (!Number.isInteger(explicitPr) || explicitPr < 1)) {
         throw new Error('--pr must be a positive integer.');
       }
-      const pr = await resolvePullRequestNumber(defaultGhRunner, cwd, explicitPr);
-      postResult = await postPullRequestComment(defaultGhRunner, cwd, {
-        pr,
-        body: markdown,
-        dryRun: flags['dry-run'] === true,
-      });
+      const dryRun = flags['dry-run'] === true;
+      if (dryRun && explicitPr === undefined) {
+        postResult = {
+          posted: false,
+          dryRun: true,
+          pr: 0,
+          command: ['pr', 'comment', '<pr>', '--body-file', '<body.md>'],
+          detail: 'pass --pr=<n> to resolve the number',
+        };
+      } else {
+        const pr = await resolvePullRequestNumber(defaultGhRunner, cwd, explicitPr);
+        postResult = await postPullRequestComment(defaultGhRunner, cwd, {
+          pr,
+          body: markdown,
+          dryRun,
+        });
+      }
     }
 
     const wroteJson = typeof flags.out === 'string';
@@ -341,7 +352,8 @@ async function runOpen(
       summary: typeof flags.summary === 'string' ? flags.summary : undefined,
       gitRunner: execCommandRunner,
     });
-    if (flags.apply !== true) {
+    const apply = flags.apply === true && flags['dry-run'] !== true;
+    if (!apply) {
       if (flags.json === true) {
         stdout.write(`${JSON.stringify({ dryRun: true, draft }, null, 2)}\n`);
       } else {
@@ -400,7 +412,7 @@ async function runAutofix(
     if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
       throw new Error('--max-attempts must be a positive integer.');
     }
-    const apply = flags.apply === true;
+    const apply = flags.apply === true && flags['dry-run'] !== true;
     const yes = flags.yes === true;
     const complete = createModelComplete(model);
     const proposer = createModelFixProposer({ complete, cwd });
@@ -498,7 +510,7 @@ async function runShipCli(
       title: typeof flags.title === 'string' ? flags.title : undefined,
       body: typeof flags.body === 'string' ? flags.body : undefined,
       summary: typeof flags.summary === 'string' ? flags.summary : undefined,
-      apply: flags.apply === true,
+      apply: flags.apply === true && flags['dry-run'] !== true,
       postReview: flags['no-post'] !== true,
       annotations,
       gitRunner: execCommandRunner,
