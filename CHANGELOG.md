@@ -151,6 +151,107 @@
   `docs/evidence-trace-safety-g13.md`. No automatic external filing, no
   network calls and no native source-signature verification (G6 owns that).
 
+- **Tool-contract hardening: 600s shell default, semantic exit codes and fuzzy-edit diagnostics.**
+  `src/tools/shell.ts` raises the default timeout to 600s
+  (`SHELL_DEFAULT_TIMEOUT_MS`), honours an explicit `timeoutMs` without
+  clamping it down (`resolveShellTimeoutMs`), maps signal exits to `128+n`,
+  and names the timeout in the result banner (`(timeout after Nms)`).
+  `src/tools/exit-codes.ts` adds a quote-aware final-pipeline-segment parser
+  (`interpretExitCode`, `splitCommandSegments`, `exitCodeFromSignal`): exit 1
+  is a normal result for `grep`, `rg`, `find`, `diff`, `test` and `[`, exit
+  2 or higher is an error, and package/test runner exits always fail on
+  non-zero. `src/tools/fs-edit.ts` tries the exact match first and falls back
+  to a single-edit fuzzy match (trailing whitespace, Unicode quotes/dashes)
+  that preserves untouched lines, keeps `replaceAll` exact-only, reports the
+  closest match with a Dice-bigram similarity floor of 0.5 and its line
+  number, lists occurrence lines for ambiguous edits, and records
+  `usedFuzzyMatch`/`fuzzyNormalisations` in tool metadata plus a
+  `fuzzy_edit` audit entry. `src/tools/registry.ts` adds
+  `Tool.resolveTimeoutMs`; `src/tools/exec.ts` uses it; `src/kernel/agent-loop.ts`
+  defaults the tool timeout to 600s and adds a 10s grace over an explicit
+  tool `timeoutMs`. Tests: `src/tools/__tests__/exit-codes.test.ts`,
+  `shell-contract.test.ts`, `fs-edit.test.ts`. Docs:
+  `docs/agents/long-running-commands.md`.
+
+- **Output-anomaly guard for malformed or truncated assistant turns.**
+  `src/kernel/output-guard.ts` adds the pure parser/sanitiser/classifier
+  (`createOutputGuardHandler`, `parseLiteralToolCalls`,
+  `stripLiteralToolCallFrameworks`, `sanitizeOutputText`,
+  `sanitizeOutputMessage`, `mergeResumedAssistant`, `keepThinkingAssistant`,
+  `stripThinkingForRequest`, `hasResumeHeadroom`). `src/kernel/agent-loop.ts`
+  runs it after the provider response and before tool extraction/append:
+  complete literal tool-call frames are rebuilt deterministically (unknown
+  tool names included so the normal error teaches the model), incomplete
+  frames are never rebuilt, premature action stops, unparsed tool-like
+  output and repeated lines/reasoning get bounded guided or silent retries,
+  length truncation resumes the answer with thinking kept or retries with
+  thinking off, and exhausted retries fall back to sanitised/stripped text.
+  Every recovery emits an `output_anomaly` agent event, a session `system`
+  entry and an audit entry, and is returned in `AgentResult.outputAnomalies`;
+  recovery never grants permission and never erases a denial. Providers emit
+  a canonical `stop_reason` event (`src/providers/stop-reason.ts`,
+  `openai-compat.ts`, `anthropic.ts`, `gemini.ts`) and `assembleTurn` in
+  `src/kernel/message.ts` captures it. Default on;
+  `DIRGHA_DISABLE_OUTPUT_GUARD=1` disables and
+  `DIRGHA_OUTPUT_GUARD_OBSERVE=1` runs observe-only. Tests:
+  `src/kernel/__tests__/output-guard.test.ts`. Docs:
+  `docs/architecture/OUTPUT-GUARD.md`.
+
+- **Compaction fidelity: pinned verbatim anchors, both-ends tool results, output-budget reserve and summary salvage.**
+  `src/context/compaction-anchors.ts` pins the genesis user instruction
+  verbatim (up to 8000 characters, up to four anchors) inside a
+  `<pinned-user-instructions>` block, carries anchors across compaction
+  generations by parsing the previous summary, and keeps them on the
+  fallback path. `src/context/compaction.ts` adds
+  `serializeToolResult` (head 2000 + tail 500 with a single truncation
+  marker, line-aware tail within a bounded backward window, results of 2500
+  characters or fewer untouched) used by both the summariser transcript and
+  the fallback truncation path; derives the compaction reserve from the
+  model output budget plus a 2048-token margin capped at 25% of the window
+  and clamped to 50% (`deriveReserveTokens`, `clampReserveTokensToWindow`,
+  `resolveCompactionThreshold`), bounds summary output
+  (`summarizationMaxOutputTokens`), and extends `createCompactionTransform`
+  with `maxOutputTokens`, `reserveTokens` and `maxSummaryTokens`. The
+  summariser prompt asks for `<all_user_messages>`,
+  `<files_and_code_sections>` and `<next_steps>`.
+  `src/context/compaction-salvage.ts` salvages a length-stopped summary of
+  at least 500 usable characters after dropping its trailing partial section
+  (`resolveSummarization`), still rejects tool calls in a summary, and marks
+  the result `summarySalvaged`; `CompactionResult` and the session
+  `compaction` entry record `pinnedAnchors` and `summarySalvaged`. Tests:
+  `src/context/__tests__/compaction-fidelity.test.ts` (plus updated
+  `compaction.test.ts` and `session-read-gate.test.ts`). Docs:
+  `docs/architecture/CONTEXT-COMPACTION.md`.
+
+- **Recommended Workflow prompt and receipted `dirgha verify` acceptance evidence.**
+  `src/context/workflow-prompt.ts` adds the nine-step
+  `RECOMMENDED_WORKFLOW` section (analyse, reproduce, edit, verify, locate
+  up to three acceptance tests, run them explicitly, failures blocking,
+  never edit a test to pass, run the affected suite, edge cases and
+  conservative measured numbers); `composeSystemPrompt` appends it after the
+  git/environment snapshot and `dirgha verify` appends it to its system
+  prompt. Default on; `DIRGHA_DISABLE_WORKFLOW_PROMPT=1` omits it.
+  `src/verify/evidence.ts` adds `dirgha.verify-attempt/1` and
+  `dirgha.verify-evidence/1`: per-attempt command, exit code, `ran`,
+  `timedOut`, duration, stdout/stderr digests and bounded excerpts, agent
+  stop reason and verdict, plus top-level `verified`/`verifiedBy`/`reason`.
+  `verified` is true only when an acceptance attempt actually ran to
+  completion and exited 0; a clean agent stop, an unspawned command or a
+  timeout is never verified. `src/cli/subcommands/verify.ts` records the
+  evidence per attempt, appends `verify_attempt`/`verify_evidence` audit
+  entries, signs the evidence as a `verify.attempt` receipt when a local
+  Dirgha ID key exists (`loadGuardSigner`), includes `evidence` and optional
+  `receipt` in the JSON result, kills the acceptance process group on
+  timeout, and feeds the exact command plus exit and output back on retry.
+  Receipt kind `verify.attempt` is registered in `src/receipts/kinds.ts`
+  and `crates/dirgha-core/src/receipt_kind.rs`, with a regenerated
+  kind-binding vector in `src/receipts/vectors/receipt-kind-binding-v1.json`.
+  Tests: `src/context/__tests__/workflow-prompt.test.ts`,
+  `src/verify/__tests__/evidence.test.ts`,
+  `src/cli/subcommands/__tests__/verify-evidence.test.ts` and
+  `verify-tool-loop.test.ts`. Docs:
+  `docs/architecture/VERIFY-EVIDENCE.md`.
+
 - **Trace-Safety G4: incident case, append-only signed timeline, per-regime deadline engine and escaped DORA report pack drafts.**
   `src/evidence/incident.ts` adds `evidence.incident/1` (release/model/
   environment, trigger and awareness/detection/occurrence times, owner,

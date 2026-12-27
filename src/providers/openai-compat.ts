@@ -18,6 +18,7 @@ import type {
 import { streamSSE } from "./http.js";
 import { ProviderError } from "./iface.js";
 import { repairJSON } from "../utils/json-repair.js";
+import { mapOpenAIFinishReason } from "./stop-reason.js";
 
 export interface OpenAICompatCallOptions {
   providerName: string;
@@ -189,6 +190,7 @@ class StreamState {
    */
   private toolOpen = new Map<number, { id: string; name: string; nameAtStart: string; bufferedJson: string }>();
   private usageEmitted = false;
+  private stopReasonEmitted = false;
   // Buffer for inline <think>...</think> blocks that split across
   // chunks. Once we see the open tag, accumulate until the close tag
   // arrives. Anything before/after is text.
@@ -340,6 +342,13 @@ class StreamState {
 
     if (choice.finish_reason) {
       yield* this.closeOpen();
+      if (!this.stopReasonEmitted) {
+        const mapped = mapOpenAIFinishReason(choice.finish_reason);
+        if (mapped) {
+          this.stopReasonEmitted = true;
+          yield { type: "stop_reason", reason: mapped };
+        }
+      }
     }
     yield* this.maybeEmitUsage(chunk);
   }

@@ -170,6 +170,31 @@ export type AgentEvent =
       cachedTokens?: number;
     }
   | { type: "turn_end"; turnId: string; stopReason: StopReason }
+  /**
+   * Provider finish reason mapped to the canonical stop-reason vocabulary.
+   * Emitted by streaming adapters when the wire format reports one; the
+   * output-anomaly guard uses it to distinguish length truncation from a
+   * normal stop.
+   */
+  | { type: "stop_reason"; reason: StopReason }
+  /**
+   * Receipted output-anomaly guard decision: sanitisation, deterministic
+   * literal tool-call rebuild, guided/silent retry, length continuation, or
+   * stripped/placeholder fallback. Recovery never grants permission and never
+   * erases a denial; the decision is recorded for audit.
+   */
+  | {
+      type: "output_anomaly";
+      sessionId: string;
+      turnIndex: number;
+      attempt: number;
+      tag: string;
+      action: "accept" | "retry" | "rebuild" | "strip" | "placeholder";
+      retry: boolean;
+      sanitized: boolean;
+      stopReason: StopReason;
+      fingerprint?: string;
+    }
   | {
       /** One successful provider call, priced honestly (costUsd null = unknown pricing). */
       type: "step_cost";
@@ -451,12 +476,26 @@ export type JsonSchema = {
   [key: string]: unknown;
 };
 
+/** One output-anomaly guard decision recorded during a run. */
+export interface OutputAnomalyRecord {
+  turnIndex: number;
+  attempt: number;
+  tag: string;
+  action: "accept" | "retry" | "rebuild" | "strip" | "placeholder";
+  retry: boolean;
+  sanitized: boolean;
+  stopReason: StopReason;
+  fingerprint?: string;
+}
+
 export interface AgentResult {
   messages: Message[];
   usage: UsageTotal;
   stopReason: StopReason;
   turnCount: number;
   sessionId: string;
+  /** Output-anomaly guard decisions taken during the run, in order. */
+  outputAnomalies?: OutputAnomalyRecord[];
   /** Number of model steps executed (matches turnCount for a single run). */
   stepCount?: number;
   /** Number of tool calls executed during the run. */

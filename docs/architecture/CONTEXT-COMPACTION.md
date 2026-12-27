@@ -44,14 +44,73 @@ contract across threshold, overflow, and manual `/compact` paths:
    If the caller supplies no ledger, one is derived deterministically
    from the transcript.
 4. When the summariser fails, the fallback still injects the anchored
-   ledger block and truncates large tool results — never a prose-only
-   summary.
+   ledger block and pinned task anchors, and truncates large tool results
+   with both ends preserved — never a prose-only summary.
 5. Token accounting returns `tokensBefore`, `tokensAfter`, `tokensSaved`,
    and `trigger` (`threshold | overflow | manual`). The session JSONL
    `compaction` entry records the trigger, token counts, tool-schema
-   digest, and ledger snapshot.
+   digest, ledger snapshot, pinned anchors, and whether the summary was
+   salvaged from a length stop.
 6. `buildResumeContext({ systemPrompt, summary, ledger, tools })` builds
    the minimal fresh-agent context from summary + ledger alone.
+
+## Pinned verbatim task anchors
+
+- The first user instruction on the current path (the task statement) is
+  pinned verbatim, up to 8000 characters, and prepended to the compacted
+  summary inside a `<pinned-user-instructions>` block.
+- Up to four anchors are kept across compaction generations. Later
+  compactions parse the block out of the previous summary and carry it
+  forward; mid-session user messages are covered by the summary's
+  `<all_user_messages>` section instead of being pinned.
+- Texts over the size cap or containing the block markup are excluded so the
+  block stays parseable. Anchors are also injected on the fallback path when
+  the summariser fails, so the task statement survives even a failed
+  summarisation.
+- `CompactionResult.pinnedAnchors` and the session `compaction` entry record
+  the anchors; `summarySalvaged` records a salvaged summary.
+
+## Tool-result serialization boundary
+
+Tool output carries actionable information at both ends: status lines and
+persisted-output paths at the head, test summaries, compiler errors and
+closing tags at the tail. Head-only truncation creates false verification
+after compaction. `serializeToolResult` keeps head 2000 + tail 500 with a
+single `[...truncated N chars...]` marker, aligns the tail to a line boundary
+within a bounded 200-character backward window, and passes results of 2500
+characters or fewer through untouched. Both the summariser transcript and the
+fallback truncation path use it.
+
+## Output-budget-derived reserve
+
+The reserve is the room the next answer needs. When no explicit reserve is
+configured, `deriveReserveTokens` derives it from the model's output budget
+plus a 2048-token safety margin, capped at 25% of the context window; any
+reserve is clamped to 50% of the window so the threshold stays reachable.
+`resolveCompactionThreshold` returns `thresholdTokens = contextWindow -
+reserveTokens`. `summarizationMaxOutputTokens` bounds summary output by a
+16384-token ceiling, 80% of the reserve, and the model's own output cap.
+`createCompactionTransform` accepts `maxOutputTokens`, `reserveTokens` and
+`maxSummaryTokens`; with no `maxOutputTokens` a small window still resolves
+to the historical 75% threshold.
+
+## Truncated-summary salvage
+
+A summariser that stops on the token cap used to be rejected outright, which
+can deadlock a session at the context wall. `resolveSummarization` accepts a
+length-stopped summary that still carries at least 500 usable characters
+after dropping its trailing partial section, appends a truncation note, and
+marks the result `summarySalvaged: true`. A tool call inside a summary is
+still rejected (a summary is text, never an action), and a fragment below
+the minimum falls back to the ledger/truncation path.
+
+## Summary prompt sections
+
+The summariser prompt asks for `<all_user_messages>` (verbatim, preserving
+security-relevant instructions), `<files_and_code_sections>` (READ/MODIFIED
+with how each file changed) and `<next_steps>` (with a verbatim quote of the
+current task), and tells the model to preserve those lists from a previous
+summary and append new entries.
 
 ## Manual paths
 

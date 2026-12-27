@@ -19,6 +19,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, parse, resolve } from "node:path";
 import { maybeInitKb } from "./kb-init.js";
 import { PROJECT_MEMORY_FILES as PRIMER_FILES } from "./project-memory.js";
+import { buildWorkflowPromptSection } from "./workflow-prompt.js";
 
 const PRIMER_CAP_BYTES = 8_000;
 const MAX_PARENT_WALK = 6;
@@ -184,8 +185,9 @@ export function sessionTitleInstruction(): string {
  *   5. ledgerContext — cross-session memory (digest + recent entries)
  *   6. kbContext     — top-K KB articles relevant to the current turn
  *   7. gitState      — workspace snapshot (interactive only)
- *   8. userSystem    — caller-supplied --system flag (escape hatch)
- *   9. firstTurn     — session title instruction (only on first turn)
+ *   8. workflow      — recommended workflow guidance (default on; pass false to omit)
+ *   9. userSystem    — caller-supplied --system flag (escape hatch)
+ *  10. firstTurn     — session title instruction (only on first turn)
  *
  * Empty sections drop out — no leading/trailing blank lines.
  */
@@ -198,6 +200,8 @@ export function composeSystemPrompt(parts: {
   kbContext?: string;
   lspContext?: string;
   gitState?: string;
+  /** Workflow guidance; defaults to the built-in prompt (env can disable). */
+  workflowPrompt?: string | false;
   userSystem?: string | undefined;
   firstTurn?: boolean;
 }): string {
@@ -228,6 +232,13 @@ export function composeSystemPrompt(parts: {
   }
   if (parts.gitState && parts.gitState.trim()) {
     sections.push(parts.gitState.trim());
+  }
+  const workflow =
+    parts.workflowPrompt === false
+      ? ""
+      : (parts.workflowPrompt ?? buildWorkflowPromptSection());
+  if (workflow.trim()) {
+    sections.push(workflow.trim());
   }
   if (parts.userSystem && parts.userSystem.trim()) {
     sections.push(parts.userSystem.trim());

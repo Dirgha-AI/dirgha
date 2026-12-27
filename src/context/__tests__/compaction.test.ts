@@ -105,7 +105,11 @@ describe("maybeCompact success path", () => {
     const result = await maybeCompact(messages, { ...config(provider), hooks: h }, s);
 
     expect(result.compacted).toBe(true);
-    expect(result.summary).toBe(SNAPSHOT);
+    // The summary carries the pinned genesis instruction verbatim ahead of
+    // the model's snapshot.
+    expect(result.summary).toContain(SNAPSHOT);
+    expect(result.summary).toMatch(/^<pinned-user-instructions>/);
+    expect(result.pinnedAnchors).toEqual(["question 0 ".repeat(12).trim()]);
     expect(result.tokensAfter).toBeLessThan(result.tokensBefore);
     expect(result.messages[0]).toEqual(messages[0]);
     expect(result.messages[1].role).toBe("user");
@@ -118,11 +122,15 @@ describe("maybeCompact success path", () => {
     const lastUser = [...messages].reverse().find((m) => m.role === "user")!;
     expect(result.messages.map((m) => m.content)).toContain(lastUser.content);
     expect(s.append).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "compaction", summary: SNAPSHOT })
+      expect.objectContaining({
+        type: "compaction",
+        summary: result.summary,
+        pinnedAnchors: result.pinnedAnchors,
+      })
     );
     expect(h.emit).toHaveBeenCalledWith(
       "compaction_after",
-      expect.objectContaining({ summary: SNAPSHOT })
+      expect.objectContaining({ summary: result.summary })
     );
   });
 
@@ -130,13 +138,13 @@ describe("maybeCompact success path", () => {
     const provider = fakeProvider("first draft", "verified snapshot");
     const result = await maybeCompact(history(), config(provider));
     expect(provider.calls).toBe(2);
-    expect(result.summary).toBe("verified snapshot");
+    expect(result.summary).toContain("verified snapshot");
   });
 
   it("falls back to the first summary when verification fails", async () => {
     const provider = fakeProvider("first draft", new Error("verify down"));
     const result = await maybeCompact(history(), config(provider));
-    expect(result.summary).toBe("first draft");
+    expect(result.summary).toContain("first draft");
   });
 });
 
@@ -173,8 +181,11 @@ describe("maybeCompact fallback path", () => {
     const part = (toolMsg!.content as Array<{ type: string; content?: string }>).find(
       (p) => p.type === "tool_result"
     )!;
-    expect(part.content).toContain("[...truncated...]");
-    expect(part.content!.length).toBeLessThan(1000);
+    // Head 2000 + tail 500 survive with a single truncation marker between.
+    expect(part.content).toContain("[...truncated 2500 chars...]");
+    expect(part.content!.startsWith("x".repeat(2000))).toBe(true);
+    expect(part.content!.endsWith("x".repeat(500))).toBe(true);
+    expect(part.content!.length).toBeLessThan(3000);
     expect(h.emit).toHaveBeenCalledWith(
       "compaction_failed",
       expect.objectContaining({ reason: "summarizer_empty" })
