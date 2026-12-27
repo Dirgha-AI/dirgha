@@ -6,56 +6,11 @@
  */
 
 import type { SlashCommand } from "./types.js";
-import { DEEPSEEK_CATALOGUE } from "../../providers/deepseek-catalogue.js";
-import { ANTHROPIC_CATALOGUE } from "../../providers/anthropic-catalogue.js";
-import { OPENAI_CATALOGUE } from "../../providers/openai-catalogue.js";
-import { NIM_CATALOGUE } from "../../providers/nim-catalogue.js";
-import { XAI_CATALOGUE } from "../../providers/xai-catalogue.js";
-import { GEMINI_CATALOGUE } from "../../providers/gemini-catalogue.js";
-import { GROQ_CATALOGUE } from "../../providers/groq-catalogue.js";
-import { MISTRAL_CATALOGUE } from "../../providers/mistral-catalogue.js";
-import { COHERE_CATALOGUE } from "../../providers/cohere-catalogue.js";
-import { CEREBRAS_CATALOGUE } from "../../providers/cerebras-catalogue.js";
-import { TOGETHER_CATALOGUE } from "../../providers/together-catalogue.js";
-import { PERPLEXITY_CATALOGUE } from "../../providers/perplexity-catalogue.js";
-import type { ModelDescriptor } from "../../providers/catalogue.js";
+import {
+  PROVIDER_CATALOGUES,
+  PROVIDER_ENV as ENV_FOR_PROVIDER,
+} from "../../providers/catalogues.js";
 import { PRICES } from "../../intelligence/prices.js";
-
-const ENV_FOR_PROVIDER: Record<string, string> = {
-  anthropic: "ANTHROPIC_API_KEY",
-  openai: "OPENAI_API_KEY",
-  gemini: "GEMINI_API_KEY",
-  nvidia: "NVIDIA_API_KEY",
-  openrouter: "OPENROUTER_API_KEY",
-  deepseek: "DEEPSEEK_API_KEY",
-  mistral: "MISTRAL_API_KEY",
-  cohere: "COHERE_API_KEY",
-  cerebras: "CEREBRAS_API_KEY",
-  together: "TOGETHER_API_KEY",
-  perplexity: "PERPLEXITY_API_KEY",
-  xai: "XAI_API_KEY",
-  groq: "GROQ_API_KEY",
-  ollama: "",
-  llamacpp: "",
-};
-
-const PROVIDER_CATALOGUES: Array<{
-  provider: string;
-  models: ModelDescriptor[];
-}> = [
-  { provider: "anthropic", models: ANTHROPIC_CATALOGUE },
-  { provider: "openai", models: OPENAI_CATALOGUE },
-  { provider: "gemini", models: GEMINI_CATALOGUE },
-  { provider: "nvidia", models: NIM_CATALOGUE as unknown as ModelDescriptor[] },
-  { provider: "deepseek", models: DEEPSEEK_CATALOGUE },
-  { provider: "xai", models: XAI_CATALOGUE },
-  { provider: "groq", models: GROQ_CATALOGUE },
-  { provider: "mistral", models: MISTRAL_CATALOGUE },
-  { provider: "cohere", models: COHERE_CATALOGUE },
-  { provider: "cerebras", models: CEREBRAS_CATALOGUE },
-  { provider: "together", models: TOGETHER_CATALOGUE },
-  { provider: "perplexity", models: PERPLEXITY_CATALOGUE },
-];
 
 const RECOMMENDED = new Set<string>([
   "deepseek-ai/deepseek-v4-pro",

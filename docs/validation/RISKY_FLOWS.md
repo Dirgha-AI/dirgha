@@ -9,7 +9,7 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **242**
+- Scanned files: **243**
 - Risky flows: **129**
 - Dry-run covered: **11**
 - Accepted risk: **118** (96 from documented root defaults)

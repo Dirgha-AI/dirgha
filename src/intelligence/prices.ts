@@ -17,6 +17,8 @@ export interface PricePoint {
   supportsTools?: boolean;
   /** True if the model surfaces a separate "thinking" / reasoning channel. */
   supportsThinking?: boolean;
+  /** True if the model accepts image input. Absent means not known to. */
+  supportsVision?: boolean;
   /** Free-text family for grouping in the picker (`gpt`, `claude`, `kimi`, …). */
   family?: string;
   /** True when prices are estimates, not confirmed from the provider. */
@@ -488,6 +490,7 @@ export const PRICES: PricePoint[] = [
     model: "qwen/qwen3-vl-235b-a22b-instruct",
     inputPerM: 0.2,
     outputPerM: 0.88,
+    supportsVision: true,
   },
 
   // OpenRouter — Tencent
@@ -706,6 +709,7 @@ export const PRICES: PricePoint[] = [
     inputPerM: 2.5,
     outputPerM: 10,
     contextWindow: 256_000,
+    supportsVision: true,
     family: "cohere",
   },
   {
