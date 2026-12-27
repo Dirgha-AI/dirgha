@@ -102,7 +102,7 @@ export async function trackedSourcePatchDigest(
     "git",
     // Enumerating the validated tracked paths avoids re-including additions
     // through a broad parent pathspec; each was confirmed against the capture.
-    ["diff", "--binary", captureCommit, "--", ...trackedPaths],
+    ["diff", "--binary", captureCommit, "--", ...trackedPaths, outputExclusion],
     { cwd },
   );
   return createHash("sha256").update(patch).digest("hex");

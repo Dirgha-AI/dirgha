@@ -130,6 +130,85 @@ the divergences are documented limitations, not silent gaps.
   `source: "native-e2e-stub"`) remains simulated test evidence and is not a
   production receipt.
 
+## 7. Release dossier (`evidence.release/1`)
+
+- Code: `src/evidence/release-dossier.ts` (schema, trust store, signing) and
+  `src/evidence/release-verify.ts` (profile-driven offline verifier).
+- Record: `schema`, `releaseId`, `createdAt`, `subject { product, version,
+  commit }`, optional `source` (review diff ref + commits, tree digest,
+  attested source digest), `build` (provenance ref, image digest,
+  reproducibility), `policy` (id, version, digest, head, artifact ref),
+  `annexes[]` (id, kind, path, sha256, bytes), `approvals[]` (role, identity,
+  approvedAt), `deployment` (environment, target, deployer, deployedAt,
+  outcome), `sensitivity` (classification, personal-data/secrets flags,
+  manifest), `customerAcceptance`, `clauses` (`present` / `unknown` /
+  `not_applicable`), `chain` (ledger + checkpoint refs) and `signature
+  {alg:"Ed25519", kid, value}`.
+- Signature: Ed25519 over the RFC 8785 canonical payload (everything except
+  `signature`). Keys come from an out-of-band `evidence.trust-store/1` trust
+  store; key validity is checked at the caller-supplied verification time.
+- Verification: `dirgha evidence verify <dossier> --profile <profile.json>
+  --trust-store <trust.json>` reports `verified` (integrity: signature, key
+  validity, hashes/lengths, chain/checkpoint, expected bindings) and
+  `complete` (profile clauses/artifacts) separately, with `missing`,
+  `unknown` and `not_applicable` clauses kept apart. `legal_conformance` is
+  always `NOT_ASSESSED`; `trustedTime` is always `false`.
+- vs canonical: a dossier is an envelope over the canonical evidence layer,
+  not a replacement receipt. Its `chain` section binds a canonical ledger and
+  signed checkpoint; it does not grant permission or prove legal conformance.
+  Docs: `docs/evidence-release-dossier.md`.
+
+## 8. Trace-Safety G3 receipts and external anchor
+
+- Code: `src/evidence/deployment-receipt.ts`; folded into the dossier
+  verifier in `src/evidence/release-verify.ts`.
+- Records: `evidence.deployment/1` (release digest + instance/environment/
+  config digest/endpoints + observed deployment result), `evidence.rollback/1`
+  (observed rollback or safe-stop result linked to the release and optionally
+  to the deployment receipt digest) and `evidence.anchor/1` (signed external
+  anchor of the chain checkpoint head and release digest).
+- Verification: Ed25519 over RFC 8785 canonical JSON, trust-store key validity
+  at the verification time, clock-skew checks, observed-result predicates
+  (`observed`/`deployed`, `observed`/`succeeded`), anchor binding/truncation/
+  staleness/detachment. `legal_conformance` stays `NOT_ASSESSED`,
+  `trustedTime` stays `false`; a claimed qualified time source fails closed.
+- vs canonical: these are envelopes over the release dossier and its chain,
+  not replacement receipts; they do not prove authorized authority (G2) or
+  legal conformance. Docs: `docs/evidence-trace-safety-g3.md`.
+
+## 9. Authority layer (`evidence.authority-policy/1`, `evidence.authority-attestation/1`)
+
+- Code: `src/evidence/authority.ts` (policy/attestation schemas, signing, key
+  lifecycle state, authority evaluation) and `src/evidence/authority-verify.ts`
+  (pinned-root policy verification, attestation verification, release dossier
+  authority verification and combined release+authority verification).
+- Policy: `schema`, `policyId`, `version`, `issuedAt`, optional validity
+  window, `root { keyId, algorithm, fingerprint }` (no root key material),
+  `keys[]` (keyId, epoch, publicKeyPem, status, notBefore/notAfter,
+  revokedAt, rotation links), `roles[]` (allowed customer roles and workload
+  identities, `distinctFrom`, `requiresSignature`), `authorities[]` (subject,
+  workload identity, customer role, roles, bound key ids, valid-at window,
+  status/revocation) and `signature` by the pinned root key.
+- Attestation: `schema`, `attestationId`, `subject`, `role`,
+  `workloadIdentity`, `customerRole`, `subjectDigest`, `issuedAt`, `note?`
+  and `signature {alg:"Ed25519", kid, value}` over the canonical payload.
+- Verification: `dirgha evidence authority verify <attestation> --policy
+  <policy.json> --root <root.pem>` and `dirgha evidence authority
+  verify-dossier <dossier> --policy <policy.json> --root <root.pem>` emit
+  `evidence.authority-verification/1`; `dirgha evidence verify <dossier>
+  --profile <profile.json> --authority-policy <policy.json> --authority-root
+  <root.pem>` emits `evidence.release-authority-verification/1` combining
+  the G1 release report with the authority report. Combined mode also
+  accepts G3 `--anchor`, `--max-anchor-age-ms`, `--deployment` and
+  `--rollback` inputs and evaluates their signing keys at signing time. Key
+  validity is evaluated at each signature's signing time (historical trust);
+  a key or grant that is expired or revoked at verification time is a
+  warning, not a silent acceptance. `legal_conformance` is always
+  `NOT_ASSESSED`; `trustedTime` is always `false`.
+- vs canonical: the authority layer authorizes roles and key lifecycle; it
+  does not replace the canonical receipt or the release dossier envelope.
+  Docs: `docs/evidence-authority.md`.
+
 ## Known limitations (accepted, documented)
 
 1. Four verdict vocabularies coexist (`DENY` canonical, `REFUSE` in the

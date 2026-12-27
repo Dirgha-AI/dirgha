@@ -1,0 +1,38 @@
+{
+  "schema": "evidence.deployment/1",
+  "receiptId": "dep-fixture-2026-12-26",
+  "release": {
+    "releaseId": "rel-fixture-2026-12-26",
+    "releaseDigest": "sha256:13a36ee4dc3b9b3d586e4c9a8020f0d4f738a69257066531eac6001ab08b7c5a"
+  },
+  "instance": {
+    "instanceId": "inst-fixture-prod-01",
+    "environment": "fixture-staging",
+    "configDigest": "sha256:1698f5ea2ee33786bc1ca21bf417a5e16415d480d11f1436c9fe6de94019483e",
+    "endpoints": [
+      "https://fixture-prod-01.example.test",
+      "fixture-prod-01.internal.example.test"
+    ],
+    "region": "eu-central-1"
+  },
+  "deployer": {
+    "identity": "fixture-deployer@example.test",
+    "keyId": "release-signer-2026"
+  },
+  "startedAt": "2026-12-26T21:10:00Z",
+  "result": {
+    "status": "SUCCEEDED",
+    "observedAt": "2026-12-26T21:12:00Z",
+    "digest": "sha256:84f4d67e05bc2ac9be5b56d69a440d873ada1383a2f5509a20d6abaddcba8b19",
+    "observer": {
+      "identity": "fixture-observer@example.test",
+      "keyId": "release-signer-2026"
+    },
+    "detail": "fixture deployment observed healthy"
+  },
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "release-signer-2025",
+    "value": "BmlhzjmoJeSOXgKQoUrmSqb_E0UUgs9D48UpNd2MxDgMdyWlS-_oecgG05PhVBmFAmXCbfyAUf5-vgV3K5l1BA"
+  }
+}

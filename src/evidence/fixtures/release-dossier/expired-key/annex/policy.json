@@ -1,0 +1,10 @@
+{
+  "policyId": "fixture-policy",
+  "version": "1",
+  "rules": [
+    {
+      "id": "fixture-allow",
+      "decision": "ALLOW"
+    }
+  ]
+}

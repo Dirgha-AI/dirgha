@@ -576,12 +576,28 @@ test("the committed source patch is byte-identical to the capture's per-file pat
       .digest("hex"),
   );
   assert.equal(calls.at(-1).args[1], "--binary");
-  assert.equal(calls.at(-1).args.at(-1), "desktop/removed.txt");
+  assert.equal(calls.at(-1).args.filter((arg) => arg === "desktop/removed.txt").length, 1);
   assert.equal(calls.at(-1).args.includes("desktop/example.txt"), false);
   await assert.rejects(
     trackedSourcePatchDigest("a".repeat(40), [], { execute }),
     /lacks a recorded source digest/i,
   );
+
+  calls.length = 0;
+  const cleanDigest = await trackedSourcePatchDigest("a".repeat(40), [], {
+    execute: async (command, args) => {
+      calls.push({ command, args });
+      if (args.includes("--name-status")) return { stdout: "" };
+      if (args[0] === "diff" && args.includes("--binary")) return { stdout: "" };
+      throw new Error(`Unexpected Git request: ${args.join(" ")}`);
+    },
+  });
+  assert.equal(
+    cleanDigest,
+    createHash("sha256").update("").digest("hex"),
+    "A clean capture tip retains its empty tracked patch after artifact commit",
+  );
+  assert.equal(calls.at(-1).args.at(-1), ":(exclude)docs/evidence/keyboard/round4");
 });
 
 test("report integrity requires unique sources, screenshots and one consumer per focus comparison", () => {

@@ -1,0 +1,15 @@
+{
+  "schema": "evidence.authority-attestation/1",
+  "attestationId": "att-valid-issue-authority",
+  "subject": "erin@example.test",
+  "role": "issue_authority",
+  "workloadIdentity": "spiffe://acme/security/advisory",
+  "customerRole": "security_lead",
+  "subjectDigest": "sha256:a7be4f99db899064807940bc28c1ac47c686c61690ce544e52268035f9a3cd5c",
+  "issuedAt": "2026-12-26T20:00:00Z",
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "erin-issue-1",
+    "value": "iIRjgsimLg5pF6xkC-pbnHA0Ye_uDAx5lTaZI-WY760LJtwWRKBgv9vY0R1mSxpHTqHd1ctXOTg3JYQFIBjuCA"
+  }
+}

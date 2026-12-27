@@ -4,6 +4,97 @@
 
 ### Added
 
+- **Trace-Safety G3: deployed-instance receipt, rollback/kill receipt and signed externally anchored head.**
+  `src/evidence/deployment-receipt.ts` adds three Ed25519-signed envelopes
+  over RFC 8785 canonical JSON: `evidence.deployment/1` binds the exact
+  release dossier digest to the environment, configuration digest, instance
+  id and endpoint identifiers plus the observed deployment result
+  (`SUCCEEDED`, `FAILED` or `PENDING`); `evidence.rollback/1` records an
+  observed rollback or safe-stop (kill) result linked to the release and
+  optionally to the deployment receipt digest, with `observed` and
+  `succeeded` predicates that never treat `PENDING` or `FAILED` as success;
+  and `evidence.anchor/1` is a separately supplied external anchor of the
+  chain checkpoint head (count, head/chain digests, checkpoint digest) and
+  release digest, signed by a distinct anchor-authority key in the fixtures.
+  `src/evidence/release-verify.ts` folds optional `--anchor`, `--deployment`
+  and `--rollback` inputs into the `evidence.release-verification/1` report
+  (`truncationResistant`, `anchor`, `deployment`, `rollback`, and the
+  `chain.anchor`, `deployment.instance`, `deployment.observed` and
+  `rollback.observed` clauses): a ledger and checkpoint truncated and
+  re-signed together fail against the external anchor with `complete=false`;
+  a missing anchor is reported as not truncation-resistant; a stale anchor
+  (predating the checkpoint or older than `maxAnchorAgeMs`), an anchor stored
+  inside the dossier package, a wrong release digest, a missing instance id,
+  a tampered envelope and a claimed trusted time source all fail closed.
+  `legal_conformance` stays `NOT_ASSESSED` and `trustedTime` stays `false`.
+  `dirgha evidence verify` gains `--anchor`, `--deployment` and `--rollback`
+  (exit 0 verified and complete, 1 verification or completeness failure, 2
+  invalid input). Deterministic fixtures live under
+  `src/evidence/fixtures/trace-safety-g3/`; tests are in
+  `src/evidence/__tests__/deployment-receipt.test.ts` and
+  `src/cli/subcommands/__tests__/evidence-g3.test.ts`; docs are in
+  `docs/evidence-trace-safety-g3.md`.
+- **G2 authority layer: roles, authority grants, key lifecycle and historical trust.**
+  `src/evidence/authority.ts` defines `evidence.authority-policy/1` (roles
+  `author`, `reviewer`, `approver`, `deployer`, `customer`,
+  `issue_authority`; role definitions with allowed customer roles, workload
+  identities, `requiresSignature` and four-eyes `distinctFrom`; authority
+  grants binding subject, workload identity, customer role, roles, key ids and
+  a valid-at window; key records with epochs, validity windows, revocation
+  and reciprocal rotation links) and `evidence.authority-attestation/1`
+  signed statements binding a subject, role, workload identity, customer role,
+  payload digest and signing time. The policy is signed by a root key pinned
+  out of band (public key PEM and/or fingerprint); it carries no root key
+  material, so an attacker-rooted replacement fails. `src/evidence/authority-verify.ts`
+  verifies the pinned root, policy signature, key lifecycle and historical
+  trust at each signature's signing time (dossier `createdAt`, checkpoint
+  `createdAt`, canonical ledger receipt `issuedAt`, deployment receipt
+  `startedAt`, rollback receipt `requestedAt`, anchor `issuedAt`, approval
+  `approvedAt`, attestation `issuedAt`), role/authority grants,
+  workload/customer-role bindings,
+  four-eyes separation and deployment deployer authority; a key or grant that
+  is expired or revoked at verification time but was valid at signing time is
+  reported as a warning, and a failed key id is never retried against another
+  key. `dirgha evidence authority verify <attestation> --policy <policy.json>
+  --root <root.pem> [--now <RFC3339>] [--subject-digest <sha256:...>]` and
+  `dirgha evidence authority verify-dossier <dossier> --policy <policy.json>
+  --root <root.pem>` emit `evidence.authority-verification/1`;
+  `dirgha evidence verify <dossier> --profile <profile.json>
+  --authority-policy <policy.json> --authority-root <root.pem>` emits
+  `evidence.release-authority-verification/1` and checks release integrity,
+  completeness and authority together. Deterministic fixtures live under
+  `src/evidence/fixtures/authority/`; tests are in
+  `src/evidence/__tests__/authority.test.ts` and
+  `src/cli/subcommands/__tests__/evidence-authority.test.ts`; docs are in
+  `docs/evidence-authority.md`. `legal_conformance` remains
+  `NOT_ASSESSED` and `trustedTime` remains `false`.
+
+- **`evidence.release/1` signed release dossier and profile-driven offline completeness verifier.**
+  `src/evidence/release-dossier.ts` defines the `evidence.release/1` envelope
+  binding the exact source review diff and commit, build provenance and image
+  digest, test/scan/SBOM annex refs, policy digest/head, approver/deployment/
+  outcome identities, sensitivity manifest, customer acceptance, clause
+  declarations and a canonical ledger/checkpoint chain, signed with Ed25519
+  over RFC 8785 canonical JSON and verified against an out-of-band
+  `evidence.trust-store/1` trust store with key validity at the verification
+  time. `src/evidence/release-verify.ts` verifies signatures, hashes, byte
+  lengths, chain/checkpoint coverage, sensitivity coverage and profile
+  `expected` bindings, and evaluates an `evidence.release-profile/1` profile
+  into a report where `verified` and `complete` are separate fields and
+  `missing`, `unknown` and `not_applicable` clauses are reported separately;
+  `legal_conformance` is always `NOT_ASSESSED` and `trustedTime` is always
+  `false`. `dirgha evidence verify <dossier> --profile <profile.json>
+  --trust-store <trust.json> [--now <RFC3339>] [--out <report.json>] [--text]`
+  adds the offline CLI mode (exit 0 verified and complete, 1 verification or
+  completeness failure, 2 invalid input) without changing the legacy bundle
+  verify path. Deterministic fixtures under `src/evidence/fixtures/release-dossier/`
+  cover valid, wrong-policy, wrong-image, missing-clause, unknown-key,
+  expired-key, tamper-edit, tamper-annex, tamper-reorder and tamper-truncate
+  cases; tests are in `src/evidence/__tests__/release-dossier.test.ts` and
+  `src/cli/subcommands/__tests__/evidence-release.test.ts`; docs are in
+  `docs/evidence-release-dossier.md`. No legal conformance, certification or
+  trusted time is claimed.
+
 - **Desktop keyboard and target-size browser evidence.** The desktop evidence
   harness drives the real `App` in Chromium through native keyboard input,
   measures effective target geometry and focus paint, and writes a reproducible
@@ -236,6 +327,28 @@
   workflow wiring) and the update-policy tests.
 
 ### Fixed
+
+- **Trace-Safety G3 review follow-up: pin receipt instance fields, honest binding details and anchor detachment hardening.**
+  The dossier verifier now pins the deployed-instance receipt's environment to
+  `dossier.deployment.environment` when the dossier declares a deployment, and
+  pins a rollback/safe-stop receipt's instance id and environment to the
+  supplied deployment receipt (or the dossier environment when only the
+  rollback receipt is supplied), so a rollback for a different instance or
+  environment fails `rollback.instance_id`/`rollback.environment` and no
+  longer satisfies `rollback.observed` or `complete: true`. Instance,
+  environment and config-digest checks now say when no expected value was
+  supplied to pin against instead of reporting a binding that was never
+  checked. `anchor.detached` warns (not passes) when `anchorPath`/`dossierDir`
+  are not both supplied, and resolves real paths when the files exist so a
+  symlink outside the package pointing inside fails. Declared actor keyIds
+  (`deployer`, `observer`, `requestedBy`, `signer`) are compared with
+  `signature.kid` and a mismatch is a warning. `dirgha evidence verify` gains
+  `--max-anchor-age-ms <ms>` for anchor freshness; the standalone anchor
+  report names a missing checkpoint clearly and notes when the checkpoint
+  `createdAt` stale comparison was skipped; rollback result statuses validate
+  against `ROLLBACK_RESULT_STATUSES`. Fixtures, tests and
+  `docs/evidence-trace-safety-g3.md` updated; `legal_conformance` stays
+  `NOT_ASSESSED` and `trustedTime` stays `false`.
 
 - **Desktop workspace regions no longer reference a hidden Threads heading.**
   Management destinations use a localised `Workspace` accessible name when

@@ -69,7 +69,10 @@ same committed source is relocated into a detached checkout; the absolute
 checkout prefix is not part of screenshot identity. After commit, newly added
 source files remain covered by their recorded byte digests; the verifier does
 not include them in the captured patch.
-Subsequent source or artifact edits fail the check. The exit status is nonzero
+The source invocation excludes the entire evidence output on both sides of its
+Git comparison, so a report committed after the capture cannot become an
+unbound application source at read-only verification. Subsequent source or
+artifact edits outside that report-and-screenshot directory fail the check.
 on a failed report, altered evidence or an unsupported report format. It does
 not alter the committed report's original capture claims.
 

@@ -1,0 +1,15 @@
+{
+  "schema": "evidence.authority-attestation/1",
+  "attestationId": "att-revoked-key",
+  "subject": "dave@example.test",
+  "role": "reviewer",
+  "workloadIdentity": "spiffe://acme/security/reviewer",
+  "customerRole": "security_reviewer",
+  "subjectDigest": "sha256:242e2056a9c89b5d59fa9a3e4d82d77df290828c163168d7547456222d2883ba",
+  "issuedAt": "2026-12-21T00:00:00Z",
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "dave-reviewer-2",
+    "value": "bUm5kCBTpWqr_m3VF36VN2aLFFYBK1WTxrOH4VEF9-ZnzB3oxgUiB-ZvFjrIL0QXnDAUbI1mC3xcDzmfFF-VBA"
+  }
+}
