@@ -7,7 +7,7 @@ Report vulnerabilities privately to:
 - **Salik Shah:** `hello@dirgha.ai`
 - **Sabin Ranjit:** external security contributor
 
-Our response targets are acknowledgement within **48 hours** and a remediation status update within **14 days**. Patch, CVE, and CSAF timing depends on severity, reproducibility, and maintainer capacity; no fixed publication deadline is guaranteed.
+Our response targets are acknowledgement within 48 hours and a remediation status update within 14 days. Patch, CVE, and CSAF timing depends on severity, reproducibility, and maintainer capacity; no fixed publication deadline is guaranteed.
 
 ## 2. Cryptographic & Runtime Security Invariants
 
