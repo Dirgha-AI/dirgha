@@ -230,6 +230,14 @@ const VALUE_FLAGS = new Set<string>([
   "vram",
   "wait",
   "workspace",
+  // dirgha eval bench: suite selection, task limit, sandbox placement and the
+  // SWE-bench test command / clone cache.
+  "limit",
+  "repo-cache",
+  "sandbox-parent",
+  "suite",
+  "task-timeout-ms",
+  "test-command",
 ]);
 
 /**
