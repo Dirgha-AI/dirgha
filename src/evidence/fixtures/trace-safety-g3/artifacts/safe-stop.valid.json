@@ -1,0 +1,37 @@
+{
+  "schema": "evidence.rollback/1",
+  "receiptId": "ss-fixture-2026-12-26",
+  "action": "safe-stop",
+  "release": {
+    "releaseId": "rel-fixture-2026-12-26",
+    "releaseDigest": "sha256:13a36ee4dc3b9b3d586e4c9a8020f0d4f738a69257066531eac6001ab08b7c5a"
+  },
+  "instance": {
+    "instanceId": "inst-fixture-prod-01",
+    "environment": "fixture-production",
+    "endpoints": [
+      "https://fixture-prod-01.example.test"
+    ]
+  },
+  "deploymentReceiptDigest": "sha256:700e839be7495ab5f3a5bd5461cd31a8b8b1c41e88f9f280a8040bd5b6bc708a",
+  "requestedBy": {
+    "identity": "fixture-deployer@example.test",
+    "keyId": "release-signer-2026"
+  },
+  "requestedAt": "2026-12-26T21:22:00Z",
+  "result": {
+    "status": "SUCCEEDED",
+    "observedAt": "2026-12-26T21:22:30Z",
+    "digest": "sha256:61573be9b8f7bc104a38e7a11d81172f9625a6cc59400c0c01d91e1c5b184406",
+    "observer": {
+      "identity": "fixture-observer@example.test",
+      "keyId": "release-signer-2026"
+    },
+    "detail": "fixture safe-stop observed"
+  },
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "release-signer-2026",
+    "value": "Hd_Gw5w2DfEXcBdD0XGN_6PD7BjyPD6VivVaCt0VKfxe8Ua9V2EAVdMMjbqaS18faM7lzTYFeg0TkrOIQQxvBw"
+  }
+}

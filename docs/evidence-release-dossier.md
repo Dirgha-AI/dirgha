@@ -224,9 +224,11 @@ escaping.
   This slice checks key validity at the caller-supplied verification time and
   binds approver/deployer identities as signed fields; it does not prove that
   an identity was authorized for its role.
-- **G3 (separate work):** deployed-instance/rollback/kill receipt and a
-  signed externally anchored head. This slice verifies the supplied ledger and
-  checkpoint offline; it does not prove that a checkpoint is the latest one or
-  that an external anchor exists.
+- **G3:** deployed-instance/rollback/kill receipts and a signed externally
+  anchored head are implemented in `docs/evidence-trace-safety-g3.md`
+  (`evidence.deployment/1`, `evidence.rollback/1`, `evidence.anchor/1` and the
+  `--anchor`, `--deployment`, `--rollback` flags). Without an anchor the
+  report records `truncationResistant: false`; a standalone checkpoint is not
+  truncation-resistant.
 - No legal conformance, certification, CE marking, WORM storage or trusted
   time is claimed or implied.

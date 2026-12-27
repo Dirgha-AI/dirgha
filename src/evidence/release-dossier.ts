@@ -282,16 +282,16 @@ const SHA256_RE = /^sha256:[a-f0-9]{64}$/;
 const COMMIT_RE = /^[a-f0-9]{40}$/;
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function checkObject(value: unknown, locator: string): Record<string, unknown> {
+export function checkObject(value: unknown, locator: string): Record<string, unknown> {
   if (!isRecord(value)) throw new ReleaseInputError(`${locator} must be an object`);
   return value;
 }
 
-function checkFields(
+export function checkFields(
   obj: Record<string, unknown>,
   required: readonly string[],
   optional: readonly string[],
@@ -323,7 +323,7 @@ function hasLoneSurrogate(value: string): boolean {
   return false;
 }
 
-function checkString(value: unknown, locator: string): string {
+export function checkString(value: unknown, locator: string): string {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw new ReleaseInputError(`${locator} must be a non-empty string`);
   }
@@ -333,14 +333,14 @@ function checkString(value: unknown, locator: string): string {
   return value;
 }
 
-function checkDigest(value: unknown, locator: string): string {
+export function checkDigest(value: unknown, locator: string): string {
   if (typeof value !== "string" || !SHA256_RE.test(value)) {
     throw new ReleaseInputError(`${locator} must be a sha256:<64 hex> digest`);
   }
   return value;
 }
 
-function checkTimestamp(value: unknown, locator: string): string {
+export function checkTimestamp(value: unknown, locator: string): string {
   if (typeof value !== "string" || parseTimestampMicros(value) === null) {
     throw new ReleaseInputError(`${locator} must be an RFC 3339 timestamp`);
   }
@@ -376,11 +376,11 @@ function checkPath(value: unknown, locator: string): string {
   return value;
 }
 
-function checkOptionalString(obj: Record<string, unknown>, key: string, locator: string): void {
+export function checkOptionalString(obj: Record<string, unknown>, key: string, locator: string): void {
   if (key in obj) checkString(obj[key], `${locator}.${key}`);
 }
 
-function checkOptionalTimestamp(obj: Record<string, unknown>, key: string, locator: string): void {
+export function checkOptionalTimestamp(obj: Record<string, unknown>, key: string, locator: string): void {
   if (key in obj) checkTimestamp(obj[key], `${locator}.${key}`);
 }
 
@@ -404,7 +404,7 @@ function checkArtifactRef(
   return obj;
 }
 
-function checkEnum<T extends string>(
+export function checkEnum<T extends string>(
   value: unknown,
   allowed: readonly T[],
   locator: string,
@@ -415,7 +415,7 @@ function checkEnum<T extends string>(
   return value as T;
 }
 
-function checkStringArray(value: unknown, locator: string): string[] {
+export function checkStringArray(value: unknown, locator: string): string[] {
   if (!Array.isArray(value)) throw new ReleaseInputError(`${locator} must be an array`);
   const seen = new Set<string>();
   for (let index = 0; index < value.length; index += 1) {

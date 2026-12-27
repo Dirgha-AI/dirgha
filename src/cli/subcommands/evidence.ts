@@ -39,11 +39,16 @@ Commands:
       Verify a bundle file, or every local receipt when --in is omitted.
       A trusted public key is required.
   verify <dossier> --profile <profile.json> --trust-store <trust.json>
-         [--now <RFC3339>] [--out <report.json>] [--text]
+         [--anchor <anchor.json>] [--deployment <receipt.json>]
+         [--rollback <receipt.json>] [--now <RFC3339>] [--out <report.json>] [--text]
       Verify an evidence.release/1 release dossier offline against a profile.
       Reports verified and complete separately; legal_conformance is always
-      NOT_ASSESSED. Exit 0 verified and complete, 1 verification or
-      completeness failure, 2 invalid input.
+      NOT_ASSESSED. Optional G3 inputs: --anchor verifies an evidence.anchor/1
+      external anchor against the chain checkpoint and release digest (without
+      it the report is not truncation-resistant); --deployment verifies an
+      evidence.deployment/1 deployed-instance receipt; --rollback verifies an
+      evidence.rollback/1 rollback or safe-stop receipt. Exit 0 verified and
+      complete, 1 verification or completeness failure, 2 invalid input.
   path
       Print the local evidence ledger path.
 
@@ -53,6 +58,10 @@ Options:
   --key <path>          Trusted Ed25519 public key PEM for bundle verification.
   --profile <path>      Release profile JSON (evidence.release-profile/1).
   --trust-store <path>  Trust store JSON (evidence.trust-store/1) for release dossiers.
+  --anchor <path>       External anchor JSON (evidence.anchor/1), supplied separately
+                        from the dossier package.
+  --deployment <path>   Deployed-instance receipt JSON (evidence.deployment/1).
+  --rollback <path>     Rollback or safe-stop receipt JSON (evidence.rollback/1).
   --now <RFC3339>       Verification time for release dossiers (not trusted time).
   --format <fmt>        Export format, or input format for verify --in (json or jsonl).
   --text                Print the release verification report as escaped text.
@@ -70,6 +79,9 @@ interface ParsedArgs {
   readonly key?: string;
   readonly profile?: string;
   readonly trustStore?: string;
+  readonly anchor?: string;
+  readonly deployment?: string;
+  readonly rollback?: string;
   readonly now?: string;
   readonly format?: EvidenceFormat;
   readonly text: boolean;
@@ -84,6 +96,9 @@ function parseArgs(argv: string[]): ParsedArgs {
   let key: string | undefined;
   let profile: string | undefined;
   let trustStore: string | undefined;
+  let anchor: string | undefined;
+  let deployment: string | undefined;
+  let rollback: string | undefined;
   let now: string | undefined;
   let format: EvidenceFormat | undefined;
   let text = false;
@@ -91,7 +106,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]!;
     if (argument === "--help" || argument === "-h") {
-      return { command: "help", positional, out, input, key, profile, trustStore, now, format, text, errors };
+      return { command: "help", positional, out, input, key, profile, trustStore, anchor, deployment, rollback, now, format, text, errors };
     }
     if (argument === "--json") continue;
     if (argument === "--text") {
@@ -123,6 +138,21 @@ function parseArgs(argv: string[]): ParsedArgs {
       if (!trustStore) errors.push("--trust-store requires a path");
       continue;
     }
+    if (argument === "--anchor") {
+      anchor = argv[++index];
+      if (!anchor) errors.push("--anchor requires a path");
+      continue;
+    }
+    if (argument === "--deployment") {
+      deployment = argv[++index];
+      if (!deployment) errors.push("--deployment requires a path");
+      continue;
+    }
+    if (argument === "--rollback") {
+      rollback = argv[++index];
+      if (!rollback) errors.push("--rollback requires a path");
+      continue;
+    }
     if (argument === "--now") {
       now = argv[++index];
       if (!now) errors.push("--now requires an RFC 3339 timestamp");
@@ -142,7 +172,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     else if (positional === undefined) positional = argument;
     else errors.push(`unexpected argument: ${argument}`);
   }
-  return { command, positional, out, input, key, profile, trustStore, now, format, text, errors };
+  return { command, positional, out, input, key, profile, trustStore, anchor, deployment, rollback, now, format, text, errors };
 }
 
 async function loadPublicKey(path: string): Promise<KeyObject> {
@@ -218,6 +248,9 @@ export const evidenceSubcommand: Subcommand = {
           parsed.profile !== undefined ||
           parsed.positional !== undefined ||
           parsed.trustStore !== undefined ||
+          parsed.anchor !== undefined ||
+          parsed.deployment !== undefined ||
+          parsed.rollback !== undefined ||
           parsed.now !== undefined;
         if (releaseMode) {
           if (parsed.key) {
@@ -246,6 +279,15 @@ export const evidenceSubcommand: Subcommand = {
           const dossierPackage = await readDossierPackage(dossierPath);
           const profileData = await readJsonFile(parsed.profile, "profile");
           const trustStoreData = await readJsonFile(parsed.trustStore, "trust store");
+          const anchorData = parsed.anchor
+            ? await readJsonFile(parsed.anchor, "anchor")
+            : undefined;
+          const deploymentData = parsed.deployment
+            ? await readJsonFile(parsed.deployment, "deployment receipt")
+            : undefined;
+          const rollbackData = parsed.rollback
+            ? await readJsonFile(parsed.rollback, "rollback receipt")
+            : undefined;
           const report = await verifyReleaseDossier(
             dossierPackage.data,
             profileData,
@@ -254,6 +296,10 @@ export const evidenceSubcommand: Subcommand = {
               dossierDir: dossierPackage.dir,
               dossierPath: dossierPackage.displayPath,
               now: parsed.now,
+              anchor: anchorData,
+              anchorPath: parsed.anchor,
+              deployment: deploymentData,
+              rollback: rollbackData,
             },
           );
           const output = parsed.text
