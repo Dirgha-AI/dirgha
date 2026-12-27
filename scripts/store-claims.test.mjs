@@ -88,6 +88,7 @@ test("planted Postgres and HA claims fail", (t) => {
       "Leader election keeps the billing scheduler on one replica.",
       "Database failover is automatic.",
       "Set replicaCount: 3 for production.",
+      "deploy/helm is the path to multiple replicas.",
     ].join("\n"),
   });
   const result = checkStoreClaims({ root, today: "2026-12-27" });
@@ -101,6 +102,7 @@ test("planted Postgres and HA claims fail", (t) => {
   assert.ok(found.includes("ha-claim@docs/guide.md:2"), found.join("\n"));
   assert.ok(found.includes("ha-claim@docs/guide.md:3"), found.join("\n"));
   assert.ok(found.includes("ha-claim@docs/guide.md:4"), found.join("\n"));
+  assert.ok(found.includes("ha-claim@docs/guide.md:5"), found.join("\n"));
   const cli = runCli(root);
   assert.equal(cli.status, 1, cli.stdout + cli.stderr);
 });

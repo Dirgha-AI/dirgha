@@ -100,6 +100,7 @@ const HA_PATTERNS = [
   { name: "HA", regex: /\bHA\b/ },
   { name: "leader-election", regex: /\bleader election\b/i },
   { name: "multi-replica", regex: /\bmulti-replica\b/i },
+  { name: "multiple-replicas", regex: /\bmultiple replicas\b/i },
   { name: "active-active", regex: /\bactive-active\b/i },
   { name: "standby", regex: /\bstandby\b/i },
   { name: "zero-downtime", regex: /\bzero[- ]downtime\b/i },

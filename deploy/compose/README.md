@@ -157,7 +157,9 @@ this file builds `dirgha/control-plane:local`.
 
 - **One host, no HA.** One replica, one SQLite writer, no failover and no leader
   election. If the host is lost, the deployment is down until the volume is
-  restored somewhere else. `deploy/helm/` is the path to multiple replicas.
+  restored somewhere else. `deploy/helm/` runs one replica on SQLite too;
+  multiple replicas need the Postgres HA design
+  (`docs/design/store-ha-design.md`, not implemented).
 - **Plain HTTP on `:4100`.** `4100` is published on all host interfaces with no
   TLS and no authentication on the health routes. Put a reverse proxy (Caddy,
   nginx, Traefik) in front to terminate TLS, and when you do: set
