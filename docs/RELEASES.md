@@ -14,10 +14,12 @@ instead of creating parallel product release trains.
   minor for backward-compatible features, major for breaking changes.
 - **One install path:** `npm install -g @dirgha/code` (Node.js 22+). Module
   install hints live in the manifest and in [`docs/MODULES.md`](MODULES.md).
-- **Separate modules install from their own package:** `npm install -g
-  @dirgha/arniko` (Dirgha Scan), `pip install lokahi` (Dirgha Guard) and `pip
-  install dirgha-savvy` (Dirgha Computer Use). `dirgha modules` detects them;
-  Dirgha does not auto-install or start them.
+- **Separate modules install from their own package:** `pip install lokahi`
+  (Dirgha Guard) and `pip install dirgha-savvy` (Dirgha Computer Use);
+  `@dirgha/arniko` 0.3.0 (Dirgha Scan) is prepared with the npm publish
+  pending — until it publishes, install it from source
+  (`github.com/Dirgha-AI/arniko`, `pnpm link --global`). `dirgha modules`
+  detects them; Dirgha does not auto-install or start them.
 - **Changelog:** every release adds a dated `## [X.Y.Z] - YYYY-MM-DD` section
   at the top of [`CHANGELOG.md`](../CHANGELOG.md); unreleased work is collected
   under `## [Unreleased]` until the version bump.
@@ -62,6 +64,7 @@ and `verifiedAt`:
    [`docs/compatibility/README.md`](compatibility/README.md).
 4. Run the targeted gates:
    - `npm run modules:check`
+   - `npm run release:truth` (version, manifest, naming and security-pack pointers)
    - `npm run test:modules`
    - `npx tsc --noEmit -p tsconfig.json`
    - `npm run test:conformance`

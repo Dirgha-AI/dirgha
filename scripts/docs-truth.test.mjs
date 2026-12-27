@@ -142,6 +142,42 @@ test("allowlist suppresses a claim, reports stale and expired entries", (t) => {
   assert.equal(result.allowed.length, 1);
 });
 
+test("allowlist never suppresses a version, tag, link or marker finding", (t) => {
+  const root = makeRepo(
+    t,
+    {
+      "README.md": [
+        "Shipping is production-ready. <!-- claim: version=0.0.1 -->",
+        "See [the missing guide](docs/missing.md).",
+      ].join("\n"),
+    },
+    {
+      allowlist: [
+        { file: "README.md", contains: "production-ready", reason: "forward-looking" },
+        { file: "README.md", contains: "missing guide", reason: "would hide a dead link" },
+      ],
+    },
+  );
+  const result = checkDocs({ root, today: "2026-12-19", useGit: false });
+  assert.deepEqual(kinds(result), [
+    "version@README.md:1",
+    "link@README.md:2",
+    "allowlist-stale@README.md:0",
+  ]);
+  assert.equal(result.allowed.length, 1);
+});
+
+test("an allowlist entry that only matches a non-qualitative finding is stale", (t) => {
+  const root = makeRepo(
+    t,
+    { "README.md": "<!-- claim: version=0.0.1 -->\n" },
+    { allowlist: [{ file: "README.md", contains: "claim: version", reason: "cannot hide a version" }] },
+  );
+  const result = checkDocs({ root, today: "2026-12-19", useGit: false });
+  assert.deepEqual(kinds(result), ["version@README.md:1", "allowlist-stale@README.md:0"]);
+  assert.equal(result.allowed.length, 0);
+});
+
 test("fenced code blocks are not claims", (t) => {
   const root = makeRepo(t, {
     "README.md": [

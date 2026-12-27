@@ -1,5 +1,7 @@
 # Rust conversion — phase-1 plan for hot runtime primitives
 
+<!-- evidence: desktop/src/rpc/contract-inventory.test.ts src/receipts/__tests__/approval-s2-vectors.test.ts src/receipts/__tests__/chain-vectors.test.ts -->
+
 **Date:** 21 December 2026 · **Scope:** as-built plan grounded in this worktree.
 Every existing path cited below was checked in this worktree; planned artifacts are
 marked **planned** and shown in fenced blocks so they are not mistaken for shipped files.

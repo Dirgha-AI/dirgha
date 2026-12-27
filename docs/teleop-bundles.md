@@ -1,5 +1,7 @@
 # Teleop bundles — provenance format and verifier (M1, lab)
 
+<!-- evidence: src/safety/__tests__/teleop-verifier.test.ts -->
+
 `dirgha teleop verify <bundle>` answers one question about a robot demo:
 **can this bundle prove, offline, who captured it and what control mode its
 signed telemetry claims?** It never answers "was the robot really

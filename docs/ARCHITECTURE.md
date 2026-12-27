@@ -1,5 +1,7 @@
 # Architecture
 
+<!-- evidence: desktop/src/rpc/contract-inventory.test.ts -->
+
 Dirgha is a local-first execution harness for coding agents and physical-AI
 workflows: one governed action path — provider call, tool call, policy verdict,
 approval, receipt — reachable from five surfaces that share the same policy

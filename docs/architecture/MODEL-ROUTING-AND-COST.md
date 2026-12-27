@@ -1,5 +1,7 @@
 # Mid-task model switching, role models and per-step cost ledger
 
+<!-- evidence: src/intelligence/__tests__/av3-model-routing.test.ts src/gateway/__tests__/model-routing.test.ts -->
+
 Status: implemented slice (AV3). This page documents the contracts, the call
 sites that honour per-role models, and the honest limits.
 

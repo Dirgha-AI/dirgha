@@ -1,5 +1,7 @@
 # Stacked pull requests, guided review, bounded autofix and ship
 
+<!-- evidence: src/pr/__tests__/review.test.ts -->
+
 The `dirgha pr` command and `src/pr/` module add the pull-request loop on top
 of the injectable git/forge helpers in `src/git/`: stacked pull requests,
 guided review, a bounded autofix loop, a one-command ship flow and a

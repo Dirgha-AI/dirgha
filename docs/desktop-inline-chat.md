@@ -1,5 +1,7 @@
 # Desktop inline editor chat
 
+<!-- evidence: desktop/src/features/workbench/inlineChat/InlineChatHost.test.tsx -->
+
 Inline editor chat in the desktop workbench: select a range (or place the
 cursor), press the inline-chat chord (`Ctrl/Cmd+K` by default), describe the
 edit, and watch a proposal stream in as a line diff. Nothing touches the

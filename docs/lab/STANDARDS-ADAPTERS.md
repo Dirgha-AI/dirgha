@@ -1,5 +1,7 @@
 # Standards-shaped import adapters
 
+<!-- evidence: packages/lab-sdk/tests/standards.test.ts -->
+
 The adapters in `packages/lab-sdk/src/standards/` read JSON fixtures *shaped
 like* common lab-automation data standards and map them into the canonical
 Dirgha Lab protocol model (`dirgha.lab.protocol/1` from `lab-contracts`).

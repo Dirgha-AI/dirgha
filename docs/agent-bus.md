@@ -1,5 +1,7 @@
 # Inter-session agent bus
 
+<!-- evidence: src/__tests__/agent-a2a.test.ts src/__tests__/agent-mailbox.test.ts src/__tests__/fleet-dag-ask.test.ts -->
+
 `dirgha agent` lets two running sessions leave each other a durable message.
 It is one SQLite table in the store every session already uses, and a
 three-verb CLI over it. There is no daemon, no listening port and no cloud

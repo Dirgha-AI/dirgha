@@ -1,5 +1,7 @@
 # Eval harness
 
+<!-- evidence: src/cli/subcommands/__tests__/eval.test.ts -->
+
 `src/eval/` is the measurement layer for agent changes. It loads task suites
 from strict JSON manifests, runs them sequentially with token, cost and
 wall-clock budgets, records a trajectory per task, persists trajectories as

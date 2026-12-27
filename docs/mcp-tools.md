@@ -1,5 +1,7 @@
 # MCP tools
 
+<!-- evidence: src/cli/subcommands/__tests__/mcp.test.ts -->
+
 `dirgha-native-host --mcp` serves these tools over stdio. This page is generated from the binary's own `tools/list` reply, so it matches the code.
 
 Every call passes through the safety gate. Tools whose description starts with **Demo:** do not call real models, vendors or services, and their responses include `"simulated": true`.
