@@ -8,6 +8,7 @@ import {
   runVoiceSlash,
   type VoiceSlashDeps,
 } from "../../cli/slash/voice.js";
+import { createMemorySpeechPackStore } from "../speech-packs.js";
 
 const WAV = new Uint8Array(44 + 3200);
 {
@@ -175,6 +176,32 @@ describe("/voice slash command", () => {
     expect(devices).toContain("hw:0,0");
     const help = await runVoiceSlash(["--help"], ctx, { env: {} });
     expect(help).toContain("usage:");
+  });
+
+  it("installs and removes speech packs through /voice without --packs", async () => {
+    const { ctx } = makeCtx();
+    const store = createMemorySpeechPackStore();
+    const tampered = await runVoiceSlash(["--install-pack", "streaming-zipformer-en-20m-mobile"], ctx, {
+      env: {},
+      platform: "linux",
+      speechPackStore: store,
+      speechPackFetcher: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        arrayBuffer: async () => new TextEncoder().encode("tampered").buffer as ArrayBuffer,
+      }),
+    });
+    expect(tampered).toContain("checksum_mismatch");
+    expect(store.storedBytes("streaming-zipformer-en-20m-mobile")).toBeUndefined();
+    const removed = await runVoiceSlash(["--remove-pack", "streaming-zipformer-en-20m-mobile"], ctx, {
+      env: {},
+      platform: "linux",
+      speechPackStore: store,
+    });
+    expect(removed).toContain("Removed speech pack");
+    const unknown = await runVoiceSlash(["--install-pack", "nope"], ctx, { env: {}, platform: "linux", speechPackStore: store });
+    expect(unknown).toContain("Unknown speech pack");
   });
 
   it("speaks back with --speak and saves with --out", async () => {

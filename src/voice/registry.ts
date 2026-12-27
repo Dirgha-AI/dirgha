@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { iterateAsrStream, transcriptionFromFinals } from "./asr-stream.js";
-import { ASR_TIMEOUT_MS, VoiceError, mapProviderError, withTimeout, type VoiceErrorCode } from "./errors.js";
+import { ASR_TIMEOUT_MS, LOCAL_ASR_TIMEOUT_MS, VoiceError, mapProviderError, withTimeout, type VoiceErrorCode } from "./errors.js";
 import { findExecutable, createLocalParakeetProvider, createLocalWhisperProvider, type LocalRunner } from "./providers/local.js";
 import { createOpenRouterAsrProvider } from "./providers/openrouter-audio.js";
 import { createSanchoSpeechAsrProvider, createSanchoSpeechTtsProvider } from "./providers/sancho-speech.js";
@@ -492,8 +492,9 @@ export function resolveAsrPlan(
   if (configuredId.length > 0) {
     const canonical = resolveAlias(ASR_ALIASES, configuredId) ?? configuredId.toLowerCase();
     const info = findProvider(ASR_PROVIDERS, canonical);
-    if (info !== undefined && providerAvailability(info, env, platform).available) {
-      chain.push({ provider: info, model: (config.provider === info.id ? config.model : undefined) || info.defaultModel });
+    const configuredModel = (config.provider === info?.id ? config.model : undefined) || info?.defaultModel;
+    if (info !== undefined && providerAvailability(info, availabilityEnvFor(info, env, flags), platform, configuredModel).available) {
+      chain.push({ provider: info, model: configuredModel ?? info.defaultModel });
     }
   }
   for (const candidate of defaultChain(ASR_PROVIDERS, env, platform)) {
@@ -544,6 +545,7 @@ export function resolveTtsPlan(
     if (info !== undefined && providerAvailability(info, availabilityEnvFor(info, env, flags), platform).available) {
       chain.push({ provider: info, model: (config.tts?.provider === info.id ? config.tts?.model : undefined) || info.defaultModel });
     }
+
   }
   for (const candidate of defaultChain(TTS_PROVIDERS, env, platform)) {
     if (!chain.some((existing) => existing.provider.id === candidate.provider.id)) chain.push(candidate);
@@ -676,6 +678,11 @@ export function createTtsProvider(providerId: string, model: string, options: Pr
   }
 }
 
+/** Per-candidate deadline: local engines get a longer budget than cloud providers. */
+export function asrTimeoutMsFor(info: VoiceProviderInfo): number {
+  return info.requires !== undefined ? LOCAL_ASR_TIMEOUT_MS : ASR_TIMEOUT_MS;
+}
+
 export interface TranscribeOptions {
   readonly audio: Uint8Array;
   readonly filename?: string;
@@ -709,7 +716,7 @@ export async function transcribeWithPlan(options: TranscribeOptions): Promise<Tr
     const startedAt = Date.now();
     try {
       const provider = createAsrProvider(candidate.provider.id, candidate.model, options.buildOptions);
-      const timeoutMs = options.timeoutMs ?? ASR_TIMEOUT_MS;
+      const timeoutMs = options.timeoutMs ?? asrTimeoutMsFor(candidate.provider);
       const result = await withTimeout(async (timeoutSignal) => {
         const call = {
           audio: options.audio,

@@ -76,8 +76,12 @@ describe("recorder command construction", () => {
     expect(calls[2]?.command).toBe("sox");
     expect(calls[2]?.args.slice(0, 2)).toEqual(["-d", "-r"]);
     expect(calls[2]?.args).toContain("trim");
-    recordAudio("ffmpeg", "/tmp/c.wav", 5, { runner, device: "plughw:0" });
-    expect(calls[3]?.args).toContain("plughw:0");
+    recordAudio("ffmpeg", "/tmp/c.wav", 5, { runner, device: "plughw:0", platform: "linux" });
+    expect(calls[3]?.args).toEqual(expect.arrayContaining(["-f", "alsa", "-i", "plughw:0"]));
+    recordAudio("ffmpeg", "/tmp/d.wav", 5, { runner, device: "Microphone (Realtek Audio)", platform: "win32" });
+    expect(calls[4]?.args).toEqual(expect.arrayContaining(["-f", "dshow", "-i", "audio=Microphone (Realtek Audio)"]));
+    recordAudio("ffmpeg", "/tmp/e.wav", 5, { runner, platform: "darwin" });
+    expect(calls[5]?.args).toEqual(expect.arrayContaining(["-f", "avfoundation", "-i", ":0"]));
     expect(recordAudio("arecord", "/tmp/a.wav", 5, { runner: () => ({ status: 1 }) })).toBe(false);
   });
 
@@ -137,6 +141,20 @@ describe("audio input device listing", () => {
     expect(result.devices).toEqual([{ id: "hw:0,0", name: "card 0: HDA Intel PCH — device 0: ALC295 Analog" }]);
     const none = listAudioInputDevices({ env: { PATH: "/nonexistent" }, platform: "linux", run: () => ({ status: 1, stdout: "", stderr: "" }) });
     expect(none).toEqual({ recorder: null, devices: [], raw: "" });
+    const ffmpegOnly = mkdtempSync(join(tmpdir(), "dirgha-rec-"));
+    writeFileSync(join(ffmpegOnly, "ffmpeg"), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(ffmpegOnly, "ffmpeg"), 0o755);
+    let ran = false;
+    const linuxFfmpeg = listAudioInputDevices({
+      env: { PATH: ffmpegOnly },
+      platform: "linux",
+      run: () => {
+        ran = true;
+        return { status: 0, stdout: "", stderr: "" };
+      },
+    });
+    expect(linuxFfmpeg).toEqual({ recorder: "ffmpeg", devices: [], raw: "" });
+    expect(ran).toBe(false);
   });
 });
 
@@ -215,5 +233,25 @@ describe("auto-stop recording (recordUntilSilence)", () => {
       },
     });
     expect(result.reason).toBe("error");
+  });
+
+  it("builds platform-specific ffmpeg raw capture arguments", async () => {
+    const captured: string[][] = [];
+    for (const platform of ["win32", "darwin", "linux"] as const) {
+      const { factory } = fakeChild((c) => {
+        c.emit("close", 0);
+      });
+      await recordUntilSilence("ffmpeg", {
+        platform,
+        device: platform === "linux" ? undefined : "Mic",
+        spawnFactory: (command, args) => {
+          captured.push([command, ...args]);
+          return factory();
+        },
+      });
+    }
+    expect(captured[0]).toEqual(expect.arrayContaining(["ffmpeg", "-f", "dshow", "-i", "audio=Mic", "-f", "s16le"]));
+    expect(captured[1]).toEqual(expect.arrayContaining(["ffmpeg", "-f", "avfoundation", "-i", ":Mic", "-f", "s16le"]));
+    expect(captured[2]).toEqual(expect.arrayContaining(["ffmpeg", "-f", "alsa", "-i", "default", "-f", "s16le"]));
   });
 });

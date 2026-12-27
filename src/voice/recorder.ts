@@ -48,11 +48,20 @@ export function detectRecorder(env: Readonly<Record<string, string | undefined>>
 export interface RecordOptions {
   readonly device?: string;
   readonly runner?: SyncRunner;
+  readonly platform?: NodeJS.Platform;
+}
+
+/** ffmpeg capture input for the host platform: ALSA on Linux, AVFoundation on macOS, dshow on Windows. */
+function ffmpegInputArgs(platform: NodeJS.Platform, device?: string): string[] {
+  if (platform === "win32") return ["-f", "dshow", "-i", `audio=${device ?? "default"}`];
+  if (platform === "darwin") return ["-f", "avfoundation", "-i", `:${device ?? "0"}`];
+  return ["-f", "alsa", "-i", device ?? "default"];
 }
 
 /** Records a fixed number of seconds to a 16 kHz mono 16-bit WAV file. */
 export function recordAudio(recorder: RecorderName, outPath: string, durationSec: number, options: RecordOptions = {}): boolean {
   const runner = options.runner ?? defaultSyncRunner;
+  const platform = options.platform ?? process.platform;
   const timeoutMs = (durationSec + 5) * 1000;
   try {
     if (recorder === "arecord") {
@@ -67,7 +76,7 @@ export function recordAudio(recorder: RecorderName, outPath: string, durationSec
       return runner("sox", args, { timeoutMs, stdio: "inherit" }).status === 0;
     }
     if (recorder === "ffmpeg") {
-      const args = ["-f", "alsa", "-i", options.device ?? "default", "-ar", "16000", "-ac", "1", "-y", outPath];
+      const args = [...ffmpegInputArgs(platform, options.device), "-ar", "16000", "-ac", "1", "-y", outPath];
       return runner("ffmpeg", args, { timeoutMs, stdio: "inherit" }).status === 0;
     }
     return false;
@@ -98,6 +107,7 @@ export interface AutoStopOptions {
   readonly noSpeechTimeoutMs?: number;
   readonly spawnFactory?: SpawnFactory;
   readonly now?: () => number;
+  readonly platform?: NodeJS.Platform;
 }
 
 export interface AutoStopResult {
@@ -107,14 +117,14 @@ export interface AutoStopResult {
   readonly durationMs: number;
 }
 
-function rawCaptureArgs(recorder: RecorderName, device?: string): readonly string[] {
+function rawCaptureArgs(recorder: RecorderName, device: string | undefined, platform: NodeJS.Platform): readonly string[] {
   if (recorder === "arecord") {
     return ["-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "raw", ...(device ? ["-D", device] : []), "-"];
   }
   if (recorder === "sox") {
     return [...(device ? ["-t", "alsa", device] : ["-d"]), "-r", "16000", "-c", "1", "-e", "signed-integer", "-b", "16", "-t", "raw", "-"];
   }
-  return ["-hide_banner", "-loglevel", "error", "-f", "alsa", "-i", device ?? "default", "-f", "s16le", "-ar", "16000", "-ac", "1", "-"];
+  return ["-hide_banner", "-loglevel", "error", ...ffmpegInputArgs(platform, device), "-f", "s16le", "-ar", "16000", "-ac", "1", "-"];
 }
 
 /**
@@ -170,7 +180,7 @@ export function recordUntilSilence(recorder: RecorderName, options: AutoStopOpti
       finish("max_duration");
     }, maxDurationMs + 250);
     try {
-      child = spawnFactory(recorder, rawCaptureArgs(recorder, options.device));
+      child = spawnFactory(recorder, rawCaptureArgs(recorder, options.device, options.platform ?? process.platform));
     } catch {
       finish("error");
       return;
@@ -264,10 +274,13 @@ export function listAudioInputDevices(options: {
   const platform = options.platform ?? process.platform;
   const run = options.run ?? defaultTextRunner;
   const recorder = detectRecorder(env);
-  if (platform === "linux" && findExecutable("arecord", env) !== null) {
-    const result = run("arecord", ["-l"]);
-    const raw = `${result.stdout}${result.stderr}`;
-    return { recorder, devices: parseArecordDevices(raw), raw };
+  if (platform === "linux") {
+    if (findExecutable("arecord", env) !== null) {
+      const result = run("arecord", ["-l"]);
+      const raw = `${result.stdout}${result.stderr}`;
+      return { recorder, devices: parseArecordDevices(raw), raw };
+    }
+    return { recorder, devices: [], raw: "" };
   }
   if (findExecutable("ffmpeg", env) !== null) {
     const args = platform === "darwin"

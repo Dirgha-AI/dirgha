@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { VoiceError } from "../errors.js";
 import {
+  ASR_PROVIDERS,
+  asrTimeoutMsFor,
   createAsrProvider,
   createTtsProvider,
   listVoiceModels,
@@ -68,6 +70,17 @@ describe("resolveAsrPlan", () => {
     expect(tts.candidates[0]?.provider.id).toBe("openai-tts");
     const speechTts = resolveTtsPlan({ ttsProvider: "sancho-speech-tts", baseUrl: "http://speech.local" }, {}, {}, "linux");
     expect(speechTts.candidates[0]?.provider.id).toBe("sancho-speech-tts");
+    const configured = resolveAsrPlan({ baseUrl: "http://127.0.0.1:9/asr" }, {}, { provider: "whisper-http" }, "linux");
+    expect(configured.candidates[0]?.provider.id).toBe("whisper-http");
+    const configuredTts = resolveTtsPlan({ baseUrl: "http://speech.local" }, {}, { tts: { provider: "sancho-speech-tts" } }, "linux");
+    expect(configuredTts.candidates[0]?.provider.id).toBe("sancho-speech-tts");
+  });
+
+  it("gives local engines a longer deadline than cloud providers", () => {
+    const local = ASR_PROVIDERS.find((entry) => entry.id === "local-whisper");
+    const cloud = ASR_PROVIDERS.find((entry) => entry.id === "groq");
+    expect(local && asrTimeoutMsFor(local)).toBe(120_000);
+    expect(cloud && asrTimeoutMsFor(cloud)).toBe(30_000);
   });
 
   it("accepts provider aliases (--engine whisper.cpp, parakeet, speech)", () => {

@@ -131,7 +131,7 @@ async function handleListing(args: VoiceArgs, deps: VoiceSlashDeps): Promise<str
     }
     return `${formatModelListings(listings)}\n\n${formatPackListings(SPEECH_PACKS, statuses)}`;
   }
-  if (args.packs) {
+  if (args.packs || args.installPack !== undefined || args.removePack !== undefined) {
     if (args.installPack !== undefined) {
       const pack = speechPackById(args.installPack);
       if (pack === undefined) return `❌ Unknown speech pack "${args.installPack}". Run /voice --packs.`;

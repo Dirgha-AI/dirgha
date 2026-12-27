@@ -108,7 +108,8 @@ only when the provider streamed natively.
   with no speech, and cap the take at 60 s. The captured PCM is wrapped in a
   WAV container. `no_speech` exits `1`.
 - `--device <name>`: input device passed to the recorder (see `--list`).
-- Recorders: `arecord` (Linux), `sox` (macOS), `ffmpeg` (any platform).
+- Recorders: `arecord` (Linux), `sox` (macOS), `ffmpeg` (any platform; ALSA on
+  Linux, AVFoundation on macOS, dshow on Windows).
 
 ## Text-to-speech
 

@@ -75,6 +75,8 @@ export class ProviderStreamAbortedError extends Error {
 
 export const PROVIDER_TIMEOUT_MS = 15_000;
 export const ASR_TIMEOUT_MS = 30_000;
+/** Local engines (whisper.cpp, parakeet-mlx) load model weights and run on CPU/GPU; give them room. */
+export const LOCAL_ASR_TIMEOUT_MS = 120_000;
 export const TTS_TIMEOUT_MS = 15_000;
 
 /** Maps any provider failure to one typed VoiceError. */

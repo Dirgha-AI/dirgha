@@ -305,10 +305,12 @@ describe("Sarvam realtime streaming (documented contract, not live-verified)", (
 
   it("non-WAV audio falls back to the batch call as one final event", async () => {
     const urls: string[] = [];
+    const forms: FormData[] = [];
     const provider = createSarvamAsrProvider({
       apiKey: "synthetic-sarvam-key",
-      fetch: (async (url: string | URL | Request) => {
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
         urls.push(String(url));
+        forms.push(init?.body as FormData);
         return new Response(JSON.stringify({ transcript: "batch words", language_code: "hi-IN" }), { status: 200 });
       }) as typeof fetch,
       webSocket: () => {
@@ -320,6 +322,9 @@ describe("Sarvam realtime streaming (documented contract, not live-verified)", (
       { provider: "sarvam", model: "saaras:v4", kind: "final", text: "batch words", confidence: null, languageTag: "hi-IN" },
     ]);
     expect(urls).toEqual(["https://api.sarvam.ai/speech-to-text"]);
+    expect(forms[0]?.get("language_code")).toBe("hi-IN");
+    await collectStream(provider, new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 9]), "xx");
+    expect(forms[1]?.get("language_code")).toBe("auto");
   });
 
   it("TTS decodes base64 audio from /text-to-speech", async () => {

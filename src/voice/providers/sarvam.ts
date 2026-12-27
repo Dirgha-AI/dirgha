@@ -111,7 +111,7 @@ export function createSarvamAsrProvider(options: SarvamOptions): AsrProvider {
     const form = new FormData();
     form.append("file", new Blob([new Uint8Array(call.audio)], { type: format.mime }), call.filename ?? `input.${format.ext}`);
     form.append("model", model);
-    form.append("language_code", call.languageTag);
+    form.append("language_code", sarvamRealtimeLanguageCode(call.languageTag));
     const response = await send(`${base}${SARVAM_ENDPOINTS.asrPath}`, {
       method: "POST",
       headers: { "api-subscription-key": options.apiKey },
