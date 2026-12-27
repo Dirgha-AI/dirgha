@@ -63,10 +63,13 @@ contract across threshold, overflow, and manual `/compact` paths:
   compactions parse the block out of the previous summary and carry it
   forward; mid-session user messages are covered by the summary's
   `<all_user_messages>` section instead of being pinned.
-- Texts over the size cap or containing the block markup are excluded so the
-  block stays parseable. Anchors are also injected on the fallback path when
-  the summariser fails, so the task statement survives even a failed
-  summarisation.
+- Each anchor is length-delimited (`<instruction chars="N">` followed by
+  exactly N characters and a closing tag), so an instruction containing
+  reserved markup such as `<instruction>` or `</pinned-user-instructions>`
+  round-trips verbatim instead of being dropped or truncating the block.
+  Texts over the size cap are excluded. Anchors are also injected on the
+  fallback path when the summariser fails, so the task statement survives
+  even a failed summarisation.
 - `CompactionResult.pinnedAnchors` and the session `compaction` entry record
   the anchors; `summarySalvaged` records a salvaged summary.
 
@@ -92,7 +95,12 @@ reserveTokens`. `summarizationMaxOutputTokens` bounds summary output by a
 16384-token ceiling, 80% of the reserve, and the model's own output cap.
 `createCompactionTransform` accepts `maxOutputTokens`, `reserveTokens` and
 `maxSummaryTokens`; with no `maxOutputTokens` a small window still resolves
-to the historical 75% threshold.
+to the historical 75% threshold. Production callers (one-shot CLI, REPL and
+Ink TUI) spread `compactionBudgetFor(modelId)` from
+`src/intelligence/prices.ts`: the model's context window plus its
+output-token capability (`maxOutputFor`: models.dev cache, then the price
+catalogue's `maxOutput`, then `DEFAULT_MAX_OUTPUT = 8192` when the model is
+unknown), so the reserve is never derived from a zero budget.
 
 ## Truncated-summary salvage
 
@@ -100,9 +108,14 @@ A summariser that stops on the token cap used to be rejected outright, which
 can deadlock a session at the context wall. `resolveSummarization` accepts a
 length-stopped summary that still carries at least 500 usable characters
 after dropping its trailing partial section, appends a truncation note, and
-marks the result `summarySalvaged: true`. A tool call inside a summary is
-still rejected (a summary is text, never an action), and a fragment below
-the minimum falls back to the ledger/truncation path.
+marks the result `summarySalvaged: true`. Because the summariser prompt asks
+for a `<state_snapshot>` XML document, the salvage path bounds the output to
+the last complete section element and closes the root element; a partial
+final element is never kept, and a truncation with no complete section (or
+inside the scratchpad) falls back instead. A Markdown-formatted response
+falls back to dropping its trailing `## ` section. A tool call inside a
+summary is still rejected (a summary is text, never an action), and a
+fragment below the minimum falls back to the ledger/truncation path.
 
 ## Summary prompt sections
 

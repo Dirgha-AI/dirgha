@@ -517,7 +517,7 @@ if (flags.otel === true) {
     await import("../safety/lokahi-runtime.js");
   const { createDefaultGuardDecisionLog } =
     await import("../safety/guard/default-log.js");
-  const { contextWindowFor, resolveModelAlias } =
+  const { compactionBudgetFor, contextWindowFor, resolveModelAlias } =
     await import("../intelligence/prices.js");
   const { resolveRoleModel } = await import("../intelligence/role-models.js");
   const { appendStepCost } = await import("../intelligence/cost-ledger.js");
@@ -1268,12 +1268,13 @@ if (flags.otel === true) {
   // ~/.dirgha/progress/<sessionId>/progress.json. Survives restart and is
   // embedded in every compacted summary.
   const progressLedger = await ProgressLedgerTracker.open({ sessionId });
-  // Context-aware compaction: at 75% of the model's context window we
-  // summarise older history via the same provider and replace the
-  // prefix with a structured summary + anchored progress ledger. Keeps
-  // long sessions runnable without 400-context-overflow errors.
+  // Context-aware compaction: when the running history crosses the
+  // output-budget-derived threshold (context window minus the reserve the
+  // next answer needs) we summarise older history via the same provider and
+  // replace the prefix with a structured summary + anchored progress ledger.
+  // Keeps long sessions runnable without 400-context-overflow errors.
   const baseCompactionTransform = createCompactionTransform({
-    contextWindow: contextWindowFor(activeModel),
+    ...compactionBudgetFor(activeModel),
     summarizer: plannerProvider,
     summaryModel: plannerResolution.model,
     session,

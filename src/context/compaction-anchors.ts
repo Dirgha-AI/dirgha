@@ -9,8 +9,11 @@
  *
  * Anchors are persisted unconditionally: a compliant model may already quote
  * the task statement, and skipping the block when it does would break the
- * next generation's parse. Texts containing the block markup itself are
- * excluded so the format stays parseable.
+ * next generation's parse. Each anchor is length-delimited
+ * (`<instruction chars="N">` followed by exactly N characters and a closing
+ * tag), so an instruction containing reserved markup such as `<instruction>`
+ * or `</pinned-user-instructions>` round-trips verbatim instead of being
+ * dropped or truncating the block.
  */
 
 import type { Message } from "../kernel/types.js";
@@ -23,6 +26,8 @@ export const PINNED_ANCHOR_MAX_TOTAL = 4;
 
 const PINNED_BLOCK_OPEN = "<pinned-user-instructions>";
 const PINNED_BLOCK_CLOSE = "</pinned-user-instructions>";
+const INSTRUCTION_OPEN_PREFIX = '<instruction chars="';
+const INSTRUCTION_CLOSE = "\n</instruction>";
 
 function messageText(msg: Message): string {
   if (typeof msg.content === "string") return msg.content;
@@ -46,29 +51,55 @@ export function extractPinnedUserMessages(
   return [];
 }
 
-/** Parse anchors persisted by a previous compaction. */
+/**
+ * Parse anchors persisted by a previous compaction. Each entry is read by its
+ * declared character count, so reserved markup inside the anchor text is
+ * returned verbatim and never terminates the block early.
+ */
 export function parsePinnedAnchors(previousSummary: string | undefined): string[] {
   if (!previousSummary) return [];
-  const match = previousSummary.match(
-    new RegExp(`${PINNED_BLOCK_OPEN}([\\s\\S]*?)${PINNED_BLOCK_CLOSE}`),
-  );
-  if (!match) return [];
-  return [...(match[1] ?? "").matchAll(/<instruction>([\s\S]*?)<\/instruction>/g)]
-    .map((m) => (m[1] ?? "").trim())
-    .filter((text) => text.length > 0 && text.length <= PINNED_ANCHOR_MAX_CHARS);
+  const openIndex = previousSummary.indexOf(PINNED_BLOCK_OPEN);
+  if (openIndex < 0) return [];
+  const anchors: string[] = [];
+  let cursor = openIndex + PINNED_BLOCK_OPEN.length;
+  for (;;) {
+    const next = previousSummary.indexOf(INSTRUCTION_OPEN_PREFIX, cursor);
+    if (next < 0) break;
+    const closeBefore = previousSummary.indexOf(PINNED_BLOCK_CLOSE, cursor);
+    if (closeBefore >= 0 && closeBefore < next) break;
+    const headerEnd = previousSummary.indexOf(">\n", next);
+    if (headerEnd < 0) break;
+    const header = previousSummary.slice(next, headerEnd + 1);
+    const match = /^<instruction chars="(\d+)">$/.exec(header);
+    if (!match) break;
+    const length = Number.parseInt(match[1] ?? "", 10);
+    if (!Number.isFinite(length) || length < 0) break;
+    const textStart = headerEnd + 2;
+    const textEnd = textStart + length;
+    if (textEnd > previousSummary.length) break;
+    if (!previousSummary.startsWith(INSTRUCTION_CLOSE, textEnd)) break;
+    const text = previousSummary.slice(textStart, textEnd);
+    if (text.length > 0 && text.length <= PINNED_ANCHOR_MAX_CHARS) {
+      anchors.push(text);
+    }
+    cursor = textEnd + INSTRUCTION_CLOSE.length;
+  }
+  return anchors;
 }
 
-/** Format pinned anchors as a verbatim block prefixed to the compacted summary. */
+/**
+ * Format pinned anchors as a verbatim block prefixed to the compacted summary.
+ * Each anchor is length-delimited so any text (including reserved markup)
+ * round-trips exactly through {@link parsePinnedAnchors}.
+ */
 export function formatPinnedAnchors(anchors: string[]): string {
   const blocks = anchors.filter(
-    (text) =>
-      text.length > 0 &&
-      text.length <= PINNED_ANCHOR_MAX_CHARS &&
-      !text.includes("<instruction>") &&
-      !text.includes(PINNED_BLOCK_CLOSE),
+    (text) => text.length > 0 && text.length <= PINNED_ANCHOR_MAX_CHARS,
   );
   if (blocks.length === 0) return "";
-  const body = blocks.map((text) => `<instruction>\n${text}\n</instruction>`).join("\n");
+  const body = blocks
+    .map((text) => `<instruction chars="${text.length}">\n${text}\n</instruction>`)
+    .join("\n");
   return (
     `${PINNED_BLOCK_OPEN}\n` +
     "[Pinned verbatim — the user's original instructions; quote exactly, never rephrase, never drop]\n" +

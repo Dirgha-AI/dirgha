@@ -200,27 +200,39 @@
 - **Compaction fidelity: pinned verbatim anchors, both-ends tool results, output-budget reserve and summary salvage.**
   `src/context/compaction-anchors.ts` pins the genesis user instruction
   verbatim (up to 8000 characters, up to four anchors) inside a
-  `<pinned-user-instructions>` block, carries anchors across compaction
-  generations by parsing the previous summary, and keeps them on the
-  fallback path. `src/context/compaction.ts` adds
-  `serializeToolResult` (head 2000 + tail 500 with a single truncation
-  marker, line-aware tail within a bounded backward window, results of 2500
-  characters or fewer untouched) used by both the summariser transcript and
-  the fallback truncation path; derives the compaction reserve from the
-  model output budget plus a 2048-token margin capped at 25% of the window
-  and clamped to 50% (`deriveReserveTokens`, `clampReserveTokensToWindow`,
+  `<pinned-user-instructions>` block using length-delimited
+  `<instruction chars="N">` entries, so instructions containing reserved
+  markup (`<instruction>`, `</pinned-user-instructions>`) round-trip
+  verbatim; anchors carry across compaction generations by parsing the
+  previous summary and are kept on the fallback path.
+  `src/context/compaction.ts` adds `serializeToolResult` (head 2000 + tail
+  500 with a single truncation marker, line-aware tail within a bounded
+  backward window, results of 2500 characters or fewer untouched) used by
+  both the summariser transcript and the fallback truncation path; derives
+  the compaction reserve from the model output budget plus a 2048-token
+  margin capped at 25% of the window and clamped to 50%
+  (`deriveReserveTokens`, `clampReserveTokensToWindow`,
   `resolveCompactionThreshold`), bounds summary output
   (`summarizationMaxOutputTokens`), and extends `createCompactionTransform`
-  with `maxOutputTokens`, `reserveTokens` and `maxSummaryTokens`. The
-  summariser prompt asks for `<all_user_messages>`,
-  `<files_and_code_sections>` and `<next_steps>`.
+  with `maxOutputTokens`, `reserveTokens` and `maxSummaryTokens`.
+  `src/intelligence/prices.ts` adds `findMaxOutput` and
+  `compactionBudgetFor` (`maxOutputFor`: models.dev cache, then the price
+  catalogue's `maxOutput`, then `DEFAULT_MAX_OUTPUT = 8192`), and the
+  one-shot CLI, REPL and Ink TUI compaction paths spread it so the reserve
+  is derived from the model's real output budget. The summariser prompt asks
+  for `<all_user_messages>`, `<files_and_code_sections>` and `<next_steps>`.
   `src/context/compaction-salvage.ts` salvages a length-stopped summary of
-  at least 500 usable characters after dropping its trailing partial section
-  (`resolveSummarization`), still rejects tool calls in a summary, and marks
-  the result `summarySalvaged`; `CompactionResult` and the session
-  `compaction` entry record `pinnedAnchors` and `summarySalvaged`. Tests:
-  `src/context/__tests__/compaction-fidelity.test.ts` (plus updated
-  `compaction.test.ts` and `session-read-gate.test.ts`). Docs:
+  at least 500 usable characters (`resolveSummarization`): XML
+  `<state_snapshot>` output is bounded to its last complete section element
+  and the root is closed (a partial final element or scratchpad-only
+  truncation falls back), while Markdown output drops its trailing `## `
+  section; tool calls in a summary are still rejected, and the result is
+  marked `summarySalvaged`. `CompactionResult` and the session `compaction`
+  entry record `pinnedAnchors` and `summarySalvaged`. Tests:
+  `src/context/__tests__/compaction-fidelity.test.ts`,
+  `src/cli/__tests__/compaction-config.test.ts` (plus updated
+  `compaction.test.ts`, `session-read-gate.test.ts` and
+  `repl-compaction.test.ts`). Docs:
   `docs/architecture/CONTEXT-COMPACTION.md`.
 
 - **Recommended Workflow prompt and receipted `dirgha verify` acceptance evidence.**

@@ -4,7 +4,8 @@
  * Drives the real `runInteractive` loop with a fake terminal (stdin/stdout
  * streams), a fake provider registered through the custom-provider map and a
  * real on-disk session store. Proves:
- *   - crossing 75 % of the context window compacts automatically, prints the
+ *   - crossing the output-budget-derived threshold (context window minus the
+ *     reserve the next answer needs) compacts automatically, prints the
  *     notice, records a `compaction` entry and keeps working afterwards
  *     without re-summarising the same prefix on the next turn;
  *   - `/compact` forces the same contract on demand.
@@ -213,17 +214,21 @@ function sessionEntries(
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
-/** Enough history that its token estimate crosses 75 % of 64k. */
+/**
+ * Enough history that its token estimate crosses the production threshold for
+ * an unknown model at the 64k default window: reserve 8,192 + 2,048 = 10,240,
+ * threshold 53,760 tokens (~215k chars).
+ */
 function seededHistory(): Message[] {
   const messages: Message[] = [];
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 5; i += 1) {
     messages.push({
       role: "user",
-      content: `seed-question-${i} ${"x".repeat(25_000)}`,
+      content: `seed-question-${i} ${"x".repeat(30_000)}`,
     });
     messages.push({
       role: "assistant",
-      content: `seed-answer-${i} ${"y".repeat(25_000)}`,
+      content: `seed-answer-${i} ${"y".repeat(30_000)}`,
     });
   }
   return messages;
@@ -248,7 +253,7 @@ describe("REPL compaction end-to-end", () => {
     vi.restoreAllMocks();
   });
 
-  it("compacts automatically at the 75 % threshold and keeps the conversation going", async () => {
+  it("compacts automatically at the output-budget-derived threshold and keeps the conversation going", async () => {
     const repl = await startRepl({
       sessions,
       cwd: dir,

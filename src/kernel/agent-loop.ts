@@ -130,8 +130,6 @@ export interface AgentLoopConfig {
   streamTimeoutMs?: number;
   /** Token limit for the model's context window. Defaults to 128_000. Used for proactive compaction before the limit is hit. */
   contextLimit?: number;
-  /** Model output budget in tokens. Drives the compaction reserve and proactive threshold. */
-  maxOutputTokens?: number;
   /**
    * Hard per-tool-call timeout in milliseconds. Defaults to 600_000 (10 min),
    * matching the shell tool's default. A call carrying an explicit numeric

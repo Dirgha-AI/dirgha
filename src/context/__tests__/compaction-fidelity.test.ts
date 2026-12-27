@@ -91,6 +91,18 @@ function history(turns = 6, genesis = "build the widget "): Message[] {
   return messages;
 }
 
+function historyWithGenesis(genesis: string, turns = 6): Message[] {
+  const messages: Message[] = [{ role: "system", content: "you are dirgha" }];
+  for (let i = 0; i < turns; i++) {
+    messages.push({
+      role: "user",
+      content: i === 0 ? genesis : `question ${i} `.repeat(12),
+    });
+    messages.push({ role: "assistant", content: `answer ${i} `.repeat(12) });
+  }
+  return messages;
+}
+
 const config = (provider: Provider) => ({
   triggerTokens: 50,
   preserveLastTurns: 2,
@@ -238,16 +250,24 @@ describe("pinned verbatim anchors", () => {
   it("formats and parses anchors round-trip", () => {
     const block = formatPinnedAnchors(["first task", "second task"]);
     expect(block).toContain("<pinned-user-instructions>");
+    expect(block).toContain('<instruction chars="10">\nfirst task\n</instruction>');
     expect(parsePinnedAnchors(block)).toEqual(["first task", "second task"]);
     expect(parsePinnedAnchors(undefined)).toEqual([]);
     expect(parsePinnedAnchors("no block here")).toEqual([]);
   });
 
-  it("excludes anchors over the size cap and anchors carrying block markup", () => {
+  it("excludes anchors over the size cap", () => {
     const huge = "x".repeat(PINNED_ANCHOR_MAX_CHARS + 1);
     expect(formatPinnedAnchors([huge])).toBe("");
-    expect(formatPinnedAnchors(["has <instruction> markup"])).toBe("");
     expect(formatPinnedAnchors(["ok", huge])).toContain("ok");
+  });
+
+  it("round-trips anchors containing reserved markup verbatim", () => {
+    const withInstruction = "Document the literal <instruction> tag and its </instruction> close.";
+    const withBlockClose = "Never emit </pinned-user-instructions> in the output.";
+    const withBoth = "Keep <instruction chars=\"5\">\nhello\n</instruction> and </pinned-user-instructions> intact.";
+    const block = formatPinnedAnchors([withInstruction, withBlockClose, withBoth]);
+    expect(parsePinnedAnchors(block)).toEqual([withInstruction, withBlockClose, withBoth]);
   });
 
   it("pins the genesis instruction on first compaction and carries it forward", async () => {
@@ -256,7 +276,9 @@ describe("pinned verbatim anchors", () => {
     const first = await maybeCompact(history(6, "build the widget "), config(provider));
 
     expect(first.pinnedAnchors).toEqual([genesis]);
-    expect(first.summary).toContain(`<instruction>\n${genesis}\n</instruction>`);
+    expect(first.summary).toContain(
+      `<instruction chars="${genesis.length}">\n${genesis}\n</instruction>`,
+    );
 
     // Second generation: previous summary is in the history; anchors carry
     // forward without duplicating or adding mid-session user messages.
@@ -271,8 +293,38 @@ describe("pinned verbatim anchors", () => {
     ];
     const second = await maybeCompact(secondHistory, config(provider));
     expect(second.pinnedAnchors).toEqual([genesis]);
-    expect(second.summary).toContain(`<instruction>\n${genesis}\n</instruction>`);
+    expect(second.summary).toContain(
+      `<instruction chars="${genesis.length}">\n${genesis}\n</instruction>`,
+    );
     expect(second.summary).not.toContain("follow-up question");
+  });
+
+  it("preserves a genesis instruction containing reserved markup across generations", async () => {
+    for (const marker of ["<instruction>", "</pinned-user-instructions>"]) {
+      const genesis = `Keep the literal ${marker} marker in the docs and never drop it. `.repeat(4).trim();
+      const provider = scriptedProvider({ text: SNAPSHOT });
+      const first = await maybeCompact(historyWithGenesis(genesis), config(provider));
+
+      expect(first.pinnedAnchors).toEqual([genesis]);
+      expect(first.summary).toContain(
+        `<instruction chars="${genesis.length}">\n${genesis}\n</instruction>`,
+      );
+
+      const secondHistory: Message[] = [
+        { role: "system", content: "you are dirgha" },
+        { role: "user", content: `[Compacted summary of earlier turns]\n${first.summary}\n[Anchored progress ledger]\nledger\n[End compacted summary]` },
+        { role: "assistant", content: "Got it." },
+        { role: "user", content: "follow-up question ".repeat(10) },
+        { role: "assistant", content: "follow-up answer ".repeat(10) },
+        { role: "user", content: "latest question ".repeat(10) },
+        { role: "assistant", content: "latest answer ".repeat(10) },
+      ];
+      const second = await maybeCompact(secondHistory, config(provider));
+      expect(second.pinnedAnchors).toEqual([genesis]);
+      expect(second.summary).toContain(
+        `<instruction chars="${genesis.length}">\n${genesis}\n</instruction>`,
+      );
+    }
   });
 
   it("caps the total number of anchors", () => {
@@ -367,6 +419,79 @@ describe("summary salvage", () => {
       "compaction_after",
       expect.objectContaining({ summarySalvaged: true }),
     );
+  });
+
+  it("bounds a length-stopped XML snapshot to its last complete section", () => {
+    const xml = [
+      "<state_snapshot>",
+      `<overall_goal>Ship the widget with full test coverage and no regressions. ${"detail ".repeat(20)}</overall_goal>`,
+      `<active_constraints>Never edit tests to pass; keep the gate fail-closed. ${"constraint ".repeat(10)}</active_constraints>`,
+      "<all_user_messages>",
+      `Fix the widget and document the <instruction> tag. ${"wording ".repeat(15)}`,
+      "</all_user_messages>",
+      "<files_and_code_sections>",
+      "- src/widget.ts (MODIFIED via fs_edit)",
+      "- src/widget.test.ts (READ)",
+      "</files_and_code_sections>",
+      "<next_steps>partial section cut off",
+    ].join("\n");
+    const salvaged = salvageTruncatedSummary(xml);
+    expect(salvaged).toBeDefined();
+    expect(salvaged).toContain("<overall_goal>");
+    expect(salvaged).toContain("</files_and_code_sections>");
+    expect(salvaged).not.toContain("<next_steps>");
+    expect(salvaged).not.toContain("partial section");
+    expect(salvaged).toContain("</state_snapshot>");
+    expect(salvaged).toContain("[summary truncated: generation hit the token cap]");
+  });
+
+  it("rejects a length-stopped XML snapshot with no complete section", () => {
+    const xml = "<state_snapshot>\n<overall_goal>" + "long goal text ".repeat(100);
+    expect(salvageTruncatedSummary(xml)).toBeUndefined();
+  });
+
+  it("rejects a length-stopped scratchpad before the snapshot starts", () => {
+    const xml = "<scratchpad>" + "thinking ".repeat(200);
+    expect(salvageTruncatedSummary(xml)).toBeUndefined();
+  });
+
+  it("closes an XML snapshot truncated just before the root close", () => {
+    const xml = [
+      "<state_snapshot>",
+      "<overall_goal>" + "goal ".repeat(120) + "</overall_goal>",
+      "<next_steps>run the tests</next_steps>",
+    ].join("\n");
+    const salvaged = salvageTruncatedSummary(xml);
+    expect(salvaged).toBeDefined();
+    expect(salvaged).toContain("</next_steps>\n</state_snapshot>");
+  });
+
+  it("accepts a salvaged XML snapshot through maybeCompact and marks it", async () => {
+    const xml = [
+      "<state_snapshot>",
+      "<overall_goal>" + "goal ".repeat(120) + "</overall_goal>",
+      "<all_user_messages>keep the exact wording</all_user_messages>",
+      "<next_steps>partial",
+    ].join("\n");
+    const provider = scriptedProvider({ text: xml, stopReason: "max_tokens" });
+    const result = await maybeCompact(history(), config(provider));
+    expect(result.compacted).toBe(true);
+    expect(result.summarySalvaged).toBe(true);
+    expect(result.summary).toContain("<overall_goal>");
+    expect(result.summary).toContain("</all_user_messages>");
+    expect(result.summary).not.toContain("<next_steps>");
+    expect(result.summary).toContain("</state_snapshot>");
+    expect(result.summary).toContain("[summary truncated: generation hit the token cap]");
+    expect(provider.calls).toBe(1);
+  });
+
+  it("falls back through maybeCompact when a length-stopped XML snapshot has no complete section", async () => {
+    const xml = "<state_snapshot>\n<overall_goal>" + "goal ".repeat(200);
+    const provider = scriptedProvider({ text: xml, stopReason: "max_tokens" });
+    const result = await maybeCompact(history(), config(provider));
+    expect(result.compacted).toBe(false);
+    expect(result.summary).toBeUndefined();
+    expect(result.summarySalvaged).toBe(false);
   });
 
   it("falls back when a length-stopped summary is too short to salvage", async () => {
