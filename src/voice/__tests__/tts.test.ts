@@ -138,7 +138,7 @@ describe("CLI TTS adapter and playback", () => {
   const fakeProvider = (bytes = MP3_BYTES): TtsProvider => ({
     id: "fake-tts",
     model: "fake-1",
-    async speak(call) {
+    async speak() {
       return { provider: "fake-tts", model: "fake-1", audio: bytes, mime: "audio/mpeg" };
     },
   });

@@ -31,7 +31,7 @@ import {
   parseVoiceArgs,
   type VoiceArgs,
 } from "../../voice/args.js";
-import { describeVoiceError, VoiceError } from "../../voice/errors.js";
+import { describeVoiceError } from "../../voice/errors.js";
 import { formatDeviceList, formatEngineLicence, formatModelListings, formatPackListings } from "../../voice/format.js";
 import {
   createTtsProvider,
