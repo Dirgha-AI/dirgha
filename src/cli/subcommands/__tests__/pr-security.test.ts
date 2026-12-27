@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { scanTextForSecrets } from '../../../security/builtin-secret-scanner.js';
 import { parseFlags } from '../../flags.js';
 import { runReview } from '../pr.js';
 
@@ -31,6 +32,7 @@ function captureOutput(): { stdout: string; stderr: string; restore(): void } {
 }
 
 const GH_PAT = ['ghp_', 'a'.repeat(36)].join('');
+const AWS_KEY = ['AKIA', 'ABCDEFGHIJKLMNOP'].join('');
 
 const DIFF = [
   'diff --git a/src/a.ts b/src/a.ts',
@@ -107,6 +109,82 @@ describe('dirgha pr review --security', () => {
     }
   });
 
+  it('redacts secrets on context and deleted lines in the artifact patch', async () => {
+    const mixed = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1,3 +1,3 @@',
+      ` const ctx = "${GH_PAT}";`,
+      `-const old = "${AWS_KEY}";`,
+      '+const clean = true;',
+      ' export {};',
+      '',
+    ].join('\n');
+    const mixedPath = join(directory, 'mixed.diff');
+    await writeFile(mixedPath, mixed, 'utf8');
+    const cap = captureOutput();
+    try {
+      const code = await runReview(
+        parseFlags(['--security', `--diff=${mixedPath}`, '--json']).flags,
+        directory,
+      );
+      expect(code).toBe(0);
+      const payload = JSON.parse(cap.stdout);
+      expect(payload.securityReview.builtin.findings).toBe(0);
+      const patch = payload.artifact.steps[0].patch as string;
+      expect(patch).not.toContain(GH_PAT);
+      expect(patch).not.toContain(AWS_KEY);
+      expect(scanTextForSecrets(patch)).toEqual([]);
+      expect(patch).toContain('const ctx = "ghp_aa…aaa";');
+      expect(patch).toContain('const old = "AKIAAB…NOP";');
+    } finally {
+      cap.restore();
+    }
+  });
+
+  it('treats --security=true as enabled and rejects --security=false', async () => {
+    const cap = captureOutput();
+    try {
+      const code = await runReview(
+        parseFlags(['--security=true', `--diff=${diffPath}`, '--json']).flags,
+        directory,
+      );
+      expect(code).toBe(0);
+      const payload = JSON.parse(cap.stdout);
+      expect(payload.securityReview.builtin.findings).toBe(1);
+    } finally {
+      cap.restore();
+    }
+    const bad = captureOutput();
+    try {
+      const code = await runReview(
+        parseFlags(['--security=false', `--diff=${diffPath}`]).flags,
+        directory,
+      );
+      expect(code).toBe(1);
+      expect(bad.stderr).toContain('--security is a switch and takes no value.');
+    } finally {
+      bad.restore();
+    }
+  });
+
+  it('redacts the patch printed in --step mode when --security is on', async () => {
+    const cap = captureOutput();
+    try {
+      const code = await runReview(
+        parseFlags(['--step', '--security', `--diff=${diffPath}`]).flags,
+        directory,
+      );
+      expect(code).toBe(0);
+      expect(cap.stdout).toContain('Step 1/1');
+      expect(cap.stdout).not.toContain(GH_PAT);
+      expect(cap.stdout).toContain('ghp_aa…aaa');
+    } finally {
+      cap.restore();
+    }
+  });
+
   it('leaves the artifact unchanged without --security', async () => {
     const cap = captureOutput();
     try {
@@ -141,7 +219,7 @@ describe('dirgha pr review --security', () => {
       const code = await runReview(
         parseFlags([
           '--security',
-          '--model=scripted-model',
+          '--bug-finder=scripted-model',
           `--diff=${diffPath}`,
           `--annotations=${annotationsPath}`,
           '--json',

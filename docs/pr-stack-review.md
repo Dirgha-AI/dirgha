@@ -111,9 +111,11 @@ dirgha pr review --diff=change.diff --security-external --json
 `--security` runs the built-in secret scanner over every added line in the
 diff and maps each hit to its new-file line number. Findings join the review
 artifact with `category: "security"`, `source: "security"` and the scanner's
-redacted match — the raw secret is never written to the artifact, Markdown or
-JSON. Deleted lines, context lines, deleted files and binary files are not
-scanned. Error-level rules become `high` severity and warnings become
+redacted match. Every patch line in the artifact (added, context and deleted)
+is passed through the same redaction, and `--step` prints the redacted patch,
+so the raw secret is never written to the artifact, Markdown, JSON or step
+output. Deleted lines, context lines, deleted files and binary files are not
+scanned for findings. Error-level rules become `high` severity and warnings become
 `medium`, with confidence 0.9.
 
 `--security-external` (alone or with `--security`) also runs the local
@@ -129,7 +131,10 @@ findings use confidence 0.8 and carry `[scanner:ruleId]` in the message.
 With `--json` the output adds `securityReview: { "builtin": { "findings",
 "scannedFiles", "scannedLines" }, "external"?: { "requested", "completed",
 "skipped", "failed", "findings", "warnings" } }`. Without `--json` a
-one-line summary goes to stderr and the Markdown review goes to stdout.
+one-line summary goes to stderr (including failed scanners and the warning
+count) followed by each external warning, and the Markdown review goes to
+stdout. `--security` and `--security-external` are switches: `--security=true`
+is accepted, any other `=` value exits 1.
 
 ## Issue to PR
 

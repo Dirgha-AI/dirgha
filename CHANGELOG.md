@@ -374,9 +374,11 @@
   `src/pr/security-review.ts` runs the built-in secret scanner over every
   added line in the diff and maps hits to new-file line numbers; findings join
   the review artifact with `category: "security"`, `source: "security"` and
-  the scanner's redacted match, so the raw secret never reaches the artifact,
-  Markdown or JSON. Deleted lines, context lines, deleted files and binary
-  files are not scanned. `--security-external` also runs the local external
+  the scanner's redacted match. Every patch line in the artifact (added,
+  context and deleted) is redacted with the same helper and `--step` prints
+  the redacted patch, so the raw secret never reaches the artifact, Markdown,
+  JSON or step output. Deleted lines, context lines, deleted files and binary
+  files are not scanned for findings. `--security-external` also runs the local external
   scanners (gitleaks, semgrep, trivy; the built-in directory scanner is left
   out because the diff pass covers it) over the working directory and keeps
   only findings on files in the diff: added-line findings keep their line,

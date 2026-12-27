@@ -36,6 +36,7 @@ import { runPrReceipt } from './pr-receipt.js';
 import { execCommandRunner } from '../../git/runner.js';
 import { draftPullRequest, submitPullRequest } from '../../git/pr.js';
 import { loadConfig } from '../config.js';
+import { redactSecretsInText } from '../../security/builtin-secret-scanner.js';
 import { ProviderRegistry } from '../../providers/index.js';
 import {
   applyPatchWithGit,
@@ -284,6 +285,15 @@ export async function runReview(
     }
 
     const annotations = await readAnnotations(flags);
+    if (typeof flags.security === 'string' && flags.security !== 'true') {
+      throw new Error('--security is a switch and takes no value.');
+    }
+    if (typeof flags['security-external'] === 'string' && flags['security-external'] !== 'true') {
+      throw new Error('--security-external is a switch and takes no value.');
+    }
+    const securityFlag = flags.security === true || flags.security === 'true';
+    const securityExternal =
+      flags['security-external'] === true || flags['security-external'] === 'true';
     const stepMode = flags.step === true;
     const interactive = stepMode && !flags.json && Boolean(stdin.isTTY);
     if (stepMode && !flags.json) {
@@ -298,7 +308,7 @@ export async function runReview(
         for (let i = 0; i < hunks.length; i += 1) {
           const entry = hunks[i]!;
           stdout.write(`\n── Step ${i + 1}/${hunks.length} · ${entry.file} · hunk ${entry.hunk} ──\n`);
-          stdout.write(`${entry.patch}\n`);
+          stdout.write(`${securityFlag || securityExternal ? redactSecretsInText(entry.patch) : entry.patch}\n`);
           if (rl) {
             const answer = (await rl.question('Annotation JSON (Enter to skip): ')).trim();
             if (answer) {
@@ -327,9 +337,6 @@ export async function runReview(
       throw new Error('--bug-finder requires a non-empty value.');
     }
 
-    const securityFlag = flags.security === true;
-    const securityExternal = flags['security-external'] === true;
-    let securityRedactions: Array<{ raw: string; redacted: string }> = [];
     let securityReview:
       | {
           builtin: { findings: number; scannedFiles: number; scannedLines: number };
@@ -349,7 +356,6 @@ export async function runReview(
         ...(securityExternal ? { external: { cwd } } : {}),
       });
       annotations.push(...result.findings);
-      securityRedactions = result.redactions;
       securityReview = {
         builtin: result.builtin,
         ...(result.external ? { external: result.external } : {}),
@@ -358,11 +364,18 @@ export async function runReview(
         const externalNote = result.external
           ? `; external: ${result.external.completed.join(', ') || 'none completed'}${
               result.external.skipped.length > 0 ? `, skipped: ${result.external.skipped.join(', ')}` : ''
+            }${result.external.failed.length > 0 ? `, failed: ${result.external.failed.join(', ')}` : ''}${
+              result.external.warnings.length > 0
+                ? `, ${result.external.warnings.length} warning(s)`
+                : ''
             }`
           : '';
         stderr.write(
           `Security review: ${result.findings.length} finding(s) across ${result.builtin.scannedLines} added line(s) in ${result.builtin.scannedFiles} file(s)${externalNote}\n`,
         );
+        for (const warning of result.external?.warnings ?? []) {
+          stderr.write(`  security warning: ${warning}\n`);
+        }
       }
     }
 
@@ -458,6 +471,14 @@ export async function runReview(
       artifact = buildReviewArtifact({ diffText, base, head, findings: annotations });
       reviewer = { kind: 'human', name: typeof flags.reviewer === 'string' ? flags.reviewer : 'human' };
     }
+    if (securityFlag || securityExternal) {
+      for (const step of artifact.steps) {
+        step.patch = step.patch
+          .split('\n')
+          .map((line) => redactSecretsInText(line))
+          .join('\n');
+      }
+    }
     if (typeof flags['receipt-out'] === 'string') {
       if (typeof flags.key !== 'string' || typeof flags['key-id'] !== 'string') {
         throw new Error('--receipt-out requires --key <private.pem> and --key-id <id>.');
@@ -480,19 +501,6 @@ export async function runReview(
       });
       const receipt = signPrReviewReceipt(payload, await readFile(flags.key, 'utf8'), { keyId: flags['key-id'] });
       await writeFile(flags['receipt-out'], `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
-    }
-    if (securityRedactions.length > 0) {
-      for (const step of artifact.steps) {
-        step.patch = step.patch
-          .split('\n')
-          .map((line) => {
-            for (const { raw, redacted } of securityRedactions) {
-              if (line === `+${raw}`) return `+${redacted}`;
-            }
-            return line;
-          })
-          .join('\n');
-      }
     }
     const jsonText = `${JSON.stringify(artifact, null, 2)}\n`;
     const markdown = renderReviewMarkdown(artifact);
