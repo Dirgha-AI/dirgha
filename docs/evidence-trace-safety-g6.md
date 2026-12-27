@@ -79,7 +79,7 @@ checks every entry offline:
 3. **Kind/meaning validation**: the canonical receipt kind must be
    `evidence.bridge`, the payload must carry the `evidence.bridge-payload/1`
    marker, the adapter id/version must be known, the source format/version
-   must be supported by that adapter, the source kind must equal the
+   must be one that adapter handles, the source kind must equal the
    adapter-derived kind, and the meaning block must equal the
    adapter-derived meaning.
 4. **Source digest binding**: `source.digest` must equal
