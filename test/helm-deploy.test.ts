@@ -168,7 +168,8 @@ test("the chart rejects Postgres and multi-replica values at render time", () =>
   const deployment = read("templates/deployment.yaml");
   assertContains(deployment, 'ne .Values.database.type "sqlite"', "deployment.yaml (database.type guard)");
   assertContains(deployment, "gt (int .Values.replicaCount) 1", "deployment.yaml (replicaCount guard)");
-  assertContains(deployment, "gt (int .Values.hpa.maxReplicas) 1", "deployment.yaml (HPA guard)");
+  assertContains(deployment, "gt (int .Values.hpa.minReplicas) 1", "deployment.yaml (HPA minReplicas guard)");
+  assertContains(deployment, "gt (int .Values.hpa.maxReplicas) 1", "deployment.yaml (HPA maxReplicas guard)");
   assertContains(deployment, "fail (printf", "deployment.yaml (render-time fail)");
   assert.ok(
     !deployment.includes("DIRGHA_DATABASE_URL"),

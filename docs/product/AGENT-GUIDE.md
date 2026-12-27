@@ -34,7 +34,7 @@ records digest-bound approvals, and writes receipts that verify offline.
   default; no native desktop-control tool ships enabled by default.
 - **Compliance or audit certification** — Dirgha is not the auditor and does not
   certify compliance; no SOC 2/ISO certification or independent penetration test.
-- **High availability** — single-host, single SQLite writer; no HA or failover claim.
+- **High availability** — not implemented: single-host, single SQLite writer; no HA or failover claim.
 
 ## 2. Entry points
 

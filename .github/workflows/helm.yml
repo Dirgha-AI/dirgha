@@ -49,15 +49,19 @@ jobs:
           ! grep -q 'kind: PodDisruptionBudget' /tmp/rendered-enterprise.yaml
       - name: Chart rejects Postgres and multi-replica values
         run: |
-          if helm template dirgha deploy/helm/dirgha --set database.type=postgres > /tmp/pg.yaml 2> /tmp/pg.err; then
+          if helm template dirgha deploy/helm/dirgha --set database.type=postgres > /tmp/pg.yaml 2> /tmp/pg.err; then  # must fail: Postgres is not implemented
             echo "expected database.type=postgres to fail"; exit 1
           fi
           grep -q 'SQLite only' /tmp/pg.err
-          if helm template dirgha deploy/helm/dirgha --set replicaCount=3 > /tmp/ha.yaml 2> /tmp/ha.err; then
+          if helm template dirgha deploy/helm/dirgha --set replicaCount=3 > /tmp/ha.yaml 2> /tmp/ha.err; then  # must fail: single-writer SQLite
             echo "expected replicaCount=3 to fail"; exit 1
           fi
           grep -q 'single-writer' /tmp/ha.err
-          if helm template dirgha deploy/helm/dirgha --set hpa.enabled=true --set hpa.maxReplicas=3 > /tmp/hpa.yaml 2> /tmp/hpa.err; then
+          if helm template dirgha deploy/helm/dirgha --set hpa.enabled=true --set hpa.maxReplicas=3 > /tmp/hpa.yaml 2> /tmp/hpa.err; then  # must fail: single-writer SQLite
             echo "expected hpa.maxReplicas=3 to fail"; exit 1
           fi
           grep -q 'single-writer' /tmp/hpa.err
+          if helm template dirgha deploy/helm/dirgha --set hpa.enabled=true --set hpa.minReplicas=3 --set hpa.maxReplicas=1 > /tmp/hpa-min.yaml 2> /tmp/hpa-min.err; then  # must fail: single-writer SQLite
+            echo "expected hpa.minReplicas=3 to fail"; exit 1
+          fi
+          grep -q 'single-writer' /tmp/hpa-min.err

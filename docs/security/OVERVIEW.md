@@ -316,8 +316,8 @@ Roles: `owner` > `admin` > `approver` > `viewer`, enforced per endpoint
   `replicaCount > 1`, `database.type: postgres` and `hpa.maxReplicas > 1` at
   render time; the enterprise overlay is a non-HA overlay (OIDC/SCIM secret
   references, stricter egress, ServiceMonitor, org policy lock). Multiple
-  writers against one SQLite file is a corruption path, not scale-out. HA and
-  Postgres are a proposed design only (`docs/design/store-ha-design.md`,
+  writers against one SQLite file is a corruption path, not scale-out.
+  HA and Postgres are a proposed design only (`docs/design/store-ha-design.md`,
   not implemented). (`docs/ARCHITECTURE.md`; `docs/KNOWN-LIMITS.md`.)
 - **Seat limits are data.** Entitlements come from `workspace_plans.seats`
   (community 5, pilot 10, team 25, enterprise capped at 1,000,000) and

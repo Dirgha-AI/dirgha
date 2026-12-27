@@ -4,7 +4,7 @@
 # references, a stricter NetworkPolicy egress posture, and Prometheus
 # ServiceMonitor scraping. HA/Postgres is roadmap only and not implemented:
 # see docs/design/store-ha-design.md. At render time the chart rejects
-# replicaCount > 1, database.type: postgres and hpa.maxReplicas > 1.
+# replicaCount > 1 and hpa.maxReplicas > 1; database.type: postgres is rejected too.
 # Replace every <...> placeholder and secret name with your environment's
 # values before installing; pin the image by digest.
 

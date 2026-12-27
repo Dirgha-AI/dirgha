@@ -212,10 +212,10 @@
 
 - An independent penetration test and a SOC 2 Type I observation period
   (both already stated roadmap items in `README.md` and `docs/safety.md`).
-- An HA design is required before any availability claim: external database,
-  multi-writer store, multi-replica and failover proof; the proposed design
-  and its acceptance criteria are in `docs/design/store-ha-design.md` (not
-  implemented).
+- A required HA design (external database, multi-writer store, multi-replica
+  and failover proof) must exist before any availability claim; the proposed
+  design and its acceptance criteria are in `docs/design/store-ha-design.md`
+  (not implemented).
 - Multi-tenant isolation testing and per-tenant key/encryption design.
 - Retention for the remaining data classes (traces, evidence bundles, scans,
   run records, audit chains, billing orders, pilot records, users, policies),

@@ -91,8 +91,7 @@ refresh if expired → request built (path params, query, JSON or form body)
 ## Deliberate v0 limits (named, not hidden)
 
 - **Single-node JSON store.** The store interface is the seam for a future
-  storage adapter (SQLite today; no Postgres adapter exists). Multi-replica
-  deployments need that swap first.
+  storage adapter (SQLite today; no Postgres adapter exists). Multi-replica deployments need that swap first.
 - **No background syncs yet.** Execution is request/response; inbound
   provider webhooks are signature-verified, normalized and deduped in
   `src/events.mjs` and wired to control-plane Avatar routines (see

@@ -6,8 +6,8 @@ after moving a doc or adding a test.
 
 - Docs indexed: 196
 - Test files scanned: 1144
-- Docs with at least one test: 77
-- Orphans (no test found): 119 (budget 127)
+- Docs with at least one test: 75
+- Orphans (no test found): 121 (budget 127)
 - Excluded records: 45
 - Broken evidence pointers: 0
 
@@ -33,7 +33,7 @@ after moving a doc or adding a test.
 | `docs/CLI-SESSIONS.md` | **orphan** |
 | `docs/CONNECTORS.md` | `packages/control-plane/test/connector-event-triggers.test.ts`<br>`packages/integrations/test/connectors.test.mjs` |
 | `docs/DEMO-GOVERNED-TEAMMATES.md` | **orphan** |
-| `docs/DESIGN.md` | `scripts/store-claims.test.mjs`<br>`src/tui/__tests__/design-conformance.test.ts` |
+| `docs/DESIGN.md` | `src/tui/__tests__/design-conformance.test.ts` |
 | `docs/DESKTOP-LSP.md` | **orphan** |
 | `docs/ENTERPRISE_STACK.md` | **orphan** |
 | `docs/EXIT-CODES.md` | `src/cli/__tests__/exit-codes.test.ts`<br>`src/tools/__tests__/exit-codes.test.ts` |
@@ -185,9 +185,9 @@ after moving a doc or adding a test.
 | `docs/security/DATA-FLOW.md` | **orphan** |
 | `docs/security/DISCLOSURE.md` | **orphan** |
 | `docs/security/OVERVIEW.md` | `src/redteam/__tests__/catalog.test.ts` |
-| `docs/security/QUESTIONNAIRE.md` | `scripts/store-claims.test.mjs` |
+| `docs/security/QUESTIONNAIRE.md` | **orphan** |
 | `docs/security/SAML-SSO.md` | `packages/control-plane/test/saml.test.ts` |
-| `docs/security/SECURITY-QUESTIONNAIRE.md` | `scripts/store-claims.test.mjs` |
+| `docs/security/SECURITY-QUESTIONNAIRE.md` | **orphan** |
 | `docs/security/SOC2-GAP.md` | **orphan** |
 | `docs/security/TENANCY.md` | `packages/lab-ops/tests/tenancy.test.ts` |
 | `docs/standalone-cli.md` | `scripts/__tests__/standalone-cli.test.mjs` |
@@ -195,7 +195,7 @@ after moving a doc or adding a test.
 | `docs/teleop-bundles.md` | **orphan** |
 | `docs/tinker-recipes.md` | **orphan** |
 | `docs/trust/CSA-STAR-FOR-AI-L1.md` | `scripts/__tests__/trust-artifacts.test.mjs` |
-| `docs/trust/CSA-STAR-L1.md` | `scripts/__tests__/trust-artifacts.test.mjs`<br>`scripts/store-claims.test.mjs` |
+| `docs/trust/CSA-STAR-L1.md` | `scripts/__tests__/trust-artifacts.test.mjs` |
 | `docs/trust/SELF-EVALUATION.md` | `scripts/__tests__/trust-artifacts.test.mjs` |
 | `docs/trust/SLSA-BUILD-L2.md` | `scripts/__tests__/trust-artifacts.test.mjs` |
 | `docs/validation/DRY_RUN.md` | **orphan** |
@@ -321,6 +321,8 @@ after moving a doc or adding a test.
 - `docs/security/BENCHMARK-EVALUATION-PLAN.md`
 - `docs/security/DATA-FLOW.md`
 - `docs/security/DISCLOSURE.md`
+- `docs/security/QUESTIONNAIRE.md`
+- `docs/security/SECURITY-QUESTIONNAIRE.md`
 - `docs/security/SOC2-GAP.md`
 - `docs/teleop-bundles.md`
 - `docs/tinker-recipes.md`
