@@ -1,5 +1,7 @@
 # CLI message queue, steer, session tree and next-step cards
 
+<!-- evidence: src/state/__tests__/session-tree.test.ts src/tui/__tests__/prompt-queue.test.ts src/tui/__tests__/recommendations.test.ts -->
+
 Four related CLI/TUI capabilities: keep typing while the agent works, steer
 the running turn, see nested sessions as a tree, and get deterministic
 next-step suggestions when a turn ends.

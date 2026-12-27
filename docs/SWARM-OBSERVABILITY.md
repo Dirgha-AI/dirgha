@@ -1,5 +1,7 @@
 # Swarm observability and spend
 
+<!-- evidence: packages/control-plane/test/avatar-observability.test.ts packages/control-plane/test/route-coverage.test.ts packages/control-plane/test/openapi.test.ts packages/control-plane/test/avatar-relays.test.ts packages/control-plane/test/relay-p1.test.ts packages/control-plane/test/avatars-wave2-acceptance.test.ts -->
+
 Swarm observability is the read-only cost, budget, stop-reason and latency
 projection for Avatars, teams and relay loops. It is derived from existing
 workspace records with no second ledger and no schema migration:

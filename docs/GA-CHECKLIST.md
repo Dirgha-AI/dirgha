@@ -1,5 +1,7 @@
 # Mobile GA Checklist (Android)
 
+<!-- evidence: mobile/src/a11y/labels.test.ts -->
+
 Release checklist for the Android general-availability build of the Dirgha
 mobile shell. Every gate below is either automated in `mobile/src` or a manual
 device pass with a recorded result. Nothing ships on "looks fine": a gate is

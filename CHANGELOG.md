@@ -2,8 +2,47 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Release-truth gate: version, manifest, naming and security-pack drift now fail CI.**
+  `scripts/release-truth.mjs` (`npm run release:truth`, wired into the
+  `docs-freeze` CI job and `docs:gates`) ties the security and trust pack to
+  `package.json` 2.2.8: it checks package-lock, `modules.manifest.json`
+  (validated by `check-modules-manifest.mjs`), the latest compatibility
+  manifest, the `docs/MODULES.md` table and `docs/RELEASES.md` install hints
+  (an unpublished package is not an install command); requires a release
+  pointer in every security and trust document; rejects stale
+  `CHANGELOG.md` / claim-marker / `Dirgha X.Y.Z` pointers and known stale
+  negative claims (quorum, retention sweep, WebAuthn/TOTP step-up, desktop
+  contract counts, "no telemetry"); rejects retracted figures (and the
+  retracted CodeQL pair) in public markdown docs; checks the publish trigger
+  against the security overview; fails on any orphan security or trust
+  document; and runs
+  `docs-truth` and the evidence-index check. `scripts/docs-truth.mjs` now
+  limits the allowlist to qualitative-claim findings (a version, tag, link,
+  file or evidence finding always fails) and treats `docs/release/**` as
+  historical records; `scripts/evidence-index.mjs` counts Rust integration
+  tests and Python `test_*.py` files as evidence.
+  Tests: `scripts/__tests__/release-truth.test.mjs`,
+  `scripts/docs-truth.test.mjs`, `scripts/evidence-index.test.mjs`.
+  Docs: `docs/security/OVERVIEW.md`, `docs/security/QUESTIONNAIRE.md`,
+  `docs/security/SECURITY-QUESTIONNAIRE.md`, `docs/security/DISCLOSURE.md`,
+  `docs/security/DATA-FLOW.md`, `docs/security/SOC2-GAP.md`,
+  `docs/trust/*.md`, `docs/RELEASES.md`, `docs/privacy/DATA-RESIDENCY.md`,
+  `README.md`, `SECURITY.md`.
+
 ### Changed
 
+- **Security pack re-reviewed at 2.2.8; orphan docs pruned to zero.**
+  `docs/security/QUESTIONNAIRE.md` and `SECURITY-QUESTIONNAIRE.md` are
+  re-reviewed against 2.2.8 (retention sweep, optional m-of-n quorum, TOTP
+  and WebAuthn step-up verifiers, 48 h / 14-day disclosure window);
+  `DISCLOSURE.md` moves from 2.2.3 to 2.2.8; the trust documents carry a
+  release pointer. Evidence markers were added to feature docs whose backing
+  tests exist in the repo, `docs/evidence-index.config.json` excludes
+  records, policies, guides and design notes with a reason, and the orphan
+  budget is now 0 (was 127; 121 orphans).
+  Tests: `scripts/__tests__/release-truth.test.mjs`.
 - **`dirgha doctor` now prints one plain verdict and four lines a person can act on.**
   On a terminal the summary opens with `Ready`, `Ready, with N thing(s) to fix`
   or `Not ready` and one sentence saying what it means, then groups what

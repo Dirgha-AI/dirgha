@@ -76,6 +76,23 @@ test("mapping accepts explicit evidence markers and test links", (t) => {
   ]);
 });
 
+test("Rust integration tests and Python test files count as evidence", (t) => {
+  const root = makeRepo(t, {
+    "docs/contract.md": [
+      "# Contract",
+      "<!-- evidence: crates/gate/tests/contract_parity.rs app_server/test_contract.py -->",
+    ].join("\n"),
+    "crates/gate/tests/contract_parity.rs": "#[test] fn parity() {}\n",
+    "app_server/test_contract.py": "def test_contract():\n    pass\n",
+  });
+  const { entries, testCount } = buildEvidenceIndex({ root, useGit: false });
+  assert.equal(testCount, 2);
+  assert.deepEqual(entries[0].tests, [
+    "app_server/test_contract.py",
+    "crates/gate/tests/contract_parity.rs",
+  ]);
+});
+
 test("generic stems do not over-map (README)", (t) => {
   const root = makeRepo(t, {
     "docs/README.md": "# Docs index\n",

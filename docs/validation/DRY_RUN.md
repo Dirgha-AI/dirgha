@@ -1,5 +1,7 @@
 # Dry-run and soak
 
+<!-- evidence: src/fleet/__tests__/apply-back-dry-run.test.ts src/fleet/__tests__/runner-dry-run.test.ts src/integrations/__tests__/deploy-client-dry-run.test.ts -->
+
 Global switch for risky flows, the inventory that proves coverage, and the
 bounded soak that runs nightly.
 

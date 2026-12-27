@@ -1,5 +1,7 @@
 # Policy decision contract — phase 2 slice 1
 
+<!-- evidence: crates/lokahi-gate/tests/policy_decision_parity.rs crates/dirgha-hostd/tests/policy_decision.rs app_server/test_policy_decision.py -->
+
 **Status:** implemented, advisory-only, flag off by default.
 **Scope:** the shared input/decision contract between `lokahi-gate` (Rust) and
 the Python permission engine, the advisory `lokahi-gate` path behind

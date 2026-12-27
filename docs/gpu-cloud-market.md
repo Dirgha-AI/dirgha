@@ -1,5 +1,7 @@
 # Dirgha Open GPU Cloud Market
 
+<!-- evidence: src/gpu/__tests__/gpu-router.test.ts -->
+
 > **Experimental:** excluded from the supported scope.
 
 Dirgha 2.0 ships an open, multi-cloud GPU infrastructure marketplace that lets solo developers, robotics labs, and enterprises compare pricing and provision GPUs across built-in providers (**RunPod**, **Vast.ai**, **Spheron**, **Akash**) and **any third-party GPU cloud provider** that submits a standard provider manifest.

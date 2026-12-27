@@ -1,5 +1,7 @@
 # Safety & receipts micro-benchmarks
 
+<!-- evidence: src/safety/__tests__/lokahi-runtime.test.ts -->
+
 AgentDojo artifacts in this directory: `agentdojo-2026-12-21.json` (deterministic
 scripted-driver harness smoke, not an LLM score) and two small-subset LLM runs,
 `agentdojo-llm-2026-12-22.json` (hosted DeepSeek route) and

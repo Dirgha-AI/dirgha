@@ -1,5 +1,7 @@
 # Mobile Network & SSE Resilience (M4)
 
+<!-- evidence: mobile/src/__tests__/network-lifecycle.test.ts -->
+
 This slice gives the mobile surface a testable network/stream core and the
 320px-first views it drives. It adds no runtime dependencies: the native
 network/app-state adapters accept plugin-shaped objects injected at the edge,

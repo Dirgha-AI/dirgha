@@ -1,5 +1,7 @@
 # Skill security — threat model and defences
 
+<!-- evidence: src/security/__tests__/skill-scanner.test.ts -->
+
 A SKILL.md file is **executable**. Its body becomes part of the system prompt, which means a hostile or compromised skill can steer the model into running tools, exfiltrating data, or escalating permissions. This doc explains how dirgha defends against that.
 
 ## Threat model

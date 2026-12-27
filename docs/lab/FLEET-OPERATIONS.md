@@ -1,5 +1,7 @@
 # Dirgha Lab fleet operations
 
+<!-- evidence: packages/lab-fleet/tests/fleet.test.ts -->
+
 `packages/lab-fleet` (`@dirgha/lab-fleet`) provides deterministic, offline
 operations for a fleet of Lab workcells: a validated member registry, health
 aggregation, calibration expiry sweeps, Ed25519-sealed release manifests,

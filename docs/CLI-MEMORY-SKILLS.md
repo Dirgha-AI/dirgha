@@ -1,5 +1,7 @@
 # CLI memory and skill growth
 
+<!-- evidence: src/cli/slash/__tests__/curator.test.ts src/context/__tests__/memory-library-read-gate.test.ts src/context/__tests__/memory-skills.test.ts -->
+
 Dirgha supports a project memory file, opt-in cross-session auto-memory,
 skill distillation from sessions, and a memory curator.
 

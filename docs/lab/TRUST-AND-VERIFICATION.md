@@ -1,5 +1,7 @@
 # Trust, signing and offline verification
 
+<!-- evidence: packages/lab-evidence/tests/evidence.test.ts -->
+
 This page documents the LB4 trust hardening for the Dirgha Lab suite. It covers
 the default signing schemes, the explicit development-only unsigned path, the
 offline trust store and the offline verifier CLI. It does not claim production

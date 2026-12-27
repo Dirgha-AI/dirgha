@@ -156,6 +156,8 @@ jobs:
         run: node scripts/design-conformance.mjs --check
       - name: Docs truth
         run: node scripts/docs-truth.mjs
+      - name: Release truth (version, manifest, naming, security pack)
+        run: node scripts/release-truth.mjs
       - name: Doc paths exist
         run: node scripts/check-doc-paths.mjs
       - name: Public docs clean
