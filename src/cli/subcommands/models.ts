@@ -18,6 +18,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { stdout, stderr } from 'node:process';
 import {
+  MAX_ROUTE_LIMIT,
   ROUTE_BUDGETS,
   ROUTE_NEEDS,
   ROUTE_TASKS,
@@ -28,21 +29,13 @@ import {
   type RouteTask,
 } from '../../intelligence/model-router.js';
 import { PRICES, contextWindowFor } from '../../intelligence/prices.js';
+import { PROVIDER_ENV, isProviderConfigured } from '../../providers/catalogues.js';
 import { refreshAllModels, readCache, writeCache, isCacheFresh, type ModelsCache } from '../../intelligence/models-refresh.js';
 import { listProviders } from '../../auth/providers.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { parseFlags, type ParsedFlags } from '../flags.js';
 import { fail, isJsonFlag, emitJson, ok } from '../json.js';
 import type { Subcommand } from './index.js';
-
-const PROVIDER_ENV: Record<string, string> = {
-  anthropic: 'ANTHROPIC_API_KEY',
-  openai: 'OPENAI_API_KEY',
-  gemini: 'GEMINI_API_KEY',
-  nvidia: 'NVIDIA_API_KEY',
-  openrouter: 'OPENROUTER_API_KEY',
-  ollama: '',
-};
 
 function configPath(): string {
   return join(homedir(), '.dirgha', 'config.json');
@@ -57,13 +50,6 @@ async function readConfig(): Promise<Record<string, unknown>> {
 async function writeConfig(cfg: Record<string, unknown>): Promise<void> {
   await mkdir(join(homedir(), '.dirgha'), { recursive: true });
   await writeFile(configPath(), JSON.stringify(cfg, null, 2) + '\n', 'utf8');
-}
-
-function configured(provider: string): boolean {
-  const env = PROVIDER_ENV[provider];
-  if (!env) return true;
-  const raw = process.env[env];
-  return Boolean(raw && raw.length > 0);
 }
 
 function priceText(value: number): string {
@@ -84,7 +70,7 @@ function runList(json: boolean): number {
   }
   for (const [provider, rows] of byProvider) {
     const env = PROVIDER_ENV[provider] ?? '';
-    const marker = configured(provider)
+    const marker = isProviderConfigured(provider)
       ? style(defaultTheme.success, 'configured')
       : style(defaultTheme.muted, env ? `set ${env} to enable` : 'no key required');
     stdout.write(`\n${style(defaultTheme.userPrompt, provider)}  (${marker})\n`);
@@ -128,7 +114,7 @@ function runInfo(id: string, json: boolean): number {
     emitJson(ok(all.map(row => ({
       ...row,
       contextWindow: contextWindowFor(row.model),
-      configured: configured(row.provider),
+      configured: isProviderConfigured(row.provider),
     }))));
     return 0;
   }
@@ -154,7 +140,7 @@ function runInfo(id: string, json: boolean): number {
       stdout.write(`  thinking       ${row.supportsThinking ? 'yes' : 'no'}\n`);
     }
     const env = PROVIDER_ENV[row.provider] ?? '';
-    const marker = configured(row.provider) ? 'configured' : env ? `set ${env} to enable` : 'no key required';
+    const marker = isProviderConfigured(row.provider) ? 'configured' : env ? `set ${env} to enable` : 'no key required';
     stdout.write(`  configured?    ${marker}\n`);
   }
   stdout.write('\n');
@@ -184,10 +170,14 @@ Options:
   --max-output-price <usd-per-M>                            Reject models priced above this output price.
   --provider <id>                                           Only consider one provider.
   --configured-only                                         Only providers whose key is set (or keyless).
-  --limit <n>                                               Ranked candidates to print (default 5).
+  --limit <n>                                               Ranked candidates to print (1-50, default 5).
   --json                                                    Print the decision as JSON.`;
 
-function routeUsageError(message: string): number {
+function routeUsageError(message: string, json: boolean): number {
+  if (json) {
+    emitJson(fail('INVALID_ARGUMENT', message, 'run dirgha models route --help'));
+    return 2;
+  }
   stderr.write(`${message}\n${ROUTE_USAGE}\n`);
   return 2;
 }
@@ -215,8 +205,7 @@ async function runRoute(argv: string[], json: boolean): Promise<number> {
     stdout.write(`${ROUTE_USAGE}\n`);
     return 0;
   }
-  if (positionals.length > 0) return routeUsageError(`unexpected argument: ${positionals[0]}`);
-  if (unknownFlags.length > 0) return routeUsageError(`unknown option: --${unknownFlags[0]}`);
+  if (positionals.length > 0) return routeUsageError(`unexpected argument: ${positionals[0]}`, json);
   const allowed = [
     'task',
     'budget',
@@ -229,9 +218,16 @@ async function runRoute(argv: string[], json: boolean): Promise<number> {
     'help',
     'h',
   ];
-  for (const name of Object.keys(flags)) {
-    if (!allowed.includes(name)) return routeUsageError(`unknown option: --${name}`);
+  // A value flag followed by another flag (or a negative number) is left as
+  // `true` by parseFlags; report the missing value before the stray token is
+  // blamed as an unknown option.
+  for (const name of ['task', 'budget', 'needs', 'max-input-price', 'max-output-price', 'provider', 'limit']) {
+    if (flags[name] === true) return routeUsageError(`--${name} requires a value`, json);
   }
+  for (const name of Object.keys(flags)) {
+    if (!allowed.includes(name)) return routeUsageError(`unknown option: --${name}`, json);
+  }
+  if (unknownFlags.length > 0) return routeUsageError(`unknown option: --${unknownFlags[0]}`, json);
 
   let task: RouteTask = 'code';
   let budget: RouteBudget = 'balanced';
@@ -240,18 +236,19 @@ async function runRoute(argv: string[], json: boolean): Promise<number> {
   let maxOutputPrice: number | undefined;
   let limit: number | undefined;
   let provider: string | undefined;
+  let configuredOnly = false;
   try {
     const taskValue = routeStringFlag(flags, 'task');
     if (taskValue !== undefined) {
       if (!(ROUTE_TASKS as readonly string[]).includes(taskValue)) {
-        return routeUsageError(`unknown task: ${taskValue} (expected ${ROUTE_TASKS.join(', ')})`);
+        return routeUsageError(`unknown task: ${taskValue} (expected ${ROUTE_TASKS.join(', ')})`, json);
       }
       task = taskValue as RouteTask;
     }
     const budgetValue = routeStringFlag(flags, 'budget');
     if (budgetValue !== undefined) {
       if (!(ROUTE_BUDGETS as readonly string[]).includes(budgetValue)) {
-        return routeUsageError(`unknown budget: ${budgetValue} (expected ${ROUTE_BUDGETS.join(', ')})`);
+        return routeUsageError(`unknown budget: ${budgetValue} (expected ${ROUTE_BUDGETS.join(', ')})`, json);
       }
       budget = budgetValue as RouteBudget;
     }
@@ -260,7 +257,7 @@ async function runRoute(argv: string[], json: boolean): Promise<number> {
       const parsed = needsValue.split(',').map((entry) => entry.trim()).filter((entry) => entry.length > 0);
       for (const need of parsed) {
         if (!(ROUTE_NEEDS as readonly string[]).includes(need)) {
-          return routeUsageError(`unknown need: ${need} (expected ${ROUTE_NEEDS.join(', ')})`);
+          return routeUsageError(`unknown need: ${need} (expected ${ROUTE_NEEDS.join(', ')})`, json);
         }
       }
       needs = parsed as RouteNeed[];
@@ -268,16 +265,25 @@ async function runRoute(argv: string[], json: boolean): Promise<number> {
     maxInputPrice = routeNumberFlag(flags, 'max-input-price');
     maxOutputPrice = routeNumberFlag(flags, 'max-output-price');
     provider = routeStringFlag(flags, 'provider');
+    const configuredRaw = flags['configured-only'];
+    if (configuredRaw === true || configuredRaw === 'true') {
+      configuredOnly = true;
+    } else if (configuredRaw !== undefined && configuredRaw !== 'false') {
+      return routeUsageError('--configured-only must be true or false', json);
+    }
     const limitValue = routeStringFlag(flags, 'limit');
     if (limitValue !== undefined) {
       const parsed = Number(limitValue);
       if (!Number.isInteger(parsed) || parsed <= 0) {
-        return routeUsageError('--limit must be a positive integer');
+        return routeUsageError('--limit must be a positive integer', json);
+      }
+      if (parsed > MAX_ROUTE_LIMIT) {
+        return routeUsageError(`--limit must be between 1 and ${MAX_ROUTE_LIMIT}`, json);
       }
       limit = parsed;
     }
   } catch (error) {
-    return routeUsageError(error instanceof Error ? error.message : String(error));
+    return routeUsageError(error instanceof Error ? error.message : String(error), json);
   }
 
   const decision = routeModel({
@@ -287,7 +293,7 @@ async function runRoute(argv: string[], json: boolean): Promise<number> {
     ...(maxInputPrice !== undefined ? { maxInputPrice } : {}),
     ...(maxOutputPrice !== undefined ? { maxOutputPrice } : {}),
     ...(provider !== undefined ? { provider } : {}),
-    ...(flags['configured-only'] === true ? { configuredOnly: true } : {}),
+    ...(configuredOnly ? { configuredOnly: true } : {}),
     ...(limit !== undefined ? { limit } : {}),
   });
   if (json) {

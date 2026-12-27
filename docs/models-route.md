@@ -22,8 +22,8 @@ dirgha models route --task long-context --max-input-price 5 --limit 3
 | `--max-input-price <n>` | Reject models priced above `n` USD per million input tokens. |
 | `--max-output-price <n>` | Reject models priced above `n` USD per million output tokens. |
 | `--provider <id>` | Only consider one provider. |
-| `--configured-only` | Only providers whose key environment variable is set (or that need no key). |
-| `--limit <n>` | Ranked candidates to print (default 5, max 50). |
+| `--configured-only` | Only providers whose key environment variable is set (or that need no key). `--configured-only=false` turns it off. |
+| `--limit <n>` | Ranked candidates to print (1–50, default 5; a larger value is a usage error). |
 | `--json` | Print the decision in the CLI JSON envelope (`{ "ok": true, "data": ... }`). |
 
 ## How the choice is made
@@ -31,10 +31,10 @@ dirgha models route --task long-context --max-input-price 5 --limit 3
 1. **Hard requirements filter the list.** `code`, `review`, `plan` and `tools`
    require tool calling; `vision` requires vision; `long-context` requires a
    context window of at least 200,000 tokens; `--needs` adds any of the four.
-   Deprecated catalogue entries are never candidates. Price caps (which also
-   reject models whose price is unknown), `--provider` and
-   `--configured-only` are hard filters too. Every rejected model is listed
-   with its reason.
+   Deprecated catalogue entries are never candidates, even when the price
+   table still carries a row for the same id. Price caps (which also reject
+   models whose price is unknown), `--provider` and `--configured-only` are
+   hard filters too. Every rejected model is listed with its reason.
 2. **Each survivor is scored 0–1 on three axes.**
    - *capability*: 0.80 base; +0.10 for a thinking model and +0.05 for a
      `flagship` tag on `code`/`review`/`plan`; +0.10 for a `fast` tag on `chat`.
@@ -42,7 +42,11 @@ dirgha models route --task long-context --max-input-price 5 --limit 3
    - *cost*: `1 / (1 + inputPerM + outputPerM)` — free models score 1. A
      model with no price in its catalogue entry or the price table is not
      treated as free: it scores 0.5 (neutral), is labelled `price unknown`,
-     and is rejected when a price cap is set.
+     and is rejected when a price cap is set. The same holds for a price
+     table row marked `estimated: true` whose price is 0/0: an estimate with
+     no number behind it is unknown, not free. Rows priced 0/0 without
+     `estimated` are genuine free tiers (for example NVIDIA NIM serverless
+     endpoints, which the price table records as free) and score 1.
 3. **The budget sets the weights.**
 
    | Budget | capability | context | cost |
@@ -53,11 +57,26 @@ dirgha models route --task long-context --max-input-price 5 --limit 3
 
 4. **Ties break on price, then model id**, so the ranking is stable.
 
+Candidates come from the provider catalogues plus any price-table row that is
+not already in a catalogue. A price-table-only row takes its context window
+from `contextWindowFor` (the row override, the context-window map, the
+models.dev cache, then the 64,000-token default), supports tools unless the
+row sets `supportsTools: false` (the provider preset convention), claims
+vision only when the row sets `supportsVision: true`, and claims thinking only
+when it sets `supportsThinking: true`.
+
 The decision is `{ task, budget, needs, chosen, ranked, rejected, reason }`;
 each ranked entry carries its `score`, `breakdown` (`capability`, `context`,
 `cost`), prices, context window, capability flags, configuration state and the
 `reasons` that fed the score. The command exits `0` with a chosen model, `1`
 when no candidate meets the requirements, and `2` on a usage error.
+
+With `--json` the decision is wrapped in the CLI JSON envelope
+(`{ "ok": true, "data": ... }`). A no-match decision still exits `1` with
+`ok: true` and `data.chosen: null`, because the request was valid and the
+router answered it; a usage error exits `2` with
+`{ "ok": false, "error": { "code": "INVALID_ARGUMENT", "message": ..., "hint": ... } }`
+on stdout instead of the plain-text usage block.
 
 ## Text output
 
@@ -77,8 +96,12 @@ rejected: 2 model(s)
 ## Library
 
 `src/intelligence/model-router.ts` exports `routeModel(request, candidates?)`,
-`catalogueCandidates(env?)`, `taskRequirements(task, needs?)`,
+`catalogueCandidates(env?, catalogues?, prices?)`, `taskRequirements(task, needs?)`,
 `renderRouteDecision(decision)`, the `ROUTE_TASKS`, `ROUTE_BUDGETS` and
-`ROUTE_NEEDS` lists and `LONG_CONTEXT_TOKENS`. The catalogue aggregate lives in
-`src/providers/catalogues.ts` (`PROVIDER_CATALOGUES`, `PROVIDER_ENV`,
-`isProviderConfigured`), shared with the `/models` picker.
+`ROUTE_NEEDS` lists, `LONG_CONTEXT_TOKENS` and `MAX_ROUTE_LIMIT`. The catalogue
+aggregate lives in `src/providers/catalogues.ts` (`PROVIDER_CATALOGUES`,
+`PROVIDER_ENV`, `PROVIDER_ENV_FALLBACKS`, `isProviderConfigured`), shared with
+the `/models` picker and `dirgha models list`/`info`. `isProviderConfigured`
+returns false for a provider that is not in `PROVIDER_ENV`, accepts the
+fallback variables in `PROVIDER_ENV_FALLBACKS` (for example `GLM_API_KEY` for
+`zai`), and treats an empty variable name as keyless (`ollama`, `llamacpp`).

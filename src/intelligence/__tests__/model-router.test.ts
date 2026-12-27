@@ -9,8 +9,16 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import type { ModelDescriptor } from '../../providers/catalogue.js';
+import {
+  PROVIDER_CATALOGUES,
+  PROVIDER_ENV,
+  isProviderConfigured,
+  type ProviderCatalogue,
+} from '../../providers/catalogues.js';
 import {
   LONG_CONTEXT_TOKENS,
+  MAX_ROUTE_LIMIT,
   ROUTE_BUDGETS,
   ROUTE_NEEDS,
   ROUTE_TASKS,
@@ -20,6 +28,24 @@ import {
   taskRequirements,
   type RouteCandidate,
 } from '../model-router.js';
+import { PRICES, type PricePoint } from '../prices.js';
+
+function descriptor(overrides: Partial<ModelDescriptor> & { id: string }): ModelDescriptor {
+  return {
+    label: overrides.id,
+    family: 'test',
+    contextWindow: 128_000,
+    maxOutputTokens: 8_192,
+    tools: true,
+    vision: false,
+    thinkingMode: 'none',
+    thinkingParam: null,
+    inputPerM: 1,
+    outputPerM: 2,
+    tags: [],
+    ...overrides,
+  };
+}
 
 function candidate(overrides: Partial<RouteCandidate> & { model: string }): RouteCandidate {
   return {
@@ -247,6 +273,106 @@ describe('catalogueCandidates', () => {
     expect(ROUTE_TASKS).toContain('code');
     expect(ROUTE_BUDGETS).toEqual(['cheap', 'balanced', 'best']);
     expect(ROUTE_NEEDS).toEqual(['tools', 'vision', 'thinking', 'long-context']);
+    expect(MAX_ROUTE_LIMIT).toBe(50);
+  });
+
+  it('excludes deprecated catalogue ids even when the price table still has a row', () => {
+    const catalogues: ProviderCatalogue[] = [
+      {
+        provider: 'p1',
+        models: [
+          descriptor({ id: 'old-model', deprecated: true }),
+          descriptor({ id: 'new-model' }),
+        ],
+      },
+    ];
+    const prices: PricePoint[] = [
+      { provider: 'p1', model: 'old-model', inputPerM: 1, outputPerM: 2 },
+      { provider: 'p1', model: 'new-model', inputPerM: 1, outputPerM: 2 },
+    ];
+    const candidates = catalogueCandidates({}, catalogues, prices);
+    expect(candidates.map((entry) => entry.model)).toEqual(['new-model']);
+  });
+
+  it('treats an estimated 0/0 price as unknown, not free', () => {
+    const catalogues: ProviderCatalogue[] = [
+      {
+        provider: 'p1',
+        models: [
+          {
+            ...descriptor({ id: 'cat-estimated' }),
+            inputPerM: undefined,
+            outputPerM: undefined,
+          } as unknown as ModelDescriptor,
+        ],
+      },
+    ];
+    const prices: PricePoint[] = [
+      { provider: 'p1', model: 'cat-estimated', inputPerM: 0, outputPerM: 0, estimated: true },
+      { provider: 'p1', model: 'est-model', inputPerM: 0, outputPerM: 0, estimated: true },
+      { provider: 'p1', model: 'free-model', inputPerM: 0, outputPerM: 0 },
+    ];
+    const candidates = catalogueCandidates({}, catalogues, prices);
+    const byModel = new Map(candidates.map((entry) => [entry.model, entry]));
+    expect(byModel.get('cat-estimated')?.priceKnown).toBe(false);
+    expect(byModel.get('est-model')?.priceKnown).toBe(false);
+    expect(byModel.get('free-model')?.priceKnown).toBe(true);
+
+    const decision = routeModel({ task: 'chat', budget: 'cheap' }, candidates);
+    expect(decision.chosen?.model).toBe('free-model');
+    const estimated = decision.ranked.find((entry) => entry.model === 'est-model');
+    expect(estimated?.reasons).toContain('price unknown');
+    expect(estimated?.reasons).not.toContain('free');
+    expect(estimated?.breakdown.cost).toBe(0.5);
+
+    const capped = routeModel({ task: 'chat', maxInputPrice: 0 }, candidates);
+    expect(capped.ranked.some((entry) => entry.model === 'est-model')).toBe(false);
+    expect(capped.rejected.find((entry) => entry.model === 'est-model')?.reason).toBe('price unknown');
+  });
+
+  it('gives price-table-only rows honest capabilities and context', () => {
+    const prices: PricePoint[] = [
+      { provider: 'p1', model: 'plain-model', inputPerM: 1, outputPerM: 2 },
+      { provider: 'p1', model: 'no-tools', inputPerM: 1, outputPerM: 2, supportsTools: false },
+      { provider: 'p1', model: 'sees', inputPerM: 1, outputPerM: 2, supportsVision: true },
+      { provider: 'p1', model: 'claude-haiku-4-5', inputPerM: 1, outputPerM: 5 },
+      { provider: 'p1', model: 'unknown-model-xyz', inputPerM: 1, outputPerM: 2 },
+    ];
+    const candidates = catalogueCandidates({}, [], prices);
+    const byModel = new Map(candidates.map((entry) => [entry.model, entry]));
+    expect(byModel.get('plain-model')?.tools).toBe(true);
+    expect(byModel.get('plain-model')?.vision).toBe(false);
+    expect(byModel.get('no-tools')?.tools).toBe(false);
+    expect(byModel.get('sees')?.vision).toBe(true);
+    expect(byModel.get('claude-haiku-4-5')?.contextWindow).toBe(200_000);
+    expect(byModel.get('unknown-model-xyz')?.contextWindow).toBe(64_000);
+  });
+
+  it('keeps price-table-only vision models visible to vision routing', () => {
+    const candidates = catalogueCandidates({});
+    const vl = candidates.find((entry) => entry.model === 'qwen/qwen3-vl-235b-a22b-instruct');
+    expect(vl?.vision).toBe(true);
+    const haiku = candidates.find((entry) => entry.model === 'claude-haiku-4-5');
+    expect(haiku?.tools).toBe(true);
+  });
+
+  it('maps every catalogue and price-table provider to an environment variable', () => {
+    for (const catalogue of PROVIDER_CATALOGUES) {
+      expect(Object.prototype.hasOwnProperty.call(PROVIDER_ENV, catalogue.provider)).toBe(true);
+    }
+    for (const entry of PRICES) {
+      expect(Object.prototype.hasOwnProperty.call(PROVIDER_ENV, entry.provider)).toBe(true);
+    }
+  });
+
+  it('treats unknown providers as unconfigured and accepts the zai fallback key', () => {
+    expect(isProviderConfigured('not-a-provider', {})).toBe(false);
+    expect(isProviderConfigured('not-a-provider', { NOT_A_PROVIDER_API_KEY: 'x' })).toBe(false);
+    expect(isProviderConfigured('ollama', {})).toBe(true);
+    expect(isProviderConfigured('zai', {})).toBe(false);
+    expect(isProviderConfigured('zai', { ZAI_API_KEY: 'k' })).toBe(true);
+    expect(isProviderConfigured('zai', { GLM_API_KEY: 'k' })).toBe(true);
+    expect(isProviderConfigured('zai', { GLM_API_KEY: '   ' })).toBe(false);
   });
 });
 

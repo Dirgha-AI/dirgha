@@ -117,5 +117,78 @@ describe('dirgha models route', () => {
     expect(code).toBe(0);
     expect(stdoutText()).toContain('usage: dirgha models route');
     expect(stdoutText()).toContain('--configured-only');
+    expect(stdoutText()).toContain('1-50');
+  });
+
+  it('accepts --configured-only=false and rejects other values', async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', '');
+    try {
+      const excluded = await modelsSubcommand.run(
+        ['route', '--task', 'code', '--provider', 'anthropic', '--configured-only', '--json'],
+        { cwd: '.' },
+      );
+      expect(excluded).toBe(1);
+      stdout.mockClear();
+      const included = await modelsSubcommand.run(
+        ['route', '--task', 'code', '--provider', 'anthropic', '--configured-only=false', '--json'],
+        { cwd: '.' },
+      );
+      expect(included).toBe(0);
+      const payload = JSON.parse(stdoutText());
+      expect(payload.data.chosen.provider).toBe('anthropic');
+      expect(payload.data.chosen.configured).toBe(false);
+      stdout.mockClear();
+      const bad = await modelsSubcommand.run(['route', '--configured-only=maybe'], { cwd: '.' });
+      expect(bad).toBe(2);
+      expect(stderrText()).toContain('--configured-only must be true or false');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('reports a missing value for a negative number and rejects a limit above 50', async () => {
+    expect(await modelsSubcommand.run(['route', '--max-input-price', '-5'], { cwd: '.' })).toBe(2);
+    expect(stderrText()).toContain('--max-input-price requires a value');
+    stderr.mockClear();
+    expect(await modelsSubcommand.run(['route', '--max-input-price=-5'], { cwd: '.' })).toBe(2);
+    expect(stderrText()).toContain('--max-input-price must be a non-negative number');
+    stderr.mockClear();
+    expect(await modelsSubcommand.run(['route', '--limit', '51'], { cwd: '.' })).toBe(2);
+    expect(stderrText()).toContain('--limit must be between 1 and 50');
+  });
+
+  it('emits an INVALID_ARGUMENT envelope for usage errors under --json', async () => {
+    const code = await modelsSubcommand.run(['route', '--task', 'nope', '--json'], { cwd: '.' });
+    expect(code).toBe(2);
+    const payload = JSON.parse(stdoutText());
+    expect(payload.ok).toBe(false);
+    expect(payload.error.code).toBe('INVALID_ARGUMENT');
+    expect(payload.error.message).toContain('unknown task: nope');
+    expect(payload.error.hint).toContain('dirgha models route --help');
+    expect(stderrText()).toBe('');
+  });
+
+  it('keeps ok:true and exit 1 for a no-match decision under --json', async () => {
+    const code = await modelsSubcommand.run(
+      ['route', '--task', 'code', '--provider', 'nope', '--json'],
+      { cwd: '.' },
+    );
+    expect(code).toBe(1);
+    const payload = JSON.parse(stdoutText());
+    expect(payload.ok).toBe(true);
+    expect(payload.data.chosen).toBeNull();
+    expect(payload.data.ranked).toEqual([]);
+  });
+
+  it('models list uses the shared provider configuration map', async () => {
+    vi.stubEnv('DEEPSEEK_API_KEY', 'sk-test');
+    try {
+      const code = await modelsSubcommand.run(['list'], { cwd: '.' });
+      expect(code).toBe(0);
+      const plain = stdoutText().replace(/\x1b\[[0-9;]*m/g, '');
+      expect(plain).toContain('deepseek  (configured)');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

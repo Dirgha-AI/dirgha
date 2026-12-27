@@ -279,7 +279,7 @@
   every rejected model with its reason; `--json` emits the CLI JSON
   envelope. `src/providers/catalogues.ts` now holds the single aggregate of
   the per-provider catalogues and provider environment map, shared by the
-  router and the `/models` picker. `dirgha models route [--task K]
+  router, the `/models` picker and `dirgha models list`/`info`. `dirgha models route [--task K]
   [--budget cheap|balanced|best] [--needs tools,vision,thinking,long-context]
   [--max-input-price N] [--max-output-price N] [--provider P]
   [--configured-only] [--limit N] [--json]` exits 0 with a chosen model, 1

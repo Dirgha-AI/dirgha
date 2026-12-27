@@ -13,8 +13,12 @@
  */
 
 import type { ModelDescriptor } from '../providers/catalogue.js';
-import { PROVIDER_CATALOGUES, isProviderConfigured } from '../providers/catalogues.js';
-import { PRICES } from './prices.js';
+import {
+  PROVIDER_CATALOGUES,
+  isProviderConfigured,
+  type ProviderCatalogue,
+} from '../providers/catalogues.js';
+import { PRICES, contextWindowFor, type PricePoint } from './prices.js';
 
 export const ROUTE_TASKS = [
   'code',
@@ -101,7 +105,8 @@ const WEIGHTS: Record<RouteBudget, { capability: number; context: number; cost: 
 };
 
 const DEFAULT_LIMIT = 5;
-const MAX_LIMIT = 50;
+/** Largest number of ranked candidates a decision may carry. */
+export const MAX_ROUTE_LIMIT = 50;
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -112,18 +117,45 @@ function round4(value: number): number {
   return Math.round(value * 10000) / 10000;
 }
 
-function priceFor(provider: string, model: string): { inputPerM: number; outputPerM: number; contextWindow?: number } | undefined {
-  return PRICES.find((entry) => entry.provider === provider && entry.model === model);
+function priceFor(
+  prices: readonly PricePoint[],
+  provider: string,
+  model: string,
+): PricePoint | undefined {
+  return prices.find((entry) => entry.provider === provider && entry.model === model);
+}
+
+/**
+ * An estimated price of 0/0 is not a confirmed free price: the estimate has no
+ * number behind it, so the model's price is unknown.
+ */
+function isUnpricedEstimate(entry: Pick<PricePoint, 'inputPerM' | 'outputPerM' | 'estimated'>): boolean {
+  return entry.estimated === true && entry.inputPerM === 0 && entry.outputPerM === 0;
 }
 
 /**
  * Every non-deprecated model in the provider catalogues, with prices filled
  * from the catalogue entry or the price table. Price-table models that are
  * not in a catalogue are appended so the router sees them too.
+ *
+ * Deprecated catalogue ids are excluded from both sources. Price-table-only
+ * rows take their context window from `contextWindowFor`, default to tool
+ * support (the provider preset convention) unless `supportsTools` is false,
+ * and claim vision only when `supportsVision` is true.
  */
-export function catalogueCandidates(env: NodeJS.ProcessEnv = process.env): RouteCandidate[] {
+export function catalogueCandidates(
+  env: NodeJS.ProcessEnv = process.env,
+  catalogues: readonly ProviderCatalogue[] = PROVIDER_CATALOGUES,
+  prices: readonly PricePoint[] = PRICES,
+): RouteCandidate[] {
   const byModel = new Map<string, RouteCandidate>();
-  for (const catalogue of PROVIDER_CATALOGUES) {
+  const deprecated = new Set<string>();
+  for (const catalogue of catalogues) {
+    for (const descriptor of catalogue.models) {
+      if (descriptor.deprecated === true) deprecated.add(descriptor.id);
+    }
+  }
+  for (const catalogue of catalogues) {
     for (const descriptor of catalogue.models) {
       if (descriptor.deprecated === true) continue;
       if (byModel.has(descriptor.id)) continue;
@@ -131,7 +163,7 @@ export function catalogueCandidates(env: NodeJS.ProcessEnv = process.env): Route
         inputPerM?: number;
         outputPerM?: number;
       };
-      const price = priceFor(catalogue.provider, descriptor.id);
+      const price = priceFor(prices, catalogue.provider, descriptor.id);
       const hasCataloguePrice =
         typeof raw.inputPerM === 'number' && typeof raw.outputPerM === 'number';
       byModel.set(descriptor.id, {
@@ -143,24 +175,25 @@ export function catalogueCandidates(env: NodeJS.ProcessEnv = process.env): Route
         thinking: descriptor.thinkingMode !== 'none',
         inputPerM: raw.inputPerM ?? price?.inputPerM ?? 0,
         outputPerM: raw.outputPerM ?? price?.outputPerM ?? 0,
-        priceKnown: hasCataloguePrice || price !== undefined,
+        priceKnown: hasCataloguePrice || (price !== undefined && !isUnpricedEstimate(price)),
         configured: isProviderConfigured(catalogue.provider, env),
         tags: Array.isArray(descriptor.tags) ? [...descriptor.tags] : [],
       });
     }
   }
-  for (const entry of PRICES) {
+  for (const entry of prices) {
+    if (deprecated.has(entry.model)) continue;
     if (byModel.has(entry.model)) continue;
     byModel.set(entry.model, {
       model: entry.model,
       provider: entry.provider,
-      contextWindow: entry.contextWindow ?? 128_000,
-      tools: entry.supportsTools === true,
-      vision: false,
+      contextWindow: contextWindowFor(entry.model),
+      tools: entry.supportsTools !== false,
+      vision: entry.supportsVision === true,
       thinking: entry.supportsThinking === true,
       inputPerM: entry.inputPerM,
       outputPerM: entry.outputPerM,
-      priceKnown: true,
+      priceKnown: !isUnpricedEstimate(entry),
       configured: isProviderConfigured(entry.provider, env),
       tags: entry.family !== undefined ? [entry.family] : [],
     });
@@ -316,7 +349,7 @@ export function routeModel(
 
   scored.sort(compareScores);
   const limit = Math.min(
-    MAX_LIMIT,
+    MAX_ROUTE_LIMIT,
     Math.max(1, request.limit !== undefined && Number.isInteger(request.limit) ? request.limit : DEFAULT_LIMIT),
   );
   const ranked = scored.slice(0, limit);

@@ -56,16 +56,28 @@ export const PROVIDER_ENV: Record<string, string> = {
   perplexity: 'PERPLEXITY_API_KEY',
   xai: 'XAI_API_KEY',
   groq: 'GROQ_API_KEY',
+  zai: 'ZAI_API_KEY',
   ollama: '',
   llamacpp: '',
 };
 
-/** True when the provider needs no key or its key environment variable is set and non-empty. */
+/** Additional environment variables accepted for a provider when the primary one is unset. */
+export const PROVIDER_ENV_FALLBACKS: Record<string, string[]> = {
+  zai: ['GLM_API_KEY'],
+};
+
+/**
+ * True when the provider needs no key or one of its key environment variables
+ * is set and non-empty. A provider missing from PROVIDER_ENV is not configured:
+ * an unknown id must never read as keyless.
+ */
 export function isProviderConfigured(
   provider: string,
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
+  if (!Object.prototype.hasOwnProperty.call(PROVIDER_ENV, provider)) return false;
   const name = PROVIDER_ENV[provider] ?? '';
   if (!name) return true;
-  return Boolean(env[name]?.trim().length);
+  const names = [name, ...(PROVIDER_ENV_FALLBACKS[provider] ?? [])];
+  return names.some((key) => Boolean(env[key]?.trim().length));
 }
