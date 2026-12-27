@@ -53,6 +53,7 @@ export const PROVIDERS: readonly ProviderInfo[] = [
   { id: 'xai',         displayName: 'xAI',              envVars: ['XAI_API_KEY'],        baseUrl: 'https://api.x.ai/v1',                         homepage: 'https://console.x.ai',                                  authType: 'api_key' },
   { id: 'perplexity',  displayName: 'Perplexity',       envVars: ['PERPLEXITY_API_KEY'], baseUrl: 'https://api.perplexity.ai',                   homepage: 'https://www.perplexity.ai/settings/api',                authType: 'api_key' },
   { id: 'cohere',      displayName: 'Cohere',           envVars: ['COHERE_API_KEY'],     baseUrl: 'https://api.cohere.com/v1',                   homepage: 'https://dashboard.cohere.com/api-keys',                 authType: 'api_key' },
+  { id: 'sarvam',     displayName: 'Sarvam AI',         envVars: ['SARVAM_API_KEY'],     baseUrl: 'https://api.sarvam.ai',                       homepage: 'https://dashboard.sarvam.ai',                           authType: 'api_key' },
 
   // Open-weights ecosystem
   { id: 'kimi',        displayName: 'Kimi (Moonshot)',  envVars: ['KIMI_API_KEY'],       baseUrl: 'https://api.moonshot.ai/v1',                  homepage: 'https://platform.moonshot.ai/console/api-keys',         authType: 'api_key' },
