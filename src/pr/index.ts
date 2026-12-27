@@ -9,4 +9,5 @@ export * from './diff.js';
 export * from './review.js';
 export * from './autofix.js';
 export * from './autofix-model.js';
+export * from './issue.js';
 export * from './ship.js';
