@@ -110,6 +110,7 @@ export function registerRetentionRoutes(router: Router, _ctx: AppContext): void 
     return { body: { policy } };
   });
 
+  // Read-only preview: no CSRF by design (it deletes nothing and writes nothing).
   router.post("/api/v1/workspaces/:workspaceId/retention/preview", async (request) => {
     const identity = requireIdentity(request);
     const workspaceId = request.params.workspaceId as string;
@@ -124,6 +125,14 @@ export function registerRetentionRoutes(router: Router, _ctx: AppContext): void 
     const workspaceId = request.params.workspaceId as string;
     requireWorkspaceRole(request, identity, workspaceId, "admin");
     const body = isRecord(request.body) ? request.body : {};
+    // A destructive endpoint refuses ambiguous input: only a real boolean
+    // `true` is a dry run, and any other type is a 400 rather than a purge.
+    if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") {
+      throw badRequest('Field "dryRun" must be a boolean');
+    }
+    if (body.source !== undefined && body.source !== "primary" && body.source !== "restored_backup") {
+      throw badRequest('Field "source" must be "primary" or "restored_backup"');
+    }
     const dryRun = body.dryRun === true;
     const source = body.source === "restored_backup" ? "restored_backup" : "primary";
     const result = runWorkspacePurge(request.repo, request.config, workspaceId, {
@@ -131,6 +140,7 @@ export function registerRetentionRoutes(router: Router, _ctx: AppContext): void 
       actor: identity.userId,
       dryRun,
       source,
+      publish: (event) => request.events.publish(event),
     });
     return { body: result };
   });

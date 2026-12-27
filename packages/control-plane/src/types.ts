@@ -263,6 +263,8 @@ export interface EventRow {
   type: string;
   payloadJson: string;
   createdAt: string;
+  /** Monotonic per-workspace sequence; never reused after a purge. */
+  seq: number;
 }
 
 export interface OAuthIdentityRow {
@@ -771,7 +773,8 @@ export interface SiemConfigRow {
 /** Replay-safe export position for one workspace. */
 export interface SiemCheckpointRow {
   workspaceId: string;
-  lastRowid: number;
+  /** Event `seq` of the last acknowledged event (monotonic, never a rowid). */
+  lastSeq: number;
   lastSequence: number;
   lastEventId: string | null;
   lastDigest: string | null;

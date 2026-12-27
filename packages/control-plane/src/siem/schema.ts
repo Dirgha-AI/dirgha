@@ -247,7 +247,7 @@ export function redactPayload(payload: unknown): RedactionResult {
 function firstString(payload: Record<string, unknown>, keys: string[]): string | undefined {
   for (const key of keys) {
     const value = payload[key];
-    if (typeof value === "string" && value.length > 0 && value.length <= 200) return value;
+    if (typeof value === "string" && value.length > 0 && value.length <= 200 && value !== "[redacted]") return value;
   }
   return undefined;
 }
@@ -406,7 +406,12 @@ function syslogSeverity(event: SiemEvent): number {
   return 6;
 }
 
-/** Format one event as an RFC 5424 syslog message (facility 13 = log audit, PRI 109-110). */
+/** RFC 5424 SD-PARAM value escaping: `\`, `"` and `]` must be backslash-escaped. */
+function sdParamValue(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\]/g, "\\]");
+}
+
+/** Format one event as an RFC 5424 syslog message (facility 13 = log audit, PRI 104-110). */
 export function formatSyslogRfc5424(
   event: SiemEvent,
   options: { hostname?: string; appName?: string; format: "json" | "cef"; now?: Date } = { format: "json" },
@@ -417,7 +422,7 @@ export function formatSyslogRfc5424(
   const hostname = (options.hostname ?? "dirgha-control-plane").replace(/[^\x21-\x7e]/g, "_").slice(0, 255);
   const appName = (options.appName ?? "dirgha-cp").replace(/[^\x21-\x7e]/g, "_").slice(0, 48);
   const message = options.format === "cef" ? formatCef(event) : JSON.stringify(event);
-  const structuredData = `[dirgha@32473 workspace="${event.workspaceId}" eventId="${event.id}" action="${event.action}"]`;
+  const structuredData = `[dirgha@32473 workspace="${sdParamValue(event.workspaceId)}" eventId="${sdParamValue(event.id)}" action="${sdParamValue(event.action)}"]`;
   return `<${pri}>1 ${timestamp} ${hostname} ${appName} - ${event.id} ${structuredData} ${message}`;
 }
 

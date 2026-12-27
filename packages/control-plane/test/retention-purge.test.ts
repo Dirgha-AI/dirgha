@@ -479,3 +479,165 @@ test("the retention scheduler runs the workspace purge automatically and skips l
     await server.close();
   }
 });
+
+test("ambiguous purge input is refused instead of running a real purge", async () => {
+  const server = await startTestServer();
+  try {
+    const { session, workspaceId } = await fixture(server, "retention-validate@example.test");
+    seedTenantRows(server.repo, workspaceId, session.user.id);
+    await api(server.baseUrl, "PUT", `/api/v1/workspaces/${workspaceId}/retention`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+      body: { traceRetentionDays: 30, evidenceRetentionDays: 30, runRetentionDays: 30, scanRetentionDays: 30, desktopRetentionDays: 30 },
+    });
+
+    // A string "true" used to coerce to false and run a real, destructive purge.
+    const stringDryRun = await api(server.baseUrl, "POST", `/api/v1/workspaces/${workspaceId}/retention/purge`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+      body: { dryRun: "true" },
+    });
+    assert.equal(stringDryRun.status, 400);
+    const badSource = await api(server.baseUrl, "POST", `/api/v1/workspaces/${workspaceId}/retention/purge`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+      body: { source: "somewhere_else" },
+    });
+    assert.equal(badSource.status, 400);
+    assert.equal(countRows(server.repo, "traces", workspaceId), 2);
+    assert.equal(server.repo.listDeletionReceipts(workspaceId).length, 0);
+
+    // A real boolean false still runs the purge.
+    const real = await api<{ receipt: { totalDeleted: number } }>(
+      server.baseUrl,
+      "POST",
+      `/api/v1/workspaces/${workspaceId}/retention/purge`,
+      { cookie: session.cookie, csrf: session.csrfToken, body: { dryRun: false } },
+    );
+    assert.equal(real.status, 200, JSON.stringify(real.body));
+    assert.equal(real.body.receipt.totalDeleted, 5);
+  } finally {
+    await server.close();
+  }
+});
+
+test("purging run records counts and journals the cascaded shares and comments", async () => {
+  const server = await startTestServer();
+  try {
+    const { session, workspaceId } = await fixture(server, "retention-cascade@example.test");
+    await mintWorkspaceKey(server, session, workspaceId);
+    seedTenantRows(server.repo, workspaceId, session.user.id);
+    const insert = (sql: string, ...args: Array<string | number | null>) => server.repo.db.prepare(sql).run(...args);
+    for (const [suffix, createdAt] of [["old", ago(400)], ["new", ago(10)]] as const) {
+      insert(
+        `INSERT INTO run_shares (id, run_id, workspace_id, token_hash, token_prefix, redact, created_by, created_at)
+         VALUES (?, ?, ?, ?, 'pre', 0, ?, ?)`,
+        `shr_${suffix}`, `run_a_${suffix}`, workspaceId, `hash-${suffix}`, session.user.id, createdAt,
+      );
+      insert(
+        `INSERT INTO run_comments (id, run_id, workspace_id, target_kind, body, author_user_id, created_at)
+         VALUES (?, ?, ?, 'run', 'comment', ?, ?)`,
+        `cmt_${suffix}`, `run_a_${suffix}`, workspaceId, session.user.id, createdAt,
+      );
+    }
+    await api(server.baseUrl, "PUT", `/api/v1/workspaces/${workspaceId}/retention`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+      body: { traceRetentionDays: 30, evidenceRetentionDays: 30, runRetentionDays: 30, scanRetentionDays: 30, desktopRetentionDays: 30 },
+    });
+
+    const purged = await api<{ receipt: { totalDeleted: number; deletedByTable: Record<string, number> } }>(
+      server.baseUrl,
+      "POST",
+      `/api/v1/workspaces/${workspaceId}/retention/purge`,
+      { cookie: session.cookie, csrf: session.csrfToken, body: {} },
+    );
+    assert.equal(purged.status, 200, JSON.stringify(purged.body));
+    assert.deepEqual(purged.body.receipt.deletedByTable, {
+      traces: 1,
+      evidence_bundles: 1,
+      run_records: 1,
+      run_shares: 1,
+      run_comments: 1,
+      scans: 1,
+      desktop_evidence: 1,
+    });
+    assert.equal(purged.body.receipt.totalDeleted, 7);
+    assert.equal(countRows(server.repo, "run_shares", workspaceId), 1);
+    assert.equal(countRows(server.repo, "run_comments", workspaceId), 1);
+    assert.equal(
+      Number((server.repo.db.prepare("SELECT COUNT(*) AS n FROM run_shares WHERE id = 'shr_old'").get() as { n: number }).n),
+      0,
+    );
+    const journal = server.repo.db
+      .prepare("SELECT table_name, deleted FROM retention_journal WHERE table_name IN ('run_shares','run_comments') ORDER BY table_name")
+      .all() as Array<{ table_name: string; deleted: number }>;
+    assert.deepEqual(journal.map((row) => [row.table_name, row.deleted]), [
+      ["run_comments", 1],
+      ["run_shares", 1],
+    ]);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a failure while writing the receipt rolls back every delete and journal row", async () => {
+  const server = await startTestServer();
+  try {
+    const { session, workspaceId } = await fixture(server, "retention-atomic@example.test");
+    seedTenantRows(server.repo, workspaceId, session.user.id);
+    await api(server.baseUrl, "PUT", `/api/v1/workspaces/${workspaceId}/retention`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+      body: { traceRetentionDays: 30, evidenceRetentionDays: 30, runRetentionDays: 30, scanRetentionDays: 30, desktopRetentionDays: 30 },
+    });
+
+    const original = server.repo.insertDeletionReceipt.bind(server.repo);
+    (server.repo as unknown as { insertDeletionReceipt: () => never }).insertDeletionReceipt = () => {
+      throw new Error("receipt write failed");
+    };
+    try {
+      assert.throws(
+        () => runWorkspacePurge(server.repo, server.config, workspaceId, { now: NOW, actor: "usr_admin" }),
+        /receipt write failed/,
+      );
+    } finally {
+      (server.repo as unknown as { insertDeletionReceipt: typeof original }).insertDeletionReceipt = original;
+    }
+    for (const table of ["traces", "evidence_bundles", "run_records", "scans", "desktop_evidence"]) {
+      assert.equal(countRows(server.repo, table, workspaceId), 2, `${table} should be untouched after rollback`);
+    }
+    assert.equal(server.repo.listDeletionReceipts(workspaceId).length, 0);
+    const journalCount = (
+      server.repo.db.prepare("SELECT COUNT(*) AS n FROM retention_journal").get() as { n: number }
+    ).n;
+    assert.equal(journalCount, 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a purge publishes retention.purged to the live event bus as well as the event stream", async () => {
+  const server = await startTestServer();
+  try {
+    const { session, workspaceId } = await fixture(server, "retention-publish@example.test");
+    seedTenantRows(server.repo, workspaceId, session.user.id);
+    await api(server.baseUrl, "PUT", `/api/v1/workspaces/${workspaceId}/retention`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+      body: { traceRetentionDays: 30, evidenceRetentionDays: 30, runRetentionDays: 30, scanRetentionDays: 30, desktopRetentionDays: 30 },
+    });
+    const published: Array<{ type: string; workspaceId: string }> = [];
+    const result = runWorkspacePurge(server.repo, server.config, workspaceId, {
+      now: NOW,
+      actor: "usr_admin",
+      publish: (event) => published.push({ type: event.type, workspaceId: event.workspaceId }),
+    });
+    assert.equal(result.receipt?.totalDeleted, 5);
+    assert.deepEqual(published, [{ type: "retention.purged", workspaceId }]);
+    const stored = server.repo.listEvents(workspaceId, 10).filter((event) => event.type === "retention.purged");
+    assert.equal(stored.length, 1);
+  } finally {
+    await server.close();
+  }
+});

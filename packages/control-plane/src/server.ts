@@ -64,12 +64,23 @@ export async function startServer(initialConfig: AppConfig = loadConfig()): Prom
   // SIEM export flush for every enabled workspace sink. Off when
   // DIRGHA_SIEM_INTERVAL_MS=0; manual flush routes still work.
   const siem = startSiemScheduler(app.ctx);
+  const masterKeyLabel = !config.masterKey
+    ? "NOT configured - policy signing will refuse"
+    : config.masterKeySource === "kms"
+      ? "configured (KMS envelope)"
+      : config.masterKeySource === "env"
+        ? config.kms
+          ? "configured (plaintext env; KMS configured but unwrapped)"
+          : "configured"
+        : config.kms
+          ? "configured (KMS envelope)"
+          : "configured";
   process.stdout.write(
-    `dirgha control plane listening on ${url} (db: ${config.dbPath}, master key: ${
-      config.masterKey ? (config.kms ? "configured (KMS envelope)" : "configured") : "NOT configured - policy signing will refuse"
-    }, billing reconciliation: ${reconciliation ? `every ${reconciliation.intervalMs}ms` : "off"}, automations: ${
-      automations ? `every ${automations.intervalMs}ms` : "off"
-    }, siem: ${siem ? `every ${siem.intervalMs}ms` : "off"})\n`,
+    `dirgha control plane listening on ${url} (db: ${config.dbPath}, master key: ${masterKeyLabel}, billing reconciliation: ${
+      reconciliation ? `every ${reconciliation.intervalMs}ms` : "off"
+    }, automations: ${automations ? `every ${automations.intervalMs}ms` : "off"}, siem: ${
+      siem ? `every ${siem.intervalMs}ms` : "off"
+    })\n`,
   );
 
   return {

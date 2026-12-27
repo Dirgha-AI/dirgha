@@ -20,6 +20,7 @@ import {
   type LockoutVerdict,
 } from "./lockout.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
+import { limiterFor } from "../http/rate-limit.ts";
 import { newId } from "../lib/crypto.ts";
 import type { Identity, PublicUser, UserRow, WorkspaceMembershipView } from "../types.ts";
 import {
@@ -419,5 +420,9 @@ export function registerAuthRoutes(router: Router, ctx: AppContext): void {
   registerMfaRoutes(router, ctx);
   // Passkey enrolment, sign-in and step-up assertion, off unless
   // DIRGHA_WEBAUTHN_STEP_UP_ENABLED=1. Sign-in failures share the login lockout.
-  registerWebAuthnRoutes(router, { loginLockout, lockoutConfig });
+  registerWebAuthnRoutes(router, {
+    loginLockout,
+    lockoutConfig,
+    loginOptionsLimiter: limiterFor(ctx, "auth.webauthn.login_options", 60, 60_000),
+  });
 }

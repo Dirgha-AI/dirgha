@@ -163,6 +163,12 @@ export interface AppConfig {
   dbPath: string;
   /** 32-byte AES-256-GCM key material, hex or base64. Required to sign policies. */
   masterKey: string | null;
+  /**
+   * Where the in-memory master key came from, set by `withResolvedMasterKey`:
+   * `"kms"` when unwrapped through the KMS, `"env"` when read from the
+   * environment. Undefined on hand-built configs that never resolved one.
+   */
+  masterKeySource?: "env" | "kms" | null;
   corsOrigin: string;
   sessionTtlHours: number;
   approvalTtlSeconds: number;

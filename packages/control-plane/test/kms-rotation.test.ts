@@ -31,7 +31,14 @@ import {
   withResolvedMasterKey,
   wrapMasterKey,
 } from "../src/kms/master-key.ts";
-import { canonicalizeJcs, generateEd25519Keypair, signCanonical, verifyCanonical } from "../src/lib/crypto.ts";
+import {
+  canonicalizeJcs,
+  decryptSecret,
+  encryptSecret,
+  generateEd25519Keypair,
+  signCanonical,
+  verifyCanonical,
+} from "../src/lib/crypto.ts";
 import {
   getOrCreateKey,
   listWorkspaceKeyVersions,
@@ -148,6 +155,7 @@ function kmsConfig(endpoint: string, overrides: Partial<KmsConfig> = {}): KmsCon
     region: "eu-west-1",
     keyId: "alias/dirgha-master",
     wrappedMasterKey: null,
+    allowPlaintextFallback: false,
     accessKeyId: "AKIAFAKEKEY000000001",
     secretAccessKey: "fake-secret-access-key-for-tests",
     sessionToken: null,
@@ -232,6 +240,24 @@ test("KMS configuration fails closed on missing or malformed settings", () => {
   assert.equal(parsed?.endpoint, "https://kms.example.test");
   assert.equal(parsed?.region, "eu-central-1");
   assert.equal(parsed?.wrappedMasterKey, "d3JhcHBlZA==");
+  assert.equal(parsed?.allowPlaintextFallback, false);
+  const plaintextAllowed = loadKmsConfig({
+    DIRGHA_KMS_PROVIDER: "aws-kms",
+    DIRGHA_KMS_ENDPOINT: "https://kms.example.test",
+    DIRGHA_KMS_KEY_ID: "alias/k",
+    DIRGHA_KMS_ALLOW_PLAINTEXT: "1",
+  } as NodeJS.ProcessEnv);
+  assert.equal(plaintextAllowed?.allowPlaintextFallback, true);
+  assert.throws(
+    () =>
+      loadKmsConfig({
+        DIRGHA_KMS_PROVIDER: "aws-kms",
+        DIRGHA_KMS_ENDPOINT: "https://kms.example.test",
+        DIRGHA_KMS_KEY_ID: "alias/k",
+        DIRGHA_KMS_ALLOW_PLAINTEXT: "yes",
+      } as NodeJS.ProcessEnv),
+    /DIRGHA_KMS_ALLOW_PLAINTEXT must be 1 or true/,
+  );
   assert.throws(
     () => loadConfig({ DIRGHA_KMS_PROVIDER: "aws-kms" } as NodeJS.ProcessEnv),
     /DIRGHA_KMS_ENDPOINT is required/,
@@ -279,6 +305,26 @@ test("the master key wraps and unwraps through KMS with SigV4, and a KMS outage 
       () => resolveMasterKey(baseConfig({ masterKey: null, kms: kmsCfg })),
       /neither DIRGHA_MASTER_KEY_CIPHERTEXT nor DIRGHA_MASTER_KEY/,
     );
+
+    // KMS configured with a plaintext env key and no wrapped ciphertext is a
+    // refusal unless the operator explicitly opts in; the resolved source is
+    // threaded into the config so the banner never claims KMS custody.
+    await assert.rejects(
+      () => resolveMasterKey(baseConfig({ masterKey: "b".repeat(64), kms: kmsCfg })),
+      /DIRGHA_KMS_ALLOW_PLAINTEXT=1/,
+    );
+    const plaintext = await resolveMasterKey(
+      baseConfig({ masterKey: "b".repeat(64), kms: { ...kmsCfg, allowPlaintextFallback: true } }),
+    );
+    assert.equal(plaintext.source, "env");
+    const plaintextConfig = await withResolvedMasterKey(
+      baseConfig({ masterKey: "b".repeat(64), kms: { ...kmsCfg, allowPlaintextFallback: true } }),
+    );
+    assert.equal(plaintextConfig.masterKeySource, "env");
+    const kmsConfigResolved = await withResolvedMasterKey(
+      baseConfig({ masterKey: null, kms: { ...kmsCfg, wrappedMasterKey: wrapped } }),
+    );
+    assert.equal(kmsConfigResolved.masterKeySource, "kms");
   } finally {
     await kms.close();
   }
@@ -426,11 +472,12 @@ test("workspace key rotation drill: old receipts verify, new writes use the new 
   }
 });
 
-test("master-key rotation re-wraps every sealed key so the old master key stops decrypting", async () => {
+test("master-key rotation re-wraps every sealed secret so the old master key stops decrypting", async () => {
   const kms = await startFakeKms();
   const { repo, cleanup } = tempRepo();
   try {
     const workspaceId = seedWorkspace(repo, "rewrap");
+    const userId = "usr_rewrap";
     const masterA = "master-key-A-0123456789abcdef0123456789abcdef";
     const configA = baseConfig({ masterKey: masterA });
     const key = getOrCreateKey(repo, configA, workspaceId, new Date("2026-12-27T00:00:00.000Z"));
@@ -438,11 +485,64 @@ test("master-key rotation re-wraps every sealed key so the old master key stops 
     const payload = { receipt: "r-rewrap" };
     const signature = signCanonical(payload, loadPrivateKey(repo, configA, workspaceId) as string);
 
+    // Seed every other table that seals a secret under the master key.
+    const now = "2026-12-27T00:00:00.000Z";
+    const sealed = {
+      siem: encryptSecret("siem-hmac-secret", masterA),
+      mfa: encryptSecret("totp-secret", masterA),
+      oauth: encryptSecret("oauth-access-token", masterA),
+      trigger: encryptSecret("automation-signing-secret", masterA),
+      mcp: encryptSecret("mcp-env-value", masterA),
+    };
+    repo.db
+      .prepare(
+        `INSERT INTO siem_configs (workspace_id, enabled, sink_type, format, url, secret_ciphertext, batch_size, updated_by, updated_at)
+         VALUES (?, 1, 'webhook', 'json', 'https://siem.example.test/hook', ?, 100, ?, ?)`,
+      )
+      .run(workspaceId, sealed.siem, userId, now);
+    repo.db
+      .prepare(
+        `INSERT INTO user_mfa (user_id, secret_encrypted, enabled, recovery_codes_hash, created_at, updated_at)
+         VALUES (?, ?, 1, '[]', ?, ?)`,
+      )
+      .run(userId, sealed.mfa, now, now);
+    repo.db
+      .prepare(
+        `INSERT INTO oauth_tokens (user_id, provider, token_ciphertext, scope, created_at, updated_at)
+         VALUES (?, 'github', ?, 'repo', ?, ?)`,
+      )
+      .run(userId, sealed.oauth, now, now);
+    repo.db
+      .prepare(
+        `INSERT INTO automations (id, workspace_id, name, prompt, trigger_type, created_by, created_at, updated_at)
+         VALUES ('aut_rewrap', ?, 'rewrap', 'prompt', 'webhook', ?, ?, ?)`,
+      )
+      .run(workspaceId, userId, now, now);
+    repo.db
+      .prepare(
+        `INSERT INTO automation_event_triggers (id, automation_id, workspace_id, provider, event_types_json, signing_secret_ciphertext, signing_secret_hash, enabled, created_by, created_at, updated_at)
+         VALUES ('aet_rewrap', 'aut_rewrap', ?, 'gitlab', '[]', ?, 'hash', 1, ?, ?, ?)`,
+      )
+      .run(workspaceId, sealed.trigger, userId, now, now);
+    repo.db
+      .prepare(
+        `INSERT INTO mcp_servers (id, workspace_id, name, command, args_json, env_sealed, created_by, created_at)
+         VALUES ('mcp_rewrap', ?, 'rewrap', 'node', '[]', ?, ?, ?)`,
+      )
+      .run(workspaceId, JSON.stringify({ API_TOKEN: sealed.mcp }), userId, now);
+
     const kmsCfg = kmsConfig(kms.endpoint);
     const rotated = await rotateMasterKey({ repo, oldMasterKey: masterA, kms: kmsCfg });
     assert.notEqual(rotated.masterKey, masterA);
     assert.ok(rotated.wrappedMasterKey);
-    assert.equal(rotated.rewrapped, 1);
+    assert.equal(rotated.rewrappedByTable.workspace_key_versions, 1);
+    assert.equal(rotated.rewrappedByTable.workspace_keys, 1);
+    assert.equal(rotated.rewrappedByTable.siem_configs, 1);
+    assert.equal(rotated.rewrappedByTable.user_mfa, 1);
+    assert.equal(rotated.rewrappedByTable.oauth_tokens, 1);
+    assert.equal(rotated.rewrappedByTable.automation_event_triggers, 1);
+    assert.equal(rotated.rewrappedByTable.mcp_servers, 1);
+    assert.equal(rotated.rewrapped, 7);
 
     // The new master key unwraps from KMS and decrypts the workspace key.
     const resolved = await resolveMasterKey(baseConfig({ masterKey: null, kms: { ...kmsCfg, wrappedMasterKey: rotated.wrappedMasterKey } }));
@@ -451,6 +551,27 @@ test("master-key rotation re-wraps every sealed key so the old master key stops 
     const privateB = loadPrivateKey(repo, configB, workspaceId) as string;
     assert.equal(verifyCanonical(payload, signature, key.publicKeyPem), true);
     assert.equal(signCanonical(payload, privateB).startsWith("ed25519:"), true);
+
+    const read = (sql: string, ...args: string[]): string =>
+      (repo.db.prepare(sql).get(...args) as Record<string, string>).v as string;
+    const siemAfter = read("SELECT secret_ciphertext AS v FROM siem_configs WHERE workspace_id = ?", workspaceId);
+    const mfaAfter = read("SELECT secret_encrypted AS v FROM user_mfa WHERE user_id = ?", userId);
+    const oauthAfter = read("SELECT token_ciphertext AS v FROM oauth_tokens WHERE user_id = ?", userId);
+    const triggerAfter = read("SELECT signing_secret_ciphertext AS v FROM automation_event_triggers WHERE id = 'aet_rewrap'");
+    const mcpAfter = JSON.parse(read("SELECT env_sealed AS v FROM mcp_servers WHERE id = 'mcp_rewrap'")) as Record<string, string>;
+
+    // Every sealed secret decrypts under the new master key...
+    assert.equal(decryptSecret(siemAfter, rotated.masterKey), "siem-hmac-secret");
+    assert.equal(decryptSecret(mfaAfter, rotated.masterKey), "totp-secret");
+    assert.equal(decryptSecret(oauthAfter, rotated.masterKey), "oauth-access-token");
+    assert.equal(decryptSecret(triggerAfter, rotated.masterKey), "automation-signing-secret");
+    assert.equal(decryptSecret(mcpAfter.API_TOKEN as string, rotated.masterKey), "mcp-env-value");
+    // ...and none of them decrypt under the old master key.
+    assert.throws(() => decryptSecret(siemAfter, masterA));
+    assert.throws(() => decryptSecret(mfaAfter, masterA));
+    assert.throws(() => decryptSecret(oauthAfter, masterA));
+    assert.throws(() => decryptSecret(triggerAfter, masterA));
+    assert.throws(() => decryptSecret(mcpAfter.API_TOKEN as string, masterA));
 
     // The old master key no longer decrypts the re-wrapped key.
     assert.throws(() => loadPrivateKey(repo, configA, workspaceId), /cannot be decrypted/);
@@ -576,6 +697,14 @@ test("key version listing backfills a pre-versioning workspace key", () => {
     assert.equal(versions.length, 1);
     assert.equal(versions[0]?.keyFingerprint, key.keyFingerprint);
     assert.equal(versions[0]?.status, "active");
+    assert.equal(versions[0]?.custody, "local");
+    // A backfilled row records the configured custody, not a hardcoded "local".
+    repo.db.prepare("DELETE FROM workspace_key_versions WHERE workspace_id = ?").run(workspaceId);
+    const kmsBacked = listWorkspaceKeyVersions(repo, workspaceId, {
+      ...config,
+      kms: { ...kmsConfig("https://kms.example.test"), wrappedMasterKey: "d3JhcHBlZA==" },
+    });
+    assert.equal(kmsBacked[0]?.custody, "kms-envelope");
     // Rotating from a backfilled key still retires it cleanly.
     const rotated = rotateWorkspaceKey(repo, config, workspaceId, new Date("2026-12-27T01:00:00.000Z"));
     assert.equal(rotated.rotated, true);

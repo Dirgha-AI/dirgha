@@ -545,3 +545,35 @@ test("passkey login routes refuse with 503 when WebAuthn is disabled, and revoke
     await server.close();
   }
 });
+
+test("login/options is rate-limited per IP and the challenge table keeps its user foreign key", async () => {
+  const server = await startPasskeyServer();
+  try {
+    // The rebuilt webauthn_challenges table still cascades with its user.
+    const fks = server.repo.db.prepare("PRAGMA foreign_key_list(webauthn_challenges)").all() as Array<{
+      table: string;
+      from: string;
+      on_delete: string;
+    }>;
+    assert.ok(fks.some((fk) => fk.table === "users" && fk.from === "user_id" && fk.on_delete === "CASCADE"));
+
+    for (let i = 0; i < 60; i += 1) {
+      const options = await api(server.baseUrl, "POST", "/api/v1/auth/webauthn/login/options", {
+        body: { email: "passkey-ratelimit@example.test" },
+      });
+      assert.equal(options.status, 200, `request ${i + 1} should be allowed`);
+    }
+    const limited = await api<{ error: { code: string } }>(server.baseUrl, "POST", "/api/v1/auth/webauthn/login/options", {
+      body: { email: "passkey-ratelimit@example.test" },
+    });
+    assert.equal(limited.status, 429);
+    assert.equal(limited.body.error.code, "rate_limited");
+    // The limiter stops unauthenticated challenge writes too.
+    const challenges = (
+      server.repo.db.prepare("SELECT COUNT(*) AS n FROM webauthn_challenges").get() as { n: number }
+    ).n;
+    assert.equal(challenges, 60);
+  } finally {
+    await server.close();
+  }
+});

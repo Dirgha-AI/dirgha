@@ -9,7 +9,9 @@
  *
  * Off unless `DIRGHA_KMS_PROVIDER=aws-kms` is set. An incomplete KMS
  * configuration is a startup refusal, never a silent fall back to the
- * plaintext `DIRGHA_MASTER_KEY` path.
+ * plaintext `DIRGHA_MASTER_KEY` path: a deployment that sets the provider but
+ * no wrapped ciphertext must also set `DIRGHA_KMS_ALLOW_PLAINTEXT=1` to run
+ * on the plaintext environment key, and the startup banner says so.
  */
 
 export interface KmsConfig {
@@ -21,6 +23,8 @@ export interface KmsConfig {
   keyId: string;
   /** Base64 ciphertext blob of the KMS-wrapped master key. */
   wrappedMasterKey: string | null;
+  /** Explicit opt-in to run on the plaintext `DIRGHA_MASTER_KEY` when no wrapped ciphertext is set. */
+  allowPlaintextFallback: boolean;
   accessKeyId: string | null;
   secretAccessKey: string | null;
   sessionToken: string | null;
@@ -78,12 +82,17 @@ export function loadKmsConfig(env: NodeJS.ProcessEnv): KmsConfig | undefined {
   if ((accessKeyId === null) !== (secretAccessKey === null)) {
     throw new Error("DIRGHA_KMS_ACCESS_KEY_ID and DIRGHA_KMS_SECRET_ACCESS_KEY must be set together");
   }
+  const allowPlaintextRaw = trimmed(env.DIRGHA_KMS_ALLOW_PLAINTEXT);
+  if (allowPlaintextRaw !== null && allowPlaintextRaw !== "1" && allowPlaintextRaw !== "true") {
+    throw new Error("DIRGHA_KMS_ALLOW_PLAINTEXT must be 1 or true when set");
+  }
   return {
     provider: "aws-kms",
     endpoint: parsed.toString().replace(/\/+$/, ""),
     region: trimmed(env.DIRGHA_KMS_REGION) ?? "us-east-1",
     keyId,
     wrappedMasterKey,
+    allowPlaintextFallback: allowPlaintextRaw !== null,
     accessKeyId,
     secretAccessKey,
     sessionToken: trimmed(env.DIRGHA_KMS_SESSION_TOKEN),

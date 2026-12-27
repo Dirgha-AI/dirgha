@@ -24,7 +24,14 @@ import {
 } from "../src/lib/crypto.ts";
 import { DEFAULT_SIEM_RUNTIME, type SiemRuntimeConfig } from "../src/siem/config.ts";
 import { flushWorkspaceSiem, startSiemScheduler } from "../src/siem/exporter.ts";
-import { redactPayload, verifySiemChain, type SiemEvent } from "../src/siem/schema.ts";
+import {
+  buildSiemEvent,
+  correlationOf,
+  formatSyslogRfc5424,
+  redactPayload,
+  verifySiemChain,
+  type SiemEvent,
+} from "../src/siem/schema.ts";
 import { api, startTestServer, type TestServer } from "./support.ts";
 import { createWorkspace, registerUser, type AuthSession } from "./auth-helpers.ts";
 
@@ -643,6 +650,10 @@ test("SIEM administration enforces roles, validation and the test event", async 
     assert.equal(tested.body.delivered, true);
     assert.equal(tested.body.event.type, "siem.test");
     assert.equal(tested.body.event.action, "siem.test");
+    // Test events are out of band: sequence 0 and no parent digest, so they
+    // never collide with the workspace's real export chain.
+    assert.equal(tested.body.event.sequence, 0);
+    assert.equal(tested.body.event.integrity.prevDigest, null);
     assert.equal(receiver.requests.length, 1);
 
     // Remove the sink.
@@ -747,4 +758,247 @@ test("flushWorkspaceSiem skips a workspace with no sink configured", async () =>
   } finally {
     await server.close();
   }
+});
+
+test("a retention purge that empties the events table never stalls the export checkpoint", async () => {
+  const server = await startTestServer({ siem: SIEM_CONFIG });
+  const receiver = await startWebhookReceiver();
+  try {
+    const { session, workspaceId } = await fixture(server, "siem-rowid@example.test");
+    await configureWebhook(server, session, workspaceId, { url: receiver.url });
+    await createApproval(server, session, workspaceId, "deploy", { path: "/srv" });
+    const first = await api<{ flush: { delivered: number; pending: number; checkpoint: { lastSeq: number } } }>(
+      server.baseUrl,
+      "POST",
+      `/api/v1/workspaces/${workspaceId}/siem/flush`,
+      { cookie: session.cookie, csrf: session.csrfToken },
+    );
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(first.body.flush.delivered, 2);
+    assert.equal(first.body.flush.pending, 0);
+    const checkpointBefore = first.body.flush.checkpoint.lastSeq;
+    assert.ok(checkpointBefore >= 2);
+
+    // Simulate the retention sweep emptying the table: SQLite restarts rowids
+    // at 1, which used to be <= the checkpoint and silently skipped new events.
+    server.repo.db.prepare("DELETE FROM events WHERE workspace_id = ?").run(workspaceId);
+    await createApproval(server, session, workspaceId, "deploy", { path: "/srv-2" });
+    const minRowid = (
+      server.repo.db.prepare("SELECT MIN(rowid) AS r FROM events WHERE workspace_id = ?").get(workspaceId) as { r: number }
+    ).r;
+    assert.equal(minRowid, 1, "rowid restarted at 1 after the table was emptied");
+
+    const second = await api<{ flush: { delivered: number; pending: number; checkpoint: { lastSeq: number } } }>(
+      server.baseUrl,
+      "POST",
+      `/api/v1/workspaces/${workspaceId}/siem/flush`,
+      { cookie: session.cookie, csrf: session.csrfToken },
+    );
+    assert.equal(second.status, 200, JSON.stringify(second.body));
+    assert.equal(second.body.flush.delivered, 1);
+    assert.equal(second.body.flush.pending, 0);
+    assert.ok(second.body.flush.checkpoint.lastSeq > checkpointBefore);
+    const firstBatch = parseBatch((receiver.requests[0] as ReceivedRequest).body);
+    const batch = parseBatch((receiver.requests[receiver.requests.length - 1] as ReceivedRequest).body);
+    assert.ok(batch.events.some((event) => event.type === "approval.requested"));
+    // The chain continues from the first batch's digest even though the
+    // event table was emptied and rowids restarted.
+    assert.equal(batch.events[0]?.integrity.prevDigest, firstBatch.events[firstBatch.events.length - 1]?.integrity.digest);
+    assert.equal(verifySiemChain(batch.events).valid, false);
+    assert.equal(verifySiemChain(batch.events).reason, "prev_digest_mismatch_at_0");
+  } finally {
+    await receiver.close();
+    await server.close();
+  }
+});
+
+test("the event retention sweep never deletes events an enabled SIEM sink has not exported", async () => {
+  const server = await startTestServer({ siem: SIEM_CONFIG });
+  const receiver = await startWebhookReceiver();
+  try {
+    const { session, workspaceId } = await fixture(server, "siem-sweep@example.test");
+    await configureWebhook(server, session, workspaceId, { url: receiver.url });
+    await createApproval(server, session, workspaceId, "deploy", { path: "/srv" });
+    const future = "9999-12-31T00:00:00.000Z";
+    // The backlog is protected while the sink is enabled and the checkpoint is behind.
+    assert.equal(server.repo.purgeEvents(future, 100), 0);
+    assert.equal(server.repo.countEventsAfterSeq(workspaceId, 0), 2);
+
+    const flushed = await api<{ flush: { delivered: number; pending: number } }>(
+      server.baseUrl,
+      "POST",
+      `/api/v1/workspaces/${workspaceId}/siem/flush`,
+      { cookie: session.cookie, csrf: session.csrfToken },
+    );
+    assert.equal(flushed.body.flush.delivered, 2);
+    // Once exported, the same sweep removes them.
+    assert.equal(server.repo.purgeEvents(future, 100), 2);
+    assert.equal(server.repo.countEventsAfterSeq(workspaceId, 0), 0);
+
+    // A workspace with no enabled sink is swept as before.
+    const other = await fixture(server, "siem-sweep-other@example.test");
+    await createApproval(server, other.session, other.workspaceId, "deploy", { path: "/srv" });
+    assert.equal(server.repo.purgeEvents(future, 100), 1);
+  } finally {
+    await receiver.close();
+    await server.close();
+  }
+});
+
+test("updating a SIEM sink without a secret keeps the stored HMAC secret; null clears it", async () => {
+  const server = await startTestServer({ siem: SIEM_CONFIG });
+  const receiver = await startWebhookReceiver();
+  try {
+    const { session, workspaceId } = await fixture(server, "siem-secret@example.test");
+    await configureWebhook(server, session, workspaceId, { url: receiver.url, secret: "keep-me" });
+    // Update only batchSize: the secret survives and deliveries stay signed.
+    await configureWebhook(server, session, workspaceId, { url: receiver.url, batchSize: 25 });
+    const status = await api<{ config: { hasSecret: boolean; batchSize: number } }>(
+      server.baseUrl,
+      "GET",
+      `/api/v1/workspaces/${workspaceId}/siem`,
+      { cookie: session.cookie },
+    );
+    assert.equal(status.body.config.hasSecret, true);
+    assert.equal(status.body.config.batchSize, 25);
+    await createApproval(server, session, workspaceId, "deploy", { path: "/srv" });
+    const flushed = await api<{ flush: { delivered: number } }>(
+      server.baseUrl,
+      "POST",
+      `/api/v1/workspaces/${workspaceId}/siem/flush`,
+      { cookie: session.cookie, csrf: session.csrfToken },
+    );
+    assert.equal(flushed.body.flush.delivered, 3);
+    const signedRequest = receiver.requests[receiver.requests.length - 1] as ReceivedRequest;
+    const expected = `sha256=${createHmac("sha256", "keep-me").update(signedRequest.body).digest("hex")}`;
+    assert.equal(signedRequest.headers["x-dirgha-signature"], expected);
+
+    // Explicit null clears the secret; the next delivery is unsigned.
+    await configureWebhook(server, session, workspaceId, { url: receiver.url, secret: null });
+    const cleared = await api<{ config: { hasSecret: boolean } }>(
+      server.baseUrl,
+      "GET",
+      `/api/v1/workspaces/${workspaceId}/siem`,
+      { cookie: session.cookie },
+    );
+    assert.equal(cleared.body.config.hasSecret, false);
+    await createApproval(server, session, workspaceId, "deploy", { path: "/srv-2" });
+    await api(server.baseUrl, "POST", `/api/v1/workspaces/${workspaceId}/siem/flush`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+    });
+    const unsignedRequest = receiver.requests[receiver.requests.length - 1] as ReceivedRequest;
+    assert.equal(unsignedRequest.headers["x-dirgha-signature"], undefined);
+
+    // Empty string and non-string secrets are refused; syslog refuses a secret.
+    for (const bad of [{ secret: "" }, { secret: 42 }]) {
+      const rejected = await api(server.baseUrl, "PUT", `/api/v1/workspaces/${workspaceId}/siem`, {
+        cookie: session.cookie,
+        csrf: session.csrfToken,
+        body: { type: "webhook", url: receiver.url, ...bad },
+      });
+      assert.equal(rejected.status, 400, JSON.stringify(bad));
+    }
+    const syslogSecret = await api(server.baseUrl, "PUT", `/api/v1/workspaces/${workspaceId}/siem`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+      body: { type: "syslog", host: "127.0.0.1", port: 514, secret: "nope" },
+    });
+    assert.equal(syslogSecret.status, 400);
+  } finally {
+    await receiver.close();
+    await server.close();
+  }
+});
+
+test("concurrent flushes for one workspace are serialised and never double-deliver", async () => {
+  const server = await startTestServer({ siem: SIEM_CONFIG });
+  const receiver = await startWebhookReceiver();
+  try {
+    const { session, workspaceId } = await fixture(server, "siem-concurrent@example.test");
+    await configureWebhook(server, session, workspaceId, { url: receiver.url });
+    await createApproval(server, session, workspaceId, "deploy", { path: "/srv" });
+    const [a, b] = await Promise.all([
+      flushWorkspaceSiem(server.repo, server.config, workspaceId),
+      flushWorkspaceSiem(server.repo, server.config, workspaceId),
+    ]);
+    assert.equal(receiver.requests.length, 1, "the second flush waits and sees nothing pending");
+    assert.equal(a.delivered + b.delivered, 2);
+    assert.equal(a.pending + b.pending, 0);
+    assert.equal(server.repo.siemCheckpoint(workspaceId).lastSequence, 2);
+  } finally {
+    await receiver.close();
+    await server.close();
+  }
+});
+
+test("the dead-letter queue is capped per workspace, dropping the oldest entries", async () => {
+  const server = await startTestServer({ siem: SIEM_CONFIG });
+  try {
+    const { workspaceId } = await fixture(server, "siem-deadletter-cap@example.test");
+    for (let i = 0; i < 505; i += 1) {
+      server.repo.insertSiemDeadLetter({
+        id: `sdl_${String(i).padStart(4, "0")}`,
+        workspaceId,
+        sinkType: "webhook",
+        format: "json",
+        eventIds: [`evt_${i}`],
+        payloadJson: "[]",
+        error: "refused",
+        attempts: 1,
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+      });
+    }
+    const rows = server.repo.listSiemDeadLetters(workspaceId, 500);
+    assert.equal(rows.length, 500);
+    const total = (
+      server.repo.db.prepare("SELECT COUNT(*) AS n FROM siem_dead_letters WHERE workspace_id = ?").get(workspaceId) as { n: number }
+    ).n;
+    assert.equal(total, 500);
+    assert.equal(rows[0]?.id, "sdl_0504");
+    assert.ok(!rows.some((row) => row.id === "sdl_0000"));
+  } finally {
+    await server.close();
+  }
+});
+
+test("out-of-band event deletion is reported as a gap, and syslog structured data is escaped", async () => {
+  const server = await startTestServer({ siem: SIEM_CONFIG });
+  const receiver = await startWebhookReceiver();
+  try {
+    const { session, workspaceId } = await fixture(server, "siem-gap@example.test");
+    await configureWebhook(server, session, workspaceId, { url: receiver.url });
+    await createApproval(server, session, workspaceId, "deploy", { path: "/srv" });
+    // Remove one event out of band (between the checkpoint and the tail).
+    const first = server.repo.listEventsAfterSeq(workspaceId, 0, 1)[0];
+    assert.ok(first);
+    server.repo.db.prepare("DELETE FROM events WHERE id = ?").run(first.id);
+    const result = await flushWorkspaceSiem(server.repo, server.config, workspaceId);
+    assert.equal(result.delivered, 1);
+    assert.equal(result.gapsDetected, 1);
+    assert.equal(result.pending, 0);
+  } finally {
+    await receiver.close();
+    await server.close();
+  }
+
+  // RFC 5424 SD-PARAM values escape backslash, quote and bracket; PRI is 104-110.
+  const event = buildSiemEvent({
+    event: {
+      id: "evt_escape",
+      workspaceId: 'ws"x]y\\z',
+      type: "approval.requested",
+      payloadJson: "{}",
+      createdAt: "2026-12-27T12:00:00.000Z",
+    },
+    sequence: 1,
+    prevDigest: null,
+  });
+  const line = formatSyslogRfc5424(event, { format: "json", now: new Date("2026-12-27T12:00:00.000Z") });
+  assert.match(line, /^<1(06|07|08|10)>1 /);
+  assert.ok(line.includes('workspace="ws\\"x\\]y\\\\z"'), line);
+
+  // A redacted placeholder is never used as a correlation id.
+  assert.equal(correlationOf("ws", "approval.requested", { actor: "[redacted]", actorUserId: "usr_1" }).actorId, "usr_1");
+  assert.equal(correlationOf("ws", "approval.requested", { actor: "[redacted]" }).actorId, undefined);
 });

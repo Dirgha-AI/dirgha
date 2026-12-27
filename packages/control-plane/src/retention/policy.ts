@@ -1,10 +1,13 @@
 /**
  * Per-workspace TTL retention policy and legal hold.
  *
- * A workspace that never sets a policy keeps the conservative defaults below;
- * the purge engine only deletes rows older than the policy cutoff, and a legal
- * hold blocks every purge for that workspace until an admin lifts it. `0`
- * days means "keep forever" for that table — it is never read as "delete now".
+ * A workspace that never sets a policy is shown the conservative defaults
+ * below by `GET /retention` and uses them for an explicit purge, but the
+ * scheduler only purges workspaces with a stored policy — nothing is deleted
+ * automatically until an admin saves one. The purge engine only deletes rows
+ * older than the policy cutoff, and a legal hold blocks every purge for that
+ * workspace until an admin lifts it. `0` days means "keep forever" for that
+ * table — it is never read as "delete now".
  */
 
 import type { Repository } from "../db/repository.ts";

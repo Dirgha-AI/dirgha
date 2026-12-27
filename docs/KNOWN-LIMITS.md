@@ -197,17 +197,31 @@ lockout, recovery and revocation).
 Limits that remain: SIEM delivery is at-least-once (receivers deduplicate on
 `id`/`sequence`), redaction is key-pattern based rather than content
 classification, and TLS syslog is implemented but not exercised by a CI
-integration test (TCP, UDP and HTTP are). The TTL purge covers `traces`,
-`evidence_bundles`, `run_records`, `scans` and `desktop_evidence`; append-only
-audit chains, billing, pilot records, users and policies are not removed by it,
-and there is still no `DELETE /api/v1/workspaces/:id`. KMS custody is envelope
-encryption only — the workspace Ed25519 key is unwrapped in process memory and
-there is no remote asymmetric signing where the key never leaves the HSM; the
-KMS client is tested against a local fake KMS over HTTP, not a live cloud
-account. Passkeys are ES256 only with `fmt: "none"` attestation (never
-validated), and there is no cross-browser CI test. Not in this wave: outbound
-SCIM, RFC 3161 TSA timestamps, ticketing/ITSM connectors, signed desktop
-installers and the Rust SBOM.
+integration test (TCP, UDP and HTTP are). The export checkpoint is a monotonic
+per-workspace `seq` (not a rowid), so a purge cannot stall it; events an enabled
+sink has not exported yet are skipped by the event retention sweep, so the
+`events` table can grow during an outage longer than `DIRGHA_RETENTION_EVENT_DAYS`
+until the sink catches up. Dead letters are capped at 500 rows per workspace
+(oldest dropped); `POST …/siem/test` events are out-of-band (`sequence: 0`,
+`prevDigest: null`). The TTL purge covers `traces`, `evidence_bundles`,
+`run_records` (with cascaded `run_shares`/`run_comments` counted and journaled),
+`scans` and `desktop_evidence`; append-only audit chains, billing, pilot
+records, users and policies are not removed by it, and there is still no
+`DELETE /api/v1/workspaces/:id`. Default retention values are display-only
+until a policy is stored — the scheduler only purges workspaces with a stored
+policy — and the purge's `source` field is caller-supplied and signed as
+claimed. KMS custody is envelope encryption only — the workspace Ed25519 key is
+unwrapped in process memory and there is no remote asymmetric signing where the
+key never leaves the HSM; the KMS client is tested against a local fake KMS over
+HTTP, not a live cloud account; running with the KMS provider set but no
+wrapped ciphertext requires `DIRGHA_KMS_ALLOW_PLAINTEXT=1` and the banner says
+plaintext env. Master-key rotation re-wraps every sealed secret table in one
+transaction. Passkeys are ES256 only with `fmt: "none"` attestation (never
+validated), there is no cross-browser CI test, `login/options` is rate-limited
+to 60 requests per minute per IP, and its `allowCredentials` list reveals
+whether an email has passkeys. Not in this wave: outbound SCIM, RFC 3161 TSA
+timestamps, ticketing/ITSM connectors, signed desktop installers and the Rust
+SBOM.
 
 ## Observability and the SLO window
 

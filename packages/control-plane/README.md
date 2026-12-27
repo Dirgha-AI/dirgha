@@ -65,12 +65,13 @@ summary — skips are counted separately, never silently absorbed into passes.
 | `PORT` | `4100` | Listen port. |
 | `HOST` | `127.0.0.1` | Bind address. Keep it loopback for a local install. |
 | `DIRGHA_DB_PATH` | `data/control-plane.sqlite` | SQLite file. WAL mode, foreign keys on. |
-| `DIRGHA_MASTER_KEY` | *(none)* | AES-256-GCM key that encrypts workspace Ed25519 private keys at rest. Accepts 64 hex chars or base64 for 32 bytes; any other string is SHA-256 derived. **Without it, policy signing refuses with `503 master_key_unconfigured`.** |
+| `DIRGHA_MASTER_KEY` | *(none)* | AES-256-GCM key that seals workspace Ed25519 private keys, SIEM sink secrets, TOTP secrets, OAuth tokens, automation webhook signing secrets and MCP env values at rest. Accepts 64 hex chars or base64 for 32 bytes; any other string is SHA-256 derived. **Without it, policy signing refuses with `503 master_key_unconfigured`.** |
 | `DIRGHA_KMS_PROVIDER` | *(none)* | Set to `aws-kms` to unwrap the master key through a KMS/HSM instead of reading it in plaintext. Any other value is a startup refusal. |
 | `DIRGHA_KMS_ENDPOINT` | *(required with KMS)* | KMS API endpoint (`https://kms.<region>.amazonaws.com` or a local proxy). |
 | `DIRGHA_KMS_KEY_ID` | *(required with KMS)* | Symmetric CMK id, key id or ARN that wraps the master key. |
 | `DIRGHA_KMS_REGION` | `us-east-1` | Region used for SigV4 signing. |
 | `DIRGHA_MASTER_KEY_CIPHERTEXT` | *(none)* | Base64 KMS ciphertext blob of the wrapped master key; unwrapped once at startup. A KMS outage refuses startup (no plaintext fallback). |
+| `DIRGHA_KMS_ALLOW_PLAINTEXT` | *(none)* | Set to `1` to allow `DIRGHA_KMS_PROVIDER=aws-kms` to run on the plaintext `DIRGHA_MASTER_KEY` when no wrapped ciphertext is set. Without it that combination is a startup refusal; the banner reports plaintext env custody, never KMS envelope. |
 | `DIRGHA_KMS_ACCESS_KEY_ID` / `DIRGHA_KMS_SECRET_ACCESS_KEY` / `DIRGHA_KMS_SESSION_TOKEN` | *(none)* | Optional SigV4 credentials (set id + secret together). Omit when the endpoint needs no credentials (local proxy). |
 | `DIRGHA_KMS_TIMEOUT_MS` | `5000` | Per-request KMS timeout (100–60000 ms). |
 | `DIRGHA_SIEM_INTERVAL_MS` | `60000` | SIEM flush period; `0` disables the timer (manual flush still works). |
@@ -433,7 +434,7 @@ A retention sweep runs once at startup and then on a timer:
 | `DIRGHA_RETENTION_CONTACT_DAYS` | `180` | Days a terminal contact submission is kept (pending rows are never deleted) |
 | `DIRGHA_RETENTION_BILLING_WEBHOOK_DAYS` | `400` | Days a billing webhook dedupe row is kept |
 | `DIRGHA_RETENTION_COST_LEDGER_DAYS` | `365` | Days a per-step cost-ledger row is kept |
-| `DIRGHA_RETENTION_EVENT_DAYS` | `90` | Days the workspace event replay stream is kept |
+| `DIRGHA_RETENTION_EVENT_DAYS` | `90` | Days the workspace event replay stream is kept (events an enabled SIEM sink has not exported yet are never swept) |
 
 What the sweep covers, and only this:
 
@@ -456,7 +457,10 @@ What the sweep covers, and only this:
 - `contact_submissions` in a terminal `sent`/`failed`/`skipped`/`spam` state.
   A `pending` submission is never selected.
 - `billing_webhook_events`, the workspace `events` replay stream and
-  `avatar_cost_ledger` rows past their long windows.
+  `avatar_cost_ledger` rows past their long windows. Events whose `seq` is past
+  the checkpoint of an enabled SIEM sink are skipped, so an outage longer than
+  the event window cannot delete the unexported backlog; the table can grow
+  while a sink is down until it catches up.
 
 Every batch that deletes rows writes a `retention_journal` row under the exact
 cutoff used, in the same transaction as the delete, so a sweep can be
@@ -482,18 +486,27 @@ Each workspace can set its own TTL policy (`GET/PUT /api/v1/workspaces/:id/reten
 `traceRetentionDays`, `evidenceRetentionDays`, `runRetentionDays`,
 `scanRetentionDays`, `desktopRetentionDays` and `backupRetentionDays`
 (1–3650; `0` means keep forever for the five data tables; `backupRetentionDays`
-must be at least 1). Defaults are 365 / 365 / 180 / 180 / 180 / 35 days.
+must be at least 1). Defaults are 365 / 365 / 180 / 180 / 180 / 35 days. The
+defaults are display-only until a policy is stored: `GET …/retention` and an
+explicit purge use them, but the scheduler only purges workspaces with a stored
+policy, so nothing is deleted automatically until an admin saves one.
 
 - **Legal hold.** `POST …/retention/legal-hold` with `{ active: true, reason }`
   blocks every purge for the workspace with `409 legal_hold_active` until an
   admin lifts it. The reason, actor and timestamp are stored on the policy.
-- **Preview and dry run.** `POST …/retention/preview` and
-  `POST …/retention/purge` with `{ dryRun: true }` return cutoffs and eligible
-  counts per table and delete nothing.
+- **Preview and dry run.** `POST …/retention/preview` (read-only, no CSRF by
+  design) and `POST …/retention/purge` with `{ dryRun: true }` return cutoffs
+  and eligible counts per table and delete nothing. `dryRun` must be a JSON
+  boolean and `source` must be `"primary"` or `"restored_backup"`; any other
+  value is a `400`, never a real purge.
 - **Purge.** `POST …/retention/purge` deletes rows whose `created_at` is at or
   before the cutoff in `traces`, `evidence_bundles`, `run_records`, `scans` and
-  `desktop_evidence`, in bounded batches. Every batch is journaled in
-  `retention_journal` in the same transaction as the delete.
+  `desktop_evidence`, in bounded batches. Deleting a run record also removes
+  its `run_shares` and `run_comments` rows; those counts are journaled and
+  included in the receipt's `deletedByTable` and `totalDeleted` so a cascade is
+  never understated. The deletes, their `retention_journal` rows, the signed
+  receipt and the `retention.purged` event commit as one transaction: a failure
+  rolls every delete back.
 - **Deletion receipt.** Each purge writes a `dirgha.deletion-receipt.v1` row
   with the policy snapshot, cutoffs, per-table counts, a SHA-256 digest and —
   when a workspace key is available — an Ed25519 signature. The receipt records
@@ -503,7 +516,8 @@ must be at least 1). Defaults are 365 / 365 / 180 / 180 / 180 / 35 days.
   a tampered row fails with `digest_mismatch`.
 - **Restored backups.** Running the same purge against a restored database copy
   with `{ source: "restored_backup" }` removes the resurrected rows and records
-  a second receipt marked `restored_backup`.
+  a second receipt marked `restored_backup`. `source` is supplied by the caller
+  and signed as claimed; deriving it from server-side context is a later wave.
 - **Automated.** The retention scheduler runs the workspace purge for every
   workspace with a stored policy on each tick (startup + `DIRGHA_RETENTION_INTERVAL_MS`),
   skipping legal holds; the receipt's `purgedBy` is `system:scheduler`.
@@ -522,11 +536,13 @@ One sink per workspace (`PUT /api/v1/workspaces/:id/siem`):
   HTTPS (or HTTP for a local collector); URLs with embedded credentials are
   refused. `secret` is sealed with `DIRGHA_MASTER_KEY` and used to HMAC-SHA256
   the exact body (`x-dirgha-signature: sha256=<hex>`); responses only ever say
-  `hasSecret`.
+  `hasSecret`. Omitting `secret` on an update keeps the stored secret; send
+  `secret: null` to clear it (an empty string or non-string is a `400`).
 - **Syslog** — `{ type: "syslog", host, port, transport: "tcp" | "udp" | "tls", format }`.
   RFC 5424 messages (facility 13, severity mapped from the event severity,
-  structured data `[dirgha@32473 …]`), octet-counted framing on TCP/TLS and one
-  datagram per message on UDP.
+  structured data `[dirgha@32473 …]` with SD-PARAM escaping), octet-counted
+  framing on TCP/TLS and one datagram per message on UDP. Syslog has no HMAC
+  secret; sending `secret` with a syslog sink is a `400`.
 
 Every event is a `dirgha.siem.event.v1` envelope: `id`, per-workspace
 `sequence`, `type`, `category`, `action`, `outcome`, `severity` (0–10),
@@ -551,16 +567,27 @@ Redaction is part of the schema: secret-shaped keys (`password`, `secret`,
 with `[redacted]` and named in `fieldsRedacted`; strings over 512 characters
 are truncated; depth, array length and key count are bounded.
 
-Delivery is replay-safe: the checkpoint is the `rowid` of the last acknowledged
-event plus the last sequence and chain digest. A retryable failure (network,
-timeout, 429, 5xx) leaves the checkpoint untouched and the next flush re-sends
-the identical batch (same ids, sequences and digests). A permanent 4xx or
-`DIRGHA_SIEM_MAX_ATTEMPTS` consecutive failures moves the batch to
-`siem_dead_letters` and advances the checkpoint so one poison batch cannot
-block the stream; `POST …/siem/dead-letters/:id/replay` re-delivers it. The
-scheduler flushes every enabled sink every `DIRGHA_SIEM_INTERVAL_MS` (default
-60 s; `0` disables the timer). Delivery is at-least-once: receivers should
-deduplicate on `id`/`sequence`.
+Delivery is replay-safe: the checkpoint is the monotonic per-workspace `seq`
+of the last acknowledged event plus the last envelope sequence and chain
+digest. `seq` comes from a persistent per-workspace counter (`event_sequences`)
+and is never reused — unlike a SQLite rowid, which restarts when the table
+empties — so a retention purge can never make the exporter skip new events. A
+retryable failure (network, timeout, 429, 5xx) leaves the checkpoint untouched
+and the next flush re-sends the identical batch (same ids, sequences and
+digests). A permanent 4xx or `DIRGHA_SIEM_MAX_ATTEMPTS` consecutive failures
+moves the batch to `siem_dead_letters` and advances the checkpoint so one
+poison batch cannot block the stream; `POST …/siem/dead-letters/:id/replay`
+re-delivers it. The dead-letter queue is capped at 500 rows per workspace
+(oldest dropped). Flushes for one workspace are serialised in-process and the
+checkpoint only moves forward, so a manual flush cannot race the scheduler into
+double delivery or a rewound checkpoint. Events an enabled sink has not
+exported yet are protected from the event retention sweep; if events are
+removed out of band the flush reports `gapsDetected` and the scheduler logs it.
+`POST …/siem/test` sends one out-of-band `siem.test` event with `sequence: 0`
+and `prevDigest: null` without moving the checkpoint. The scheduler flushes
+every enabled sink every `DIRGHA_SIEM_INTERVAL_MS` (default 60 s; `0` disables
+the timer). Delivery is at-least-once: receivers should deduplicate on
+`id`/`sequence`.
 
 ### Signing-key rotation and KMS/HSM custody
 
@@ -577,13 +604,22 @@ keeps every key ever minted (`active` → `retired` → `revoked`).
   revoked directly (`409 active_key_not_revocable`): rotate first.
 - **KMS/HSM envelope custody.** With `DIRGHA_KMS_PROVIDER=aws-kms` the master
   key is stored wrapped by a KMS CMK (`DIRGHA_MASTER_KEY_CIPHERTEXT`) and
-  unwrapped through KMS `Decrypt` at startup; workspace keys stay sealed under
-  it. Requests use the AWS KMS JSON 1.1 protocol with SigV4 when credentials are
-  configured. A KMS outage or an unknown ciphertext refuses startup — there is
-  no plaintext fallback. `rotateMasterKey` (see `docs/security/KEY-CUSTODY.md`)
-  re-wraps every sealed workspace key under a new master key in one transaction
-  and wraps the new master key under the CMK; the old master key stops
-  decrypting immediately while every existing signature still verifies.
+  unwrapped through KMS `Decrypt` at startup; workspace keys and every other
+  sealed secret stay sealed under it. Requests use the AWS KMS JSON 1.1
+  protocol with SigV4 when credentials are configured. A KMS outage or an
+  unknown ciphertext refuses startup — there is no plaintext fallback. Setting
+  the provider with a plaintext `DIRGHA_MASTER_KEY` and no wrapped ciphertext is
+  also a startup refusal unless `DIRGHA_KMS_ALLOW_PLAINTEXT=1` is set; the
+  startup banner reports the resolved source (`KMS envelope` only when the key
+  was actually unwrapped through KMS, otherwise `plaintext env; KMS configured
+  but unwrapped`). `rotateMasterKey` (see `docs/security/KEY-CUSTODY.md`)
+  re-wraps every sealed secret under a new master key in one transaction —
+  `workspace_keys`, `workspace_key_versions`, `siem_configs.secret_ciphertext`,
+  `user_mfa.secret_encrypted`, `oauth_tokens.token_ciphertext`,
+  `automation_event_triggers.signing_secret_ciphertext` and
+  `mcp_servers.env_sealed` — and wraps the new master key under the CMK; the
+  old master key stops decrypting immediately while every existing signature
+  still verifies.
 
 ### Passkey sign-in (WebAuthn)
 
@@ -594,7 +630,9 @@ sign-in and approval step-up:
 1. `POST /api/v1/auth/webauthn/login/options` with an optional `{ email }`.
    With an email the challenge is bound to that account and `allowCredentials`
    names its passkeys; without one the challenge is unbound for a discoverable
-   credential. An unknown email returns the same shape with an empty list.
+   credential. An unknown email returns the same shape with an empty list, so
+   the response reveals whether an email has passkeys (rate-limited to 60
+   requests per minute per IP, persisted in `rate_limit_hits`).
 2. `POST /api/v1/auth/webauthn/login/verify` with the assertion
    (`credentialId`, `clientDataJSON`, `authenticatorData`, `signature`). On
    success it issues the same `dirgha_session` cookie + CSRF token as password

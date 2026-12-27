@@ -102,7 +102,7 @@ export function registerSiemRoutes(router: Router, _ctx: AppContext): void {
         config: cfg ? toConfigDto(cfg) : null,
         status: {
           checkpoint: {
-            lastRowid: checkpoint.lastRowid,
+            lastSeq: checkpoint.lastSeq,
             lastSequence: checkpoint.lastSequence,
             lastEventId: checkpoint.lastEventId,
             lastDigest: checkpoint.lastDigest,
@@ -110,7 +110,7 @@ export function registerSiemRoutes(router: Router, _ctx: AppContext): void {
             lastError: checkpoint.lastError,
             lastDeliveryAt: checkpoint.lastDeliveryAt,
           },
-          pending: request.repo.countEventsAfterRowid(workspaceId, checkpoint.lastRowid),
+          pending: request.repo.countEventsAfterSeq(workspaceId, checkpoint.lastSeq),
           deadLetters: request.repo.listSiemDeadLetters(workspaceId, 500).length,
         },
       },
@@ -142,12 +142,21 @@ export function registerSiemRoutes(router: Router, _ctx: AppContext): void {
     let port: number | null = null;
     let transport: "tcp" | "udp" | "tls" | null = null;
     let secretCiphertext: string | null = null;
+    const existing = request.repo.siemConfig(workspaceId);
 
     if (sinkType === "webhook") {
       url = parseWebhookUrl(requireString(body, "url", { maxLength: 2048 }));
-      const secret = optionalString(body, "secret");
-      if (secret !== undefined) {
-        if (secret.length > 512) throw badRequest('Field "secret" exceeds 512 characters');
+      if (body.secret === undefined) {
+        // Omitted on update: keep the stored HMAC secret. Switching from a
+        // syslog sink has no secret to keep. Send `secret: null` to clear it.
+        secretCiphertext = existing?.sinkType === "webhook" ? existing.secretCiphertext : null;
+      } else if (body.secret === null) {
+        secretCiphertext = null;
+      } else if (typeof body.secret === "string") {
+        if (body.secret.length === 0) {
+          throw badRequest('Field "secret" must not be empty; send null to clear the stored secret');
+        }
+        if (body.secret.length > 512) throw badRequest('Field "secret" exceeds 512 characters');
         if (!request.config.masterKey) {
           throw new ApiError(
             503,
@@ -155,9 +164,14 @@ export function registerSiemRoutes(router: Router, _ctx: AppContext): void {
             "DIRGHA_MASTER_KEY is required to seal a SIEM sink secret",
           );
         }
-        secretCiphertext = encryptSecret(secret, request.config.masterKey);
+        secretCiphertext = encryptSecret(body.secret, request.config.masterKey);
+      } else {
+        throw badRequest('Field "secret" must be a string or null');
       }
     } else {
+      if (body.secret !== undefined && body.secret !== null) {
+        throw badRequest('Field "secret" is only valid for webhook sinks');
+      }
       host = requireString(body, "host", { maxLength: 255 });
       if (/\s/.test(host)) throw badRequest('Field "host" must not contain whitespace');
       port = parsePort(body.port);

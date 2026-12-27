@@ -2,11 +2,16 @@
  * SIEM exporter: drains the workspace event stream to the configured sink
  * with a replay-safe checkpoint.
  *
- * The checkpoint is the `rowid` of the last acknowledged event plus the
- * sequence number and chain digest of the last exported envelope. A batch is
- * built deterministically from that position, so a retry after an outage
- * re-sends the exact same event ids, sequences and digests — a receiver can
+ * The checkpoint is the monotonic per-workspace `seq` of the last acknowledged
+ * event plus the sequence number and chain digest of the last exported
+ * envelope. `seq` comes from a persistent counter and is never reused (unlike
+ * a SQLite rowid, which restarts when the table empties), so a retention
+ * purge can never make the exporter skip new events. A batch is built
+ * deterministically from that position, so a retry after an outage re-sends
+ * the exact same event ids, sequences and digests — a receiver can
  * deduplicate on `id`/`sequence` and reconstruct the chain without gaps.
+ * A missing `seq` range (events removed out of band) is reported as
+ * `gapsDetected` instead of being skipped silently.
  *
  * Failure handling:
  *   - retryable (network, timeout, 429, 5xx): the checkpoint does not move and
@@ -72,9 +77,11 @@ export interface SiemFlushResult {
   pending: number;
   failed: boolean;
   error: string | null;
+  /** Missing `seq` ranges observed in this flush (events removed out of band). */
+  gapsDetected: number;
   skipped?: "not_configured" | "disabled";
   checkpoint: {
-    lastRowid: number;
+    lastSeq: number;
     lastSequence: number;
     lastEventId: string | null;
     lastDigest: string | null;
@@ -94,12 +101,13 @@ function emptyResult(workspaceId: string, repo: Repository, skipped?: "not_confi
     delivered: 0,
     batches: 0,
     deadLettered: 0,
-    pending: repo.countEventsAfterRowid(workspaceId, checkpoint.lastRowid),
+    pending: repo.countEventsAfterSeq(workspaceId, checkpoint.lastSeq),
     failed: false,
     error: null,
+    gapsDetected: 0,
     ...(skipped ? { skipped } : {}),
     checkpoint: {
-      lastRowid: checkpoint.lastRowid,
+      lastSeq: checkpoint.lastSeq,
       lastSequence: checkpoint.lastSequence,
       lastEventId: checkpoint.lastEventId,
       lastDigest: checkpoint.lastDigest,
@@ -107,7 +115,28 @@ function emptyResult(workspaceId: string, repo: Repository, skipped?: "not_confi
   };
 }
 
+// One flush at a time per workspace: the scheduler tick and a manual flush
+// route can overlap, and two writers starting from the same checkpoint would
+// re-deliver a batch and race the checkpoint update.
+const flushChains = new Map<string, Promise<unknown>>();
+
 export async function flushWorkspaceSiem(
+  repo: Repository,
+  config: AppConfig,
+  workspaceId: string,
+  options: FlushOptions = {},
+): Promise<SiemFlushResult> {
+  const previous = flushChains.get(workspaceId) ?? Promise.resolve();
+  const current = previous.catch(() => undefined).then(() => flushWorkspaceSiemUnlocked(repo, config, workspaceId, options));
+  flushChains.set(workspaceId, current);
+  try {
+    return await current;
+  } finally {
+    if (flushChains.get(workspaceId) === current) flushChains.delete(workspaceId);
+  }
+}
+
+async function flushWorkspaceSiemUnlocked(
   repo: Repository,
   config: AppConfig,
   workspaceId: string,
@@ -131,15 +160,19 @@ export async function flushWorkspaceSiem(
   let deadLettered = 0;
   let failed = false;
   let error: string | null = null;
+  let gapsDetected = 0;
 
   for (let batchIndex = 0; batchIndex < maxBatches; batchIndex += 1) {
-    const rows = repo.listEventsAfterRowid(workspaceId, checkpoint.lastRowid, batchSize);
+    const rows = repo.listEventsAfterSeq(workspaceId, checkpoint.lastSeq, batchSize);
     if (rows.length === 0) break;
 
     const envelopes: SiemEvent[] = [];
     let prevDigest = checkpoint.lastDigest;
     let sequence = checkpoint.lastSequence;
+    let expectedSeq = checkpoint.lastSeq + 1;
     for (const row of rows) {
+      if (row.seq > expectedSeq) gapsDetected += 1;
+      expectedSeq = row.seq + 1;
       sequence += 1;
       const raw: RawEvent = {
         id: row.id,
@@ -160,7 +193,7 @@ export async function flushWorkspaceSiem(
     if (result.ok) {
       checkpoint = {
         workspaceId,
-        lastRowid: lastRow.rowid,
+        lastSeq: lastRow.seq,
         lastSequence: lastEnvelope.sequence,
         lastEventId: lastEnvelope.id,
         lastDigest: lastEnvelope.integrity.digest,
@@ -193,7 +226,7 @@ export async function flushWorkspaceSiem(
       });
       checkpoint = {
         workspaceId,
-        lastRowid: lastRow.rowid,
+        lastSeq: lastRow.seq,
         lastSequence: lastEnvelope.sequence,
         lastEventId: lastEnvelope.id,
         lastDigest: lastEnvelope.integrity.digest,
@@ -217,11 +250,12 @@ export async function flushWorkspaceSiem(
     delivered,
     batches,
     deadLettered,
-    pending: repo.countEventsAfterRowid(workspaceId, checkpoint.lastRowid),
+    pending: repo.countEventsAfterSeq(workspaceId, checkpoint.lastSeq),
     failed,
     error,
+    gapsDetected,
     checkpoint: {
-      lastRowid: checkpoint.lastRowid,
+      lastSeq: checkpoint.lastSeq,
       lastSequence: checkpoint.lastSequence,
       lastEventId: checkpoint.lastEventId,
       lastDigest: checkpoint.lastDigest,
@@ -235,7 +269,12 @@ export interface SiemTestResult {
   event: SiemEvent;
 }
 
-/** Send one synthetic `siem.test` event through the configured sink without touching the checkpoint. */
+/**
+ * Send one synthetic `siem.test` event through the configured sink without
+ * touching the checkpoint. Test events are out of band: `sequence` is 0 and
+ * `prevDigest` is null, so they never collide with the workspace's real
+ * export chain (which starts at sequence 1).
+ */
 export async function sendSiemTestEvent(
   repo: Repository,
   config: AppConfig,
@@ -248,7 +287,6 @@ export async function sendSiemTestEvent(
   if (!cfg.enabled) throw new ApiError(409, "siem_disabled", "The SIEM sink is disabled");
   const runtime = siemRuntime(config);
   const now = options.now ?? new Date();
-  const checkpoint = repo.siemCheckpoint(workspaceId);
   const raw: RawEvent = {
     id: newId("evt"),
     workspaceId,
@@ -258,8 +296,8 @@ export async function sendSiemTestEvent(
   };
   const event = buildSiemEvent({
     event: raw,
-    sequence: checkpoint.lastSequence,
-    prevDigest: checkpoint.lastDigest,
+    sequence: 0,
+    prevDigest: null,
   });
   const target = sinkTarget(repo, config, cfg, runtime.timeoutMs);
   const result = await deliverBatch(target, [event], workspaceId, options.fetchImpl ?? fetch);
@@ -334,6 +372,12 @@ export function startSiemScheduler(
               logger.error?.("flush failed; checkpoint held for retry", {
                 workspaceId: cfg.workspaceId,
                 error: result.error,
+              });
+            }
+            if (result.gapsDetected > 0) {
+              logger.error?.("event sequence gap detected; events were removed before export", {
+                workspaceId: cfg.workspaceId,
+                gapsDetected: result.gapsDetected,
               });
             }
           } catch (error) {

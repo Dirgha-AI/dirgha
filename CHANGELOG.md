@@ -442,15 +442,24 @@
     contract (`dirgha.redaction.v1`: secret-shaped keys and raw restricted
     inputs replaced with `[redacted]`, long strings truncated) and a
     per-workspace integrity digest chain. Delivery is replay-safe: a checkpoint
-    on the last acknowledged event, retry on network/429/5xx with identical
-    ids/sequences/digests, dead-letter queue with admin replay after permanent
-    4xx or `DIRGHA_SIEM_MAX_ATTEMPTS` failures, and a periodic flush scheduler
-    (`DIRGHA_SIEM_INTERVAL_MS`). Endpoints: `POST …/siem/flush`, `POST
-    …/siem/test`, `GET …/siem/dead-letters`, `POST
+    on the monotonic per-workspace event `seq` (a persistent counter, never a
+    reusable SQLite rowid), retry on network/429/5xx with identical
+    ids/sequences/digests, dead-letter queue (capped at 500 rows per workspace)
+    with admin replay after permanent 4xx or `DIRGHA_SIEM_MAX_ATTEMPTS`
+    failures, and a periodic flush scheduler (`DIRGHA_SIEM_INTERVAL_MS`).
+    Flushes for one workspace are serialised and the checkpoint only moves
+    forward; events an enabled sink has not exported yet are protected from the
+    event retention sweep, and out-of-band removal is reported as
+    `gapsDetected`. Updating a sink without `secret` keeps the stored HMAC
+    secret (`secret: null` clears it); test events are out-of-band (`sequence:
+    0`, `prevDigest: null`); RFC 5424 SD-PARAM values are escaped. Endpoints:
+    `POST …/siem/flush`, `POST …/siem/test`, `GET …/siem/dead-letters`, `POST
     …/siem/dead-letters/:id/replay`. Tests:
     `packages/control-plane/test/siem-export.test.ts` (real HTTP webhook
     receiver, real TCP and UDP syslog receivers, outage/recovery with no loss
-    or duplicates, dead-letter replay, CEF and RFC 5424 parsing, redaction).
+    or duplicates, dead-letter replay, CEF and RFC 5424 parsing, redaction,
+    rowid-reuse regression, sweep protection, secret preservation, concurrent
+    flush, dead-letter cap).
   - **Per-workspace TTL retention/purge** (`packages/control-plane/src/retention/`):
     `GET/PUT /api/v1/workspaces/:id/retention` sets TTL days for traces,
     evidence bundles, run records, scans and desktop evidence (0 = keep
@@ -462,9 +471,13 @@
     receipt (digest, Ed25519 signature when a workspace key exists, per-table
     counts, `restoreExpiryAt`); `GET …/retention/receipts[/:id]` returns the
     receipt with a fresh verification verdict. The retention scheduler purges
-    every workspace with a policy on each tick (legal holds skipped), and a
-    restored backup copy is purged by the same engine with `source:
-    "restored_backup"`. Tests:
+    every workspace with a stored policy on each tick (legal holds skipped;
+    defaults are display-only until a policy is stored), and a restored backup
+    copy is purged by the same engine with `source: "restored_backup"`. The
+    deletes, journal rows, receipt and `retention.purged` event commit as one
+    transaction; run-record purges count and journal cascaded
+    `run_shares`/`run_comments`; `dryRun` must be a boolean and `source` is
+    validated (a non-boolean `dryRun` is a 400, never a real purge). Tests:
     `packages/control-plane/test/retention-purge.test.ts`.
   - **Versioned signing keys, rotation and KMS/HSM custody**
     (`packages/control-plane/src/kms/`, `src/policies/keys.ts`):
@@ -476,12 +489,17 @@
     With `DIRGHA_KMS_PROVIDER=aws-kms` the master key is stored wrapped by a
     KMS/HSM CMK (`DIRGHA_MASTER_KEY_CIPHERTEXT`) and unwrapped at startup via
     the AWS KMS JSON 1.1 API with SigV4; a KMS outage refuses startup.
-    `rotateMasterKey` re-wraps every sealed workspace key in one transaction
-    and wraps the new master key under the CMK. Runbook:
+    `rotateMasterKey` re-wraps every sealed secret in one transaction —
+    workspace keys (active pointer and version history), SIEM sink secrets,
+    TOTP secrets, OAuth tokens, automation webhook signing secrets and sealed
+    MCP env values — and wraps the new master key under the CMK. Setting the
+    KMS provider with a plaintext env key and no wrapped ciphertext is a
+    startup refusal unless `DIRGHA_KMS_ALLOW_PLAINTEXT=1` is set, and the
+    startup banner reports the resolved custody source. Runbook:
     `docs/security/KEY-CUSTODY.md`. Tests:
     `packages/control-plane/test/kms-rotation.test.ts` (fake KMS over loopback
-    HTTP, rotation drill, revocation, master-key rewrap, audit export across
-    rotation).
+    HTTP, rotation drill, revocation, master-key rewrap of every sealed table,
+    audit export across rotation).
   - **Passkey sign-in (WebAuthn)** (`packages/control-plane/src/auth/webauthn.ts`):
     `POST /api/v1/auth/webauthn/login/options` (optional `email` binds the
     challenge and names `allowCredentials`; no email uses a discoverable
@@ -491,9 +509,10 @@
     workspaces. Failures are `401 passkey_login_failed` with a named reason and
     count toward the login lockout buckets (IP always, email when bound).
     `DELETE /api/v1/auth/webauthn/credentials[/:id]` revokes one or all
-    passkeys (recovery via password + TOTP login and re-enrolment). Tests:
+    passkeys (recovery via password + TOTP login and re-enrolment).
+    `login/options` is rate-limited to 60 requests per minute per IP. Tests:
     `packages/control-plane/test/passkey-login.test.ts` (real P-256
-    assertions, refusals, lockout, recovery, revocation).
+    assertions, refusals, lockout, recovery, revocation, options rate limit).
   - Docs: `packages/control-plane/README.md` (new sections and env table),
     `docs/security/KEY-CUSTODY.md`, `docs/security/QUESTIONNAIRE.md` rows
     7/9/10/11/13, `docs/KNOWN-LIMITS.md`; the four new suites join

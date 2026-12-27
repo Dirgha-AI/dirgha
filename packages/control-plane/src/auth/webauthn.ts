@@ -55,8 +55,9 @@ import {
 } from "../config.ts";
 import type { Repository } from "../db/repository.ts";
 import { isRecord } from "../http/context.ts";
-import { ApiError, badRequest, conflict, forbidden, notFound, unauthorized } from "../http/errors.ts";
+import { ApiError, badRequest, conflict, forbidden, notFound, tooManyRequests, unauthorized } from "../http/errors.ts";
 import { requireCsrf, requireIdentity } from "../http/guards.ts";
+import { SlidingWindowLimiter } from "../http/rate-limit.ts";
 import type { Router } from "../http/router.ts";
 import { newId, randomToken, sha256Hex } from "../lib/crypto.ts";
 import type { Identity, UserRow } from "../types.ts";
@@ -927,6 +928,8 @@ function requireUser(repo: Repository, identity: Identity): UserRow {
 export interface WebAuthnRouteDeps {
   loginLockout?: LoginLockout;
   lockoutConfig?: LoginLockoutConfig;
+  /** Per-IP limiter for the unauthenticated `login/options` challenge mint. */
+  loginOptionsLimiter?: SlidingWindowLimiter;
 }
 
 function clientIp(request: { req: { socket: { remoteAddress?: string } } }): string {
@@ -970,6 +973,7 @@ function emitPasskeyEvent(
 }
 
 export function registerWebAuthnRoutes(router: Router, deps: WebAuthnRouteDeps = {}): void {
+  const loginOptionsLimiter = deps.loginOptionsLimiter ?? new SlidingWindowLimiter(60, 60_000);
   router.post("/api/v1/auth/webauthn/register/options", async (request) => {
     const identity = requireIdentity(request);
     requireCsrf(request, identity);
@@ -1069,6 +1073,9 @@ export function registerWebAuthnRoutes(router: Router, deps: WebAuthnRouteDeps =
 
   router.post("/api/v1/auth/webauthn/login/options", async (request) => {
     const cfg = requireWebAuthnConfig(request.config);
+    if (!loginOptionsLimiter.take(clientIp(request), request.now().getTime())) {
+      throw tooManyRequests("Too many passkey sign-in attempts; try again in a minute");
+    }
     const body = isRecord(request.body) ? request.body : {};
     const emailRaw = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
     const user = emailRaw.length > 0 ? request.repo.userByEmail(emailRaw) : undefined;

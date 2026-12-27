@@ -35,7 +35,7 @@ export function registerKeyRoutes(router: Router, _ctx: AppContext): void {
     const identity = requireIdentity(request);
     const workspaceId = request.params.workspaceId as string;
     requireWorkspaceRole(request, identity, workspaceId, "viewer");
-    const versions = listWorkspaceKeyVersions(request.repo, workspaceId);
+    const versions = listWorkspaceKeyVersions(request.repo, workspaceId, request.config);
     const active = versions.find((version) => version.status === "active") ?? null;
     return { body: { active, versions } };
   });

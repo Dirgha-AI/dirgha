@@ -53,6 +53,13 @@ const PURGE_TABLES: PurgeTableSpec[] = [
 
 export type PurgeCutoffs = Record<WorkspacePurgeTable, string | null>;
 
+/**
+ * Tables whose deleted-row counts appear in a receipt. `run_shares` and
+ * `run_comments` are removed with their run record and counted explicitly so
+ * the receipt never understates a cascade.
+ */
+export type PurgeCountTable = WorkspacePurgeTable | "run_shares" | "run_comments";
+
 export function computePurgeCutoffs(policy: WorkspaceRetentionPolicy, now: Date): PurgeCutoffs {
   const cutoffs = {} as PurgeCutoffs;
   for (const spec of PURGE_TABLES) {
@@ -114,7 +121,7 @@ export interface DeletionReceiptCore {
     backupRetentionDays: number;
   };
   cutoffs: PurgeCutoffs;
-  deletedByTable: Partial<Record<WorkspacePurgeTable, number>>;
+  deletedByTable: Partial<Record<PurgeCountTable, number>>;
   totalDeleted: number;
   purgedAt: string;
   purgedBy: string;
@@ -239,6 +246,8 @@ export interface RunWorkspacePurgeOptions {
   dryRun?: boolean;
   source?: "primary" | "restored_backup";
   policyOverride?: WorkspaceRetentionPolicy;
+  /** Optional live event-bus publisher; the DB event stream is always written. */
+  publish?: (event: { id: string; workspaceId: string; type: string; payload: unknown; createdAt: string }) => void;
 }
 
 export interface RunWorkspacePurgeResult {
@@ -254,6 +263,7 @@ function emitPurgeEvent(
   receipt: DeletionReceiptDto,
   actor: string,
   nowIso: string,
+  publish?: RunWorkspacePurgeOptions["publish"],
 ): void {
   const payload = {
     workspaceId,
@@ -265,13 +275,15 @@ function emitPurgeEvent(
     restoreExpiryAt: receipt.restoreExpiryAt,
     actorUserId: actor,
   };
-  repo.appendEvent({
+  const event = {
     id: newId("evt"),
     workspaceId,
     type: "retention.purged",
-    payloadJson: JSON.stringify(payload),
+    payload,
     createdAt: nowIso,
-  });
+  };
+  repo.appendEvent({ ...event, payloadJson: JSON.stringify(payload) });
+  publish?.(event);
 }
 
 /**
@@ -300,85 +312,102 @@ export function runWorkspacePurge(
     );
   }
 
-  const deletedByTable: Partial<Record<WorkspacePurgeTable, number>> = {};
-  let totalDeleted = 0;
-  for (const spec of PURGE_TABLES) {
-    const cutoff = preview.cutoffs[spec.table];
-    if (!cutoff) continue;
-    let deletedForTable = 0;
-    for (let batch = 0; batch < MAX_BATCHES_PER_TABLE; batch += 1) {
-      const removed = repo.transaction(() => {
-        const count = repo.purgeWorkspaceRowsOlderThan(spec.table, workspaceId, cutoff, 500);
-        if (count > 0) {
-          repo.journalRetention({ table: spec.table, cutoffIso: cutoff, deleted: count, ranAt: nowIso });
+  // The deletes, their journal rows, the signed receipt and the audit event
+  // commit as one transaction: a crash can never leave rows deleted without
+  // the receipt that proves what was removed.
+  return repo.transaction(() => {
+    const deletedByTable: Partial<Record<PurgeCountTable, number>> = {};
+    for (const spec of PURGE_TABLES) {
+      const cutoff = preview.cutoffs[spec.table];
+      if (!cutoff) continue;
+      if (spec.table === "run_records") {
+        let deletedForTable = 0;
+        for (let batch = 0; batch < MAX_BATCHES_PER_TABLE; batch += 1) {
+          const removed = repo.purgeWorkspaceRunRecords(workspaceId, cutoff, 500);
+          if (removed.runRecords <= 0) break;
+          repo.journalRetention({ table: "run_records", cutoffIso: cutoff, deleted: removed.runRecords, ranAt: nowIso });
+          if (removed.runShares > 0) {
+            repo.journalRetention({ table: "run_shares", cutoffIso: cutoff, deleted: removed.runShares, ranAt: nowIso });
+            deletedByTable.run_shares = (deletedByTable.run_shares ?? 0) + removed.runShares;
+          }
+          if (removed.runComments > 0) {
+            repo.journalRetention({ table: "run_comments", cutoffIso: cutoff, deleted: removed.runComments, ranAt: nowIso });
+            deletedByTable.run_comments = (deletedByTable.run_comments ?? 0) + removed.runComments;
+          }
+          deletedForTable += removed.runRecords;
+          if (removed.runRecords < 500) break;
         }
-        return count;
-      });
-      if (removed <= 0) break;
-      deletedForTable += removed;
-      if (removed < 500) break;
-    }
-    if (deletedForTable > 0) {
-      deletedByTable[spec.table] = deletedForTable;
-      totalDeleted += deletedForTable;
-    }
-  }
-
-  const source = options.source ?? "primary";
-  const restoreExpiryAt = new Date(
-    now.getTime() + policy.backupRetentionDays * RETENTION_POLICY_DAY_MS,
-  ).toISOString();
-  const core: DeletionReceiptCore = {
-    schema: DELETION_RECEIPT_SCHEMA,
-    id: newId("dlr"),
-    workspaceId,
-    policy: policySnapshot(policy),
-    cutoffs: preview.cutoffs,
-    deletedByTable,
-    totalDeleted,
-    purgedAt: nowIso,
-    purgedBy: options.actor,
-    source,
-    restoreExpiryAt,
-  };
-  const digest = sha256Hex(canonicalizeJcs(core));
-
-  let signature: string | null = null;
-  let signerFingerprint: string | null = null;
-  try {
-    const keyRow = repo.workspaceKey(workspaceId);
-    if (keyRow && config.masterKey) {
-      const privateKeyPem = loadPrivateKey(repo, config as AppConfig, workspaceId);
-      if (privateKeyPem) {
-        signature = signCanonical({ ...core, digest }, privateKeyPem);
-        signerFingerprint = keyRow.keyFingerprint;
+        if (deletedForTable > 0) deletedByTable.run_records = deletedForTable;
+        continue;
       }
+      let deletedForTable = 0;
+      for (let batch = 0; batch < MAX_BATCHES_PER_TABLE; batch += 1) {
+        const count = repo.purgeWorkspaceRowsOlderThan(spec.table, workspaceId, cutoff, 500);
+        if (count <= 0) break;
+        repo.journalRetention({ table: spec.table, cutoffIso: cutoff, deleted: count, ranAt: nowIso });
+        deletedForTable += count;
+        if (count < 500) break;
+      }
+      if (deletedForTable > 0) deletedByTable[spec.table] = deletedForTable;
     }
-  } catch {
-    signature = null;
-    signerFingerprint = null;
-  }
+    const totalDeleted = Object.values(deletedByTable).reduce((sum, value) => sum + (value ?? 0), 0);
 
-  const row = repo.insertDeletionReceipt({
-    id: core.id,
-    workspaceId,
-    policyJson: JSON.stringify(core.policy),
-    cutoffsJson: JSON.stringify(core.cutoffs),
-    deletedJson: JSON.stringify(core.deletedByTable),
-    totalDeleted: core.totalDeleted,
-    digest,
-    signature,
-    signerFingerprint,
-    restoreExpiryAt,
-    purgedAt: nowIso,
-    purgedBy: options.actor,
-    source,
-    createdAt: nowIso,
+    const source = options.source ?? "primary";
+    const restoreExpiryAt = new Date(
+      now.getTime() + policy.backupRetentionDays * RETENTION_POLICY_DAY_MS,
+    ).toISOString();
+    const core: DeletionReceiptCore = {
+      schema: DELETION_RECEIPT_SCHEMA,
+      id: newId("dlr"),
+      workspaceId,
+      policy: policySnapshot(policy),
+      cutoffs: preview.cutoffs,
+      deletedByTable,
+      totalDeleted,
+      purgedAt: nowIso,
+      purgedBy: options.actor,
+      source,
+      restoreExpiryAt,
+    };
+    const digest = sha256Hex(canonicalizeJcs(core));
+
+    let signature: string | null = null;
+    let signerFingerprint: string | null = null;
+    try {
+      const keyRow = repo.workspaceKey(workspaceId);
+      if (keyRow && config.masterKey) {
+        const privateKeyPem = loadPrivateKey(repo, config as AppConfig, workspaceId);
+        if (privateKeyPem) {
+          signature = signCanonical({ ...core, digest }, privateKeyPem);
+          signerFingerprint = keyRow.keyFingerprint;
+        }
+      }
+    } catch {
+      signature = null;
+      signerFingerprint = null;
+    }
+
+    const row = repo.insertDeletionReceipt({
+      id: core.id,
+      workspaceId,
+      policyJson: JSON.stringify(core.policy),
+      cutoffsJson: JSON.stringify(core.cutoffs),
+      deletedJson: JSON.stringify(core.deletedByTable),
+      totalDeleted: core.totalDeleted,
+      digest,
+      signature,
+      signerFingerprint,
+      restoreExpiryAt,
+      purgedAt: nowIso,
+      purgedBy: options.actor,
+      source,
+      createdAt: nowIso,
+    });
+    const receipt = deletionReceiptDto(row);
+    const verification = verifyDeletionReceipt(repo, row);
+    emitPurgeEvent(repo, workspaceId, receipt, options.actor, nowIso, options.publish);
+    return { dryRun: false, preview, receipt, verification };
   });
-  const receipt = deletionReceiptDto(row);
-  const verification = verifyDeletionReceipt(repo, row);
-  emitPurgeEvent(repo, workspaceId, receipt, options.actor, nowIso);
-  return { dryRun: false, preview, receipt, verification };
 }
 
 export interface ScheduledPurgeOutcome {

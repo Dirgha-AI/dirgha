@@ -64,8 +64,14 @@ function requireMasterKey(config: AppConfig): string {
   return config.masterKey;
 }
 
-function custodyLabel(config: AppConfig): string {
-  return config.kms ? "kms-envelope" : "local";
+function custodyLabel(config?: AppConfig): string {
+  if (!config) return "local";
+  // Trust the resolved source when present; hand-built configs without one
+  // fall back to whether a KMS-wrapped ciphertext was configured.
+  const kmsCustody = config.masterKeySource
+    ? config.masterKeySource === "kms"
+    : Boolean(config.kms?.wrappedMasterKey);
+  return kmsCustody ? "kms-envelope" : "local";
 }
 
 function publicPemFromPrivate(privateKeyPem: string): string {
@@ -88,7 +94,7 @@ function toVersionDto(row: WorkspaceKeyVersionRow): WorkspaceKeyVersionDto {
 }
 
 /** Make sure the active pointer has a matching version row (pre-versioning rows). */
-function ensureVersionRow(repo: Repository, key: WorkspaceKeyRow): WorkspaceKeyVersionRow {
+function ensureVersionRow(repo: Repository, config: AppConfig | undefined, key: WorkspaceKeyRow): WorkspaceKeyVersionRow {
   const existing = repo.workspaceKeyVersionByFingerprint(key.workspaceId, key.keyFingerprint);
   if (existing) return existing;
   const version = repo.nextWorkspaceKeyVersion(key.workspaceId);
@@ -100,7 +106,7 @@ function ensureVersionRow(repo: Repository, key: WorkspaceKeyRow): WorkspaceKeyV
     privateKeyCiphertext: key.privateKeyCiphertext,
     keyFingerprint: key.keyFingerprint,
     algorithm: key.algorithm,
-    custody: "local",
+    custody: custodyLabel(config),
     status: "active",
     createdAt: key.createdAt,
   });
@@ -116,7 +122,7 @@ export function getOrCreateKey(
   const masterKey = requireMasterKey(config);
   const existing = repo.workspaceKey(workspaceId);
   if (existing) {
-    ensureVersionRow(repo, existing);
+    ensureVersionRow(repo, config, existing);
     return {
       publicKeyPem: existing.publicKeyPem,
       keyFingerprint: existing.keyFingerprint,
@@ -215,7 +221,7 @@ export function rotateWorkspaceKey(
   const keypair = generateEd25519Keypair();
   const ciphertext = encryptSecret(keypair.privateKeyPem, masterKey);
   return repo.transaction(() => {
-    const current = ensureVersionRow(repo, existing);
+    const current = ensureVersionRow(repo, config, existing);
     if (current.status === "active") repo.retireWorkspaceKeyVersion(workspaceId, current.id, nowIso);
     const retired = repo.workspaceKeyVersionById(current.id) as WorkspaceKeyVersionRow;
     const saved = repo.saveWorkspaceKey({
@@ -242,9 +248,13 @@ export function rotateWorkspaceKey(
   });
 }
 
-export function listWorkspaceKeyVersions(repo: Repository, workspaceId: string): WorkspaceKeyVersionDto[] {
+export function listWorkspaceKeyVersions(
+  repo: Repository,
+  workspaceId: string,
+  config?: AppConfig,
+): WorkspaceKeyVersionDto[] {
   const active = repo.workspaceKey(workspaceId);
-  if (active) ensureVersionRow(repo, active);
+  if (active) ensureVersionRow(repo, config, active);
   return repo.listWorkspaceKeyVersions(workspaceId).map(toVersionDto);
 }
 

@@ -2664,16 +2664,29 @@ export class Repository {
 
   // ── events ───────────────────────────────────────────────────────────────
   appendEvent(input: { id: string; workspaceId: string; type: string; payloadJson: string; createdAt: string }): EventRow {
-    this.db
-      .prepare("INSERT INTO events (id, workspace_id, type, payload_json, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run(input.id, input.workspaceId, input.type, input.payloadJson, input.createdAt);
-    return {
-      id: input.id,
-      workspaceId: input.workspaceId,
-      type: input.type,
-      payloadJson: input.payloadJson,
-      createdAt: input.createdAt,
-    };
+    return this.transaction(() => {
+      // The per-workspace counter only ever increases, so an export
+      // checkpoint on `seq` survives retention purges and rowid reuse.
+      const counter = this.db
+        .prepare(
+          `INSERT INTO event_sequences (workspace_id, last_seq) VALUES (?, 1)
+           ON CONFLICT(workspace_id) DO UPDATE SET last_seq = last_seq + 1
+           RETURNING last_seq`,
+        )
+        .get(input.workspaceId) as Row | undefined;
+      const seq = num(counter?.last_seq);
+      this.db
+        .prepare("INSERT INTO events (id, workspace_id, type, payload_json, created_at, seq) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(input.id, input.workspaceId, input.type, input.payloadJson, input.createdAt, seq);
+      return {
+        id: input.id,
+        workspaceId: input.workspaceId,
+        type: input.type,
+        payloadJson: input.payloadJson,
+        createdAt: input.createdAt,
+        seq,
+      };
+    });
   }
 
   listEvents(workspaceId: string, limit = 100): EventRow[] {
@@ -2686,6 +2699,7 @@ export class Repository {
       type: str(row.type),
       payloadJson: str(row.payload_json),
       createdAt: str(row.created_at),
+      seq: num(row.seq),
     }));
   }
 
@@ -4249,9 +4263,30 @@ export class Repository {
     return this.purgeOlderThan("billing_webhook_events", "received_at <= ?", cutoffIso, limit);
   }
 
-  /** Workspace event replay rows past the event window. */
+  /**
+   * Workspace event replay rows past the event window. Events that an enabled
+   * SIEM sink has not exported yet (their `seq` is past the workspace
+   * checkpoint) are never selected, so an outage longer than the event window
+   * cannot delete the backlog before it is delivered.
+   */
   purgeEvents(cutoffIso: string, limit: number): number {
-    return this.purgeOlderThan("events", "created_at <= ?", cutoffIso, limit);
+    const result = this.db
+      .prepare(
+        `DELETE FROM events WHERE rowid IN (
+           SELECT e.rowid FROM events e
+           WHERE e.created_at <= ?
+             AND NOT EXISTS (
+               SELECT 1 FROM siem_configs c
+               LEFT JOIN siem_checkpoints k ON k.workspace_id = c.workspace_id
+               WHERE c.workspace_id = e.workspace_id
+                 AND c.enabled = 1
+                 AND e.seq > COALESCE(k.last_seq, 0)
+             )
+           ORDER BY e.created_at ASC LIMIT ?
+         )`,
+      )
+      .run(cutoffIso, Math.trunc(limit));
+    return Number(result.changes);
   }
 
   /** Per-step cost ledger rows past the ledger window. */
@@ -4455,11 +4490,14 @@ export class Repository {
   }
 
   /**
-   * Re-encrypt every sealed workspace key with `rewrap` in one transaction.
-   * Both the active-key pointer and the version history are rewritten so the
-   * two never disagree about the ciphertext under a fingerprint.
+   * Re-encrypt every secret sealed under the master key with `rewrap` in one
+   * transaction: workspace signing keys (active pointer and version history),
+   * the SIEM sink HMAC secret, TOTP secrets, OAuth tokens, automation webhook
+   * signing secrets and sealed MCP environment values. Any ciphertext that
+   * does not decrypt under the old key throws and rolls the whole rewrap back,
+   * so the database is never left half-rotated.
    */
-  rewrapWorkspaceKeyCiphertexts(rewrap: (ciphertext: string) => string): number {
+  rewrapSealedSecrets(rewrap: (ciphertext: string) => string): RewrapSealedSecretsResult {
     return this.transaction(() => {
       // One old ciphertext maps to one new ciphertext, so the active pointer
       // and its version row stay byte-identical after the rewrap.
@@ -4471,13 +4509,18 @@ export class Repository {
         memo.set(ciphertext, next);
         return next;
       };
+      const byTable: Record<string, number> = {};
+      const count = (table: string, rows: number): void => {
+        if (rows > 0) byTable[table] = rows;
+      };
+
+      let updated = 0;
       const versions = this.db
         .prepare("SELECT id, private_key_ciphertext FROM workspace_key_versions")
         .all() as Row[];
       const updateVersion = this.db.prepare(
         "UPDATE workspace_key_versions SET private_key_ciphertext = ? WHERE id = ?",
       );
-      let updated = 0;
       for (const row of versions) {
         const next = rewrapOnce(str(row.private_key_ciphertext));
         if (next !== str(row.private_key_ciphertext)) {
@@ -4485,6 +4528,9 @@ export class Repository {
           updated += 1;
         }
       }
+      count("workspace_key_versions", updated);
+
+      updated = 0;
       const keys = this.db.prepare("SELECT workspace_id, private_key_ciphertext FROM workspace_keys").all() as Row[];
       const updateKey = this.db.prepare(
         "UPDATE workspace_keys SET private_key_ciphertext = ? WHERE workspace_id = ?",
@@ -4493,9 +4539,108 @@ export class Repository {
         const next = rewrapOnce(str(row.private_key_ciphertext));
         if (next !== str(row.private_key_ciphertext)) {
           updateKey.run(next, str(row.workspace_id));
+          updated += 1;
         }
       }
-      return updated;
+      count("workspace_keys", updated);
+
+      updated = 0;
+      const siemConfigs = this.db
+        .prepare("SELECT workspace_id, secret_ciphertext FROM siem_configs WHERE secret_ciphertext IS NOT NULL")
+        .all() as Row[];
+      const updateSiem = this.db.prepare("UPDATE siem_configs SET secret_ciphertext = ? WHERE workspace_id = ?");
+      for (const row of siemConfigs) {
+        const current = str(row.secret_ciphertext);
+        const next = rewrapOnce(current);
+        if (next !== current) {
+          updateSiem.run(next, str(row.workspace_id));
+          updated += 1;
+        }
+      }
+      count("siem_configs", updated);
+
+      updated = 0;
+      const mfaRows = this.db.prepare("SELECT user_id, secret_encrypted FROM user_mfa").all() as Row[];
+      const updateMfa = this.db.prepare("UPDATE user_mfa SET secret_encrypted = ? WHERE user_id = ?");
+      for (const row of mfaRows) {
+        const current = str(row.secret_encrypted);
+        const next = rewrapOnce(current);
+        if (next !== current) {
+          updateMfa.run(next, str(row.user_id));
+          updated += 1;
+        }
+      }
+      count("user_mfa", updated);
+
+      updated = 0;
+      const oauthRows = this.db
+        .prepare("SELECT user_id, provider, token_ciphertext FROM oauth_tokens")
+        .all() as Row[];
+      const updateOauth = this.db.prepare(
+        "UPDATE oauth_tokens SET token_ciphertext = ? WHERE user_id = ? AND provider = ?",
+      );
+      for (const row of oauthRows) {
+        const current = str(row.token_ciphertext);
+        const next = rewrapOnce(current);
+        if (next !== current) {
+          updateOauth.run(next, str(row.user_id), str(row.provider));
+          updated += 1;
+        }
+      }
+      count("oauth_tokens", updated);
+
+      updated = 0;
+      const triggerRows = this.db
+        .prepare("SELECT id, signing_secret_ciphertext FROM automation_event_triggers")
+        .all() as Row[];
+      const updateTrigger = this.db.prepare(
+        "UPDATE automation_event_triggers SET signing_secret_ciphertext = ? WHERE id = ?",
+      );
+      for (const row of triggerRows) {
+        const current = str(row.signing_secret_ciphertext);
+        const next = rewrapOnce(current);
+        if (next !== current) {
+          updateTrigger.run(next, str(row.id));
+          updated += 1;
+        }
+      }
+      count("automation_event_triggers", updated);
+
+      updated = 0;
+      const mcpRows = this.db
+        .prepare("SELECT id, env_sealed FROM mcp_servers WHERE env_sealed IS NOT NULL")
+        .all() as Row[];
+      const updateMcp = this.db.prepare("UPDATE mcp_servers SET env_sealed = ? WHERE id = ?");
+      for (const row of mcpRows) {
+        const raw = str(row.env_sealed);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          throw new Error(`mcp_servers.env_sealed for ${str(row.id)} is not valid JSON; refusing to rotate`);
+        }
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+          throw new Error(`mcp_servers.env_sealed for ${str(row.id)} is not a JSON object; refusing to rotate`);
+        }
+        let changed = false;
+        const nextSealed: Record<string, string> = {};
+        for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof value !== "string") {
+            throw new Error(`mcp_servers.env_sealed for ${str(row.id)} has a non-string value; refusing to rotate`);
+          }
+          const next = rewrapOnce(value);
+          if (next !== value) changed = true;
+          nextSealed[key] = next;
+        }
+        if (changed) {
+          updateMcp.run(JSON.stringify(nextSealed), str(row.id));
+          updated += 1;
+        }
+      }
+      count("mcp_servers", updated);
+
+      const total = Object.values(byTable).reduce((sum, value) => sum + value, 0);
+      return { total, byTable };
     });
   }
 
@@ -4560,7 +4705,7 @@ export class Repository {
     if (!row) {
       return {
         workspaceId,
-        lastRowid: 0,
+        lastSeq: 0,
         lastSequence: 0,
         lastEventId: null,
         lastDigest: null,
@@ -4574,24 +4719,31 @@ export class Repository {
   }
 
   saveSiemCheckpoint(input: SiemCheckpointRow): void {
+    // The export position only ever moves forward: a stale writer can never
+    // rewind `last_seq`/`last_sequence` or the chain head it points at.
     this.db
       .prepare(
         `INSERT INTO siem_checkpoints
-           (workspace_id, last_rowid, last_sequence, last_event_id, last_digest, consecutive_failures, last_error, last_delivery_at, updated_at)
+           (workspace_id, last_seq, last_sequence, last_event_id, last_digest, consecutive_failures, last_error, last_delivery_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(workspace_id) DO UPDATE SET
-           last_rowid = excluded.last_rowid,
-           last_sequence = excluded.last_sequence,
-           last_event_id = excluded.last_event_id,
-           last_digest = excluded.last_digest,
+           last_seq = CASE WHEN excluded.last_seq >= siem_checkpoints.last_seq
+                           THEN excluded.last_seq ELSE siem_checkpoints.last_seq END,
+           last_sequence = CASE WHEN excluded.last_seq >= siem_checkpoints.last_seq
+                                THEN excluded.last_sequence ELSE siem_checkpoints.last_sequence END,
+           last_event_id = CASE WHEN excluded.last_seq >= siem_checkpoints.last_seq
+                                THEN excluded.last_event_id ELSE siem_checkpoints.last_event_id END,
+           last_digest = CASE WHEN excluded.last_seq >= siem_checkpoints.last_seq
+                              THEN excluded.last_digest ELSE siem_checkpoints.last_digest END,
+           last_delivery_at = CASE WHEN excluded.last_seq >= siem_checkpoints.last_seq
+                                   THEN excluded.last_delivery_at ELSE siem_checkpoints.last_delivery_at END,
            consecutive_failures = excluded.consecutive_failures,
            last_error = excluded.last_error,
-           last_delivery_at = excluded.last_delivery_at,
            updated_at = excluded.updated_at`,
       )
       .run(
         input.workspaceId,
-        Math.trunc(input.lastRowid),
+        Math.trunc(input.lastSeq),
         Math.trunc(input.lastSequence),
         input.lastEventId,
         input.lastDigest,
@@ -4609,26 +4761,24 @@ export class Repository {
     return failures;
   }
 
-  listEventsAfterRowid(workspaceId: string, afterRowid: number, limit: number): Array<EventRow & { rowid: number }> {
+  listEventsAfterSeq(workspaceId: string, afterSeq: number, limit: number): EventRow[] {
     const rows = this.db
-      .prepare(
-        "SELECT rowid AS event_rowid, * FROM events WHERE workspace_id = ? AND rowid > ? ORDER BY rowid ASC LIMIT ?",
-      )
-      .all(workspaceId, Math.trunc(afterRowid), Math.trunc(limit)) as Row[];
+      .prepare("SELECT * FROM events WHERE workspace_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?")
+      .all(workspaceId, Math.trunc(afterSeq), Math.trunc(limit)) as Row[];
     return rows.map((row) => ({
       id: str(row.id),
       workspaceId: str(row.workspace_id),
       type: str(row.type),
       payloadJson: str(row.payload_json),
       createdAt: str(row.created_at),
-      rowid: num(row.event_rowid),
+      seq: num(row.seq),
     }));
   }
 
-  countEventsAfterRowid(workspaceId: string, afterRowid: number): number {
+  countEventsAfterSeq(workspaceId: string, afterSeq: number): number {
     const row = this.db
-      .prepare("SELECT COUNT(*) AS total FROM events WHERE workspace_id = ? AND rowid > ?")
-      .get(workspaceId, Math.trunc(afterRowid)) as Row | undefined;
+      .prepare("SELECT COUNT(*) AS total FROM events WHERE workspace_id = ? AND seq > ?")
+      .get(workspaceId, Math.trunc(afterSeq)) as Row | undefined;
     return num(row?.total);
   }
 
@@ -4643,24 +4793,37 @@ export class Repository {
     attempts: number;
     createdAt: string;
   }): SiemDeadLetterRow {
-    this.db
-      .prepare(
-        `INSERT INTO siem_dead_letters
-           (id, workspace_id, sink_type, format, event_ids_json, payload_json, error, attempts, created_at, replayed_at, replay_count)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)`,
-      )
-      .run(
-        input.id,
-        input.workspaceId,
-        input.sinkType,
-        input.format,
-        JSON.stringify(input.eventIds),
-        input.payloadJson,
-        input.error.slice(0, 500),
-        Math.trunc(input.attempts),
-        input.createdAt,
-      );
-    return this.siemDeadLetterById(input.id) as SiemDeadLetterRow;
+    return this.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO siem_dead_letters
+             (id, workspace_id, sink_type, format, event_ids_json, payload_json, error, attempts, created_at, replayed_at, replay_count)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)`,
+        )
+        .run(
+          input.id,
+          input.workspaceId,
+          input.sinkType,
+          input.format,
+          JSON.stringify(input.eventIds),
+          input.payloadJson,
+          input.error.slice(0, 500),
+          Math.trunc(input.attempts),
+          input.createdAt,
+        );
+      // Bound the queue per workspace: drop the oldest rows beyond the cap so
+      // a sink that permanently refuses batches cannot grow the table forever.
+      this.db
+        .prepare(
+          `DELETE FROM siem_dead_letters
+           WHERE workspace_id = ? AND id NOT IN (
+             SELECT id FROM siem_dead_letters WHERE workspace_id = ?
+             ORDER BY created_at DESC, rowid DESC LIMIT ?
+           )`,
+        )
+        .run(input.workspaceId, input.workspaceId, SIEM_DEAD_LETTER_CAP);
+      return this.siemDeadLetterById(input.id) as SiemDeadLetterRow;
+    });
   }
 
   siemDeadLetterById(id: string): SiemDeadLetterRow | undefined {
@@ -4805,7 +4968,55 @@ export class Repository {
     return Number(result.changes);
   }
 
+  /**
+   * Delete one batch of run records past the TTL together with the child rows
+   * that would otherwise disappear silently through `ON DELETE CASCADE`
+   * (`run_shares`, `run_comments`). Returns every table's count so the purge
+   * receipt and journal record what was actually removed.
+   */
+  purgeWorkspaceRunRecords(
+    workspaceId: string,
+    cutoffIso: string,
+    limit: number,
+  ): { runRecords: number; runShares: number; runComments: number } {
+    return this.transaction(() => {
+      const ids = (
+        this.db
+          .prepare(
+            `SELECT id FROM run_records WHERE workspace_id = ? AND created_at <= ?
+             ORDER BY created_at ASC LIMIT ?`,
+          )
+          .all(workspaceId, cutoffIso, Math.trunc(limit)) as Row[]
+      ).map((row) => str(row.id));
+      if (ids.length === 0) return { runRecords: 0, runShares: 0, runComments: 0 };
+      const placeholders = ids.map(() => "?").join(", ");
+      const shares = this.db
+        .prepare(`DELETE FROM run_shares WHERE run_id IN (${placeholders})`)
+        .run(...ids);
+      const comments = this.db
+        .prepare(`DELETE FROM run_comments WHERE run_id IN (${placeholders})`)
+        .run(...ids);
+      const records = this.db
+        .prepare(`DELETE FROM run_records WHERE id IN (${placeholders})`)
+        .run(...ids);
+      return {
+        runRecords: Number(records.changes),
+        runShares: Number(shares.changes),
+        runComments: Number(comments.changes),
+      };
+    });
+  }
+
 }
+
+export interface RewrapSealedSecretsResult {
+  /** Total rows re-encrypted across every sealed-secret table. */
+  total: number;
+  /** Rows re-encrypted per table; tables with nothing to rewrap are omitted. */
+  byTable: Record<string, number>;
+}
+
+const SIEM_DEAD_LETTER_CAP = 500;
 
 export type WorkspacePurgeTable = "traces" | "evidence_bundles" | "run_records" | "scans" | "desktop_evidence";
 
@@ -4860,7 +5071,7 @@ function toSiemConfig(row: Row): SiemConfigRow {
 function toSiemCheckpoint(row: Row): SiemCheckpointRow {
   return {
     workspaceId: str(row.workspace_id),
-    lastRowid: num(row.last_rowid),
+    lastSeq: num(row.last_seq),
     lastSequence: num(row.last_sequence),
     lastEventId: nullableStr(row.last_event_id),
     lastDigest: nullableStr(row.last_digest),

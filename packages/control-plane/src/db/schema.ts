@@ -2219,7 +2219,7 @@ export const MIGRATIONS: string[] = [
   -- nullable. Rebuild the table; existing rows are preserved.
   CREATE TABLE webauthn_challenges_v2 (
     token_hash TEXT PRIMARY KEY,
-    user_id    TEXT,
+    user_id    TEXT REFERENCES users(id) ON DELETE CASCADE,
     purpose    TEXT NOT NULL CHECK (purpose IN ('register','step_up','login')),
     expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL
@@ -2231,9 +2231,28 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS webauthn_challenges_expires_idx ON webauthn_challenges(expires_at);
   CREATE INDEX IF NOT EXISTS webauthn_challenges_user_idx ON webauthn_challenges(user_id);
 
+  -- Monotonic per-workspace event sequence for the SIEM export checkpoint.
+  -- SQLite rowids are reused after deletes (and restart at 1 when the table
+  -- empties), so the checkpoint must never key on rowid. Every event gets a
+  -- per-workspace \`seq\` allocated from \`event_sequences\`, which only ever
+  -- increases; existing rows are backfilled in rowid order.
+  ALTER TABLE events ADD COLUMN seq INTEGER;
+  UPDATE events SET seq = (
+    SELECT numbered.rn FROM (
+      SELECT rowid AS rid, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY rowid) AS rn FROM events
+    ) AS numbered WHERE numbered.rid = events.rowid
+  );
+  CREATE TABLE IF NOT EXISTS event_sequences (
+    workspace_id TEXT PRIMARY KEY,
+    last_seq     INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT OR IGNORE INTO event_sequences (workspace_id, last_seq)
+    SELECT workspace_id, MAX(seq) FROM events GROUP BY workspace_id;
+  CREATE INDEX IF NOT EXISTS events_workspace_seq_idx ON events(workspace_id, seq);
+
   -- SIEM export: one sink configuration per workspace, a replay-safe
-  -- checkpoint (rowid of the last acknowledged event), and a dead-letter
-  -- queue for batches the destination permanently refused.
+  -- checkpoint (monotonic \`seq\` of the last acknowledged event), and a
+  -- dead-letter queue for batches the destination permanently refused.
   CREATE TABLE IF NOT EXISTS siem_configs (
     workspace_id      TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
     enabled           INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
@@ -2250,7 +2269,7 @@ export const MIGRATIONS: string[] = [
   );
   CREATE TABLE IF NOT EXISTS siem_checkpoints (
     workspace_id         TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
-    last_rowid           INTEGER NOT NULL DEFAULT 0,
+    last_seq             INTEGER NOT NULL DEFAULT 0,
     last_sequence        INTEGER NOT NULL DEFAULT 0,
     last_event_id        TEXT,
     last_digest          TEXT,
