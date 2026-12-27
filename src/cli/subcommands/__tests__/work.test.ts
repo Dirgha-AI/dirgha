@@ -139,7 +139,7 @@ describe('dirgha work CLI', () => {
       expect(await cmd.run(['start', 'local-1', '--apply', '--json'], { cwd: directory })).toBe(0);
       const result = JSON.parse(cap.stdout) as { dry_run: boolean; branch: string; plan_path: string };
       expect(result.dry_run).toBe(false);
-      expect(calls).toEqual([['git', 'checkout', '-b', 'local-1-fix-parser']]);
+      expect(calls).toEqual([['git', 'checkout', '-b', 'local-1-fix-parser', 'main']]);
       const plan = JSON.parse(await readFile(result.plan_path, 'utf8')) as { branch: string; acceptance: string[] };
       expect(plan.branch).toBe('local-1-fix-parser');
       expect(plan.acceptance).toEqual(['tests pass']);
@@ -148,6 +148,19 @@ describe('dirgha work CLI', () => {
       };
       expect(item.items[0]!.status).toBe('in_progress');
       expect(item.items[0]!.comments[0]!.body).toContain('local-1-fix-parser');
+    } finally {
+      cap.restore();
+    }
+  });
+
+  it('passes --project through to the created item', async () => {
+    const cmd = createWorkSubcommand();
+    const cap = captureOutput();
+    try {
+      expect(await cmd.run(['new', '--title', 'Fix parser', '--project', 'Parser', '--json'], { cwd: directory })).toBe(0);
+      const item = JSON.parse(cap.stdout) as { project?: string; title: string };
+      expect(item.title).toBe('Fix parser');
+      expect(item.project).toBe('Parser');
     } finally {
       cap.restore();
     }

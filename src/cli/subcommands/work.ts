@@ -46,8 +46,8 @@ Commands:
   list [--provider local|linear|github] [--repo owner/name] [--status <s>]
        [--limit N] [--json]
   show <id> [--provider ...] [--repo ...] [--json]
-  new --title <title> [--description <text>] [--team <key>] [--provider ...]
-      [--repo ...] [--json]
+  new --title <title> [--description <text>] [--team <key>] [--project <name>]
+      [--label <a,b>] [--priority <n>] [--provider ...] [--repo ...] [--json]
   start <id> [--provider ...] [--repo ...] [--base main] [--out <plan.json>]
         [--apply] [--json]
       Resolve the work item, extract acceptance criteria, compute the branch
@@ -186,17 +186,27 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         : join(cwd, '.dirgha', 'work', 'plans', `${workItemFileStem(item.id)}.json`);
     const apply = flags.apply === true;
     if (apply) {
-      await mkdir(dirname(planPath), { recursive: true });
-      await writeFile(planPath, `${JSON.stringify(plan, null, 2)}\n`, 'utf8');
-      const created = await runner('git', ['checkout', '-b', branch], { cwd });
-      if (created.exitCode !== 0) {
-        const detail = (created.stderr || created.stdout).trim();
-        throw new Error(`git checkout -b ${branch} failed (exit ${created.exitCode})${detail ? `: ${detail}` : ''}`);
+      const applied: string[] = [];
+      try {
+        await mkdir(dirname(planPath), { recursive: true });
+        await writeFile(planPath, `${JSON.stringify(plan, null, 2)}\n`, 'utf8');
+        applied.push(`plan written to ${planPath}`);
+        const created = await runner('git', ['checkout', '-b', branch, base], { cwd });
+        if (created.exitCode !== 0) {
+          const detail = (created.stderr || created.stdout).trim();
+          throw new Error(`git checkout -b ${branch} ${base} failed (exit ${created.exitCode})${detail ? `: ${detail}` : ''}`);
+        }
+        applied.push(`branch ${branch} created from ${base}`);
+        await provider.update(id, {
+          status: 'in_progress',
+          comment: `Dirgha started work on branch \`${branch}\` (base \`${base}\`).`,
+        });
+        applied.push('tracker updated to in_progress');
+      } catch (error) {
+        throw new Error(
+          `${error instanceof Error ? error.message : String(error)} (applied: ${applied.join('; ') || 'nothing'})`,
+        );
       }
-      await provider.update(id, {
-        status: 'in_progress',
-        comment: `Dirgha started work on branch \`${branch}\` (base \`${base}\`).`,
-      });
     }
     const result = {
       dry_run: !apply,

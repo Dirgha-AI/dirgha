@@ -16,6 +16,8 @@
  * known or not. The lists below were enumerated from actual
  * `flags.<name>` / `flags["<name>"]` reads across src/cli (2026-12-16);
  * add a flag here when a subcommand starts reading it as a string.
+ * Flags for the SANC-309 work/PR/merge/agent stack are registered together
+ * so the stacked branches do not conflict in this file.
  */
 
 export interface ParsedFlags {
@@ -264,6 +266,7 @@ const VALUE_FLAGS = new Set<string>([
   "title",
   "description",
   "team",
+  "project",
   "label",
   "priority",
   "ref",

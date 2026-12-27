@@ -8,7 +8,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import {
   WorkItemError,
@@ -57,7 +57,9 @@ async function readFileOrEmpty(path: string): Promise<LocalWorkFile> {
 
 async function writeFileAtomic(path: string, data: LocalWorkFile): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+  const temporary = `${path}.tmp-${process.pid}-${Date.now()}`;
+  await writeFile(temporary, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+  await rename(temporary, path);
 }
 
 function nextLocalId(items: WorkItem[]): string {

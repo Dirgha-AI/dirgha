@@ -255,6 +255,29 @@ describe('github work provider', () => {
     expect(calls.some((call) => call.includes('--add-label') && call.includes('status:in-progress'))).toBe(true);
   });
 
+  it('maps done and canceled to close and other statuses to labels', async () => {
+    const calls: string[][] = [];
+    const runner = async (command: string, args: string[]) => {
+      calls.push([command, ...args]);
+      if (args[0] === 'issue' && args[1] === 'view') {
+        return {
+          exitCode: 0,
+          stderr: '',
+          stdout: JSON.stringify({ number: 42, title: 'Fix login', body: 'Body', state: 'OPEN', url: 'https://github.com/acme/app/issues/42', labels: [], assignees: [] }),
+        };
+      }
+      return { exitCode: 0, stderr: '', stdout: '' };
+    };
+    const provider = createGitHubProvider({ repo: 'acme/app', runner, cwd: '/tmp' });
+    await provider.update('github:acme/app#42', { status: 'canceled' });
+    await provider.update('github:acme/app#42', { status: 'done' });
+    await provider.update('github:acme/app#42', { status: 'triage' });
+    expect(calls).toContainEqual(['gh', 'issue', 'close', '42', '--repo', 'acme/app', '--reason', 'not planned']);
+    expect(calls).toContainEqual(['gh', 'issue', 'close', '42', '--repo', 'acme/app']);
+    expect(calls).toContainEqual(['gh', 'issue', 'edit', '42', '--repo', 'acme/app', '--add-label', 'status:triage']);
+    expect(calls.some((call) => call[1] === 'issue' && call[2] === 'reopen')).toBe(false);
+  });
+
   it('fails closed on a bad repo or gh error', async () => {
     expect(() => createGitHubProvider({ repo: 'not-a-repo' })).toThrow('requires --repo owner/name');
     const runner = async () => ({ exitCode: 1, stderr: 'not logged in', stdout: '' });

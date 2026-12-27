@@ -163,11 +163,13 @@ export function createGitHubProvider(options: GitHubProviderOptions): WorkItemPr
       }
       if (input.status === 'done') {
         await gh(['issue', 'close', number, '--repo', repo]);
+      } else if (input.status === 'canceled') {
+        await gh(['issue', 'close', number, '--repo', repo, '--reason', 'not planned']);
       } else if (input.status) {
-        await gh(['issue', 'reopen', number, '--repo', repo]);
         if (input.status === 'in_progress' || input.status === 'in_review') {
-          await gh(['issue', 'edit', number, '--repo', repo, '--add-label', `status:${input.status.replace('_', '-')}`]);
+          await gh(['issue', 'reopen', number, '--repo', repo]);
         }
+        await gh(['issue', 'edit', number, '--repo', repo, '--add-label', `status:${input.status.replace('_', '-')}`]);
       }
       return getItem(id);
     },
