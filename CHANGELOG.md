@@ -476,6 +476,23 @@
   certification. Tests: `scripts/__tests__/soc2-evidence-bundle.test.mjs`,
   `scripts/__tests__/crypto-review-harness.test.mjs`.
 
+- **Model review adapter and bounded autofix CLI.** `src/pr/review-adapter.ts`
+  turns a diff (plus optional work-item context and `REVIEW.md` /
+  `.dirgha/review.md` criteria) into the existing deterministic
+  `ReviewArtifact` through an injectable `ReviewModelClient`; the default
+  client speaks the OpenAI-compatible `/chat/completions` wire and reads
+  `DIRGHA_REVIEW_BASE_URL`, `DIRGHA_REVIEW_API_KEY`, `DIRGHA_REVIEW_MODEL`
+  (no key is stored). `dirgha pr review --model <name>` runs the model
+  review, validates findings against the diff (fails closed on invalid
+  findings), and can sign a `pr.review` receipt with `--receipt-out`.
+  `dirgha pr fix` wires the existing bounded autofix loop to a CLI: proposals
+  come from `--proposals <file>` or `--proposer model`, nothing is written
+  without `--apply` and `--approve <all|ids>`, every accepted patch is
+  applied with `git apply --check`/`git apply`, and a fresh model review
+  decides whether the finding disappeared. Tests:
+  `src/pr/__tests__/review-adapter.test.ts`,
+  `src/cli/subcommands/__tests__/pr-fix.test.ts`,
+  `src/cli/subcommands/__tests__/pr-review-model.test.ts`.
 - **PR receipts (`dirgha pr receipt`).** `src/pr/receipt.ts` adds three
   canonical `dirgha.receipt/v1` kinds — `pr.review` (review artifact digest,
   diff digest, findings summary, work item, reviewer, model, cost),
