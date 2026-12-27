@@ -2723,10 +2723,13 @@ function aiLogRecordHash(record: Record<string, unknown>): string {
 
 /**
  * Adapt one source log record into an `evidence.ai-log-record/1` record.
- * Required fields are preserved from the source where present, filled from
- * the explicit binding where absent (recorded as `binding` provenance), and
- * listed in `missingFields` when still absent. The lossless source record is
- * kept in `source.record` with a canonical SHA-256 digest.
+ * Required fields are preserved from the source where present (source values
+ * take precedence over caller-supplied `recordId`/`occurredAt`/`kind`
+ * overrides), filled from explicit caller overrides where the source does not
+ * supply them, then from the explicit binding where absent (recorded as
+ * `binding` provenance), and listed in `missingFields` when still absent. The
+ * lossless source record is kept in `source.record` with a canonical SHA-256
+ * digest.
  */
 export function adaptAiLogRecord(
   sourceInput: unknown,

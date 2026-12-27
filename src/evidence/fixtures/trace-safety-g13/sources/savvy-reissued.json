@@ -32,7 +32,7 @@
   },
   "hash": "027ebea63c8fa28328ff5b90468cca2d70d89d469d67738c8d04bedddb3717c1",
   "sig": {
-    "alg": "ed25519",
+    "alg": "Ed25519",
     "key_id": "ed25519:c7b9b30e8b344118e2cf93b98c6b59b70eda4309b5ff36831ab09ac426a838e1",
     "value": "0e4dd07a0821ad9db81bde0db7ff9fc83ef87304f4b9bb24aed29eb2097b4fb37cef4413b051ee82044a21b0c340feba99bc2103ddb708b5a92c0448c9a51005"
   }

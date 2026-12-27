@@ -37,7 +37,7 @@
         "format": "savvy.signed-v1",
         "version": "1",
         "kind": "action",
-        "digest": "sha256:9d240bf84e6387a8f9cd561443b709b74e01ac0935812e85dce1373886b1a859",
+        "digest": "sha256:456dd827ed1d5bd930eac5b0057e73200bd4470bf5aa83131c141f86ae9e4eb4",
         "record": {
           "v": 1,
           "seq": 1,
@@ -71,7 +71,7 @@
           },
           "hash": "d45c5dffc87af9fc1c776bba07b190fa686ae907d7943d2ca27e579e43445e2f",
           "sig": {
-            "alg": "ed25519",
+            "alg": "Ed25519",
             "key_id": "ed25519:c7b9b30e8b344118e2cf93b98c6b59b70eda4309b5ff36831ab09ac426a838e1",
             "value": "c22c1969b0e4d8727e4ddcd513691f3a2523dd95d6ae8a427ef6599ad684c273389de828ecc0eeb4815e8aa1ec5d7ce85ec8447d4d94d7afa2ea99a6a8ac470e"
           }
@@ -140,7 +140,7 @@
       },
       "unknowns": [],
       "previousRecordHash": null,
-      "recordHash": "sha256:4ada407ce17d3261496570ff1c6d2ad0d2bb456151171c40b3b8952cc24a04fd"
+      "recordHash": "sha256:e7bb3be9d29f50cfc98116c6f67cf9657444da835aa14330450a063ae82ba119"
     },
     {
       "schema": "evidence.ai-log-record/1",
@@ -230,14 +230,14 @@
         "basis": "AI Act Art. 19(1): provider logs kept for at least six months unless Union or national law provides otherwise"
       },
       "unknowns": [],
-      "previousRecordHash": "sha256:4ada407ce17d3261496570ff1c6d2ad0d2bb456151171c40b3b8952cc24a04fd",
-      "recordHash": "sha256:f438a549b4865c09c81e91a3236254269afee2d537f418ac10f7e41acf71dbc0"
+      "previousRecordHash": "sha256:e7bb3be9d29f50cfc98116c6f67cf9657444da835aa14330450a063ae82ba119",
+      "recordHash": "sha256:a88b2af9354762f9a7ced2b883da0ab436e88bd2d938f48e2072ff42cc172f31"
     }
   ],
   "chain": {
     "count": 2,
-    "headDigest": "sha256:c14df9782e604af36008f288c6e7855e99462b7f5f46d21ced1b04b735ecc6cb",
-    "chainDigest": "sha256:619f4f65e1ee4527f8085c933b9070a9599267da50098a0c4cc1640d2c8cba22"
+    "headDigest": "sha256:e81dc833ffa17a5e1542fddb41752e4b70a5ef62c672b2113369b75f5fd5e501",
+    "chainDigest": "sha256:956f972872b0b543dee5bea6d8667665ad89ca4e0273279b9c4f469e90e9f8cd"
   },
   "unknowns": [],
   "missingFields": [
@@ -247,6 +247,6 @@
   "signature": {
     "alg": "Ed25519",
     "kid": "ai-log-export-2026",
-    "value": "tnex2XMU-h57jTHICs9DXsl4JfjvXeZlU-e1Jx7-RMYI0KLyNzqsJgXFkl_j_E_JA_M1Cw1BGuNXcbgSOuSmAw"
+    "value": "WSoR5AnTTxtgtYNrYPDYIVoGXIP_y5X1r246lU5By74gfgbtyFA7IU2j95cYn7RVHw4kZQyXHAvgIk1gXLgtAA"
   }
 }

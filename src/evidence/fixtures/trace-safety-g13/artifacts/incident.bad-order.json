@@ -122,12 +122,12 @@
   },
   "caseRef": {
     "incidentId": "INC-2026-12-27-001",
-    "caseDigest": "sha256:c9280a58b43e2e3b5648da2ae4b46d03a0d0cb2f2ad9c8fb234a774d79043375"
+    "caseDigest": "sha256:6ed28a885398341387bd508c6a829a88cf78729c414e9bdefe90793a8a739551"
   },
   "logRefs": [
     {
       "id": "log-export-1",
-      "digest": "sha256:0af26fb95b716f16a483bd4c74d9270c09aa46ad4984bd8850faff551cfa1c8e",
+      "digest": "sha256:0eec44c0751634fdc7d9c45864ea45843e8295e8d0335f8b67013e592d50a562",
       "ref": "evidence/ai-log-export.json",
       "description": "Controlled AI log export with original and reissued Savvy/Dirgha receipts and model/policy version records"
     }
@@ -136,6 +136,6 @@
   "signature": {
     "alg": "Ed25519",
     "kid": "ai-incident-2026",
-    "value": "uQxXkV4cLzh7wUKuyss_FS80tDJlbXeuqsRKygGzp7xHyBlDTB6up7c8lVDGJLOBxcsIq0-TPxVIxej7mTQeCw"
+    "value": "-4SrmMfpibMJCee5b8dBMU1BW29ZM_UTJq0LcB77qVI9sheXncNvOmUv59hNNj4svVtP_I8g8vyPcC6ptjWlBQ"
   }
 }

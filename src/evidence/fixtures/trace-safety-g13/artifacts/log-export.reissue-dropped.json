@@ -321,7 +321,7 @@
       "recordId": "evt-0001:r2",
       "logicalId": "evt-0001",
       "revision": 2,
-      "supersedes": "sha256:38acfd7f640c83bc510c3c597b3bf5884a2e6ecdf880f6ad23df4b6246a13cf7",
+      "supersedes": "sha256:2f0b1cca4f98633c79e8bc8bd9e9757464b3f6e8e99131c9c06f4f73ba8c9ced",
       "reissuedAt": "2026-12-27T08:00:00Z",
       "reissueReason": "Source log reissued after correcting the recorded outcome",
       "occurredAt": "2026-12-27T06:05:00Z",
@@ -331,7 +331,7 @@
         "format": "savvy.signed-v1",
         "version": "1",
         "kind": "action",
-        "digest": "sha256:10da51399bb61ccac8e8a27b6d2a082b19f797a58ac714c9b35b2692bb14c408",
+        "digest": "sha256:e8f608cb039bed9183f1c4d1625dd09da768c4d3be551412e24003aafab955a7",
         "record": {
           "v": 1,
           "seq": 2,
@@ -366,7 +366,7 @@
           },
           "hash": "027ebea63c8fa28328ff5b90468cca2d70d89d469d67738c8d04bedddb3717c1",
           "sig": {
-            "alg": "ed25519",
+            "alg": "Ed25519",
             "key_id": "ed25519:c7b9b30e8b344118e2cf93b98c6b59b70eda4309b5ff36831ab09ac426a838e1",
             "value": "0e4dd07a0821ad9db81bde0db7ff9fc83ef87304f4b9bb24aed29eb2097b4fb37cef4413b051ee82044a21b0c340feba99bc2103ddb708b5a92c0448c9a51005"
           }
@@ -435,13 +435,13 @@
       },
       "unknowns": [],
       "previousRecordHash": "sha256:8c4c2f1fa7a2712ba12df3d6cef2734a58c0664fbd2c861a38b6586e91c7a4c2",
-      "recordHash": "sha256:9134fde51a0aafdad397067e48974806421f342ece078753d345cb9bdcaa06d7"
+      "recordHash": "sha256:aa7f32ebfc70b895d9faecaabd72f9e617b3842a58c13adc1022db4ac6e87196"
     }
   ],
   "chain": {
     "count": 4,
-    "headDigest": "sha256:eeecc0d51ee089612cca2bb980a217e708558dafc4f9881bf68455b62208feda",
-    "chainDigest": "sha256:984053cfa1a0b59cdf9e18391bfe0f386aec0a2dc68992dccf49c9ee7de635ad"
+    "headDigest": "sha256:dc007bb66db645032e72057582a4bb0b8d0fdc881ebf80e49bd7e54d3fe2797a",
+    "chainDigest": "sha256:a625b70cec209b24e1a87840562de0931bb067c05111e7a1d59749eaec89821b"
   },
   "unknowns": [],
   "missingFields": [],
@@ -449,6 +449,6 @@
   "signature": {
     "alg": "Ed25519",
     "kid": "ai-log-export-2026",
-    "value": "W_tcX93Mg6y7gfY3WzhyRSHJOkttbZHOEMY1webNQYsmh5OioEmsTMpzJP3AJWhUJWHJPcBtpRJe_PRldYBJBg"
+    "value": "6tG9lBUTSj3bH42YbyQXx3p3mRIOQ4Jy9mk7wvKtiIAgAhML1-MinFb3OyBEpzSvT00mubk9TNFGb8MU1kgMDg"
   }
 }

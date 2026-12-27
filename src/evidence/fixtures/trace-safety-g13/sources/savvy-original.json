@@ -31,7 +31,7 @@
   },
   "hash": "d45c5dffc87af9fc1c776bba07b190fa686ae907d7943d2ca27e579e43445e2f",
   "sig": {
-    "alg": "ed25519",
+    "alg": "Ed25519",
     "key_id": "ed25519:c7b9b30e8b344118e2cf93b98c6b59b70eda4309b5ff36831ab09ac426a838e1",
     "value": "c22c1969b0e4d8727e4ddcd513691f3a2523dd95d6ae8a427ef6599ad684c273389de828ecc0eeb4815e8aa1ec5d7ce85ec8447d4d94d7afa2ea99a6a8ac470e"
   }

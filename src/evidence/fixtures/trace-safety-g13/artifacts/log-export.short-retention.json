@@ -37,7 +37,7 @@
         "format": "savvy.signed-v1",
         "version": "1",
         "kind": "action",
-        "digest": "sha256:9d240bf84e6387a8f9cd561443b709b74e01ac0935812e85dce1373886b1a859",
+        "digest": "sha256:456dd827ed1d5bd930eac5b0057e73200bd4470bf5aa83131c141f86ae9e4eb4",
         "record": {
           "v": 1,
           "seq": 1,
@@ -71,7 +71,7 @@
           },
           "hash": "d45c5dffc87af9fc1c776bba07b190fa686ae907d7943d2ca27e579e43445e2f",
           "sig": {
-            "alg": "ed25519",
+            "alg": "Ed25519",
             "key_id": "ed25519:c7b9b30e8b344118e2cf93b98c6b59b70eda4309b5ff36831ab09ac426a838e1",
             "value": "c22c1969b0e4d8727e4ddcd513691f3a2523dd95d6ae8a427ef6599ad684c273389de828ecc0eeb4815e8aa1ec5d7ce85ec8447d4d94d7afa2ea99a6a8ac470e"
           }
@@ -140,7 +140,7 @@
       },
       "unknowns": [],
       "previousRecordHash": null,
-      "recordHash": "sha256:5295376d45a79c4bae3f319b58f9426201e67ac2976e1ddf211dae9e9acc6a1d"
+      "recordHash": "sha256:d4d0e5afe2dd80ca606dc58d0bca6b31ad239586ffea135e33558723c91f5ebf"
     },
     {
       "schema": "evidence.ai-log-record/1",
@@ -245,8 +245,8 @@
         "basis": "AI Act Art. 19(1): provider logs kept for at least six months unless Union or national law provides otherwise"
       },
       "unknowns": [],
-      "previousRecordHash": "sha256:5295376d45a79c4bae3f319b58f9426201e67ac2976e1ddf211dae9e9acc6a1d",
-      "recordHash": "sha256:f4947ffbd041dddbc50a0a2930def1915c57b7b48d7f278b121ab6850f2a5378"
+      "previousRecordHash": "sha256:d4d0e5afe2dd80ca606dc58d0bca6b31ad239586ffea135e33558723c91f5ebf",
+      "recordHash": "sha256:c269ca23c00bb581e67d7635331d409f54b2ba8e14fd1c555a78e5ef45f6763c"
     },
     {
       "schema": "evidence.ai-log-record/1",
@@ -339,8 +339,8 @@
         "basis": "AI Act Art. 19(1): provider logs kept for at least six months unless Union or national law provides otherwise"
       },
       "unknowns": [],
-      "previousRecordHash": "sha256:f4947ffbd041dddbc50a0a2930def1915c57b7b48d7f278b121ab6850f2a5378",
-      "recordHash": "sha256:7b216225547bf12e3c25591a9e49af30627a2d6fe9d3bdb4ad908f89babe7c5b"
+      "previousRecordHash": "sha256:c269ca23c00bb581e67d7635331d409f54b2ba8e14fd1c555a78e5ef45f6763c",
+      "recordHash": "sha256:8ff68bb77a85c233215a0d9d24833d0ea3ed8ed7e48aa875236234e6c2b090e1"
     },
     {
       "schema": "evidence.ai-log-record/1",
@@ -433,15 +433,15 @@
         "basis": "AI Act Art. 19(1): provider logs kept for at least six months unless Union or national law provides otherwise"
       },
       "unknowns": [],
-      "previousRecordHash": "sha256:7b216225547bf12e3c25591a9e49af30627a2d6fe9d3bdb4ad908f89babe7c5b",
-      "recordHash": "sha256:a95cfb6c89363d1da96e92093f22698435f5c8cb24dae745a989cc4674113d9a"
+      "previousRecordHash": "sha256:8ff68bb77a85c233215a0d9d24833d0ea3ed8ed7e48aa875236234e6c2b090e1",
+      "recordHash": "sha256:30cfec56b4b467b85694f080ee0501dfbceb860d2ce0422159cfd2257eebe0bd"
     },
     {
       "schema": "evidence.ai-log-record/1",
       "recordId": "evt-0001:r2",
       "logicalId": "evt-0001",
       "revision": 2,
-      "supersedes": "sha256:38acfd7f640c83bc510c3c597b3bf5884a2e6ecdf880f6ad23df4b6246a13cf7",
+      "supersedes": "sha256:2f0b1cca4f98633c79e8bc8bd9e9757464b3f6e8e99131c9c06f4f73ba8c9ced",
       "reissuedAt": "2026-12-27T08:00:00Z",
       "reissueReason": "Source log reissued after correcting the recorded outcome",
       "occurredAt": "2026-12-27T06:05:00Z",
@@ -451,7 +451,7 @@
         "format": "savvy.signed-v1",
         "version": "1",
         "kind": "action",
-        "digest": "sha256:10da51399bb61ccac8e8a27b6d2a082b19f797a58ac714c9b35b2692bb14c408",
+        "digest": "sha256:e8f608cb039bed9183f1c4d1625dd09da768c4d3be551412e24003aafab955a7",
         "record": {
           "v": 1,
           "seq": 2,
@@ -486,7 +486,7 @@
           },
           "hash": "027ebea63c8fa28328ff5b90468cca2d70d89d469d67738c8d04bedddb3717c1",
           "sig": {
-            "alg": "ed25519",
+            "alg": "Ed25519",
             "key_id": "ed25519:c7b9b30e8b344118e2cf93b98c6b59b70eda4309b5ff36831ab09ac426a838e1",
             "value": "0e4dd07a0821ad9db81bde0db7ff9fc83ef87304f4b9bb24aed29eb2097b4fb37cef4413b051ee82044a21b0c340feba99bc2103ddb708b5a92c0448c9a51005"
           }
@@ -554,14 +554,14 @@
         "basis": "AI Act Art. 19(1): provider logs kept for at least six months unless Union or national law provides otherwise"
       },
       "unknowns": [],
-      "previousRecordHash": "sha256:a95cfb6c89363d1da96e92093f22698435f5c8cb24dae745a989cc4674113d9a",
-      "recordHash": "sha256:3f1a80d5a3a591eb95115871b04e06cac84e3cbfb98d88607be07c860c900f10"
+      "previousRecordHash": "sha256:30cfec56b4b467b85694f080ee0501dfbceb860d2ce0422159cfd2257eebe0bd",
+      "recordHash": "sha256:d5e89aa33994427a87255baf1188531831018dc7559e98fcc8a8f6be262a2418"
     }
   ],
   "chain": {
     "count": 5,
-    "headDigest": "sha256:f1a0d3e534fa199c46bfe5d746b2adb5a4da64849c7a901e4466fc8ca5eff15f",
-    "chainDigest": "sha256:80f080d3b5acdcf37590809e8b55f18f35f2075ff3eb5e557bf0a13739c042b2"
+    "headDigest": "sha256:7b81945b4425f97f780ae6ef07c7daef5563f885b8d2fcd803f29e332c99b3ac",
+    "chainDigest": "sha256:2c21468b129ba8a4de25f6b238c88902fc8296f0a6ac14e9f312a98853bf2eb2"
   },
   "unknowns": [],
   "missingFields": [],
@@ -569,6 +569,6 @@
   "signature": {
     "alg": "Ed25519",
     "kid": "ai-log-export-2026",
-    "value": "FkJwAnZEHe7DTLcOqWLk8rYbgSp18yBeS4xazztqBOuvM2x4SGSMZkP56gTXRN65jWP9mAhGUpSS-o3HeoCfBQ"
+    "value": "Lak1HNrsu2RTlr_BIaTLyY6Af9rxBDkpe1FMZ77AWiHKeOVfWxuxikstda8ciwE1-5TeOarUeE9QFsiXuBG0Dw"
   }
 }

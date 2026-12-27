@@ -105,7 +105,7 @@
   "logRefs": [
     {
       "id": "log-export-unknown",
-      "digest": "sha256:11fe9f6d4e4140baf5a6909ed65a4221b8dac9b78a181a5c34589e9bdc8e0d88",
+      "digest": "sha256:7407ce4657041f1cf8d74118668a2298eeab3624f6ffab1a4af9181c7f5050c7",
       "ref": "evidence/ai-log-export.unknown.json"
     }
   ],
@@ -134,6 +134,6 @@
   "signature": {
     "alg": "Ed25519",
     "kid": "ai-incident-2026",
-    "value": "E0mEdACGS-ZrT_UBMGak_EPJGjYUBRBUSGfTX15wwZdWXiNzdBfTZqmKGtfZ0aTqKuI9fS1gp55Skf9y6Y0QAA"
+    "value": "ANh_TNJblY8wNaG54tDCjhBmlnIF0FQ6z2i35FSwN5cc7uWxPEy2cr2bOUttJ0XoJXPYHtoE9jqR132rkAYBAg"
   }
 }

@@ -228,7 +228,7 @@ function signSavvyRecord(
   return {
     ...body,
     hash,
-    sig: { alg: "ed25519", key_id: keyId, value },
+    sig: { alg: "Ed25519", key_id: keyId, value },
   };
 }
 

@@ -156,11 +156,14 @@ Required fields are `recordId`, `occurredAt`, `kind`, `model.modelId`,
 `release.releaseDigest` and `actor.identity`. Each field is recorded in
 `preservedFields` with its provenance in `fieldSources`:
 
-- `source` — extracted from the source record;
+- `source` — extracted from the source record; source values are preserved
+  and take precedence over caller-supplied `recordId`/`occurredAt`/`kind`
+  overrides;
 - `override` — supplied explicitly by the caller (or the adapter's default
-  `recordId`/`kind`);
+  `recordId`/`kind`) for a field the source record does not supply;
 - `binding` — filled from the explicit binding (for example the incident's
-  exact model/policy/release versions);
+  exact model/policy/release versions) when neither the source nor an
+  override supplies the field;
 - `missing` — absent; listed in `missingFields`.
 
 Verification re-extracts the source fields and checks that `preservedFields`,

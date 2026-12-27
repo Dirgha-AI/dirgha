@@ -821,12 +821,6 @@ export function verifyAiIncident(
       "role classification is unsigned; it is covered only by the incident record signature",
     );
   }
-  if (keyErrors.length > 0) {
-    checks.fail("trust.key", [...new Set(keyErrors)].join("; "));
-  } else {
-    checks.pass("trust.key", "no untrusted or invalid signing keys");
-  }
-
   // --- role classification ------------------------------------------------
   checks.pass(
     "role.classification",
@@ -1107,6 +1101,11 @@ export function verifyAiIncident(
     const draft: AiIncidentDraft = parseAiIncidentDraft(options.draft);
     const { signature: _draftSignature, ...draftPayload } = draft;
     verifySigned(draft.signature, draftPayload, draft.generatedAt, "signature.draft");
+    if (timestampMs(draft.generatedAt) > nowMs + maxFutureSkewMs) {
+      checks.fail("draft.time", "draft generatedAt is in the future of the verification clock");
+    } else {
+      checks.pass("draft.time", "draft generatedAt is not in the future of the verification clock");
+    }
     checks.add(
       "draft.incident",
       "integrity",
@@ -1199,6 +1198,12 @@ export function verifyAiIncident(
       draftDigest: `sha256:${sha256Hex(draft.draftText)}`,
       deadline: draft.deadline,
     };
+  }
+
+  if (keyErrors.length > 0) {
+    checks.fail("trust.key", [...new Set(keyErrors)].join("; "));
+  } else {
+    checks.pass("trust.key", "no untrusted or invalid signing keys");
   }
 
   const verified = checks.items.every((check) => check.result !== "FAIL");

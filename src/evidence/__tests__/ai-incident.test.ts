@@ -8,6 +8,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import { createPublicKey } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +44,7 @@ import {
   computeAiIncidentMissingFields,
   createAiIncident,
   createAiLogExport,
+  createBridgePayload,
   createAiRoleClassification,
   parseAiIncident,
   parseAiIncidentDraft,
@@ -453,6 +455,65 @@ describe("logging/records adapter", () => {
     expect(record.missingFields).toEqual([]);
     expect(Object.values(record.fieldSources).every((source) => source === "source")).toBe(true);
     expect(parseAiLogRecord(record)).toEqual(record);
+  });
+
+  it("keeps the Savvy fixture source acceptable to G6 native verification", () => {
+    const sourceRecord = FIXTURE.logRecords.savvyOriginal.source.record as Record<string, unknown>;
+    const sig = sourceRecord.sig as { alg: string; key_id: string; value: string };
+    expect(sig.alg).toBe("Ed25519");
+    const publicKey = createPublicKey(FIXTURE.keys.savvy);
+    const sourceTrustStore = {
+      schema: "evidence.trust-store/1",
+      keys: [
+        {
+          keyId: sig.key_id,
+          algorithm: "Ed25519",
+          publicKeyPem: publicKey.export({ type: "spki", format: "pem" }).toString(),
+          status: "active",
+          notBefore: "2026-01-01T00:00:00Z",
+          notAfter: "2027-01-01T00:00:00Z",
+        },
+      ],
+    };
+    const payload = createBridgePayload(sourceRecord, {
+      sourceTrustStore,
+      now: G13_FIXTURE_NOW,
+    });
+    expect(payload.native.state).toBe("verified");
+  });
+
+  it("adapts savvy.legacy-hash-chain records and rejects signed or incomplete legacy shapes", () => {
+    const signedSource = FIXTURE.logRecords.savvyOriginal.source.record as Record<string, unknown>;
+    const { v: _v, sig: _sig, ...legacySource } = signedSource;
+    const legacyRecord = adaptAiLogRecord(legacySource, {
+      format: "savvy.legacy-hash-chain",
+      logicalId: "evt-legacy-0001",
+      retention: { policy: "ART_19_PROVIDER" },
+      now: G13_FIXTURE_NOW,
+    });
+    expect(legacyRecord.source.format).toBe("savvy.legacy-hash-chain");
+    expect(legacyRecord.source.nativeVerification).toBe("NOT_PERFORMED");
+    expect(legacyRecord.recordId).toBe("evt-0001");
+    expect(legacyRecord.kind).toBe("action.outcome");
+    expect(legacyRecord.occurredAt).toBe("2026-12-27T06:05:00Z");
+    expect(legacyRecord.missingFields).toEqual([]);
+    expect(parseAiLogRecord(legacyRecord)).toEqual(legacyRecord);
+
+    const options = {
+      format: "savvy.legacy-hash-chain" as const,
+      logicalId: "evt-legacy-invalid",
+      retention: { policy: "ART_19_PROVIDER" as const },
+      now: G13_FIXTURE_NOW,
+    };
+    expect(() => adaptAiLogRecord({ ...legacySource, v: 1 }, options)).toThrow(ReleaseInputError);
+    expect(() =>
+      adaptAiLogRecord(
+        { ...legacySource, sig: { alg: "Ed25519", key_id: "ed25519:0", value: "00" } },
+        options,
+      ),
+    ).toThrow(ReleaseInputError);
+    const { hash: _hash, ...missingHash } = legacySource;
+    expect(() => adaptAiLogRecord(missingHash, options)).toThrow(ReleaseInputError);
   });
 
   it("preserves Dirgha decision receipt fields and fills model/release from the binding", () => {
@@ -915,6 +976,73 @@ describe("AI incident offline verification", () => {
     const unsignedReport = verifyIncident(FIXTURE.incident, { draft: unsigned });
     expect(unsignedReport.verified).toBe(false);
     expect(failedCheckIds(unsignedReport)).toContain("signature.draft");
+  });
+
+  it("fails draft verification on expired, revoked, not-yet-valid and unknown keys", () => {
+    const expiredDraft = signAiIncidentDraft(
+      { ...FIXTURE.draft, signature: null },
+      FIXTURE.keys.expired,
+      G13_KEY_IDS.expired,
+    );
+    const expiredReport = verifyIncident(FIXTURE.incident, { draft: expiredDraft });
+    expect(expiredReport.verified).toBe(false);
+    expect(failedCheckIds(expiredReport)).toContain("trust.key");
+    expect(expiredReport.errors.some((error) => error.includes("key_expired"))).toBe(true);
+    expect(
+      expiredReport.checks.find((check) => check.id === "signature.draft")?.result,
+    ).toBe("PASS");
+
+    const revokedTrustStore = structuredClone(FIXTURE.trustStore);
+    const revokedKey = revokedTrustStore.keys.find((key) => key.keyId === G13_KEY_IDS.draft)!;
+    revokedKey.status = "revoked";
+    revokedKey.revokedAt = "2026-06-01T00:00:00Z";
+    const revokedReport = verifyIncident(FIXTURE.incident, {
+      draft: FIXTURE.draft,
+      trustStore: revokedTrustStore,
+    });
+    expect(revokedReport.verified).toBe(false);
+    expect(failedCheckIds(revokedReport)).toContain("trust.key");
+    expect(revokedReport.errors.some((error) => error.includes("key_revoked"))).toBe(true);
+
+    const notYetValidTrustStore = structuredClone(FIXTURE.trustStore);
+    const notYetValidKey = notYetValidTrustStore.keys.find(
+      (key) => key.keyId === G13_KEY_IDS.draft,
+    )!;
+    notYetValidKey.notBefore = "2026-12-28T00:00:00Z";
+    const notYetValidReport = verifyIncident(FIXTURE.incident, {
+      draft: FIXTURE.draft,
+      trustStore: notYetValidTrustStore,
+    });
+    expect(notYetValidReport.verified).toBe(false);
+    expect(failedCheckIds(notYetValidReport)).toContain("trust.key");
+    expect(notYetValidReport.errors.some((error) => error.includes("key_not_yet_valid"))).toBe(
+      true,
+    );
+
+    const unknownKeyDraft = signAiIncidentDraft(
+      { ...FIXTURE.draft, signature: null },
+      FIXTURE.keys.untrusted,
+      G13_KEY_IDS.untrusted,
+    );
+    const unknownKeyReport = verifyIncident(FIXTURE.incident, { draft: unknownKeyDraft });
+    expect(unknownKeyReport.verified).toBe(false);
+    expect(failedCheckIds(unknownKeyReport)).toContain("signature.draft");
+    expect(failedCheckIds(unknownKeyReport)).toContain("trust.key");
+  });
+
+  it("fails draft verification when generatedAt is in the future of the verification clock", () => {
+    const futureGeneratedAt = "2027-01-15T10:00:00Z";
+    const futureDraft = signAiIncidentDraft(
+      buildAiIncidentDraft(FIXTURE.incident, {
+        now: futureGeneratedAt,
+        generatedAt: futureGeneratedAt,
+      }),
+      FIXTURE.keys.draft,
+      G13_KEY_IDS.draft,
+    );
+    const report = verifyIncident(FIXTURE.incident, { draft: futureDraft });
+    expect(report.verified).toBe(false);
+    expect(failedCheckIds(report)).toContain("draft.time");
   });
 
   it("rejects malformed verification input", () => {
