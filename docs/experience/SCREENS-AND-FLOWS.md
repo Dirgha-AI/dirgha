@@ -126,6 +126,7 @@ describes that instead of calling it missing (`settingsSearch.ts`).
 | Onboarding launchpad | `features/onboarding/OnboardingLaunchpad.tsx` | shown when no project is open |
 | Onboarding checklist | `features/onboarding/OnboardingChecklist.tsx` | 3 live-state steps; `onboarding` screenshot scene |
 | Telemetry consent | `features/telemetry/TelemetryConsentPrompt.tsx` | mounted at shell level in `desktopMain.tsx`; compact dialog with a pinned footer and the event list behind a disclosure |
+| Voice input (dictation) settings | `features/settings/DictationSettingsCard.tsx` | Settings → General; enable, endpoint, model, language hint, API key env var, timeout, max recording, test microphone; writes the user-scoped `dictation` block through `settings/update`; the composer microphone appears after saving (`DictationSettingsCard.test.tsx`, `useDictation.test.ts`) |
 | Full-access confirm | `features/settings/sections/PermissionCard.tsx` | "Use Full access by default?" acknowledgement before saving `full_access` |
 | Handoff | `features/handoff/HandoffDialog.tsx` | send/receive/cloud panels; continues into a new Session |
 | Rename session | `features/navigation/RenameThreadDialog.tsx` | |

@@ -29,6 +29,12 @@ export interface UseDictationOptions {
   runtime: ClientRuntime;
   /** Receives the transcript. Called only for non-empty text. */
   onTranscript(text: string): void;
+  /**
+   * Changes when the saved dictation config changes (the settings snapshot's
+   * `dictation` block), so the capability is re-read and the microphone
+   * appears or disappears without remounting the composer.
+   */
+  refreshKey?: string;
 }
 
 export interface UseDictationResult {
@@ -98,6 +104,7 @@ async function blobToBase64(blob: Blob): Promise<string> {
 export function useDictation({
   runtime,
   onTranscript,
+  refreshKey,
 }: UseDictationOptions): UseDictationResult {
   const [status, setStatus] = useState<DictationStatusResult | null>(null);
   const [recording, setRecording] = useState(false);
@@ -119,8 +126,9 @@ export function useDictation({
     transcriptRef.current = onTranscript;
   }, [onTranscript]);
 
-  // The capability is a config read; asking once per mount is enough, and a
-  // failure (including a server that predates the method) means "no mic".
+  // The capability is a config read: ask on mount and again whenever the
+  // saved dictation block changes, and treat a failure (including a server
+  // that predates the method) as "no mic".
   useEffect(() => {
     let cancelled = false;
     void runtime
@@ -135,7 +143,7 @@ export function useDictation({
     return () => {
       cancelled = true;
     };
-  }, [runtime]);
+  }, [runtime, refreshKey]);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) clearInterval(timerRef.current);

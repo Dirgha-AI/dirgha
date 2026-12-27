@@ -174,6 +174,26 @@
   seconds instead of milliseconds, so the 20 Dec evidence reported "0.9 ms"
   for a ~960 ms spawn-to-initialize; the clock is now pinned by
   `desktop/scripts/sidecar-start.check.mjs`.
+- **Desktop voice input is configurable from Settings → General → Voice input (dictation).**
+  Dictation was already push-to-talk in the composer, but the microphone only
+  appeared when the user hand-edited a `dictation` block into
+  `~/.deepcode/deepcode_config.json`. The new `DictationSettingsCard` writes
+  that block through `settings/update` (user scope only — a project config
+  cannot redirect the microphone): enable toggle, endpoint (`http://`/`https://`
+  base URL or `local`), model, optional language hint, optional API-key env var
+  name (the secret is never stored), timeout and max recording length, with
+  inline validation. A **Test microphone** button records a short clip and
+  sends it to `dictation/transcribe`, showing the transcript or the error. The
+  composer re-reads `dictation/status` when the saved block changes, so the
+  microphone button appears after saving without restarting the app.
+  `SettingsService` now accepts and returns the `dictation` block
+  (`settings/read`, `settings/update`), and `protocol/app-server.schema.json`
+  gains `DictationSettings` + `SettingsSnapshot.dictation`. Tests:
+  `desktop/src/features/dictation/settings.test.ts`,
+  `desktop/src/features/settings/DictationSettingsCard.test.tsx`,
+  `desktop/src/features/execution/useDictation.test.ts` (refresh on config
+  change), `app_server/test_upstream.py::test_dictation_settings_are_user_scoped_and_round_trip`.
+  Docs: `docs/voice-spike.md`, `docs/experience/SCREENS-AND-FLOWS.md`.
 - **Standalone `dirgha` executable: one file to install on Windows, macOS and Linux.**
   `scripts/build-standalone.mjs` builds a Node Single Executable Application
   (`scripts/sea-launcher.cjs` plus a gzipped tar of the `npm pack` contents and
@@ -195,6 +215,34 @@
   `docs/windows-installation.md`, `docs/standalone-cli.md`. Tests:
   `scripts/__tests__/standalone-cli.test.mjs`,
   `src/cli/subcommands/__tests__/update-standalone.test.ts`.
+
+- **OPS-SLA-SHIELD: status page, synthetic SLO alerts, SLA schedule, IR
+  comms runbook, on-call rota template, kill/restore drill and one
+  vulnerability-response window.** `scripts/slo-synthetic.mjs` probes the
+  targets in `ops/synthetic-checks.json` and evaluates multi-window
+  burn-rate alerts (`fast-burn`, `slow-burn`, `ticket-burn`, `probe-down`,
+  `latency`, `single-failure`, `budget-exhausted`, `no-data`) with a bounded
+  JSON state file and an optional webhook; `scripts/slo-burn-simulate.mjs`
+  runs the 30-day synthetic burn plan through the same evaluator (43,200
+  samples, availability 0.999421, 42.13% budget remaining, p95 156 ms, green);
+  `scripts/status-page.mjs` renders a self-contained `index.html` and
+  `status.json` feed from a status document or a probe report, with no-data
+  never shown as operational and no backfilled history; `scripts/db-kill-restore-drill.mjs`
+  kills the real control-plane server with `SIGKILL`, moves the live data
+  directory away, restores the backup bundle and measures RTO/RPO (203.7 MB
+  database: median RTO 1,166 ms over 5 runs, 10/10 post-backup acknowledged
+  writes lost, 5/5 pre-backup preserved). Docs: `docs/operations/SLA-SCHEDULE.md`
+  (Sev1–Sev4 and draft enterprise tiers), `docs/operations/INCIDENT-RESPONSE-COMMS.md`,
+  `docs/operations/ONCALL-ROTA.md`, `docs/operations/STATUS-PAGE.md`,
+  `docs/operations/SLO-BURN-PLAN.md`, `docs/operations/RTO-RPO-DRILL.md`,
+  `ops/sla-schedule.json`, `ops/oncall-rota.template.yaml` and the scheduled
+  `.github/workflows/slo-synthetic.yml` (skips until `DIRGHA_SYNTHETIC_ENABLED`
+  is set). The vulnerability-response window is one sentence everywhere
+  (acknowledgement within 48 hours and a remediation status update within 14
+  days) in `SECURITY.md`, `SUPPORT.md`, `docs/security/DISCLOSURE.md`,
+  `docs/security/QUESTIONNAIRE.md` and `docs/security/SECURITY-QUESTIONNAIRE.md`,
+  enforced by `scripts/check-vuln-window.mjs`.
+
 - **Trace-Safety G9: AI system, model and GPAI governance pack.**
   `src/evidence/ai-governance.ts` adds Ed25519-signed records over RFC 8785
   canonical JSON: `evidence.ai-system/1` (system identity and version,

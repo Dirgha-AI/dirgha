@@ -1486,6 +1486,10 @@ export interface SettingsSnapshot {
       maxTokens: number;
     };
   };
+  /**
+   * Voice input for the prompt box: the user-level dictation block, or null when dictation is off.
+   */
+  dictation?: DictationSettings | null;
   providers: SettingsProvider[];
   models: SettingsModel[];
 }
@@ -1510,6 +1514,17 @@ export interface ExecutionPermissionRule {
   permission: string;
   pattern: string;
   action: "allow" | "ask" | "deny";
+}
+/**
+ * Voice input for the prompt box: the user-level dictation block.
+ */
+export interface DictationSettings {
+  endpoint: string;
+  model: string;
+  language: null | string;
+  apiKeyEnv: null | string;
+  timeoutSeconds: number;
+  maxAudioSeconds: number;
 }
 export interface SettingsProvider {
   id: string;
