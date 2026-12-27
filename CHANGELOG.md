@@ -54,6 +54,8 @@
   `docs/trust/*.md`, `docs/RELEASES.md`, `docs/privacy/DATA-RESIDENCY.md`,
   `README.md`, `SECURITY.md`.
 
+- **Drift gate workflow.** `.github/workflows/drift-gate.yml` calls the org-wide reusable gate (`Dirgha-AI/.github/.github/workflows/drift-gate.yml`, pinned to a commit SHA) on every pull request and push to `main`; it fails on version, manifest, naming and doc drift for this repository.
+
 ### Changed
 
 - **Security pack re-reviewed at 2.2.8; orphan docs pruned to zero.**
