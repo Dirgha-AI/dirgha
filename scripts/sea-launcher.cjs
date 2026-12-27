@@ -129,26 +129,65 @@ function runNodeMode(args) {
   process.exit(result.status ?? 1);
 }
 
+// Node runtime flags that start a Node invocation rather than a Dirgha verb.
+// `--print` is deliberately absent: `dirgha --print` is a CLI flag.
+const NODE_MODE_FLAGS = new Set([
+  "-e",
+  "--eval",
+  "-p",
+  "--check",
+  "--test",
+  "--import",
+  "--loader",
+  "--require",
+  "-r",
+  "--input-type",
+  "--experimental-strip-types",
+  "--experimental-transform-types",
+  "--experimental-default-type",
+  "--no-warnings",
+  "--enable-source-maps",
+]);
+
+function isNodeMode(args) {
+  const first = args[0];
+  if (typeof first !== "string") return false;
+  if (NODE_MODE_FLAGS.has(first)) return true;
+  if (
+    first.startsWith("--test-") ||
+    first.startsWith("--eval=") ||
+    first.startsWith("--input-type=")
+  ) {
+    return true;
+  }
+  return /\.(?:mjs|cjs|js)$/.test(first) && fs.existsSync(first);
+}
+
+function normalizeArgs(args, execPath, entryPath) {
+  // `dirgha node start --detach` spawns `spawn(process.execPath, [process.execPath, ...])`,
+  // and the detached child re-enters with the cached entry path as argv[1]
+  // (process.argv[1] was rewritten to it). Drop either leading path so the
+  // child sees the same arguments as the parent.
+  const out = args.slice();
+  while (out.length > 0 && (out[0] === execPath || (entryPath && out[0] === entryPath))) {
+    out.shift();
+  }
+  return out;
+}
+
 async function main() {
   const sea = require("node:sea");
   const version = sea.getAsset("version.txt", "utf8").trim();
-  const args = process.argv.slice(2);
-  // `dirgha node start --detach` spawns `spawn(process.execPath, [process.execPath, ...])`,
-  // which passes the executable path as argv[1]; drop it so the child sees the
-  // same arguments as the parent.
-  if (args[0] === process.execPath) args.shift();
-  const first = args[0];
-  if (
-    first === "--test" ||
-    (typeof first === "string" && /\.(?:mjs|cjs|js)$/.test(first) && fs.existsSync(first))
-  ) {
+  const entry = path.join(cacheRoot(version), "bin", "dirgha.mjs");
+  const args = normalizeArgs(process.argv.slice(2), process.execPath, entry);
+  if (isNodeMode(args)) {
     runNodeMode(args);
     return;
   }
   const root = ensurePayload(sea, version);
-  const entry = path.join(root, "bin", "dirgha.mjs");
-  process.argv = [process.argv[0], entry, ...args];
-  await import(pathToFileURL(entry).href);
+  const entryPath = path.join(root, "bin", "dirgha.mjs");
+  process.argv = [process.argv[0], entryPath, ...args];
+  await import(pathToFileURL(entryPath).href);
 }
 
 if (require("node:sea").isSea()) {
@@ -157,5 +196,13 @@ if (require("node:sea").isSea()) {
     process.exit(1);
   });
 } else {
-  module.exports = { parseTarNumber, safeJoin, extractTarGz, cacheRoot, ensurePayload };
+  module.exports = {
+    parseTarNumber,
+    safeJoin,
+    extractTarGz,
+    cacheRoot,
+    ensurePayload,
+    isNodeMode,
+    normalizeArgs,
+  };
 }

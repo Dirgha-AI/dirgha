@@ -9,7 +9,9 @@
  * OPENROUTER_API_KEY is set — a one-shot `ask` on a free model. Every command
  * runs with a fresh DIRGHA_CLI_CACHE_DIR so the first invocation exercises
  * payload extraction, and `--version` is repeated with a PATH that has no
- * Node.js on it to prove the executable is self-contained.
+ * Node.js on it to prove the executable is self-contained. A provider rate
+ * limit (HTTP 429 on the shared free-model quota) is reported as SKIP, not a
+ * failure: the executable ran and the provider refused the request.
  *
  * Exit 0 when every check passes (or the live ask is skipped for lack of a
  * key), 1 otherwise. Apache-2.0.
@@ -165,26 +167,37 @@ function main() {
   });
 
   if (options.skipAsk || !process.env.OPENROUTER_API_KEY) {
-    console.log("SKIP  ask  OPENROUTER_API_KEY not set");
+    console.log(
+      options.skipAsk
+        ? "SKIP  ask  disabled by --skip-ask"
+        : "SKIP  ask  OPENROUTER_API_KEY not set",
+    );
   } else {
-    check("ask", () => {
-      const r = run(
-        exe,
-        ["ask", ASK_PROMPT, "-m", FREE_MODEL, "--max-turns", "1", "--json"],
-        { env, timeout: 240_000 },
-      );
-      expect(r.status === 0, `exit ${r.status}: ${excerpt(r.stderr)} ${excerpt(r.stdout)}`);
-      let answered = false;
-      for (const line of r.stdout.split(/\r?\n/)) {
-        if (!line.trim().startsWith("{")) continue;
-        const event = parseJson(line);
-        if (!event) continue;
-        if (event.type === "text_delta" && /pong/i.test(String(event.delta ?? ""))) answered = true;
-        if (event.type === "text" && /pong/i.test(String(event.text ?? ""))) answered = true;
-      }
-      expect(answered, `no pong in the streamed answer: ${excerpt(r.stdout)}`);
-      return `${FREE_MODEL} answered`;
-    });
+    const r = run(
+      exe,
+      ["ask", ASK_PROMPT, "-m", FREE_MODEL, "--max-turns", "1", "--json"],
+      { env, timeout: 240_000 },
+    );
+    const combined = `${r.stdout}\n${r.stderr}`;
+    if (r.status !== 0 && /429|Rate limit exceeded|free-models-per-day/i.test(combined)) {
+      // The shared free-model quota is an external limit, not a broken
+      // executable: the CLI started, reached the provider and was refused.
+      console.log("SKIP  ask  free-model rate limit (HTTP 429); the executable ran and the provider refused the request");
+    } else {
+      check("ask", () => {
+        expect(r.status === 0, `exit ${r.status}: ${excerpt(r.stderr)} ${excerpt(r.stdout)}`);
+        let answered = false;
+        for (const line of r.stdout.split(/\r?\n/)) {
+          if (!line.trim().startsWith("{")) continue;
+          const event = parseJson(line);
+          if (!event) continue;
+          if (event.type === "text_delta" && /pong/i.test(String(event.delta ?? ""))) answered = true;
+          if (event.type === "text" && /pong/i.test(String(event.text ?? ""))) answered = true;
+        }
+        expect(answered, `no pong in the streamed answer: ${excerpt(r.stdout)}`);
+        return `${FREE_MODEL} answered`;
+      });
+    }
   }
 
   rmSync(cacheDir, { recursive: true, force: true });

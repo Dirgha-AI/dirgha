@@ -144,3 +144,31 @@ test("sha256File hashes the built asset for the .sha256 sidecar", (t) => {
   );
   assert.ok(existsSync(join(repo, "scripts", "sea-launcher.cjs")));
 });
+
+test("normalizeArgs drops the executable and cached entry paths from detached children", () => {
+  const exe = "/opt/dirgha/dirgha";
+  const entry = "/home/u/.dirgha/cli/2.2.8/bin/dirgha.mjs";
+  // `dirgha node start --detach` spawns [exe, exe, "node", "start"].
+  assert.deepEqual(launcher.normalizeArgs([exe, "node", "start"], exe, entry), ["node", "start"]);
+  // The detached child re-enters with the cached entry path as argv[1].
+  assert.deepEqual(launcher.normalizeArgs([entry, "node", "start"], exe, entry), ["node", "start"]);
+  assert.deepEqual(launcher.normalizeArgs(["ask", "hi"], exe, entry), ["ask", "hi"]);
+  assert.deepEqual(launcher.normalizeArgs([], exe, entry), []);
+});
+
+test("isNodeMode recognises Node runtime invocations but not CLI flags", () => {
+  assert.equal(launcher.isNodeMode(["--test", "x.test.mjs"]), true);
+  assert.equal(launcher.isNodeMode(["--test-reporter=spec", "x.test.mjs"]), true);
+  assert.equal(
+    launcher.isNodeMode(["--experimental-strip-types", "--input-type=module", "-e", "console.log(1)"]),
+    true,
+  );
+  assert.equal(launcher.isNodeMode(["-e", "console.log(1)"]), true);
+  assert.equal(launcher.isNodeMode(["--eval=1+1"]), true);
+  assert.equal(launcher.isNodeMode(["--input-type=module", "-e", "x"]), true);
+  assert.equal(launcher.isNodeMode(["ask", "hi"]), false);
+  assert.equal(launcher.isNodeMode(["--version"]), false);
+  assert.equal(launcher.isNodeMode(["--print"]), false);
+  assert.equal(launcher.isNodeMode(["doctor", "--json"]), false);
+  assert.equal(launcher.isNodeMode([]), false);
+});

@@ -28,8 +28,10 @@ if ($userPath -notlike "*$dir*") { [Environment]::SetEnvironmentVariable("Path",
 **macOS and Linux.** Download the asset for your platform, make it executable, and put it on your `PATH`:
 
 ```bash
+mkdir -p "$HOME/.local/bin"
 chmod +x dirgha-2.2.8-linux-x64
-mv dirgha-2.2.8-linux-x64 ~/.local/bin/dirgha
+mv dirgha-2.2.8-linux-x64 "$HOME/.local/bin/dirgha"
+export PATH="$HOME/.local/bin:$PATH"   # add to ~/.bashrc or ~/.zshrc to keep it
 dirgha doctor
 ```
 
