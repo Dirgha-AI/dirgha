@@ -1,0 +1,157 @@
+{
+  "schema": "evidence.ai-governance-pack/1",
+  "packId": "pack-annex-iii-exempt-001",
+  "createdAt": "2026-12-21T13:00:00Z",
+  "deployment": {
+    "deploymentId": "dep-annex-iii-exempt-001",
+    "profile": "annex-iii-exempt"
+  },
+  "aiSystem": {
+    "schema": "evidence.ai-system/1",
+    "recordId": "ai-sys-notes-formatter-1.0.0",
+    "systemId": "sys-notes-formatter",
+    "name": "Fixture Notes Formatter",
+    "version": "1.0.0",
+    "createdAt": "2026-12-20T11:00:00Z",
+    "deployment": {
+      "deploymentId": "dep-annex-iii-exempt-001",
+      "profile": "annex-iii-exempt"
+    },
+    "roles": {
+      "role": "deployer",
+      "deployerIdentity": "Fixture Customer AG"
+    },
+    "intendedPurpose": {
+      "summary": "Formats candidate interview notes for a human recruiter",
+      "useCases": [
+        "note formatting"
+      ]
+    },
+    "classification": {
+      "decision": "NOT_HIGH_RISK",
+      "profile": "annex-iii-exempt",
+      "deploymentId": "dep-annex-iii-exempt-001",
+      "basis": "deployment",
+      "decidedAt": "2026-12-20T09:00:00Z",
+      "decidedBy": "compliance-lead@example.test",
+      "rationale": "Art. 6(3)(a) narrow procedural task: the system does not materially influence the outcome of decision-making",
+      "applicabilityDate": "2026-08-02",
+      "obligations": [
+        "ART_50_TRANSPARENCY"
+      ],
+      "annexIII": {
+        "point": 4,
+        "area": "employment",
+        "item": "candidate_notes_formatting"
+      },
+      "exemptionBasis": "NARROW_PROCEDURAL_TASK",
+      "profiling": false,
+      "sectorContext": "employment"
+    },
+    "model": {
+      "modelId": "fixture-notes-model",
+      "version": "1.0.0"
+    },
+    "dataGovernance": {
+      "summary": "Interview notes supplied by the recruiter; no model training on applicant data",
+      "digest": "sha256:dd412569dab07cc0755feba3c46d03ae6e0690612ba676fd172c2ddaa668c830",
+      "personalData": true,
+      "specialCategoryData": false
+    },
+    "humanOversight": {
+      "assignment": {
+        "assignmentId": "ov-notes-001",
+        "operatorId": "operator-carla",
+        "operatorName": "Carla Recruiter",
+        "role": "Recruiter",
+        "assignedAt": "2026-12-20T10:00:00Z",
+        "assignedBy": "dpo@example.test"
+      },
+      "eventLinks": [
+        {
+          "eventId": "ov-event-notes-001",
+          "eventDigest": "sha256:a8cd63869ac3b1fc51538a408766de3962c0ae4c862f9e05c86ed2baa1e2cb7f",
+          "kind": "review",
+          "decision": "ALLOW",
+          "occurredAt": "2026-12-21T12:00:00Z",
+          "interruptedBeforeSideEffect": false
+        }
+      ]
+    },
+    "instructionsForUse": {
+      "id": "ifu-notes",
+      "ref": "docs/instructions/notes-formatter.md",
+      "digest": "sha256:f3c608ac32ef698d68a4b128f40a966ffadcf9dad488687472230973c5a66c67",
+      "version": "1.0.0"
+    },
+    "testRefs": {
+      "risk": [
+        {
+          "id": "notes-risk",
+          "ref": "evidence/notes/risk-assessment.md",
+          "digest": "sha256:1cf360c20ceac1b825c2b1a9e32c8c5c3b4b2f178ff85f61420a965bd992a874",
+          "version": "1.0.0"
+        }
+      ],
+      "performance": [
+        {
+          "id": "notes-performance",
+          "ref": "evidence/notes/performance-tests.json",
+          "digest": "sha256:281d7763f9d4dea745f9d633eb8962d4172e4a5347ef804d2694a54efae4f357",
+          "version": "1.0.0"
+        }
+      ],
+      "quality": [
+        {
+          "id": "notes-quality",
+          "ref": "evidence/notes/quality-report.md",
+          "digest": "sha256:1647be4552e5999f76420ff07d69d78554d19feafd72bde14b569a72e64f2ff1",
+          "version": "1.0.0"
+        }
+      ],
+      "bias": [
+        {
+          "id": "notes-bias",
+          "ref": "evidence/notes/bias-tests.json",
+          "digest": "sha256:dc41543a1b86b4b71e6a454a83159159c771dd6fb9f5dbb62c9f2d085645266c",
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "unknowns": [],
+    "signature": {
+      "alg": "Ed25519",
+      "kid": "ai-system-2026",
+      "value": "3JAgDBhZBCNEvevuG_UUxp9Zas-8rLvP3PRVqd_r94c7WSxb3YjaPuhI3HloI1t6Y4Yg3FbLqUB_GqfxwfLoDg"
+    }
+  },
+  "oversightEvents": [
+    {
+      "schema": "evidence.oversight-event/1",
+      "eventId": "ov-event-notes-001",
+      "systemId": "sys-notes-formatter",
+      "deploymentId": "dep-annex-iii-exempt-001",
+      "assignmentId": "ov-notes-001",
+      "operator": {
+        "operatorId": "operator-carla",
+        "operatorName": "Carla Recruiter",
+        "role": "Recruiter"
+      },
+      "kind": "review",
+      "decision": "ALLOW",
+      "occurredAt": "2026-12-21T12:00:00Z",
+      "action": {
+        "actionId": "action-notes-001",
+        "actionDigest": "sha256:e352d62b04299a5364aa1318f836ee8a5fc99021b0a75ede2aba779b0d91a6a5",
+        "description": "Format interview notes"
+      },
+      "interruptedBeforeSideEffect": false,
+      "sideEffectObserved": true,
+      "signature": {
+        "alg": "Ed25519",
+        "kid": "oversight-operator-2026",
+        "value": "6tmeL7IK3eirmRDc3oicBp6aguf8yv3NDgl4iNkFUbSadAEf7i-V27qyF4SLrN-nN6SfGWNag7KPZ3aNEaFpCA"
+      }
+    }
+  ]
+}

@@ -33,6 +33,12 @@
  * chain, source digest binding, kind/meaning validation and native source
  * verification. Legacy or unsigned sources stay `legacy-unchecked`.
  *
+ * `ai verify <pack.json>` verifies an `evidence.ai-governance-pack/1` pack
+ * offline (AI system record, GPAI model record, oversight events, change
+ * binding); `ai classify <input.json>` classifies one real deployment; and
+ * `ai applicability --deployment-profile <profile>` reports obligation
+ * applicability dates. `legal_conformance` is always `NOT_ASSESSED`.
+ *
  * Licensed under the Apache License, Version 2.0.
  */
 
@@ -42,15 +48,19 @@ import { dirname, join } from "node:path";
 import { stdout, stderr } from "node:process";
 import type { Subcommand, SubcommandCtx } from "./index.js";
 import {
+  AI_DEPLOYMENT_PROFILES,
   BRIDGE_SOURCE_FORMATS,
   BridgeInputError,
   EvidenceLedger,
   ReleaseInputError,
+  aiActApplicability,
   buildIncidentReportPack,
+  classifyAiDeployment,
   computeIncidentDeadlines,
   createEvidenceBundle,
   detectBridgeSource,
   emitBridgeEntry,
+  escapeReleaseReportText,
   evidenceLedgerPath,
   exportBridgeEntries,
   exportJsonl,
@@ -59,12 +69,14 @@ import {
   parseEvidenceBundle,
   parseJsonl,
   releaseKeyValidityError,
+  renderAiGovernanceReportText,
   renderAuthorityReportText,
   renderBridgeReportText,
   renderIncidentDeadlinesText,
   renderIncidentVerificationText,
   renderReleaseAuthorityReportText,
   renderReleaseReportText,
+  verifyAiGovernancePack,
   verifyAuthorityAttestation,
   verifyBridgeChain,
   verifyBundle,
@@ -73,6 +85,7 @@ import {
   verifyReleaseDossier,
   verifyReleaseWithAuthority,
   timestampMs,
+  type AiDeploymentProfile,
   type BridgeSourceFormat,
   type DoraExtensionOptions,
   type IncidentReportStage,
@@ -171,6 +184,25 @@ Commands:
       legacy-unchecked | failed; legal_conformance is always NOT_ASSESSED.
       Exit 0 every entry verified, 1 any legacy-unchecked or failed, 2
       invalid input.
+  ai verify <pack.json> --trust-store <trust.json>
+         [--key-validity-at-signing] [--now <RFC3339>] [--out <report.json>] [--text]
+      Verify an evidence.ai-governance-pack/1 pack offline: AI system record,
+      GPAI model record, oversight events and change binding. Reports
+      verified and complete separately; legal_conformance is always
+      NOT_ASSESSED. --key-validity-at-signing evaluates each signing key at
+      its signature's signing time (historical trust) instead of the
+      verification clock. Exit 0 verified and complete, 1 verification or
+      completeness failure, 2 invalid input.
+  ai classify <input.json> [--out <classification.json>] [--text]
+      Classify one real deployment (evidence.ai-system/1 classification):
+      GPAI-only, Annex III hiring, Art. 6(3) exempt or transparency-only.
+      A deploymentId is required; a target sector is not a classification
+      basis. Exit 0 on success, 2 invalid input.
+  ai applicability --deployment-profile <profile> [--now <RFC3339>]
+         [--out <applicability.json>] [--text]
+      Report AI Act obligation applicability dates for a deployment profile
+      (GPAI 2025-08-02, Art. 50 transparency 2026-08-02, Annex III high-risk
+      2027-12-02). Exit 0 on success, 2 invalid input.
   path
       Print the local evidence ledger path.
 
@@ -217,6 +249,9 @@ Options:
                         dirgha.trace-safety-trust-store/v1) for native source verification.
   --seq <n>             Starting chain sequence for bridge emit (default 0).
   --prev-hash <hex>     Previous entry hash when appending to an existing bridge chain.
+  --deployment-profile <profile>  Deployment profile for ai applicability:
+                        gpai-only, annex-iii-hiring, annex-iii-exempt or
+                        transparency-only.
   --subject-digest <sha256:...>  Expected payload digest for attestation verification.
   --now <RFC3339>       Verification time (not trusted time).
   --format <fmt>        Export format, or input format for verify --in (json or jsonl).
@@ -252,6 +287,7 @@ interface ParsedArgs {
   readonly authorityRoot?: string;
   readonly policy?: string;
   readonly root?: string;
+  readonly deploymentProfile?: string;
   readonly subjectDigest?: string;
   readonly source?: string;
   readonly bridgeKey?: string;
@@ -291,6 +327,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   let authorityRoot: string | undefined;
   let policy: string | undefined;
   let root: string | undefined;
+  let deploymentProfile: string | undefined;
   let subjectDigest: string | undefined;
   let source: string | undefined;
   let bridgeKey: string | undefined;
@@ -331,6 +368,7 @@ function parseArgs(argv: string[]): ParsedArgs {
         authorityRoot,
         policy,
         root,
+        deploymentProfile,
         subjectDigest,
         source,
         bridgeKey,
@@ -495,6 +533,17 @@ function parseArgs(argv: string[]): ParsedArgs {
       if (!root) errors.push("--root requires a path");
       continue;
     }
+    if (argument === "--deployment-profile") {
+      const value = argv[++index];
+      if (!value) {
+        errors.push("--deployment-profile requires a profile name");
+      } else if (!(AI_DEPLOYMENT_PROFILES as readonly string[]).includes(value)) {
+        errors.push(`--deployment-profile must be one of ${AI_DEPLOYMENT_PROFILES.join(", ")}`);
+      } else {
+        deploymentProfile = value;
+      }
+      continue;
+    }
     if (argument === "--subject-digest") {
       subjectDigest = argv[++index];
       if (!subjectDigest) errors.push("--subject-digest requires a sha256:<64 hex> digest");
@@ -583,6 +632,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     authorityRoot,
     policy,
     root,
+    deploymentProfile,
     subjectDigest,
     source,
     bridgeKey,
@@ -1028,6 +1078,68 @@ export const evidenceSubcommand: Subcommand = {
           return report.verified ? 0 : 1;
         }
         stderr.write(`Unknown bridge command: ${subcommand ?? "(missing)"}\n${HELP}`);
+        return 2;
+      }
+      if (parsed.command === "ai") {
+        const subcommand = parsed.positionals[0];
+        if (subcommand === "verify") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence ai verify requires <pack.json>\n");
+            return 2;
+          }
+          if (!parsed.trustStore) {
+            stderr.write("dirgha evidence ai verify requires --trust-store <trust.json>\n");
+            return 2;
+          }
+          const packData = await readJsonFile(parsed.positionals[1]!, "AI governance pack");
+          const trustStoreData = await readJsonFile(parsed.trustStore, "trust store");
+          const report = verifyAiGovernancePack(packData, trustStoreData, {
+            now: parsed.now,
+            keyValidityAt: parsed.keyValidityAtSigning
+              ? (key, signedAt) => releaseKeyValidityError(key, timestampMs(signedAt) * 1000)
+              : undefined,
+          });
+          const output = parsed.text
+            ? renderAiGovernanceReportText(report)
+            : `${JSON.stringify(report, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return report.verified && report.complete ? 0 : 1;
+        }
+        if (subcommand === "classify") {
+          if (parsed.positionals.length !== 2) {
+            stderr.write("dirgha evidence ai classify requires <input.json>\n");
+            return 2;
+          }
+          const inputData = await readJsonFile(parsed.positionals[1]!, "classification input");
+          const classification = classifyAiDeployment(inputData as never);
+          const output = parsed.text
+            ? `Decision: ${escapeReleaseReportText(classification.decision)}\nProfile: ${escapeReleaseReportText(classification.profile)}\nDeployment: ${escapeReleaseReportText(classification.deploymentId)}\nApplies from: ${escapeReleaseReportText(classification.applicabilityDate)}\nObligations: ${classification.obligations.map(escapeReleaseReportText).join(", ")}\nRationale: ${escapeReleaseReportText(classification.rationale)}\n`
+            : `${JSON.stringify(classification, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        if (subcommand === "applicability") {
+          if (!parsed.deploymentProfile) {
+            stderr.write(
+              "dirgha evidence ai applicability requires --deployment-profile <profile>\n",
+            );
+            return 2;
+          }
+          const at = parsed.now ?? new Date().toISOString();
+          const applicability = aiActApplicability(
+            parsed.deploymentProfile as AiDeploymentProfile,
+            at,
+          );
+          const output = parsed.text
+            ? `Profile: ${escapeReleaseReportText(applicability.profile)}\nAt: ${escapeReleaseReportText(applicability.at)}\nIn force: ${applicability.inForce.map(escapeReleaseReportText).join(", ") || "(none)"}\nNot yet in force: ${applicability.notYetInForce.map(escapeReleaseReportText).join(", ") || "(none)"}\nLegal conformance: ${applicability.legalConformance}\n`
+            : `${JSON.stringify(applicability, null, 2)}\n`;
+          if (parsed.out) await writeFile(parsed.out, output, "utf8");
+          else stdout.write(output);
+          return 0;
+        }
+        stderr.write(`Unknown ai command: ${subcommand ?? "(missing)"}\n${HELP}`);
         return 2;
       }
       if (parsed.command === "verify") {

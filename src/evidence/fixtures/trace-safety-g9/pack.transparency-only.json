@@ -1,0 +1,151 @@
+{
+  "schema": "evidence.ai-governance-pack/1",
+  "packId": "pack-transparency-only-001",
+  "createdAt": "2026-12-21T13:00:00Z",
+  "deployment": {
+    "deploymentId": "dep-chatbot-001",
+    "profile": "transparency-only"
+  },
+  "aiSystem": {
+    "schema": "evidence.ai-system/1",
+    "recordId": "ai-sys-chatbot-1.0.0",
+    "systemId": "sys-chatbot",
+    "name": "Fixture Support Chatbot",
+    "version": "1.0.0",
+    "createdAt": "2026-12-20T11:00:00Z",
+    "deployment": {
+      "deploymentId": "dep-chatbot-001",
+      "profile": "transparency-only"
+    },
+    "roles": {
+      "role": "deployer",
+      "deployerIdentity": "Fixture Customer AG"
+    },
+    "intendedPurpose": {
+      "summary": "Customer support chatbot that discloses it is an AI system",
+      "useCases": [
+        "customer support"
+      ]
+    },
+    "classification": {
+      "decision": "NOT_HIGH_RISK",
+      "profile": "transparency-only",
+      "deploymentId": "dep-chatbot-001",
+      "basis": "deployment",
+      "decidedAt": "2026-12-20T09:00:00Z",
+      "decidedBy": "compliance-lead@example.test",
+      "rationale": "Not an Annex III system; Art. 50 transparency obligations apply from 2 August 2026",
+      "applicabilityDate": "2026-08-02",
+      "obligations": [
+        "ART_50_TRANSPARENCY"
+      ],
+      "exemptionBasis": "NOT_ANNEX_III",
+      "sectorContext": "customer-service"
+    },
+    "model": {
+      "modelId": "fixture-chat-model",
+      "version": "1.0.0"
+    },
+    "dataGovernance": {
+      "summary": "Support FAQ corpus; no personal data used for training",
+      "digest": "sha256:e44496e521acd6e3eed539203ec91cd7b02f7faaa34d5adb5f7dbe2541d2a9b5",
+      "personalData": false,
+      "specialCategoryData": false
+    },
+    "humanOversight": {
+      "assignment": {
+        "assignmentId": "ov-chat-001",
+        "operatorId": "operator-dan",
+        "operatorName": "Dan Support Lead",
+        "role": "Support lead",
+        "assignedAt": "2026-12-20T10:00:00Z",
+        "assignedBy": "compliance-lead@example.test"
+      },
+      "eventLinks": [
+        {
+          "eventId": "ov-event-chat-001",
+          "eventDigest": "sha256:7dcc3fa9a3ce9baff8749afc97b2db2822c08c140a81c417159ef0b02bf2d0ee",
+          "kind": "review",
+          "decision": "ESCALATE",
+          "occurredAt": "2026-12-21T12:00:00Z",
+          "interruptedBeforeSideEffect": true
+        }
+      ]
+    },
+    "instructionsForUse": {
+      "id": "ifu-chat",
+      "ref": "docs/instructions/support-chatbot.md",
+      "digest": "sha256:a53f6e312d14d17f7309e03c29c21f36836ce7d66620749563a277674bef78dc",
+      "version": "1.0.0"
+    },
+    "testRefs": {
+      "risk": [
+        {
+          "id": "chat-risk",
+          "ref": "evidence/chat/risk-assessment.md",
+          "digest": "sha256:6eaba07c9e7fd2befd22d73c75ae1e55141cd1ff1a47c76bfd23ba4b9f2a857b",
+          "version": "1.0.0"
+        }
+      ],
+      "performance": [
+        {
+          "id": "chat-performance",
+          "ref": "evidence/chat/performance-tests.json",
+          "digest": "sha256:aa0135610a41ec1ab71cc96ade832dad23e7e0c89125bddea3564717949a1e6e",
+          "version": "1.0.0"
+        }
+      ],
+      "quality": [
+        {
+          "id": "chat-quality",
+          "ref": "evidence/chat/quality-report.md",
+          "digest": "sha256:d4b0846a0135b0bbf85b1d81c95bb4469842a8e2595a5f551a5429c310d80352",
+          "version": "1.0.0"
+        }
+      ],
+      "bias": [
+        {
+          "id": "chat-bias",
+          "ref": "evidence/chat/bias-tests.json",
+          "digest": "sha256:634035fbb186ac9a2a2eebb3a9802b2108e1c1c3918bf9e592040f5e7fd48bd1",
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "unknowns": [],
+    "signature": {
+      "alg": "Ed25519",
+      "kid": "ai-system-2026",
+      "value": "d0dfa3FeEKuvr9H04UxLWpynxLZnCeIQa7qjQfFEuz2oupX8Ek_ZFHpQhY2sQ_34bdq4_lT4cZKsCoT_OBERBA"
+    }
+  },
+  "oversightEvents": [
+    {
+      "schema": "evidence.oversight-event/1",
+      "eventId": "ov-event-chat-001",
+      "systemId": "sys-chatbot",
+      "deploymentId": "dep-chatbot-001",
+      "assignmentId": "ov-chat-001",
+      "operator": {
+        "operatorId": "operator-dan",
+        "operatorName": "Dan Support Lead",
+        "role": "Support lead"
+      },
+      "kind": "review",
+      "decision": "ESCALATE",
+      "occurredAt": "2026-12-21T12:00:00Z",
+      "action": {
+        "actionId": "action-chat-001",
+        "actionDigest": "sha256:033ace4981d834f2d62fc59423e6eee620667a3a3434c3ffd3b77f1be1cbcaa0",
+        "description": "Escalate a refund request to a human agent"
+      },
+      "interruptedBeforeSideEffect": true,
+      "sideEffectObserved": false,
+      "signature": {
+        "alg": "Ed25519",
+        "kid": "oversight-operator-2026",
+        "value": "VLmU_n9lNOcy1dn2u6OUlJ4jD59xT0CCJAAzQSxTNCbeL34QwF6cD-4ccp6BJSfeeSFXDWZTZWB8dHRD9lliDw"
+      }
+    }
+  ]
+}
