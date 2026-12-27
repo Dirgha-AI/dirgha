@@ -22,10 +22,21 @@
 import { createPublicKey, verify as cryptoVerify } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { parseTimestampMicros } from "../receipts/trust-store.js";
 import { canonicalizeJcs, publicKeyFingerprint, sha256Hex } from "./canonical.js";
 import { checkpointReceiptErrors } from "./checkpoint.js";
 import { parseJsonl, verifyReceipt } from "./decision-receipt.js";
+import {
+  collectAnchorChecks,
+  collectDeploymentChecks,
+  collectRollbackChecks,
+  deploymentReceiptDigest,
+  parseDeploymentReceipt,
+  parseEvidenceAnchor,
+  parseRollbackReceipt,
+  type DeploymentResultStatus,
+  type RollbackAction,
+  type RollbackResultStatus,
+} from "./deployment-receipt.js";
 import {
   LEGAL_CONFORMANCE,
   RELEASE_VERIFICATION_SCHEMA,
@@ -42,15 +53,53 @@ import {
   type ReleaseProfile,
   type ReleaseTrustStore,
 } from "./release-dossier.js";
+import {
+  CheckCollector,
+  decodeBase64UrlSignature,
+  resolveVerificationNow,
+  timestampMs,
+  type EvidenceCheck,
+  type EvidenceCheckCategory,
+  type EvidenceCheckResult,
+} from "./verify-common.js";
 
-export type ReleaseCheckCategory = "integrity" | "completeness";
-export type ReleaseCheckResult = "PASS" | "FAIL" | "WARN";
+export type ReleaseCheckCategory = EvidenceCheckCategory;
+export type ReleaseCheckResult = EvidenceCheckResult;
+export type ReleaseCheck = EvidenceCheck;
 
-export interface ReleaseCheck {
-  id: string;
-  category: ReleaseCheckCategory;
-  result: ReleaseCheckResult;
-  detail: string;
+export interface AnchorSummary {
+  supplied: boolean;
+  verified: boolean;
+  anchorId?: string;
+  location?: string;
+  issuedAt?: string;
+  coversCount?: number;
+  trustedTime: false;
+}
+
+export interface DeploymentSummary {
+  receiptId: string;
+  verified: boolean;
+  observed: boolean;
+  deployed: boolean;
+  status: DeploymentResultStatus;
+  instanceId: string;
+  environment: string;
+  configDigest: string;
+  endpoints: string[];
+  releaseDigest: string;
+}
+
+export interface RollbackSummary {
+  receiptId: string;
+  action: RollbackAction;
+  verified: boolean;
+  observed: boolean;
+  succeeded: boolean;
+  status: RollbackResultStatus;
+  instanceId: string;
+  environment: string;
+  releaseDigest: string;
 }
 
 export interface ReleaseVerificationReport {
@@ -64,6 +113,11 @@ export interface ReleaseVerificationReport {
   profile: { profileId: string; version: string };
   verified: boolean;
   complete: boolean;
+  /** True only when a verified external anchor is bound to the checkpoint and release digest. */
+  truncationResistant: boolean;
+  anchor: AnchorSummary;
+  deployment?: DeploymentSummary;
+  rollback?: RollbackSummary;
   legal_conformance: typeof LEGAL_CONFORMANCE;
   checkedAt: string;
   trustedTime: false;
@@ -94,12 +148,24 @@ export interface ReleaseVerifyOptions {
   now?: string | Date;
   /** Maximum allowed future skew for dossier timestamps in milliseconds (default 120000). */
   maxFutureSkewMs?: number;
+  /** External anchor (`evidence.anchor/1`) supplied separately from the dossier package. */
+  anchor?: unknown;
+  /** Path of the anchor file; an anchor inside `dossierDir` is not detached. */
+  anchorPath?: string;
+  /** Deployed-instance receipt (`evidence.deployment/1`) verified against the release digest. */
+  deployment?: unknown;
+  /** Rollback/kill receipt (`evidence.rollback/1`) verified against the release digest. */
+  rollback?: unknown;
+  /** Optional maximum anchor age in milliseconds relative to the verification clock. */
+  maxAnchorAgeMs?: number;
 }
 
 const LIMITATIONS = [
   "Offline verification checks artifact integrity and profile completeness only; it does not establish legal conformance, certification, factual truth, or that a deployed control works.",
   "Verification time is caller-supplied or the local system clock; it is not independently trusted time.",
   "A valid signature proves integrity and key possession, not that the release is safe or approved by an authorized person.",
+  "Truncation resistance is established only when a verified external anchor is bound to the chain checkpoint and release digest; a standalone checkpoint is not truncation-resistant.",
+  "Deployment and rollback receipts bind signer identities as signed fields; they do not prove the signer was authorized for the role (authority/role lifecycle is separate).",
 ] as const;
 
 type ReadResult = { ok: true; data: Buffer } | { ok: false; error: string };
@@ -189,26 +255,6 @@ class PackageReader {
   }
 }
 
-class CheckCollector {
-  readonly items: ReleaseCheck[] = [];
-
-  add(id: string, category: ReleaseCheckCategory, passed: boolean, detail: string): void {
-    this.items.push({ id, category, result: passed ? "PASS" : "FAIL", detail });
-  }
-
-  pass(id: string, detail: string, category: ReleaseCheckCategory = "integrity"): void {
-    this.items.push({ id, category, result: "PASS", detail });
-  }
-
-  fail(id: string, detail: string, category: ReleaseCheckCategory = "integrity"): void {
-    this.items.push({ id, category, result: "FAIL", detail });
-  }
-
-  warn(id: string, detail: string): void {
-    this.items.push({ id, category: "integrity", result: "WARN", detail });
-  }
-}
-
 interface ClauseOutcome {
   status: "satisfied" | "missing" | "unknown" | "not_applicable";
   detail: string;
@@ -217,31 +263,6 @@ interface ClauseOutcome {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function resolveNow(now: string | Date | undefined): number {
-  if (now === undefined) return Date.now();
-  if (now instanceof Date) {
-    const ms = now.getTime();
-    if (!Number.isFinite(ms)) throw new ReleaseInputError("invalid verification time");
-    return ms;
-  }
-  const micros = parseTimestampMicros(now);
-  if (micros === null) {
-    throw new ReleaseInputError("verification time must be an RFC 3339 timestamp");
-  }
-  return Math.floor(micros / 1000);
-}
-
-function decodeBase64UrlSignature(value: string): Buffer | null {
-  if (!/^[A-Za-z0-9_-]+$/.test(value)) return null;
-  const bytes = Buffer.from(value, "base64url");
-  if (bytes.length !== 64 || bytes.toString("base64url") !== value) return null;
-  return bytes;
-}
-
-function timestampMs(value: string): number {
-  return Math.floor((parseTimestampMicros(value) ?? 0) / 1000);
 }
 
 /**
@@ -267,7 +288,7 @@ export async function verifyReleaseDossier(
   ) {
     throw new ReleaseInputError("dossierDir is required");
   }
-  const nowMs = resolveNow(options.now);
+  const nowMs = resolveVerificationNow(options.now);
   const nowMicros = nowMs * 1000;
   const maxFutureSkewMs = options.maxFutureSkewMs ?? 120_000;
   const reader = new PackageReader(options.dossierDir);
@@ -604,6 +625,8 @@ export async function verifyReleaseDossier(
 
   // --- chain / checkpoint -------------------------------------------------
   let chainOk = false;
+  let parsedCheckpoint: unknown = null;
+  let parsedReceipts: unknown[] | null = null;
   if (dossier.chain && ledgerResult?.ok && checkpointResult?.ok) {
     let receipts: unknown[] | null = null;
     try {
@@ -617,6 +640,8 @@ export async function verifyReleaseDossier(
     } catch {
       checks.fail("chain.checkpoint_parse", "checkpoint is not valid JSON");
     }
+    parsedCheckpoint = checkpoint;
+    parsedReceipts = receipts;
     if (receipts !== null && checkpoint !== null) {
       if (receipts.length === 0) {
         checks.fail("chain.ledger", "ledger has no receipts");
@@ -695,6 +720,100 @@ export async function verifyReleaseDossier(
       );
       chainOk = checkpointOk && receiptsOk;
     }
+  }
+
+  // --- G3: external anchor, deployed-instance and rollback receipts ------
+  let anchorSummary: AnchorSummary = { supplied: false, verified: false, trustedTime: false };
+  let truncationResistant = false;
+  if (options.anchor !== undefined) {
+    const anchor = parseEvidenceAnchor(options.anchor);
+    const anchorOutcome = collectAnchorChecks(
+      anchor,
+      trustStore,
+      { nowMs, maxFutureSkewMs },
+      {
+        expectedReleaseDigest: releaseDigest,
+        expectedReleaseId: dossier.releaseId,
+        checkpoint: parsedCheckpoint,
+        ledgerReceipts: parsedReceipts,
+        maxAnchorAgeMs: options.maxAnchorAgeMs,
+        anchorPath: options.anchorPath,
+        dossierDir: options.dossierDir,
+      },
+      checks,
+      "anchor.",
+    );
+    truncationResistant = anchorOutcome.truncationResistant;
+    anchorSummary = {
+      supplied: true,
+      verified: anchorOutcome.verified,
+      anchorId: anchor.anchorId,
+      location: anchor.location,
+      issuedAt: anchor.issuedAt,
+      coversCount: anchor.checkpoint.count,
+      trustedTime: false,
+    };
+  } else {
+    checks.warn(
+      "anchor.absent",
+      "no external anchor supplied; truncation resistance beyond the checkpoint is not established",
+    );
+  }
+
+  let parsedDeployment: ReturnType<typeof parseDeploymentReceipt> | null = null;
+  let deploymentSummary: DeploymentSummary | undefined;
+  if (options.deployment !== undefined) {
+    parsedDeployment = parseDeploymentReceipt(options.deployment);
+    const deploymentOutcome = collectDeploymentChecks(
+      parsedDeployment,
+      trustStore,
+      { nowMs, maxFutureSkewMs },
+      { expectedReleaseDigest: releaseDigest, expectedReleaseId: dossier.releaseId },
+      checks,
+      "deployment.",
+    );
+    deploymentSummary = {
+      receiptId: parsedDeployment.receiptId,
+      verified: deploymentOutcome.verified,
+      observed: deploymentOutcome.observed,
+      deployed: deploymentOutcome.deployed,
+      status: parsedDeployment.result.status,
+      instanceId: parsedDeployment.instance.instanceId,
+      environment: parsedDeployment.instance.environment,
+      configDigest: parsedDeployment.instance.configDigest,
+      endpoints: [...parsedDeployment.instance.endpoints],
+      releaseDigest: parsedDeployment.release.releaseDigest,
+    };
+  }
+
+  let rollbackSummary: RollbackSummary | undefined;
+  if (options.rollback !== undefined) {
+    const rollback = parseRollbackReceipt(options.rollback);
+    const rollbackOutcome = collectRollbackChecks(
+      rollback,
+      trustStore,
+      { nowMs, maxFutureSkewMs },
+      {
+        expectedReleaseDigest: releaseDigest,
+        expectedReleaseId: dossier.releaseId,
+        expectedDeploymentReceiptDigest: parsedDeployment
+          ? deploymentReceiptDigest(parsedDeployment)
+          : undefined,
+      },
+      checks,
+      "rollback.",
+    );
+    rollbackSummary = {
+      receiptId: rollback.receiptId,
+      action: rollback.action,
+      verified: rollbackOutcome.verified,
+      observed: rollbackOutcome.observed,
+      succeeded: rollbackOutcome.succeeded,
+      status: rollback.result.status,
+      instanceId: rollback.instance.instanceId,
+      environment: rollback.instance.environment,
+      releaseDigest: rollback.release.releaseDigest,
+    };
   }
 
   // --- profile expected bindings -----------------------------------------
@@ -841,6 +960,77 @@ export async function verifyReleaseDossier(
         return chainOk
           ? { status: "satisfied", detail: "ledger and checkpoint verified" }
           : { status: "missing", detail: "chain/checkpoint verification failed" };
+      case "chain.anchor":
+        if (options.anchor === undefined) {
+          return {
+            status: "missing",
+            detail: "no external anchor supplied; truncation resistance is not established",
+          };
+        }
+        return truncationResistant
+          ? {
+              status: "satisfied",
+              detail: "external anchor verified and bound to the chain checkpoint and release digest",
+            }
+          : { status: "missing", detail: "external anchor failed verification" };
+      case "deployment.instance":
+        if (!deploymentSummary) {
+          return { status: "missing", detail: "no deployed-instance receipt supplied" };
+        }
+        return deploymentSummary.verified
+          ? {
+              status: "satisfied",
+              detail: `deployment receipt ${deploymentSummary.receiptId} binds instance ${deploymentSummary.instanceId} in ${deploymentSummary.environment}`,
+            }
+          : { status: "missing", detail: "deployed-instance receipt failed verification" };
+      case "deployment.observed": {
+        if (!deploymentSummary) {
+          return { status: "missing", detail: "no deployed-instance receipt supplied" };
+        }
+        if (!deploymentSummary.verified) {
+          return { status: "missing", detail: "deployed-instance receipt failed verification" };
+        }
+        if (deploymentSummary.status === "PENDING") {
+          return { status: "unknown", detail: "deployment result is PENDING; not observed" };
+        }
+        if (!deploymentSummary.deployed) {
+          return {
+            status: "missing",
+            detail:
+              deploymentSummary.status === "FAILED"
+                ? "deployment observed result is FAILED"
+                : "deployment observation is invalid",
+          };
+        }
+        return { status: "satisfied", detail: "deployment observed result is SUCCEEDED" };
+      }
+      case "rollback.observed": {
+        if (!rollbackSummary) {
+          return { status: "missing", detail: "no rollback/safe-stop receipt supplied" };
+        }
+        if (!rollbackSummary.verified) {
+          return { status: "missing", detail: "rollback/safe-stop receipt failed verification" };
+        }
+        if (rollbackSummary.status === "PENDING") {
+          return {
+            status: "unknown",
+            detail: `${rollbackSummary.action} result is PENDING; not observed`,
+          };
+        }
+        if (!rollbackSummary.succeeded) {
+          return {
+            status: "missing",
+            detail:
+              rollbackSummary.status === "FAILED"
+                ? `${rollbackSummary.action} observed result is FAILED`
+                : `${rollbackSummary.action} observation is invalid`,
+          };
+        }
+        return {
+          status: "satisfied",
+          detail: `${rollbackSummary.action} observed result is SUCCEEDED on instance ${rollbackSummary.instanceId}`,
+        };
+      }
       default:
         return { status: "missing", detail: `unsupported clause id and no declaration: ${id}` };
     }
@@ -974,9 +1164,16 @@ export async function verifyReleaseDossier(
   const integrityFailed = checks.items.some(
     (check) => check.category === "integrity" && check.result === "FAIL",
   );
+  const completenessFailed = checks.items.some(
+    (check) => check.category === "completeness" && check.result === "FAIL",
+  );
   const verified = !integrityFailed;
   const complete =
-    verified && missing.length === 0 && unknown.length === 0 && missingArtifacts.length === 0;
+    verified &&
+    !completenessFailed &&
+    missing.length === 0 &&
+    unknown.length === 0 &&
+    missingArtifacts.length === 0;
   const errors = checks.items
     .filter((check) => check.result === "FAIL")
     .map((check) => `${check.id}: ${check.detail}`);
@@ -995,6 +1192,10 @@ export async function verifyReleaseDossier(
     profile: { profileId: profile.profileId, version: profile.version },
     verified,
     complete,
+    truncationResistant,
+    anchor: anchorSummary,
+    ...(deploymentSummary ? { deployment: deploymentSummary } : {}),
+    ...(rollbackSummary ? { rollback: rollbackSummary } : {}),
     legal_conformance: LEGAL_CONFORMANCE,
     checkedAt: new Date(nowMs).toISOString(),
     trustedTime: false,
@@ -1044,6 +1245,22 @@ export function renderReleaseReportText(report: ReleaseVerificationReport): stri
     `Profile: ${escapeReleaseReportText(report.profile.profileId)} v${escapeReleaseReportText(report.profile.version)}`,
     `Verified: ${report.verified ? "true" : "false"}`,
     `Complete: ${report.complete ? "true" : "false"}`,
+    `Truncation resistant: ${report.truncationResistant ? "true" : "false"}`,
+    `Anchor: ${
+      report.anchor.supplied
+        ? `${escapeReleaseReportText(report.anchor.anchorId ?? "(unnamed)")} at ${escapeReleaseReportText(report.anchor.location ?? "(unknown)")}, verified: ${report.anchor.verified ? "true" : "false"}`
+        : "not supplied"
+    }`,
+    ...(report.deployment
+      ? [
+          `Deployment: ${escapeReleaseReportText(report.deployment.receiptId)} instance ${escapeReleaseReportText(report.deployment.instanceId)} status ${report.deployment.status} verified: ${report.deployment.verified ? "true" : "false"}, deployed: ${report.deployment.deployed ? "true" : "false"}`,
+        ]
+      : []),
+    ...(report.rollback
+      ? [
+          `Rollback: ${escapeReleaseReportText(report.rollback.receiptId)} action ${report.rollback.action} instance ${escapeReleaseReportText(report.rollback.instanceId)} status ${report.rollback.status} verified: ${report.rollback.verified ? "true" : "false"}, observed: ${report.rollback.observed ? "true" : "false"}, succeeded: ${report.rollback.succeeded ? "true" : "false"}`,
+        ]
+      : []),
     `Legal conformance: ${report.legal_conformance}`,
     `Checked at: ${escapeReleaseReportText(report.checkedAt)} (trustedTime: ${report.trustedTime ? "true" : "false"})`,
     "",

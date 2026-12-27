@@ -158,6 +158,24 @@ the divergences are documented limitations, not silent gaps.
   signed checkpoint; it does not grant permission or prove legal conformance.
   Docs: `docs/evidence-release-dossier.md`.
 
+## 8. Trace-Safety G3 receipts and external anchor
+
+- Code: `src/evidence/deployment-receipt.ts`; folded into the dossier
+  verifier in `src/evidence/release-verify.ts`.
+- Records: `evidence.deployment/1` (release digest + instance/environment/
+  config digest/endpoints + observed deployment result), `evidence.rollback/1`
+  (observed rollback or safe-stop result linked to the release and optionally
+  to the deployment receipt digest) and `evidence.anchor/1` (signed external
+  anchor of the chain checkpoint head and release digest).
+- Verification: Ed25519 over RFC 8785 canonical JSON, trust-store key validity
+  at the verification time, clock-skew checks, observed-result predicates
+  (`observed`/`deployed`, `observed`/`succeeded`), anchor binding/truncation/
+  staleness/detachment. `legal_conformance` stays `NOT_ASSESSED`,
+  `trustedTime` stays `false`; a claimed qualified time source fails closed.
+- vs canonical: these are envelopes over the release dossier and its chain,
+  not replacement receipts; they do not prove authorized authority (G2) or
+  legal conformance. Docs: `docs/evidence-trace-safety-g3.md`.
+
 ## Known limitations (accepted, documented)
 
 1. Four verdict vocabularies coexist (`DENY` canonical, `REFUSE` in the

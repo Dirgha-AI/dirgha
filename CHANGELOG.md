@@ -4,6 +4,37 @@
 
 ### Added
 
+- **Trace-Safety G3: deployed-instance receipt, rollback/kill receipt and signed externally anchored head.**
+  `src/evidence/deployment-receipt.ts` adds three Ed25519-signed envelopes
+  over RFC 8785 canonical JSON: `evidence.deployment/1` binds the exact
+  release dossier digest to the environment, configuration digest, instance
+  id and endpoint identifiers plus the observed deployment result
+  (`SUCCEEDED`, `FAILED` or `PENDING`); `evidence.rollback/1` records an
+  observed rollback or safe-stop (kill) result linked to the release and
+  optionally to the deployment receipt digest, with `observed` and
+  `succeeded` predicates that never treat `PENDING` or `FAILED` as success;
+  and `evidence.anchor/1` is a separately supplied external anchor of the
+  chain checkpoint head (count, head/chain digests, checkpoint digest) and
+  release digest, signed by a distinct anchor-authority key in the fixtures.
+  `src/evidence/release-verify.ts` folds optional `--anchor`, `--deployment`
+  and `--rollback` inputs into the `evidence.release-verification/1` report
+  (`truncationResistant`, `anchor`, `deployment`, `rollback`, and the
+  `chain.anchor`, `deployment.instance`, `deployment.observed` and
+  `rollback.observed` clauses): a ledger and checkpoint truncated and
+  re-signed together fail against the external anchor with `complete=false`;
+  a missing anchor is reported as not truncation-resistant; a stale anchor
+  (predating the checkpoint or older than `maxAnchorAgeMs`), an anchor stored
+  inside the dossier package, a wrong release digest, a missing instance id,
+  a tampered envelope and a claimed trusted time source all fail closed.
+  `legal_conformance` stays `NOT_ASSESSED` and `trustedTime` stays `false`.
+  `dirgha evidence verify` gains `--anchor`, `--deployment` and `--rollback`
+  (exit 0 verified and complete, 1 verification or completeness failure, 2
+  invalid input). Deterministic fixtures live under
+  `src/evidence/fixtures/trace-safety-g3/`; tests are in
+  `src/evidence/__tests__/deployment-receipt.test.ts` and
+  `src/cli/subcommands/__tests__/evidence-g3.test.ts`; docs are in
+  `docs/evidence-trace-safety-g3.md`.
+
 - **`evidence.release/1` signed release dossier and profile-driven offline completeness verifier.**
   `src/evidence/release-dossier.ts` defines the `evidence.release/1` envelope
   binding the exact source review diff and commit, build provenance and image

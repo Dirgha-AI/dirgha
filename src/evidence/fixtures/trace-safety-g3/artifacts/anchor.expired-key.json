@@ -1,0 +1,31 @@
+{
+  "schema": "evidence.anchor/1",
+  "anchorId": "anchor-fixture-2026-12-26",
+  "location": "customer-controlled-store://fixture/anchor",
+  "release": {
+    "releaseId": "rel-fixture-2026-12-26",
+    "releaseDigest": "sha256:13a36ee4dc3b9b3d586e4c9a8020f0d4f738a69257066531eac6001ab08b7c5a"
+  },
+  "checkpoint": {
+    "count": 2,
+    "headDigest": "sha256:8ac23de87a6a6610cf13ff36881cc3a3bee9ad6cd321cb24c41eb0f17d75777d",
+    "chainDigest": "sha256:f519ef6d159e6c76d4eadcd0c9111ccf8d60ecc9b754bc49191c508e67a25717",
+    "createdAt": "2026-12-26T21:00:00Z",
+    "checkpointDigest": "sha256:fc4dcd5559baa3edf7ba737b89e8ab8f698c7a698015f1daa4e92f15d719eee9"
+  },
+  "issuedAt": "2026-12-26T21:05:00Z",
+  "timeSource": {
+    "id": "fixture-external-log",
+    "kind": "external-log",
+    "trusted": false
+  },
+  "signer": {
+    "identity": "fixture-anchor-authority@example.test",
+    "keyId": "anchor-authority-2026"
+  },
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "release-signer-2025",
+    "value": "CzvrBYD6UnJVonr3zLX9J2BPXpFwgtB5LQUaoeMBzo3vKZ0poUPn1AsmIsOHfCAU6BOFiEjlCNBVpSeFobwYBQ"
+  }
+}
