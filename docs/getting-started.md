@@ -15,46 +15,46 @@ npm run build:native      # optional: the Rust kernel
 node bin/dirgha.mjs doctor
 ```
 
-In a terminal, `doctor` prints a short readable summary:
+In a terminal, `doctor` prints one plain verdict, then what matters — model
+provider, policy gate, tools and workspace — with the exact one-line fix for
+anything missing or broken:
 
 ```text
-Dirgha doctor
+Ready — Dirgha is set up and you can start working.
 
-  STATUS     READY
-  DIAGNOSIS  TypeScript CLI is built and ready and the portable WASM gate passes; the optional native Rust kernel is not built, so native-only verbs refuse to run. Run: npm run build:native (requires Rust: https://rustup.rs)
+  Model provider  OpenRouter connected
+  Policy gate     On
+  Tools           Available
+  Workspace       Ready
 
-  CHECKS
-    PASS      coding_cli        dist/cli/main.js is built
-    PASS      lokahi_wasm_gate  50/50 red-team PASS, C ABI verified
-    OPTIONAL  rust_native_host  optional, not built; native-only verbs refuse to run
-                                fix: Run: npm run build:native (requires Rust: https://rustup.rs)
-
-  NEXT STEPS
-    1. Run the offline proof with no build step: dirgha demo
-    2. Add a provider key, then start a session: dirgha keys set OPENROUTER_API_KEY <key> && dirgha
-
-  Machine-readable report: dirgha doctor --json
+Next: dirgha
 ```
 
-`status` is `HEALTHY` (CLI, gate and native kernel), `READY` (CLI and gate; the
-native kernel is optional) or `DEGRADED`, and the `diagnosis` line says which
-core check decided it. Read `checks` when anything is wrong: each entry has an
-`id`, a `status` (`PASS`, `FAIL`, or `OPTIONAL` for the native kernel), a
-`detail`, and a `remediation` naming the exact command that fixes it — shown as
-`fix:` and omitted when there is nothing to fix. `next_steps` carries the same
-advice as a short list. `DEGRADED` exits `1`; `READY` and `HEALTHY` exit `0`.
+The first line is one of `Ready`, `Ready, with N thing(s) to fix` or `Not ready`,
+followed by one sentence saying what it means. Each of the four lines says what
+is set up, or what is missing and the command that fixes it (for example
+`No model provider connected — run: dirgha keys set OPENROUTER_API_KEY <key>`).
+`Workspace` is `Ready` when `~/.dirgha` is writable, there is at least 100 MB
+free and the current folder is inside a git repository; otherwise the line
+names the fix (for example `git init`). `Ready` and `Ready, with N things to
+fix` exit `0`; `Not ready` exits `1`.
+
+`dirgha doctor --verbose` adds a `Details` section with the internal fields:
+package and platform, Node version, the policy gate's red-team result and size,
+the optional native Rust host, subcommand and tool counts, and the raw check
+list.
 
 Scripts, CI and agents get the JSON report instead: `dirgha doctor --json` wraps
 it in `{ok,data}`, and any piped stdout (no TTY) prints the same report as plain
 JSON with no flags. The human summary is only for a person at a terminal.
 
 `dirgha doctor --v1` (the extended diagnostic suite) and `dirgha doctor --strict`
-in a stack directory run the TypeScript doctor, which prints the same four
-sections — `STATUS`, `DIAGNOSIS`, `CHECKS` with `fix:` lines, `NEXT STEPS` —
-with one line per environment check (`node`, `git`, provider auth, stores,
-stack checks). There each check has a `name` (`id` in the launcher report), a
-status of `PASS`, `WARN` or `FAIL`, and a `detail`; `--json` there keeps its
-envelope unchanged (`checks[]` of `{name,status,detail}`) and gains no fields.
+in a stack directory run the TypeScript doctor, which prints the same verdict
+and four groups; `--verbose` (implied by `--v1`) lists every environment check
+(`node`, `git`, provider auth, stores, stack checks) with its status and detail.
+There each check has a `name` (`id` in the launcher report), a status of `PASS`,
+`WARN` or `FAIL`, and a `detail`; `--json` there keeps its envelope unchanged
+(`checks[]` of `{name,status,detail}`) and gains no fields.
 
 To call it as `dirgha` from anywhere, run `npm link` in the repo. (This replaces a global `@dirgha/code` 1.x install.)
 

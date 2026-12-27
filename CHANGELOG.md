@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`dirgha doctor` now prints one plain verdict and four lines a person can act on.**
+  On a terminal the summary opens with `Ready`, `Ready, with N thing(s) to fix`
+  or `Not ready` and one sentence saying what it means, then groups what
+  matters under model provider, policy gate, tools and workspace. Anything
+  missing or broken carries the exact one-line fix (for example
+  `No model provider connected — run: dirgha keys set OPENROUTER_API_KEY <key>`),
+  and the next command is named once. Internal detail — platform, Node
+  version, WASM gate size and 50/50 red-team result, subcommand and tool
+  counts, the optional native Rust host — moved behind `--verbose`; the
+  default output no longer prints a "not built" line for the optional host.
+  `--json` is unchanged (same report, same `{ok,data}` envelope, same key
+  order), and a piped stdout still prints JSON without a flag. `Ready` and
+  `Ready, with N things to fix` exit 0; `Not ready` exits 1. The extended
+  `--v1` / `--strict` doctor prints the same verdict and four groups, with
+  every raw check behind `--verbose` (implied by `--v1`), and its `--json`
+  envelope is unchanged; it recognises every provider `dirgha keys set`
+  accepts (env, `keys.json`, `keypool.json`), not only the five it probes.
+  `checkMemoryStore` now probes writability with an explicit policy instead
+  of failing on the default memory-write opt-in, and sweeps a leftover bare
+  `doctor-probe` entry.
+  Tests: `bin/dirgha.test.mjs` (snapshot tests for ready, warning, not-ready
+  and verbose states; TTY and `--json` contract) and
+  `src/cli/subcommands/__tests__/doctor-human.test.ts` (same four states for
+  the extended doctor). Docs: `docs/getting-started.md`, `docs/support.md`,
+  `docs/windows-installation.md`, `docs/local-models.md`,
+  `docs/product/AGENT-GUIDE.md`, `docs/AGENT-INTEGRATION.md`.
+
 ### Security
 
 - **Open-source security audit fixes: control-plane Host header crash, Helm
@@ -124,6 +153,28 @@
   `src/tui/ink/components/__tests__/model-picker.integration.test.ts`,
   `src/__tests__/model-picker.test.ts`.
 
+- **Desktop: one-click local model setup (hardware check, runtime detection,
+  download, default model).** The Models settings page now opens with a
+  "Run a model on this computer" card. Native Tauri commands
+  (`desktop/src-tauri/src/local_models.rs`) report RAM, cores and GPU
+  (`local_hardware`), probe Ollama on `127.0.0.1:11434`, llama.cpp on `:8080`
+  and LM Studio on `:1234` (`local_runtime_probe`), stream an Ollama model
+  pull with progress and cancellation (`local_model_pull`,
+  `local_model_pull_cancel`) and open the allowlisted Ollama / llama.cpp
+  install pages (`local_open_install_page`). The webview cannot call loopback
+  itself (Ollama's default origins exclude the Tauri origin), so the probes
+  and the download run in the native process.
+  `desktop/src/features/localModels/` picks the strongest model that fits the
+  machine's memory budget (`recommendLocalModel`), offers every fitting model
+  as an alternative, saves the connection through `provider/upsert`, verifies
+  it with `provider/test` and makes it the default agent model. When Ollama is
+  missing or stopped, when llama.cpp / LM Studio is already serving, or when
+  the machine is below the smallest model, the card says so and offers the
+  matching next step (install page, `ollama serve`, connect, or a cloud key).
+  Also fixes `desktop/scripts/measure-sidecar-start.mjs`: `nowMs()` returned
+  seconds instead of milliseconds, so the 20 Dec evidence reported "0.9 ms"
+  for a ~960 ms spawn-to-initialize; the clock is now pinned by
+  `desktop/scripts/sidecar-start.check.mjs`.
 - **Standalone `dirgha` executable: one file to install on Windows, macOS and Linux.**
   `scripts/build-standalone.mjs` builds a Node Single Executable Application
   (`scripts/sea-launcher.cjs` plus a gzipped tar of the `npm pack` contents and

@@ -26,7 +26,7 @@ One-command install, then two verifications:
 # bash
 npm install -g @dirgha/code
 dirgha demo     # zero-key offline proof — no account or API key needed
-dirgha doctor   # exits 0 when the CLI and gate are healthy
+dirgha doctor   # exits 0 when ready; add --json for the machine report
 ```
 
 ```powershell
