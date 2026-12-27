@@ -305,6 +305,41 @@ the divergences are documented limitations, not silent gaps.
   not replace the canonical receipt or prove legal conformance.
   Docs: `docs/evidence-trace-safety-g9.md`.
 
+## 13. Trace-Safety G12 CRA vulnerability intake, support period and Art. 14 report pack
+
+- Code: `src/evidence/vulnerability.ts` (support-period, vulnerability-report,
+  security-advisory and CRA report-pack schemas, lifecycle helpers, deadline
+  projection onto the G4 engine, escaping and rendering) and
+  `src/evidence/vulnerability-verify.ts` (offline verifier and text
+  rendering).
+- Records: `evidence.support-period/1` (product, support start/end, update
+  channel, end-of-support notice, owner), `evidence.vulnerability-report/1`
+  (release dossier binding, reporter channel, affected version range,
+  severity, exploitation status, owner, acknowledgment, timestamps,
+  remediation, customer evidence refs, evidence refs, unknowns and support
+  snapshot), `evidence.security-advisory/1` (escaped text/HTML advisory,
+  affected versions, fixed version, workaround, severity, publication state,
+  optional justified not-affected statement) and `evidence.cra-report-pack/1`
+  (early-warning, 72h and final drafts, always `DRAFT` and
+  `externalFiling: false`).
+- Deadlines: `computeVulnerabilityDeadlines` reuses the G4
+  `computeIncidentDeadlines` engine for CRA Art. 14(2) (24h/72h, 14-day final
+  after a corrective or mitigating measure is available) and Art. 14(4)
+  (24h/72h, one-month final after the 72h incident notification); Art. 14(2)
+  clocks are `NOT_APPLICABLE` unless the vulnerability is actively exploited.
+- Verification: Ed25519 over RFC 8785 canonical JSON, trust-store key
+  validity at verification time (or signing time with a historical resolver),
+  support-period binding and flagging, advisory binding/rendering/not-affected
+  evidence, report-pack field derivation, unknown preservation, escaped draft
+  text/HTML and deadline binding. `legal_conformance` stays `NOT_ASSESSED`,
+  `externalFiling` stays `false` and `trustedTime` stays `false`; no network
+  calls, no automatic filing and no public disclosure.
+- vs canonical: the vulnerability report, support period, advisory and CRA
+  report pack are parallel records that reference canonical receipts, release
+  dossiers and G3 receipts by digest; they do not replace the canonical
+  receipt or prove legal conformance. Docs:
+  `docs/evidence-trace-safety-g12.md`.
+
 ## Known limitations (accepted, documented)
 
 1. Four verdict vocabularies coexist (`DENY` canonical, `REFUSE` in the
