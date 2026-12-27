@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`dirgha doctor` now prints one plain verdict and four lines a person can act on.**
+  On a terminal the summary opens with `Ready`, `Ready, with N thing(s) to fix`
+  or `Not ready` and one sentence saying what it means, then groups what
+  matters under model provider, policy gate, tools and workspace. Anything
+  missing or broken carries the exact one-line fix (for example
+  `No model provider connected — run: dirgha keys set OPENROUTER_API_KEY <key>`),
+  and the next command is named once. Internal detail — platform, Node
+  version, WASM gate size and 50/50 red-team result, subcommand and tool
+  counts, the optional native Rust host — moved behind `--verbose`; the
+  default output no longer prints a "not built" line for the optional host.
+  `--json` is unchanged (same report, same `{ok,data}` envelope, same key
+  order), and a piped stdout still prints JSON without a flag. `Ready` and
+  `Ready, with N things to fix` exit 0; `Not ready` exits 1. The extended
+  `--v1` / `--strict` doctor prints the same verdict and four groups, with
+  every raw check behind `--verbose` (implied by `--v1`), and its `--json`
+  envelope is unchanged; it recognises every provider `dirgha keys set`
+  accepts (env, `keys.json`, `keypool.json`), not only the five it probes.
+  `checkMemoryStore` now probes writability with an explicit policy instead
+  of failing on the default memory-write opt-in, and sweeps a leftover bare
+  `doctor-probe` entry.
+  Tests: `bin/dirgha.test.mjs` (snapshot tests for ready, warning, not-ready
+  and verbose states; TTY and `--json` contract) and
+  `src/cli/subcommands/__tests__/doctor-human.test.ts` (same four states for
+  the extended doctor). Docs: `docs/getting-started.md`, `docs/support.md`,
+  `docs/windows-installation.md`, `docs/local-models.md`,
+  `docs/product/AGENT-GUIDE.md`, `docs/AGENT-INTEGRATION.md`.
+
 ### Security
 
 - **Open-source security audit fixes: control-plane Host header crash, Helm

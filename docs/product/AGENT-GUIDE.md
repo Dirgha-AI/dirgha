@@ -46,7 +46,7 @@ records digest-bound approvals, and writes receipts that verify offline.
 | [`desktop/src/generated/app-server.ts`](../../desktop/src/generated/app-server.ts) | Typed desktop RPC (generated from [`protocol/app-server.schema.json`](../../protocol/app-server.schema.json); do not edit) |
 | `https://dirgha.ai/llms.txt` | Compact public index (repo mirror: `llms.txt`) |
 | `dirgha modules --json` | Module inventory as one JSON envelope ([`MODULES.md`](../MODULES.md)) |
-| `dirgha doctor` | Local environment report; exits 0 when CLI and gate are healthy |
+| `dirgha doctor` | Check that Dirgha is ready (model provider, policy gate, tools, workspace); exits 0 when ready |
 | `dirgha demo` | Zero-key offline proof: signs a receipt, verifies it, rejects a tampered copy |
 
 Start clean:
