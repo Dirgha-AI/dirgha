@@ -4306,6 +4306,18 @@ Mobile observability and Android GA gates (M11).
   - Docs: `docs/lab/PROTOCOLS.md`.
 
 
+## [2.2.9] - 2026-12-27
+
+Desktop preview build `desktop-preview-v2.2.9` (unsigned preview). The train
+version is bumped to 2.2.9 so the desktop package, Tauri config, Cargo
+manifest and lockfiles stay aligned with the root release version; the
+desktop preview carries the merged fixes listed under `[Unreleased]` above
+(#522 telemetry consent dialog, #523 Windows npm CLI shim, #524 dictation
+settings UI, #509 one-click local model setup, #525 standalone `dirgha`
+executable, #527 `dirgha doctor` human output). No `v2.2.9` product tag or
+`@dirgha/code` npm publish is cut by this change; signed desktop installers
+still need a credentialed `desktop-v*` tag run.
+
 ## [2.2.8] - 2026-12-21
 
 Supersedes `v2.2.7`, which was tagged but whose publish workflow failed at
