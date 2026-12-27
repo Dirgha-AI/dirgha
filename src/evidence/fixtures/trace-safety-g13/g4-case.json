@@ -1,0 +1,166 @@
+{
+  "schema": "evidence.incident/1",
+  "incidentId": "INC-2026-12-27-001",
+  "createdAt": "2026-12-27T06:20:00Z",
+  "title": "AI Act serious incident case for AIINC-2026-12-27-001",
+  "summary": "Synthetic G4 incident case linked from the G13 AI incident record; classified as an AI Act serious incident.",
+  "release": {
+    "releaseId": "rel-fixture-2026-12-26",
+    "releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254"
+  },
+  "model": {
+    "modelId": "dirgha-fixture-model",
+    "version": "1.0.0",
+    "digest": "sha256:e6954ed9cce48114b2875996c433c4ada96795c4f7b5401b3ed7578086bbe242"
+  },
+  "environment": {
+    "name": "fixture-prod",
+    "instanceId": "inst-fixture-prod-01",
+    "region": "eu-central-1"
+  },
+  "trigger": {
+    "kind": "report",
+    "source": "applicant-complaint",
+    "occurredAt": "2026-12-27T06:00:00Z",
+    "detectedAt": "2026-12-27T06:05:00Z",
+    "awarenessAt": "2026-12-27T06:10:00Z",
+    "description": "Applicant complaint and monitoring alert linked the ranking anomaly to the affected release"
+  },
+  "owner": {
+    "identity": "ai-incident-owner@example.test",
+    "role": "incident_owner",
+    "keyId": "ai-g4-case-2026"
+  },
+  "evidenceRefs": [
+    {
+      "id": "ev-ai-log-export",
+      "kind": "log",
+      "digest": "sha256:0eec44c0751634fdc7d9c45864ea45843e8295e8d0335f8b67013e592d50a562",
+      "ref": "evidence/ai-log-export.json"
+    }
+  ],
+  "impact": {
+    "clientsAffected": null,
+    "clientsAffectedPercent": null,
+    "financialCounterpartsAffected": null,
+    "financialCounterpartsAffectedPercent": null,
+    "relevantClientsImpact": null,
+    "transactionsAffected": null,
+    "transactionsAffectedPercent": null,
+    "transactionsValue": null,
+    "impactNumbersEstimated": null,
+    "reputationalImpact": null,
+    "reputationalContext": null,
+    "durationHours": null,
+    "serviceDowntimeHours": null,
+    "durationIsEstimate": null,
+    "memberStatesAffected": null,
+    "geographicalSpreadDescription": null,
+    "dataLosses": {
+      "availability": null,
+      "authenticity": null,
+      "integrity": null,
+      "confidentiality": null,
+      "description": null
+    },
+    "criticalServicesAffected": null,
+    "criticalServicesDescription": null,
+    "incidentType": null,
+    "threatActorTechniques": null,
+    "affectedFunctionalAreas": null,
+    "affectedInfrastructure": null,
+    "affectedInfrastructureDescription": null,
+    "clientFinancialImpact": null,
+    "otherAuthorityReporting": null,
+    "indicatorsOfCompromise": null,
+    "economicImpact": {
+      "thresholdMet": null,
+      "grossCosts": null,
+      "currency": null,
+      "recoveries": null
+    },
+    "recurring": {
+      "isRecurring": null,
+      "occurrenceDates": null
+    }
+  },
+  "origin": {
+    "thirdPartyProvider": null,
+    "otherFinancialEntity": null,
+    "description": null
+  },
+  "continuity": {
+    "planActivated": null,
+    "description": null
+  },
+  "recovery": {
+    "recoveredAt": null,
+    "resolvedAt": null,
+    "rootCauseAddressedAt": null,
+    "resolutionSummary": null,
+    "temporaryMeasures": null,
+    "permanentResolutionDiffers": null,
+    "resolutionAuthorityInfo": null,
+    "remedyAvailableAt": null
+  },
+  "rootCause": {
+    "status": "UNKNOWN",
+    "summary": null,
+    "category": null,
+    "detail": null,
+    "determinedAt": null,
+    "evidenceRefs": []
+  },
+  "preventionActions": [],
+  "unknowns": [],
+  "notifications": [
+    {
+      "id": "notif-ai-act",
+      "regime": "AI_ACT",
+      "stage": "serious_incident_notification",
+      "submittedAt": "2026-12-27T09:30:00Z",
+      "recipient": "Market surveillance authority (fixture)",
+      "channel": "manual portal (fixture)",
+      "receiptRef": "evidence/authority-receipt.json",
+      "receiptDigest": "sha256:62b2f1fff26785f605de790c33a85ebe4a2cdccd762d241bd74a1183921ead7a"
+    }
+  ],
+  "classification": {
+    "status": "CLASSIFIED",
+    "severity": "MAJOR",
+    "regimes": {
+      "AI_ACT": {
+        "regime": "AI_ACT",
+        "applicable": true,
+        "status": "CLASSIFIED",
+        "rationale": "Serious incident under AI Act Art. 73(2): the high-risk system's output caused discriminatory ranking affecting applicants",
+        "classifiedBy": "ai-incident-owner@example.test",
+        "classifiedAt": "2026-12-27T07:00:00Z",
+        "severity": "MAJOR",
+        "aiActCategory": "SERIOUS_INCIDENT"
+      }
+    },
+    "history": [
+      {
+        "regime": "AI_ACT",
+        "applicable": true,
+        "status": "CLASSIFIED",
+        "rationale": "Serious incident under AI Act Art. 73(2): the high-risk system's output caused discriminatory ranking affecting applicants",
+        "classifiedBy": "ai-incident-owner@example.test",
+        "classifiedAt": "2026-12-27T07:00:00Z",
+        "severity": "MAJOR",
+        "aiActCategory": "SERIOUS_INCIDENT"
+      }
+    ]
+  },
+  "timelineHead": {
+    "count": 4,
+    "headDigest": "sha256:c0afa0fd76c263a2684c1f4b58fec3dbc5fba28e2edccba7aec3dff0f9957449",
+    "chainDigest": "sha256:e58b9f050b16e59d3f4c24e264fd09707ef9bacbaa12bdb1533a91ff48516044"
+  },
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "ai-g4-case-2026",
+    "value": "aukqTVcKtJk9Z3768rCdhhm8McTiNvbELmIP7K4k_0gCOaAJq87qo2jtP1TI3uRpYcbb_wFbi-BS4q172AmaCg"
+  }
+}

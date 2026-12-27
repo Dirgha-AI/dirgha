@@ -1,0 +1,141 @@
+{
+  "schema": "evidence.ai-incident/1",
+  "incidentId": "AIINC-2026-12-27-001",
+  "createdAt": "2026-12-27T06:20:00Z",
+  "recordedAt": "2026-12-27T06:25:00Z",
+  "title": "Hiring screener ranked protected-category applicants incorrectly",
+  "summary": "Synthetic serious-incident fixture: the affected model/policy release caused the hiring screener to down-rank applicants in a protected group; the provider opened an Art. 73 authority case.",
+  "role": {
+    "schema": "evidence.ai-role-classification/1",
+    "systemId": "sys-hiring-screener-01",
+    "systemName": "Hiring Screener (fixture)",
+    "intendedPurpose": "Automated ranking of job applicants for an employer's hiring decisions, placed on the market under the provider's own name",
+    "role": "PROVIDER",
+    "highRisk": true,
+    "highRiskBasis": "ANNEX_III",
+    "annexIIIArea": "employment",
+    "applicabilityDate": "2027-12-02",
+    "rationale": "Provider places a high-risk Annex III employment AI system on the market under its own name",
+    "assertedBy": "compliance-lead@example.test",
+    "assertedAt": "2026-12-20T09:00:00Z",
+    "signature": {
+      "alg": "Ed25519",
+      "kid": "ai-role-2026",
+      "value": "TX5WuMSx7S2B9DCWKztuRzyUMaNKXWwPbRKfkKivXSHZnJ2APn4MXiX9UIg-NUne0A6lwJn8p3Dl0V1YsNz_Cw"
+    }
+  },
+  "release": {
+    "releaseId": "rel-fixture-2026-12-26",
+    "releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254",
+    "deploymentId": "deploy-fixture-2026-12-26",
+    "environment": "fixture-prod",
+    "instanceId": "inst-fixture-prod-01",
+    "region": "eu-central-1"
+  },
+  "model": {
+    "modelId": "dirgha-fixture-model",
+    "version": "1.0.0",
+    "digest": "sha256:e6954ed9cce48114b2875996c433c4ada96795c4f7b5401b3ed7578086bbe242"
+  },
+  "policy": {
+    "policyId": "hiring-screening-policy",
+    "version": "2.3.0",
+    "digest": "sha256:e5f8b5273e2b1563b3be9cc5c00680b76b5a2c0a8139044d608a85481c481254"
+  },
+  "trigger": {
+    "kind": "report",
+    "source": "applicant-complaint",
+    "occurredAt": "2026-12-27T06:00:00Z",
+    "detectedAt": "2026-12-27T06:05:00Z",
+    "awarenessAt": "2026-12-27T06:10:00Z",
+    "description": "Applicant complaint and monitoring alert linked the ranking anomaly to the affected release"
+  },
+  "severity": {
+    "severity": "SERIOUS_INCIDENT",
+    "rationale": "Serious incident under AI Act Art. 73(2): the high-risk system's output caused discriminatory ranking affecting applicants",
+    "classifiedBy": "ai-incident-owner@example.test",
+    "classifiedAt": "2026-12-27T07:00:00Z"
+  },
+  "severityHistory": [
+    {
+      "severity": "SERIOUS_INCIDENT",
+      "rationale": "Serious incident under AI Act Art. 73(2): the high-risk system's output caused discriminatory ranking affecting applicants",
+      "classifiedBy": "ai-incident-owner@example.test",
+      "classifiedAt": "2026-12-27T07:00:00Z"
+    }
+  ],
+  "affectedPersons": {
+    "count": 412,
+    "categories": [
+      "job_applicants"
+    ],
+    "description": "412 applicants ranked by the affected release in Germany",
+    "vulnerableGroups": [],
+    "memberStates": [
+      "DE"
+    ]
+  },
+  "reporter": {
+    "identity": "ai-incident-owner@example.test",
+    "role": "incident_owner",
+    "organization": "Fixture Provider GmbH",
+    "email": "incident-owner@example.test",
+    "phone": null,
+    "keyId": "ai-incident-2026"
+  },
+  "correctiveMeasures": [
+    {
+      "id": "CM-1",
+      "type": "STOP",
+      "description": "Suspended the affected release and rolled back to the previous model/policy version",
+      "owner": "release-engineering@example.test",
+      "status": "DONE",
+      "dueAt": "2026-12-27T09:00:00Z",
+      "completedAt": "2026-12-27T08:30:00Z"
+    },
+    {
+      "id": "CM-2",
+      "type": "CORRECTION",
+      "description": "Re-scored affected applications with the corrected policy and notified the deployer",
+      "owner": "ai-incident-owner@example.test",
+      "status": "IN_PROGRESS",
+      "dueAt": "2027-01-10T00:00:00Z",
+      "completedAt": null
+    }
+  ],
+  "deployerContact": {
+    "name": "Fixture Deployer Contact",
+    "organization": "Fixture Bank AG",
+    "role": "AI deployment owner",
+    "email": "deployer.contact@example.test",
+    "phone": "+49 30 0000003"
+  },
+  "authorityCase": {
+    "reference": "MSA-AI-2026-0001",
+    "authority": "Market surveillance authority (fixture)",
+    "state": "FILED_BY_OWNER",
+    "openedAt": "2026-12-27T07:30:00Z",
+    "filedAt": "2026-12-27T09:30:00Z",
+    "receiptRef": "evidence/authority-receipt.json",
+    "receiptDigest": "sha256:62b2f1fff26785f605de790c33a85ebe4a2cdccd762d241bd74a1183921ead7a",
+    "note": "Filed manually by the accountable owner through the authority channel; no automatic filing."
+  },
+  "caseRef": {
+    "incidentId": "INC-2026-12-27-001",
+    "caseDigest": "sha256:6ed28a885398341387bd508c6a829a88cf78729c414e9bdefe90793a8a739551"
+  },
+  "logRefs": [
+    {
+      "id": "log-export-1",
+      "digest": "sha256:0eec44c0751634fdc7d9c45864ea45843e8295e8d0335f8b67013e592d50a562",
+      "ref": "evidence/ai-log-export.json",
+      "description": "Controlled AI log export with original and reissued Savvy/Dirgha receipts and model/policy version records"
+    }
+  ],
+  "unknowns": [],
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "ai-expired-2025",
+    "value": "2IrUeQ0t4hGFRl_jqTZDDXAf53Pq95Wx6hPB9Moe7uzsm_X0bN5br5724S9xO8eCdEgi-MFfskumLicKM4tICg"
+  }
+}

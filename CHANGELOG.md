@@ -116,6 +116,41 @@
   `docs/evidence-trace-safety-g12.md`. No automatic external filing, no
   public disclosure and no network calls.
 
+- **Trace-Safety G13: AI incident record, role classification per intended purpose, Art. 73 deadlines and logging/records adapter.**
+  `src/evidence/ai-incident.ts` adds `evidence.ai-role-classification/1`
+  (provider or deployer asserted per intended purpose, with high-risk basis,
+  Annex III area, applicability date, rationale and named asserter — not a
+  generic agent binary), `evidence.ai-incident/1` (exact release digest,
+  model version and policy version; record/time/trigger/severity/affected
+  persons; reporter; corrective measures; deployer contact; authority-case
+  reference and state; optional G4 case link and log export refs; explicit
+  unknowns), `evidence.ai-incident-draft/1` (AI Act serious-incident
+  notification draft, always `status: "DRAFT"`, `externalFiling: false`,
+  `legal_conformance: "NOT_ASSESSED"`, escaped text/HTML, unknowns preserved)
+  and `evidence.ai-log-record/1` / `evidence.ai-log-export/1` (lossless
+  Savvy signed-v1/legacy, Dirgha decision-receipt, model-version and
+  policy-version source preservation with required-field provenance;
+  controlled retention of at least six months for high-risk provider/deployer
+  logs under AI Act Arts. 19 and 26(6) with legal-hold-aware disposal status;
+  reissue persistence where prior revisions stay in the export and each
+  reissue supersedes the prior revision digest; hash-chained signed export).
+  `computeAiIncidentDeadlines` reuses the G4 deadline engine for AI Act
+  Art. 73(2)–(4): 15 days after awareness normally, 2 days for widespread
+  infringement or serious critical-infrastructure disruption, 10 days for
+  death. `src/evidence/ai-incident-verify.ts` adds offline verification
+  (`evidence.ai-incident-verification/1` and
+  `evidence.ai-log-verification/1`) with separate `verified` and `complete`,
+  missing required fields → incomplete, unknowns preserved, optional G4
+  case/timeline link, log export and draft checks, and `legal_conformance`
+  always `NOT_ASSESSED`. `dirgha evidence ai-incident
+  verify|deadlines|draft|role` and `dirgha evidence ai-log adapt|export|verify`
+  add the CLI. Deterministic fixtures live under
+  `src/evidence/fixtures/trace-safety-g13/`; tests are in
+  `src/evidence/__tests__/ai-incident.test.ts` and
+  `src/cli/subcommands/__tests__/evidence-g13.test.ts`; docs are in
+  `docs/evidence-trace-safety-g13.md`. No automatic external filing, no
+  network calls and no native source-signature verification (G6 owns that).
+
 - **Trace-Safety G4: incident case, append-only signed timeline, per-regime deadline engine and escaped DORA report pack drafts.**
   `src/evidence/incident.ts` adds `evidence.incident/1` (release/model/
   environment, trigger and awareness/detection/occurrence times, owner,

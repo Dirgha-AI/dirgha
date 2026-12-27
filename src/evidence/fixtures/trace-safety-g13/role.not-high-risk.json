@@ -1,0 +1,19 @@
+{
+  "schema": "evidence.ai-role-classification/1",
+  "systemId": "sys-support-assistant-02",
+  "systemName": "Support Assistant (fixture)",
+  "intendedPurpose": "Drafting internal support replies for human review",
+  "role": "PROVIDER",
+  "highRisk": false,
+  "highRiskBasis": "NOT_HIGH_RISK",
+  "annexIIIArea": null,
+  "applicabilityDate": null,
+  "rationale": "General-purpose assistant not intended for an Annex I or Annex III high-risk purpose",
+  "assertedBy": "compliance-lead@example.test",
+  "assertedAt": "2026-12-20T09:10:00Z",
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "ai-role-2026",
+    "value": "vNeOWxXk_RSIlT7L1W21ZHo7L3Pyz30mcdS_ki0WXCzEekZjIsrDXPN5XX1CuPbb3odfDPTmY6FOUGX1VYMdCw"
+  }
+}
