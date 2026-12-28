@@ -142,12 +142,12 @@ pin the image by digest (`scripts/cloud-smoke.sh` prints it).
 
 ```bash
 # Kubernetes (Helm, public chart) — pin the digest, create the referenced
-# Secrets (master key, database DSN) in the target namespace first:
+# Secrets (master key) in the target namespace first:
 helm install dirgha deploy/helm/dirgha \
   --namespace dirgha --create-namespace \
   --set image.digest=sha256:<digest>
 
-# Enterprise overlay (HA replicas, Postgres, OIDC + SCIM secret refs,
+# Enterprise overlay (non-HA: one replica on SQLite, OIDC + SCIM secret refs,
 # stricter NetworkPolicy egress, ServiceMonitor):
 helm install dirgha deploy/helm/dirgha \
   --namespace dirgha --create-namespace \
@@ -155,8 +155,10 @@ helm install dirgha deploy/helm/dirgha \
   --set image.digest=sha256:<digest>
 ```
 
-See `deploy/README.md` and `deploy/helm/dirgha/README.md` for the values
-contract. The single-host Docker Compose bundle (with optional local LLM +
+The chart runs one replica on SQLite and rejects `replicaCount > 1` and
+`database.type: postgres` at render time; HA/Postgres is roadmap only
+(`docs/design/store-ha-design.md`). See `deploy/README.md` and
+`deploy/helm/dirgha/README.md` for the values contract. The single-host Docker Compose bundle (with optional local LLM +
 scanner profiles) ships with the Enterprise Sovereign tier because it encodes
 private network topology; contact `hello@dirgha.ai` to request it. This chart
 closes the deployment-packaging gap only — it is not a security certification,
