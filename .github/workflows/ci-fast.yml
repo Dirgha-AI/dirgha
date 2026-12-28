@@ -76,11 +76,16 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # docs-truth checks "Latest tag vX" claims against real tags
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
       - name: Modules manifest schema
         run: node scripts/check-modules-manifest.mjs
+      - name: Docs truth
+        run: node scripts/docs-truth.mjs
       - name: Doc paths exist
         run: node scripts/check-doc-paths.mjs
       - name: Public docs clean

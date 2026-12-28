@@ -182,6 +182,7 @@
 
 ### Changed
 
+- **docs-truth runs in the ci-fast `drift` job.** `node scripts/docs-truth.mjs` now runs on every pull request beside the doc-path and public-docs checks, and the `drift` checkout fetches full history so the `Latest tag vX.Y.Z` claims resolve against real tags. Renaming a workflow or moving a file no longer lands on main before a docs gate sees it; the post-merge `docs-freeze` job keeps the full gate set.
 - **Security pack re-reviewed at 2.2.8; orphan docs pruned to zero.**
   `docs/security/QUESTIONNAIRE.md` and `SECURITY-QUESTIONNAIRE.md` are
   re-reviewed against 2.2.8 (retention sweep, optional m-of-n quorum, TOTP
