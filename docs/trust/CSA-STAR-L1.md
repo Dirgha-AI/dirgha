@@ -2,7 +2,7 @@
 
 <!-- evidence: scripts/__tests__/trust-artifacts.test.mjs -->
 
-**Release pointer:** `CHANGELOG.md` 2.2.8 (2026-12-21).
+**Release pointer:** `CHANGELOG.md` 2.2.9 (2026-12-27).
 
 > **Draft. Not submitted. Not a certification.** A CSA STAR entry exists only after the Cloud
 > Security Alliance accepts and publishes the submission, and the public entry — not this file —

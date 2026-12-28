@@ -3,7 +3,7 @@
 <!-- evidence: packages/control-plane/test/approval-step-up.test.ts packages/control-plane/test/auth-lockout.test.ts packages/control-plane/test/mfa.test.ts packages/control-plane/test/saml.test.ts scripts/__tests__/release-truth.test.mjs -->
 
 **Scope.** Answers for a pilot or enterprise security reviewer, grounded in
-this public repository at the current release (`CHANGELOG.md` 2.2.8; last
+this public repository at the current release (`CHANGELOG.md` 2.2.9; last
 reviewed 27 December 2026). Every answer names the
 evidence path that proves it and carries one status:
 
