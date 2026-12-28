@@ -7,6 +7,13 @@ Entry points:
 - `ComputerUsePanel.tsx` — desktop-task panel (start, agent-control indicator,
   stop/take-over, approvals, event log, screenshots -> artifacts); renders at
   three widths via `computerLayout` (`narrow` <640, `medium` <1080, `wide`).
+  When the engine is unavailable it renders `ComputerUseSetup.tsx`.
+- `ComputerUseSetup.tsx` — one-step setup card (model profile, optional model
+  server URL, Set up button, per-step report); calls `savvy/setup` through
+  `savvySetup.ts` or shows the `dirgha computer setup` command when no
+  runtime is attached.
+- `savvySetup.ts` — `SavvySetupRunner` over `ClientRuntime` (`savvy/setup`),
+  model profile options and defaults.
 - `useComputerTask.ts` — hook over an injected `SavvyTaskClient`.
 - `savvyBrowserAdapter.ts` — `SavvyBrowserBridge` implements the D11
   `BrowserBridge` (`../browser/browserBridge.ts`) on top of the client.

@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 249,
-    "riskyFlows": 135,
+    "scannedFiles": 250,
+    "riskyFlows": 136,
     "dryRunCovered": 12,
-    "acceptedRisk": 123,
-    "acceptedRiskFromDefaults": 101,
+    "acceptedRisk": 124,
+    "acceptedRiskFromDefaults": 102,
     "unclassified": 0
   },
   "flows": [
@@ -110,6 +110,19 @@
         "mutation"
       ],
       "entryPoint": "cluster.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:computer-setup",
+      "file": "src/cli/subcommands/computer-setup.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "computer-setup.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."

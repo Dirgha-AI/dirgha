@@ -142,13 +142,13 @@ Module sources:
 - **Desktop.** Tauri app for Windows, macOS and Linux, with the same RPC contract as the terminal. Preview installers are unsigned.
 - **Web console and mobile.** Part of the self-hosted control plane in `packages/control-plane`.
 - **Gateway.** A loopback address that an Anthropic-wire or OpenAI-wire coding agent can point at, so its calls pass the same gate.
-- **Browser, voice and computer control.** Optional and off by default. Computer use installs separately as Dirgha Computer Use.
+- **Browser, voice and computer control.** Optional and off by default. Computer use is one step: `dirgha computer setup` installs Dirgha Computer Use, records the model profile, enables it and runs the smoke test; the desktop Computer Use panel offers the same setup.
 
 ## Status and roadmap
 
 **Current scope and scheduled milestones:**
 
-- **RPC coverage.** 106 app-server methods are implemented locally, with 0 delegated to the upstream dispatcher; all 94 methods the desktop calls are covered (0 gaps). The counted list is in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
+- **RPC coverage.** 107 app-server methods are implemented locally, with 0 delegated to the upstream dispatcher; all 95 methods the desktop calls are covered (0 gaps). The counted list is in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 - **Desktop memory.** Hosted-gate idle measurement is 193.9–207.3 MB on the dock device (WebKitGTK 2.54.5, stub sidecar excluded; 235.1 MB before the 25 Dec GL-probe change); the full tree with the Python sidecar is 286.6 MB, and the 21 Dec full-session baseline was ~471 MB idle (520 to 576 MB active). Reducing full-session idle memory toward 250 MB is scheduled.
 - **Installers are preview builds.** Windows, macOS and Linux preview builds are unsigned; signed installers are scheduled.
 - **Single host today.** The control plane uses SQLite on one machine; multi-node high availability is planned.

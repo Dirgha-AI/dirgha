@@ -24,7 +24,7 @@ cross-checks recorded versions against this repository.
 | `pay` | Dirgha Pay (Abundance) | `abundance` | separate | 0.1.1 | Apache-2.0 | Source install from `github.com/Dirgha-AI/abundance` (`abundance` CLI; `@dirgha/abundance` not yet published) |
 | `mail` | Dirgha Mail (Machine Mail / MIMP) | `machine-mail` | separate | 0.1.1 | MIT OR Apache-2.0 | Source install from `github.com/Dirgha-AI/machine-mail` (`postboxd`; no public package) |
 | `scan` | Dirgha Scan (Arniko) | `arniko` | separate | 0.3.0 | Apache-2.0 OR MPL-2.0 | Source install from `github.com/Dirgha-AI/arniko` (`pnpm link --global`); `@dirgha/arniko` 0.3.0 npm package prepared, publish pending |
-| `computer-use` | Dirgha Computer Use (Savvy) | `savvy` | separate | 0.2.0 | Apache-2.0 | `pip install dirgha-savvy` (0.2.0) then `dirgha savvy enable` |
+| `computer-use` | Dirgha Computer Use (Savvy) | `savvy` | separate | 0.2.0 | Apache-2.0 | `dirgha computer setup` (installs `dirgha-savvy` 0.2.0, records the model, enables, smoke tests) |
 | `health` | Dirgha Health (Sancho) | `sancho` | separate | 0.2.2 | Apache-2.0 | Source install from `github.com/Dirgha-AI/sancho` (vertical showcase; package private) |
 | `science` | Dirgha Science | `science` | separate | 0.1.0-snapshot.f4d7a9a0 | Apache-2.0 | Source install from `github.com/Dirgha-AI/science` (`dirgha-science` CLI, `python -m dirgha_science.cli`); `dirgha science` prefers the installed engine and falls back to the vendored `packages/science-kit` snapshot with a warning |
 | `lab` | Dirgha Lab | `dirgha` | built-in | 0.1.0 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha lab --help`; `@dirgha/lab-sdk` is bundled, not separately published) |

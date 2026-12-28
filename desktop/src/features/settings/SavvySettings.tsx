@@ -4,9 +4,11 @@
  * Machine-local preference only, off by default. The toggle reads and writes
  * the same `savvy.enabled` key in `~/.dirgha/config.json` that
  * `dirgha savvy enable|disable` writes, through the local
- * `savvy/status` and `savvy/set-enabled` RPC methods. Desktop never installs,
- * probes or starts Savvy: it records the preference the CLI's lazy MCP loader
- * reads, and the status line never claims a live connection.
+ * `savvy/status` and `savvy/set-enabled` RPC methods. This toggle never
+ * installs, probes or starts Savvy: it records the preference the CLI's lazy
+ * MCP loader reads, and the status line never claims a live connection. The
+ * Computer Use panel's Set up action runs `dirgha computer setup` through
+ * `savvy/setup` when the user asks for it.
  *
  * When the sidecar is unreachable (browser-only or offline builds), the
  * preference falls back to localStorage and the card says so instead of
@@ -214,7 +216,7 @@ export function SavvySettings({ runtime }: SavvySettingsProps) {
       <p className={styles.note}>
         {t(
           "settings.savvy.description",
-          "Dirgha Computer Use (Savvy) is an optional computer-use safety layer (the dirgha-savvy Python package and MCP server). It is disabled by default. Turning this preference on writes savvy.enabled in your Dirgha CLI config (~/.dirgha/config.json), the same setting as dirgha savvy enable — Desktop never installs, probes, or starts it.",
+          "Dirgha Computer Use (Savvy) is an optional computer-use safety layer (the dirgha-savvy Python package and MCP server). It is disabled by default. Turning this preference on writes savvy.enabled in your Dirgha CLI config (~/.dirgha/config.json), the same setting as dirgha savvy enable. This toggle never installs or starts it; the Set up action in the Computer Use panel runs dirgha computer setup for you.",
         )}
       </p>
       <div className={savvyStyles.toggleRow}>
@@ -256,7 +258,7 @@ export function SavvySettings({ runtime }: SavvySettingsProps) {
                 )
               : t(
                   "settings.savvy.statusEnabledMissing",
-                  "Dirgha Computer Use preference enabled, but no savvy executable was found.",
+                  "Dirgha Computer Use preference enabled, but no savvy executable was found. Run Set up in the Computer Use panel to install it.",
                 )
             : t("settings.savvy.statusDisabled", "Dirgha Computer Use is disabled.")}
       </p>
@@ -285,7 +287,7 @@ export function SavvySettings({ runtime }: SavvySettingsProps) {
       <p className={styles.note}>
         {t(
           "settings.savvy.readiness",
-          "Dirgha Computer Use runs through the Dirgha CLI MCP integration when installed and enabled there. This preference is stored on this machine only; Desktop does not probe, install, or start it.",
+          "Dirgha Computer Use runs through the Dirgha CLI MCP integration when installed and enabled there. This preference is stored on this machine only; use Set up in the Computer Use panel to install the engine, choose a model and run the smoke test.",
         )}
       </p>
       <h3 className={savvyStyles.capabilitiesTitle}>
