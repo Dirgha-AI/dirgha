@@ -14,7 +14,7 @@ See [`manifest-2026-12-27.json`](manifest-2026-12-27.json); the 21 December mani
 
 | Product | Package | Latest tag | Compatibility status |
 |---|---|---|---|
-| Dirgha | 2.2.9 | desktop-preview-v2.2.9 | Standalone, embedded Lokahi gate, native desktop smoke and web 0.1.24 tested |
+| Dirgha | 2.2.9 | v2.2.9 | Standalone, embedded Lokahi gate, native desktop smoke and web 0.1.24 tested |
 | Arniko | 0.3.0 (Cargo workspace 0.3.0) | v0.3.0 (prepared; npm publish pending) | Version aligned; external compatibility not tested in this manifest |
 | Lokahi | 1.3.3 | v1.3.3 | Tagged; external compatibility not tested in this manifest |
 | Abundance | 0.1.1 | v0.1.1 | Tagged; optional payment rail, no live-settlement claim |

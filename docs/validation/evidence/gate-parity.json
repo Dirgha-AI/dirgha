@@ -15,9 +15,9 @@
     "wasm_gate": {
       "module": "lokahi-gate-wasm",
       "wasm": "extensions/firefox-mv3/lokahi_gate.wasm",
-      "wasm_sha256": "eaf7715b905d6cf7362bfe880930749b7606772df754f0bc4f2f4ceaaf3e5a43",
-      "policy_version_s1": "lokahi-gate-wasm.v1+2880c657eaf66cb0",
-      "policy_version_s2": "lokahi-gate-wasm.v1+e80fe7df36af252a"
+      "wasm_sha256": "53abe0b44076918a0ec98c1aaeb22090d074933698cd235b3ee74c060bd0f648",
+      "policy_version_s1": "lokahi-gate-wasm.v1+81e6af1c8c4fd4a5",
+      "policy_version_s2": "lokahi-gate-wasm.v1+15d4791f2624ed43"
     }
   },
   "summary": {
@@ -242,8 +242,8 @@
         "reason": "guard.invalid_call: target must be a non-empty string"
       },
       "wasm": {
-        "allowed": true,
-        "gate_reason": "lokahi_gate_allow",
+        "allowed": false,
+        "gate_reason": "lokahi_gate_denied",
         "effect": "deny",
         "rule_ids": [
           "guard.invalid_call"
@@ -412,8 +412,8 @@
         "reason": "guard.invalid_call: target must be a non-empty string"
       },
       "wasm": {
-        "allowed": true,
-        "gate_reason": "lokahi_gate_allow",
+        "allowed": false,
+        "gate_reason": "lokahi_gate_denied",
         "effect": "deny",
         "rule_ids": [
           "guard.invalid_call"
