@@ -553,6 +553,17 @@ jobs:
                -o -name '*.sig' \) \
             ! -name 'linuxdeploy*' \
             -exec cp -f {} installers/ \;
+          # Tauri names the macOS updater archive after the app bundle
+          # (Dirgha.app.tar.gz, no version or arch); tauri-action uploads it
+          # as Dirgha_aarch64.app.tar.gz and the release manifest classifies
+          # macos-arm64 by the aarch64 token, so stage it under the uploaded
+          # asset name.
+          if [ "${{ matrix.label }}" = "macos-aarch64" ] && [ -f installers/Dirgha.app.tar.gz ]; then
+            mv installers/Dirgha.app.tar.gz installers/Dirgha_aarch64.app.tar.gz
+            if [ -f installers/Dirgha.app.tar.gz.sig ]; then
+              mv installers/Dirgha.app.tar.gz.sig installers/Dirgha_aarch64.app.tar.gz.sig
+            fi
+          fi
           ls -la installers
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

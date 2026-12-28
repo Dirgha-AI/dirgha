@@ -218,6 +218,18 @@
 
 ### Fixed
 
+- **The preview release manifest finds the macOS updater archive again.**
+  The macOS build produces `Dirgha.app.tar.gz` (+ `.sig`), which tauri-action
+  uploads as `Dirgha_aarch64.app.tar.gz`; the stage step copied it under the
+  unversioned, arch-less name, so `generate-release-manifest.py` failed with
+  `no updater artifact found for macos-arm64` and the checksums job stopped
+  before `SHA256SUMS.txt`, the SBOMs and the signed manifest were attached.
+  The stage step now renames the macOS updater archive and its signature to
+  `Dirgha_aarch64.app.tar.gz` (+ `.sig`), the exact published asset name the
+  manifest classifies as `macos-arm64`. Tests:
+  `desktop/scripts/test_release_workflow.py`
+  (`test_build_stages_updater_bundles_and_signatures`).
+
 - **CLI help, profiles and receipts now match the docs (SANC-335 drift fixes).**
   - `dirgha help [<verb>]` and `dirgha version` work like `--help` / `--version`
     in the launcher and in `dist/cli/main.ts`, before any config or provider
