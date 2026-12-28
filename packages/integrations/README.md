@@ -38,9 +38,10 @@ extensible to any REST/GraphQL API — and puts custody where it belongs:
 - **Zero dependencies.** Node standard library only — no npm supply chain,
   nothing to phone home. `npm install` is a no-op.
 
-Status: **v0.2** — 19 providers, 86 tools (including GitLab, Linear, Jira,
-Datadog, Sentry and Grafana connectors), HTTP + MCP + CLI surfaces, signed
-webhook event contract, full test suite. See [`docs/DESIGN.md`](docs/DESIGN.md) for the
+Status: **v0.2** — 20 providers, 96 tools (including GitLab, Linear, Jira,
+Datadog, Sentry and Grafana connectors, and InstaBox compute sandboxes),
+HTTP + MCP + CLI surfaces, signed webhook event contract, full test suite.
+See [`docs/DESIGN.md`](docs/DESIGN.md) for the
 architecture and honest v0 limits, and [`docs/DISCOVERY.md`](docs/DISCOVERY.md)
 for how the catalog was found and what Tier 1 adds next.
 
@@ -150,6 +151,38 @@ With an approval key configured, spend requires an explicit host-asserted
 the upstream call (counted once toward windows; settlement/failure entry
 follows). The HTTP server binds `127.0.0.1` unless `HOST` is set.
 
+## Offload heavy processing to InstaBox
+
+The `instabox` provider exposes InstaBox cloud Linux sandboxes
+(`https://api.instabox.sh`) so an agent can move heavy processing off the
+local machine: create a machine, run a command in it, pause or delete it.
+The API key (`ibk_...`) is stored in the vault and sent only as the
+`X-API-Key` header; every write tool needs approval, lifecycle calls carry a
+fresh `Idempotency-Key`, and `machines.delete` echoes the machine id in
+`X-Confirm-Delete`.
+
+```bash
+export DIRGHA_INTEGRATION_SECRET=<instabox api key>
+dirgha integrations connect instabox heavy-processing
+dirgha integrations execute instabox machines.list <connectionId>
+dirgha integrations execute instabox machines.create <connectionId> \
+  '{"body":{"name":"heavy","vcpus":8,"memMiB":16384}}' --approved
+dirgha integrations execute instabox machines.exec <connectionId> \
+  '{"pathParams":{"id":"m_..."},"body":{"cmd":"python3 train.py","timeoutSeconds":600}}' --approved
+dirgha integrations execute instabox machines.delete <connectionId> \
+  '{"pathParams":{"id":"m_..."}}' --approved
+```
+
+Tools: `machines.list`, `machines.get`, `usage.get` (read);
+`machines.create`, `machines.exec`, `machines.suspend`, `machines.resume`,
+`machines.stop`, `machines.start`, `machines.delete` (write, approval
+required). InstaBox bills machine runtime while a machine runs (a paused
+machine pays disk only), so the approval gate is also the spend control.
+`machines.exec` blocks until the command exits (InstaBox allows up to 600 s),
+so its catalog entry sets `timeoutMs: 630000`; the gateway never follows a
+redirect with credentials attached (`redirect: 'manual'`), and catalog
+validation rejects per-tool headers that collide with the credential header.
+
 ## HTTP API (summary)
 
 Public (no secrets): `GET /health`, `GET /providers`, `GET /providers/:id`,
@@ -168,7 +201,8 @@ denied with `403` and an audit entry. Upstream results return in an envelope:
 
 `catalog/providers.json` is declarative data over official REST APIs:
 GitHub, Slack, Notion, Gmail, Google Calendar, Google Drive, Linear, Sentry,
-Supabase, Vercel, Stripe, HubSpot, PostHog, Resend, Outlook/Microsoft Graph.
+Supabase, Vercel, Stripe, HubSpot, PostHog, Resend, Outlook/Microsoft Graph,
+GitLab, Jira, Datadog, Grafana and InstaBox.
 Regenerate the matrix after any catalog change:
 
 ```bash
