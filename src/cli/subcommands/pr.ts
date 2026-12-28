@@ -9,6 +9,8 @@
  *                    [--diff=<file>] [--annotations=<file>]
  *                    [--out=<file>] [--md=<file>] [--json]
  *                    [--post] [--pr=<n>] [--dry-run]
+ *   dirgha pr from-issue <n> [--base=<branch>] [--branch=<name>]
+ *                           [--issue-file=<file>] [--apply] [--json]
  *   dirgha pr open [--base=<branch>] [--head=<branch>] [--title=<t>]
  *                  [--body=<b>] [--summary=<s>] [--apply] [--json]
  *   dirgha pr autofix (--from=<review.json> | --base=<branch> [--annotations=<file>])
@@ -39,6 +41,14 @@ import {
   applyPatchWithGit,
   buildPrReviewReceiptPayload,
   buildReviewArtifact,
+  createIssueBranch,
+  draftIssuePr,
+  fetchIssue,
+  IssueDraftError,
+  parseIssueDetails,
+  type IssueDetails,
+  type IssueGhRunner,
+  type IssueGitRunner,
   collectReviewDiff,
   createModelFixProposer,
   createModelReReview,
@@ -85,6 +95,11 @@ Commands:
       JSON + Markdown review artifact. --post posts the Markdown as a PR
       comment (--pr=<n> or the current branch's PR); --dry-run prints the
       command instead of posting.
+  from-issue <n> [--base=<branch>] [--branch=<name>] [--issue-file=<file>]
+               [--apply] [--json]
+      Draft a branch name and PR title/body (with Closes #<n>) from an issue
+      read with gh issue view or --issue-file=<json>. Dry-run by default;
+      --apply creates the branch with git switch -c and prints next steps.
   open [--base=<branch>] [--head=<branch>] [--title=<t>] [--body=<b>]
        [--summary=<s>] [--apply] [--json]
       Draft a pull request from the branch's commits and diffstat. Dry-run by
@@ -407,6 +422,96 @@ async function runReview(
   }
 }
 
+export async function runFromIssue(
+  flags: Record<string, string | boolean>,
+  positionals: string[],
+  cwd: string,
+  deps: {
+    ghRunner?: IssueGhRunner;
+    gitRunner?: IssueGitRunner;
+    readFile?: (path: string) => Promise<string>;
+  } = {},
+): Promise<number> {
+  try {
+    if (flags['issue-file'] === true) {
+      throw new IssueDraftError('--issue-file requires a value.');
+    }
+    if (flags.branch === true) {
+      throw new IssueDraftError('--branch requires a value.');
+    }
+    if (flags.base === true) {
+      throw new IssueDraftError('--base requires a value.');
+    }
+    if (typeof flags.apply === 'string' && flags.apply !== 'true') {
+      throw new IssueDraftError('--apply is a switch and takes no value.');
+    }
+    const issueFile = typeof flags['issue-file'] === 'string' ? flags['issue-file'] : undefined;
+    if (issueFile !== undefined && positionals[0] !== undefined) {
+      throw new IssueDraftError('Pass either an issue number or --issue-file, not both.');
+    }
+    let issue: IssueDetails;
+    if (issueFile !== undefined) {
+      const text = await (deps.readFile ?? ((path: string) => readFile(path, 'utf8')))(issueFile);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text) as unknown;
+      } catch {
+        throw new IssueDraftError(`Issue file '${issueFile}' is not valid JSON.`);
+      }
+      issue = parseIssueDetails(parsed);
+    } else {
+      const issueArg = positionals[0];
+      const number = Number(issueArg);
+      if (!issueArg || !Number.isInteger(number) || number < 1) {
+        throw new IssueDraftError(
+          'Usage: dirgha pr from-issue <number> [--base=<branch>] [--branch=<name>] [--issue-file=<file>] [--apply] [--json]',
+        );
+      }
+      issue = await fetchIssue(deps.ghRunner ?? defaultGhRunner, cwd, number);
+    }
+    const draft = draftIssuePr(issue, {
+      ...(typeof flags.base === 'string' ? { base: flags.base } : {}),
+      ...(typeof flags.branch === 'string' ? { branch: flags.branch } : {}),
+    });
+    const apply = (flags.apply === true || flags.apply === 'true') && flags['dry-run'] !== true;
+    let branchCreated: { created: boolean; detail: string } | undefined;
+    if (apply) {
+      branchCreated = await createIssueBranch(deps.gitRunner ?? execCommandRunner, cwd, draft.branch);
+    }
+    if (flags.json === true) {
+      stdout.write(
+        `${JSON.stringify(
+          {
+            issue,
+            draft,
+            applied: apply,
+            ...(branchCreated ? { branchCreated } : {}),
+          },
+          null,
+          2,
+        )}\n`,
+      );
+      return 0;
+    }
+    stdout.write(`Issue #${issue.number}: ${issue.title}\n`);
+    stdout.write(`Branch: ${draft.branch} (base ${draft.base})\n`);
+    stdout.write(`PR title: ${draft.title}\n\n${draft.body}\n`);
+    if (apply) {
+      stdout.write(`Applied: ${branchCreated!.detail}\n`);
+      stdout.write(`Next steps:\n${draft.nextSteps.map((step) => `  ${step}`).join('\n')}\n`);
+    } else {
+      stdout.write('Dry run: nothing was created. Commands that would run:\n');
+      stdout.write(`  git switch -c ${draft.branch}\n`);
+      stdout.write(`Next steps:\n${draft.nextSteps.map((step) => `  ${step}`).join('\n')}\n`);
+      stdout.write('Re-run with --apply to create the branch.\n');
+    }
+    return 0;
+  } catch (error) {
+    stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+}
+
 async function runOpen(
   flags: Record<string, string | boolean>,
   cwd: string,
@@ -615,6 +720,7 @@ export const prSubcommand: Subcommand = {
     const sub = positionals[0];
     if (sub === 'stack') return runStack(positionals.slice(1), flags, cwd);
     if (sub === 'review') return runReview(flags, cwd);
+    if (sub === 'from-issue') return runFromIssue(flags, positionals.slice(1), cwd);
     if (sub === 'open') return runOpen(flags, cwd);
     if (sub === 'autofix') return runAutofix(flags, cwd);
     if (sub === 'ship') return runShipCli(flags, cwd);
