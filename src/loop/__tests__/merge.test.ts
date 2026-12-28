@@ -22,7 +22,8 @@ function state(overrides: Partial<PrState> = {}): PrState {
       { name: 'secret-scan', status: 'completed', conclusion: 'success' },
       { name: 'review-guard', status: 'completed', conclusion: 'success' },
     ],
-    reviewStatus: { context: 'river-review', state: 'success' },
+    author: 'author-bot',
+    reviewStatus: { context: 'river-review', state: 'success', creator: 'reviewer-bot' },
     ...overrides,
   };
 }
@@ -48,7 +49,12 @@ describe('loop auto-merge decision', () => {
     expect(decision.eligible).toBe(false);
     expect(decision.reasons.join(' ')).toContain('unit');
     expect(evaluateAutoMerge(state(), { guardOk: false }).eligible).toBe(false);
-    expect(evaluateAutoMerge(state({ labels: ['auto-merge', 'review:approved'], reviewStatus: null })).eligible).toBe(true);
+    // The review:approved label is not a review signal: it is not bound to the head.
+    expect(evaluateAutoMerge(state({ labels: ['auto-merge', 'review:approved'], reviewStatus: null })).eligible).toBe(false);
+    // A status the author set on its own pull request is not an independent review.
+    expect(
+      evaluateAutoMerge(state({ reviewStatus: { context: 'river-review', state: 'success', creator: 'author-bot' } })).eligible,
+    ).toBe(false);
   });
 
   it('parses gh pr view JSON including the river-review status context', () => {
@@ -59,14 +65,16 @@ describe('loop auto-merge decision', () => {
       labels: [{ name: 'auto-merge' }, { name: 'risk:low' }],
       isDraft: false,
       mergeable: 'MERGEABLE',
+      author: { login: 'author-bot' },
       statusCheckRollup: [
         { name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' },
-        { context: 'river-review', state: 'SUCCESS' },
+        { context: 'river-review', state: 'SUCCESS', creator: { login: 'reviewer-bot' } },
       ],
     });
     expect(parsed.labels).toEqual(['auto-merge', 'risk:low']);
     expect(parsed.checks[0]).toMatchObject({ name: 'lint', status: 'completed', conclusion: 'success' });
-    expect(parsed.reviewStatus).toEqual({ context: 'river-review', state: 'success' });
+    expect(parsed.author).toBe('author-bot');
+    expect(parsed.reviewStatus).toEqual({ context: 'river-review', state: 'success', creator: 'reviewer-bot' });
   });
 
   it('builds merge and commit-status argv', () => {

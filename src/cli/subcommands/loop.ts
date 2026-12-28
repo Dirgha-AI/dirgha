@@ -419,7 +419,10 @@ export function createLoopSubcommand(deps: LoopCliDeps = {}): Subcommand {
       !labels.includes('founder-gate') &&
       !labels.includes('needs-human') &&
       !state.isDraft &&
-      (state.reviewStatus?.state === 'success' || labels.includes('review:approved'));
+      state.reviewStatus?.state === 'success' &&
+      Boolean(state.reviewStatus.creator) &&
+      Boolean(state.author) &&
+      state.reviewStatus.creator !== state.author;
     let merged = false;
     let detail = '';
     if (flags.apply === true) {

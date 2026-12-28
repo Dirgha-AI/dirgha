@@ -151,7 +151,9 @@ export interface PrState {
   state?: string;
   mergedAt?: string | null;
   checks: PrCheckState[];
-  reviewStatus?: { context: string; state: string } | null;
+  /** Login of the pull request author; the reviewer must be someone else. */
+  author?: string;
+  reviewStatus?: { context: string; state: string; creator?: string | null } | null;
 }
 
 export interface MergeDecision {

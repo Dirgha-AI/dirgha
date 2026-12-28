@@ -374,7 +374,7 @@ function fetchPr(repo, pr) {
       "--repo",
       repo,
       "--json",
-      "number,url,title,headRefOid,headRefName,labels,isDraft,mergeable,body,files,statusCheckRollup,state,mergedAt,comments",
+      "number,url,title,headRefOid,headRefName,labels,isDraft,mergeable,body,files,statusCheckRollup,state,mergedAt,comments,author",
     ]),
   );
   const diff = gh(["pr", "diff", String(pr), "--repo", repo]);
@@ -389,8 +389,9 @@ function fetchPr(repo, pr) {
   for (const entry of view.statusCheckRollup ?? []) {
     if (typeof entry.context === "string") {
       const state = String(entry.state ?? "").toLowerCase();
-      if (entry.context === REVIEW_CONTEXT) reviewStatus = { context: entry.context, state };
-      else checks.push({ name: entry.context, status: "completed", conclusion: state === "success" ? "success" : state || null });
+      if (entry.context === REVIEW_CONTEXT) {
+        reviewStatus = { context: entry.context, state, creator: entry.creator?.login ?? null };
+      } else checks.push({ name: entry.context, status: "completed", conclusion: state === "success" ? "success" : state || null });
     } else if (typeof entry.name === "string") {
       checks.push({
         name: entry.name,
@@ -399,7 +400,7 @@ function fetchPr(repo, pr) {
       });
     }
   }
-  return { view, diff, labels, files, checks, reviewStatus };
+  return { view, diff, labels, files, checks, reviewStatus, author: view.author?.login ?? null };
 }
 
 function addLabels(repo, pr, labels) {
@@ -442,6 +443,7 @@ function loadInputs(args) {
     view: pr.view,
     checks: pr.checks,
     reviewStatus: pr.reviewStatus,
+    author: pr.author,
   };
 }
 
@@ -504,9 +506,17 @@ function runMerge(args) {
       if (check.status === "completed") failedChecks.push(name);
     }
   }
-  const reviewOk = input.reviewStatus?.state === "success" || labels.includes("review:approved");
+  const reviewOk =
+    input.reviewStatus?.state === "success" &&
+    Boolean(input.reviewStatus.creator) &&
+    Boolean(input.author) &&
+    input.reviewStatus.creator !== input.author;
   if (!reviewOk) {
-    result.reasons.push(`review status ${REVIEW_CONTEXT} is not success`);
+    result.reasons.push(
+      input.reviewStatus?.state === "success"
+        ? `review status ${REVIEW_CONTEXT} must be set by a reviewer other than the pull request author`
+        : `review status ${REVIEW_CONTEXT} is not success`,
+    );
     if (input.reviewStatus?.state === "failure" || input.reviewStatus?.state === "error") failedChecks.push(REVIEW_CONTEXT);
   }
   if (!verdict.ok) result.reasons.push(`review guard failed: ${verdict.summary}`);

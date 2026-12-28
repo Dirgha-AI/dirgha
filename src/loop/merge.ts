@@ -54,8 +54,17 @@ export function evaluateAutoMerge(state: PrState, options: AutoMergeOptions = {}
 
   const reviewContext = options.reviewContext ?? DEFAULT_REVIEW_CONTEXT;
   const reviewOk =
-    state.reviewStatus?.state === 'success' || labels.includes(DEFAULT_LABELS.reviewApproved);
-  if (!reviewOk) reasons.push(`review status ${reviewContext} is not success`);
+    state.reviewStatus?.state === 'success' &&
+    Boolean(state.reviewStatus.creator) &&
+    Boolean(state.author) &&
+    state.reviewStatus.creator !== state.author;
+  if (!reviewOk) {
+    reasons.push(
+      state.reviewStatus?.state === 'success'
+        ? `review status ${reviewContext} must be set by a reviewer other than the pull request author`
+        : `review status ${reviewContext} is not success`,
+    );
+  }
   if (options.guardOk === false) reasons.push('review guard failed');
 
   const eligible = reasons.length === 0;
@@ -79,6 +88,7 @@ interface GhPrViewRaw {
   mergeable?: string;
   state?: string;
   mergedAt?: string | null;
+  author?: { login?: string } | null;
   statusCheckRollup?: Array<Record<string, unknown>>;
 }
 
@@ -89,7 +99,8 @@ export function parsePrState(raw: GhPrViewRaw): PrState {
     if (typeof entry.context === 'string') {
       const state = typeof entry.state === 'string' ? entry.state.toLowerCase() : '';
       if (entry.context === DEFAULT_REVIEW_CONTEXT) {
-        reviewStatus = { context: entry.context, state };
+        const creator = (entry.creator as { login?: string } | undefined)?.login ?? null;
+        reviewStatus = { context: entry.context, state, creator };
       } else {
         checks.push({
           name: entry.context,
@@ -120,6 +131,7 @@ export function parsePrState(raw: GhPrViewRaw): PrState {
     mergeable: raw.mergeable ?? 'UNKNOWN',
     ...(raw.state ? { state: raw.state } : {}),
     ...(raw.mergedAt !== undefined ? { mergedAt: raw.mergedAt } : {}),
+    ...(raw.author?.login ? { author: raw.author.login } : {}),
     checks,
     reviewStatus,
   };
@@ -132,7 +144,7 @@ export async function fetchPrState(gh: GhRunner, cwd: string, pr: number): Promi
       'view',
       String(pr),
       '--json',
-      'number,url,title,headRefOid,labels,isDraft,mergeable,state,mergedAt,statusCheckRollup',
+      'number,url,title,headRefOid,labels,isDraft,mergeable,state,mergedAt,author,statusCheckRollup',
     ],
     { cwd },
   );

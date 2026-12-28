@@ -83,7 +83,7 @@ worker.
 ## Review signal and labels
 
 - Required checks on `main`: `lint`, `typecheck`, `unit`, `drift`, `secret-scan`, `review-guard`.
-- `river-review` commit status on the exact head SHA (`success` / `failure`), or the `review:approved` label as fallback.
+- `river-review` commit status on the exact head SHA (`success` / `failure`), set by a reviewer other than the pull request author. A status the author set on its own pull request is refused, and the `review:approved` label is not a review signal (a label is not bound to the head SHA).
 - `auto-merge` label = eligible for the rail; `founder-gate` = never auto-merged; `needs-human` = removed from the rail.
 
 ## What still needs Salik
