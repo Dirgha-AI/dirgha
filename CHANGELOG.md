@@ -4,6 +4,47 @@
 
 ### Added
 
+- **Control plane: versioned signing keys with KMS/HSM custody and passkey
+  sign-in (ENT-INTEGRATIONS).**
+  - **Versioned signing keys, rotation and KMS/HSM custody**
+    (`packages/control-plane/src/kms/`, `src/policies/keys.ts`):
+    `workspace_key_versions` keeps every key ever minted (`active` → `retired`
+    → `revoked`); `GET /api/v1/workspaces/:id/keys`,
+    `POST …/keys/rotate` (old receipts keep verifying against the retired key,
+    new writes use the new fingerprint) and `POST …/keys/:keyId/revoke`
+    (retired keys only; revoked keys fail closed with `signer_key_revoked`).
+    With `DIRGHA_KMS_PROVIDER=aws-kms` the master key is stored wrapped by a
+    KMS/HSM CMK (`DIRGHA_MASTER_KEY_CIPHERTEXT`) and unwrapped at startup via
+    the AWS KMS JSON 1.1 API with SigV4; a KMS outage refuses startup.
+    `rotateMasterKey` re-wraps every sealed secret in one transaction —
+    workspace keys (active pointer and version history), SIEM sink secrets,
+    TOTP secrets, OAuth tokens, automation webhook signing secrets and sealed
+    MCP env values — and wraps the new master key under the CMK. Setting the
+    KMS provider with a plaintext env key and no wrapped ciphertext is a
+    startup refusal unless `DIRGHA_KMS_ALLOW_PLAINTEXT=1` is set, and the
+    startup banner reports the resolved custody source. Runbook:
+    `docs/security/KEY-CUSTODY.md`. Tests:
+    `packages/control-plane/test/kms-rotation.test.ts` (fake KMS over loopback
+    HTTP, rotation drill, revocation, master-key rewrap of every sealed table,
+    audit export across rotation).
+  - **Passkey sign-in (WebAuthn)** (`packages/control-plane/src/auth/webauthn.ts`):
+    `POST /api/v1/auth/webauthn/login/options` (optional `email` binds the
+    challenge and names `allowCredentials`; no email uses a discoverable
+    credential) and `POST /api/v1/auth/webauthn/login/verify` issue the same
+    session cookie + CSRF token as password login, mark the last login, clear
+    the email lockout bucket and append `auth.passkey.login` to the user's
+    workspaces. Failures are `401 passkey_login_failed` with a named reason and
+    count toward the login lockout buckets (IP always, email when bound).
+    `DELETE /api/v1/auth/webauthn/credentials[/:id]` revokes one or all
+    passkeys (recovery via password + TOTP login and re-enrolment).
+    `login/options` is rate-limited to 60 requests per minute per IP. Tests:
+    `packages/control-plane/test/passkey-login.test.ts` (real P-256
+    assertions, refusals, lockout, recovery, revocation, options rate limit).
+  - Docs: `packages/control-plane/README.md` (new sections and env table),
+    `docs/security/KEY-CUSTODY.md`, `docs/security/QUESTIONNAIRE.md` rows
+    7/11/13, `docs/KNOWN-LIMITS.md`; the two new suites join
+    `npm run test:security` and the CI security-gate pin.
+
 - **Control plane: SIEM export and per-workspace TTL retention/purge
   (ENT-INTEGRATIONS).**
   - **SIEM export** (`packages/control-plane/src/siem/`): one sink per workspace

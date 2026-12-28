@@ -163,9 +163,10 @@ quorum and approver tickets (`approval-quorum.test.ts`,
 verifier (`approval-step-up.test.ts`, `approval-stepup-verifier.test.ts`),
 failed-login lockout (`auth-lockout.test.ts`), persisted rate limits
 (`rate-limit-retention.test.ts`), retention coverage
-(`retention-coverage.test.ts`), SIEM export (`siem-export.test.ts`) and
-workspace TTL purge (`retention-purge.test.ts`). Between the two jobs fourteen
-security-critical files are gated, and
+(`retention-coverage.test.ts`), SIEM export (`siem-export.test.ts`), workspace
+TTL purge (`retention-purge.test.ts`), key rotation and KMS custody
+(`kms-rotation.test.ts`) and passkey sign-in (`passkey-login.test.ts`). Between
+the two jobs sixteen security-critical files are gated, and
 `scripts/__tests__/ci-control-plane-security-gate.test.mjs` fails if any of
 them stops being run by a workflow.
 
@@ -186,10 +187,13 @@ recovery is lease expiry on one host with one SQLite writer.
 
 Implemented in the control plane and tested offline: SIEM export (webhook and
 RFC 5424 syslog over TCP/UDP/TLS, JSON and CEF, HMAC-signed webhook, replay-safe
-checkpoint, dead-letter queue and replay, and an SSRF destination allowlist) and
+checkpoint, dead-letter queue and replay, and an SSRF destination allowlist),
 per-workspace TTL retention/purge with legal hold, journaled batches, signed
 deletion receipts chained by `previousReceiptDigest` (including a
-restored-backup purge), optional post-commit `VACUUM` and WAL truncation.
+restored-backup purge), optional post-commit `VACUUM` and WAL truncation,
+versioned workspace signing keys with rotation and revocation, KMS/HSM envelope
+custody of the master key (AWS KMS JSON 1.1 with SigV4) and passkey sign-in
+(WebAuthn ES256, email-bound or discoverable, lockout, recovery and revocation).
 
 Limits that remain: SIEM delivery is at-least-once (receivers deduplicate on
 `id`/`sequence`), redaction is key-pattern based rather than content
@@ -211,13 +215,22 @@ policies are not removed by it, and there is still no
 `DELETE /api/v1/workspaces/:id`. Default retention values are display-only
 until a policy is stored — the scheduler only purges workspaces with a stored
 policy — and the purge's `source` field is caller-supplied and signed as
-claimed. Deletion receipts verify against the workspace's current signing key;
-key rotation with retired-key verification and KMS/HSM custody are not part of
-this change. `VACUUM` runs after the purge transaction commits (SQLite refuses
-it inside a transaction) and is opt-in per purge; every purge truncates the WAL
-with `PRAGMA wal_checkpoint(TRUNCATE)`. Not in this change: outbound SCIM,
-RFC 3161 TSA timestamps, ticketing/ITSM connectors, signed desktop installers
-and the Rust SBOM.
+claimed. Deletion receipts verify against the workspace's key history
+(active, retired and revoked versions). `VACUUM` runs after the purge
+transaction commits (SQLite refuses it inside a transaction) and is opt-in per
+purge; every purge truncates the WAL with `PRAGMA wal_checkpoint(TRUNCATE)`.
+KMS custody is envelope encryption only — the workspace Ed25519 key is
+unwrapped in process memory and there is no remote asymmetric signing where the
+key never leaves the HSM; the KMS client is tested against a local fake KMS over
+HTTP, not a live cloud account; running with the KMS provider set but no
+wrapped ciphertext requires `DIRGHA_KMS_ALLOW_PLAINTEXT=1` and the banner says
+plaintext env. Master-key rotation re-wraps every sealed secret table in one
+transaction. Passkeys are ES256 only with `fmt: "none"` attestation (never
+validated), there is no cross-browser CI test, `login/options` is rate-limited
+to 60 requests per minute per IP, and its `allowCredentials` list reveals
+whether an email has passkeys. Not in this change: outbound SCIM, RFC 3161 TSA
+timestamps, ticketing/ITSM connectors, signed desktop installers and the Rust
+SBOM.
 
 ## Observability and the SLO window
 
