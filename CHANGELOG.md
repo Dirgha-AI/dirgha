@@ -336,6 +336,25 @@
   or stops a run. Tests: `src/agents/__tests__/board.test.ts`,
   `src/cli/subcommands/__tests__/agents-view.test.ts`; docs in
   `docs/agents/custom-agents.md`.
+- **Issue to PR: `dirgha pr from-issue <n>` drafts a branch and PR body from an issue.**
+  `src/pr/issue.ts` reads an issue with
+  `gh issue view <n> --json number,title,body,labels,url,author,state` or from
+  a saved JSON file (`--issue-file=<file>`), validates it, and drafts a
+  branch name (`issue/<n>-<slug>`, slug capped at 40 characters), a PR title
+  (capped at 120 characters) and a PR body with a summary, issue context
+  (capped at 4,000 characters), labels, the issue URL and a final
+  `Closes #<n>` line. `--base` sets the base branch (default `main`);
+  `--branch` overrides the drafted name and is validated. Dry run is the
+  default: nothing is created and the plan prints the branch, title, body and
+  the commands that would run. `--apply` checks the branch does not exist and
+  creates it with `git switch -c`, then prints the next steps (`git commit`,
+  `dirgha pr open --apply`, `dirgha pr review --security --post`);
+  `--dry-run` wins over `--apply`; `--apply=true` is accepted and any other
+  `=` value exits 1. A valueless `--branch`, `--base` or `--issue-file`, or
+  passing both an issue number and `--issue-file`, exits 1. `--json` returns
+  `{ issue, draft, applied, branchCreated? }`. Tests: `src/pr/__tests__/issue.test.ts` and
+  `src/cli/subcommands/__tests__/pr-issue.test.ts`; docs in
+  `docs/pr-stack-review.md`.
 - **Import configuration from another coding agent: `dirgha import config`.**
   `src/import/config.ts` (with a small TOML subset parser in `src/import/toml.ts`)
   reads peer agent project files — instruction files (`CLAUDE.md`,
