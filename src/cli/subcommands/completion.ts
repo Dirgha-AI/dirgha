@@ -32,9 +32,10 @@ function verbsFromHelpText(): string[] {
       continue;
     }
     if (!inSection) continue;
-    if (line.trim() === "") break;
-    // Verb lines use exactly two-space indentation; wrapped descriptions
-    // are indented further, so this skips continuation lines.
+    if (line.trim() === "Options:") break;
+    // Group headers ("Work:") and blank lines separate the index groups;
+    // verb lines use exactly two-space indentation and wrapped descriptions
+    // are indented further, so both are skipped here.
     if (!line.startsWith("  ") || line.startsWith("   ")) continue;
     const first = line.trim().split(/\s+/)[0] ?? "";
     for (const token of first.split("/")) {
