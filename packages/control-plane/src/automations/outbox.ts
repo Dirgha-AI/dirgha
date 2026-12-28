@@ -16,9 +16,10 @@
  * so tests and replay tools can drive a fake clock deterministically.
  *
  * Backend parity: the schema and queries use portable SQL (composite keys,
- * UNIQUE, `INSERT ... ON CONFLICT DO NOTHING`, TEXT timestamps). A Postgres
- * adapter only needs `$n` bind translation and `FOR UPDATE SKIP LOCKED` in the
- * claim select; see docs/architecture/OUTBOX-IDEMPOTENCY.md.
+ * UNIQUE, `INSERT ... ON CONFLICT DO NOTHING`, TEXT timestamps). A future
+ * Postgres adapter (not implemented) would need `$n` bind translation and
+ * `FOR UPDATE SKIP LOCKED` in the claim select; see
+ * docs/architecture/OUTBOX-IDEMPOTENCY.md.
  */
 
 import type { Repository } from "../db/repository.ts";

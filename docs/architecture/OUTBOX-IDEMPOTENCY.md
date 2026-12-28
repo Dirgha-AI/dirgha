@@ -85,11 +85,11 @@ fake clock. `onAfterEffect` is a fault-injection seam for crash tests: throwing
 there simulates a process death after the effect commit and before the outbox
 ack.
 
-## SQLite and Postgres parity
+## Postgres adapter readiness (not implemented)
 
 The control plane's only backend today is SQLite (`node:sqlite`). The outbox
-and idempotency schema/queries are adapter-ready for the future Postgres
-backend (DI4):
+and idempotency schema/queries are adapter-ready for a future Postgres
+backend (DI4), which does not exist yet:
 
 - Portable DDL: composite primary key, `UNIQUE`, `CHECK`, `ON CONFLICT DO
   NOTHING`, plain indexes and ISO-8601 `TEXT` timestamps (no SQLite-only
