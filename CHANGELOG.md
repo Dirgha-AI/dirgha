@@ -4,6 +4,29 @@
 
 ### Added
 
+- **`dirgha-run`: a local inference runtime with a Lokahi gate and signed
+  receipts.** A new `crates/dirgha-run` crate runs a GGUF model in-process
+  through an `InferenceEngine` trait: `LlamaCppEngine` embeds llama.cpp
+  (pinned to v1.2.0, built with the optional `llama` feature, CPU or CUDA)
+  and `ScriptedEngine` drives tests without a model. Each request is
+  generated deterministically (fixed seed, greedy sampling, optional GBNF
+  grammar, token ids and a `determinism_hash` recorded), parsed into a tool
+  call, and checked by the Lokahi gate before anything executes: `read_file`,
+  `list_dir` and `write_file` run only on an allow, while `shell` and unknown
+  tools are denied with a rule id (for example `SEC-008` for `shell`,
+  `SEC-007` for paths outside the workspace). Every run is signed as a
+  `dirgha.inference/v1` receipt (kind `inference.generation`, Ed25519 via
+  `dirgha-core`) and appended to a hash-chained replay log; `dirgha-run
+  replay` re-checks the chain, receipts and gate decisions and can re-run the
+  engine to confirm identical token ids, and `dirgha-run verify` rejects a
+  tampered receipt. `dirgha-run serve` exposes `/health`, `/v1/generate`,
+  `/v1/verify` and `/v1/receipts` on loopback only and refuses any
+  non-loopback bind. The `inference.generation` kind is registered in both
+  the Rust and TypeScript receipt registries with a frozen binding vector.
+  Verified offline on one GPU box with Qwen2.5-0.5B-Instruct Q4_K_M: allow
+  and deny tool calls, identical replay, tamper rejection and a loopback
+  daemon round-trip.
+
 - **Release-truth gate: version, manifest, naming and security-pack drift now fail CI.**
   `scripts/release-truth.mjs` (`npm run release:truth`, wired into the
   `docs-freeze` CI job and `docs:gates`) ties the security and trust pack to

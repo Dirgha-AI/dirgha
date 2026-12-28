@@ -237,6 +237,14 @@ export function buildKindBindingCorpus(): KindBindingCorpus {
     merge_decision_receipt_sha256: "b".repeat(64),
     evidence: [],
   });
+  add("inference_generation", "inference.generation", {
+    schema: "dirgha.inference/v1",
+    request_id: "req-1",
+    output_digest: `sha256:${"a".repeat(64)}`,
+    determinism_hash: `sha256:${"b".repeat(64)}`,
+    finish_reason: "stop",
+    output_tokens: 3,
+  });
   add("guard_decision_log_head", "guard.decision-log.head", {
     count: 3,
     head: "a".repeat(64),
