@@ -80,7 +80,7 @@ RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo" \
 sha256sum target/wasm32-unknown-unknown/release/lokahi_gate.wasm
 ```
 
-Both `.github/workflows/publish.yml` and `.github/workflows/ci.yml` call this
+Both `.github/workflows/publish.yml` and `.github/workflows/ci-heavy.yml` call this
 script, so the release build and a local build are the same invocation by
 construction. `scripts/ci-linux.sh` does too.
 
@@ -161,7 +161,7 @@ same commit:
    of them would add a difference instead of removing one.
 
 Files changed: `scripts/build-wasm-reproducible.sh` (new),
-`.github/workflows/publish.yml`, `.github/workflows/ci.yml`,
+`.github/workflows/publish.yml`, `.github/workflows/ci-heavy.yml`,
 `scripts/ci-linux.sh`.
 
 ## 6. Proof

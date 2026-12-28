@@ -56,7 +56,7 @@ Three deeper documents carry the detail this report summarises:
 
 | Control | State | Artefact | Limit |
 |---|---|---|---|
-| Test, lint and type gates on every push | Implemented | [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) | A skipped or cancelled job is not a pass in the release process |
+| Test, lint and type gates on every push | Implemented | [`.github/workflows/ci-heavy.yml`](../../.github/workflows/ci-heavy.yml) | A skipped or cancelled job is not a pass in the release process |
 | Tag must match the published version | Implemented | [`.github/workflows/publish.yml`](../../.github/workflows/publish.yml) | Checked in the npm publish job, which runs after the GitHub Release job; a mismatched tag fails the npm publish but the release assets are already created |
 | Reproducible WASM artefact pinned by digest | Implemented | `publish.yml` wasm job, [`docs/release/wasm-reproducibility.md`](../release/wasm-reproducibility.md) | The pin is a digest comparison, not a bit-for-bit rebuild of every native binary |
 | Checksum manifest and signatures on release assets | Implemented | `publish.yml`, `SHA256SUMS.txt`, `.sig` and `.pem` for the SBOMs and checksum manifest | Keyless Sigstore signatures bind to the workflow identity; they do not prove the source was reviewed. Native binaries and the WASM artefact are covered by the signed manifest, not signed individually |
@@ -73,7 +73,7 @@ Three deeper documents carry the detail this report summarises:
 | Rust licence, ban and source policy | Implemented (configuration) | `deny.toml` | `cargo-deny` enforcement is not wired into CI on every push |
 | Python dependency hashes | Implemented | `desktop/sidecar-requirements.lock` | The desktop sidecar only; the root project is Node |
 | Software bill of materials per release | Implemented | CycloneDX and SPDX assets on every release | Describes the locked dependency tree, not the native toolchain that produced binaries |
-| Static analysis of first-party code on every push | Partial | `npm run lint` and `npm run typecheck` in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml); nightly [`.github/workflows/redteam-selfaudit.yml`](../../.github/workflows/redteam-selfaudit.yml) runs the arniko-audit scanner library and built-in secret scanner corpora | No security scanner runs over first-party code on every push; the red-team self-audit is nightly and scores its corpora, not the repository |
+| Static analysis of first-party code on every push | Partial | `npm run lint` and `npm run typecheck` in [`.github/workflows/ci-heavy.yml`](../../.github/workflows/ci-heavy.yml); nightly [`.github/workflows/redteam-selfaudit.yml`](../../.github/workflows/redteam-selfaudit.yml) runs the arniko-audit scanner library and built-in secret scanner corpora | No security scanner runs over first-party code on every push; the red-team self-audit is nightly and scores its corpora, not the repository |
 | Fuzzing of the policy gate | Not implemented | — | No continuous fuzzing harness exists |
 
 ## 5. Cryptography
