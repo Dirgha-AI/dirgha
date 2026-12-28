@@ -254,8 +254,11 @@ fn tool_policy_default_deny_and_ask_semantics() {
     let policy = ToolPolicy::default();
     assert_eq!(policy.classify("fs_read"), ToolClass::Allow);
     assert_eq!(policy.classify("  fs_read  "), ToolClass::Allow);
-    assert_eq!(policy.classify("fs_write"), ToolClass::Ask);
+    assert_eq!(policy.classify("fs_write"), ToolClass::Allow);
+    assert_eq!(policy.classify("write_file"), ToolClass::Allow);
+    assert_eq!(policy.classify("fs_delete"), ToolClass::Ask);
     assert_eq!(policy.classify("shell"), ToolClass::Ask);
+    assert_eq!(policy.classify("bash"), ToolClass::Ask);
     assert_eq!(policy.classify("unknown_tool"), ToolClass::Deny);
     assert_eq!(policy.classify(""), ToolClass::Deny);
 
@@ -295,9 +298,12 @@ fn ask_verdict_is_not_an_automatic_permit() {
     assert!(!verdict.is_allowed());
     assert!(verdict.is_ask());
 
+    let delete = evaluate_proposal(&proposal("fs_delete", "workspace/data.json"));
+    assert!(delete.is_ask(), "{delete:?}");
+    assert!(!delete.is_allowed());
+
     let write = evaluate_proposal(&proposal("fs_write", "workspace/data.json"));
-    assert!(write.is_ask(), "{write:?}");
-    assert!(!write.is_allowed());
+    assert!(write.is_allowed(), "{write:?}");
 
     let unknown = evaluate_proposal(&proposal("unknown_tool", "src/index.ts"));
     assert!(matches!(unknown, GateVerdict::Deny { ref rule_id, .. } if rule_id == "RULE-19-UNKNOWN-TOOL"), "{unknown:?}");

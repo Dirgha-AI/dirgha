@@ -137,8 +137,9 @@
   (`ToolPolicy`) after the content rules and the S2 approval check: an empty
   tool name denies (`RULE-19-EMPTY-TOOL`), an empty payload denies
   (`RULE-19-EMPTY-PAYLOAD`), a tool outside the allowlist denies
-  (`RULE-19-UNKNOWN-TOOL`), and mutating, exec, network or spend tools return
-  `GateVerdict::Ask` (`RULE-19-TOOL-APPROVAL`) instead of allowing; callers
+  (`RULE-19-UNKNOWN-TOOL`), and delete, exec, network or spend tools return
+  `GateVerdict::Ask` (`RULE-19-TOOL-APPROVAL`) instead of allowing; known
+  write tools are allowed subject to the content and S2 rules; callers
   can narrow or extend the policy with `ToolPolicy::allow_only`, `with_ask`,
   `with_allow_prefixes`, `with_ask_prefixes` and `allow_unknown`. The
   TypeScript Guard (`src/safety/guard/engine.ts`) and the WASM bridge

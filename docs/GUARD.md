@@ -665,10 +665,11 @@ closed, not that an approval happened.
 RULE-19 (`ToolPolicy`) runs after the content rules and the S2 approval check:
 an empty tool name denies (`RULE-19-EMPTY-TOOL`), an empty payload denies
 (`RULE-19-EMPTY-PAYLOAD`), a tool outside the allowlist denies
-(`RULE-19-UNKNOWN-TOOL`), and a mutating, exec, network or spend tool returns
+(`RULE-19-UNKNOWN-TOOL`), and a delete, exec, network or spend tool returns
 `GateVerdict::Ask` (`RULE-19-TOOL-APPROVAL`) instead of allowing. The default
-policy allows read/runtime tools, asks on write/exec/network/spend tools, and
-denies unknown tools; callers can narrow or extend it with
+policy allows read/write/runtime tools (the content and S2 rules gate the
+payload), asks on delete/exec/network/spend tools, and denies unknown tools;
+callers can narrow or extend it with
 `ToolPolicy::allow_only`, `with_ask`, `with_allow_prefixes`,
 `with_ask_prefixes` and `allow_unknown`.
 

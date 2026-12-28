@@ -110,9 +110,10 @@ pub enum ToolClass {
 /// and an `ask` class for tools that require human approval.
 ///
 /// The default policy covers the tools the Dirgha runtime and the Guard corpus
-/// use: read-only tools allow, mutating/exec/network/spend tools ask, and any
-/// tool not named here is denied. A caller that wants a different vocabulary
-/// supplies its own policy through `GateContext::with_tool_policy`.
+/// use: read and write tools allow (the content and S2 rules gate the payload),
+/// delete/exec/network/spend tools ask, and any tool not named here is denied.
+/// A caller that wants a different vocabulary supplies its own policy through
+/// `GateContext::with_tool_policy`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolPolicy {
     allow: BTreeSet<String>,
@@ -127,6 +128,11 @@ impl Default for ToolPolicy {
         let allow = [
             // Read-only file tools.
             "fs_read", "read_file", "read", "list_dir", "ls", "stat", "search", "grep", "glob", "find",
+            // Write and edit tools: the content and S2 rules gate the payload
+            // (path escape, secrets, injection, S2 approval), and the caller's
+            // executor enforces workspace containment.
+            "fs_write", "fs_edit", "write_file", "edit_file", "append_file", "mkdir", "create_file",
+            "write", "edit",
             // Read-only network and browser tools.
             "web_fetch", "browser_click",
             // Dirgha runtime tools that read, simulate, load policy or run evals.
@@ -148,8 +154,7 @@ impl Default for ToolPolicy {
         .map(str::to_string)
         .collect();
         let ask = [
-            "fs_write", "fs_edit", "fs_delete", "write_file", "edit_file", "append_file",
-            "mkdir", "create_file", "write", "edit", "shell", "browser", "pay",
+            "fs_delete", "shell", "bash", "browser", "pay",
             "mcp__http__fetch", "mcp__pay__charge", "mcp__shell__exec",
         ]
         .into_iter()
