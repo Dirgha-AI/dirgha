@@ -320,6 +320,30 @@
 
 ### Added
 
+- **HTTP/webhook lifecycle hooks and `dirgha hooks`.**
+  `src/hooks/lifecycle.ts` adds an `http` hook transport alongside command
+  hooks: `{ "type": "http", "url": "https://…" }` (or `{ "url": "…" }`) POSTs
+  the same JSON event payload to an absolute http(s) URL with a bounded
+  timeout, optional `headers`, and an optional HMAC-SHA256 `secret` sent as
+  `X-Dirgha-Signature: sha256=<hex>`. A 2xx JSON body may veto with
+  `{ "block": true, "reason": "…" }` or `{ "decision": "block", "reason": "…" }`;
+  a non-2xx status, timeout (exit 124), network error (exit 127) or invalid
+  URL is a failure under the existing deterministic failure policy (strict
+  profiles still fail closed). Redirects are not followed, URLs with embedded
+  credentials are rejected, header names/values that could inject headers are
+  dropped, and audit entries record `transport`, `url` and `statusCode` with
+  query strings and fragments redacted (the display command, audit `url` and
+  dry-run request all use the same redaction, including for invalid URLs).
+  Response bodies are read through a bounded stream and stop at 64 KiB.
+  `dirgha hooks list` shows configured hooks with secrets and query strings
+  hidden; `dirgha hooks test <event> [--payload=<json>] [--tool=<name>]
+  [--dry-run] [--json]` runs the matching hooks or, with `--dry-run`, prints
+  the exact request (credential-like headers and the signature redacted) or
+  command argv without sending or running anything. Tests:
+  `src/hooks/__tests__/http-hooks.test.ts`,
+  `src/cli/subcommands/__tests__/hooks.test.ts`; docs in
+  `docs/CLI-HOOKS-HEADLESS.md`.
+
 - **Voice engine ported from Sancho into the CLI (`dirgha voice` and `/voice`).**
   `src/voice/` now carries a provider catalogue, fallback chain, streaming
   plumbing, dictation state machine, read-back TTS, voice intents and speech

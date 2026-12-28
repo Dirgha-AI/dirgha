@@ -216,6 +216,7 @@ const VALUE_FLAGS = new Set<string>([
   "output-format",
   "format",
   "path",
+  "payload",
   "policy",
   "policy-version",
   "port",
