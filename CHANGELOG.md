@@ -370,6 +370,32 @@
 ### Fixed
 
 - **CI references point at `ci-heavy.yml` after the workflow rename.** The autonomous-merge change renamed `.github/workflows/ci.yml` to `ci-heavy.yml` and added `ci-fast.yml`; `docs/trust/SELF-EVALUATION.md` links, `docs/security/soc2-controls.json` evidence paths, `docs/validation/desktop-gap-matrix.json`, `docs/validation/benchmarks/README.md`, `docs/release/wasm-reproducibility.md`, `docs/operations/BACKUP-RESTORE-DRILL.md`, `docs/experience/KEYBOARD-AND-A11Y.md` and `docs/experience/INDUSTRY-STANDARDS.md` still named the old file, so the docs-truth gate and the SOC 2 evidence bundle self-test failed on main; `scripts/store-claims.test.mjs` expected the old path in its scanned-file list. `docs/EVIDENCE-INDEX.md` is regenerated.
+- **Headless `dirgha run` reports errors and records usage honestly (2.2.9 dogfood).**
+  - `--output-format json` now carries the provider/loop error detail in
+    `error.message` instead of the generic "agent run ended with an error";
+    the last `error` event message is surfaced.
+  - A loop-guard stop with no assistant text is no longer reported as
+    `ok: true` / `status: "ok"`: it returns `status: "error"`,
+    `error.code: "EMPTY_OUTPUT"` and exit code 3 (stream-json emits an
+    `error` event with reason `empty_output`).
+  - Headless runs record usage like the interactive and one-shot paths: a
+    session `usage` entry (`dirgha stats`), a step-cost ledger row
+    (`dirgha cost steps`) and a `turn-end` audit entry (`dirgha cost`).
+  - Prefixed model ids price against the catalogue entry they route to
+    (`openrouter/deepseek/deepseek-v4-flash` → the OpenRouter deepseek entry,
+    `deepseek/deepseek-v4-flash` → the native deepseek entry), so
+    `usage.costUsd` is no longer 0 for paid OpenRouter runs.
+  - `deepseek/<model>` (listed under OpenRouter in `dirgha models list`) now
+    routes through OpenRouter when only `OPENROUTER_API_KEY` is configured,
+    instead of failing on the missing native `DEEPSEEK_API_KEY`; with a
+    DeepSeek key it still routes native.
+  - `dirgha --help` and `dirgha run --help` document the tool-output
+    distillation env vars (`DIRGHA_TOOL_DISTILL_DISABLE`,
+    `DIRGHA_TOOL_DISTILL_MAX_CHARS`, `DIRGHA_TOOL_DISTILL_HEAD_CHARS`,
+    `DIRGHA_TOOL_DISTILL_TAIL_CHARS`) and `DIRGHA_PROVIDER_TIMEOUT_MS`.
+  - `DIRGHA_SESSIONS_DIR` overrides the session store directory (tests and
+    isolated runners).
+
 - **The preview release manifest finds the macOS updater archive again.**
   The macOS build produces `Dirgha.app.tar.gz` (+ `.sig`), which tauri-action
   uploads as `Dirgha_aarch64.app.tar.gz`; the stage step copied it under the
