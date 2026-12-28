@@ -481,10 +481,12 @@ class WorkflowContractTest(unittest.TestCase):
         # Bundler tools are not release assets: hashing them into
         # SHA256SUMS.txt makes `sha256sum -c` fail on every download.
         self.assertIn("! -name 'linuxdeploy*'", run)
-        # The staged names must match what tauri-action uploads; renaming the
-        # macOS updater archive here breaks the manifest URL and the checksum
-        # file against the published asset name.
-        self.assertNotIn("mv installers/Dirgha.app.tar.gz", run)
+        # Tauri names the macOS updater archive Dirgha.app.tar.gz; tauri-action
+        # uploads it as Dirgha_aarch64.app.tar.gz and the manifest classifies
+        # macos-arm64 by the aarch64 token, so the stage step renames it to the
+        # uploaded asset name (versionless, matching the release asset).
+        self.assertIn("mv installers/Dirgha.app.tar.gz installers/Dirgha_aarch64.app.tar.gz", run)
+        self.assertIn("mv installers/Dirgha.app.tar.gz.sig installers/Dirgha_aarch64.app.tar.gz.sig", run)
 
     def test_manifest_is_generated_from_checksums_and_signatures(self) -> None:
         generate = _job_step(self.workflow, "checksums", "generate-release-manifest.py")
