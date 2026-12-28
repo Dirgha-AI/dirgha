@@ -110,7 +110,18 @@ export class ProviderRegistry {
       const custom = CUSTOM_PROVIDERS.get(prefix);
       if (custom) return custom;
     }
-    const id = routeModel(modelId);
+    let id = routeModel(modelId);
+    // `deepseek/<model>` is also an OpenRouter model id. Without a native
+    // DeepSeek key, fall back to OpenRouter when that key is configured
+    // instead of failing on the missing native credential.
+    if (
+      id === "deepseek" &&
+      modelId.startsWith("deepseek/") &&
+      !(this.config.deepseek?.apiKey ?? process.env.DEEPSEEK_API_KEY ?? "").trim() &&
+      (this.config.openrouter?.apiKey ?? process.env.OPENROUTER_API_KEY ?? "").trim()
+    ) {
+      id = "openrouter";
+    }
     const cached = this.cache.get(id);
     if (cached) {
       const cachedAt = this.cacheTime.get(id);

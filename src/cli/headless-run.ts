@@ -41,6 +41,8 @@ import type { LoopGuardConfig } from "../subagents/loop-guard.js";
 import { loadHeadlessMcpTools } from "./headless-mcp.js";
 import { mergeLoopGuardConfig } from "./headless-options.js";
 import { appendAudit } from "../audit/writer.js";
+import { createSessionStore } from "../context/session.js";
+import { appendStepCost } from "../intelligence/cost-ledger.js";
 import {
   buildAgentHooksFromConfig,
   createHooksRunnerFromConfig,
@@ -268,12 +270,23 @@ export async function runHeadless(
     maxTurns,
   });
 
+  const audit = opts.audit ?? appendAudit;
   const runner = createHooksRunnerFromConfig(opts.config, {
     sessionId,
     cwd,
-    audit: opts.audit ?? appendAudit,
+    audit,
     onLog: (line) => err(`${line}\n`),
   });
+  // Persist headless usage the same way the interactive and one-shot paths do:
+  // a session `usage` entry (`dirgha stats`), a step-cost ledger row
+  // (`dirgha cost steps`) and a `turn-end` audit entry (`dirgha cost`).
+  const session = await createSessionStore().create(sessionId).catch(() => undefined);
+  const pendingWrites = new Set<Promise<void>>();
+  const track = (write: Promise<unknown>): void => {
+    const settled = write.then(() => undefined, () => undefined);
+    pendingWrites.add(settled);
+    void settled.finally(() => pendingWrites.delete(settled));
+  };
 
   let provider = opts.provider;
   if (!provider) {
@@ -425,6 +438,8 @@ export async function runHeadless(
 
   const events = createEventStream();
   let errorEmitted = false;
+  let lastErrorMessage: string | undefined;
+  let lastStepModel = model;
   events.subscribe((ev) => {
     switch (ev.type) {
       case "agent_start":
@@ -475,8 +490,48 @@ export async function runHeadless(
           stopReason: ev.stopReason,
         });
         break;
+      case "step_cost": {
+        lastStepModel = ev.model;
+        if (session) {
+          track(session.append({
+            type: "usage",
+            ts: now(),
+            usage: {
+              inputTokens: ev.inputTokens,
+              outputTokens: ev.outputTokens,
+              cachedTokens: ev.cachedTokens,
+              costUsd: ev.costUsd ?? 0,
+            },
+          }));
+        }
+        track(appendStepCost({
+          sessionId,
+          threadId: sessionId,
+          step: ev.turnIndex,
+          role: ev.role,
+          provider: ev.provider,
+          model: ev.model,
+          inputTokens: ev.inputTokens,
+          outputTokens: ev.outputTokens,
+          cachedTokens: ev.cachedTokens,
+          costUsd: ev.costUsd,
+          pricing: ev.pricing,
+        }));
+        break;
+      }
+      case "agent_end":
+        track(Promise.resolve().then(() => audit({
+          kind: "turn-end",
+          actor: sessionId,
+          summary: `model=${lastStepModel} stop=${ev.stopReason} in=${ev.usage.inputTokens} out=${ev.usage.outputTokens}`,
+          model: lastStepModel,
+          stopReason: ev.stopReason,
+          usage: ev.usage,
+        })));
+        break;
       case "error":
         errorEmitted = true;
+        lastErrorMessage = ev.message;
         emitter.emit("error", {
           message: ev.message,
           ...(ev.reason !== undefined ? { reason: ev.reason } : {}),
@@ -491,7 +546,7 @@ export async function runHeadless(
     runner,
     sessionId,
     cwd,
-    audit: opts.audit ?? appendAudit,
+    audit,
     onLog: (line) => err(`${line}\n`),
   });
   const hooks = composeHooks(enforceMode(mode), userHooks);
@@ -553,6 +608,10 @@ export async function runHeadless(
   } else if (finalResult.stopReason === "max_turns") {
     status = "max_turns";
   }
+  const text = extractAssistantText(finalResult.messages);
+  const emptyLoopStop =
+    status === "ok" && finalResult.stopReason === "loop" && text.trim().length === 0;
+  if (emptyLoopStop) status = "error";
   const hookViolation =
     runner.failClosedViolations[0] ??
     (endOutcome.blocked
@@ -570,19 +629,27 @@ export async function runHeadless(
     });
     errorEmitted = true;
   }
+  if (emptyLoopStop) {
+    emitter.emit("error", {
+      message: "run stopped by the loop guard with no assistant text",
+      reason: "empty_output",
+    });
+  }
   const exitCode = statusExitCode(status);
-  const text = extractAssistantText(finalResult.messages);
 
   if (format === "json") {
-    const errorMessage = errorEmitted
-      ? status === "hook_blocked"
-        ? hookViolation?.reason ?? "fail-closed hook blocked the run"
-        : thrown instanceof Error
-          ? thrown.message
-          : finalResult.stopReason === "error"
-            ? "agent run ended with an error"
-            : undefined
-      : undefined;
+    const errorMessage = emptyLoopStop
+      ? "run stopped by the loop guard with no assistant text"
+      : errorEmitted
+        ? status === "hook_blocked"
+          ? hookViolation?.reason ?? "fail-closed hook blocked the run"
+          : thrown instanceof Error
+            ? thrown.message
+            : lastErrorMessage ??
+              (finalResult.stopReason === "error"
+                ? "agent run ended with an error"
+                : undefined)
+        : undefined;
     const doc: RunResultDocument = {
       v: RUN_STREAM_VERSION,
       ok: exitCode === RUN_EXIT_OK,
@@ -601,7 +668,9 @@ export async function runHeadless(
                   ? "HOOK_BLOCKED"
                   : status === "max_turns"
                     ? "MAX_TURNS"
-                    : "RUN_FAILED",
+                    : emptyLoopStop
+                      ? "EMPTY_OUTPUT"
+                      : "RUN_FAILED",
               message:
                 errorMessage ??
                 (status === "max_turns"
@@ -632,5 +701,6 @@ export async function runHeadless(
     new Promise((r) => setTimeout(r, 1500)),
   ]).catch(() => {});
   await runner.flush();
+  await Promise.allSettled([...pendingWrites]);
   return exitCode;
 }

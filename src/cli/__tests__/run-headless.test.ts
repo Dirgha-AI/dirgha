@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -548,6 +548,109 @@ describe("dirgha run headless contract", () => {
       error: { code: "CONFIG_LOAD_FAILED", message: "bad config" },
     });
     expect(validateRunResultDocument(doc).ok).toBe(true);
+  });
+});
+
+describe("dirgha run headless error and usage reporting", () => {
+  it("surfaces the provider error detail in --output-format json", async () => {
+    const out: string[] = [];
+    const code = await runHeadless({
+      prompt: "hi",
+      cwd: tempDir(),
+      config: makeConfig(),
+      model: "mock-model",
+      mcp: false,
+      outputFormat: "json",
+      provider: new MockProvider([
+        { type: "error", message: "provider timed out after 90000ms" },
+      ]),
+      stdout: (chunk) => out.push(chunk),
+      stderr: () => {},
+    });
+    expect(code).toBe(RUN_EXIT_FAILURE);
+    const doc = JSON.parse(out.join(""));
+    expect(doc.ok).toBe(false);
+    expect(doc.status).toBe("error");
+    expect(doc.error.code).toBe("RUN_FAILED");
+    expect(doc.error.message).toContain("provider timed out after 90000ms");
+  });
+
+  it("treats a loop stop with no assistant text as an error", async () => {
+    const out: string[] = [];
+    const code = await runHeadless({
+      prompt: "hi",
+      cwd: tempDir(),
+      config: makeConfig(),
+      model: "mock-model",
+      mcp: false,
+      outputFormat: "json",
+      loopGuard: { maxRepeatedToolCalls: 2 },
+      provider: new MockProvider([
+        { type: "tool_use", name: "fs_read", input: { path: "missing.txt" } },
+        { type: "tool_use", name: "fs_read", input: { path: "missing.txt" } },
+        { type: "tool_use", name: "fs_read", input: { path: "missing.txt" } },
+      ]),
+      stdout: (chunk) => out.push(chunk),
+      stderr: () => {},
+    });
+    expect(code).toBe(RUN_EXIT_FAILURE);
+    const doc = JSON.parse(out.join(""));
+    expect(doc.ok).toBe(false);
+    expect(doc.status).toBe("error");
+    expect(doc.stopReason).toBe("loop");
+    expect(doc.text).toBe("");
+    expect(doc.error.code).toBe("EMPTY_OUTPUT");
+    expect(doc.error.message).toContain("no assistant text");
+  });
+
+  it("records headless usage in the session store, step ledger and audit log", async () => {
+    const home = tempDir();
+    const saved = {
+      sessions: process.env.DIRGHA_SESSIONS_DIR,
+      audit: process.env.DIRGHA_AUDIT_DIR,
+    };
+    process.env.DIRGHA_SESSIONS_DIR = join(home, "sessions");
+    process.env.DIRGHA_AUDIT_DIR = join(home, "audit");
+    try {
+      const audits: Array<Record<string, unknown>> = [];
+      const out: string[] = [];
+      const code = await runHeadless({
+        prompt: "hi",
+        cwd: tempDir(),
+        config: makeConfig(),
+        model: "mock-model",
+        mcp: false,
+        outputFormat: "json",
+        provider: new MockProvider([{ type: "text", content: "hello" }]),
+        audit: (entry) => {
+          audits.push(entry);
+        },
+        stdout: (chunk) => out.push(chunk),
+        stderr: () => {},
+      });
+      expect(code).toBe(RUN_EXIT_OK);
+      const doc = JSON.parse(out.join(""));
+      expect(doc.usage.inputTokens).toBe(1);
+      const sessionFiles = readdirSync(join(home, "sessions")).filter((f) =>
+        f.endsWith(".jsonl"),
+      );
+      expect(sessionFiles).toHaveLength(1);
+      const sessionText = readFileSync(join(home, "sessions", sessionFiles[0]!), "utf8");
+      expect(sessionText).toContain('"type":"usage"');
+      const ledger = readFileSync(join(homedir(), ".dirgha", "cost-ledger.jsonl"), "utf8");
+      expect(ledger).toContain("mock-model");
+      const turnEnd = audits.find((a) => a.kind === "turn-end");
+      expect(turnEnd).toMatchObject({ kind: "turn-end", model: "mock-model" });
+      expect((turnEnd?.usage as { inputTokens?: number } | undefined)?.inputTokens).toBe(1);
+    } finally {
+      for (const [key, value] of [
+        ["DIRGHA_SESSIONS_DIR", saved.sessions],
+        ["DIRGHA_AUDIT_DIR", saved.audit],
+      ] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 });
 

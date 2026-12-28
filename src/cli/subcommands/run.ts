@@ -47,6 +47,13 @@ export const RUN_USAGE = [
   "  --max-no-progress-turns <n>              Loop guard: turns with no successful tool call (default 6)",
   "  --provider-timeout-ms <ms>               Provider request timeout in milliseconds",
   "  --no-mcp                                 Do not load configured MCP servers",
+  "",
+  "Environment:",
+  "  DIRGHA_PROVIDER_TIMEOUT_MS               Default provider request timeout in milliseconds",
+  "  DIRGHA_TOOL_DISTILL_DISABLE=1            Keep full tool output (no distillation)",
+  "  DIRGHA_TOOL_DISTILL_MAX_CHARS            Distill tool output longer than this (default 20000)",
+  "  DIRGHA_TOOL_DISTILL_HEAD_CHARS           Head kept when distilling (default 6000)",
+  "  DIRGHA_TOOL_DISTILL_TAIL_CHARS           Tail kept when distilling (default 2000)",
 ].join("\n");
 
 function parseFormat(
