@@ -120,6 +120,27 @@ describe("safeFetchAdapter", () => {
     }
   });
 
+  it("surfaces a gateway abort as an aborted SafeFetchError through the real adapter", async () => {
+    const server = createServer(() => {
+      /* never respond */
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 50);
+      await expect(
+        safeFetchAdapter(`http://127.0.0.1:${port}/v1/machines/m_1/exec`, {
+          method: "POST",
+          signal: controller.signal,
+        }),
+      ).rejects.toMatchObject({ name: "SafeFetchError", code: "aborted" });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("leaves the request deadline to the gateway signal", async () => {
     const mocked = vi.mocked(safeFetch);
     mocked.mockClear();
