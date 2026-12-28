@@ -370,6 +370,24 @@
 
 ### Added
 
+- **PR review: model-backed bug finder (`dirgha pr review --bug-finder=<provider/model>`).**
+  `src/pr/model-review.ts` sends the diff to a model through the injected
+  completion function and turns the reply into validated findings: a finding
+  outside the diff, a line that is not in the diff for that file, a
+  non-positive line, an unknown category or severity, an invalid side, or a
+  duplicate is dropped with a reason; a missing confidence defaults to 0.5 and
+  out-of-range values are clamped to `[0, 1]`. Fenced replies are scanned
+  block by block and the first block that parses as JSON wins; the diff is
+  wrapped in a fence longer than any backtick run it contains. Findings join the deterministic
+  review artifact with `source: "model"` (shown as `· source: model` in the
+  Markdown) and are never applied or posted on their own. `--max-findings=<n>`
+  caps the kept findings (default 20); diffs over 60 000 characters are
+  truncated with a note in the prompt and `truncated: true` in the summary.
+  `--bug-finder --dry-run` prints the prompt without calling the model, and
+  `--json` adds a `modelReview` summary to the output. Tests:
+  `src/pr/__tests__/model-review.test.ts` and
+  `src/cli/subcommands/__tests__/pr-model.test.ts`; docs in
+  `docs/pr-stack-review.md`.
 - **Unified agent board: `dirgha agents view [--active] [--json]`.**
   `src/agents/board.ts` builds one read-only snapshot of the background-run
   dashboard (`~/.dirgha/agents/runs.json`), the custom agent definitions

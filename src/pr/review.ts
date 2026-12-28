@@ -14,6 +14,7 @@ import {
   type FindingCategory,
   type FindingInput,
   type FindingSeverity,
+  type FindingSource,
   type ReviewArtifact,
   type ReviewFinding,
   type ReviewStep,
@@ -36,6 +37,8 @@ export const FINDING_SEVERITIES: readonly FindingSeverity[] = [
   'high',
   'critical',
 ];
+
+export const FINDING_SOURCES: readonly FindingSource[] = ['annotation', 'model', 'security'];
 
 const SEVERITY_RANK: Record<FindingSeverity, number> = {
   critical: 0,
@@ -115,6 +118,11 @@ function validateFinding(input: FindingInput, files: DiffFile[]): FindingInput {
   if (input.side !== undefined && input.side !== 'new' && input.side !== 'old') {
     throw new ReviewAnnotationError(`Finding on '${file}:${input.line}' has invalid side.`);
   }
+  if (input.source !== undefined && !FINDING_SOURCES.includes(input.source)) {
+    throw new ReviewAnnotationError(
+      `Finding on '${file}:${input.line}' has invalid source '${String(input.source)}'.`,
+    );
+  }
   return {
     ...input,
     file,
@@ -164,6 +172,7 @@ function canonicalFindings(
       message: input.message ?? '',
       side,
       hunk,
+      ...(input.source ? { source: input.source } : {}),
     };
   });
 }
@@ -252,7 +261,8 @@ export function renderReviewMarkdown(artifact: ReviewArtifact): string {
         lines.push('');
       }
       const hunk = finding.hunk !== undefined ? ` · hunk ${finding.hunk}` : '';
-      lines.push(`Confidence: ${finding.confidence.toFixed(2)}${hunk}`);
+      const source = finding.source ? ` · source: ${finding.source}` : '';
+      lines.push(`Confidence: ${finding.confidence.toFixed(2)}${hunk}${source}`);
       lines.push('');
     }
   }

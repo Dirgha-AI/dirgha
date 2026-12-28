@@ -62,6 +62,48 @@ when omitted, from `gh pr view --json number` on the current branch. Add
 `--dry-run` to print the command without posting. With `--json`, the output is
 `{ "artifact": ..., "post": ... }` so the artifact keeps its own shape.
 
+## Model-backed bug finder
+
+`--model=<m>` on `pr review` is the separate model review adapter
+(`src/pr/review-adapter.ts`), which requires `DIRGHA_REVIEW_BASE_URL` (or
+`OPENAI_BASE_URL`) and `DIRGHA_REVIEW_MODEL`. The provider-registry bug
+finder below uses `--bug-finder=<provider/model>`.
+
+```bash
+dirgha pr review --base=main --bug-finder=<provider/model> --json
+dirgha pr review --diff=change.diff --bug-finder=<provider/model> --max-findings=10 \
+  --out=review.json --md=review.md
+dirgha pr review --diff=change.diff --bug-finder=<provider/model> --dry-run
+```
+
+`--bug-finder=<provider/model>` sends the diff to a model through the same
+provider registry `pr autofix` uses and adds its findings to the review
+artifact with `source: "model"`. The model is asked for a JSON array of
+`{file, line, category, severity, confidence, message}` objects; fenced or
+bare JSON and an object with a `findings` array are accepted. A finding that
+names a file outside the diff, a line that is not in the diff for that file, a
+non-positive line, an unknown category or severity, an invalid side, or a
+duplicate is dropped with a reason instead of being coerced; a missing
+confidence defaults to 0.5 and out-of-range values are clamped to `[0, 1]`.
+Fenced replies are scanned block by block and the first block that parses as
+JSON wins, so an earlier ```diff fence in the reply does not hide the
+findings; the diff itself is wrapped in a fence longer than any backtick run
+it contains. `--max-findings=<n>` caps how many model findings are kept
+(default 20), and diffs longer than 60 000 characters are truncated with a
+note in the prompt and `truncated: true` in the summary.
+
+Model findings are never applied, committed or posted on their own: they join
+hand-written annotations in the same artifact, keep their `source` in the
+Markdown (`· source: model`), and go through the same validation. With
+`--json` the output is `{ "artifact": ..., "modelReview": { "model",
+"findings", "dropped", "truncated" } }` (plus `post` when `--post` is
+used). `--bug-finder --dry-run` prints the system and user prompt without calling
+the model; `--dry-run --json` returns the same prompt as JSON. With
+`--post` as well, the prompt goes to stderr and the post dry run still
+prints its placeholder command. A bare `--bug-finder` or `--max-findings` flag
+(no value) and an empty `--bug-finder=` exit 1 with an explicit error. A model
+call that fails exits 1 with the provider error and writes no artifact.
+
 ## Issue to PR
 
 ```bash
@@ -175,8 +217,10 @@ npx vitest run --config vitest.offline.config.ts \
   src/pr/__tests__/ship.test.ts \
   src/pr/__tests__/stack.test.ts \
   src/pr/__tests__/review.test.ts \
+  src/pr/__tests__/model-review.test.ts \
   src/pr/__tests__/issue.test.ts \
   src/cli/subcommands/__tests__/pr.test.ts \
+  src/cli/subcommands/__tests__/pr-model.test.ts \
   src/cli/subcommands/__tests__/pr-issue.test.ts
 npx tsc --noEmit -p tsconfig.json
 npm run lint

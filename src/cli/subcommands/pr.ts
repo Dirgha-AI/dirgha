@@ -39,6 +39,7 @@ import { loadConfig } from '../config.js';
 import { ProviderRegistry } from '../../providers/index.js';
 import {
   applyPatchWithGit,
+  buildModelReviewPrompt,
   buildPrReviewReceiptPayload,
   buildReviewArtifact,
   createIssueBranch,
@@ -66,6 +67,7 @@ import {
   resolvePullRequestNumber,
   restackStacks,
   runAutofixLoop,
+  runModelReview as runBugFinderReview,
   runShip,
   type CompleteFn,
   signPrReviewReceipt,
@@ -91,10 +93,16 @@ Commands:
   review [--step] [--base=<branch>] [--head=<branch>] [--diff=<file>]
          [--annotations=<file>] [--out=<file>] [--md=<file>] [--json]
          [--post] [--pr=<n>] [--dry-run]
+         [--model=<m>] [--bug-finder=<m>] [--max-findings=<n>]
       Walk the diff hunk by hunk, accept annotations, and emit a deterministic
       JSON + Markdown review artifact. --post posts the Markdown as a PR
       comment (--pr=<n> or the current branch's PR); --dry-run prints the
-      command instead of posting.
+      command instead of posting. --model runs the model review adapter
+      (requires DIRGHA_REVIEW_BASE_URL or OPENAI_BASE_URL and
+      DIRGHA_REVIEW_MODEL). --bug-finder runs a model-backed bug finder over
+      the diff through the provider registry and adds its findings to the
+      artifact (source: model, never auto-applied); --bug-finder --dry-run
+      prints the prompt without calling the model.
   from-issue <n> [--base=<branch>] [--branch=<name>] [--issue-file=<file>]
                [--apply] [--json]
       Draft a branch name and PR title/body (with Closes #<n>) from an issue
@@ -245,9 +253,10 @@ async function runStack(
   }
 }
 
-async function runReview(
+export async function runReview(
   flags: Record<string, string | boolean>,
   cwd: string,
+  deps: { complete?: CompleteFn } = {},
 ): Promise<number> {
   try {
     const base = typeof flags.base === 'string' ? flags.base : 'main';
@@ -299,6 +308,73 @@ async function runReview(
         }
       } finally {
         rl?.close();
+      }
+    }
+
+    if (flags['bug-finder'] === true) {
+      throw new Error('--bug-finder requires a value (for example --bug-finder=<provider/model>).');
+    }
+    if (flags['max-findings'] === true) {
+      throw new Error('--max-findings requires a value.');
+    }
+    const bugFinderFlag = typeof flags['bug-finder'] === 'string' ? flags['bug-finder'] : undefined;
+    if (bugFinderFlag !== undefined && bugFinderFlag.trim() === '') {
+      throw new Error('--bug-finder requires a non-empty value.');
+    }
+    let modelReview:
+      | {
+          model: string;
+          findings: number;
+          dropped: Array<{ index?: number; reason: string }>;
+          truncated: boolean;
+        }
+      | undefined;
+    if (bugFinderFlag !== undefined) {
+      const maxFindings =
+        typeof flags['max-findings'] === 'string' ? Number(flags['max-findings']) : undefined;
+      if (maxFindings !== undefined && (!Number.isInteger(maxFindings) || maxFindings < 1)) {
+        throw new Error('--max-findings must be a positive integer.');
+      }
+      if (flags['dry-run'] === true) {
+        const built = buildModelReviewPrompt(
+          diffText,
+          maxFindings !== undefined ? { maxFindings } : {},
+        );
+        const withPost = flags.post === true;
+        const target = withPost ? stderr : stdout;
+        if (flags.json === true && !withPost) {
+          target.write(
+            `${JSON.stringify(
+              { dryRun: true, model: bugFinderFlag, system: built.system, prompt: built.prompt, truncated: built.truncated },
+              null,
+              2,
+            )}\n`,
+          );
+        } else {
+          target.write(
+            `Dry run: model review prompt for ${bugFinderFlag} (nothing was sent).\n\n[system]\n${built.system}\n\n[user]\n${built.prompt}\n`,
+          );
+        }
+        if (!withPost) return 0;
+      } else {
+        const complete = deps.complete ?? createModelComplete(bugFinderFlag);
+        const result = await runBugFinderReview({
+          diffText,
+          complete,
+          ...(maxFindings !== undefined ? { maxFindings } : {}),
+        });
+        annotations.push(...result.findings);
+        modelReview = {
+          model: bugFinderFlag,
+          findings: result.findings.length,
+          dropped: result.dropped,
+          truncated: result.truncated,
+        };
+        if (flags.json !== true) {
+          stderr.write(
+            `Model review (${bugFinderFlag}): ${result.findings.length} finding(s)${result.dropped.length > 0 ? `, ${result.dropped.length} dropped` : ''}${result.truncated ? ' (diff truncated)' : ''}\n`,
+          );
+        }
       }
     }
 
@@ -359,8 +435,7 @@ async function runReview(
       });
       const receipt = signPrReviewReceipt(payload, await readFile(flags.key, 'utf8'), { keyId: flags['key-id'] });
       await writeFile(flags['receipt-out'], `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
-    }
-    const jsonText = `${JSON.stringify(artifact, null, 2)}\n`;
+    }    const jsonText = `${JSON.stringify(artifact, null, 2)}\n`;
     const markdown = renderReviewMarkdown(artifact);
 
     let postResult:
@@ -396,11 +471,21 @@ async function runReview(
     if (wroteMd) await writeFile(flags.md as string, markdown, 'utf8');
 
     if (flags.json) {
-      stdout.write(
-        postResult
-          ? `${JSON.stringify({ artifact, post: postResult }, null, 2)}\n`
-          : jsonText,
-      );
+      if (postResult || modelReview) {
+        stdout.write(
+          `${JSON.stringify(
+            {
+              artifact,
+              ...(modelReview ? { modelReview } : {}),
+              ...(postResult ? { post: postResult } : {}),
+            },
+            null,
+            2,
+          )}\n`,
+        );
+      } else {
+        stdout.write(jsonText);
+      }
     } else if (!(wroteJson && wroteMd)) {
       stdout.write(markdown);
     }
