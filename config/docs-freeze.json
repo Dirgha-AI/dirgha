@@ -1,0 +1,148 @@
+{
+  "schema": "dirgha.docs-freeze.v1",
+  "updatedAt": "2026-12-28",
+  "categoryLine": "security, control and payment infrastructure for enterprise agents and robots.",
+  "oneLiner": "Every agent action gets a rule, an owner, and a receipt.",
+  "bannedWords": [
+    { "id": "suite", "pattern": "\\bsuite\\b" },
+    { "id": "platform", "pattern": "\\bplatform\\b" },
+    { "id": "stack", "pattern": "\\bstack\\b" },
+    { "id": "layers", "pattern": "\\blayers\\b" },
+    { "id": "solution", "pattern": "\\bsolutions?\\b" },
+    { "id": "ecosystem", "pattern": "\\becosystem\\b" },
+    { "id": "end-to-end", "pattern": "\\bend[- ]to[- ]end\\b" },
+    { "id": "ai-native", "pattern": "\\bAI[- ]native\\b" },
+    { "id": "transform", "pattern": "\\btransform(?:s|ing|ed)?\\b" },
+    { "id": "empower", "pattern": "\\bempower(?:s|ing|ed)?\\b" },
+    { "id": "unlock", "pattern": "\\bunlock(?:s|ing|ed)?\\b" },
+    { "id": "revolutionary", "pattern": "\\brevolutionary\\b" },
+    { "id": "seamless", "pattern": "\\bseamless(?:ly)?\\b" },
+    { "id": "world-class", "pattern": "\\bworld[- ]class\\b" },
+    { "id": "cutting-edge", "pattern": "\\bcutting[- ]edge\\b" },
+    { "id": "best-in-class", "pattern": "\\bbest[- ]in[- ]class\\b" },
+    { "id": "game-changing", "pattern": "\\bgame[- ]changing\\b" },
+    { "id": "next-generation", "pattern": "\\bnext[- ]generation\\b" },
+    { "id": "supercharge", "pattern": "\\bsupercharge(?:s|d)?\\b" },
+    { "id": "unleash", "pattern": "\\bunleash(?:es|ed|ing)?\\b" },
+    { "id": "effortless", "pattern": "\\beffortless(?:ly)?\\b" },
+    { "id": "reimagine", "pattern": "\\breimagine(?:s|d)?\\b" },
+    { "id": "100-percent-compliant", "pattern": "\\b100\\s?%\\s+compliant\\b" },
+    { "id": "single-pane", "pattern": "\\bsingle pane of glass\\b" },
+    { "id": "at-the-speed-of", "pattern": "\\bat the speed of\\b" },
+    { "id": "everything-you-need", "pattern": "\\beverything you need\\b" },
+    { "id": "scale-smoothly", "pattern": "\\bscale smoothly\\b" },
+    { "id": "excited", "pattern": "\\bwe(?:'|\u2019)re excited\\b" }
+  ],
+  "retractedFigures": [
+    { "id": "retracted-percent", "pattern": "\\b(?:59\\.3|15\\.8|42\\.9|30\\.2|68\\.3|18\\.4|19\\.2|93\\.9|93\\.8|23\\.2|80\\.9|40\\.1|32\\.3|23\\.4|93\\.4|17\\.7|56\\.6|12\\.2|40\\.0)\\s?%" },
+    { "id": "retracted-metric-word", "pattern": "\\b(?:59\\.3|15\\.8|42\\.9|30\\.2|68\\.3|18\\.4|19\\.2|93\\.9|93\\.8|23\\.2|80\\.9|40\\.1)\\s+(?:TPR|FPR|precision|recall|score)\\b" },
+    { "id": "retired-latency-us", "pattern": "\\b(?:7\\.57|7\\.61|4\\.43|149\\.78|5\\.52)\\s?(?:\u00b5s|us)\\b" },
+    { "id": "retired-latency-ms", "pattern": "\\b(?:102\\.1|101\\.1)\\s?ms\\b" },
+    { "id": "comparator-100-tpr", "pattern": "\\b100\\s?%?\\s?TPR\\b" }
+  ],
+  "competitorNames": [
+    "Claude Code",
+    "Codex",
+    "Cursor",
+    "Gemini CLI",
+    "OpenCode",
+    "Windsurf",
+    "Copilot",
+    "Aider",
+    "Cline",
+    "Devin",
+    "Semgrep",
+    "Snyk",
+    "Trivy",
+    "TruffleHog",
+    "Betterleaks",
+    "CodeQL",
+    "OpenFGA",
+    "SpiceDB",
+    "AgentMail",
+    "AgentDojo",
+    "InjecAgent",
+    "Hermes"
+  ],
+  "oneProductForbidden": ["Dirgha Suite", "four products", "four capabilities", "suite of products"],
+  "inlineMetricPatterns": [
+    { "id": "percent-metric", "pattern": "\\b\\d+(?:\\.\\d+)?\\s?%\\s*(?:TPR|FPR|precision|recall|coverage|score)\\b" },
+    { "id": "percent-standalone", "pattern": "\\b\\d+(?:\\.\\d+)?\\s?%\\b" },
+    { "id": "latency-percentile", "pattern": "\\b(?:p50|p95|p99)\\b[^\\n]{0,24}?\\d+(?:\\.\\d+)?\\s?(?:\u00b5s|us|ms)\\b" },
+    { "id": "latency-value", "pattern": "\\b\\d+(?:\\.\\d+)?\\s?(?:\u00b5s|us)\\b" },
+    { "id": "tests-passed", "pattern": "\\b\\d[\\d,]*\\s+tests?\\s+passed\\b" },
+    { "id": "downloads", "pattern": "\\b\\d[\\d,]*\\s+downloads\\b" },
+    { "id": "version-string", "pattern": "\\bDirgha\\s+v?\\d+\\.\\d+\\.\\d+\\b" }
+  ],
+  "allowedMetricPaths": [
+    "benchmarks/releases/**",
+    "benchmark/citable-set.json",
+    "docs/benchmarks.md",
+    "docs/benchmark-*.md",
+    "CHANGELOG.md",
+    "docs/validation/**",
+    "test/**",
+    "tests/**",
+    "scripts/__tests__/**",
+    "**/*.test.*",
+    "**/fixtures/**"
+  ],
+  "repos": {
+    "dirgha": {
+      "surfaces": [
+        {
+          "path": "README.md",
+          "rules": ["banned-word", "em-dash", "category-line", "one-liner", "one-product", "retracted-figure", "competitor-name", "inline-metric"]
+        },
+        {
+          "path": "llms.txt",
+          "rules": ["banned-word", "em-dash", "category-line", "one-liner", "one-product", "retracted-figure", "competitor-name", "inline-metric"]
+        },
+        {
+          "path": "docs/MODULES.md",
+          "rules": ["banned-word", "em-dash", "category-line", "one-liner", "one-product", "retracted-figure", "competitor-name", "inline-metric"]
+        }
+      ]
+    },
+    ".github": {
+      "surfaces": [
+        {
+          "path": "profile/README.md",
+          "rules": ["banned-word", "em-dash", "category-line", "one-liner", "one-product", "retracted-figure", "competitor-name", "inline-metric"]
+        }
+      ]
+    },
+    "dirgha-web": {
+      "surfaces": [
+        {
+          "path": "public/llms.txt",
+          "rules": ["banned-word", "em-dash", "category-line", "one-liner", "one-product", "retracted-figure", "competitor-name", "inline-metric"]
+        },
+        {
+          "path": "public/llms-full.txt",
+          "rules": ["em-dash", "category-line", "one-liner", "one-product", "retracted-figure", "competitor-name"]
+        },
+        {
+          "path": "index.html",
+          "rules": ["banned-word", "em-dash", "one-product", "retracted-figure", "competitor-name"]
+        }
+      ]
+    }
+  },
+  "allowlist": [
+    {
+      "repo": "dirgha-web",
+      "file": "public/llms.txt",
+      "rule": "em-dash",
+      "reason": "generated page titles and module rows use em dash; em-dash sweep of page titles is D5 pending Salik",
+      "expires": "2027-01-31"
+    },
+    {
+      "repo": "dirgha-web",
+      "file": "public/llms-full.txt",
+      "rule": "em-dash",
+      "reason": "generated full text carries page titles and claims text; em-dash sweep of page titles is D5 pending Salik",
+      "expires": "2027-01-31"
+    }
+  ]
+}
