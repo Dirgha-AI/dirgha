@@ -62,6 +62,23 @@ async function main(): Promise<void> {
   const rawArgs = argv.slice(2);
   // `dirgha --modules` is a convenience alias for the `modules` subcommand.
   if (rawArgs[0] === "--modules") rawArgs[0] = "modules";
+  // Universal CLI verbs: `dirgha help [<verb>]` and `dirgha version` are
+  // aliases for `--help` / `--version`. Handled before the first-run wizard
+  // and before any config, key or provider load, so a stuck user always gets
+  // help and no verb can be mistaken for a prompt.
+  if (rawArgs[0] === "help") {
+    const topic = rawArgs[1];
+    if (!topic || topic.startsWith("-")) {
+      stdout.write(CLI_HELP);
+      exit(0);
+    }
+    rawArgs.splice(0, rawArgs.length, topic, "--help");
+    argv.splice(2, argv.length - 2, topic, "--help");
+  }
+  if (rawArgs[0] === "version") {
+    stdout.write(`dirgha ${PKG_VERSION}\n`);
+    exit(0);
+  }
   const isBareInvocation = rawArgs.length === 0;
   // If offline mode is already requested through the environment, install
   // the fetch guard before any startup probe or first-run detection.
@@ -103,7 +120,8 @@ async function main(): Promise<void> {
       const suggestion = suggestCommand(verb);
       if (suggestion) {
         process.stderr.write(
-          `dirgha: unknown command "${verb}"\n\nDid you mean "${suggestion}"?\n\n  dirgha ${suggestion} --help\n\n`
+          `dirgha: unknown command "${verb}"\n\nDid you mean "${suggestion}"?\n\n  dirgha ${suggestion} --help\n\n` +
+            `To send it as a prompt instead: dirgha ask "${verb}"\n\n`
         );
         exit(1);
       }

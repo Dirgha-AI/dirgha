@@ -983,3 +983,14 @@ test("dirgha computer setup --dry-run --json reaches the TypeScript CLI through 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("gateway --help prints usage and exits 0 without starting the server", () => {
+  const out = execFileSync(process.execPath, [cliPath, "gateway", "--help"], {
+    encoding: "utf8",
+    timeout: 20_000,
+    env: { ...process.env, NO_COLOR: "1" },
+  });
+  assert.match(out, /Usage: dirgha gateway/);
+  assert.match(out, /--port/);
+  assert.doesNotMatch(out, /Gateway active/);
+});

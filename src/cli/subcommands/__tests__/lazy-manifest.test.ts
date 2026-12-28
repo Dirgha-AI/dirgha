@@ -62,5 +62,9 @@ describe("lazy subcommand manifest", () => {
     expect(suggestCommand("export")).toBeUndefined(); // alias exact match
     // Far from everything: no suggestion.
     expect(suggestCommand("zzzzzzzz")).toBeUndefined();
+    // Short prompt words are not "corrected" into a command or a hidden alias.
+    expect(suggestCommand("hi")).toBeUndefined(); // no longer suggests alias "h"
+    expect(suggestCommand("fix")).toBeUndefined(); // no longer suggests alias "ui"
+    expect(suggestCommand("test")).toBeUndefined();
   });
 });

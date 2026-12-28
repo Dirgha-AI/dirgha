@@ -40,6 +40,12 @@ import {
   createEvidenceBundle,
   signReceipt as signDecisionReceipt,
 } from "../../../evidence/decision-receipt.js";
+import {
+  appendTraceEntry,
+  createTraceDocument,
+  signTraceDocument,
+  type TraceDocument,
+} from "../../../safety/lokahi-trace.js";
 
 const KEY_SEED = Buffer.alloc(32, 0x11);
 const privateKey = toPrivateKeyObject(KEY_SEED);
@@ -566,6 +572,78 @@ describe("dirgha receipt verify: all canonical kinds", () => {
       ok: false,
       state: "failed",
       reason: "malformed_input",
+    });
+  });
+});
+
+describe("dirgha receipt verify: dirgha.lokahi-trace.v1 traces", () => {
+  async function writeTrace(): Promise<{ trace: TraceDocument; tracePath: string; pubPath: string }> {
+    const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+    const document = createTraceDocument({
+      workspace: "demo",
+      traceId: "trace-1",
+      now: new Date("2026-12-19T00:00:00Z"),
+    });
+    appendTraceEntry(document, {
+      kind: "policy_decision",
+      subject: "fs_read: src/index.ts",
+      verdict: "ALLOW",
+      reason: "demonstration",
+      ts: "2026-12-19T00:00:00Z",
+    });
+    const trace = signTraceDocument(document, privateKeyPem);
+    const tracePath = join(directory, "receipt.json");
+    const pubPath = join(directory, "receipt.pub.pem");
+    await writeFile(tracePath, JSON.stringify(trace, null, 2), "utf8");
+    await writeFile(pubPath, publicKeyPem, "utf8");
+    return { trace, tracePath, pubPath };
+  }
+
+  it("verifies a signed trace offline with the pinned key", async () => {
+    const { tracePath, pubPath } = await writeTrace();
+    expect(
+      await receiptSubcommand.run(["verify", "--in", tracePath, "--key", pubPath], {
+        cwd: directory,
+      }),
+    ).toBe(0);
+    expect(JSON.parse(stdoutText())).toMatchObject({
+      ok: true,
+      format: "lokahi-trace",
+      trust: "ed25519-verified",
+      state: "verified",
+    });
+  });
+
+  it("fails closed with public_key_required when no key is supplied", async () => {
+    const { tracePath } = await writeTrace();
+    expect(await receiptSubcommand.run(["verify", "--in", tracePath], { cwd: directory })).toBe(1);
+    expect(JSON.parse(stdoutText())).toMatchObject({
+      ok: false,
+      format: "lokahi-trace",
+      state: "failed",
+      reason: "public_key_required",
+    });
+  });
+
+  it("rejects an edited trace with the chain break reason", async () => {
+    const { trace, tracePath, pubPath } = await writeTrace();
+    const tampered = {
+      ...trace,
+      entries: trace.entries.map((entry, index) =>
+        index === 0 ? { ...entry, verdict: "REFUSE" } : entry,
+      ),
+    };
+    await writeFile(tracePath, JSON.stringify(tampered), "utf8");
+    expect(
+      await receiptSubcommand.run(["verify", "--in", tracePath, "--key", pubPath], {
+        cwd: directory,
+      }),
+    ).toBe(1);
+    expect(JSON.parse(stdoutText())).toMatchObject({
+      ok: false,
+      state: "failed",
+      reason: "chain_broken_at_entry_1",
     });
   });
 });
