@@ -54,6 +54,8 @@
   `docs/trust/*.md`, `docs/RELEASES.md`, `docs/privacy/DATA-RESIDENCY.md`,
   `README.md`, `SECURITY.md`.
 
+- **Drift gate workflow.** `.github/workflows/drift-gate.yml` calls the org-wide reusable gate (`Dirgha-AI/.github/.github/workflows/drift-gate.yml`, pinned to a commit SHA) on every pull request and push to `main`; it fails on version, manifest, naming and doc drift for this repository.
+
 ### Changed
 
 - **Security pack re-reviewed at 2.2.8; orphan docs pruned to zero.**
@@ -337,6 +339,62 @@
   `{ issue, draft, applied, branchCreated? }`. Tests: `src/pr/__tests__/issue.test.ts` and
   `src/cli/subcommands/__tests__/pr-issue.test.ts`; docs in
   `docs/pr-stack-review.md`.
+- **Import configuration from another coding agent: `dirgha import config`.**
+  `src/import/config.ts` (with a small TOML subset parser in `src/import/toml.ts`)
+  reads peer agent project files — instruction files (`CLAUDE.md`,
+  `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.cursor/rules/*.mdc`,
+  `.windsurfrules`, `.windsurf/rules/*.md`), MCP servers
+  (`.cursor/mcp.json`, `.gemini/settings.json`, `.codex/config.toml`
+  `[mcp_servers]`), skills (`.claude/skills`, `.codex/skills`),
+  subagents (`.claude/agents/*.md`, `.codex/agents/*.toml`) and commands
+  (`.claude/commands/*.md`) — and writes Dirgha's own files: `DIRGHA.md`
+  (one marked, idempotently replaced block; warns past the 8 KB
+  project-memory cap), `.mcp.json` (merged; `.mcp.json` is already read
+  natively and is never rewritten as a source), `.dirgha/skills/<name>/`,
+  `.dirgha/agents/<name>.md` (peer tool names mapped to Dirgha tools; TOML
+  agents converted) and `.dirgha/commands/<name>.md` (`argument-hint` →
+  `arguments`). `--user` imports user-level skills/agents/commands/MCP
+  into `~/.dirgha` (user instruction files are reported as not imported
+  because Dirgha reads project-level `DIRGHA.md` only). Dry-run by default;
+  `--apply` writes, `--force` overwrites or appends, `--dry-run` wins over
+  `--apply`; existing targets with different content are skipped unless
+  `--force`; sources are read-only and no credential file is read; JSON
+  output carries metadata only (never MCP env values, headers or bearer
+  tokens). Hardening: sources over 1 MiB and oversized existing targets are
+  skipped with a warning instead of silently dropped or rewritten; symlinked
+  target files are replaced with regular files instead of written through and
+  targets whose directory path contains a symlink are skipped; a
+  valid `.mcp.json` without `mcpServers` keeps its other keys and a
+  non-object `mcpServers` is skipped; MCP settings compare regardless of key
+  order; `tools: "*"` maps to `tools: [*]` while an empty or fully unmapped
+  tool list stays no tools; duplicate agent/command names across sources warn
+  and keep the first; out-of-order `DIRGHA.md` markers are not sliced.
+  Tests: `src/import/__tests__/config.test.ts`,
+  `src/cli/subcommands/__tests__/import-config.test.ts`; docs in
+  `docs/import-config.md`.
+- **HTTP/webhook lifecycle hooks and `dirgha hooks`.**
+  `src/hooks/lifecycle.ts` adds an `http` hook transport alongside command
+  hooks: `{ "type": "http", "url": "https://…" }` (or `{ "url": "…" }`) POSTs
+  the same JSON event payload to an absolute http(s) URL with a bounded
+  timeout, optional `headers`, and an optional HMAC-SHA256 `secret` sent as
+  `X-Dirgha-Signature: sha256=<hex>`. A 2xx JSON body may veto with
+  `{ "block": true, "reason": "…" }` or `{ "decision": "block", "reason": "…" }`;
+  a non-2xx status, timeout (exit 124), network error (exit 127) or invalid
+  URL is a failure under the existing deterministic failure policy (strict
+  profiles still fail closed). Redirects are not followed, URLs with embedded
+  credentials are rejected, header names/values that could inject headers are
+  dropped, and audit entries record `transport`, `url` and `statusCode` with
+  query strings and fragments redacted (the display command, audit `url` and
+  dry-run request all use the same redaction, including for invalid URLs).
+  Response bodies are read through a bounded stream and stop at 64 KiB.
+  `dirgha hooks list` shows configured hooks with secrets and query strings
+  hidden; `dirgha hooks test <event> [--payload=<json>] [--tool=<name>]
+  [--dry-run] [--json]` runs the matching hooks or, with `--dry-run`, prints
+  the exact request (credential-like headers and the signature redacted) or
+  command argv without sending or running anything. Tests:
+  `src/hooks/__tests__/http-hooks.test.ts`,
+  `src/cli/subcommands/__tests__/hooks.test.ts`; docs in
+  `docs/CLI-HOOKS-HEADLESS.md`.
 
 - **Voice engine ported from Sancho into the CLI (`dirgha voice` and `/voice`).**
   `src/voice/` now carries a provider catalogue, fallback chain, streaming

@@ -18,6 +18,7 @@ import { importSessionJsonl } from '../../observability/session-export.js';
 import type { Message } from '../../kernel/types.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { runImportAgent } from './import-agent.js';
+import { runImportConfig } from './import-config.js';
 import type { Subcommand } from './index.js';
 
 interface NativeExport {
@@ -59,8 +60,9 @@ export const importSessionSubcommand: Subcommand = {
   aliases: ['import'],
   description: 'Load a session JSON or JSONL file, or an on-disk agent-CLI session (--from)',
   async run(argv, ctx): Promise<number> {
+    if (argv[0] === 'config') return runImportConfig(argv.slice(1), ctx);
     if (argv.includes('--help') || argv.includes('-h')) {
-      stdout.write('usage: dirgha import-session <path> [--from claude-code|codex|opencode] [--max-bytes <n>]\n');
+      stdout.write('usage: dirgha import-session <path> [--from claude-code|codex|opencode] [--max-bytes <n>]\n       dirgha import config [--from=<agents|all>] [--apply] [--force] [--json]\n');
       return 0;
     }
     if (argv.some(arg => arg === '--from' || arg.startsWith('--from='))) return runImportAgent(argv);

@@ -136,6 +136,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("mcp", async () => (await import("./mcp.js")).mcpSubcommand),
   entry("computer", async () => (await import("./computer.js")).computerSubcommand),
   entry("pr", async () => (await import("./pr.js")).prSubcommand),
+  entry("hooks", async () => (await import("./hooks.js")).hooksSubcommand),
   entry("work", async () => (await import("./work.js")).workSubcommand),
   entry("merge", async () => (await import("./merge.js")).mergeSubcommand),
   entry("linear-agent", async () => (await import("./linear-agent.js")).linearAgentSubcommand),
