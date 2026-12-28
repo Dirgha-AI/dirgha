@@ -58,8 +58,8 @@ jobs:
       - name: Use npm 11 (the lock file is written by npm 11)
         run: npm install -g npm@11
       - run: npm ci --no-audit --no-fund
-      - name: Build lab SDK
-        run: npm run build:lab-sdk
+      - name: Build the CLI (dist/cli/main.js; exit-code and verify-tool-loop suites spawn it)
+        run: npm run build
       - name: Offline unit tests
         run: npx vitest run --dir src --config vitest.offline.config.ts --reporter=default --reporter=json --outputFile=vitest-report.json
       - name: Upload unit report
