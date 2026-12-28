@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evaluate, renderMarkdown } from "../auto-merge-guard.mjs";
+import { evaluate, renderMarkdown, reviewCreatorFromStatuses } from "../auto-merge-guard.mjs";
 
 const BODY = ["## Ticket", "- ID: local-1", "", "## Scope", "- src/work/**", "- CHANGELOG.md"].join("\n");
 
@@ -84,6 +84,22 @@ test("ignores generated fixtures for blast radius and warns on missing scope", (
   assert.equal(fixtures.ok, true);
   assert.equal(fixtures.autoMergeEligible, false);
   assert.ok(fixtures.findings.some((finding) => finding.rule === "scope_missing"));
+});
+
+test("reads the river-review creator from the REST combined status, newest first", () => {
+  // gh pr view --json statusCheckRollup has no creator on a StatusContext; the
+  // REST statuses endpoint does, and the newest river-review entry wins.
+  assert.equal(reviewCreatorFromStatuses({ statuses: [] }), null);
+  assert.equal(
+    reviewCreatorFromStatuses({
+      statuses: [
+        { context: "river-review", state: "success", creator: { login: "old-reviewer" }, updated_at: "2026-12-28T10:00:00Z" },
+        { context: "river-review", state: "success", creator: { login: "new-reviewer" }, updated_at: "2026-12-28T12:00:00Z" },
+        { context: "other", state: "success", creator: { login: "someone" }, updated_at: "2026-12-28T13:00:00Z" },
+      ],
+    }),
+    "new-reviewer",
+  );
 });
 
 test("renders a review comment", () => {

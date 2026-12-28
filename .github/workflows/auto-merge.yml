@@ -63,6 +63,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [ ! -f scripts/auto-merge-guard.mjs ]; then
+            echo "auto-merge-guard: scripts/auto-merge-guard.mjs is not on the base branch yet; nothing to do"
+            exit 0
+          fi
           OUT=$(node scripts/auto-merge-guard.mjs --mode merge --pr "${{ steps.pr.outputs.pr }}" --repo "${{ github.repository }}")
           echo "$OUT"
           printf '%s\n' "$OUT" > guard-result.json

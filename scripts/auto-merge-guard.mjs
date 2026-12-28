@@ -400,7 +400,27 @@ function fetchPr(repo, pr) {
       });
     }
   }
+  // gh pr view --json statusCheckRollup does not request the StatusContext
+  // creator, so the rollup cannot say who set river-review. The REST statuses
+  // endpoint does carry creator.login; the newest river-review entry wins, and
+  // any failure leaves the creator null so the merge decision fails closed.
+  if (reviewStatus) {
+    try {
+      const combined = JSON.parse(gh(["api", `repos/${repo}/commits/${view.headRefOid}/status`]));
+      reviewStatus.creator = reviewCreatorFromStatuses(combined);
+    } catch {
+      reviewStatus.creator = null;
+    }
+  }
   return { view, diff, labels, files, checks, reviewStatus, author: view.author?.login ?? null };
+}
+
+/** The login that set the newest river-review status in a REST combined status. */
+export function reviewCreatorFromStatuses(combined, context = REVIEW_CONTEXT) {
+  const matches = (combined?.statuses ?? [])
+    .filter((entry) => entry?.context === context)
+    .sort((a, b) => String(b.updated_at ?? b.created_at ?? "").localeCompare(String(a.updated_at ?? a.created_at ?? "")));
+  return matches[0]?.creator?.login ?? null;
 }
 
 function addLabels(repo, pr, labels) {

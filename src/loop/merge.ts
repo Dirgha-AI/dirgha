@@ -137,6 +137,37 @@ export function parsePrState(raw: GhPrViewRaw): PrState {
   };
 }
 
+/**
+ * The login that set the river-review status on a commit, from the REST
+ * statuses API.
+ *
+ * `gh pr view --json statusCheckRollup` does not request the StatusContext
+ * creator, so the rollup cannot answer who approved the head. The REST
+ * statuses endpoint does carry `creator.login`; the newest river-review entry
+ * wins. Returns null on any failure so the caller fails closed.
+ */
+export async function fetchReviewCreator(
+  gh: GhRunner,
+  cwd: string,
+  repo: string,
+  sha: string,
+  context: string = DEFAULT_REVIEW_CONTEXT,
+): Promise<string | null> {
+  const result = await gh(['api', `repos/${repo}/commits/${sha}/status`], { cwd });
+  if (result.exitCode !== 0) return null;
+  try {
+    const parsed = JSON.parse(result.stdout) as {
+      statuses?: Array<{ context?: string; creator?: { login?: string } | null; updated_at?: string; created_at?: string }>;
+    };
+    const matches = (parsed.statuses ?? [])
+      .filter((entry) => entry.context === context)
+      .sort((a, b) => String(b.updated_at ?? b.created_at ?? '').localeCompare(String(a.updated_at ?? a.created_at ?? '')));
+    return matches[0]?.creator?.login ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchPrState(gh: GhRunner, cwd: string, pr: number): Promise<PrState> {
   const result = await gh(
     [
@@ -151,7 +182,14 @@ export async function fetchPrState(gh: GhRunner, cwd: string, pr: number): Promi
   if (result.exitCode !== 0) {
     throw new Error(`gh pr view ${pr} failed (exit ${result.exitCode}): ${(result.stderr || result.stdout).trim()}`);
   }
-  return parsePrState(JSON.parse(result.stdout) as GhPrViewRaw);
+  const state = parsePrState(JSON.parse(result.stdout) as GhPrViewRaw);
+  if (state.reviewStatus && state.url) {
+    const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\//.exec(state.url);
+    if (match?.[1]) {
+      state.reviewStatus.creator = await fetchReviewCreator(gh, cwd, match[1], state.headSha);
+    }
+  }
+  return state;
 }
 
 export interface MergeCommandOptions {
