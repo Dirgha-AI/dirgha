@@ -45,6 +45,11 @@ import {
   normalizeKeyResolver,
   INVALID_CLOCK,
 } from "./trust-store.js";
+import {
+  TRACE_SCHEMA_VERSION,
+  verifyTraceDocument,
+  type TraceDocument,
+} from "../safety/lokahi-trace.js";
 
 export const AUDIT_ENTRY_SOURCE_SCHEMA = "dirgha.audit-entry/1" as const;
 
@@ -539,6 +544,45 @@ export function verifyLegacyEvidenceBundle(
   };
 }
 
+function publicKeyPem(key: CryptoKeyInput): string {
+  if (typeof key === "string") return key;
+  const keyObject = key instanceof Uint8Array ? toPublicKeyObject(key) : key;
+  return keyObject.export({ type: "spki", format: "pem" }).toString();
+}
+
+/**
+ * Verify a `dirgha.lokahi-trace.v1` trace document (the format `dirgha demo`
+ * writes) with the same pinned-key rules as every other receipt format.
+ */
+function verifyLokahiTraceRecord(
+  record: Record<string, unknown>,
+  options: ReceiptVerifyOptions,
+): ReceiptVerification {
+  const base = { format: "lokahi-trace", algorithm: "Ed25519" };
+  if (options.publicKey === undefined) {
+    return legacyFail("lokahi-trace", "public_key_required", { algorithm: "Ed25519" });
+  }
+  let result;
+  try {
+    result = verifyTraceDocument(
+      record as unknown as TraceDocument,
+      publicKeyPem(options.publicKey),
+    );
+  } catch {
+    return legacyFail("lokahi-trace", "malformed_public_key", { algorithm: "Ed25519" });
+  }
+  if (!result.valid) {
+    return legacyFail("lokahi-trace", result.reason ?? "invalid", base);
+  }
+  return {
+    ok: true,
+    reason: "ok",
+    ...base,
+    trust: "ed25519-verified",
+    state: "verified",
+  };
+}
+
 /** Dispatch any supported record shape to the right verifier. */
 export function verifyAnyReceipt(
   record: unknown,
@@ -547,6 +591,9 @@ export function verifyAnyReceipt(
   if (isRecord(record)) {
     if (record.schema === RECEIPT_SCHEMA) {
       return verifyReceipt(record, options);
+    }
+    if (record.schemaVersion === TRACE_SCHEMA_VERSION) {
+      return verifyLokahiTraceRecord(record, options);
     }
     if (record.schema === DECISION_RECEIPT_SCHEMA) {
       return verifyLegacyDecisionReceipt(record, options);

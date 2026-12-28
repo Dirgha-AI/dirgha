@@ -100,6 +100,16 @@
   `docs/architecture/{DIAGRAMS,OUTBOX-IDEMPOTENCY,RUNNER-SANDBOX}.md`,
   `docs/trust/CSA-STAR-L1.md`, `docs/product/{01-WHAT-DIRGHA-IS-NOW,AGENT-GUIDE}.md`,
   `README.md`, `deploy/README.md`, `deploy/helm/dirgha/README.md`.
+- **Desktop preview build 2.2.9.** The desktop app version is bumped to `2.2.9`
+  in `desktop/package.json`, `desktop/package-lock.json`,
+  `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml` and
+  `desktop/src-tauri/Cargo.lock` so the `desktop-preview-v2.2.9` tag builds
+  installers named `Dirgha_2.2.9_*` with the merged desktop fixes (#522
+  telemetry consent dialog, #523 Windows npm CLI shim, #524 dictation settings
+  UI, #509 one-click local model setup, #525 standalone `dirgha` executable,
+  #527 `dirgha doctor` human output). `docs/desktop/RELEASE.md` and
+  `desktop/README.md` name the new version. Preview installers remain unsigned;
+  signed installers still need a credentialed `desktop-v*` tag run.
 - **`dirgha doctor` now prints one plain verdict and four lines a person can act on.**
   On a terminal the summary opens with `Ready`, `Ready, with N thing(s) to fix`
   or `Not ready` and one sentence saying what it means, then groups what
@@ -208,6 +218,46 @@
 
 ### Fixed
 
+- **CLI help, profiles and receipts now match the docs (SANC-335 drift fixes).**
+  - `dirgha help [<verb>]` and `dirgha version` work like `--help` / `--version`
+    in the launcher and in `dist/cli/main.ts`, before any config or provider
+    load. `dirgha --help` / `docs/CLI-REFERENCE.md` list every subcommand in
+    `SUBCOMMAND_MANIFEST` (including `ledger`, `kb`, `hardware`, `state`,
+    `resume`, `evidence`, `stack`, `gateway`, `proxy`, `connect`, `pr`, `robot`,
+    `science`, `lab` and the rest), and a new drift test fails CI when the
+    help text, manifest or generated reference disagree.
+  - Unknown-verb suggestions come only from canonical command names (no hidden
+    aliases such as `h` or `ui`), and the error now says how to send the word
+    as a prompt (`dirgha ask "…"`).
+  - `dirgha gateway --help` / `dirgha proxy --help` print usage and exit 0
+    instead of starting the server; `GET /health` reports the real package
+    version instead of the stale `2.1.2`.
+  - `dirgha verify --help` lists every accepted flag (`--accept-timeout`,
+    `--retries`, `--json`, …); `dirgha policy sign` / `policy verify` missing a
+    required flag exit 2 (usage) instead of 1; `dirgha policy status` no longer
+    titles itself "2.0".
+  - `dirgha telemetry status` routes its heading through the shared colour
+    helper, so `NO_COLOR=1` and piped output carry no ANSI escapes.
+  - `dirgha policy status` applies the profile presets and the org lock's
+    `profile` and `arniko` fields: locking `profile: enterprise` shows
+    `Profile: enterprise (ORG LOCKED)` with the gate enforced and scanning on,
+    and an explicit weaker `--profile`/`DIRGHA_PROFILE` under the lock exits 1
+    with a policy-lock error. `loadConfig` no longer pins
+    `DEFAULT_MODULES_CONFIG` into every profile, so `--profile team`,
+    `DIRGHA_PROFILE=enterprise` and `modules.*` overrides resolve as designed.
+  - `dirgha receipt verify --in <receipt.json> --key <public.pem>` now verifies
+    the `dirgha.lokahi-trace.v1` trace `dirgha demo --out` writes (hash chain +
+    Ed25519 head signature, failing closed with `public_key_required` when no
+    key is given), and the demo footer names the exact verify command.
+    Docs: `README.md` (`dirgha evidence verify <file>` → `dirgha receipt verify
+    --in … --key …`, new "Build native" section for the `#build-native`
+    remediation anchor), `docs/CLI-REFERENCE.md` (generated),
+    `docs/EXIT-CODES.md`, `docs/receipts.md`, `docs/demo.md`, `docs/getting-started.md`
+    and `llms.txt`. Tests: `src/cli/__tests__/cli-help-drift.test.ts`,
+    `src/cli/__tests__/exit-codes.test.ts`,
+    `src/cli/subcommands/__tests__/policy-status.test.ts`,
+    `src/cli/subcommands/__tests__/telemetry-no-color.test.ts`,
+    `src/cli/subcommands/__tests__/receipt.test.ts`, `bin/dirgha.test.mjs`.
 - **CLI first-run fixes: provider-aware default model, live onboarding
   default, working REPL `/exit`, and honest `models` output.**
   A stored provider key now changes the default model: when no config layer
@@ -4389,6 +4439,18 @@ Mobile observability and Android GA gates (M11).
   - Verified reference catalog remains 60 protocols (12 per family).
   - Docs: `docs/lab/PROTOCOLS.md`.
 
+
+## [2.2.9] - 2026-12-27
+
+Desktop preview build `desktop-preview-v2.2.9` (unsigned preview). The train
+version is bumped to 2.2.9 so the desktop package, Tauri config, Cargo
+manifest and lockfiles stay aligned with the root release version; the
+desktop preview carries the merged fixes listed under `[Unreleased]` above
+(#522 telemetry consent dialog, #523 Windows npm CLI shim, #524 dictation
+settings UI, #509 one-click local model setup, #525 standalone `dirgha`
+executable, #527 `dirgha doctor` human output). No `v2.2.9` product tag or
+`@dirgha/code` npm publish is cut by this change; signed desktop installers
+still need a credentialed `desktop-v*` tag run.
 
 ## [2.2.8] - 2026-12-21
 

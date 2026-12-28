@@ -49,7 +49,7 @@ challenge committed in the signed manifest before capture) or both `null`.
 
 ### `telemetry.jsonl`
 
-Each row is hash-chained exactly like the lokahi trace ledger: `seq` from 1,
+Each row is hash-chained exactly like the Lokahi trace ledger: `seq` from 1,
 `prevHash` starting at `GENESIS`, and `hash` = SHA-256 over the row's
 RFC 8785 canonical JSON (hash field excluded). Reordering, deleting or
 editing a row breaks the chain.

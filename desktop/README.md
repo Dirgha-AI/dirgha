@@ -1,4 +1,4 @@
-# Dirgha Desktop (v2.2.8)
+# Dirgha Desktop (v2.2.9)
 
 Dirgha Desktop is the native **Tauri v2 workbench** for Dirgha. It provides an interactive visual client for Dirgha agents, sessions, models, skills, git review, terminal execution, and Lokahi capability gate approvals.
 
@@ -178,7 +178,7 @@ ID/notarization or Linux GPG/AppImage signature). First-run steps:
   `xattr -d com.apple.quarantine /Applications/Dirgha.app`.
 - **Linux:** the AppImage needs FUSE 2 (`fusermount` from `libfuse2`; on
   Debian 13 trixie the package is `libfuse2t64`). Without it, run
-  `./Dirgha_2.2.8_amd64.AppImage --appimage-extract-and-run`. The app-server
+  `./Dirgha_2.2.9_amd64.AppImage --appimage-extract-and-run`. The app-server
   state lives in `${XDG_DATA_HOME:-~/.local/share}/ai.dirgha.desktop/state`
   and persists across launches in both modes.
 
