@@ -509,7 +509,7 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
         response = await fetchImpl(url.toString(), { method: tool.method, headers, body, signal: controller.signal, redirect: 'manual' });
       } catch (err) {
         clearTimeout(timer);
-        const timedOut = err?.name === 'AbortError';
+        const timedOut = err?.name === 'AbortError' || err?.code === 'aborted' || err?.code === 'timeout';
         const classified = classifyUpstreamError({
           providerId, networkError: err, timedOut,
         });

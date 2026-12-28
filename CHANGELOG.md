@@ -17,7 +17,12 @@
   header. Per-tool `timeoutMs` overrides the gateway request deadline
   (`machines.exec` sets 630000 for InstaBox's 600 s command limit), and the
   gateway sends `redirect: 'manual'` so a redirect is returned in-envelope
-  instead of followed with credentials attached. Catalog matrix and
+  instead of followed with credentials attached. The `dirgha integrations` CLI
+  adapter now returns the full upstream body (the 500-character error preview
+  no longer truncates responses) and leaves the request deadline to the
+  gateway signal, so `machines.exec` can run for its full 630 s instead of
+  being cut off by a 15 s socket timer; aborts and socket timeouts classify as
+  `TIMEOUT`. Catalog matrix and
   `integrations.csv` regenerated (20 providers, 96 tools). Tests:
   `packages/integrations/test/instabox.test.mjs`, updated catalog/server/CLI
   count assertions.

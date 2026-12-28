@@ -1,6 +1,35 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { findSubcommand } from "../index.js";
-import { integrationsPackagePresent, integrationsSubcommand } from "../integrations.js";
+import { integrationsPackagePresent, integrationsSubcommand, safeFetchAdapter } from "../integrations.js";
+import { safeFetch, type SafeFetchResponse } from "../../../utils/safe-fetch.js";
+
+vi.mock("../../../utils/url-guard.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../utils/url-guard.js")>();
+  return {
+    ...actual,
+    resolveSafeFetchTarget: vi.fn(async (url: string) => ({
+      hostname: new URL(url).hostname,
+      addresses: [{ address: "127.0.0.1", family: 4 }],
+    })),
+  };
+});
+
+vi.mock("../../../utils/safe-fetch.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../utils/safe-fetch.js")>();
+  return { ...actual, safeFetch: vi.fn(actual.safeFetch) };
+});
+
+function fakeResponse(): SafeFetchResponse {
+  return {
+    status: 200,
+    headers: {},
+    body: Buffer.from("{}"),
+    text: () => "{}",
+    json: <T>() => ({}) as T,
+  };
+}
 
 function captureStdout(): { text(): string; restore(): void } {
   const chunks: string[] = [];
@@ -62,5 +91,52 @@ describe("dirgha integrations subcommand", () => {
     out.restore();
     errSpy.mockRestore();
     expect(code).toBe(2);
+  });
+});
+
+describe("safeFetchAdapter", () => {
+  it("returns the full response body instead of the 500-character error preview", async () => {
+    const payload = { stdout: "x".repeat(600), stderr: "", exitCode: 0, timedOut: false };
+    const body = JSON.stringify(payload);
+    expect(body.length).toBeGreaterThan(500);
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(body);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const response = await safeFetchAdapter(`http://127.0.0.1:${port}/v1/machines/m_1/exec`, {
+        method: "POST",
+        headers: { "X-API-Key": "ibk_test_key" },
+        body: JSON.stringify({ cmd: "echo hi" }),
+        signal: new AbortController().signal,
+      });
+      expect(response.ok).toBe(true);
+      expect(await response.text()).toBe(body);
+      expect(await response.json()).toEqual(payload);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("leaves the request deadline to the gateway signal", async () => {
+    const mocked = vi.mocked(safeFetch);
+    mocked.mockClear();
+    mocked.mockResolvedValueOnce(fakeResponse());
+    const controller = new AbortController();
+    await safeFetchAdapter("https://api.instabox.sh/v1/machines", { signal: controller.signal });
+    const options = mocked.mock.calls.at(-1)?.[2];
+    expect(options?.signal).toBe(controller.signal);
+    expect(options?.timeoutMs).toBeUndefined();
+  });
+
+  it("falls back to a 15 s socket timeout when the caller supplies no signal", async () => {
+    const mocked = vi.mocked(safeFetch);
+    mocked.mockClear();
+    mocked.mockResolvedValueOnce(fakeResponse());
+    await safeFetchAdapter("https://api.instabox.sh/v1/machines");
+    const options = mocked.mock.calls.at(-1)?.[2];
+    expect(options?.timeoutMs).toBe(15_000);
   });
 });
