@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import {
+  commitStatusArgs,
+  evaluateAutoMerge,
+  mergeCommandArgs,
+  parsePrState,
+} from '../merge.js';
+import type { PrState } from '../types.js';
+
+function state(overrides: Partial<PrState> = {}): PrState {
+  return {
+    number: 7,
+    headSha: 'a'.repeat(40),
+    labels: ['auto-merge', 'risk:low'],
+    isDraft: false,
+    mergeable: 'MERGEABLE',
+    checks: [
+      { name: 'lint', status: 'completed', conclusion: 'success' },
+      { name: 'typecheck', status: 'completed', conclusion: 'success' },
+      { name: 'unit', status: 'completed', conclusion: 'success' },
+      { name: 'drift', status: 'completed', conclusion: 'success' },
+      { name: 'secret-scan', status: 'completed', conclusion: 'success' },
+      { name: 'review-guard', status: 'completed', conclusion: 'success' },
+    ],
+    reviewStatus: { context: 'river-review', state: 'success' },
+    ...overrides,
+  };
+}
+
+describe('loop auto-merge decision', () => {
+  it('allows a labelled PR with green checks and river-review success', () => {
+    const decision = evaluateAutoMerge(state());
+    expect(decision.eligible).toBe(true);
+    expect(decision.reasons).toEqual([]);
+  });
+
+  it('refuses founder-gate, needs-human, missing checks and missing review', () => {
+    expect(evaluateAutoMerge(state({ labels: ['auto-merge', 'founder-gate'] })).eligible).toBe(false);
+    expect(evaluateAutoMerge(state({ labels: ['auto-merge', 'needs-human'] })).eligible).toBe(false);
+    expect(evaluateAutoMerge(state({ labels: ['risk:low'] })).eligible).toBe(false);
+    expect(evaluateAutoMerge(state({ isDraft: true })).eligible).toBe(false);
+    expect(evaluateAutoMerge(state({ mergeable: 'CONFLICTING' })).eligible).toBe(false);
+    expect(evaluateAutoMerge(state({ reviewStatus: null })).eligible).toBe(false);
+    expect(evaluateAutoMerge(state({ reviewStatus: { context: 'river-review', state: 'failure' } })).eligible).toBe(false);
+    const pending = state();
+    pending.checks = pending.checks.map((check) => (check.name === 'unit' ? { ...check, conclusion: null, status: 'in_progress' } : check));
+    const decision = evaluateAutoMerge(pending);
+    expect(decision.eligible).toBe(false);
+    expect(decision.reasons.join(' ')).toContain('unit');
+    expect(evaluateAutoMerge(state(), { guardOk: false }).eligible).toBe(false);
+    expect(evaluateAutoMerge(state({ labels: ['auto-merge', 'review:approved'], reviewStatus: null })).eligible).toBe(true);
+  });
+
+  it('parses gh pr view JSON including the river-review status context', () => {
+    const parsed = parsePrState({
+      number: 9,
+      url: 'https://github.com/Dirgha-AI/dirgha/pull/9',
+      headRefOid: 'b'.repeat(40),
+      labels: [{ name: 'auto-merge' }, { name: 'risk:low' }],
+      isDraft: false,
+      mergeable: 'MERGEABLE',
+      statusCheckRollup: [
+        { name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' },
+        { context: 'river-review', state: 'SUCCESS' },
+      ],
+    });
+    expect(parsed.labels).toEqual(['auto-merge', 'risk:low']);
+    expect(parsed.checks[0]).toMatchObject({ name: 'lint', status: 'completed', conclusion: 'success' });
+    expect(parsed.reviewStatus).toEqual({ context: 'river-review', state: 'success' });
+  });
+
+  it('builds merge and commit-status argv', () => {
+    expect(mergeCommandArgs({ pr: 5, sha: 'c'.repeat(40) })).toEqual([
+      'pr',
+      'merge',
+      '5',
+      '--squash',
+      '--delete-branch',
+      '--match-head-commit',
+      'c'.repeat(40),
+    ]);
+    expect(mergeCommandArgs({ pr: 5, auto: true })).toEqual(['pr', 'merge', '5', '--auto', '--squash', '--delete-branch']);
+    const status = commitStatusArgs({
+      repo: 'Dirgha-AI/dirgha',
+      sha: 'd'.repeat(40),
+      state: 'success',
+      description: 'review passed',
+    });
+    expect(status.slice(0, 2)).toEqual(['api', `repos/Dirgha-AI/dirgha/statuses/${'d'.repeat(40)}`]);
+    expect(status).toContain('state=success');
+    expect(status).toContain('context=river-review');
+  });
+});

@@ -345,6 +345,12 @@ const VALUE_FLAGS = new Set<string>([
   "proposed-action",
   "action-id",
   "item",
+  "interval",
+  "max-parallel",
+  "max-ticks",
+  "board",
+  "worker",
+  "workflow",
 ]);
 /**
  * Single-letter flags callers read as strings (-m model, -t temperature,

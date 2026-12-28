@@ -145,6 +145,7 @@ Subcommands:
   hooks <list|test|...>               Inspect and test lifecycle hooks (command and HTTP)
   work <create|list|update|...>       Native local-first work items for the issue -> PR loop
   merge check --pr <number> [options] Deterministic merge gate for agent-authored PRs
+  loop <plan|tick|start|stop|...>   Autonomous Build -> Test -> Auto-Merge pipeline
   linear-agent <serve|verify>         Linear Agent platform webhook receiver
   audit-codebase [options]            Read-only audit sub-agent per top-level directory
 

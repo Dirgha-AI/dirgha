@@ -1,0 +1,70 @@
+name: auto-merge
+
+# Evaluates auto-merge eligibility on every PR event, applies the risk /
+# founder-gate labels, enables `gh pr merge --auto --squash --delete-branch`
+# when the fast rail is green and river-review succeeded, and bounces failing
+# PRs back to the worker with the exact failing log (max 3 attempts, then
+# needs-human).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+  check_suite:
+    types: [completed]
+  workflow_run:
+    workflows: [ci-fast]
+    types: [completed]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+  actions: read
+
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.check_suite.pull_requests[0].number || github.event.issue.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: auto-merge guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: |
+      github.event_name != 'issue_comment' ||
+      (github.event.issue.pull_request && contains(github.event.comment.body, '/loop'))
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Resolve pull request number
+        id: pr
+        run: |
+          set -euo pipefail
+          PR=$(jq -r '.pull_request.number // .workflow_run.pull_requests[0].number // .check_suite.pull_requests[0].number // .issue.number // empty' "$GITHUB_EVENT_PATH")
+          if [ -z "$PR" ]; then
+            echo "no pull request in this event; nothing to do"
+            echo "pr=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "pr=$PR" >> "$GITHUB_OUTPUT"
+      - name: Evaluate and enable auto-merge
+        id: guard
+        if: steps.pr.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          OUT=$(node scripts/auto-merge-guard.mjs --mode merge --pr "${{ steps.pr.outputs.pr }}" --repo "${{ github.repository }}")
+          echo "$OUT"
+          printf '%s\n' "$OUT" > guard-result.json
+          BOUNCE=$(node -e 'const r=require("./guard-result.json");process.stdout.write(r.bounce?"true":"false")')
+          echo "bounce=$BOUNCE" >> "$GITHUB_OUTPUT"
+      - name: Bounce failing PR back to the worker
+        if: steps.guard.outputs.bounce == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/auto-merge-guard.mjs --mode bounce --pr "${{ steps.pr.outputs.pr }}" --repo "${{ github.repository }}"
