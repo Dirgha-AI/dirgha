@@ -78,6 +78,7 @@ export function stackPackageRoot(): string {
 
 export const SHIPPED_PROFILES_DIR = join(stackPackageRoot(), "profiles");
 export const SHIPPED_RELEASE_PUBLIC_KEY = join(SHIPPED_PROFILES_DIR, "release.pub.pem");
+export const SHIPPED_ARTIFACT_KEYRING = join(SHIPPED_PROFILES_DIR, "artifact-keyring.json");
 
 async function firstExistingFile(candidates: readonly string[]): Promise<string | undefined> {
   for (const candidate of candidates) {

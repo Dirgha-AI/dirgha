@@ -10,7 +10,7 @@
 
 import { createHash } from "node:crypto";
 import { canonicalizeJcs } from "../../safety/lokahi-crypto.js";
-import { ARNIKO_STAGED_ARTIFACT } from "./artifact.js";
+import { ARNIKO_RELEASE_ARTIFACT } from "./artifact.js";
 import { ARNIKO_MODULE_VERSION } from "./scan-profile.js";
 import type {
   ActionContext,
@@ -66,11 +66,10 @@ export interface ArnikoModuleOptions {
   readonly backend: ArnikoBackend;
   readonly version?: string;
   /**
-   * Artifact digest pin. Defaults to the staged digest in `./artifact.ts`
-   * (digest-pinned, unsigned until the founder-gated publish signs it).
+   * Artifact digest pin. Defaults to the signed digest in `./artifact.ts`.
    */
   readonly artifactDigest?: string;
-  /** Signer reference. Defaults to the staged `arniko-release-unassigned`. */
+  /** Signer reference. Defaults to the release `arniko-release-2026-12`. */
   readonly signatureRef?: string;
   readonly platforms?: readonly string[];
   readonly source?: { readonly repository?: string; readonly commit?: string };
@@ -254,8 +253,8 @@ export function createArnikoModule(options: ArnikoModuleOptions): DirghaModule {
     },
     evidenceSchemas: [ARNIKO_FINDINGS_SCHEMA],
     artifact: {
-      digest: options.artifactDigest ?? ARNIKO_STAGED_ARTIFACT.digest,
-      signatureRef: options.signatureRef ?? ARNIKO_STAGED_ARTIFACT.signatureRef,
+      digest: options.artifactDigest ?? ARNIKO_RELEASE_ARTIFACT.digest,
+      signatureRef: options.signatureRef ?? ARNIKO_RELEASE_ARTIFACT.signatureRef,
     },
     ...(options.source ? { source: options.source } : {}),
   };
