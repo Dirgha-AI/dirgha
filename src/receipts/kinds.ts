@@ -44,6 +44,8 @@ const JOB_EXECUTION_RECEIPT_SCHEMA = "dirgha.job.execution-receipt/v1";
 const JOB_VERIFICATION_RECEIPT_SCHEMA = "dirgha.job.verification-receipt/v1";
 /** `src/verify/evidence.ts` — VERIFY_EVIDENCE_SCHEMA. */
 const VERIFY_EVIDENCE_SCHEMA = "dirgha.verify-evidence/1";
+/** `crates/dirgha-run/src/receipt.rs` — INFERENCE_RECEIPT_SCHEMA. */
+const INFERENCE_RECEIPT_SCHEMA = "dirgha.inference/v1";
 /** `src/pr/receipt.ts` — PR_REVIEW_RECEIPT_SCHEMA. */
 const PR_REVIEW_RECEIPT_SCHEMA = "dirgha.pr.review-receipt/v1";
 /** `src/pr/receipt.ts` — PR_MERGE_DECISION_SCHEMA. */
@@ -402,6 +404,19 @@ const KIND_SPECS: readonly ReceiptKindSpec[] = [
       ]),
       ...(Array.isArray(payload.evidence) ? { evidence_count: payload.evidence.length } : {}),
     }),
+  },
+  {
+    kind: "inference.generation",
+    title: "Inference generation receipt",
+    matches: (payload) => payload.schema === INFERENCE_RECEIPT_SCHEMA,
+    summarize: (payload) =>
+      pick(payload, [
+        "request_id",
+        "output_digest",
+        "determinism_hash",
+        "finish_reason",
+        "output_tokens",
+      ]),
   },
   {
     kind: GUARD_DECISION_LOG_HEAD_KIND,

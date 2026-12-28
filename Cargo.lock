@@ -390,6 +390,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "dirgha-run"
+version = "2.0.4"
+dependencies = [
+ "dirgha-core",
+ "ed25519-dalek",
+ "hex",
+ "lokahi-gate",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "dtrack-rs"
 version = "2.0.4"
 dependencies = [
