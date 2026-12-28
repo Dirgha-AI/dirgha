@@ -381,6 +381,6 @@ test("this repository has zero Postgres/HA claims and one proposed design note",
   assert.ok(result.proposedDesign.includes("docs/design/store-ha-design.md"));
   assert.ok(result.files.includes("deploy/helm/dirgha/values-enterprise.yaml"));
   assert.ok(result.files.includes("CHANGELOG.md"));
-  assert.ok(result.files.includes(".github/workflows/ci.yml"));
+  assert.ok(result.files.includes(".github/workflows/ci-heavy.yml"));
   assert.ok(listClaimFiles(REPO_ROOT).length > 100);
 });
