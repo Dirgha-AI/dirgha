@@ -18,13 +18,23 @@ helm install dirgha deploy/helm/dirgha \
   --namespace dirgha --create-namespace \
   --set image.digest=sha256:<digest>
 
-# Enterprise overlay (HA replicas, Postgres, OIDC + SCIM secret refs,
+# Enterprise overlay (non-HA: one replica on SQLite, OIDC + SCIM secret refs,
 # stricter NetworkPolicy egress, ServiceMonitor):
 helm install dirgha deploy/helm/dirgha \
   --namespace dirgha --create-namespace \
   -f deploy/helm/dirgha/values-enterprise.yaml \
   --set image.digest=sha256:<digest>
 ```
+
+## Single writer and non-HA
+
+The chart runs one replica on SQLite (`node:sqlite`, one active writer). It
+rejects `replicaCount > 1`, `database.type: postgres` and `hpa.enabled` with
+`maxReplicas > 1` at render time: multiple replicas against one SQLite file
+is a corruption path, not high availability, and there is no Postgres driver.
+The enterprise overlay is a non-HA overlay (OIDC/SCIM secret references,
+stricter egress, ServiceMonitor, org policy lock). HA/Postgres is roadmap
+only — see `docs/design/store-ha-design.md`.
 
 ## Security defaults (`values.yaml`)
 
@@ -34,8 +44,8 @@ helm install dirgha deploy/helm/dirgha \
 - Probes on `/api/health` (liveness, readiness, startup).
 - `networkPolicy.enabled: true` — deny-by-default posture with DNS egress
   in the default values; the enterprise overlay narrows egress further.
-- Secrets are referenced by name only (master key, optional database DSN,
-  OIDC/SCIM credentials); values never live in this chart.
+- Secrets are referenced by name only (master key, OIDC/SCIM credentials);
+  values never live in this chart.
 - The `/data` volume must be writable by uid/gid `10001` (grant the PVC /
   storage class accordingly, or set the ids to `65532` to match the image
   staging in `deploy/Dockerfile`).

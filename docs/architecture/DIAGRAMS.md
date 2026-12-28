@@ -375,8 +375,10 @@ flowchart TB
     CI -->|"publishes"| REL["Releases<br/>desktop/release-manifest.json<br/>docs/RELEASES.md"]
 ```
 
-*There is no HA claim: one host, one SQLite writer; the Helm `replicaCount: 3` overlay
-has no Postgres driver behind it (`docs/ARCHITECTURE.md`, `docs/KNOWN-LIMITS.md`).
+*There is no HA claim: one host, one SQLite writer; the Helm chart rejects
+`replicaCount > 1` and `database.type: postgres` at render time because no
+Postgres driver exists (`docs/ARCHITECTURE.md`, `docs/KNOWN-LIMITS.md`,
+`docs/design/store-ha-design.md`).
 Sandbox/durability contracts for runners: `docs/architecture/RUNNER-SANDBOX.md`,
 `docs/architecture/DURABLE-RUNS.md`.*
 

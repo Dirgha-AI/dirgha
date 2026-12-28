@@ -94,6 +94,16 @@ export function listTestFiles(root = DEFAULT_ROOT) {
   return walk(root, ".", (rel) => TEST_FILE.test(rel), []).sort();
 }
 
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** `stem.md` mentioned as its own filename, not inside `store-ha-design.md`. */
+function mentionsStem(source, stem) {
+  const escaped = escapeRegExp(stem.toLowerCase());
+  return new RegExp(`(?:^|[^a-z0-9_-])${escaped}\\.md\\b`).test(source);
+}
+
 function globToRegExp(glob) {
   let out = "^";
   for (let i = 0; i < glob.length; i += 1) {
@@ -216,7 +226,7 @@ export function buildEvidenceIndex({ root = DEFAULT_ROOT, useGit = true } = {}) 
         continue;
       }
       if (!stemUsable) continue;
-      if (source.includes(`${stem.toLowerCase()}.md`) || fileBase.includes(stem.toLowerCase())) {
+      if (mentionsStem(source, stem) || fileBase.includes(stem.toLowerCase())) {
         tests.add(file);
       }
     }

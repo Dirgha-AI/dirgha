@@ -41,7 +41,7 @@ export const DI_GATES: readonly DiGate[] = [
     status: "partial",
     evidence: ["src/runner/__tests__/durable-runner.test.ts", "src/runner/__tests__/journal.test.ts"],
     gaps: [
-      "SQLite/Postgres parity: the store conformance suite runs on the memory and file stores only.",
+      "Postgres parity (not implemented): the store conformance suite runs on the memory and file stores only.",
     ],
   },
   {
@@ -56,7 +56,7 @@ export const DI_GATES: readonly DiGate[] = [
   },
   {
     id: "DI4",
-    title: "RunStore adapter interface + Postgres backend",
+    title: "RunStore adapter interface + Postgres backend (not implemented)",
     status: "partial",
     evidence: ["src/runner/__tests__/journal.test.ts"],
     gaps: [

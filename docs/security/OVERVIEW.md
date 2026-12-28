@@ -311,12 +311,14 @@ Roles: `owner` > `admin` > `approver` > `viewer`, enforced per endpoint
   and mounts the volume and backups. (`docs/privacy/DATA-RESIDENCY.md`
   §1–§2.)
 - **No HA / failover claim.** Single host, no multi-tenant isolation proof
-  beyond local tests. The Helm enterprise overlay ships
-  `replicaCount: 3` and a Postgres DSN reference, but the server's store
-  is SQLite via `node:sqlite` with no Postgres driver, so reading that
-  overlay as a high-availability deployment would be wrong. Multiple
+  beyond local tests. The server's store is SQLite via `node:sqlite` with no
+  Postgres driver. The Helm chart runs one replica and rejects
+  `replicaCount > 1`, `database.type: postgres` and `hpa.maxReplicas > 1` at
+  render time; the enterprise overlay is a non-HA overlay (OIDC/SCIM secret
+  references, stricter egress, ServiceMonitor, org policy lock). Multiple
   writers against one SQLite file is a corruption path, not scale-out.
-  (`docs/ARCHITECTURE.md`; `docs/KNOWN-LIMITS.md`.)
+  HA and Postgres are a proposed design only (`docs/design/store-ha-design.md`,
+  not implemented). (`docs/ARCHITECTURE.md`; `docs/KNOWN-LIMITS.md`.)
 - **Seat limits are data.** Entitlements come from `workspace_plans.seats`
   (community 5, pilot 10, team 25, enterprise capped at 1,000,000) and
   invitations past the limit are refused with `409
@@ -329,7 +331,7 @@ Roles: `owner` > `admin` > `approver` > `viewer`, enforced per endpoint
 |---|---|---|---|
 | Local single host | CLI/TUI/desktop on one machine, state in `~/.dirgha` + one SQLite file | The only supported shape for the pilot scope. | `docs/ARCHITECTURE.md`. |
 | Container image | `deploy/Dockerfile`: pinned distroless Node 22, uid `65532`, one writable volume at `/data`, read-only root. `DIRGHA_REQUIRE_DEPLOY_ENV=1` exits `78` naming a missing variable. | One container, one writer. TLS via reverse proxy; `DIRGHA_SECURE_COOKIES=1` behind TLS. | `docs/ARCHITECTURE.md`; `docs/deploy/env.md`; `deploy/compose/README.md`. |
-| Helm | `deploy/helm/dirgha`: non-root (uid `10001`), read-only root, capabilities dropped, probes on `/api/health`, NetworkPolicy; org policy lock mountable at `/etc/dirgha/policy.json`. Default `replicaCount: 1`. | Same single-writer constraint as above. | `docs/ARCHITECTURE.md`; `deploy/README.md`. |
+| Helm | `deploy/helm/dirgha`: non-root (uid `10001`), read-only root, capabilities dropped, probes on `/api/health`, NetworkPolicy; org policy lock mountable at `/etc/dirgha/policy.json`. One replica on SQLite; `replicaCount > 1`, `database.type: postgres` and `hpa.maxReplicas > 1` are rejected at render time. | Same single-writer constraint as above. | `docs/ARCHITECTURE.md`; `deploy/README.md`. |
 | Cloud templates | `deploy/aws`, `deploy/azure`, `deploy/gcp` — same image digest, secret store + durable volume per platform. | One task / one Cloud Run instance (`maxScale: 1`). | `deploy/README.md`; `docs/ARCHITECTURE.md`. |
 
 Private deployment templates (Compose, Kubernetes, Helm, Terraform

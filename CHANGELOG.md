@@ -66,6 +66,38 @@
   records, policies, guides and design notes with a reason, and the orphan
   budget is now 0 (was 127; 121 orphans).
   Tests: `scripts/__tests__/release-truth.test.mjs`.
+- **Postgres and HA claims removed; the Helm enterprise overlay is explicitly
+  non-HA and the chart rejects fake HA values at render time.**
+  The control plane store is SQLite through `node:sqlite` with one active
+  writer and no Postgres driver (ADR 0001). `deploy/helm/dirgha/values-enterprise.yaml`
+  no longer claims "HA replicas on Postgres": it runs one replica on SQLite,
+  disables HPA and PDB, drops the Postgres DSN reference and the
+  database-tier egress rule, and keeps the OIDC/SCIM secret references,
+  stricter egress and ServiceMonitor. `templates/deployment.yaml` now fails
+  the render when `database.type` is not `sqlite`, `replicaCount > 1`, or
+  `hpa.enabled` with `minReplicas > 1` or `maxReplicas > 1`; `NOTES.txt`,
+  `values.yaml`, `deploy/README.md`, `deploy/helm/dirgha/README.md`,
+  `deploy/compose/README.md` and `docs/ENTERPRISE_STACK.md` describe the
+  single-writer shape. The security questionnaire, SOC 2 gap, architecture,
+  overview, diagrams, outbox and runner-sandbox docs and code comments now
+  describe the same truth, and the P2 design note
+  (`docs/design/store-ha-design.md`) records the Postgres driver, migrations,
+  leader election/failover, tenant isolation, PITR and chaos/load plan with
+  acceptance criteria (3-replica failover <30 s, cross-tenant 0 leaks,
+  RTO ≤ 30 m / RPO ≤ 5 m proposed) — not implemented. A new CI guard,
+  `scripts/check-store-claims.mjs` (wired into `docs:gates` and the
+  `Docs truth and freeze gates` job), fails on any Postgres or HA claim while
+  no Postgres driver exists; `docs/store-claims-allowlist.json` lists the ten
+  honest mentions the heuristic cannot classify. Tests:
+  `scripts/store-claims.test.mjs` (13 tests: planted claims, review probes,
+  negations, wrapped lines, allowlist expiry/staleness/wildcard, proposed-design
+  marker, driver detection, post-driver HA evidence, CLI exit codes, this
+  repository) and `test/helm-deploy.test.ts` (non-HA overlay, render-time
+  guards). Docs: `docs/design/store-ha-design.md`, `docs/ARCHITECTURE.md`,
+  `docs/security/{OVERVIEW,SOC2-GAP,SECURITY-QUESTIONNAIRE,QUESTIONNAIRE}.md`,
+  `docs/architecture/{DIAGRAMS,OUTBOX-IDEMPOTENCY,RUNNER-SANDBOX}.md`,
+  `docs/trust/CSA-STAR-L1.md`, `docs/product/{01-WHAT-DIRGHA-IS-NOW,AGENT-GUIDE}.md`,
+  `README.md`, `deploy/README.md`, `deploy/helm/dirgha/README.md`.
 - **`dirgha doctor` now prints one plain verdict and four lines a person can act on.**
   On a terminal the summary opens with `Ready`, `Ready, with N thing(s) to fix`
   or `Not ready` and one sentence saying what it means, then groups what
