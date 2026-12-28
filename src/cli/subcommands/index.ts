@@ -139,6 +139,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("hooks", async () => (await import("./hooks.js")).hooksSubcommand),
   entry("work", async () => (await import("./work.js")).workSubcommand),
   entry("merge", async () => (await import("./merge.js")).mergeSubcommand),
+  entry("loop", async () => (await import("./loop.js")).loopSubcommand),
   entry("linear-agent", async () => (await import("./linear-agent.js")).linearAgentSubcommand),
   entry("lsp", async () => (await import("./lsp.js")).lspSubcommand),
   entry("modules", async () => (await import("./modules.js")).modulesSubcommand, ["module"]),

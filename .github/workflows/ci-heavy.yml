@@ -1,9 +1,13 @@
-name: CI
+name: ci-heavy
 
+# Post-merge heavy verification (Tier 2): runs on main after merge, nightly
+# and on demand. The blocking PR gate is ci-fast.yml.
 on:
   push:
     branches: [main]
-  pull_request:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -108,6 +112,15 @@ jobs:
         run: node scripts/run-eval-ci.mjs --suite governed-workflows
       - name: Offline unit, gateway and launcher tests
         run: npm test
+      - name: Upload test artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-heavy-test-artifacts
+          path: |
+            bench-safety.json
+            coverage/
+          if-no-files-found: ignore
       - name: Coverage gate (safety, auth, providers)
         run: npm run test:coverage
       - name: Public package hygiene
@@ -449,3 +462,50 @@ jobs:
               process.exit(1);
             }
           '
+
+  # Tier 2: a failed heavy run on main becomes a P0 regression issue with the
+  # failing commit SHA and the failed log tail. `dirgha loop postmerge --apply`
+  # ingests it into the native tracker / board.jsonl and dispatches a fix or
+  # revert worker.
+  open-regression-issue:
+    name: Open P0 regression issue
+    needs:
+      - rust
+      - wasm
+      - typescript
+      - smoke-scripts
+      - docs-freeze
+      - receipt-conformance
+      - desktop
+      - desktop-rust-tests
+      - desktop-release-contract
+      - app-server-python
+      - control-plane-runner-tests
+      - control-plane-security-tests
+      - control-plane-full-suite
+      - control-plane-acp-built-cli
+    if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Open or update the P0 regression issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="P0 post-merge regression: ci-heavy failed on ${SHA:0:8}"
+          LOG=$(gh run view "${{ github.run_id }}" --log-failed 2>/dev/null | tail -c 2000 || true)
+          BODY=$(printf 'Post-merge heavy verification failed on main.\n\n- Commit: `%s`\n- Run: %s\n\n## Log tail\n\n```text\n%s\n```\n\n## Scope\n- **\n\n## Revert\nRevert commit: %s\n' "$SHA" "$RUN_URL" "$LOG" "$SHA")
+          EXISTING=$(gh issue list --label post-merge-regression --state open --search "$SHA" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY" --label post-merge-regression --label p0
+          fi

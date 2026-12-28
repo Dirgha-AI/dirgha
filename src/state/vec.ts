@@ -39,7 +39,7 @@ export function loadVecExtension(
       const row = db
         .prepare("SELECT vec_version() AS version")
         .get() as { version?: string };
-      if (row?.version) {
+      if (row?.version && process.stderr.isTTY) {
         process.stderr.write(`[Dirgha] sqlite-vec ${formatVecVersion(row.version)} loaded\n`);
       }
     } catch {

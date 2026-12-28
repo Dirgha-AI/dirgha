@@ -88,7 +88,7 @@ namespaces it needs (`app_server/_upstream/core/harness/sandbox.py`,
 when the binary is installed. If the probe fails, commands run approval-first
 without the command sandbox instead of every command failing, and the
 degradation is logged. `app_server/test_sandbox_probe.py` pins the probe with
-mocks and runs in CI (`.github/workflows/ci.yml`).
+mocks and runs in CI (`.github/workflows/ci-heavy.yml`).
 
 The probe is a heuristic with a five-second timeout, cached for the process
 lifetime, and no test exercises a real `bwrap`. When namespaces are denied,
@@ -152,12 +152,12 @@ durable runner's lease-expiry path deterministically: a `DurableRunner`
 against the durable-run store with an injected fake clock (no sleeps),
 covering an abandoned lease, inline reclaim, checkpoint reuse and a completed
 step that runs exactly once. `packages/control-plane/package.json` exposes it
-as `test:runner`, and the `.github/workflows/ci.yml` `control-plane-runner-tests`
+as `test:runner`, and the `.github/workflows/ci-heavy.yml` `control-plane-runner-tests`
 job runs `npm run test:runner` plus `test/slo.test.ts` and
 `test/observability.test.ts` (commits `a56b6fcd`, `6d69af8d`).
 
 `packages/control-plane/package.json` also exposes `test:security`, and the
-`.github/workflows/ci.yml` `control-plane-security-tests` job runs it: approval
+`.github/workflows/ci-heavy.yml` `control-plane-security-tests` job runs it: approval
 quorum and approver tickets (`approval-quorum.test.ts`,
 `approval-quorum-ticket.test.ts`), session step-up and the injected step-up
 verifier (`approval-step-up.test.ts`, `approval-stepup-verifier.test.ts`),
@@ -170,7 +170,7 @@ security-critical files are gated, and
 them stops being run by a workflow.
 
 The full `npm run test:control-plane` glob (112 `*.test.ts` files at the time
-of writing) now runs in CI: the `.github/workflows/ci.yml`
+of writing) now runs in CI: the `.github/workflows/ci-heavy.yml`
 `control-plane-full-suite` job is an 8-shard matrix driven by
 `packages/control-plane/scripts/run-test-shards.mjs`, which enumerates
 `test/**/*.test.ts`, sorts it stably and deals it round-robin, and
@@ -334,7 +334,7 @@ unavailable. The full tree with the Python sidecar was 286.6 MB there, so the
 full-session idle target is still unmet and the active state was not
 re-measured.
 `scripts/soak-memory.mjs` can sample the desktop process tree for drift, but CI
-runs only its `--self-test` (`.github/workflows/ci.yml` `smoke-scripts`) and no
+runs only its `--self-test` (`.github/workflows/ci-heavy.yml` `smoke-scripts`) and no
 soak report is committed. The memory ratchet
 (`desktop/scripts/check-memory-budget.mjs`) runs on hosted `ubuntu-latest` in
 `.github/workflows/desktop-memory.yml`, which builds the binary, launches it

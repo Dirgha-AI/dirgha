@@ -4,6 +4,58 @@
 
 ### Added
 
+- **Integrations: InstaBox compute sandbox provider for heavy processing.**
+  `packages/integrations/catalog/providers.json` gains the `instabox` provider
+  (`https://api.instabox.sh`, `X-API-Key` auth): read tools `machines.list`,
+  `machines.get`, `usage.get`; approval-gated write tools `machines.create`,
+  `machines.exec`, `machines.suspend`, `machines.resume`, `machines.stop`,
+  `machines.start`, `machines.delete`. The gateway now supports declarative
+  per-tool request headers (`tool.headers`): `$uuid` mints a fresh
+  `Idempotency-Key` per lifecycle call and `{id}` echoes the machine id in
+  `X-Confirm-Delete` on delete; catalog validation rejects malformed header
+  names, empty values, CR/LF and headers that collide with the credential
+  header. Per-tool `timeoutMs` overrides the gateway request deadline
+  (`machines.exec` sets 630000 for InstaBox's 600 s command limit), and the
+  gateway sends `redirect: 'manual'` so a redirect is returned in-envelope
+  instead of followed with credentials attached. The `dirgha integrations` CLI
+  adapter now returns the full upstream body (the 500-character error preview
+  no longer truncates responses) and leaves the request deadline to the
+  gateway signal, so `machines.exec` can run for its full 630 s instead of
+  being cut off by a 15 s socket timer; `safeFetch` now preserves its
+  `aborted`/`timeout` error codes so the gateway classifies aborted and
+  timed-out calls as `TIMEOUT`. Catalog matrix and
+  `integrations.csv` regenerated (20 providers, 96 tools). Tests:
+  `packages/integrations/test/instabox.test.mjs`, updated catalog/server/CLI
+  count assertions.
+- **Autonomous Build -> Test -> Auto-Merge loop (`dirgha loop`).**
+  - Tier 0 dispatcher (`dirgha loop plan|tick|start|stop|status`): pulls ready
+    tickets from the native work tracker (`.dirgha/work/items.json`) or a
+    `board.jsonl` file in priority order, enforces non-overlapping declared
+    scope locks (`.dirgha/loop/locks.json`, stale locks reclaimed), creates an
+    isolated git worktree + branch per ticket, runs the worker command, runs
+    fast pre-flight checks (lint, typecheck, targeted tests), commits, pushes
+    and opens a PR with the structured template (ticket ID, touched paths,
+    declared scope, risk tier) and labels (`auto-merge`, `risk:*`).
+  - Tier 1 fast rail: `.github/workflows/ci-fast.yml` (blocking `lint`,
+    `typecheck`, `unit`, `drift`, `secret-scan`, `review-guard`),
+    `.github/workflows/auto-merge.yml` + `scripts/auto-merge-guard.mjs`
+    (deterministic diff review: scope, tests added for logic changes,
+    founder-gate paths, blast radius >15 files or >800 LOC outside fixtures;
+    `gh pr merge --auto --squash --delete-branch`; bounce with the exact
+    failing log, max 3 attempts then `needs-human`), and `dirgha loop
+    review|merge` for the `river-review` commit status.
+  - Tier 2 post-merge: `.github/workflows/ci-heavy.yml` (renamed from
+    `ci.yml`; runs on push to main, nightly and on demand; artifacts always
+    uploaded; opens a P0 `post-merge-regression` issue with the failing SHA
+    and log tail) + `dirgha loop postmerge` to file the P0 ticket and dispatch
+    a fix-or-revert worker.
+  - Tier 3 founder gate: release/publish workflows, CI merge-gate workflows,
+    security/fail-closed engines, auth/keychain/crypto, website/paper/grant
+    paths, version bumps and blast radius over the limit are never
+    auto-merged.
+  - `scripts/setup-auto-merge.sh <owner/repo>` applies the repo settings,
+    labels and branch protection required checks idempotently.
+  - Docs: `docs/autonomous-loop.md`; tests: `src/loop/__tests__/`.
 - **CLI: seven-group `--help` index.** `dirgha --help` now opens with the
   first-run path (`Start here: dirgha init → dirgha login → dirgha models
   default <id> → dirgha status → dirgha chat`) and lists every subcommand
@@ -130,6 +182,7 @@
 
 ### Changed
 
+- **docs-truth runs in the ci-fast `drift` job.** `node scripts/docs-truth.mjs` now runs on every pull request beside the doc-path and public-docs checks, and the `drift` checkout fetches full history so the `Latest tag vX.Y.Z` claims resolve against real tags. Renaming a workflow or moving a file no longer lands on main before a docs gate sees it; the post-merge `docs-freeze` job keeps the full gate set.
 - **Security pack re-reviewed at 2.2.8; orphan docs pruned to zero.**
   `docs/security/QUESTIONNAIRE.md` and `SECURITY-QUESTIONNAIRE.md` are
   re-reviewed against 2.2.8 (retention sweep, optional m-of-n quorum, TOTP
@@ -316,6 +369,38 @@
   `app_server/test_savvy.py`, `desktop/src/features/computer/ComputerUseSetup.test.tsx`.
 
 ### Fixed
+
+- **Standalone smoke test reads the whole streamed answer.**
+  `scripts/smoke-standalone.mjs` matched `pong` against each `text_delta`
+  event on its own, so a model that streams the word in pieces (`"p"` +
+  `"ong"`) failed the release smoke test even though the executable answered
+  correctly. The deltas are now concatenated before matching.
+- **CI references point at `ci-heavy.yml` after the workflow rename.** The autonomous-merge change renamed `.github/workflows/ci.yml` to `ci-heavy.yml` and added `ci-fast.yml`; `docs/trust/SELF-EVALUATION.md` links, `docs/security/soc2-controls.json` evidence paths, `docs/validation/desktop-gap-matrix.json`, `docs/validation/benchmarks/README.md`, `docs/release/wasm-reproducibility.md`, `docs/operations/BACKUP-RESTORE-DRILL.md`, `docs/experience/KEYBOARD-AND-A11Y.md` and `docs/experience/INDUSTRY-STANDARDS.md` still named the old file, so the docs-truth gate and the SOC 2 evidence bundle self-test failed on main; `scripts/store-claims.test.mjs` expected the old path in its scanned-file list. `docs/EVIDENCE-INDEX.md` is regenerated.
+- **Headless `dirgha run` reports errors and records usage honestly (2.2.9 dogfood).**
+  - `--output-format json` now carries the provider/loop error detail in
+    `error.message` instead of the generic "agent run ended with an error";
+    the last `error` event message is surfaced.
+  - A loop-guard stop with no assistant text is no longer reported as
+    `ok: true` / `status: "ok"`: it returns `status: "error"`,
+    `error.code: "EMPTY_OUTPUT"` and exit code 3 (stream-json emits an
+    `error` event with reason `empty_output`).
+  - Headless runs record usage like the interactive and one-shot paths: a
+    session `usage` entry (`dirgha stats`), a step-cost ledger row
+    (`dirgha cost steps`) and a `turn-end` audit entry (`dirgha cost`).
+  - Prefixed model ids price against the catalogue entry they route to
+    (`openrouter/deepseek/deepseek-v4-flash` → the OpenRouter deepseek entry,
+    `deepseek/deepseek-v4-flash` → the native deepseek entry), so
+    `usage.costUsd` is no longer 0 for paid OpenRouter runs.
+  - `deepseek/<model>` (listed under OpenRouter in `dirgha models list`) now
+    routes through OpenRouter when only `OPENROUTER_API_KEY` is configured,
+    instead of failing on the missing native `DEEPSEEK_API_KEY`; with a
+    DeepSeek key it still routes native.
+  - `dirgha --help` and `dirgha run --help` document the tool-output
+    distillation env vars (`DIRGHA_TOOL_DISTILL_DISABLE`,
+    `DIRGHA_TOOL_DISTILL_MAX_CHARS`, `DIRGHA_TOOL_DISTILL_HEAD_CHARS`,
+    `DIRGHA_TOOL_DISTILL_TAIL_CHARS`) and `DIRGHA_PROVIDER_TIMEOUT_MS`.
+  - `DIRGHA_SESSIONS_DIR` overrides the session store directory (tests and
+    isolated runners).
 
 - **The preview release manifest finds the macOS updater archive again.**
   The macOS build produces `Dirgha.app.tar.gz` (+ `.sig`), which tauri-action

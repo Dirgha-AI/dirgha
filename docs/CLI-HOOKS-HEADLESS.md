@@ -239,8 +239,12 @@ consumers.
 ```
 
 On failure `ok` is `false` and `error: { code, message }` is present
-(`HOOK_BLOCKED`, `MAX_TURNS`, `RUN_FAILED`). Validated by
-`validateRunResultDocument`.
+(`HOOK_BLOCKED`, `MAX_TURNS`, `EMPTY_OUTPUT`, `RUN_FAILED`). `error.message`
+carries the last `error` event message when the run emitted one (for example a
+provider timeout), not only the generic failure text. A loop-guard stop with no
+assistant text is an error: `status: "error"`, `error.code: "EMPTY_OUTPUT"`,
+exit `3`, and a stream-json `error` event with `reason: "empty_output"`.
+Validated by `validateRunResultDocument`.
 
 ### Exit codes
 
@@ -248,7 +252,7 @@ On failure `ok` is `false` and `error: { code, message }` is present
 |---|---|
 | `0` | Success. |
 | `2` | Usage error (missing prompt, unknown flag, invalid format/mode/max-turns/cwd). |
-| `3` | Agent, provider, config-load, or internal run failure. |
+| `3` | Agent, provider, config-load, or internal run failure, including a loop-guard stop with no assistant text (`EMPTY_OUTPUT`). |
 | `4` | A fail-closed lifecycle hook failed (action blocked or run aborted). |
 | `75` | `EX_TEMPFAIL`: max turns reached. |
 

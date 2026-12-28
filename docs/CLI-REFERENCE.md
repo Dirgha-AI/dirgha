@@ -76,6 +76,7 @@ Work:
   pr <open|review|ship|...>           Stacked pull requests and guided diff review
   work <create|list|update|...>       Native local-first work items for the issue -> PR loop
   merge check --pr <number> [options] Deterministic merge gate for agent-authored PRs
+  loop <plan|tick|start|stop|...>     Autonomous Build -> Test -> Auto-Merge pipeline
   audit-codebase [options]            Read-only audit sub-agent per top-level directory
 
 Control:
@@ -222,6 +223,10 @@ Environment:
   DIRGHA_SANDBOX_NETWORK (allow|deny), DIRGHA_OFFLINE, DIRGHA_CLEAN,
   DIRGHA_LSP, DIRGHA_OBSERVABILITY (1 = local spans),
   DIRGHA_OTEL_EXPORTER (file|console), DIRGHA_OTEL_SPANS_FILE
+  DIRGHA_TOOL_DISTILL_DISABLE (1 = keep full tool output),
+  DIRGHA_TOOL_DISTILL_MAX_CHARS (default 20000),
+  DIRGHA_TOOL_DISTILL_HEAD_CHARS (default 6000),
+  DIRGHA_TOOL_DISTILL_TAIL_CHARS (default 2000)
   NO_COLOR, TERM, DIRGHA_THEME, DIRGHA_PLAIN, DIRGHA_REDUCED_MOTION
   NVIDIA_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY,
   GEMINI_API_KEY / GOOGLE_API_KEY

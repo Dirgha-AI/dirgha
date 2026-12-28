@@ -48,7 +48,7 @@ private workspace (`mission-control/`, outside this repository).
 
 Three checkers enforce the rules above. They use the Node standard library only, so they
 need no install, and each exits non-zero when it finds something. All three run on every
-push in the `docs-freeze` job of `.github/workflows/ci.yml`.
+push in the `docs-freeze` job of `.github/workflows/ci-heavy.yml`.
 
 - `node scripts/check-public-docs.mjs` — scans `docs/**/*.md` plus `README.md` and
   `AGENTS.md` for the four rule families above: internal workspace paths,

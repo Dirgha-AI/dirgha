@@ -194,7 +194,7 @@ the nightly schedule at 03:15 UTC, and manual dispatch):
 
 `--state active` is manual-dispatch only: the gate cannot tell whether a model
 is loaded, so the caller asserts the state. The pure evaluation logic is also
-tested on hosted runners in the `desktop` job of `.github/workflows/ci.yml`
+tested on hosted runners in the `desktop` job of `.github/workflows/ci-heavy.yml`
 (`npm run test:memory-gate`), and the launch glue self-tests with
 `node desktop/scripts/run-memory-gate.mjs --self-test` (no display needed).
 

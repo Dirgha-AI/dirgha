@@ -3,7 +3,7 @@
  *
  * The control-plane suite is ~100 test files and only a subset is gated. This
  * test fails if one of the security-critical suites stops being run by a
- * workflow command. It reads .github/workflows/ci.yml, follows one level of
+ * workflow command. It reads .github/workflows/ci-heavy.yml, follows one level of
  * `npm run <script>` through the root and packages/control-plane package.json
  * scripts, and requires every suite below to appear in an executed command.
  * It is deliberately text-based (no YAML dependency) and does not pin job
@@ -45,7 +45,7 @@ function readJson(relativePath) {
 }
 
 function collectCiCommands() {
-  const ci = readFileSync(resolve(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
+  const ci = readFileSync(resolve(REPO_ROOT, ".github/workflows/ci-heavy.yml"), "utf8");
   const scripts = {
     ...readJson("package.json").scripts,
     ...readJson("packages/control-plane/package.json").scripts,
@@ -74,10 +74,10 @@ test("test:security names the security-critical control-plane suites", () => {
   }
 });
 
-test("ci.yml runs every security-critical control-plane suite", () => {
+test("ci-heavy.yml runs every security-critical control-plane suite", () => {
   const { invoked, text } = collectCiCommands();
-  assert.ok(invoked.includes("test:security"), "ci.yml no longer runs `npm run test:security`");
-  assert.ok(invoked.includes("test:runner"), "ci.yml no longer runs `npm run test:runner`");
+  assert.ok(invoked.includes("test:security"), "ci-heavy.yml no longer runs `npm run test:security`");
+  assert.ok(invoked.includes("test:runner"), "ci-heavy.yml no longer runs `npm run test:runner`");
   for (const suite of SECURITY_SUITES) {
     assert.ok(text.includes(suite), `no CI command runs ${suite}`);
   }

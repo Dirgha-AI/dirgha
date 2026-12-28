@@ -234,7 +234,7 @@
       "category": "Monitoring Activities",
       "control": "Ongoing and separate evaluations test controls (CI gates, red-team self-audit, scorecard, nightly e2e, backup drill, evidence index).",
       "evidence": [
-        ".github/workflows/ci.yml",
+        ".github/workflows/ci-heavy.yml",
         ".github/workflows/redteam-selfaudit.yml",
         ".github/workflows/scorecard.yml",
         ".github/workflows/nightly-e2e.yml",
@@ -290,7 +290,7 @@
       "category": "Control Activities",
       "control": "Technology general controls support the functioning of control activities (CI, SBOM, signing, dependency policy, backup drill, pinned lockfiles).",
       "evidence": [
-        ".github/workflows/ci.yml",
+        ".github/workflows/ci-heavy.yml",
         ".github/workflows/publish.yml",
         "scripts/sbom.mjs",
         "scripts/backup-restore-drill.mjs",
@@ -484,7 +484,7 @@
       "category": "System Operations",
       "control": "Configuration and vulnerability management detect changes and exposures (CI gates, docs-truth, renovate, advisory register, release pipeline).",
       "evidence": [
-        ".github/workflows/ci.yml",
+        ".github/workflows/ci-heavy.yml",
         "renovate.json",
         "SECURITY.md",
         "docs/SUPPLY-CHAIN.md",
@@ -573,7 +573,7 @@
       "category": "Change Management",
       "control": "Changes are authorised, designed, developed, tested, approved and implemented through a controlled process (CI gates on the exact head, independent review, changelog, release pipeline, branch protection script).",
       "evidence": [
-        ".github/workflows/ci.yml",
+        ".github/workflows/ci-heavy.yml",
         ".github/workflows/publish.yml",
         "CONTRIBUTING.md",
         "CODEOWNERS",
@@ -775,7 +775,7 @@
       "category": "Processing Integrity",
       "control": "Processing integrity is monitored (receipt conformance 617 vectors, malformed corpus, red-team self-audit, evidence index).",
       "evidence": [
-        ".github/workflows/ci.yml",
+        ".github/workflows/ci-heavy.yml",
         ".github/workflows/redteam-selfaudit.yml",
         "scripts/evidence-index.mjs",
         "docs/REDTEAM.md",

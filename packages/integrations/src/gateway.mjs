@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { evaluatePolicy, computeSpendUsage } from './policy.mjs';
 import { findSettlementByPaymentId, listSettlements as selectSettlements } from './audit.mjs';
 import { classifyUpstreamError } from './errors.mjs';
@@ -65,6 +66,37 @@ function substitutePath(path, args) {
     throw new GatewayError(`missing path parameter(s): ${[...new Set(missing)].join(', ')}`, 'VALIDATION', 400);
   }
   return resolved;
+}
+
+/**
+ * Per-tool request headers declared in the catalog. `$uuid` mints a fresh
+ * idempotency key per call; `{name}` substitutes a path parameter (or a
+ * top-level arg) without URL-encoding, for headers such as X-Confirm-Delete
+ * that must echo the target id.
+ */
+function substituteHeaders(headers, args) {
+  const out = {};
+  for (const [name, template] of Object.entries(headers ?? {})) {
+    if (template === '$uuid') {
+      out[name] = randomUUID();
+      continue;
+    }
+    const pathParams = args.pathParams ?? {};
+    const missing = [];
+    const value = template.replace(/\{([^}]+)\}/g, (match, key) => {
+      const v = pathParams[key] ?? args[key];
+      if (v === undefined || v === null || v === '') {
+        missing.push(key);
+        return match;
+      }
+      return String(v);
+    });
+    if (missing.length > 0) {
+      throw new GatewayError(`missing header parameter(s): ${[...new Set(missing)].join(', ')}`, 'VALIDATION', 400);
+    }
+    out[name] = value;
+  }
+  return out;
 }
 
 function redact(text, secret) {
@@ -420,6 +452,7 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
       const headers = {
         accept: 'application/json',
         ...(provider.headers ?? {}),
+        ...substituteHeaders(tool.headers, args),
         ...authHeaders(provider, credential),
       };
       const hasBody = !['GET', 'DELETE'].includes(tool.method);
@@ -467,13 +500,16 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
       }
 
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const effectiveTimeoutMs = Number.isFinite(tool.timeoutMs) && tool.timeoutMs > 0 ? tool.timeoutMs : timeoutMs;
+      const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
       let response;
       try {
-        response = await fetchImpl(url.toString(), { method: tool.method, headers, body, signal: controller.signal });
+        // Never follow a redirect with credentials attached: a 3xx comes back
+        // as a normal non-ok response and is returned in-envelope.
+        response = await fetchImpl(url.toString(), { method: tool.method, headers, body, signal: controller.signal, redirect: 'manual' });
       } catch (err) {
         clearTimeout(timer);
-        const timedOut = err?.name === 'AbortError';
+        const timedOut = err?.name === 'AbortError' || err?.code === 'aborted' || err?.code === 'timeout';
         const classified = classifyUpstreamError({
           providerId, networkError: err, timedOut,
         });

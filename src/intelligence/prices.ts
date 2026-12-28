@@ -957,7 +957,17 @@ export function findPrice(
   provider: string,
   model: string,
 ): PricePoint | undefined {
-  return PRICES.find((p) => p.provider === provider && p.model === model);
+  const exact = PRICES.find((p) => p.provider === provider && p.model === model);
+  if (exact) return exact;
+  // Routed ids carry a provider prefix (`openrouter/deepseek/...`,
+  // `deepseek/deepseek-v4-flash`). Retry without the first segment so a
+  // prefixed id prices against the catalogue entry it routes to.
+  const slash = model.indexOf("/");
+  if (slash > 0) {
+    const bare = model.slice(slash + 1);
+    return PRICES.find((p) => p.provider === provider && p.model === bare);
+  }
+  return undefined;
 }
 
 /**

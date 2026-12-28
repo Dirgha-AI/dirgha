@@ -253,7 +253,8 @@ function redactLedgerForRead(ledger: ProgressLedger): ProgressLedger {
 
 export class SessionStore {
   constructor(
-    private readonly dir: string = join(homedir(), ".dirgha", "sessions"),
+    private readonly dir: string = process.env.DIRGHA_SESSIONS_DIR ||
+      join(homedir(), ".dirgha", "sessions"),
   ) {}
 
   /** Directory backing this store (one `<id>.jsonl` per session). */
