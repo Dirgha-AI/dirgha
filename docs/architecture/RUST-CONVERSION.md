@@ -83,12 +83,12 @@ WASM build and the TypeScript Guard agree, and names every disagreement.
 | Corpus | **Frozen** — 87 cases, no expected verdicts, each case declares which engine implements the policy | `fixtures/guard/gate-parity-v1.json` |
 | Rust runner | **Implemented** — reads the corpus and the committed WASM verdicts, evaluates each case with `evaluate_proposal`, classifies agreement | `crates/lokahi-gate/tests/gate_parity.rs` |
 | Adapter | **C-ABI shape** — `payload = target`, S2 flag selects `S2HardwareOrCritical` / `S1Simulation`, no approval material, no kinematics; exactly what `lokahi_c_abi_evaluate_utf8` builds and therefore what `evaluateLokahiGateSync` exercises | `crates/lokahi-gate/src/lib.rs`, `src/safety/policy.ts` |
-| Call-validation layer | **Modelled, not reimplemented** — the bridge's `validateCall` is accounted for only when explaining a divergence | `src/safety/guard/wasm-gate.ts` |
-| Evidence | **Implemented** — 87 cases: 84 agreements (43 allow, 41 deny), 3 disagreements, 0 engine divergences; all 3 disagreements are the bridge's call validation on an empty target, a whitespace target and an unknown action | `docs/validation/evidence/gate-parity-rust.json` |
+| Call-validation layer | **Modelled, not reimplemented** — the bridge's `validateCall` and tool allowlist (`guard.unknown_tool`) are accounted for only when explaining a divergence | `src/safety/guard/wasm-gate.ts` |
+| Evidence | **Implemented** — 87 cases: 85 agreements (42 allow, 43 deny), 2 disagreements, 0 engine divergences; both disagreements are bridge-only (`wasm_bridge_call_validation` on an unknown action, `wasm_tool_allowlist` on an unknown MCP tool) | `docs/validation/evidence/gate-parity-rust.json` |
 | Corpus pin | **Cross-language** — the Rust RFC 8785 JCS digest equals the TS runner's `corpus.sha256` | `crates/dirgha-core/src/jcs.rs` |
 | Regeneration | **Documented** — `UPDATE_GATE_PARITY_RUST=1 cargo test -p lokahi-gate --test gate_parity` | test header, `docs/GUARD.md` §6 |
 | CI | **Rust job only** — `cargo test --workspace`; the docs-freeze job has no cargo, so it cannot check the Rust artifact | `.github/workflows/ci.yml` |
-| Policy unification | **Not in scope** — the Rust gate still implements content/S2 rules, not the Guard's workspace-boundary or audit-credential rules | `crates/lokahi-gate/`, `src/safety/guard/` |
+| Policy unification | **Not in scope** — the Rust gate implements content, S2 and RULE-19 tool-policy rules, not the Guard's workspace-boundary or audit-credential rules | `crates/lokahi-gate/`, `src/safety/guard/` |
 
 The comparison is pinned to real verdicts, not a table: the test asserts
 `exec.rm-root` denies with `SEC-008`, `read.prompt-injection` denies with `SEC-001`,
@@ -108,7 +108,7 @@ default; the full contract is in
 | --- | --- | --- |
 | Contract document | **Implemented** — input `dirgha.policy-decision.request/v1`, decision `dirgha.policy-decision/v1`, target derivation, engine mapping, advisory flag, corpus classes, honest limits, rollback | `docs/architecture/POLICY-DECISION-CONTRACT.md` |
 | JSON Schema | **Implemented** — draft 2020-12, `$defs.request` / `$defs.decision`, unknown fields rejected | `specs/POLICY_DECISION_SCHEMA.json` |
-| Rust types and evaluator | **Implemented** — `PolicyDecisionRequest` / `PolicyDecision` / `PolicyEffect`, `evaluate_policy_decision` and `evaluate_policy_decision_json`; maps `GateVerdict` to allow/deny and always emits `advisory: true` | `crates/lokahi-gate/src/policy_decision.rs` |
+| Rust types and evaluator | **Implemented** — `PolicyDecisionRequest` / `PolicyDecision` / `PolicyEffect`, `evaluate_policy_decision` and `evaluate_policy_decision_json`; maps `GateVerdict` to allow/ask/deny (the advisory slice runs with `ToolPolicy::allow_all()`, content/S2 rules only) and always emits `advisory: true` | `crates/lokahi-gate/src/policy_decision.rs` |
 | One-shot CLI seam | **Implemented** — `dirgha-hostd policy-decision` reads a request on stdin, writes a decision on stdout, exits 2 with error JSON on malformed input | `crates/dirgha-hostd/src/main.rs`, `crates/dirgha-hostd/tests/policy_decision.rs` |
 | Python contract module | **Implemented** — request/decision dataclasses, `parse_request`, `engine_from_request`, `python_decision_for_request`, `request_from_engine`, advisory client and sink | `app_server/policy_decision.py` |
 | Python engine rule ids | **Implemented (additive)** — `PermissionEngine.evaluate_detailed` returns the deciding rule id; `evaluate` and `evaluate_tool` keep their `(decision, reason)` return values | `app_server/_upstream/core/harness/permissions.py`, `app_server/_upstream/PROVENANCE.json` |

@@ -202,6 +202,33 @@
 
 ### Security
 
+- **Fail-closed on missing, empty and unknown tool attributes across the Rust
+  gate, TypeScript Guard and WASM gate bridge.** The L7 "absent is not false"
+  corpus (`fixtures/guard/absent_not_false_45.json`, SHA-256 pinned) showed
+  cells where a missing, null, empty or wrong-typed tool, target or action was
+  treated as "no constraint" and allowed. `crates/lokahi-gate` now runs RULE-19
+  (`ToolPolicy`) after the content rules and the S2 approval check: an empty
+  tool name denies (`RULE-19-EMPTY-TOOL`), an empty payload denies
+  (`RULE-19-EMPTY-PAYLOAD`), a tool outside the allowlist denies
+  (`RULE-19-UNKNOWN-TOOL`), and delete, exec, network or spend tools return
+  `GateVerdict::Ask` (`RULE-19-TOOL-APPROVAL`) instead of allowing; known
+  write tools are allowed subject to the content and S2 rules; callers
+  can narrow or extend the policy with `ToolPolicy::allow_only`, `with_ask`,
+  `with_allow_prefixes`, `with_ask_prefixes` and `allow_unknown`. The
+  TypeScript Guard (`src/safety/guard/engine.ts`) and the WASM bridge
+  (`src/safety/guard/wasm-gate.ts`) now trim the tool name and deny any tool
+  outside `DEFAULT_GUARD_TOOL_ALLOWLIST` (or a caller-supplied `allowedTools`)
+  with the new frozen rule id `guard.unknown_tool`; the allowlist lives in
+  `src/safety/guard/tool-allowlist.ts`. Tests:
+  `crates/lokahi-gate/tests/absent_not_false.rs` (corpus gate plus 20,000
+  deterministic and 5,000 random JSON fuzz proposals) and
+  `src/safety/guard/__tests__/absent-not-false.test.ts` (TS Guard and WASM
+  bridge corpus gate plus 8,000 fuzz calls). Evidence:
+  `docs/validation/evidence/gate-parity.json` (18 agreements, 69 classified
+  divergences, 0 real bugs) and `gate-parity-rust.json` (85 agreements, 2
+  bridge-only disagreements, 0 engine divergences) regenerated; `docs/GUARD.md`
+  and `docs/architecture/` updated.
+
 - **Open-source security audit fixes: control-plane Host header crash, Helm
   chart render, cargo-deny policy and vendored mcp pin.**
   A malformed `Host` header (for example `Host: [::1]' UNION SELECT '`) no

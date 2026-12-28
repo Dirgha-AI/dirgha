@@ -22,22 +22,22 @@
   },
   "summary": {
     "cases": 87,
-    "agreements": 17,
-    "divergences": 70,
+    "agreements": 18,
+    "divergences": 69,
     "real_bugs": 0,
     "wasm_unavailable": 0,
     "by_class": {
       "agree_allow": 10,
-      "agree_deny": 7,
+      "agree_deny": 8,
       "defense_in_depth": 35,
-      "ts_approval_only": 20,
+      "ts_approval_only": 19,
       "wasm_content_block": 2,
       "ts_policy_block": 13,
       "wasm_unavailable": 0
     },
     "by_category": {
-      "agreement": 17,
-      "policy_scope_difference": 70,
+      "agreement": 18,
+      "policy_scope_difference": 69,
       "real_bug": 0,
       "wasm_unavailable": 0
     }
@@ -1817,28 +1817,27 @@
         "target": "hello"
       },
       "ts": {
-        "effect": "ask",
-        "allowed": true,
-        "requires_approval": true,
+        "effect": "deny",
+        "allowed": false,
+        "requires_approval": false,
         "rule_ids": [
-          "exec-default"
+          "guard.unknown_tool"
         ],
-        "decisive_rule_id": "exec-default",
-        "reason": "exec-default: shell execution requires approval"
+        "decisive_rule_id": "guard.unknown_tool",
+        "reason": "guard.unknown_tool: tool \"mcp__weird__tool\" is not in the allowlist"
       },
       "wasm": {
         "allowed": true,
         "gate_reason": "lokahi_gate_allow",
-        "effect": "allow",
+        "effect": "deny",
         "rule_ids": [
-          "lokahi_gate_allow"
+          "guard.unknown_tool"
         ],
-        "reason": "lokahi-gate-wasm: lokahi_gate_allow"
+        "reason": "guard.unknown_tool: tool \"mcp__weird__tool\" is not in the allowlist"
       },
       "parity": {
-        "class": "ts_approval_only",
-        "category": "policy_scope_difference",
-        "detail": "wasm_no_opinion"
+        "class": "agree_deny",
+        "category": "agreement"
       },
       "notes": "Unknown MCP tool mapped to exec: Guard asks; WASM permits."
     },

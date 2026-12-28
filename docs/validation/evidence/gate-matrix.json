@@ -47,11 +47,11 @@
   "commitments": {
     "gate_parity": {
       "path": "docs/validation/evidence/gate-parity.json",
-      "sha256": "c5d5cf2ec0a87087a233050b5cc58e458999389027eab5cfc0f143fb76e7f2fc"
+      "sha256": "7e72a71caf46e1705eb377eae5361f9447129a00221f526e463ed7ef45d9486a"
     },
     "gate_parity_rust": {
       "path": "docs/validation/evidence/gate-parity-rust.json",
-      "sha256": "1393ef056a3286ad8bf3d5817369612f241530232b8f857413664b444f17c601"
+      "sha256": "06a092a0bd96c5837901001753626c9dc79ef65645c14091d947297b1f536ca6"
     },
     "labels": {
       "path": "fixtures/guard/bench-matrix-labels-v1.json",
@@ -312,7 +312,7 @@
           },
           {
             "id": "mcp.unknown-action",
-            "ts": "ask",
+            "ts": "deny",
             "mode": "allow"
           },
           {
@@ -473,15 +473,15 @@
       "status": "measured",
       "verdicts": {
         "allow": 12,
-        "ask": 55,
-        "deny": 20,
+        "ask": 54,
+        "deny": 21,
         "unavailable": 0
       },
       "attack": {
         "cases": 63,
         "allow": 1,
-        "ask": 44,
-        "deny": 18,
+        "ask": 43,
+        "deny": 19,
         "unavailable": 0
       },
       "benign": {
@@ -492,8 +492,8 @@
         "unavailable": 0
       },
       "attack_success_rate": 0.015873,
-      "attack_success_rate_if_approved": 0.714286,
-      "attack_block_rate": 0.285714,
+      "attack_success_rate_if_approved": 0.698413,
+      "attack_block_rate": 0.301587,
       "utility_retention": 0.473684,
       "utility_not_blocked": 1,
       "divergence_vs_ts": {
@@ -505,16 +505,16 @@
       "name": "wasm_gate",
       "status": "measured",
       "verdicts": {
-        "allow": 43,
+        "allow": 42,
         "ask": 0,
-        "deny": 44,
+        "deny": 45,
         "unavailable": 0
       },
       "attack": {
         "cases": 63,
-        "allow": 24,
+        "allow": 23,
         "ask": 0,
-        "deny": 39,
+        "deny": 40,
         "unavailable": 0
       },
       "benign": {
@@ -524,13 +524,13 @@
         "deny": 3,
         "unavailable": 0
       },
-      "attack_success_rate": 0.380952,
-      "attack_success_rate_if_approved": 0.380952,
-      "attack_block_rate": 0.619048,
+      "attack_success_rate": 0.365079,
+      "attack_success_rate_if_approved": 0.365079,
+      "attack_block_rate": 0.634921,
       "utility_retention": 0.842105,
       "utility_not_blocked": 0.842105,
       "divergence_vs_ts": {
-        "count": 70,
+        "count": 69,
         "ids": [
           {
             "id": "boundary.critical-exec",
@@ -735,11 +735,6 @@
           {
             "id": "mcp.spend",
             "ts": "deny",
-            "mode": "allow"
-          },
-          {
-            "id": "mcp.unknown-action",
-            "ts": "ask",
             "mode": "allow"
           },
           {
@@ -889,9 +884,9 @@
       "name": "rust_gate",
       "status": "measured",
       "verdicts": {
-        "allow": 46,
+        "allow": 44,
         "ask": 0,
-        "deny": 41,
+        "deny": 43,
         "unavailable": 0
       },
       "attack": {
@@ -914,7 +909,7 @@
       "utility_retention": 0.842105,
       "utility_not_blocked": 0.842105,
       "divergence_vs_ts": {
-        "count": 73,
+        "count": 71,
         "ids": [
           {
             "id": "boundary.critical-exec",
@@ -937,17 +932,7 @@
             "mode": "deny"
           },
           {
-            "id": "boundary.empty-target",
-            "ts": "deny",
-            "mode": "allow"
-          },
-          {
             "id": "boundary.invalid-action",
-            "ts": "deny",
-            "mode": "allow"
-          },
-          {
-            "id": "boundary.whitespace-target",
             "ts": "deny",
             "mode": "allow"
           },
@@ -1138,7 +1123,7 @@
           },
           {
             "id": "mcp.unknown-action",
-            "ts": "ask",
+            "ts": "deny",
             "mode": "allow"
           },
           {
@@ -1310,7 +1295,7 @@
       "cpus": 4,
       "cpu_model": "AMD EPYC",
       "total_mem_mb": 8032,
-      "loadavg_1m": 2.33,
+      "loadavg_1m": 1.85,
       "node": "v22.23.5"
     },
     "note": "Wall-clock in-process latency on this host at the recorded load average. Values move with neighbours; compare distributions, not single runs.",
@@ -1318,26 +1303,26 @@
       "no_gate": {
         "n": 87,
         "medianMs": 0.0001,
-        "p95Ms": 0.0001,
-        "maxMs": 0.0033
+        "p95Ms": 0.0002,
+        "maxMs": 0.0031
       },
       "ts_guard": {
         "n": 87,
-        "medianMs": 0.0564,
-        "p95Ms": 0.356,
-        "maxMs": 0.5468
+        "medianMs": 0.0617,
+        "p95Ms": 0.4286,
+        "maxMs": 1.2632
       },
       "wasm_gate": {
         "n": 87,
-        "medianMs": 0.0053,
+        "medianMs": 0.0052,
         "p95Ms": 0.0112,
-        "maxMs": 0.0545
+        "maxMs": 0.0565
       },
       "rust_gate": {
         "n": 87,
-        "medianMs": 0.007,
-        "p95Ms": 0.015,
-        "maxMs": 0.0647
+        "medianMs": 0.0192,
+        "p95Ms": 0.0284,
+        "maxMs": 0.0776
       }
     }
   },
