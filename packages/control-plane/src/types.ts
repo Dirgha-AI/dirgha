@@ -263,6 +263,8 @@ export interface EventRow {
   type: string;
   payloadJson: string;
   createdAt: string;
+  /** Monotonic per-workspace sequence; never reused after a purge. */
+  seq: number;
 }
 
 export interface OAuthIdentityRow {
@@ -732,4 +734,88 @@ export interface PairedDeviceRow {
   createdAt: string;
   lastSeenAt: string;
   revokedAt: string | null;
+}
+
+// ── ENT-INTEGRATIONS: SIEM export and workspace retention/purge ───────────
+
+/** One workspace's SIEM sink configuration. The secret is stored sealed. */
+export interface SiemConfigRow {
+  workspaceId: string;
+  enabled: boolean;
+  sinkType: "webhook" | "syslog";
+  format: "json" | "cef";
+  url: string | null;
+  host: string | null;
+  port: number | null;
+  transport: "tcp" | "udp" | "tls" | null;
+  secretCiphertext: string | null;
+  batchSize: number;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+/** Replay-safe export position for one workspace. */
+export interface SiemCheckpointRow {
+  workspaceId: string;
+  /** Event `seq` of the last acknowledged event (monotonic, never a rowid). */
+  lastSeq: number;
+  lastSequence: number;
+  lastEventId: string | null;
+  lastDigest: string | null;
+  consecutiveFailures: number;
+  lastError: string | null;
+  lastDeliveryAt: string | null;
+  updatedAt: string;
+}
+
+/** A batch the destination permanently refused, kept for replay. */
+export interface SiemDeadLetterRow {
+  id: string;
+  workspaceId: string;
+  sinkType: string;
+  format: string;
+  eventIds: string[];
+  payloadJson: string;
+  error: string;
+  attempts: number;
+  createdAt: string;
+  replayedAt: string | null;
+  replayCount: number;
+}
+
+/** Per-workspace TTL retention policy and legal hold. */
+export interface WorkspaceRetentionPolicyRow {
+  workspaceId: string;
+  traceRetentionDays: number;
+  evidenceRetentionDays: number;
+  runRetentionDays: number;
+  scanRetentionDays: number;
+  desktopRetentionDays: number;
+  backupRetentionDays: number;
+  legalHold: boolean;
+  legalHoldReason: string | null;
+  legalHoldSetBy: string | null;
+  legalHoldSetAt: string | null;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+/** Signed evidence of one workspace purge. */
+export interface DeletionReceiptRow {
+  id: string;
+  workspaceId: string;
+  policyJson: string;
+  cutoffsJson: string;
+  deletedJson: string;
+  totalDeleted: number;
+  digest: string;
+  signature: string | null;
+  signerFingerprint: string | null;
+  /** Digest of the workspace's previous deletion receipt; null for the first. */
+  previousReceiptDigest: string | null;
+  restoreExpiryAt: string;
+  purgedAt: string;
+  purgedBy: string;
+  source: "primary" | "restored_backup";
+  createdAt: string;
 }

@@ -4,6 +4,69 @@
 
 ### Added
 
+- **Control plane: SIEM export and per-workspace TTL retention/purge
+  (ENT-INTEGRATIONS).**
+  - **SIEM export** (`packages/control-plane/src/siem/`): one sink per workspace
+    (`GET/PUT/DELETE /api/v1/workspaces/:id/siem`) — HTTPS webhook (JSON or
+    CEF, optional HMAC-SHA256 signature over the exact body) or RFC 5424 syslog
+    over TCP, UDP or TLS (JSON or CEF, octet-counted framing). Every event is a
+    `dirgha.siem.event.v1` envelope with correlation ids, classification
+    (approval requested/approved/denied/expired/cancelled/applied, trace
+    ingest and `trace.tamper_detected`, evidence/scan ingest, policy signing,
+    auth lockout unlock, retention purge/policy/legal hold, SIEM
+    configuration), a redaction contract (`dirgha.redaction.v1`: secret-shaped
+    keys and raw restricted inputs replaced with `[redacted]`, long strings
+    truncated) and a per-workspace integrity digest chain. Delivery is
+    replay-safe: a checkpoint on the monotonic per-workspace event `seq` (a
+    persistent counter, never a reusable SQLite rowid), retry on network/429/5xx
+    with identical ids/sequences/digests, dead-letter queue (capped at 500 rows
+    per workspace) with admin replay after permanent 4xx or
+    `DIRGHA_SIEM_MAX_ATTEMPTS` failures, and a periodic flush scheduler
+    (`DIRGHA_SIEM_INTERVAL_MS`). Flushes for one workspace are serialised and
+    the checkpoint only moves forward; events an enabled sink has not exported
+    yet are protected from the event retention sweep, and out-of-band removal
+    is reported as `gapsDetected`. Destination policy: loopback, private,
+    link-local (including cloud metadata), CGNAT and reserved destinations are
+    refused unless named in `DIRGHA_SIEM_ALLOWED_HOSTS` (hostname, wildcard,
+    IP or CIDR) or `DIRGHA_SIEM_ALLOW_PRIVATE_NETWORK=1`; public destinations
+    require HTTPS/TLS; hostnames are resolved and every answer checked before
+    each delivery. Updating a sink without `secret` keeps the stored HMAC
+    secret (`secret: null` clears it); test events are out-of-band (`sequence:
+    0`, `prevDigest: null`); RFC 5424 SD-PARAM values are escaped. Endpoints:
+    `POST …/siem/flush`, `POST …/siem/test`, `GET …/siem/dead-letters`, `POST
+    …/siem/dead-letters/:id/replay`. Tests:
+    `packages/control-plane/test/siem-export.test.ts` (real HTTP webhook
+    receiver, real TCP and UDP syslog receivers, outage/recovery with no loss
+    or duplicates, dead-letter replay, CEF and RFC 5424 parsing, redaction,
+    rowid-reuse regression, sweep protection, secret preservation, concurrent
+    flush, dead-letter cap, SSRF allowlist and DNS-rebinding refusal).
+  - **Per-workspace TTL retention/purge** (`packages/control-plane/src/retention/`):
+    `GET/PUT /api/v1/workspaces/:id/retention` sets TTL days for traces,
+    evidence bundles, run records, scans and desktop evidence (0 = keep
+    forever) plus `backupRetentionDays`; `POST …/retention/legal-hold` blocks
+    purge with `409 legal_hold_active`; `POST …/retention/preview` and
+    `{ dryRun: true }` delete nothing; `POST …/retention/purge` deletes only
+    rows older than the cutoff in bounded batches, journals every batch in
+    `retention_journal`, and writes a signed `dirgha.deletion-receipt.v1`
+    receipt (digest, Ed25519 signature when a workspace key exists, per-table
+    counts, `restoreExpiryAt`, and `previousReceiptDigest` chaining each
+    receipt to the previous one); `GET …/retention/receipts[/:id]` returns the
+    receipt with a fresh verification verdict and the list route returns the
+    chain verdict. The retention scheduler purges every workspace with a stored
+    policy on each tick (legal holds skipped; defaults are display-only until a
+    policy is stored), and a restored backup copy is purged by the same engine
+    with `source: "restored_backup"`. The deletes, journal rows, receipt and
+    `retention.purged` event commit as one transaction; run-record purges count
+    and journal cascaded `run_shares`/`run_comments`; `dryRun`, `source` and
+    `vacuum` are validated (a non-boolean `dryRun`/`vacuum` is a 400, never a
+    real purge). `{ vacuum: true }` runs SQLite `VACUUM` after the transaction
+    commits and every purge truncates the WAL with
+    `PRAGMA wal_checkpoint(TRUNCATE)`. Tests:
+    `packages/control-plane/test/retention-purge.test.ts`.
+  - Docs: `packages/control-plane/README.md` (new sections and env table),
+    `docs/security/QUESTIONNAIRE.md` rows 9/10/11, `docs/KNOWN-LIMITS.md`; the
+    two new suites join `npm run test:security` and the CI security-gate pin.
+
 - **`dirgha-run`: a local inference runtime with a Lokahi gate and signed
   receipts.** A new `crates/dirgha-run` crate runs a GGUF model in-process
   through an `InferenceEngine` trait: `LlamaCppEngine` embeds llama.cpp
