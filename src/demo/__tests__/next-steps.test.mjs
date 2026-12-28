@@ -31,7 +31,7 @@ describe("demo first-run footer", () => {
     expect(DEMO_NEXT_STEPS).toContain("Next steps");
     for (const command of [
       "dirgha demo --keep",
-      "dirgha receipt verify --in <file>",
+      "dirgha receipt verify --in receipt.json --key receipt.pub.pem",
       "dirgha doctor",
       "docs/demo.md",
     ]) {

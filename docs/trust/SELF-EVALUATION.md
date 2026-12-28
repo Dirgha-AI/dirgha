@@ -2,7 +2,7 @@
 
 <!-- evidence: scripts/__tests__/trust-artifacts.test.mjs -->
 
-**Release pointer:** `CHANGELOG.md` 2.2.8 (2026-12-21).
+**Release pointer:** `CHANGELOG.md` 2.2.9 (2026-12-27).
 
 **Status:** self-assessment. Not an audit, not a certification, not an opinion from a third
 party. Prepared from repository artefacts on **2026-12-26**, re-verified at each release, and

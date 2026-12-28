@@ -5,6 +5,9 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest";
+import { verify as cryptoVerify } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
   ARNIKO_BUILTIN_SCANNER_VERSION,
   ARNIKO_MODULE_VERSION,
@@ -19,7 +22,8 @@ import {
   validateArnikoFindingsDocument,
 } from "../index.js";
 import {
-  ARNIKO_STAGED_ARTIFACT,
+  ARNIKO_RELEASE_ARTIFACT,
+  ARNIKO_RELEASE_SIGNATURE_REF,
   arnikoArtifactDigest,
   buildArnikoArtifactBytes,
   stageArnikoArtifactSigning,
@@ -97,16 +101,41 @@ describe("arniko version doctor", () => {
   });
 });
 
-describe("staged arniko artifact", () => {
+describe("signed arniko artifact", () => {
   it("pins a deterministic digest over the exact artifact bytes", () => {
     const bytes = buildArnikoArtifactBytes();
-    expect(arnikoArtifactDigest(bytes)).toBe(ARNIKO_STAGED_ARTIFACT.digest);
-    expect(ARNIKO_STAGED_ARTIFACT.bytesLength).toBe(bytes.length);
-    expect(ARNIKO_STAGED_ARTIFACT.signature).toBeNull();
-    expect(ARNIKO_STAGED_ARTIFACT.signatureRef).toBe("arniko-release-unassigned");
+    expect(arnikoArtifactDigest(bytes)).toBe(ARNIKO_RELEASE_ARTIFACT.digest);
+    expect(ARNIKO_RELEASE_ARTIFACT.bytesLength).toBe(bytes.length);
+    expect(ARNIKO_RELEASE_ARTIFACT.signatureRef).toBe(ARNIKO_RELEASE_SIGNATURE_REF);
+    expect(ARNIKO_RELEASE_ARTIFACT.signature).toMatch(/^[A-Za-z0-9_-]{86}$/);
     const tampered = Buffer.from(bytes);
     tampered[tampered.length - 2] = tampered[tampered.length - 2]! ^ 0x01;
-    expect(arnikoArtifactDigest(tampered)).not.toBe(ARNIKO_STAGED_ARTIFACT.digest);
+    expect(arnikoArtifactDigest(tampered)).not.toBe(ARNIKO_RELEASE_ARTIFACT.digest);
+  });
+
+  it("verifies the recorded release signature with the pinned public key", () => {
+    const publicKey = readFileSync(
+      fileURLToPath(new URL("../../../../profiles/arniko-release-2026-12.pub.pem", import.meta.url)),
+      "utf8",
+    );
+    expect(
+      cryptoVerify(
+        null,
+        buildArnikoArtifactBytes(),
+        publicKey,
+        Buffer.from(ARNIKO_RELEASE_ARTIFACT.signature, "base64url"),
+      ),
+    ).toBe(true);
+    const tampered = Buffer.from(buildArnikoArtifactBytes());
+    tampered[tampered.length - 2] = tampered[tampered.length - 2]! ^ 0x01;
+    expect(
+      cryptoVerify(
+        null,
+        tampered,
+        publicKey,
+        Buffer.from(ARNIKO_RELEASE_ARTIFACT.signature, "base64url"),
+      ),
+    ).toBe(false);
   });
 
   it("pins the findings schema literal used in the artifact bytes", () => {
@@ -121,19 +150,19 @@ describe("staged arniko artifact", () => {
       privateKey: keys.privateKeyPem,
       keyId: "arniko-release-test",
     });
-    expect(signed.digest).toBe(ARNIKO_STAGED_ARTIFACT.digest);
+    expect(signed.digest).toBe(ARNIKO_RELEASE_ARTIFACT.digest);
     expect(signed.signatureRef).toBe("arniko-release-test");
     expect(signed.signature).toMatch(/^[A-Za-z0-9_-]{86}$/);
   });
 
-  it("defaults the module manifest to the staged digest pin", async () => {
+  it("defaults the module manifest to the release digest pin", async () => {
     const mod = createArnikoModule({
       backend: { getEvidence: () => null },
     });
     const manifest = mod.manifest();
     expect(manifest.version).toBe(ARNIKO_MODULE_VERSION);
-    expect(manifest.artifact.digest).toBe(ARNIKO_STAGED_ARTIFACT.digest);
-    expect(manifest.artifact.signatureRef).toBe(ARNIKO_STAGED_ARTIFACT.signatureRef);
+    expect(manifest.artifact.digest).toBe(ARNIKO_RELEASE_ARTIFACT.digest);
+    expect(manifest.artifact.signatureRef).toBe(ARNIKO_RELEASE_ARTIFACT.signatureRef);
     // Host-bundle conversion stays compatible with the default manifest digest.
     expect(
       hostBundleToCanonicalReceiptInput({

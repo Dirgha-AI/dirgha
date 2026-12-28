@@ -817,13 +817,70 @@ export async function runDoctor(options = {}) {
   return report;
 }
 
+const GATEWAY_USAGE = `Usage: dirgha gateway [options]  (alias: dirgha proxy)
+
+Starts the local Anthropic-wire / OpenAI-wire gateway on a loopback address so
+existing coding agents pass the same Lokahi gate before any tool runs.
+
+Options:
+  --port <n>                 Listen port (default 8080)
+  --host <addr>              Bind address (default 127.0.0.1)
+  --engine <typescript|native>
+                             Gateway engine (default: typescript)
+  --experimental-rust-gateway
+                             Native prototype engine (requires dirgha-native-host)
+  -h, --help                 Show this help
+
+Environment:
+  DIRGHA_GATEWAY_TOKEN, DIRGHA_GATEWAY_KEY
+                             Bearer / x-api-key required for remote binds
+
+Health: GET /health (or /v1/health) on the bound address.
+Exit codes: 1 refused to start (port in use, missing build); the server keeps
+running until interrupted.
+`;
+
+async function printTopLevelHelp() {
+  try {
+    const helpPath = path.join(rootDir, "dist", "cli", "help-text.js");
+    const { CLI_HELP } = await import(pathToFileURL(helpPath).href);
+    if (typeof CLI_HELP === "string") {
+      process.stdout.write(CLI_HELP);
+      return true;
+    }
+  } catch {
+    // fall through to dist dispatch / not-built refusal below
+  }
+  return false;
+}
+
 async function main() {
   const args = process.argv.slice(2);
-  const cmd = args[0];
+  let cmd = args[0];
 
   if (cmd === "--version" || cmd === "-v" || cmd === "-V") {
     console.log(`@dirgha/code ${pkgVersion()}`);
     return;
+  }
+
+  // Universal CLI verbs: `dirgha version` and `dirgha help [<verb>]` are
+  // aliases for `--version` / `--help`, handled here before any other dispatch
+  // so they never fall through to a prompt or start a server.
+  if (cmd === "version") {
+    console.log(`@dirgha/code ${pkgVersion()}`);
+    return;
+  }
+  if (cmd === "help") {
+    const topic = args[1];
+    if (!topic || topic.startsWith("-")) {
+      if (await printTopLevelHelp()) return;
+    } else if (topic === "gateway" || topic === "proxy") {
+      process.stdout.write(GATEWAY_USAGE);
+      return;
+    } else {
+      args.splice(0, args.length, topic, "--help");
+      cmd = args[0];
+    }
   }
 
   // Fast path for top-level `--help`/`-h`: print the shared help text
@@ -930,6 +987,10 @@ async function main() {
 
   // The TypeScript gateway is the supported production implementation.
   if (cmd === "gateway" || cmd === "proxy") {
+    if (args.slice(1).some((a) => a === "--help" || a === "-h" || a === "help")) {
+      process.stdout.write(GATEWAY_USAGE);
+      return;
+    }
     const engineIdx = args.indexOf("--engine");
     const engineValue = engineIdx !== -1 ? args[engineIdx + 1] : undefined;
     const nativeRequested =

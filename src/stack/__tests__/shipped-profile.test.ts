@@ -8,6 +8,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { verify as cryptoVerify } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,14 +17,16 @@ import {
   loadStackManifest,
   shippedModulesFile,
   shippedProfileFile,
+  SHIPPED_ARTIFACT_KEYRING,
   SHIPPED_PROFILES_DIR,
   SHIPPED_RELEASE_PUBLIC_KEY,
 } from "../io.js";
 import { resolveStack } from "../stack.js";
 import { createLockfile } from "../lockfile.js";
-import { loadArtifactKey, verifyStackArtifacts } from "../artifacts.js";
+import { loadArtifactKey, loadArtifactKeyring, verifyStackArtifacts } from "../artifacts.js";
 import { stopStackServices } from "../supervisor.js";
 import { LOKAHI_PIN_DIGEST } from "../pin.js";
+import { buildArnikoArtifactBytes } from "../../modules/arniko/artifact.js";
 
 describe("shipped solo profile (stranger path)", () => {
   it("ships a solo manifest and module registry inside the package", async () => {
@@ -71,6 +74,26 @@ describe("shipped solo profile (stranger path)", () => {
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
     expect(result.verified.map((v) => v.name)).toContain("lokahi");
+  });
+
+  it("pins every signed module's key in the shipped keyring and verifies the arniko release signature", async () => {
+    const modules = await loadModuleManifests((await shippedModulesFile()) as string);
+    const keyring = await loadArtifactKeyring(SHIPPED_ARTIFACT_KEYRING);
+    for (const module of modules) {
+      if (!module.artifact.signature) continue;
+      expect(keyring[module.artifact.signatureRef]).toBeTruthy();
+    }
+    const arniko = modules.find((m) => m.name === "arniko");
+    expect(arniko?.artifact.signatureRef).toBe("arniko-release-2026-12");
+    expect(arniko?.artifact.signature).toMatch(/^[A-Za-z0-9_-]{86}$/);
+    expect(
+      cryptoVerify(
+        null,
+        buildArnikoArtifactBytes(),
+        keyring["arniko-release-2026-12"] as string,
+        Buffer.from(arniko?.artifact.signature as string, "base64url"),
+      ),
+    ).toBe(true);
   });
 
   it("stopStackServices is a clean no-op when no state file exists", async () => {

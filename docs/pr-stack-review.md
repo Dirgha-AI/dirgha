@@ -104,6 +104,38 @@ prints its placeholder command. A bare `--bug-finder` or `--max-findings` flag
 (no value) and an empty `--bug-finder=` exit 1 with an explicit error. A model
 call that fails exits 1 with the provider error and writes no artifact.
 
+## Issue to PR
+
+```bash
+dirgha pr from-issue 42
+dirgha pr from-issue 42 --base=develop --branch=feat/issue-42 --json
+dirgha pr from-issue 42 --apply
+dirgha pr from-issue --issue-file=issue.json --json
+```
+
+`pr from-issue <n>` reads the issue with
+`gh issue view <n> --json number,title,body,labels,url,author,state` (or from
+a saved JSON file with `--issue-file=<file>`) and drafts a branch name
+(`issue/<n>-<slug>`, lowercase letters, digits and single dashes, slug capped
+at 40 characters), a PR title (the issue title, capped at 120 characters) and
+a PR body with a summary, the issue context (capped at 4,000 characters),
+labels, the issue URL and a final `Closes #<n>` line. `--base` sets the base
+branch (default `main`); `--branch` overrides the drafted branch name and is
+validated (letters, digits, `.`, `_`, `/`, no leading dash, no `..`, no
+trailing slash).
+
+Dry run is the default: nothing is created and the plan prints the branch,
+title, body and the commands that would run. `--apply` creates the branch
+with `git switch -c` after checking that it does not already exist, then
+prints the next steps (`git commit`, `dirgha pr open --base=<base> --apply`,
+`dirgha pr review --base=<base> --security --post`). `--dry-run` wins over
+`--apply`; `--apply=true` is accepted and any other `=` value exits 1. A
+valueless `--branch`, `--base` or `--issue-file`, or passing both an issue
+number and `--issue-file`, exits 1. With `--json` the output is `{ issue, draft, applied,
+branchCreated? }` where `draft` carries `branch`, `base`, `title`, `body`,
+`commitMessage` and `nextSteps`. A missing or non-positive issue number, a
+`gh` failure, invalid issue JSON, an invalid branch name or an existing
+branch exits 1 with an explicit error.
 ## Open a pull request
 
 ```bash
@@ -186,8 +218,10 @@ npx vitest run --config vitest.offline.config.ts \
   src/pr/__tests__/stack.test.ts \
   src/pr/__tests__/review.test.ts \
   src/pr/__tests__/model-review.test.ts \
+  src/pr/__tests__/issue.test.ts \
   src/cli/subcommands/__tests__/pr.test.ts \
-  src/cli/subcommands/__tests__/pr-model.test.ts
+  src/cli/subcommands/__tests__/pr-model.test.ts \
+  src/cli/subcommands/__tests__/pr-issue.test.ts
 npx tsc --noEmit -p tsconfig.json
 npm run lint
 ```

@@ -66,6 +66,8 @@ export interface ModulesConfig {
 export interface OrgPolicyLock {
   orgName?: string;
   locked: boolean;
+  /** Profile the organisation requires; acts as a floor for the effective profile. */
+  profile?: DirghaProfile;
   minLokahiMode?: LokahiMode;
   requireArniko?: boolean;
   manifestPath?: string;
@@ -73,6 +75,15 @@ export interface OrgPolicyLock {
   allowedJurisdictions?: string[];
   maxGpuBudgetUsd?: number;
 }
+
+/** Strictness order of the built-in profiles (used for org-lock floors). */
+export const PROFILE_RANK: Record<DirghaProfile, number> = {
+  developer: 0,
+  "safe-dev": 1,
+  team: 2,
+  enterprise: 3,
+  robotics: 3,
+};
 
 export const PROFILE_PRESETS: Record<DirghaProfile, ModulesConfig> = {
   developer: {
@@ -181,8 +192,9 @@ export function loadOrgPolicyLock(
     const nestedArniko = isRecord(parsed.arniko) ? parsed.arniko : {};
     const nestedGpu = isRecord(parsed.gpuMarket) ? parsed.gpuMarket : {};
     const rawProfile = parsed.profile;
-    const profileHint = isValidProfile(rawProfile)
-      ? PROFILE_PRESETS[rawProfile].lokahi.mode
+    const lockProfile = isValidProfile(rawProfile) ? rawProfile : undefined;
+    const profileHint = lockProfile
+      ? PROFILE_PRESETS[lockProfile].lokahi.mode
       : undefined;
     const nestedMode = isValidLokahiMode(nestedLokahi.mode)
       ? nestedLokahi.mode
@@ -218,6 +230,7 @@ export function loadOrgPolicyLock(
     return {
       orgName: typeof flat.orgName === "string" ? flat.orgName : undefined,
       locked: flat.locked !== false,
+      ...(lockProfile ? { profile: lockProfile } : {}),
       minLokahiMode,
       requireArniko,
       manifestPath,
@@ -273,13 +286,30 @@ export function resolveModulesConfig(
 
   const flagProfile = flags.profile;
   const envProfile = env.DIRGHA_PROFILE;
-  const profile: DirghaProfile = isValidProfile(flagProfile)
+  const explicitProfile = isValidProfile(flagProfile)
     ? flagProfile
     : isValidProfile(envProfile)
       ? envProfile
-      : isValidProfile(input.profile)
-        ? input.profile
-        : "developer";
+      : undefined;
+  let profile: DirghaProfile = explicitProfile
+    ?? (isValidProfile(input.profile) ? input.profile : "developer");
+
+  // Enterprise Org-Lock is resolved before the profile preset: its `profile`
+  // is a floor for the effective profile, so the implied gate/scan modes come
+  // from the locked profile instead of the default `developer` preset.
+  const orgLock = input.orgLock === undefined ? loadOrgPolicyLock(env) : input.orgLock;
+  const orgLocked = Boolean(orgLock?.locked);
+  if (orgLock && orgLock.locked && orgLock.profile) {
+    const lockProfile = orgLock.profile;
+    if (PROFILE_RANK[profile] < PROFILE_RANK[lockProfile]) {
+      if (explicitProfile !== undefined) {
+        errors.push(
+          `Organization policy (${orgLock.orgName ?? "locked"}) requires profile >= "${lockProfile}"; "${profile}" is forbidden.`,
+        );
+      }
+      profile = lockProfile;
+    }
+  }
 
   const preset = structuredClone(PROFILE_PRESETS[profile]);
   const cfg = input.configured ?? {};
@@ -353,8 +383,6 @@ export function resolveModulesConfig(
   }
 
   // Enterprise Org-Lock enforcement (non-bypassable floor)
-  const orgLock = input.orgLock === undefined ? loadOrgPolicyLock(env) : input.orgLock;
-  const orgLocked = Boolean(orgLock?.locked);
   if (orgLock && orgLock.locked) {
     const minMode: LokahiMode = orgLock.minLokahiMode ?? "enforce";
     if (explicitlyDisabledLokahi && LOKAHI_RANK[minMode] > 0) {

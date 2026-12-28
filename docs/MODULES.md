@@ -15,12 +15,12 @@ cross-checks recorded versions against this repository.
 
 | ID | Module | Repo alias | Status | Version | Licence | Install hint |
 |---|---|---|---|---|---|---|
-| `dirgha` | Dirgha | `dirgha` | built-in | 2.2.8 | Apache-2.0 | `npm install -g @dirgha/code` |
-| `avatars` | Dirgha Avatars | `dirgha` | built-in | 2.2.8 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha avatar --help`, `dirgha team --help`) |
+| `dirgha` | Dirgha | `dirgha` | built-in | 2.2.9 | Apache-2.0 | `npm install -g @dirgha/code` |
+| `avatars` | Dirgha Avatars | `dirgha` | built-in | 2.2.9 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha avatar --help`, `dirgha team --help`) |
 | `guard` | Dirgha Guard (Lokahi) | `lokahi` | bundled | 1.3.3 | Apache-2.0 | Pinned gate WASM in `@dirgha/code`; standalone source `github.com/Dirgha-AI/lokahi` (PyPI `lokahi` 1.3.3) |
 | `witness` | Dirgha Witness (Hetu) | `hetu` | separate | 0.1.0 | Apache-2.0 | Source install from `github.com/Dirgha-AI/Hetu` (`dirgha-witness` CLI; no package index install published; PyPI `hetu` is unrelated) |
-| `receipts` | Dirgha Receipts | `dirgha` | built-in | 2.2.8 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha evidence verify`) |
-| `jobs` | Dirgha Jobs | `dirgha` | built-in | 2.2.8 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha jobs --help`, `dirgha wallet --help`, `dirgha market --help`, `dirgha receipts --help`) |
+| `receipts` | Dirgha Receipts | `dirgha` | built-in | 2.2.9 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha evidence verify`) |
+| `jobs` | Dirgha Jobs | `dirgha` | built-in | 2.2.9 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha jobs --help`, `dirgha wallet --help`, `dirgha market --help`, `dirgha receipts --help`) |
 | `pay` | Dirgha Pay (Abundance) | `abundance` | separate | 0.1.1 | Apache-2.0 | Source install from `github.com/Dirgha-AI/abundance` (`abundance` CLI; `@dirgha/abundance` not yet published) |
 | `mail` | Dirgha Mail (Machine Mail / MIMP) | `machine-mail` | separate | 0.1.1 | MIT OR Apache-2.0 | Source install from `github.com/Dirgha-AI/machine-mail` (`postboxd`; no public package) |
 | `scan` | Dirgha Scan (Arniko) | `arniko` | separate | 0.3.0 | Apache-2.0 OR MPL-2.0 | Source install from `github.com/Dirgha-AI/arniko` (`pnpm link --global`); `@dirgha/arniko` 0.3.0 npm package prepared, publish pending |

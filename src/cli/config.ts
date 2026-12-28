@@ -392,7 +392,6 @@ export const DEFAULT_CONFIG: DirghaConfig = {
   permissionMode: "default",
   soundAlerts: false,
   profile: "developer",
-  modules: structuredClone(DEFAULT_MODULES_CONFIG),
   memory: { writes: false, redact: true },
   lsp: { enabled: false },
   permissions: { rules: [], writableRoots: [], autoAccept: false },
@@ -790,14 +789,16 @@ function merge(...partials: Array<Partial<DirghaConfig>>): DirghaConfig {
       const value = p[key];
       if (value === undefined) continue;
       if (key === "modules" && typeof value === "object" && value !== null) {
-        const cur = out.modules ?? structuredClone(DEFAULT_MODULES_CONFIG);
+        // Keep only explicit overrides: unspecified module fields stay
+        // absent so the active profile preset fills them (resolveModulesConfig).
+        const cur = (out.modules ?? {}) as Partial<ModulesConfig>;
         const incoming = value as Partial<ModulesConfig>;
         out.modules = {
-          lokahi: { ...cur.lokahi, ...(incoming.lokahi ?? {}) },
-          arniko: { ...cur.arniko, ...(incoming.arniko ?? {}) },
-          ahimsa: { ...cur.ahimsa, ...(incoming.ahimsa ?? {}) },
-          gpuMarket: { ...cur.gpuMarket, ...(incoming.gpuMarket ?? {}) },
-        };
+          lokahi: { ...(cur.lokahi ?? {}), ...(incoming.lokahi ?? {}) },
+          arniko: { ...(cur.arniko ?? {}), ...(incoming.arniko ?? {}) },
+          ahimsa: { ...(cur.ahimsa ?? {}), ...(incoming.ahimsa ?? {}) },
+          gpuMarket: { ...(cur.gpuMarket ?? {}), ...(incoming.gpuMarket ?? {}) },
+        } as ModulesConfig;
       } else if (
         arrayFields.has(key) &&
         Array.isArray(value) &&

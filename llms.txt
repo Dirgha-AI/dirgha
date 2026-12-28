@@ -1,10 +1,10 @@
 # Dirgha
 
-> **Dirgha 2.0.4 scope:** local coding agent, loopback SSE gateway, host-scoped
+> **Dirgha 2.2.8 scope:** local coding agent, loopback SSE gateway, host-scoped
 > execution (`hostd`, Noise XX dial-out channel, opaque relay, offline-verifiable
 > per-host receipts), signed approvals, strict audit sink, built-in local scan
 > engine (the full Dirgha Scan engine is a separate module), desktop sidecar, and installation. The full release gate is Linux-first.
-> Gateway is loopback-default. Relay client auth (`SAL-222`), key rotation,
+> Gateway is loopback-default. Relay client auth, key rotation,
 > Firefox native messaging, cluster execution, GPU market, and physical robot
 > hardware remain experimental or outside the production claim.
 
@@ -17,12 +17,14 @@
 - **Arniko security scanning:** Opt-in pre-commit and agent-output secret hooks (`dirgha-builtin-secrets` with automatic value redaction) plus honest orchestration of locally installed `gitleaks`, `semgrep`, and `trivy` emitting OASIS SARIF v2.1.0.
 - **Experimental Open GPU Cloud Market:** Multi-cloud GPU discovery (`dirgha gpu find`), residency/compliance filtering (`soc2`, `iso27001`, `dpdp`, `gdpr`), RFC-4180 chargeback CSV exports, and open third-party provider onboarding (`specs/GPU_PROVIDER_SCHEMA.json` + starter server).
 - **Exa MCP search & MCP kernel:** Official keyless Exa MCP (`web_search_exa`, `web_fetch_exa`) registered in `.mcp.json`, plus a Rust native kernel (`dirgha-native-host`) serving 24 MCP tools over stdio (six robotics/hardware demo tools honestly return `"simulated": true`).
-- **Host-scoped remote execution (`hostd` + Noise XX):** Ed25519 host identity, single-use host-scoped grants (`host:<id>`), per-host anchored ledger segments, dial-out Noise XX transport with zero inbound listening sockets, and offline receipt verification (`dirgha evidence verify`). See `docs/host-exec.md` and `docs/host-transport.md`.
+- **Host-scoped remote execution (`hostd` + Noise XX):** Ed25519 host identity, single-use host-scoped grants (`host:<id>`), per-host anchored ledger segments, dial-out Noise XX transport with zero inbound listening sockets, and offline receipt verification (`dirgha receipt verify --in <receipt.json> --key <public.pem>`). See `docs/host-exec.md` and `docs/host-transport.md`.
 - **Desktop & web surfaces:** Bundled Tauri desktop client (`desktop/`) with JSON-RPC sidecar (`app_server/`) and sandboxed artifact previews. Private deployment manifests are maintained outside this public repository.
 
 ## Start here
 - [README](https://github.com/Dirgha-AI/dirgha/blob/main/README.md): overview, pain points solved, progressive governance profiles, quick start, FAQ
 - [AGENTS.md](https://github.com/Dirgha-AI/dirgha/blob/main/AGENTS.md): build, test, and fail-closed safety rules for AI coding agents
+- [CLI reference](https://github.com/Dirgha-AI/dirgha/blob/main/docs/CLI-REFERENCE.md): exact `dirgha --help` text (`dirgha help` prints it; `dirgha version` prints the version)
+- [Exit codes](https://github.com/Dirgha-AI/dirgha/blob/main/docs/EXIT-CODES.md): one canonical contract for scripts and agents
 - [Enterprise stack](https://github.com/Dirgha-AI/dirgha/blob/main/docs/ENTERPRISE_STACK.md): Org Policy Lock, compliance mapping (EU AI Act, ISO 42001, NIST AI RMF, CRA, DPDP/GDPR), commercial tiers
 - [CHANGELOG](https://github.com/Dirgha-AI/dirgha/blob/main/CHANGELOG.md): release notes
 

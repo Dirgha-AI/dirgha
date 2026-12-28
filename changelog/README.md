@@ -19,7 +19,7 @@ changelog/
 2. **Quote pull:** one-line summary in a `>` blockquote — the user-visible "what changed".
 3. **Highlights:** 5–10 bullets of the user-visible changes, grouped by theme.
 4. **All changes:** Added / Fixed / Internal sections, each as a flat bullet list. Cite source paths.
-5. **Dogfood evidence:** if features were built using dirgha itself (with hy3 etc.), note which ones and the test pass rates.
+5. **Dogfood evidence:** if features were built using Dirgha itself (with hy3 etc.), note which ones and the test pass rates.
 6. **Migration:** breaking changes + how to handle them. Even no-breaking-change releases include an empty bullet ("No breaking API changes.").
 7. **Documentation landing:** a small table linking to the architecture / roadmap / per-feature docs that ship with this release.
 8. **Acknowledgements:** any third-party project leaned on this release.
