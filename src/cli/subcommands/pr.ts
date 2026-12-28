@@ -36,6 +36,7 @@ import { runPrReceipt } from './pr-receipt.js';
 import { execCommandRunner } from '../../git/runner.js';
 import { draftPullRequest, submitPullRequest } from '../../git/pr.js';
 import { loadConfig } from '../config.js';
+import { redactSecretsInText } from '../../security/builtin-secret-scanner.js';
 import { ProviderRegistry } from '../../providers/index.js';
 import {
   applyPatchWithGit,
@@ -68,6 +69,7 @@ import {
   restackStacks,
   runAutofixLoop,
   runModelReview as runBugFinderReview,
+  runSecurityReview,
   runShip,
   type CompleteFn,
   signPrReviewReceipt,
@@ -94,6 +96,7 @@ Commands:
          [--annotations=<file>] [--out=<file>] [--md=<file>] [--json]
          [--post] [--pr=<n>] [--dry-run]
          [--model=<m>] [--bug-finder=<m>] [--max-findings=<n>]
+         [--security] [--security-external]
       Walk the diff hunk by hunk, accept annotations, and emit a deterministic
       JSON + Markdown review artifact. --post posts the Markdown as a PR
       comment (--pr=<n> or the current branch's PR); --dry-run prints the
@@ -102,7 +105,10 @@ Commands:
       DIRGHA_REVIEW_MODEL). --bug-finder runs a model-backed bug finder over
       the diff through the provider registry and adds its findings to the
       artifact (source: model, never auto-applied); --bug-finder --dry-run
-      prints the prompt without calling the model.
+      prints the prompt without calling the model. --security runs the
+      built-in secret scanner over every added line (source: security,
+      secrets redacted); --security-external also runs the local external
+      scanners and keeps findings on added diff lines.
   from-issue <n> [--base=<branch>] [--branch=<name>] [--issue-file=<file>]
                [--apply] [--json]
       Draft a branch name and PR title/body (with Closes #<n>) from an issue
@@ -279,6 +285,15 @@ export async function runReview(
     }
 
     const annotations = await readAnnotations(flags);
+    if (typeof flags.security === 'string' && flags.security !== 'true') {
+      throw new Error('--security is a switch and takes no value.');
+    }
+    if (typeof flags['security-external'] === 'string' && flags['security-external'] !== 'true') {
+      throw new Error('--security-external is a switch and takes no value.');
+    }
+    const securityFlag = flags.security === true || flags.security === 'true';
+    const securityExternal =
+      flags['security-external'] === true || flags['security-external'] === 'true';
     const stepMode = flags.step === true;
     const interactive = stepMode && !flags.json && Boolean(stdin.isTTY);
     if (stepMode && !flags.json) {
@@ -293,7 +308,7 @@ export async function runReview(
         for (let i = 0; i < hunks.length; i += 1) {
           const entry = hunks[i]!;
           stdout.write(`\n── Step ${i + 1}/${hunks.length} · ${entry.file} · hunk ${entry.hunk} ──\n`);
-          stdout.write(`${entry.patch}\n`);
+          stdout.write(`${securityFlag || securityExternal ? redactSecretsInText(entry.patch) : entry.patch}\n`);
           if (rl) {
             const answer = (await rl.question('Annotation JSON (Enter to skip): ')).trim();
             if (answer) {
@@ -321,6 +336,49 @@ export async function runReview(
     if (bugFinderFlag !== undefined && bugFinderFlag.trim() === '') {
       throw new Error('--bug-finder requires a non-empty value.');
     }
+
+    let securityReview:
+      | {
+          builtin: { findings: number; scannedFiles: number; scannedLines: number };
+          external?: {
+            requested: string[];
+            completed: string[];
+            skipped: string[];
+            failed: string[];
+            findings: number;
+            warnings: string[];
+          };
+        }
+      | undefined;
+    if (securityFlag || securityExternal) {
+      const result = await runSecurityReview({
+        diffText,
+        ...(securityExternal ? { external: { cwd } } : {}),
+      });
+      annotations.push(...result.findings);
+      securityReview = {
+        builtin: result.builtin,
+        ...(result.external ? { external: result.external } : {}),
+      };
+      if (flags.json !== true) {
+        const externalNote = result.external
+          ? `; external: ${result.external.completed.join(', ') || 'none completed'}${
+              result.external.skipped.length > 0 ? `, skipped: ${result.external.skipped.join(', ')}` : ''
+            }${result.external.failed.length > 0 ? `, failed: ${result.external.failed.join(', ')}` : ''}${
+              result.external.warnings.length > 0
+                ? `, ${result.external.warnings.length} warning(s)`
+                : ''
+            }`
+          : '';
+        stderr.write(
+          `Security review: ${result.findings.length} finding(s) across ${result.builtin.scannedLines} added line(s) in ${result.builtin.scannedFiles} file(s)${externalNote}\n`,
+        );
+        for (const warning of result.external?.warnings ?? []) {
+          stderr.write(`  security warning: ${warning}\n`);
+        }
+      }
+    }
+
     let modelReview:
       | {
           model: string;
@@ -413,6 +471,14 @@ export async function runReview(
       artifact = buildReviewArtifact({ diffText, base, head, findings: annotations });
       reviewer = { kind: 'human', name: typeof flags.reviewer === 'string' ? flags.reviewer : 'human' };
     }
+    if (securityFlag || securityExternal) {
+      for (const step of artifact.steps) {
+        step.patch = step.patch
+          .split('\n')
+          .map((line) => redactSecretsInText(line))
+          .join('\n');
+      }
+    }
     if (typeof flags['receipt-out'] === 'string') {
       if (typeof flags.key !== 'string' || typeof flags['key-id'] !== 'string') {
         throw new Error('--receipt-out requires --key <private.pem> and --key-id <id>.');
@@ -435,7 +501,8 @@ export async function runReview(
       });
       const receipt = signPrReviewReceipt(payload, await readFile(flags.key, 'utf8'), { keyId: flags['key-id'] });
       await writeFile(flags['receipt-out'], `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
-    }    const jsonText = `${JSON.stringify(artifact, null, 2)}\n`;
+    }
+    const jsonText = `${JSON.stringify(artifact, null, 2)}\n`;
     const markdown = renderReviewMarkdown(artifact);
 
     let postResult:
@@ -471,11 +538,12 @@ export async function runReview(
     if (wroteMd) await writeFile(flags.md as string, markdown, 'utf8');
 
     if (flags.json) {
-      if (postResult || modelReview) {
+      if (postResult || modelReview || securityReview) {
         stdout.write(
           `${JSON.stringify(
             {
               artifact,
+              ...(securityReview ? { securityReview } : {}),
               ...(modelReview ? { modelReview } : {}),
               ...(postResult ? { post: postResult } : {}),
             },

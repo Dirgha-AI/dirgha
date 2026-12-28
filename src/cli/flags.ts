@@ -76,6 +76,9 @@ const BOOLEAN_FLAGS = new Set<string>([
   "clear-cycle",
   "clear-parent",
   "clear-estimate",
+  // PR review security pass switches.
+  "security",
+  "security-external",
   // Opt-in local span export (off by default).
   "otel",
   "lsp",
