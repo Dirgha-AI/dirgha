@@ -1,5 +1,7 @@
 # Native work items (`dirgha work`)
 
+<!-- evidence: src/work/__tests__/linear-like.test.ts src/cli/subcommands/__tests__/work-linear.test.ts -->
+
 Dirgha's work layer is a local-first, Linear-like tracker that lives in the
 repository under `.dirgha/work/`. It needs no external service and adds no
 dependencies: the CLI and the agent loop run on Node built-ins and the
