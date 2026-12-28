@@ -258,7 +258,7 @@ export function SavvySettings({ runtime }: SavvySettingsProps) {
                 )
               : t(
                   "settings.savvy.statusEnabledMissing",
-                  "Dirgha Computer Use preference enabled, but no savvy executable was found. Install it with pip install dirgha-savvy (or set SAVVY_BIN), or run Set up in the Computer Use panel.",
+                  "Dirgha Computer Use preference enabled, but no savvy executable was found. Run Set up in the Computer Use panel to install it.",
                 )
             : t("settings.savvy.statusDisabled", "Dirgha Computer Use is disabled.")}
       </p>
