@@ -500,10 +500,13 @@ export function createGateway({ catalog, store, fetchImpl = globalThis.fetch, ti
       }
 
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const effectiveTimeoutMs = Number.isFinite(tool.timeoutMs) && tool.timeoutMs > 0 ? tool.timeoutMs : timeoutMs;
+      const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
       let response;
       try {
-        response = await fetchImpl(url.toString(), { method: tool.method, headers, body, signal: controller.signal });
+        // Never follow a redirect with credentials attached: a 3xx comes back
+        // as a normal non-ok response and is returned in-envelope.
+        response = await fetchImpl(url.toString(), { method: tool.method, headers, body, signal: controller.signal, redirect: 'manual' });
       } catch (err) {
         clearTimeout(timer);
         const timedOut = err?.name === 'AbortError';

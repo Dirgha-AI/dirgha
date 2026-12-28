@@ -33,6 +33,15 @@ describe('catalog', () => {
     const empty = structuredClone(good);
     empty.providers.find((p) => p.id === 'instabox').tools[0].headers = { 'Idempotency-Key': '' };
     assert.throws(() => validateCatalog(empty), /non-empty string/);
+    const crlf = structuredClone(good);
+    crlf.providers.find((p) => p.id === 'instabox').tools[0].headers = { 'Idempotency-Key': 'abc\r\nX-Evil: 1' };
+    assert.throws(() => validateCatalog(crlf), /CR or LF/);
+    const collision = structuredClone(good);
+    collision.providers.find((p) => p.id === 'instabox').tools[0].headers = { 'x-api-key': 'catalog-value' };
+    assert.throws(() => validateCatalog(collision), /collides with the credential header/);
+    const authCollision = structuredClone(good);
+    authCollision.providers.find((p) => p.id === 'instabox').tools[0].headers = { Authorization: 'Bearer nope' };
+    assert.throws(() => validateCatalog(authCollision), /collides with the credential header/);
   });
 
   test('validation rejects a duplicate tool id and a non-https base', async () => {

@@ -25,6 +25,40 @@ describe('instabox provider', () => {
     assert.equal(calls[0].options.method, 'GET');
     assert.equal(calls[0].options.headers['X-API-Key'], 'ibk_test_key_123');
     assert.equal(calls[0].options.headers.authorization, undefined);
+    assert.equal(calls[0].options.redirect, 'manual');
+  });
+
+  test('a per-tool timeoutMs overrides the gateway default for long exec calls', async () => {
+    const { loadCatalog, createCatalogIndex } = await import('../src/catalog.mjs');
+    const { DEFAULT_CATALOG } = await import('../src/runtime.mjs');
+    const { createVault } = await import('../src/vault.mjs');
+    const { createStore } = await import('../src/store.mjs');
+    const { createGateway } = await import('../src/gateway.mjs');
+    const { TEST_KEY } = await import('./support.mjs');
+    const catalog = structuredClone(await loadCatalog(DEFAULT_CATALOG));
+    catalog.providers.find((p) => p.id === 'instabox').tools.find((t) => t.id === 'machines.exec').timeoutMs = 25;
+    const store = createStore({ vault: createVault(TEST_KEY) });
+    await store.init();
+    const fetchImpl = (url, options) => new Promise((resolve, reject) => {
+      options.signal.addEventListener('abort', () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+    const gateway = createGateway({ catalog: createCatalogIndex(catalog), store, fetchImpl });
+    const conn = await gateway.createConnection({
+      providerId: 'instabox', label: 'timeout', credential: { kind: 'token', secret: 'ibk_test_key_123' },
+    });
+    const started = Date.now();
+    await assert.rejects(
+      gateway.executeTool({
+        providerId: 'instabox', toolId: 'machines.exec', connectionId: conn.id, approved: true,
+        args: { pathParams: { id: 'm_abc123' }, body: { cmd: 'sleep 1' } },
+      }),
+      (err) => err.code === 'UPSTREAM_ERROR',
+    );
+    assert.ok(Date.now() - started < 1000, 'per-tool timeoutMs should abort well before the 15s default');
   });
 
   test('create is approval-gated and sends a fresh Idempotency-Key', async () => {

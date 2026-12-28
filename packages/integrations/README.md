@@ -178,6 +178,10 @@ Tools: `machines.list`, `machines.get`, `usage.get` (read);
 `machines.stop`, `machines.start`, `machines.delete` (write, approval
 required). InstaBox bills machine runtime while a machine runs (a paused
 machine pays disk only), so the approval gate is also the spend control.
+`machines.exec` blocks until the command exits (InstaBox allows up to 600 s),
+so its catalog entry sets `timeoutMs: 630000`; the gateway never follows a
+redirect with credentials attached (`redirect: 'manual'`), and catalog
+validation rejects per-tool headers that collide with the credential header.
 
 ## HTTP API (summary)
 

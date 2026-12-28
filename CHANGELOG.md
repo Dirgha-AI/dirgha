@@ -13,17 +13,14 @@
   per-tool request headers (`tool.headers`): `$uuid` mints a fresh
   `Idempotency-Key` per lifecycle call and `{id}` echoes the machine id in
   `X-Confirm-Delete` on delete; catalog validation rejects malformed header
-  names or empty values. Catalog matrix and `integrations.csv` regenerated
-  (20 providers, 96 tools). Tests: `packages/integrations/test/instabox.test.mjs`,
-  updated catalog/server/CLI count assertions.
-- **CLI: seven-group `--help` index.** `dirgha --help` now opens with the
-  first-run path (`Start here: dirgha init → dirgha login → dirgha models
-  default <id> → dirgha status → dirgha chat`) and lists every subcommand
-  under seven task-oriented groups — `Work`, `Control`, `Automation`,
-  `Connect`, `Evidence`, `Diagnostics`, `Reference` — instead of one flat
-  list. Commands, flags and descriptions are unchanged; `docs/CLI-REFERENCE.md`
-  is regenerated from the same `CLI_HELP` string and shell completion still
-  covers every verb.
+  names, empty values, CR/LF and headers that collide with the credential
+  header. Per-tool `timeoutMs` overrides the gateway request deadline
+  (`machines.exec` sets 630000 for InstaBox's 600 s command limit), and the
+  gateway sends `redirect: 'manual'` so a redirect is returned in-envelope
+  instead of followed with credentials attached. Catalog matrix and
+  `integrations.csv` regenerated (20 providers, 96 tools). Tests:
+  `packages/integrations/test/instabox.test.mjs`, updated catalog/server/CLI
+  count assertions.
 - **Control plane: SIEM export and per-workspace TTL retention/purge
   (ENT-INTEGRATIONS).**
   - **SIEM export** (`packages/control-plane/src/siem/`): one sink per workspace

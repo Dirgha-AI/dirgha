@@ -1637,6 +1637,7 @@
           "access": "write",
           "method": "POST",
           "path": "/v1/machines/{id}/exec",
+          "timeoutMs": 630000,
           "parameters": {
             "pathParams": {
               "id": "string"
