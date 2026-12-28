@@ -763,11 +763,12 @@ throttles, rate limits, SSE replay, metrics, ACP session maps, OIDC caches and
 billing scheduling. Multiple active instances against one SQLite file are a
 corruption path, not scale-out. The reference Compose topology is one
 container, one writer, one durable volume, no failover; a restart is recovery
-from process failure, not HA. The Helm enterprise overlay's `replicaCount: 3`
-and Postgres DSN reference are explicitly not a working HA deployment — reading
-that overlay as HA is wrong. True HA requires a separate implementation project
-(Postgres repository port, shared coordination, durable workers, failover
-exercises) that has not been built.
+from process failure, not HA. The Helm chart runs one replica on SQLite and
+rejects `replicaCount > 1`, `database.type: postgres` and `hpa.maxReplicas > 1`
+at render time; the enterprise overlay is a non-HA overlay. True HA requires a
+separate implementation project (Postgres repository port, shared coordination,
+durable workers, failover exercises) that has not been built; the proposed
+design and acceptance criteria are in `docs/design/store-ha-design.md`.
 
 **Status:** Gap
 
@@ -775,6 +776,7 @@ exercises) that has not been built.
 `docs/KNOWN-LIMITS.md` "High availability and multi-tenancy";
 `docs/security/OVERVIEW.md` §8; `deploy/compose/README.md`;
 `deploy/helm/dirgha/values-enterprise.yaml`;
+`docs/design/store-ha-design.md` (proposed, not implemented);
 `docs/security/SOC2-GAP.md` §2.
 
 ### Q8.3 — What availability, RPO and RTO commitments exist?

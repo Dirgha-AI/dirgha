@@ -1,0 +1,54 @@
+{
+  "entries": [
+    {
+      "file": "CHANGELOG.md",
+      "contains": "SQLite/Postgres",
+      "reason": "historical changelog entry; history must not be rewritten"
+    },
+    {
+      "file": "CHANGELOG.md",
+      "contains": "HA, and tenant-isolation proof remain",
+      "reason": "historical changelog entry whose next line says not implemented; history must not be rewritten"
+    },
+    {
+      "file": "docs/adr/0001-single-writer-sqlite.md",
+      "contains": "A Postgres implementation behind a real repository port",
+      "reason": "ADR 0001 requirement list for a future HA project; HA is explicitly unsupported until the gates pass"
+    },
+    {
+      "file": "docs/adr/0001-single-writer-sqlite.md",
+      "contains": "A correct HA system adds Postgres operations",
+      "reason": "ADR 0001 cost trade-off describing a future HA system, not a shipped capability"
+    },
+    {
+      "file": "docs/security/QUESTIONNAIRE.md",
+      "contains": "\"High availability",
+      "reason": "quoted KNOWN-LIMITS.md section title in an evidence path, not a capability claim"
+    },
+    {
+      "file": "docs/security/SECURITY-QUESTIONNAIRE.md",
+      "contains": "| 8 | Tenancy and high availability |",
+      "reason": "summary table section title; the status cell records the gap (Gap HA)"
+    },
+    {
+      "file": "docs/security/SECURITY-QUESTIONNAIRE.md",
+      "contains": "\"High availability",
+      "reason": "quoted KNOWN-LIMITS.md section title in an evidence path, not a capability claim"
+    },
+    {
+      "file": "docs/tutorials/init.md",
+      "contains": "Database: PostgreSQL via Prisma ORM",
+      "reason": "example user-project DIRGHA.md conventions, not a Dirgha store claim"
+    },
+    {
+      "file": "src/optimize/infra-audit.ts",
+      "contains": "replicas: 2",
+      "reason": "infra-audit rule pattern for user manifests, not a Dirgha deployment claim"
+    },
+    {
+      "file": "src/tui/ink/markdown/langs/index.ts",
+      "contains": "postgresql: 'sql'",
+      "reason": "syntax-highlighting language map, not a store claim"
+    }
+  ]
+}

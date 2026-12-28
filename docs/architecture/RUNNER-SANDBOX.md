@@ -90,9 +90,9 @@ The machine-readable table is `src/runner/di-gates.ts` (checked by
 | Gate | Status | Covered here | Remaining gap |
 |---|---|---|---|
 | DI1 wait/signal | covered | crash-while-waiting, signal resume, expiry, duplicate signal, attempt unchanged | approval UI is UN4 |
-| DI2 outbox/idempotency | partial | submit dedupe, outbox replay, key result reuse | SQLite/Postgres parity |
+| DI2 outbox/idempotency | partial | submit dedupe, outbox replay, key result reuse | Postgres parity (not implemented) |
 | DI3 scheduler | partial | capability match, per-workspace cap, priority | weighted fairness, preemption, starvation proof |
-| DI4 RunStore | partial | store conformance (memory + file), monotonic journal | Postgres backend, lease fencing |
+| DI4 RunStore | partial | store conformance (memory + file), monotonic journal | Postgres backend (not implemented), lease fencing |
 | DI5 timers/deadlines | partial | timeout kill, durable retry, catch-up, clock skew | cron catch-up |
 | DI6 sandbox v2 | partial | capability matrix, net deny default, fail-closed | seccomp, cgroups, Landlock/Windows |
 | DI7 microVM/snapshot | documented gap | required snapshot is refused | no microVM tier |

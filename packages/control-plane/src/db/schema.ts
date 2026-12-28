@@ -1488,7 +1488,8 @@ export const MIGRATIONS: string[] = [
   -- expires_at; a pending row carries a lease so a crashed worker's claim can
   -- be taken over after lease_expires_at. The statements use portable SQL
   -- (composite PRIMARY KEY, UNIQUE, ON CONFLICT DO NOTHING, ISO-8601 TEXT
-  -- timestamps) so a Postgres adapter can reuse the same shape with $n binds.
+  -- timestamps) so a future Postgres adapter (not implemented) can reuse the
+  -- same shape with $n binds.
   CREATE TABLE IF NOT EXISTS idempotency_keys (
     workspace_id     TEXT NOT NULL,
     scope            TEXT NOT NULL,
