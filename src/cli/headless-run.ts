@@ -701,6 +701,11 @@ export async function runHeadless(
     new Promise((r) => setTimeout(r, 1500)),
   ]).catch(() => {});
   await runner.flush();
-  await Promise.allSettled([...pendingWrites]);
+  // Usage writes are best-effort: a rejected or stuck write must not change the
+  // exit code or hang the run.
+  await Promise.race([
+    Promise.allSettled([...pendingWrites]),
+    new Promise((r) => setTimeout(r, 2000)),
+  ]);
   return exitCode;
 }

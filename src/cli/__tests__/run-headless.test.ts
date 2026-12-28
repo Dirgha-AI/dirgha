@@ -652,6 +652,46 @@ describe("dirgha run headless error and usage reporting", () => {
       }
     }
   });
+
+  it("does not throw or change the exit code when a usage write rejects", async () => {
+    const out: string[] = [];
+    const code = await runHeadless({
+      prompt: "hi",
+      cwd: tempDir(),
+      config: makeConfig(),
+      model: "mock-model",
+      mcp: false,
+      outputFormat: "json",
+      provider: new MockProvider([{ type: "text", content: "hello" }]),
+      audit: () => {
+        throw new Error("disk full");
+      },
+      stdout: (chunk) => out.push(chunk),
+      stderr: () => {},
+    });
+    expect(code).toBe(RUN_EXIT_OK);
+    expect(JSON.parse(out.join("")).ok).toBe(true);
+  });
+
+  it("does not hang when a usage write never settles", async () => {
+    const out: string[] = [];
+    const started = Date.now();
+    const code = await runHeadless({
+      prompt: "hi",
+      cwd: tempDir(),
+      config: makeConfig(),
+      model: "mock-model",
+      mcp: false,
+      outputFormat: "json",
+      provider: new MockProvider([{ type: "text", content: "hello" }]),
+      audit: () => new Promise<void>(() => {}),
+      stdout: (chunk) => out.push(chunk),
+      stderr: () => {},
+    });
+    expect(code).toBe(RUN_EXIT_OK);
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(JSON.parse(out.join("")).ok).toBe(true);
+  });
 });
 
 describe("dirgha run subcommand usage", () => {
