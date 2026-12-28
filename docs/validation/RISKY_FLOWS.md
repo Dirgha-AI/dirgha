@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **247**
-- Risky flows: **133**
+- Scanned files: **249**
+- Risky flows: **135**
 - Dry-run covered: **11**
-- Accepted risk: **122** (100 from documented root defaults)
+- Accepted risk: **124** (102 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -61,6 +61,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:jobs-cli-common` | shared CLI helpers for jobs/wallet/market/receipts: service resolution, flag parsing and the requireYes gate | spend | Shared helper module only: resolves the mock or HTTP service and parses flags; it declares no transport, spend or mutation path of its own. | registry-entry |
 | `cli:kb` | kb.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:keys` | keys.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:linear-agent` | linear-agent.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:login` | login.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:logout` | logout.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:lsp` | lsp.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
@@ -119,6 +120,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `integration:entitlements` | entitlements.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `integration:http` | http.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `integration:index` | index.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
+| `integration:linear-agent` | linear-agent.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `module:index` | Abundance spend evaluation | spend | This module evaluates mandates through an injected backend; it never signs, holds funds or executes a payment. The backend is authoritative for caps and approvals. | registry-entry |
 | `module:types` | types.ts module | spend | Exempt: Type declarations only. | exemption |
 | `module:index` | index.ts module | mutation | In-process module host; no transport of its own. | root-default |

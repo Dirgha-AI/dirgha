@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 247,
-    "riskyFlows": 133,
+    "scannedFiles": 249,
+    "riskyFlows": 135,
     "dryRunCovered": 11,
-    "acceptedRisk": 122,
-    "acceptedRiskFromDefaults": 100,
+    "acceptedRisk": 124,
+    "acceptedRiskFromDefaults": 102,
     "unclassified": 0
   },
   "flows": [
@@ -385,6 +385,19 @@
         "mutation"
       ],
       "entryPoint": "keys.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:linear-agent",
+      "file": "src/cli/subcommands/linear-agent.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "linear-agent.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
@@ -1244,6 +1257,19 @@
         "network"
       ],
       "entryPoint": "index.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "integration:linear-agent",
+      "file": "src/integrations/linear-agent.ts",
+      "riskCategories": [
+        "network"
+      ],
+      "entryPoint": "linear-agent.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
