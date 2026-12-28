@@ -428,8 +428,7 @@
   Tests: `src/work/__tests__/linear-like.test.ts` and
   `src/cli/subcommands/__tests__/work-linear.test.ts` (22 tests, offline).
 - **Control plane: SIEM export, per-workspace TTL retention/purge, versioned
-  signing keys with KMS/HSM custody, and passkey sign-in (ENT-INTEGRATIONS
-  wave 1).**
+  signing keys with KMS/HSM custody, and passkey sign-in (ENT-INTEGRATIONS).**
   - **SIEM export** (`packages/control-plane/src/siem/`): one sink per workspace
     (`GET/PUT/DELETE /api/v1/workspaces/:id/siem`) — HTTPS webhook (JSON or
     CEF, optional HMAC-SHA256 signature over the exact body) or RFC 5424 syslog

@@ -183,7 +183,7 @@ which `test/skip-allowlist.test.ts` permits; and there is no chaos or
 fault-injection test against a real process kill, and no multi-host failover:
 recovery is lease expiry on one host with one SQLite writer.
 
-## Enterprise integrations (ENT-INTEGRATIONS wave 1)
+## Enterprise integrations (ENT-INTEGRATIONS)
 
 Implemented in the control plane and tested offline: SIEM export (webhook and
 RFC 5424 syslog over TCP/UDP/TLS, JSON and CEF, HMAC-signed webhook, replay-safe
