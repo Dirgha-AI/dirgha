@@ -9,7 +9,8 @@
  *                   (warnings are still printed and summarised).
  *   --mode merge    (auto-merge.yml) evaluate, apply labels, update the
  *                   branch when behind and enable `gh pr merge --auto
- *                   --squash --delete-branch` when eligible. Prints JSON.
+ *                   --squash --delete-branch` when eligible; disarm an armed
+ *                   auto-merge when the current head is not eligible. Prints JSON.
  *   --mode bounce   (auto-merge.yml) post the failing check + exact log tail
  *                   back to the PR, count attempts (max 3), then label
  *                   `needs-human` and remove `auto-merge`.
@@ -374,7 +375,7 @@ function fetchPr(repo, pr) {
       "--repo",
       repo,
       "--json",
-      "number,url,title,headRefOid,headRefName,labels,isDraft,mergeable,body,files,statusCheckRollup,state,mergedAt,comments,author",
+      "number,url,title,headRefOid,headRefName,labels,isDraft,mergeable,body,files,statusCheckRollup,state,mergedAt,comments,author,autoMergeRequest",
     ]),
   );
   const diff = gh(["pr", "diff", String(pr), "--repo", repo]);
@@ -552,9 +553,19 @@ function runMerge(args) {
     const merged = ghTry(["pr", "merge", String(input.pr), "--repo", args.repo, "--auto", "--squash", "--delete-branch"]);
     result.merged = merged.ok;
     result.actions.push(merged.ok ? "gh pr merge --auto --squash --delete-branch" : `merge failed: ${merged.stderr}`);
-  } else if (!hardBlocked && failedChecks.length > 0) {
-    result.bounce = true;
-    result.failedChecks = failedChecks;
+  } else {
+    if (!hardBlocked && failedChecks.length > 0) {
+      result.bounce = true;
+      result.failedChecks = failedChecks;
+    }
+    // An armed auto-merge is bound to the head it was armed on. When the
+    // current head is not eligible (a new push, a founder-gate label, a
+    // missing review), disarm it so a later green run on a different head
+    // cannot merge on the earlier approval.
+    if (view.autoMergeRequest) {
+      const disarmed = ghTry(["pr", "merge", String(input.pr), "--repo", args.repo, "--disable-auto"]);
+      result.actions.push(disarmed.ok ? "gh pr merge --disable-auto" : `disable-auto failed: ${disarmed.stderr}`);
+    }
   }
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 }

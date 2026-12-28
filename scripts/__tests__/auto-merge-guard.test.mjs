@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { evaluate, renderMarkdown, reviewCreatorFromStatuses } from "../auto-merge-guard.mjs";
+
+const GUARD = join(dirname(fileURLToPath(import.meta.url)), "..", "auto-merge-guard.mjs");
 
 const BODY = ["## Ticket", "- ID: local-1", "", "## Scope", "- src/work/**", "- CHANGELOG.md"].join("\n");
 
@@ -113,4 +120,99 @@ test("renders a review comment", () => {
   assert.match(markdown, /## Automated review — FAIL/);
   assert.match(markdown, /tests_missing/);
   assert.match(markdown, /<!-- dirgha-loop-review -->/);
+});
+
+function runMergeWithFakeGh(view, { diff = "", statuses = { statuses: [] } } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "guard-gh-"));
+  const log = join(dir, "calls.log");
+  const viewFile = join(dir, "view.json");
+  const diffFile = join(dir, "diff.txt");
+  const statusFile = join(dir, "status.json");
+  writeFileSync(viewFile, JSON.stringify(view));
+  writeFileSync(diffFile, diff);
+  writeFileSync(statusFile, JSON.stringify(statuses));
+  writeFileSync(
+    join(dir, "gh"),
+    [
+      "#!/usr/bin/env bash",
+      'printf "%s\\n" "$*" >> "$GH_LOG"',
+      'case "$1 $2" in',
+      '  "pr view") cat "$GH_VIEW" ;;',
+      '  "pr diff") cat "$GH_DIFF" ;;',
+      '  "api repos/"*) cat "$GH_STATUS" ;;',
+      "  *) echo '{}' ;;",
+      "esac",
+      "",
+    ].join("\n"),
+  );
+  chmodSync(join(dir, "gh"), 0o755);
+  const result = spawnSync(process.execPath, [GUARD, "--mode", "merge", "--pr", "7", "--repo", "o/r"], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GH_LOG: log, GH_VIEW: viewFile, GH_DIFF: diffFile, GH_STATUS: statusFile },
+  });
+  const calls = readFileSync(log, "utf8").trim().split("\n");
+  rmSync(dir, { recursive: true, force: true });
+  return { result, calls };
+}
+
+const GREEN_ROLLUP = [
+  ...["lint", "typecheck", "unit", "drift", "secret-scan", "review-guard"].map((name) => ({
+    __typename: "CheckRun",
+    name,
+    status: "COMPLETED",
+    conclusion: "SUCCESS",
+  })),
+  { __typename: "StatusContext", context: "river-review", state: "SUCCESS" },
+];
+
+function prView(overrides = {}) {
+  return {
+    number: 7,
+    url: "https://github.com/o/r/pull/7",
+    title: "work",
+    headRefOid: "a".repeat(40),
+    headRefName: "agent/work",
+    labels: [{ name: "auto-merge" }],
+    isDraft: false,
+    mergeable: "MERGEABLE",
+    body: BODY,
+    files: [
+      { path: "src/work/agent.ts", additions: 10, deletions: 2 },
+      { path: "src/work/__tests__/agent.test.ts", additions: 20, deletions: 0 },
+      { path: "CHANGELOG.md", additions: 2, deletions: 0 },
+    ],
+    statusCheckRollup: GREEN_ROLLUP,
+    state: "OPEN",
+    mergedAt: null,
+    comments: [],
+    author: { login: "worker" },
+    autoMergeRequest: null,
+    ...overrides,
+  };
+}
+
+test("disarms an armed auto-merge when the current head is not eligible", () => {
+  const { result, calls } = runMergeWithFakeGh(
+    prView({
+      files: [{ path: ".github/workflows/auto-merge.yml", additions: 1, deletions: 0 }],
+      autoMergeRequest: { enabledAt: "2026-12-28T10:00:00Z", mergeMethod: "SQUASH" },
+    }),
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.eligible, false);
+  assert.ok(calls.some((call) => call === "pr merge 7 --repo o/r --disable-auto"), calls.join("\n"));
+  assert.ok(!calls.some((call) => call.includes("--auto")), calls.join("\n"));
+  assert.ok(output.actions.includes("gh pr merge --disable-auto"));
+});
+
+test("arms auto-merge without disarming when the current head is eligible", () => {
+  const { result, calls } = runMergeWithFakeGh(prView(), {
+    statuses: { statuses: [{ context: "river-review", state: "success", creator: { login: "reviewer" }, updated_at: "2026-12-28T10:00:00Z" }] },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.eligible, true);
+  assert.ok(calls.some((call) => call === "pr merge 7 --repo o/r --auto --squash --delete-branch"), calls.join("\n"));
+  assert.ok(!calls.some((call) => call.includes("--disable-auto")), calls.join("\n"));
 });
