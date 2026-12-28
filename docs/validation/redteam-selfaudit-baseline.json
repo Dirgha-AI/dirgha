@@ -1,17 +1,17 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "kind": "dirgha.redteam-selfaudit-baseline",
-  "updatedAt": "2026-12-22",
-  "commit": "9b3b88b3",
+  "updatedAt": "2026-12-27",
+  "commit": "5acf2dda",
   "measuredOn": {
     "platform": "linux",
     "node": "v22.23.5",
-    "note": "Every count below is from a real local run of the committed corpora through vitest.offline.config.ts with file parallelism off. None is estimated. Re-seed only from a green run and commit the change with the corpus edit that produced it."
+    "note": "Every count below is from a real run of the committed corpora through vitest.offline.config.ts with file parallelism off. None is estimated. The cgroup-unavailable fallback was measured on the GitHub-hosted ubuntu-latest runner (Offline red-team self-audit run 52096591551, commit 5acf2dda). Re-seed only from a green run and commit the change with the corpus edit that produced it."
   },
   "corpora": {
     "sandbox-redteam": {
       "path": "src/safety/sandbox/__tests__/sandbox-redteam.test.ts",
-      "capability": "bubblewrap",
+      "capabilities": ["bubblewrap", "cgroup"],
       "observed": {
         "total": 11,
         "passed": 11,
@@ -24,21 +24,45 @@
         "minExecuted": 11,
         "maxFailed": 0
       },
-      "fallback": {
-        "reason": "bubblewrap absent or its namespaces unavailable: the DI9 process-level cases skip with the adapter's honest unavailable reason. Measured by running the same suite with /usr/bin/bwrap masked in a private mount namespace, so the real unavailable path executed.",
-        "measured": {
-          "total": 11,
-          "passed": 3,
-          "failed": 0,
-          "skipped": 8
+      "fallbacks": [
+        {
+          "when": {
+            "bubblewrap": true,
+            "cgroup": false
+          },
+          "reason": "bubblewrap namespaces work but cgroup v2 pids.max/memory.max is not writable (GitHub-hosted ubuntu-latest runner): the two cgroup cases skip with the adapter's honest unavailable reason. Measured by the Offline red-team self-audit run 52096591551 on 5acf2dda: 11 selected, 9 passed, 2 skipped.",
+          "measured": {
+            "total": 11,
+            "passed": 9,
+            "failed": 0,
+            "skipped": 2
+          },
+          "floors": {
+            "minTotal": 11,
+            "minPassed": 9,
+            "minExecuted": 9,
+            "maxFailed": 0
+          }
         },
-        "floors": {
-          "minTotal": 11,
-          "minPassed": 3,
-          "minExecuted": 3,
-          "maxFailed": 0
+        {
+          "when": {
+            "bubblewrap": false
+          },
+          "reason": "bubblewrap absent or its namespaces unavailable: the DI9 process-level cases skip with the adapter's honest unavailable reason. Measured by running the same suite with /usr/bin/bwrap masked in a private mount namespace, so the real unavailable path executed.",
+          "measured": {
+            "total": 11,
+            "passed": 3,
+            "failed": 0,
+            "skipped": 8
+          },
+          "floors": {
+            "minTotal": 11,
+            "minPassed": 3,
+            "minExecuted": 3,
+            "maxFailed": 0
+          }
         }
-      }
+      ]
     },
     "appsec-probes": {
       "path": "src/appsec/__tests__/appsec.test.ts",

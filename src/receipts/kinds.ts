@@ -44,6 +44,14 @@ const JOB_EXECUTION_RECEIPT_SCHEMA = "dirgha.job.execution-receipt/v1";
 const JOB_VERIFICATION_RECEIPT_SCHEMA = "dirgha.job.verification-receipt/v1";
 /** `src/verify/evidence.ts` — VERIFY_EVIDENCE_SCHEMA. */
 const VERIFY_EVIDENCE_SCHEMA = "dirgha.verify-evidence/1";
+/** `crates/dirgha-run/src/receipt.rs` — INFERENCE_RECEIPT_SCHEMA. */
+const INFERENCE_RECEIPT_SCHEMA = "dirgha.inference/v1";
+/** `src/pr/receipt.ts` — PR_REVIEW_RECEIPT_SCHEMA. */
+const PR_REVIEW_RECEIPT_SCHEMA = "dirgha.pr.review-receipt/v1";
+/** `src/pr/receipt.ts` — PR_MERGE_DECISION_SCHEMA. */
+const PR_MERGE_DECISION_SCHEMA = "dirgha.pr.merge-decision/v1";
+/** `src/pr/receipt.ts` — PR_DOSSIER_SCHEMA. */
+const PR_DOSSIER_SCHEMA = "dirgha.pr.dossier/v1";
 
 /** Kind used for the signed `dirgha.guard.decision-log.head.v1` pin file. */
 export const GUARD_DECISION_LOG_HEAD_KIND = "guard.decision-log.head" as const;
@@ -350,6 +358,65 @@ const KIND_SPECS: readonly ReceiptKindSpec[] = [
         ? { attempt_count: payload.attempts.length }
         : {}),
     }),
+  },
+  {
+    kind: "pr.review",
+    title: "PR review receipt",
+    matches: (payload) => payload.schema === PR_REVIEW_RECEIPT_SCHEMA,
+    summarize: (payload) => ({
+      ...pick(payload, ["repo", "base", "head", "head_sha", "diff_sha256", "artifact_sha256", "cost_usd"]),
+      ...(isRecord(payload.findings)
+        ? { findings_total: payload.findings.total, open_high: payload.findings.open_high }
+        : {}),
+      ...(isRecord(payload.reviewer)
+        ? { reviewer: payload.reviewer.name, model: payload.reviewer.model }
+        : {}),
+    }),
+  },
+  {
+    kind: "pr.merge.decision",
+    title: "PR merge decision",
+    matches: (payload) => payload.schema === PR_MERGE_DECISION_SCHEMA,
+    summarize: (payload) => ({
+      ...pick(payload, ["repo", "pr", "head_sha", "base", "verdict", "approver"]),
+      ...(Array.isArray(payload.gates)
+        ? {
+            gates: payload.gates.length,
+            failed_gates: payload.gates.filter((gate) => isRecord(gate) && gate.status === "fail").length,
+          }
+        : {}),
+      ...(Array.isArray(payload.reasons) ? { reason_count: payload.reasons.length } : {}),
+    }),
+  },
+  {
+    kind: "pr.dossier",
+    title: "PR dossier",
+    matches: (payload) => payload.schema === PR_DOSSIER_SCHEMA,
+    summarize: (payload) => ({
+      ...pick(payload, [
+        "repo",
+        "pr",
+        "head_sha",
+        "verdict",
+        "review_receipt_sha256",
+        "merge_decision_receipt_sha256",
+        "plan_sha256",
+      ]),
+      ...(Array.isArray(payload.evidence) ? { evidence_count: payload.evidence.length } : {}),
+    }),
+  },
+  {
+    kind: "inference.generation",
+    title: "Inference generation receipt",
+    matches: (payload) => payload.schema === INFERENCE_RECEIPT_SCHEMA,
+    summarize: (payload) =>
+      pick(payload, [
+        "request_id",
+        "output_digest",
+        "determinism_hash",
+        "finish_reason",
+        "output_tokens",
+      ]),
   },
   {
     kind: GUARD_DECISION_LOG_HEAD_KIND,

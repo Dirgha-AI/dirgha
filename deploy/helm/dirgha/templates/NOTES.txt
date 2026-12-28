@@ -7,7 +7,7 @@ Health: GET /api/health (also /api/v1/health).
 
 Before production use:
   - Pin the image by digest: --set image.digest=sha256:<digest>
-  - Create the referenced Secrets (master key{{ if eq .Values.database.type "postgres" }}, database DSN{{ end }}) in this namespace.
+  - Create the referenced Secrets (master key) in this namespace.
   - Ensure the /data volume is writable by the pod uid/gid
     ({{ .Values.podSecurityContext.runAsUser }}:{{ .Values.podSecurityContext.fsGroup }}).
 {{- if .Values.orgPolicyLock.enabled }}
@@ -15,7 +15,7 @@ Before production use:
 The organization policy lock is mounted read-only at
 {{ .Values.orgPolicyLock.policyFile }} (DIRGHA_ORG_POLICY).
 {{- end }}
-{{- if not .Values.hpa.enabled }}
 
-Tip: enable autoscaling with values-enterprise.yaml for HA deployments.
-{{- end }}
+Single-writer SQLite: this release runs one replica. replicaCount > 1 and
+database.type: postgres are rejected until the Postgres HA design lands
+(docs/design/store-ha-design.md).

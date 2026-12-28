@@ -1,5 +1,7 @@
 # Dirgha Lab driver conformance kit
 
+<!-- evidence: packages/lab-conformance/tests/conformance.test.ts -->
+
 The driver conformance kit gives instrument vendors and internal driver authors a
 single offline test suite for the frozen `LabDriver` boundary. It validates
 identity, health, capabilities, calibration, read results, execute vectors and

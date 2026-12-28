@@ -1,5 +1,7 @@
 # AppSec exploit/auth tester loop
 
+<!-- evidence: src/appsec/__tests__/appsec.test.ts src/appsec/__tests__/heal.test.ts -->
+
 The AppSec tester slice (`src/appsec/`) probes API auth and tenant boundaries
 deterministically, refuses non-local targets unless an explicit allowlist and
 approval record are present, and turns each finding into a reproducible

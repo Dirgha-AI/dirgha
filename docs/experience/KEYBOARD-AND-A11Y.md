@@ -1,5 +1,7 @@
 # Keyboard and accessibility reference
 
+<!-- evidence: mobile/src/a11y/labels.test.ts mobile/src/approvals/sheet-states.test.ts src/tui/__tests__/a11y-themes.test.ts -->
+
 This page is the grounded map of every keyboard shortcut and every
 accessibility guarantee that exists in the product today, plus an honest list
 of what is **not** yet covered. Every shortcut below was read from source on

@@ -1,5 +1,7 @@
 # Freeze checklist (UN11)
 
+<!-- evidence: scripts/docs-truth.test.mjs scripts/evidence-index.test.mjs scripts/module-manifest-check.test.mjs -->
+
 Purpose: stop adding surface area and finish what exists. This file is the
 gate list for the freeze; the owner signs off at the bottom. It complements
 the decision record in `DECISIONS/2026-12-19-singular-vision.md` §2.5.

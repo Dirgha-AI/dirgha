@@ -501,6 +501,28 @@
   gap: 14px;
 }
 
+.sectionNav {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sectionNav button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+}
+
+.sectionNav button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
 .settingsGrid .formCard {
   margin-top: 0;
 }

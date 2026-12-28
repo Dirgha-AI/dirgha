@@ -67,7 +67,11 @@ import {
 import { flushAuditEntries } from "../telemetry/gateway-push.js";
 import { raceSignals } from "./abort-utils.js";
 import { isJsonParseFailure } from "../utils/json-repair.js";
-import { StableLoopGuard, type LoopGuardConfig } from '../subagents/loop-guard.js';
+import {
+  StableLoopGuard,
+  resolveLoopGuardConfig,
+  type LoopGuardConfig,
+} from '../subagents/loop-guard.js';
 import { createSystemRuntime, type RunRuntime } from "./runtime.js";
 import { appendAudit } from "../audit/writer.js";
 import {
@@ -620,33 +624,11 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   // dedupe. The guard tracks repeated tool calls, identical refusals,
   // identical error text, identical refusal content, output stagnation,
   // and consecutive no-progress turns. Thresholds are configurable via
-  // cfg.loopGuard for callers that need a tighter or looser N.
-  const guardOverrides: Partial<LoopGuardConfig> = {};
-  if (cfg.loopGuard) {
-    for (const key of [
-      "maxRepeatedToolCalls",
-      "maxTurnsWithoutProgress",
-      "maxIdenticalRefusals",
-      "maxIdenticalContentRepeats",
-      "contentPrefixLen",
-      "maxIdenticalErrors",
-      "maxNoProgressTurns",
-    ] as const) {
-      const value = cfg.loopGuard[key];
-      if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-        guardOverrides[key] = value;
-      }
-    }
-  }
-  const _localLoopGuard = new StableLoopGuard({
-    maxRepeatedToolCalls: 5,
-    maxTurnsWithoutProgress: 3,
-    maxIdenticalRefusals: 2,
-    maxIdenticalContentRepeats: 2,
-    maxIdenticalErrors: 2,
-    maxNoProgressTurns: 3,
-    ...guardOverrides,
-  });
+  // cfg.loopGuard for callers that need a tighter or looser N; the
+  // built-in defaults live in DEFAULT_LOOP_GUARD_CONFIG.
+  const _localLoopGuard = new StableLoopGuard(
+    resolveLoopGuardConfig(cfg.loopGuard),
+  );
   const makeProgress = (): LoopProgress => ({
     turnCount,
     stepCount,

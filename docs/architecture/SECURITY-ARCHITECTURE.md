@@ -1,5 +1,7 @@
 # Security architecture — one Dirgha security plane, modules as adapters
 
+<!-- evidence: src/receipts/__tests__/vectors.test.ts -->
+
 **Status:** architecture (public-safe) · **Date:** 22 December 2026
 **Scope:** as-built design grounded in this repository. Every existing path cited below was
 checked in this worktree; proposed interfaces and planned work are marked **proposed** or

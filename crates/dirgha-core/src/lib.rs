@@ -71,8 +71,8 @@ pub use receipt_kind::{
     canonical_receipt_kinds, is_known_receipt_kind, receipt_kind_binding_error,
     summarize_receipt_kind, ReceiptKindSummary, APPSEC_HEAL_PROPOSAL_SCHEMA,
     CAMPAIGN_RECEIPT_SCHEMA, GUARD_DECISION_LOG_HEAD_KIND, GUARD_DECISION_LOG_SCHEMA,
-    GUARD_RULE_PROPOSAL_SCHEMA, KIND_PAYLOAD_MISMATCH, REDTEAM_SCOPE_SCHEMA,
-    SPEND_RECEIPT_PAYLOAD_SCHEMA,
+    GUARD_RULE_PROPOSAL_SCHEMA, INFERENCE_RECEIPT_SCHEMA, KIND_PAYLOAD_MISMATCH,
+    REDTEAM_SCOPE_SCHEMA, SPEND_RECEIPT_PAYLOAD_SCHEMA,
 };
 pub use receipt_legacy::{
     detect_format, verify_legacy_receipt, KeySet, LegacyClock, LegacyKeyResolver, LegacyVerdict,

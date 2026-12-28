@@ -11,6 +11,7 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { migrateDeprecatedModel } from "../intelligence/prices.js";
 import { isCleanMode } from "./clean-mode.js";
+import { resolveDefaultModel } from "./provider-defaults.js";
 import type { LspConfig } from "../lsp/config.js";
 import {
   sanitizeRoleModels,
@@ -30,6 +31,7 @@ import {
   DEFAULT_PASTE_THRESHOLDS,
   resolvePasteThresholds,
 } from "../tui/paste-collapse.js";
+import type { LoopGuardConfig } from "../subagents/loop-guard.js";
 
 export interface DirghaConfig {
   /** Config schema version. Bumped on breaking changes. Current: 1. */
@@ -348,6 +350,21 @@ export interface DirghaConfig {
   input?: {
     pasteCollapse?: { charThreshold?: number; lineThreshold?: number };
   };
+  /**
+   * Loop-guard thresholds for the agent loop. Unset fields use the built-in
+   * defaults (see `DEFAULT_LOOP_GUARD_CONFIG` in src/subagents/loop-guard.ts).
+   * Override per run with `--max-identical-refusals`, `--max-identical-errors`,
+   * `--max-repeated-tool-calls`, `--max-identical-content-repeats`,
+   * `--max-turns-without-progress`, `--max-no-progress-turns`, or via the
+   * `DIRGHA_LOOP_GUARD_*` environment variables.
+   */
+  loopGuard?: Partial<LoopGuardConfig>;
+  /**
+   * Provider request timeout in milliseconds (total request and stream
+   * stall). Overrides each provider's built-in default. Override per run with
+   * `--provider-timeout-ms` or `DIRGHA_PROVIDER_TIMEOUT_MS`.
+   */
+  providerTimeoutMs?: number;
 }
 
 const CURRENT_SCHEMA = 1;
@@ -518,6 +535,30 @@ export async function loadConfig(
   }
 
   const merged = merge(DEFAULT_CONFIG, userPartial, projectPartial, envPartial);
+  // Provider-aware default: when no layer chose a model, resolve it from the
+  // authenticated provider (for example a stored OPENROUTER_API_KEY defaults
+  // to a live OpenRouter model instead of failing on DEEPSEEK_API_KEY).
+  // Clean mode keeps the built-in defaults and never reads user state.
+  if (!clean) {
+    const explicitModel =
+      typeof userPartial.model === "string" ||
+      typeof projectPartial.model === "string" ||
+      typeof envPartial.model === "string";
+    if (!explicitModel) {
+      const resolved = resolveDefaultModel(process.env);
+      merged.model = resolved;
+      const explicitCheap =
+        typeof userPartial.cheapModel === "string" ||
+        typeof projectPartial.cheapModel === "string" ||
+        typeof envPartial.cheapModel === "string";
+      if (!explicitCheap) merged.cheapModel = resolved;
+      const explicitSummary =
+        typeof userPartial.summaryModel === "string" ||
+        typeof projectPartial.summaryModel === "string" ||
+        typeof envPartial.summaryModel === "string";
+      if (!explicitSummary) merged.summaryModel = resolved;
+    }
+  }
   if (clean) {
     // Safe mode: never inherit hooks, MCP servers, or skills from user state.
     delete merged.hooks;
@@ -713,6 +754,30 @@ if (process.env.DIRGHA_THEME) {
   } else if (lspEnv === "0" || lspEnv === "false" || lspEnv === "no") {
     out.lsp = { enabled: false };
   }
+  const loopGuardEnv: Partial<LoopGuardConfig> = {};
+  const loopGuardEnvMap: Array<[keyof LoopGuardConfig, string]> = [
+    ["maxRepeatedToolCalls", "DIRGHA_LOOP_GUARD_MAX_REPEATED_TOOL_CALLS"],
+    ["maxTurnsWithoutProgress", "DIRGHA_LOOP_GUARD_MAX_TURNS_WITHOUT_PROGRESS"],
+    ["maxIdenticalRefusals", "DIRGHA_LOOP_GUARD_MAX_IDENTICAL_REFUSALS"],
+    ["maxIdenticalContentRepeats", "DIRGHA_LOOP_GUARD_MAX_IDENTICAL_CONTENT_REPEATS"],
+    ["contentPrefixLen", "DIRGHA_LOOP_GUARD_CONTENT_PREFIX_LEN"],
+    ["maxIdenticalErrors", "DIRGHA_LOOP_GUARD_MAX_IDENTICAL_ERRORS"],
+    ["maxNoProgressTurns", "DIRGHA_LOOP_GUARD_MAX_NO_PROGRESS_TURNS"],
+  ];
+  for (const [key, envName] of loopGuardEnvMap) {
+    const raw = process.env[envName]?.trim();
+    if (!raw || !/^\d+$/.test(raw)) continue;
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isFinite(parsed) && parsed > 0) loopGuardEnv[key] = parsed;
+  }
+  if (Object.keys(loopGuardEnv).length > 0) out.loopGuard = loopGuardEnv;
+  const providerTimeoutRaw = process.env.DIRGHA_PROVIDER_TIMEOUT_MS?.trim() ?? "";
+  if (/^\d+$/.test(providerTimeoutRaw)) {
+    const providerTimeoutEnv = Number.parseInt(providerTimeoutRaw, 10);
+    if (Number.isFinite(providerTimeoutEnv) && providerTimeoutEnv > 0) {
+      out.providerTimeoutMs = providerTimeoutEnv;
+    }
+  }
   return out;
 }
 
@@ -810,6 +875,33 @@ if (typeof cfg.screenReaderMode !== "boolean") {
     cfg.roleModels = sanitizeRoleModels(cfg.roleModels, (message) => {
       process.stderr.write(`[dirgha] warn: ${message}\n`);
     });
+  }
+  if (cfg.loopGuard !== undefined) {
+    if (typeof cfg.loopGuard !== "object" || cfg.loopGuard === null || Array.isArray(cfg.loopGuard)) {
+      delete cfg.loopGuard;
+    } else {
+      const cleaned: Partial<LoopGuardConfig> = {};
+      for (const [key, value] of Object.entries(cfg.loopGuard)) {
+        if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+          (cleaned as Record<string, number>)[key] = Math.floor(value);
+        }
+      }
+      cfg.loopGuard = cleaned;
+    }
+  }
+  if (cfg.providerTimeoutMs !== undefined) {
+    if (
+      typeof cfg.providerTimeoutMs !== "number" ||
+      !Number.isFinite(cfg.providerTimeoutMs) ||
+      cfg.providerTimeoutMs <= 0
+    ) {
+      process.stderr.write(
+        "[dirgha] warn: providerTimeoutMs must be a positive number of milliseconds; using the provider default\n",
+      );
+      delete cfg.providerTimeoutMs;
+    } else {
+      cfg.providerTimeoutMs = Math.floor(cfg.providerTimeoutMs);
+    }
   }
   if (!cfg.permissions || typeof cfg.permissions !== "object") {
     cfg.permissions = { rules: [], writableRoots: [], autoAccept: false };

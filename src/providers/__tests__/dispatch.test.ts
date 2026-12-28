@@ -85,6 +85,11 @@ describe("routeModel", () => {
       // for slugs that don't start with the registered prefix.
       expect(routeModel("z-ai/glm-5.1")).toBe("zai");
     });
+    it("z-ai/*:free → openrouter (`:free` is an OpenRouter-only suffix)", () => {
+      expect(routeModel("z-ai/glm-4.5-air:free")).toBe("openrouter");
+      expect(routeModel("z-ai/glm-5.3:free")).toBe("openrouter");
+      expect(routeModel("zai/glm-4.6")).toBe("zai");
+    });
     it("meta/llama-3.3-70b-instruct → openrouter (3.3 not on NIM whitelist)", () => {
       expect(routeModel("meta/llama-3.3-70b-instruct")).toBe("openrouter");
     });
@@ -114,6 +119,12 @@ describe("routeModel", () => {
     });
     it("fireworks/kimi-k2 → fireworks", () => {
       expect(routeModel("fireworks/kimi-k2")).toBe("fireworks");
+    });
+
+    it("accounts/fireworks/models/kimi-k2p5 → fireworks", () => {
+      expect(routeModel("accounts/fireworks/models/kimi-k2p5")).toBe(
+        "fireworks",
+      );
     });
   });
 

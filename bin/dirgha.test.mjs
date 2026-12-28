@@ -20,6 +20,7 @@ import {
   detectConfiguredProviders,
   findGitRoot,
   providerDisplayName,
+  isSavvyComputerCommand,
 } from "./dirgha.mjs";
 import { createPolicyEngine } from "../dist/safety/policy.js";
 
@@ -934,5 +935,51 @@ test("dirgha demo --stack runs the zero-key proof end to end and exits 0", () =>
     assert.ok(result.trace.entryCount >= 7);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("dirgha computer routes Savvy sub-verbs to the TypeScript CLI and keeps bare computer native", () => {
+  for (const verb of [
+    "setup",
+    "status",
+    "start",
+    "pause",
+    "stop",
+    "inject",
+    "respond",
+    "events",
+    "screenshot",
+    "--help",
+    "-h",
+    "help",
+  ]) {
+    assert.equal(isSavvyComputerCommand(["computer", verb]), true, verb);
+  }
+  assert.equal(isSavvyComputerCommand(["computer"]), false);
+  assert.equal(isSavvyComputerCommand(["computer", "workstation"]), false);
+  assert.equal(isSavvyComputerCommand(["status"]), false);
+});
+
+test("dirgha computer setup --dry-run --json reaches the TypeScript CLI through the launcher", () => {
+  const home = mkdtempSync(path.join(tmpdir(), "dirgha-computer-setup-home-"));
+  try {
+    const out = execFileSync(
+      process.execPath,
+      [cliPath, "computer", "setup", "--dry-run", "--json"],
+      {
+        encoding: "utf8",
+        timeout: 60_000,
+        env: { ...process.env, HOME: home, USERPROFILE: home, SAVVY_BIN: "" },
+      },
+    );
+    const envelope = JSON.parse(out.trim().split("\n").pop());
+    assert.equal(envelope.ok, true);
+    assert.equal(envelope.data.dryRun, true);
+    assert.deepEqual(
+      envelope.data.steps.map((step) => step.id),
+      ["engine", "model", "enable", "smoke"],
+    );
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });

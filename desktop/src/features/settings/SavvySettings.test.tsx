@@ -122,6 +122,8 @@ describe("SavvySettings", () => {
     expect(toggle).toHaveProperty("checked", true);
     expect(screen.getByRole("status").textContent).toMatch(/no savvy executable was found/i);
     expect(screen.getByRole("note").textContent).toContain("pip install dirgha-savvy");
+    // One install line, not two near-identical sentences.
+    expect(screen.getAllByText(/pip install dirgha-savvy/)).toHaveLength(1);
   });
 
   it("falls back to localStorage when no runtime is available and says so", async () => {
@@ -178,14 +180,15 @@ describe("SavvySettings", () => {
     ).toBeTruthy();
     expect(screen.getByText(/disabled by default/i)).toBeTruthy();
     expect(screen.getByText(/dirgha savvy enable/)).toBeTruthy();
-    expect(screen.getByText(/Desktop never installs, probes, or starts it/i)).toBeTruthy();
+    expect(screen.getByText(/This toggle never installs or starts it/i)).toBeTruthy();
+    expect(screen.getByText(/Set up action in the Computer Use panel/i)).toBeTruthy();
     expect(
       screen.getByText(
         /Dirgha Computer Use runs through the Dirgha CLI MCP integration when installed and enabled there\./,
       ),
     ).toBeTruthy();
     expect(
-      screen.getByText(/Desktop does not probe, install, or start it/i),
+      screen.getByText(/use Set up in the Computer Use panel/i),
     ).toBeTruthy();
 
     expect(

@@ -1,5 +1,7 @@
 # Git and IDE bridge
 
+<!-- evidence: src/gateway/__tests__/auth.test.ts -->
+
 Library helpers for isolated task worktrees, commit/PR drafting, gateway
 authentication, and the Agent Client Protocol (ACP) IDE bridge. All of them
 are dependency-injected where an external process would run, so they can be

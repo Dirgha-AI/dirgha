@@ -59,8 +59,18 @@ jobs:
         run: npm run lint
       - name: Typecheck
         run: npm run typecheck
+      - name: SOC 2 evidence bundle self-test (clean tree, before build)
+        if: runner.os == 'Linux'
+        run: |
+          node --test scripts/__tests__/soc2-evidence-bundle.test.mjs
+          node scripts/soc2-evidence-bundle.mjs --repo . --out "$RUNNER_TEMP/soc2-evidence-bundle.zip"
       - name: Build
         run: npm run build
+      - name: Crypto-review harness self-test (built receipts module)
+        if: runner.os == 'Linux'
+        run: |
+          node --test scripts/__tests__/crypto-review-harness.test.mjs
+          node scripts/crypto-review-harness.mjs --repo . --out "$RUNNER_TEMP/audit-out" --skip-rust
       - name: CLI smoke (help and module map)
         if: runner.os == 'Linux'
         env:
@@ -146,6 +156,10 @@ jobs:
         run: node scripts/design-conformance.mjs --check
       - name: Docs truth
         run: node scripts/docs-truth.mjs
+      - name: Release truth (version, manifest, naming, security pack)
+        run: node scripts/release-truth.mjs
+      - name: Store claims (SQLite single-writer truth)
+        run: node scripts/check-store-claims.mjs
       - name: Doc paths exist
         run: node scripts/check-doc-paths.mjs
       - name: Public docs clean
@@ -258,6 +272,9 @@ jobs:
       # X11 hosts without a DRM render node.
       - name: Linux memory env default tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib linux_
+      # The 15 s startup handshake timeout and its actionable error code.
+      - name: Sidecar startup timeout test
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib startup_timeout
       # Stdlib-only: the sidecar bundle rules, including the Rust kernel copy.
       - name: Sidecar build script tests
         run: python3 -m unittest scripts/test_build_sidecar.py -v
@@ -304,6 +321,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: App Server stale-lock cleanup and SIGTERM handling
+        run: python -m unittest app_server.test_startup_locks -v
       # The two modules are stdlib-only themselves, but importing them walks the
       # pinned upstream harness chain, which needs these runtime deps:
       # harness.sandbox -> loguru; core.config -> pydantic, pydantic-settings,
@@ -383,3 +402,44 @@ jobs:
         run: npm run test:shard -- --verify --shard=${{ matrix.shard }}/8
       - name: Run shard ${{ matrix.shard }}/8
         run: npm run test:shard -- --shard=${{ matrix.shard }}/8
+
+  # The ACP slice runs the CLI's real built policy engine from dist/. The
+  # sharded full-suite job installs only the control-plane package, so those
+  # tests skip with needs_built_cli there. This job builds the CLI first and
+  # fails if the ACP slice skips or loses a test, so the gate is covered in CI.
+  control-plane-acp-built-cli:
+    name: Control-plane ACP slice (built CLI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Install root dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build the CLI
+        run: npm run build
+      - name: Install control-plane dependencies
+        working-directory: packages/control-plane
+        run: npm ci --no-audit --no-fund
+      - name: Run the ACP slice against the built CLI
+        working-directory: packages/control-plane
+        run: |
+          node --test --test-reporter=tap test/acp.test.ts test/skip-allowlist.test.ts > "$RUNNER_TEMP/acp.tap"
+          node -e '
+            const fs = require("node:fs");
+            const tap = fs.readFileSync(process.env.RUNNER_TEMP + "/acp.tap", "utf8");
+            const count = (label) => {
+              const match = new RegExp("^# " + label + " (\\d+)$", "m").exec(tap);
+              return match ? Number(match[1]) : null;
+            };
+            const pass = count("pass");
+            const fail = count("fail");
+            const skipped = count("skipped");
+            console.log(JSON.stringify({ pass, fail, skipped }));
+            if (pass === null || pass < 14 || fail !== 0 || skipped !== 0) {
+              console.error("ACP slice must run every test without skips (needs_built_cli is not a pass)");
+              process.exit(1);
+            }
+          '

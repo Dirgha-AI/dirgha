@@ -1,5 +1,7 @@
 # Operating the pilot pipeline
 
+<!-- evidence: packages/control-plane/test/pilot.test.ts -->
+
 This runbook is for the operator on call for the Dirgha pilot pipeline. It
 covers the three things that page someone: reading the counters, finding the
 event that explains a transition, and putting the database back after a bad

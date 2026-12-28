@@ -25,6 +25,10 @@ import {
   writeRunFailure,
 } from "../headless-run.js";
 import type { RunOutputFormat } from "../run-stream.js";
+import {
+  parseLoopGuardFlags,
+  parseProviderTimeoutFlag,
+} from "../headless-options.js";
 
 export const RUN_USAGE = [
   'usage: dirgha run "<prompt>" [options]',
@@ -35,6 +39,14 @@ export const RUN_USAGE = [
   "  --max-turns <n>                          Max agent turns",
   "  --mode <plan|act|yolo|verify|ask>        Execution mode (default: act)",
   "  --cwd <dir>                              Workspace directory for tools",
+  "  --max-identical-refusals <n>             Loop guard: identical failing calls before abort (default 6)",
+  "  --max-identical-errors <n>               Loop guard: identical error text before abort (default 6)",
+  "  --max-repeated-tool-calls <n>            Loop guard: identical tool calls before abort (default 8)",
+  "  --max-identical-content-repeats <n>      Loop guard: identical error content before abort (default 6)",
+  "  --max-turns-without-progress <n>         Loop guard: unchanged assistant output turns (default 3)",
+  "  --max-no-progress-turns <n>              Loop guard: turns with no successful tool call (default 6)",
+  "  --provider-timeout-ms <ms>               Provider request timeout in milliseconds",
+  "  --no-mcp                                 Do not load configured MCP servers",
 ].join("\n");
 
 function parseFormat(
@@ -113,6 +125,19 @@ export const runSubcommand: Subcommand = {
       }
       mode = flags.mode as Mode;
     }
+    const loopGuardFlagResult = parseLoopGuardFlags(flags);
+    const timeoutFlagResult = parseProviderTimeoutFlag(flags);
+    const optionErrors = [
+      ...loopGuardFlagResult.errors,
+      ...(timeoutFlagResult.error ? [timeoutFlagResult.error] : []),
+    ];
+    if (optionErrors.length > 0) {
+      stderr.write(
+        `dirgha run: ${optionErrors.join("; ")}\n${RUN_USAGE}\n`,
+      );
+      return RUN_EXIT_USAGE;
+    }
+    const mcpEnabled = flags["no-mcp"] !== true;
 
     let config;
     try {
@@ -133,13 +158,28 @@ export const runSubcommand: Subcommand = {
     }
 
     const { resolveModelAlias } = await import("../../intelligence/prices.js");
-    const rawModel =
+    const explicitModel =
       typeof flags.model === "string"
         ? flags.model
         : typeof flags.m === "string"
           ? flags.m
-          : config.model;
-    const model = resolveModelAlias(rawModel);
+          : undefined;
+    let model: string;
+    if (explicitModel !== undefined) {
+      const { resolveModelFlag } = await import("../model-flag.js");
+      const resolved = resolveModelFlag(explicitModel);
+      if (resolved.error) {
+        return writeRunFailure({
+          format,
+          model: explicitModel,
+          code: "MODEL_AMBIGUOUS",
+          message: resolved.error,
+        });
+      }
+      model = resolved.model;
+    } else {
+      model = resolveModelAlias(config.model);
+    }
     const system =
       typeof flags.system === "string"
         ? flags.system
@@ -156,6 +196,13 @@ export const runSubcommand: Subcommand = {
       ...(system !== undefined ? { system } : {}),
       ...(maxTurns !== undefined ? { maxTurns } : {}),
       outputFormat: format,
+      ...(Object.keys(loopGuardFlagResult.loopGuard).length > 0
+        ? { loopGuard: loopGuardFlagResult.loopGuard }
+        : {}),
+      ...(timeoutFlagResult.timeoutMs !== undefined
+        ? { providerTimeoutMs: timeoutFlagResult.timeoutMs }
+        : {}),
+      ...(mcpEnabled ? {} : { mcp: false }),
     });
   },
 };

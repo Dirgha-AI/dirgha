@@ -1,5 +1,7 @@
 # Dirgha Lab release candidate
 
+<!-- evidence: scripts/__tests__/lab-release.test.mjs -->
+
 **Scope:** the current Lab foundation, plus extraction tooling.
 **Status:** release candidate prepared locally. No tag, push or publish has occurred.
 

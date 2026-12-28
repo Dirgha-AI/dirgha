@@ -11,3 +11,4 @@ export * from './autofix.js';
 export * from './autofix-model.js';
 export * from './issue.js';
 export * from './ship.js';
+export * from './receipt.js';

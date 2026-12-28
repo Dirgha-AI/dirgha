@@ -1,5 +1,7 @@
 # Benchmark evaluation plan
 
+<!-- evidence: scripts/__tests__/bench-stack-matrix.test.mjs scripts/__tests__/release-truth.test.mjs -->
+
 **Status:** plan; AgentDojo harness built and deterministic scripted-driver integration smoke
 recorded (not an LLM model score) · **Date:** 21 December 2026 · **Scope:** how Dirgha Guard
 (Lokahi) would be measured inside external agentic-security benchmarks. This document is

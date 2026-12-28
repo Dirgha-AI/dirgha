@@ -14,6 +14,8 @@ SLOW_METHOD_TIMEOUTS = {
     "provider/test": 120.0,
     "thread/context/compact": 600.0,
     "mcp/probe": 330.0,
+    # Runs the Dirgha CLI's `computer setup` (pip install + doctor/demo).
+    "savvy/setup": 420.0,
 }
 DEFAULT_TIMEOUT = 25.0
 

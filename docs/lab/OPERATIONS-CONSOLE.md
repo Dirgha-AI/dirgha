@@ -1,5 +1,7 @@
 # Dirgha Lab operations console
 
+<!-- evidence: packages/lab-console/tests/console.test.ts -->
+
 `packages/lab-console` (`@dirgha/lab-console`) is a dependency-free,
 loopback-only, read-only console over a directory of Dirgha Lab JSON artifacts.
 It scans a root tree, classifies recognized artifacts by their frozen `schema`

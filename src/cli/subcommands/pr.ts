@@ -32,12 +32,14 @@ import { stdin, stdout, stderr } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import type { Subcommand, SubcommandCtx } from './index.js';
 import { parseFlags } from '../flags.js';
+import { runPrReceipt } from './pr-receipt.js';
 import { execCommandRunner } from '../../git/runner.js';
 import { draftPullRequest, submitPullRequest } from '../../git/pr.js';
 import { loadConfig } from '../config.js';
 import { ProviderRegistry } from '../../providers/index.js';
 import {
   applyPatchWithGit,
+  buildPrReviewReceiptPayload,
   buildReviewArtifact,
   createIssueBranch,
   draftIssuePr,
@@ -66,10 +68,14 @@ import {
   runAutofixLoop,
   runShip,
   type CompleteFn,
+  signPrReviewReceipt,
   type FindingInput,
   type ReviewArtifact,
   type StackPullRequest,
 } from '../../pr/index.js';
+import { loadReviewCriteria, reviewClientFromEnv, runModelReview } from '../../pr/review-adapter.js';
+import { providerForRef, type WorkItem } from '../../work/index.js';
+import { prFixSubcommand } from './pr-fix.js';
 
 function printPrHelp(): void {
   stdout.write(`Usage: dirgha pr <command> [options]
@@ -109,6 +115,13 @@ Commands:
        [--summary=<s>] [--annotations=<file>] [--no-post] [--apply] [--json]
       One command for the PR loop: push -> open -> review -> post. Dry-run by
       default; --apply performs the steps. Never merges.
+  receipt <create|verify|dossier> [options]
+      Signed, offline-verifiable PR receipts (pr.review, pr.merge.decision,
+      pr.dossier). Run 'dirgha pr receipt help'.
+  fix --artifact <review.json> [--proposals <file> | --proposer model]
+      [--approve <all|ids>] [--apply] [--max-attempts <n>] [--json]
+      Bounded autofix for review findings with an approval gate (dry-run by
+      default). Run 'dirgha pr fix --help'.
 `);
 }
 
@@ -289,7 +302,64 @@ async function runReview(
       }
     }
 
-    const artifact = buildReviewArtifact({ diffText, base, head, findings: annotations });
+    const workItemRef = typeof flags['work-item'] === 'string' ? flags['work-item'] : undefined;
+    let workItem: WorkItem | undefined;
+    if (workItemRef) {
+      const resolved = providerForRef(workItemRef, undefined, { cwd });
+      workItem = await resolved.provider.get(resolved.id);
+    }
+    const modelName = typeof flags.model === 'string' ? flags.model : undefined;
+    let artifact;
+    let reviewer: { kind: 'human' | 'model' | 'agent'; name: string; model?: string; provider?: string };
+    if (modelName) {
+      const configured = reviewClientFromEnv(process.env, { model: modelName });
+      if (!configured) {
+        throw new Error('--model requires DIRGHA_REVIEW_BASE_URL (or OPENAI_BASE_URL) and DIRGHA_REVIEW_MODEL.');
+      }
+      const criteria = await loadReviewCriteria(cwd, typeof flags.criteria === 'string' ? flags.criteria : undefined);
+      const reviewed = await runModelReview({
+        diffText,
+        base,
+        head,
+        workItem,
+        criteria,
+        client: configured.client,
+        reviewer: modelName,
+        model: configured.model,
+        provider: configured.provider,
+      });
+      artifact =
+        annotations.length > 0
+          ? buildReviewArtifact({ diffText, base, head, findings: [...annotations, ...reviewed.findings] })
+          : reviewed.artifact;
+      reviewer = reviewed.reviewer;
+    } else {
+      artifact = buildReviewArtifact({ diffText, base, head, findings: annotations });
+      reviewer = { kind: 'human', name: typeof flags.reviewer === 'string' ? flags.reviewer : 'human' };
+    }
+    if (typeof flags['receipt-out'] === 'string') {
+      if (typeof flags.key !== 'string' || typeof flags['key-id'] !== 'string') {
+        throw new Error('--receipt-out requires --key <private.pem> and --key-id <id>.');
+      }
+      const payload = buildPrReviewReceiptPayload({
+        artifact,
+        workItem: workItem
+          ? {
+              source: workItem.source,
+              id: workItem.externalId,
+              external_id: workItem.externalId,
+              title: workItem.title,
+              ...(workItem.url ? { url: workItem.url } : {}),
+            }
+          : undefined,
+        repo: typeof flags.repo === 'string' ? flags.repo : undefined,
+        headSha: typeof flags['head-sha'] === 'string' ? flags['head-sha'] : undefined,
+        reviewer,
+        costUsd: typeof flags['cost-usd'] === 'string' ? Number(flags['cost-usd']) : undefined,
+      });
+      const receipt = signPrReviewReceipt(payload, await readFile(flags.key, 'utf8'), { keyId: flags['key-id'] });
+      await writeFile(flags['receipt-out'], `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
+    }
     const jsonText = `${JSON.stringify(artifact, null, 2)}\n`;
     const markdown = renderReviewMarkdown(artifact);
 
@@ -654,6 +724,14 @@ export const prSubcommand: Subcommand = {
     if (sub === 'open') return runOpen(flags, cwd);
     if (sub === 'autofix') return runAutofix(flags, cwd);
     if (sub === 'ship') return runShipCli(flags, cwd);
+    if (sub === 'receipt') return runPrReceipt(positionals.slice(1), flags, cwd);
+    if (sub === 'fix') {
+      const fixIndex = argv.indexOf('fix');
+      return prFixSubcommand.run(
+        fixIndex >= 0 ? [...argv.slice(0, fixIndex), ...argv.slice(fixIndex + 1)] : argv,
+        ctx,
+      );
+    }
     stderr.write(`Unknown pr command '${sub}'. Run 'dirgha pr --help'.\n`);
     return 1;
   },
