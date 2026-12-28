@@ -143,6 +143,10 @@ function nodeConnector(request: ConnectorRequest): Promise<{
     );
 
     nodeRequest.on("error", (error: Error) => {
+      if (error instanceof SafeFetchError) {
+        reject(error);
+        return;
+      }
       const code = (error as NodeJS.ErrnoException).code;
       reject(
         new SafeFetchError(
@@ -223,6 +227,10 @@ function nodeStreamConnector(request: ConnectorRequest): Promise<{
     );
 
     nodeRequest.on("error", (error: Error) => {
+      if (error instanceof SafeFetchError) {
+        reject(error);
+        return;
+      }
       const code = (error as NodeJS.ErrnoException).code;
       reject(
         new SafeFetchError(
