@@ -80,7 +80,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "no-mcp",
   // dirgha models route: restrict to providers whose key is set.
   "configured-only",
-]);
+  "verify",]);
 
 /**
  * Long flags callers read as strings (`flags.model`, `flags["max-turns"]`,
@@ -301,6 +301,10 @@ const VALUE_FLAGS = new Set<string>([
   "signature",
   "now",
   "timestamp",
+  "reason-code",
+  "proposed-action",
+  "action-id",
+  "item",
 ]);
 /**
  * Single-letter flags callers read as strings (-m model, -t temperature,

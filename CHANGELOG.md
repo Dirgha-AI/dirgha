@@ -499,6 +499,22 @@
   certification. Tests: `scripts/__tests__/soc2-evidence-bundle.test.mjs`,
   `scripts/__tests__/crypto-review-harness.test.mjs`.
 
+- **Work decision receipts (`dirgha work decide`, `dirgha work decisions`).**
+  `src/work/decisions.ts` records knowledge-work decisions (triage, priority,
+  scope, customer requests) as signed, offline-verifiable
+  `dirgha.decision-receipt/1` receipts in the workspace evidence ledger: the
+  proposed action is digested with JCS + SHA-256, the decision (ALLOW, DENY,
+  INDETERMINATE, ESCALATE), reason code, rationale and actor are signed in
+  the `work.decision` policy block, and receipt ids are deterministic per
+  (action id, item, decision, reason code) so repeating the same decision is
+  rejected by the ledger (pass `--action-id` to record a distinct decision
+  action); `dirgha work decisions --item` accepts the bare or
+  provider-prefixed id. `dirgha work decide <id>`
+  signs with `--key`/`--key-id` or the workspace audit key; `dirgha work
+  decisions [--item] [--decision] [--verify] [--public-key]` lists and
+  verifies receipts, exiting 1 on any tamper or wrong key. Tests:
+  `src/work/__tests__/decisions.test.ts`,
+  `src/cli/subcommands/__tests__/work-decisions.test.ts`.
 - **Linear Agent receiver (`dirgha linear-agent`).** `src/integrations/linear-agent.ts`
   implements the Linear Agent Interaction protocol: `Linear-Signature`
   HMAC-SHA256 verification over the raw body (timing-safe), a 60-second
