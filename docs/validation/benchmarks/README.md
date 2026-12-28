@@ -176,7 +176,7 @@ and commit the resulting file together with the host metadata it contains.
 
 ## CI wiring
 
-The bench and the regression gate run in `.github/workflows/ci.yml`, in the
+The bench and the regression gate run in `.github/workflows/ci-heavy.yml`, in the
 `typescript` job (`TypeScript CLI (ubuntu-latest|macos-latest)`) on the Linux
 leg only:
 

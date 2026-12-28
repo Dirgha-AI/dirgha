@@ -269,7 +269,7 @@ the drill runs `npm ci` first in CI.
 
 `.github/workflows/backup-drill.yml` runs `npm run backup:drill` weekly
 (Monday 03:00 UTC) and on `workflow_dispatch`, on Node 24 with `contents: read`
-and the same pinned action SHAs as `ci.yml`; `ci.yml` also runs the drill on
+and the same pinned action SHAs as `ci-heavy.yml`; `ci-heavy.yml` also runs the drill on
 pull requests. `scripts/docs-backup-drill-workflow.test.mjs` fails the docs
 gates if that workflow stops invoking the drill or the runbook stops describing
 the cryptographic verification.
