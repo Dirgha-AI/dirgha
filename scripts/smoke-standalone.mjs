@@ -186,15 +186,15 @@ function main() {
     } else {
       check("ask", () => {
         expect(r.status === 0, `exit ${r.status}: ${excerpt(r.stderr)} ${excerpt(r.stdout)}`);
-        let answered = false;
+        let streamed = "";
         for (const line of r.stdout.split(/\r?\n/)) {
           if (!line.trim().startsWith("{")) continue;
           const event = parseJson(line);
           if (!event) continue;
-          if (event.type === "text_delta" && /pong/i.test(String(event.delta ?? ""))) answered = true;
-          if (event.type === "text" && /pong/i.test(String(event.text ?? ""))) answered = true;
+          if (event.type === "text_delta") streamed += String(event.delta ?? "");
+          if (event.type === "text") streamed += String(event.text ?? "");
         }
-        expect(answered, `no pong in the streamed answer: ${excerpt(r.stdout)}`);
+        expect(/pong/i.test(streamed), `no pong in the streamed answer: ${excerpt(streamed || r.stdout)}`);
         return `${FREE_MODEL} answered`;
       });
     }
