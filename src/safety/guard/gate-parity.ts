@@ -111,6 +111,7 @@ export const TS_ONLY_DENY_RULES: Readonly<Record<string, string>> = {
   "exec-git-reset-hard": "destructive_shell",
   "guard.default_deny": "default_deny",
   "guard.invalid_call": "input_validation",
+  "guard.unknown_tool": "tool_allowlist",
 };
 
 export interface GateParityCaseResult {

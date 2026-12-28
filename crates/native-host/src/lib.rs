@@ -2522,6 +2522,7 @@ impl NativeHostDaemon {
 
             if !verdict.is_allowed() {
                 let reason = match &verdict {
+                    GateVerdict::Ask { reason, .. } => reason.clone(),
                     GateVerdict::Deny { reason, .. } => reason.clone(),
                     GateVerdict::DenyTimeout { waited_ms, .. } => format!("Approval timed out after {waited_ms}ms"),
                     GateVerdict::DissentFreeze { dissenting_verifiers } => format!("Dissent freeze: {dissenting_verifiers} dissenting verifiers"),

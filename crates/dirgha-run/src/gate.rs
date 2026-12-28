@@ -17,7 +17,7 @@ pub struct GateDecision {
     pub tool: String,
     pub payload: String,
     pub safety_class: String,
-    /// `allow`, `deny`, `deny_timeout` or `dissent_freeze`.
+    /// `allow`, `ask`, `deny`, `deny_timeout` or `dissent_freeze`.
     pub verdict: String,
     pub rule_id: Option<String>,
     pub rule_checked: Option<String>,
@@ -77,6 +77,11 @@ pub fn evaluate_raw(tool: &str, payload: &str, safety_class: SafetyClass) -> Gat
         GateVerdict::Allow { rule_checked } => {
             decision.verdict = "allow".to_string();
             decision.rule_checked = Some(rule_checked);
+        }
+        GateVerdict::Ask { rule_id, reason } => {
+            decision.verdict = "ask".to_string();
+            decision.rule_id = Some(rule_id);
+            decision.reason = Some(reason);
         }
         GateVerdict::Deny { rule_id, reason } => {
             decision.verdict = "deny".to_string();

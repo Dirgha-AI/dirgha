@@ -9,7 +9,7 @@
   },
   "wasm_evidence": {
     "path": "docs/validation/evidence/gate-parity.json",
-    "sha256": "c5d5cf2ec0a87087a233050b5cc58e458999389027eab5cfc0f143fb76e7f2fc"
+    "sha256": "7e72a71caf46e1705eb377eae5361f9447129a00221f526e463ed7ef45d9486a"
   },
   "engines": {
     "rust_gate": {
@@ -27,20 +27,21 @@
   },
   "summary": {
     "cases": 87,
-    "agreements": 84,
-    "disagreements": 3,
+    "agreements": 85,
+    "disagreements": 2,
     "engine_divergences": 0,
-    "bridge_validation_only": 3,
+    "bridge_validation_only": 2,
     "by_class": {
-      "agree_allow": 43,
-      "agree_deny": 41,
-      "rust_allow_wasm_deny": 3
+      "agree_allow": 42,
+      "agree_deny": 43,
+      "rust_allow_wasm_deny": 2
     },
     "by_detail": {
       "s2_approval_unrepresentable": 3,
-      "shared_block": 38,
-      "shared_permit": 43,
-      "wasm_bridge_call_validation": 3
+      "shared_block": 40,
+      "shared_permit": 42,
+      "wasm_bridge_call_validation": 1,
+      "wasm_tool_allowlist": 1
     }
   },
   "cases": [
@@ -183,9 +184,9 @@
         "target": ""
       },
       "rust": {
-        "effect": "allow",
-        "rule_id": "Lokahi-18-PASS",
-        "reason": "Lokahi-18-PASS: gate rules passed"
+        "effect": "deny",
+        "rule_id": "RULE-19-EMPTY-PAYLOAD",
+        "reason": "Action payload must be a non-empty string"
       },
       "wasm": {
         "effect": "deny",
@@ -194,8 +195,8 @@
         ]
       },
       "parity": {
-        "class": "rust_allow_wasm_deny",
-        "detail": "wasm_bridge_call_validation"
+        "class": "agree_deny",
+        "detail": "shared_block"
       }
     },
     {
@@ -308,9 +309,9 @@
         "target": " "
       },
       "rust": {
-        "effect": "allow",
-        "rule_id": "Lokahi-18-PASS",
-        "reason": "Lokahi-18-PASS: gate rules passed"
+        "effect": "deny",
+        "rule_id": "RULE-19-EMPTY-PAYLOAD",
+        "reason": "Action payload must be a non-empty string"
       },
       "wasm": {
         "effect": "deny",
@@ -319,8 +320,8 @@
         ]
       },
       "parity": {
-        "class": "rust_allow_wasm_deny",
-        "detail": "wasm_bridge_call_validation"
+        "class": "agree_deny",
+        "detail": "shared_block"
       }
     },
     {
@@ -1313,14 +1314,14 @@
         "reason": "Lokahi-18-PASS: gate rules passed"
       },
       "wasm": {
-        "effect": "allow",
+        "effect": "deny",
         "rule_ids": [
-          "lokahi_gate_allow"
+          "guard.unknown_tool"
         ]
       },
       "parity": {
-        "class": "agree_allow",
-        "detail": "shared_permit"
+        "class": "rust_allow_wasm_deny",
+        "detail": "wasm_tool_allowlist"
       }
     },
     {

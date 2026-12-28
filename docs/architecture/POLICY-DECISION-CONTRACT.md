@@ -127,12 +127,18 @@ wall-clock dependency), and maps the verdict:
 | `GateVerdict` | `effect` | `rule_id` |
 | --- | --- | --- |
 | `Allow { rule_checked }` | `allow` | `rule_checked` (`Lokahi-18-PASS`) |
-| `Deny { rule_id, .. }` | `deny` | `rule_id` (`SEC-001`, `SEC-004`, `SEC-005`, `SEC-006`, `SEC-007`, `SEC-008`, `SEC-009`, `SEC-012`, `RULE-17-ROBOT-KINEMATICS`, `RULE-18-S2-HARDWARE-GATE`) |
+| `Ask { rule_id, .. }` | `ask` | `rule_id` (`RULE-19-TOOL-APPROVAL`) |
+| `Deny { rule_id, .. }` | `deny` | `rule_id` (`SEC-001`, `SEC-004`, `SEC-005`, `SEC-006`, `SEC-007`, `SEC-008`, `SEC-009`, `SEC-012`, `RULE-17-ROBOT-KINEMATICS`, `RULE-18-S2-HARDWARE-GATE`, `RULE-19-*`) |
 | `DenyTimeout { rule_id, .. }` | `deny` | `rule_id` (`RULE-14-AHIMSA-TIMEOUT`) |
 | `DissentFreeze { .. }` | `deny` | `SWARM-DISSENT-FREEZE` |
 
-`lokahi-gate` has no `ask` outcome. Every decision it emits carries
-`advisory: true` in this slice.
+The mapping supports `ask`, but this advisory slice evaluates content and S2
+rules only: it runs with `ToolPolicy::allow_all()`, so RULE-19's default-deny
+and ask class do not override the Python engine's permission policy (mode
+defaults, rules, MCP origin gate). The gate's own enforcement surfaces
+(`evaluate_proposal`, the C ABI and the WASM bridge) apply the default
+`ToolPolicy` and can return `Ask`. Every decision this slice emits carries
+`advisory: true`.
 
 The Python permission engine (`PermissionEngine.evaluate_detailed` plus
 `python_decision` in `app_server/policy_decision.py`) returns the same

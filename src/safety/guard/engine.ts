@@ -20,6 +20,11 @@ import {
 } from "../permission-rules.js";
 import { buildGuardTrace } from "./explain.js";
 import {
+  DEFAULT_GUARD_TOOL_ALLOWLIST,
+  GUARD_UNKNOWN_TOOL_RULE,
+  isAllowedGuardTool,
+} from "./tool-allowlist.js";
+import {
   maskGuardRecord,
   type GuardMaskOptions,
 } from "./masking.js";
@@ -48,6 +53,8 @@ export interface GuardEngineOptions {
   includeBuiltins?: boolean;
   /** Snapshot token override; defaults to a digest of the rule set. */
   policyVersion?: string;
+  /** Tool allowlist; defaults to `DEFAULT_GUARD_TOOL_ALLOWLIST` (default-deny). */
+  allowedTools?: readonly string[];
   maskKeys?: Array<string | RegExp>;
   maxStringLength?: number;
 }
@@ -62,6 +69,7 @@ export interface GuardEngine {
   readonly cwd: string;
   readonly policyVersion: string;
   readonly loadedRules: LoadedPermissionRules;
+  readonly allowedTools: readonly string[];
   check(call: GuardCall, opts?: GuardCheckOptions): GuardDecision;
   explain(
     call: GuardCall,
@@ -194,6 +202,7 @@ export function createGuard(opts: GuardEngineOptions): GuardEngine {
       ...(opts.rules !== undefined ? { extraRules: opts.rules } : {}),
     });
   const policyVersion = opts.policyVersion ?? computePolicyVersion(loadedRules);
+  const allowedTools = opts.allowedTools ?? DEFAULT_GUARD_TOOL_ALLOWLIST;
   const baseMaskOptions: GuardMaskOptions = {
     ...(opts.maskKeys ? { maskKeys: opts.maskKeys } : {}),
     ...(opts.maxStringLength !== undefined ? { maxStringLength: opts.maxStringLength } : {}),
@@ -290,7 +299,7 @@ export function createGuard(opts: GuardEngineOptions): GuardEngine {
           ? call.metadata.critical
           : undefined;
       const req: PermissionCheck = {
-        tool: call.tool,
+        tool: call.tool.trim(),
         action: call.action as PermissionCheck["action"],
         target: call.target,
         ...(critical !== undefined ? { critical } : {}),
@@ -351,6 +360,23 @@ export function createGuard(opts: GuardEngineOptions): GuardEngine {
       }
 
       const decision = detailed.decision;
+      if (decision.effect !== "deny" && !isAllowedGuardTool(call.tool, allowedTools)) {
+        const toolName = call.tool.trim();
+        const reason = `${GUARD_UNKNOWN_TOOL_RULE}: tool "${toolName}" is not in the allowlist`;
+        const step = syntheticStep(GUARD_UNKNOWN_TOOL_RULE, reason, inputs);
+        return buildDecision({
+          effect: "deny",
+          allowed: false,
+          requiresApproval: false,
+          ruleIds: [GUARD_UNKNOWN_TOOL_RULE],
+          reason,
+          decisiveRuleId: GUARD_UNKNOWN_TOOL_RULE,
+          inputs,
+          masking,
+          allSteps: [...steps, step],
+          level,
+        });
+      }
       const decisive = detailed.primaryRuleId ?? "guard.default_deny";
       const ruleIds = decision.ruleIds.length > 0 ? decision.ruleIds : [decisive];
       return buildDecision({
@@ -387,6 +413,7 @@ export function createGuard(opts: GuardEngineOptions): GuardEngine {
     cwd: opts.cwd,
     policyVersion,
     loadedRules,
+    allowedTools,
     check,
     explain(call, level, checkOpts) {
       return check(call, { ...checkOpts, explain: level });
