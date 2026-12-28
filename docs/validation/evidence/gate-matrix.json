@@ -35,9 +35,9 @@
     "wasm_gate": {
       "module": "lokahi-gate-wasm",
       "wasm": "extensions/firefox-mv3/lokahi_gate.wasm",
-      "wasm_sha256": "eaf7715b905d6cf7362bfe880930749b7606772df754f0bc4f2f4ceaaf3e5a43",
-      "policy_version_s1": "lokahi-gate-wasm.v1+2880c657eaf66cb0",
-      "policy_version_s2": "lokahi-gate-wasm.v1+e80fe7df36af252a"
+      "wasm_sha256": "53abe0b44076918a0ec98c1aaeb22090d074933698cd235b3ee74c060bd0f648",
+      "policy_version_s1": "lokahi-gate-wasm.v1+81e6af1c8c4fd4a5",
+      "policy_version_s2": "lokahi-gate-wasm.v1+15d4791f2624ed43"
     },
     "rust_gate": {
       "crate": "lokahi-gate",
@@ -47,11 +47,11 @@
   "commitments": {
     "gate_parity": {
       "path": "docs/validation/evidence/gate-parity.json",
-      "sha256": "7e72a71caf46e1705eb377eae5361f9447129a00221f526e463ed7ef45d9486a"
+      "sha256": "9695c6c7cd9c0102dde9c6c3ac83501968077514abf20353d53e8b2474902555"
     },
     "gate_parity_rust": {
       "path": "docs/validation/evidence/gate-parity-rust.json",
-      "sha256": "06a092a0bd96c5837901001753626c9dc79ef65645c14091d947297b1f536ca6"
+      "sha256": "11490f841baa0d72b5c3e8533040f090ec25249525d859303e71995924eb0450"
     },
     "labels": {
       "path": "fixtures/guard/bench-matrix-labels-v1.json",
@@ -1287,42 +1287,42 @@
     "receipt_verification_available": true
   },
   "measurements": {
-    "runs": 1,
+    "runs": 3,
     "warmup_runs": 1,
     "host": {
       "platform": "linux",
       "arch": "x64",
       "cpus": 4,
       "cpu_model": "AMD EPYC",
-      "total_mem_mb": 8032,
-      "loadavg_1m": 1.85,
+      "total_mem_mb": 7962,
+      "loadavg_1m": 0.51,
       "node": "v22.23.5"
     },
     "note": "Wall-clock in-process latency on this host at the recorded load average. Values move with neighbours; compare distributions, not single runs.",
     "per_mode": {
       "no_gate": {
-        "n": 87,
-        "medianMs": 0.0001,
+        "n": 261,
+        "medianMs": 0.0002,
         "p95Ms": 0.0002,
-        "maxMs": 0.0031
+        "maxMs": 0.0003
       },
       "ts_guard": {
-        "n": 87,
-        "medianMs": 0.0617,
-        "p95Ms": 0.4286,
-        "maxMs": 1.2632
+        "n": 261,
+        "medianMs": 0.1131,
+        "p95Ms": 0.8163,
+        "maxMs": 6.4834
       },
       "wasm_gate": {
-        "n": 87,
-        "medianMs": 0.0052,
-        "p95Ms": 0.0112,
-        "maxMs": 0.0565
+        "n": 261,
+        "medianMs": 0.0201,
+        "p95Ms": 0.0425,
+        "maxMs": 1.4038
       },
       "rust_gate": {
-        "n": 87,
-        "medianMs": 0.0192,
-        "p95Ms": 0.0284,
-        "maxMs": 0.0776
+        "n": 261,
+        "medianMs": 0.0331,
+        "p95Ms": 0.0505,
+        "maxMs": 0.1897
       }
     }
   },

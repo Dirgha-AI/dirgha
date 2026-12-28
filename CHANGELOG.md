@@ -4613,6 +4613,13 @@ below are under `[Unreleased]` above.
   org lock's `profile`/`arniko` fields apply; `dirgha receipt verify --in
   <receipt.json> --key <public.pem>` verifies the `dirgha.lokahi-trace.v1`
   trace `dirgha demo --out` writes.
+- **Lokahi gate WASM re-pinned to the reproducible build of current source
+  (#562).** The v2.2.9 publish workflow's reproducibility gate caught that the
+  in-tree pin (`eaf7715b…`) predated the `crates/lokahi-gate` changes in #469,
+  #512 and #555. The pin, `demo/policy.json`, the offline demo digest and the
+  gate-parity/gate-matrix evidence now match the reproducible build
+  (`53abe0b4…`, rustc 1.100.1, registry remapped to `/cargo`); demo verdicts
+  and parity counts are unchanged.
 
 ### Added (release line)
 - **HTTP/webhook lifecycle hooks and `dirgha hooks` (#535).** An `http` hook
