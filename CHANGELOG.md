@@ -4577,17 +4577,65 @@ Mobile observability and Android GA gates (M11).
   - Docs: `docs/lab/PROTOCOLS.md`.
 
 
-## [2.2.9] - 2026-12-27
+## [2.2.9] - 2026-12-28
 
-Desktop preview build `desktop-preview-v2.2.9` (unsigned preview). The train
-version is bumped to 2.2.9 so the desktop package, Tauri config, Cargo
-manifest and lockfiles stay aligned with the root release version; the
-desktop preview carries the merged fixes listed under `[Unreleased]` above
-(#522 telemetry consent dialog, #523 Windows npm CLI shim, #524 dictation
-settings UI, #509 one-click local model setup, #525 standalone `dirgha`
-executable, #527 `dirgha doctor` human output). No `v2.2.9` product tag or
-`@dirgha/code` npm publish is cut by this change; signed desktop installers
-still need a credentialed `desktop-v*` tag run.
+Release of the `@dirgha/code` CLI train: the 27–28 Dec CLI fixes and parity
+features merged since 2.2.8, plus the desktop preview build
+`desktop-preview-v2.2.9` (unsigned preview). Full descriptions of the changes
+below are under `[Unreleased]` above.
+
+### Fixed (release line)
+- **Model selection: type-to-filter fuzzy picker, partial `-m/--model` ids,
+  and model-id shell completion (#526).** Every model-selection surface shares
+  one ranked fuzzy matcher; the Ink and readline pickers filter live as you
+  type, `dirgha models list [query]` filters and ranks the catalogue, and
+  `-m/--model` accepts a partial id when it matches exactly one model.
+- **CLI first-run fixes: provider-aware default model, live onboarding
+  default, working REPL `/exit`, and honest `models` output (#531).** A stored
+  provider key now selects the default model (OpenRouter alone defaults to
+  the live free model instead of failing on `DEEPSEEK_API_KEY`), onboarding
+  validates the default against the live catalogue, `/exit` terminates the
+  REPL, and `dirgha models default --help` prints usage instead of
+  overwriting the default.
+- **CLI help, profiles and receipts now match the docs (#550).** `dirgha help
+  [<verb>]` and `dirgha version` work like `--help`/`--version`; `--help` and
+  `docs/CLI-REFERENCE.md` list every subcommand in `SUBCOMMAND_MANIFEST` with
+  a drift test; `gateway`/`proxy --help` print usage; profile presets and the
+  org lock's `profile`/`arniko` fields apply; `dirgha receipt verify --in
+  <receipt.json> --key <public.pem>` verifies the `dirgha.lokahi-trace.v1`
+  trace `dirgha demo --out` writes.
+- **Lokahi gate WASM re-pinned to the reproducible build of current source
+  (#562).** The v2.2.9 publish workflow's reproducibility gate caught that the
+  in-tree pin (`eaf7715b…`) predated the `crates/lokahi-gate` changes in #469,
+  #512 and #555. The pin, `demo/policy.json`, the offline demo digest and the
+  gate-parity/gate-matrix evidence now match the reproducible build
+  (`53abe0b4…`, rustc 1.100.1, registry remapped to `/cargo`); demo verdicts
+  and parity counts are unchanged.
+
+### Added (release line)
+- **HTTP/webhook lifecycle hooks and `dirgha hooks` (#535).** An `http` hook
+  transport alongside command hooks with optional HMAC-SHA256 signature,
+  bounded timeout, no redirects, redacted audit entries, `dirgha hooks list`
+  and `dirgha hooks test <event>`.
+- **Import configuration from another coding agent: `dirgha import config`
+  (#536).** Reads peer agent instruction files, MCP servers, skills, subagents
+  and commands and writes `DIRGHA.md`, `.mcp.json`, `.dirgha/skills/`,
+  `.dirgha/agents/` and `.dirgha/commands/`; dry-run by default.
+- **Unified agent board: `dirgha agents view [--active] [--json]` (#537).**
+  One read-only snapshot of background runs, custom agents and commands.
+- **PR review: model-backed bug finder (`dirgha pr review --bug-finder=<provider/model>`)
+  (#540).** Validated findings join the review artifact with `source: "model"`.
+- **PR review: security pass (`dirgha pr review --security [--security-external]`)
+  (#547).** Built-in secret scanner over added lines with redacted output;
+  optional local external scanners.
+- **Issue to PR: `dirgha pr from-issue <n>` (#548).** Drafts a branch name,
+  PR title and PR body from an issue; dry-run by default.
+
+Desktop preview build `desktop-preview-v2.2.9` (unsigned preview) carries the
+merged desktop fixes (#522 telemetry consent dialog, #523 Windows npm CLI
+shim, #524 dictation settings UI, #509 one-click local model setup, #525
+standalone `dirgha` executable, #527 `dirgha doctor` human output). Signed
+desktop installers still need a credentialed `desktop-v*` tag run.
 
 ## [2.2.8] - 2026-12-21
 
