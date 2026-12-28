@@ -41,9 +41,9 @@ function readJson(relativePath) {
 
 /** The job's YAML block: its header line through the next 2-space job key. */
 function jobBlock() {
-  const lines = readFileSync(resolve(REPO_ROOT, ".github/workflows/ci.yml"), "utf8").split("\n");
+  const lines = readFileSync(resolve(REPO_ROOT, ".github/workflows/ci-heavy.yml"), "utf8").split("\n");
   const start = lines.findIndex((line) => new RegExp(`^  ${JOB_NAME}:\\s*$`).test(line));
-  assert.notEqual(start, -1, `ci.yml has no ${JOB_NAME} job`);
+  assert.notEqual(start, -1, `ci-heavy.yml has no ${JOB_NAME} job`);
   const end = lines.findIndex((line, i) => i > start && /^  [A-Za-z0-9_-]+:\s*$/.test(line));
   return lines.slice(start, end === -1 ? lines.length : end).join("\n");
 }
@@ -58,7 +58,7 @@ function matrixShards(block) {
     .map(Number);
 }
 
-test("ci.yml runs the full control-plane suite in a sharded matrix job", () => {
+test("ci-heavy.yml runs the full control-plane suite in a sharded matrix job", () => {
   const block = jobBlock();
 
   assert.match(block, /working-directory:\s*packages\/control-plane/, "job must run in packages/control-plane");

@@ -4,6 +4,58 @@
 
 ### Added
 
+- **Integrations: InstaBox compute sandbox provider for heavy processing.**
+  `packages/integrations/catalog/providers.json` gains the `instabox` provider
+  (`https://api.instabox.sh`, `X-API-Key` auth): read tools `machines.list`,
+  `machines.get`, `usage.get`; approval-gated write tools `machines.create`,
+  `machines.exec`, `machines.suspend`, `machines.resume`, `machines.stop`,
+  `machines.start`, `machines.delete`. The gateway now supports declarative
+  per-tool request headers (`tool.headers`): `$uuid` mints a fresh
+  `Idempotency-Key` per lifecycle call and `{id}` echoes the machine id in
+  `X-Confirm-Delete` on delete; catalog validation rejects malformed header
+  names, empty values, CR/LF and headers that collide with the credential
+  header. Per-tool `timeoutMs` overrides the gateway request deadline
+  (`machines.exec` sets 630000 for InstaBox's 600 s command limit), and the
+  gateway sends `redirect: 'manual'` so a redirect is returned in-envelope
+  instead of followed with credentials attached. The `dirgha integrations` CLI
+  adapter now returns the full upstream body (the 500-character error preview
+  no longer truncates responses) and leaves the request deadline to the
+  gateway signal, so `machines.exec` can run for its full 630 s instead of
+  being cut off by a 15 s socket timer; `safeFetch` now preserves its
+  `aborted`/`timeout` error codes so the gateway classifies aborted and
+  timed-out calls as `TIMEOUT`. Catalog matrix and
+  `integrations.csv` regenerated (20 providers, 96 tools). Tests:
+  `packages/integrations/test/instabox.test.mjs`, updated catalog/server/CLI
+  count assertions.
+- **Autonomous Build -> Test -> Auto-Merge loop (`dirgha loop`).**
+  - Tier 0 dispatcher (`dirgha loop plan|tick|start|stop|status`): pulls ready
+    tickets from the native work tracker (`.dirgha/work/items.json`) or a
+    `board.jsonl` file in priority order, enforces non-overlapping declared
+    scope locks (`.dirgha/loop/locks.json`, stale locks reclaimed), creates an
+    isolated git worktree + branch per ticket, runs the worker command, runs
+    fast pre-flight checks (lint, typecheck, targeted tests), commits, pushes
+    and opens a PR with the structured template (ticket ID, touched paths,
+    declared scope, risk tier) and labels (`auto-merge`, `risk:*`).
+  - Tier 1 fast rail: `.github/workflows/ci-fast.yml` (blocking `lint`,
+    `typecheck`, `unit`, `drift`, `secret-scan`, `review-guard`),
+    `.github/workflows/auto-merge.yml` + `scripts/auto-merge-guard.mjs`
+    (deterministic diff review: scope, tests added for logic changes,
+    founder-gate paths, blast radius >15 files or >800 LOC outside fixtures;
+    `gh pr merge --auto --squash --delete-branch`; bounce with the exact
+    failing log, max 3 attempts then `needs-human`), and `dirgha loop
+    review|merge` for the `river-review` commit status.
+  - Tier 2 post-merge: `.github/workflows/ci-heavy.yml` (renamed from
+    `ci.yml`; runs on push to main, nightly and on demand; artifacts always
+    uploaded; opens a P0 `post-merge-regression` issue with the failing SHA
+    and log tail) + `dirgha loop postmerge` to file the P0 ticket and dispatch
+    a fix-or-revert worker.
+  - Tier 3 founder gate: release/publish workflows, CI merge-gate workflows,
+    security/fail-closed engines, auth/keychain/crypto, website/paper/grant
+    paths, version bumps and blast radius over the limit are never
+    auto-merged.
+  - `scripts/setup-auto-merge.sh <owner/repo>` applies the repo settings,
+    labels and branch protection required checks idempotently.
+  - Docs: `docs/autonomous-loop.md`; tests: `src/loop/__tests__/`.
 - **CLI: seven-group `--help` index.** `dirgha --help` now opens with the
   first-run path (`Start here: dirgha init → dirgha login → dirgha models
   default <id> → dirgha status → dirgha chat`) and lists every subcommand

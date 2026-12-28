@@ -16,14 +16,14 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const JOB_NAME = "control-plane-acp-built-cli";
 
 function jobBlock() {
-  const lines = readFileSync(resolve(REPO_ROOT, ".github/workflows/ci.yml"), "utf8").split("\n");
+  const lines = readFileSync(resolve(REPO_ROOT, ".github/workflows/ci-heavy.yml"), "utf8").split("\n");
   const start = lines.findIndex((line) => new RegExp(`^  ${JOB_NAME}:\\s*$`).test(line));
-  assert.notEqual(start, -1, `ci.yml has no ${JOB_NAME} job`);
+  assert.notEqual(start, -1, `ci-heavy.yml has no ${JOB_NAME} job`);
   const end = lines.findIndex((line, i) => i > start && /^  [A-Za-z0-9_-]+:\s*$/.test(line));
   return lines.slice(start, end === -1 ? lines.length : end).join("\n");
 }
 
-test("ci.yml runs the ACP slice against a built CLI and rejects needs_built_cli skips", () => {
+test("ci-heavy.yml runs the ACP slice against a built CLI and rejects needs_built_cli skips", () => {
   const block = jobBlock();
   const build = block.search(/run:\s*npm run build\s*$/m);
   const slice = block.search(/node --test[^\n]*test\/acp\.test\.ts/);

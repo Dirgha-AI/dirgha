@@ -76,6 +76,7 @@ Work:
   pr <open|review|ship|...>           Stacked pull requests and guided diff review
   work <create|list|update|...>       Native local-first work items for the issue -> PR loop
   merge check --pr <number> [options] Deterministic merge gate for agent-authored PRs
+  loop <plan|tick|start|stop|...>     Autonomous Build -> Test -> Auto-Merge pipeline
   audit-codebase [options]            Read-only audit sub-agent per top-level directory
 
 Control:

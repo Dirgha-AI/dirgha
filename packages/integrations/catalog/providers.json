@@ -1563,6 +1563,176 @@
           }
         }
       ]
+    },
+    {
+      "id": "instabox",
+      "name": "InstaBox",
+      "category": "compute",
+      "description": "Cloud Linux sandboxes for heavy processing: create a machine, run a command, pause or delete it.",
+      "apiBase": "https://api.instabox.sh",
+      "auth": {
+        "scheme": "api_key_header",
+        "header": "X-API-Key",
+        "scopes": [
+          "machines:read",
+          "machines:write"
+        ]
+      },
+      "tools": [
+        {
+          "id": "machines.list",
+          "name": "List machines",
+          "description": "List InstaBox machines in the workspace with their state and spec.",
+          "access": "read",
+          "method": "GET",
+          "path": "/v1/machines",
+          "parameters": {}
+        },
+        {
+          "id": "machines.get",
+          "name": "Get machine",
+          "description": "Read one machine's state, spec and runtime.",
+          "access": "read",
+          "method": "GET",
+          "path": "/v1/machines/{id}",
+          "parameters": {
+            "pathParams": {
+              "id": "string"
+            }
+          }
+        },
+        {
+          "id": "usage.get",
+          "name": "Get usage",
+          "description": "Read workspace usage, limits and allowed machine sizes.",
+          "access": "read",
+          "method": "GET",
+          "path": "/v1/usage",
+          "parameters": {}
+        },
+        {
+          "id": "machines.create",
+          "name": "Create machine",
+          "description": "Create a Linux machine for heavy processing. Write: requires approval.",
+          "access": "write",
+          "method": "POST",
+          "path": "/v1/machines",
+          "headers": {
+            "Idempotency-Key": "$uuid"
+          },
+          "parameters": {
+            "body": {
+              "name": "string",
+              "templateId": "string",
+              "vcpus": "number",
+              "memMiB": "number",
+              "metadata": "object"
+            }
+          }
+        },
+        {
+          "id": "machines.exec",
+          "name": "Run a command",
+          "description": "Run a shell command or argv in a machine and return stdout, stderr and exit code. Write: requires approval.",
+          "access": "write",
+          "method": "POST",
+          "path": "/v1/machines/{id}/exec",
+          "timeoutMs": 630000,
+          "parameters": {
+            "pathParams": {
+              "id": "string"
+            },
+            "body": {
+              "cmd": "string (shell string, bash -lc)",
+              "argv": "string[] (program and arguments, no shell)",
+              "cwd": "string",
+              "envs": "object",
+              "timeoutSeconds": "number (1-600)"
+            }
+          }
+        },
+        {
+          "id": "machines.suspend",
+          "name": "Pause machine",
+          "description": "Pause a machine, keeping memory and processes. Write: requires approval.",
+          "access": "write",
+          "method": "POST",
+          "path": "/v1/machines/{id}/suspend",
+          "headers": {
+            "Idempotency-Key": "$uuid"
+          },
+          "parameters": {
+            "pathParams": {
+              "id": "string"
+            }
+          }
+        },
+        {
+          "id": "machines.resume",
+          "name": "Resume machine",
+          "description": "Resume a paused machine where it left off. Write: requires approval.",
+          "access": "write",
+          "method": "POST",
+          "path": "/v1/machines/{id}/resume",
+          "headers": {
+            "Idempotency-Key": "$uuid"
+          },
+          "parameters": {
+            "pathParams": {
+              "id": "string"
+            }
+          }
+        },
+        {
+          "id": "machines.stop",
+          "name": "Stop machine",
+          "description": "Stop a machine; files stay, processes end. Write: requires approval.",
+          "access": "write",
+          "method": "POST",
+          "path": "/v1/machines/{id}/stop",
+          "headers": {
+            "Idempotency-Key": "$uuid"
+          },
+          "parameters": {
+            "pathParams": {
+              "id": "string"
+            }
+          }
+        },
+        {
+          "id": "machines.start",
+          "name": "Start machine",
+          "description": "Start a stopped machine. Write: requires approval.",
+          "access": "write",
+          "method": "POST",
+          "path": "/v1/machines/{id}/start",
+          "headers": {
+            "Idempotency-Key": "$uuid"
+          },
+          "parameters": {
+            "pathParams": {
+              "id": "string"
+            }
+          }
+        },
+        {
+          "id": "machines.delete",
+          "name": "Delete machine",
+          "description": "Delete a machine and its disks. Write: requires approval.",
+          "access": "write",
+          "method": "DELETE",
+          "path": "/v1/machines/{id}",
+          "headers": {
+            "Idempotency-Key": "$uuid",
+            "X-Confirm-Delete": "{id}"
+          },
+          "parameters": {
+            "pathParams": {
+              "id": "string"
+            }
+          }
+        }
+      ]
     }
   ]
 }
