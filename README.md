@@ -122,20 +122,23 @@ Each decision lands in a receipt: `dirgha.receipt/v1`, Ed25519 over a canonical 
 
 Dirgha is one product built from modules. Some ship inside this binary and some install from their own repository; all of them are governed by the same gate and write the same receipt format. `dirgha modules` lists what is present on a machine, with versions and licences. The canonical map is [`docs/MODULES.md`](docs/MODULES.md), backed by `modules.manifest.json`; the release train is in [`docs/RELEASES.md`](docs/RELEASES.md).
 
+<!-- modules:start -->
 | Module | Job | Ships |
 |---|---|---|
-| **Dirgha** (this repository) | Coding agent, loopback gateway, digest-bound approvals, signed receipts, desktop client, self-hosted control plane | Built in |
-| **Dirgha Receipts** | One signed envelope format, hash chain, Merkle checkpoints, offline verifier | Built in |
-| **Dirgha Avatars** | Teammates with versioned instructions, scoped memory, teams, registered computers and cost ledgers | Built in |
-| **Dirgha Lab** (`@dirgha/lab-sdk`, `dirgha lab`) | Offline protocol compile, simulate and verify, protocol packs, driver certification | Built in, foundation |
-| **Dirgha Guard** ([`lokahi`](https://github.com/Dirgha-AI/lokahi)) | Deterministic allow, clamp or refuse for MCP tools and robot actions | Bundled |
-| **Dirgha Scan** ([`arniko`](https://github.com/Dirgha-AI/arniko)) | Pre-release scanning of code, IaC, containers and supply chain | Separate |
-| **Dirgha Pay** ([`abundance`](https://github.com/Dirgha-AI/abundance)) | Spend caps, dual-signed approvals, escrow settlement | Separate, preview |
-| **Dirgha Witness** ([`Hetu`](https://github.com/Dirgha-AI/Hetu)) | Adjudicates signed execution receipts against deterministic policy | Separate |
-| **Dirgha Mail** ([`machine-mail`](https://github.com/Dirgha-AI/machine-mail)) | Inboxes for agents with `did:key` identity and a gate before mail reaches a model | Separate, research preview |
-| **Dirgha Computer Use** ([`savvy`](https://github.com/Dirgha-AI/savvy)) | Screen-and-input control for agents, off by default and gated by approvals | Separate, alpha |
-| **Dirgha Health** ([`sancho`](https://github.com/Dirgha-AI/sancho)) | Clinical intake with fixed urgent-safety checks and a signed record | Separate, prototype |
-| **Dirgha Science** ([`science`](https://github.com/Dirgha-AI/science)) | Sealed evaluators and run records others can check without trusting the runner | Separate |
+| **Dirgha** (this repository) | The computer: CLI, desktop, web console, mobile, runner, sandbox, skills, MCP and gateway | Built in |
+| **Dirgha Avatars** | Governed teammates, teams, relays, budgets, memory and computers | Built in |
+| **Dirgha Guard** ([`lokahi`](https://github.com/Dirgha-AI/lokahi)) | Deterministic policy engine, MCP pre-flight gate, consent quorum and decision ledger | Bundled |
+| **Dirgha Witness** ([`hetu`](https://github.com/Dirgha-AI/hetu)) | Checkpoints, witness quorum, deterministic adjudication and settlement anchors | Separate |
+| **Dirgha Receipts** | Canonical dirgha.receipt/v1 format, hash chain, Merkle checkpoints and offline verifier | Built in |
+| **Dirgha Jobs** | Canonical dirgha.job.v1 work protocol, GPU adapter, public/private projections, job receipts and the jobs/wallet/market/receipts CLI | Built in |
+| **Dirgha Pay** ([`abundance`](https://github.com/Dirgha-AI/abundance)) | Spend authority: budgeted wallets, caps, dual-signature escrow and payment rails | Separate |
+| **Dirgha Mail** ([`machine-mail`](https://github.com/Dirgha-AI/machine-mail)) | Sovereign mail for agents, robots, phones and machines (postboxd/MIMP, SMTP/IMAP/JMAP/MCP, Nostr) | Separate |
+| **Dirgha Scan** ([`arniko`](https://github.com/Dirgha-AI/arniko)) | Security scanning, reachability, SARIF and SBOM/VEX | Separate |
+| **Dirgha Computer Use** ([`savvy`](https://github.com/Dirgha-AI/savvy)) | Voice-first computer-use layer, MCP server, identity gate and receipts | Separate |
+| **Dirgha Health** ([`sancho`](https://github.com/Dirgha-AI/sancho)) | Offline-first clinical intake: safety screen, signed records and FHIR export (vertical showcase) | Separate |
+| **Dirgha Science** ([`science`](https://github.com/Dirgha-AI/science)) | Verifiable research and optimization run recording (vertical showcase) | Separate |
+| **Dirgha Lab** | Lab protocol toolchain: compile, simulate, verify, optimize, bench, packs, fleet, console and SDK | Built in |
+<!-- modules:end -->
 
 The gate also ships inside `@dirgha/code` at [`src/sdk`](src/sdk) as `DirghaGate`, `DirghaStreamGuard` and adapters for Vercel AI and MCP, so an agent you already run can call it without installing anything else.
 

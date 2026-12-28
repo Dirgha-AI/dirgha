@@ -1,5 +1,9 @@
 # Dirgha modules
 
+> Every agent action gets a rule, an owner, and a receipt.
+
+security, control and payment infrastructure for enterprise agents and robots.
+
 **Dirgha** is the single product name. Every other product is a module of
 Dirgha; its repository name remains as the implementation alias for provenance
 and community continuity.
@@ -31,10 +35,10 @@ cross-checks recorded versions against this repository.
 
 Status values:
 
-- **built-in** — implemented and shipped inside `@dirgha/code`.
-- **bundled** — an upstream module artifact is pinned and shipped inside
+- **built-in**: implemented and shipped inside `@dirgha/code`.
+- **bundled**: an upstream module artifact is pinned and shipped inside
   `@dirgha/code` while the standalone repository continues separately.
-- **separate** — installed independently from its repository or package; Dirgha
+- **separate**: installed independently from its repository or package; Dirgha
   does not auto-install or start it.
 
 `unknown` means no version is verified in this repository; the manifest records

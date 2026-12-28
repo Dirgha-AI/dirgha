@@ -166,6 +166,12 @@ jobs:
         run: node scripts/check-public-docs.mjs
       - name: Vulnerability response window
         run: node scripts/check-vuln-window.mjs
+      - name: Docs truth and freeze gate (banned words, em dash, category, one-liner, inline metrics)
+        run: node scripts/docs-freeze-gate.mjs --repo . --name dirgha
+      - name: Docs freeze gate tests
+        run: node --test scripts/__tests__/docs-freeze-gate.test.mjs
+      - name: Benchmark release tests
+        run: node --test scripts/__tests__/benchmark-release.test.mjs
       - name: Docs and freeze gates
         run: npm run docs:gates
 
