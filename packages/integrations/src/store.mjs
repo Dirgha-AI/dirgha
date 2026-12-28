@@ -10,8 +10,9 @@ import { buildEntry, sha256, canonical } from './audit.mjs';
  * holds AES-GCM ciphertext bound to `providerId:connectionId`. The store is
  * a single JSON document written atomically (tmp + rename). That is a
  * deliberate v0 choice: auditable, backup-friendly, zero dependencies. The
- * interface (create/get/list/revoke/appendAudit) is the seam where a real
- * deployment swaps in SQLite/Postgres without touching callers.
+ * interface (create/get/list/revoke/appendAudit) is the seam where a future
+ * storage adapter can be added without touching callers; no Postgres adapter
+ * exists today.
  *
  * Pass `file: null` for a purely in-memory store (tests, MCP stdio demos).
  */

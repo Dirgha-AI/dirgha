@@ -131,16 +131,18 @@ auditor can check offline.
 |---|---|---|
 | Local single host | The default. CLI, TUI, desktop and control plane on one machine, state in `~/.dirgha` and one SQLite file | The only supported shape for the pilot scope |
 | Container image | `deploy/Dockerfile`: pinned distroless Node 22, uid `65532`, one writable volume at `/data`, read-only root; `DIRGHA_REQUIRE_DEPLOY_ENV=1` exits `78` naming a missing variable instead of failing on the first request | One container, one writer |
-| Helm | `deploy/helm/dirgha`: non-root, read-only root, capabilities dropped, probes on `/api/health`, NetworkPolicy, org policy lock mountable at `/etc/dirgha/policy.json` | Default `replicaCount: 1` |
+| Helm | `deploy/helm/dirgha`: non-root, read-only root, capabilities dropped, probes on `/api/health`, NetworkPolicy, org policy lock mountable at `/etc/dirgha/policy.json` | One replica on SQLite; `replicaCount > 1`, `database.type: postgres` and `hpa.maxReplicas > 1` are rejected at render time |
 | Cloud templates | `deploy/aws`, `deploy/azure`, `deploy/gcp` — the same image digest in all three, secret store and durable volume supplied per platform | One task or one Cloud Run instance (`maxScale: 1`) |
 
 **There is no HA claim.** `docs/KNOWN-LIMITS.md` states it plainly: one host, no
-failover claim, no multi-tenant isolation proof beyond local tests. The Helm
-enterprise overlay ships `replicaCount: 3` and a Postgres DSN reference, but the
-server's store is SQLite through `node:sqlite` and the code has no Postgres
-driver, so reading that overlay as a high-availability deployment would be
-reading it wrong. Multiple writers against one SQLite file is a corruption
-path, not a scale-out plan; anything larger needs a design pass first.
+failover claim, no multi-tenant isolation proof beyond local tests. The server's
+store is SQLite through `node:sqlite` and the code has no Postgres driver. The
+Helm chart runs one replica and rejects `replicaCount > 1`, `database.type:
+postgres` and `hpa.maxReplicas > 1` at render time; the enterprise overlay is a
+non-HA overlay (OIDC/SCIM secret references, stricter egress, ServiceMonitor,
+org policy lock). Multiple writers against one SQLite file is a corruption
+path, not a scale-out plan; anything larger needs the Postgres HA design
+(`docs/design/store-ha-design.md`, proposed and not implemented).
 
 ## Where to change what
 

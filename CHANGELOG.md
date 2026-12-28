@@ -54,6 +54,8 @@
   `docs/trust/*.md`, `docs/RELEASES.md`, `docs/privacy/DATA-RESIDENCY.md`,
   `README.md`, `SECURITY.md`.
 
+- **Drift gate workflow.** `.github/workflows/drift-gate.yml` calls the org-wide reusable gate (`Dirgha-AI/.github/.github/workflows/drift-gate.yml`, pinned to a commit SHA) on every pull request and push to `main`; it fails on version, manifest, naming and doc drift for this repository.
+
 ### Changed
 
 - **Security pack re-reviewed at 2.2.8; orphan docs pruned to zero.**
@@ -66,6 +68,38 @@
   records, policies, guides and design notes with a reason, and the orphan
   budget is now 0 (was 127; 121 orphans).
   Tests: `scripts/__tests__/release-truth.test.mjs`.
+- **Postgres and HA claims removed; the Helm enterprise overlay is explicitly
+  non-HA and the chart rejects fake HA values at render time.**
+  The control plane store is SQLite through `node:sqlite` with one active
+  writer and no Postgres driver (ADR 0001). `deploy/helm/dirgha/values-enterprise.yaml`
+  no longer claims "HA replicas on Postgres": it runs one replica on SQLite,
+  disables HPA and PDB, drops the Postgres DSN reference and the
+  database-tier egress rule, and keeps the OIDC/SCIM secret references,
+  stricter egress and ServiceMonitor. `templates/deployment.yaml` now fails
+  the render when `database.type` is not `sqlite`, `replicaCount > 1`, or
+  `hpa.enabled` with `minReplicas > 1` or `maxReplicas > 1`; `NOTES.txt`,
+  `values.yaml`, `deploy/README.md`, `deploy/helm/dirgha/README.md`,
+  `deploy/compose/README.md` and `docs/ENTERPRISE_STACK.md` describe the
+  single-writer shape. The security questionnaire, SOC 2 gap, architecture,
+  overview, diagrams, outbox and runner-sandbox docs and code comments now
+  describe the same truth, and the P2 design note
+  (`docs/design/store-ha-design.md`) records the Postgres driver, migrations,
+  leader election/failover, tenant isolation, PITR and chaos/load plan with
+  acceptance criteria (3-replica failover <30 s, cross-tenant 0 leaks,
+  RTO ≤ 30 m / RPO ≤ 5 m proposed) — not implemented. A new CI guard,
+  `scripts/check-store-claims.mjs` (wired into `docs:gates` and the
+  `Docs truth and freeze gates` job), fails on any Postgres or HA claim while
+  no Postgres driver exists; `docs/store-claims-allowlist.json` lists the ten
+  honest mentions the heuristic cannot classify. Tests:
+  `scripts/store-claims.test.mjs` (13 tests: planted claims, review probes,
+  negations, wrapped lines, allowlist expiry/staleness/wildcard, proposed-design
+  marker, driver detection, post-driver HA evidence, CLI exit codes, this
+  repository) and `test/helm-deploy.test.ts` (non-HA overlay, render-time
+  guards). Docs: `docs/design/store-ha-design.md`, `docs/ARCHITECTURE.md`,
+  `docs/security/{OVERVIEW,SOC2-GAP,SECURITY-QUESTIONNAIRE,QUESTIONNAIRE}.md`,
+  `docs/architecture/{DIAGRAMS,OUTBOX-IDEMPOTENCY,RUNNER-SANDBOX}.md`,
+  `docs/trust/CSA-STAR-L1.md`, `docs/product/{01-WHAT-DIRGHA-IS-NOW,AGENT-GUIDE}.md`,
+  `README.md`, `deploy/README.md`, `deploy/helm/dirgha/README.md`.
 - **`dirgha doctor` now prints one plain verdict and four lines a person can act on.**
   On a terminal the summary opens with `Ready`, `Ready, with N thing(s) to fix`
   or `Not ready` and one sentence saying what it means, then groups what
@@ -319,6 +353,29 @@
   Tests: `src/import/__tests__/config.test.ts`,
   `src/cli/subcommands/__tests__/import-config.test.ts`; docs in
   `docs/import-config.md`.
+- **HTTP/webhook lifecycle hooks and `dirgha hooks`.**
+  `src/hooks/lifecycle.ts` adds an `http` hook transport alongside command
+  hooks: `{ "type": "http", "url": "https://…" }` (or `{ "url": "…" }`) POSTs
+  the same JSON event payload to an absolute http(s) URL with a bounded
+  timeout, optional `headers`, and an optional HMAC-SHA256 `secret` sent as
+  `X-Dirgha-Signature: sha256=<hex>`. A 2xx JSON body may veto with
+  `{ "block": true, "reason": "…" }` or `{ "decision": "block", "reason": "…" }`;
+  a non-2xx status, timeout (exit 124), network error (exit 127) or invalid
+  URL is a failure under the existing deterministic failure policy (strict
+  profiles still fail closed). Redirects are not followed, URLs with embedded
+  credentials are rejected, header names/values that could inject headers are
+  dropped, and audit entries record `transport`, `url` and `statusCode` with
+  query strings and fragments redacted (the display command, audit `url` and
+  dry-run request all use the same redaction, including for invalid URLs).
+  Response bodies are read through a bounded stream and stop at 64 KiB.
+  `dirgha hooks list` shows configured hooks with secrets and query strings
+  hidden; `dirgha hooks test <event> [--payload=<json>] [--tool=<name>]
+  [--dry-run] [--json]` runs the matching hooks or, with `--dry-run`, prints
+  the exact request (credential-like headers and the signature redacted) or
+  command argv without sending or running anything. Tests:
+  `src/hooks/__tests__/http-hooks.test.ts`,
+  `src/cli/subcommands/__tests__/hooks.test.ts`; docs in
+  `docs/CLI-HOOKS-HEADLESS.md`.
 
 - **Voice engine ported from Sancho into the CLI (`dirgha voice` and `/voice`).**
   `src/voice/` now carries a provider catalogue, fallback chain, streaming
