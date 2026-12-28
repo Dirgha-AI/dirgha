@@ -90,6 +90,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "no-mcp",
   // dirgha models route: restrict to providers whose key is set.
   "configured-only",
+  "user",
   "verify",]);
 
 /**
@@ -172,6 +173,7 @@ const VALUE_FLAGS = new Set<string>([
   "gate",
   "from-ahimsa",
   "gateway",
+  "home",
   "host",
   "id",
   "input",
@@ -216,6 +218,7 @@ const VALUE_FLAGS = new Set<string>([
   "output-format",
   "format",
   "path",
+  "payload",
   "policy",
   "policy-version",
   "port",
