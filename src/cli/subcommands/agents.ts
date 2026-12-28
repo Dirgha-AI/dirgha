@@ -1,6 +1,7 @@
 /**
  * `dirgha agents` — inspect custom agent definitions and background runs.
  *
+ *   dirgha agents view [--active] [--json]  Unified board: runs, agents, commands
  *   dirgha agents status [--json]    Background run dashboard
  *   dirgha agents list [--json]      Markdown-defined agents (project + user)
  *   dirgha agents commands [--json]  Markdown/TOML-defined slash commands
@@ -26,6 +27,11 @@ import {
   FileDashboardStore,
   renderAgentDashboard,
 } from "../../agents/background.js";
+import {
+  agentBoardJson,
+  buildAgentBoard,
+  renderAgentBoard,
+} from "../../agents/board.js";
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
@@ -35,6 +41,7 @@ function printHelp(): void {
     `dirgha agents — custom agent definitions and background runs
 
 Usage:
+  dirgha agents view [--active] [--json]  Unified board: runs, agents, commands
   dirgha agents status [--json]     Background run dashboard
   dirgha agents list [--json]       Custom agents from .dirgha/agents
   dirgha agents commands [--json]   Custom commands from .dirgha/commands
@@ -63,6 +70,19 @@ export async function runAgents(argv: string[], ctx?: SubcommandCtx): Promise<nu
   const json = parsed.flags.json === true;
 
   switch (action) {
+    case "view": {
+      const board = await buildAgentBoard({
+        cwd,
+        knownTools: knownToolNames(),
+        activeOnly: parsed.flags.active === true,
+      });
+      if (json) {
+        stdout.write(`${JSON.stringify(agentBoardJson(board), null, 2)}\n`);
+      } else {
+        stdout.write(`${renderAgentBoard(board)}\n`);
+      }
+      return board.errors.length > 0 ? EXIT_FAILED : EXIT_OK;
+    }
     case "status": {
       const records = new FileDashboardStore().load();
       if (json) {

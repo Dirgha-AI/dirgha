@@ -370,6 +370,22 @@
 
 ### Added
 
+- **Unified agent board: `dirgha agents view [--active] [--json]`.**
+  `src/agents/board.ts` builds one read-only snapshot of the background-run
+  dashboard (`~/.dirgha/agents/runs.json`), the custom agent definitions
+  (`.dirgha/agents` and `~/.dirgha/agents`) and the custom commands
+  (`.dirgha/commands` and `~/.dirgha/commands`), with counts for running,
+  queued, done, failed and canceled runs plus definition errors. The text
+  board shows the summary line, the run table with each run's task, each
+  agent's effective tools and each command's arguments; `--active` limits
+  the runs list to queued/running/stop-requested while counts still cover
+  every persisted run; `--json` returns
+  `{ counts, runs, agents, commands, errors }`. Effective tools resolve
+  against the built-in tool registry when no list is passed, and `view`
+  exits 1 when a definition error is reported. Read-only: it never starts
+  or stops a run. Tests: `src/agents/__tests__/board.test.ts`,
+  `src/cli/subcommands/__tests__/agents-view.test.ts`; docs in
+  `docs/agents/custom-agents.md`.
 - **Issue to PR: `dirgha pr from-issue <n>` drafts a branch and PR body from an issue.**
   `src/pr/issue.ts` reads an issue with
   `gh issue view <n> --json number,title,body,labels,url,author,state` or from
