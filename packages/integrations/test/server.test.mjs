@@ -26,9 +26,9 @@ describe('http server', () => {
   test('health and providers are public', async () => {
     const health = await (await fetch(`${base}/health`)).json();
     assert.equal(health.ok, true);
-    assert.equal(health.providers, 19);
+    assert.equal(health.providers, 20);
     const providers = await (await fetch(`${base}/providers`)).json();
-    assert.equal(providers.providers.length, 19);
+    assert.equal(providers.providers.length, 20);
   });
 
   test('protected routes reject missing and wrong tokens', async () => {

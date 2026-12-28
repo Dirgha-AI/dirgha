@@ -18,3 +18,4 @@ gitlab,GitLab,developer,bearer,yes,11,7,4,0,https://gitlab.com/api/v4
 jira,Jira,developer,bearer,yes,6,3,3,0,https://api.atlassian.com
 datadog,Datadog,observability,api_key_header,no,6,4,2,0,https://api.datadoghq.com
 grafana,Grafana,observability,bearer,no,6,4,2,0,https://grafana.example.com
+instabox,InstaBox,compute,api_key_header,no,10,3,7,0,https://api.instabox.sh

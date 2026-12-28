@@ -4,6 +4,18 @@
 
 ### Added
 
+- **Integrations: InstaBox compute sandbox provider for heavy processing.**
+  `packages/integrations/catalog/providers.json` gains the `instabox` provider
+  (`https://api.instabox.sh`, `X-API-Key` auth): read tools `machines.list`,
+  `machines.get`, `usage.get`; approval-gated write tools `machines.create`,
+  `machines.exec`, `machines.suspend`, `machines.resume`, `machines.stop`,
+  `machines.start`, `machines.delete`. The gateway now supports declarative
+  per-tool request headers (`tool.headers`): `$uuid` mints a fresh
+  `Idempotency-Key` per lifecycle call and `{id}` echoes the machine id in
+  `X-Confirm-Delete` on delete; catalog validation rejects malformed header
+  names or empty values. Catalog matrix and `integrations.csv` regenerated
+  (20 providers, 96 tools). Tests: `packages/integrations/test/instabox.test.mjs`,
+  updated catalog/server/CLI count assertions.
 - **Control plane: SIEM export and per-workspace TTL retention/purge
   (ENT-INTEGRATIONS).**
   - **SIEM export** (`packages/control-plane/src/siem/`): one sink per workspace

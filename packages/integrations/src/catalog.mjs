@@ -62,6 +62,19 @@ export function validateCatalog(catalog) {
       if (!String(tool.path ?? '').startsWith('/')) {
         throw new CatalogError(`${provider.id}.${tool.id}: path must start with /`);
       }
+      if (tool.headers !== undefined) {
+        if (!tool.headers || typeof tool.headers !== 'object' || Array.isArray(tool.headers)) {
+          throw new CatalogError(`${provider.id}.${tool.id}: headers must be an object of header name to value`);
+        }
+        for (const [name, value] of Object.entries(tool.headers)) {
+          if (!/^[A-Za-z0-9-]+$/.test(name)) {
+            throw new CatalogError(`${provider.id}.${tool.id}: invalid header name ${name}`);
+          }
+          if (typeof value !== 'string' || value.length === 0) {
+            throw new CatalogError(`${provider.id}.${tool.id}: header ${name} must be a non-empty string`);
+          }
+        }
+      }
       if (tool.access === 'write' && !/requires approval/i.test(tool.description)) {
         throw new CatalogError(`${provider.id}.${tool.id}: write tools must flag that they require approval`);
       }

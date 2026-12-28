@@ -6,8 +6,33 @@ import { DEFAULT_CATALOG } from '../src/runtime.mjs';
 describe('catalog', () => {
   test('tier-0 catalog loads and validates', async () => {
     const catalog = createCatalogIndex(await loadCatalog(DEFAULT_CATALOG));
-    assert.equal(catalog.providers.length, 19);
+    assert.equal(catalog.providers.length, 20);
     assert.ok(catalog.toolCount() >= 50, `expected >=50 tools, got ${catalog.toolCount()}`);
+  });
+
+  test('instabox provider exposes sandbox lifecycle tools with approval-gated writes', async () => {
+    const catalog = createCatalogIndex(await loadCatalog(DEFAULT_CATALOG));
+    const provider = catalog.getProvider('instabox');
+    assert.equal(provider.apiBase, 'https://api.instabox.sh');
+    assert.equal(provider.auth.scheme, 'api_key_header');
+    assert.equal(provider.auth.header, 'X-API-Key');
+    const exec = provider.tools.find((t) => t.id === 'machines.exec');
+    assert.equal(exec.access, 'write');
+    assert.match(exec.description, /requires approval/i);
+    assert.equal(provider.tools.find((t) => t.id === 'machines.list').access, 'read');
+    const results = catalog.searchTools('heavy processing sandbox');
+    assert.ok(results.some((r) => r.providerId === 'instabox'));
+  });
+
+  test('validation rejects malformed per-tool headers', async () => {
+    const good = await loadCatalog(DEFAULT_CATALOG);
+    const bad = structuredClone(good);
+    const instabox = bad.providers.find((p) => p.id === 'instabox');
+    instabox.tools[0].headers = { 'Bad Header': '$uuid' };
+    assert.throws(() => validateCatalog(bad), /invalid header name/);
+    const empty = structuredClone(good);
+    empty.providers.find((p) => p.id === 'instabox').tools[0].headers = { 'Idempotency-Key': '' };
+    assert.throws(() => validateCatalog(empty), /non-empty string/);
   });
 
   test('validation rejects a duplicate tool id and a non-https base', async () => {
