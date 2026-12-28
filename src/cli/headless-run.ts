@@ -705,7 +705,7 @@ export async function runHeadless(
   // exit code or hang the run.
   await Promise.race([
     Promise.allSettled([...pendingWrites]),
-    new Promise((r) => setTimeout(r, 2000)),
+    new Promise((r) => setTimeout(r, 2000).unref()),
   ]);
   return exitCode;
 }
