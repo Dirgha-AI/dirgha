@@ -73,7 +73,7 @@ Persist the choice across sessions with `dirgha keys set DIRGHA_LOCAL_MODEL llam
 | Model | Size | Quality | Notes |
 |---|---|---|---|
 | `qwen2.5-coder:7b` | 4.7 GB | Strong | Coding-tuned; the standout small open-weight model for tool-use tasks. |
-| `llama3.2:3b` | 2.0 GB | Decent | Smallest model that still handles dirgha's tool-call format reliably. |
+| `llama3.2:3b` | 2.0 GB | Decent | Smallest model that still handles Dirgha's tool-call format reliably. |
 | `deepseek-coder:6.7b` | 3.8 GB | Strong | Excellent at code refactor + diff-style edits. |
 | `qwen2.5:14b` | 9.0 GB | Very strong | Closest small-model to frontier quality; needs 16GB RAM. |
 | `llama3.3:70b` | 42 GB | Frontier-adjacent | If you have a Mac Studio or a 4090. |
@@ -100,9 +100,9 @@ DIRGHA_MODEL=qwen2.5-coder dirgha
 
 ## Tool-use compatibility note
 
-Not every local model handles function calls / tool calls reliably. The good news: dirgha's tool dispatcher accepts both **structured tool_calls** (modern OpenAI-compatible) AND **JSON-in-content** fallback (parses tool calls written as JSON in the assistant text). So even a model that doesn't natively emit tool_calls can still drive dirgha's tools, just less consistently.
+Not every local model handles function calls / tool calls reliably. The good news: Dirgha's tool dispatcher accepts both **structured tool_calls** (modern OpenAI-compatible) AND **JSON-in-content** fallback (parses tool calls written as JSON in the assistant text). So even a model that doesn't natively emit tool_calls can still drive Dirgha's tools, just less consistently.
 
-Models verified to work well with dirgha's tool surface:
+Models verified to work well with Dirgha's tool surface:
 - `qwen2.5-coder:*` (any size)
 - `deepseek-coder:*`
 - `llama3.2:3b` (best of the small ones)

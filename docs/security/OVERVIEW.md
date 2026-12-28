@@ -8,7 +8,7 @@
 > audit opinion, or compliance claim of any kind.
 >
 > **Scope note.** This pack describes the repository at the current release
-> (`CHANGELOG.md`: `2.2.8`, 2026-12-21) and the documented surfaces in
+> (`CHANGELOG.md`: `2.2.9`, 2026-12-27) and the documented surfaces in
 > `docs/ARCHITECTURE.md`. Deployment-specific facts (region, sub-processors
 > enabled, retention choices) are chosen by the operator and are covered in
 > `docs/privacy/DATA-RESIDENCY.md` and `docs/deploy/env.md`.

@@ -376,6 +376,7 @@ dirgha receipt verify --in ledger.jsonl --checkpoint checkpoint.json --trust-sto
 dirgha receipt verify --in audit.ndjson --format jsonl
 dirgha receipt verify --in bundle.json --key public.pem
 cat receipt.json | dirgha receipt verify --in - --trust-store trust-store.json
+dirgha receipt verify --in receipt.json --key receipt.pub.pem   # a dirgha.lokahi-trace.v1 trace
 ```
 
 `--in -` reads the record from stdin; everything else is unchanged.
@@ -383,6 +384,19 @@ cat receipt.json | dirgha receipt verify --in - --trust-store trust-store.json
 Output is always JSON. A canonical receipt carries `kind`, `kind_known` and a
 kind-specific `kind_summary` (no secret material). Exit codes: `0` verified,
 `1` failed or `legacy-unchecked`, `2` usage error.
+
+### Trace documents (`dirgha.lokahi-trace.v1`)
+
+`dirgha demo --out <dir>` writes a signed `dirgha.lokahi-trace.v1` trace
+(`receipt.json`, plus a convenience copy of the public key in
+`receipt.pub.pem`). `dirgha receipt verify --in receipt.json --key receipt.pub.pem`
+verifies its hash chain and Ed25519 head signature offline with the same
+pinned-key rules as every other receipt:
+
+* verified: `{ "ok": true, "format": "lokahi-trace", "trust": "ed25519-verified", "state": "verified" }`, exit 0;
+* no `--key`: fails closed with `reason: "public_key_required"`, exit 1;
+* tampered trace: fails with `chain_broken_at_entry_N` (edited) or
+  `signature_invalid:…` (rehashed without the private key).
 
 ### Known canonical kinds
 

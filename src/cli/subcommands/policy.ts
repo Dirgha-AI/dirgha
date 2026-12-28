@@ -97,7 +97,7 @@ export const policySubcommand: Subcommand = {
       if (asJson) {
         stdout.write(JSON.stringify(resolution, null, 2) + "\n");
       } else {
-        stdout.write(`Dirgha 2.0 Governance Policy Status\n\n`);
+        stdout.write(`Dirgha Governance Policy Status\n\n`);
         stdout.write(`  Profile:     ${resolution.profile}${resolution.orgLocked ? " (ORG LOCKED)" : ""}\n`);
         stdout.write(`  Lokahi Gate: ${resolution.modules.lokahi.mode}${resolution.modules.lokahi.manifestPath ? ` (manifest: ${resolution.modules.lokahi.manifestPath})` : ""}\n`);
         stdout.write(`  Ed25519 Key: ${resolution.modules.lokahi.publicKeyPath ?? "not configured"}\n`);
@@ -187,7 +187,7 @@ export const policySubcommand: Subcommand = {
       const keyPath = typeof flags.key === "string" ? resolve(ctx.cwd, flags.key) : undefined;
       if (!target || !keyPath) {
         stderr.write("Usage: dirgha policy sign <manifest.json> --key=<private.pem> [--out=<file>]\n");
-        return 1;
+        return 2;
       }
       const inPath = resolve(ctx.cwd, target);
       if (!existsSync(inPath) || !existsSync(keyPath)) {
@@ -226,7 +226,7 @@ export const policySubcommand: Subcommand = {
       const pubPath = typeof flags.pubkey === "string" ? resolve(ctx.cwd, flags.pubkey) : undefined;
       if (!target || !pubPath) {
         stderr.write("Usage: dirgha policy verify <manifest.json> --pubkey=<public.pem> [--tool=<name>]\n");
-        return 1;
+        return 2;
       }
       const inPath = resolve(ctx.cwd, target);
       if (!existsSync(inPath) || !existsSync(pubPath)) {

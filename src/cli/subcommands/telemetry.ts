@@ -26,7 +26,6 @@ import { stdout } from "node:process";
 import { style, defaultTheme } from "../../tui/theme.js";
 
 const T = defaultTheme;
-const bold = (s: string): string => `\x1b[1m${s}\x1b[0m`;
 const ok = (s: string): string => style(T.success, s);
 const accent = (s: string): string => style(T.accent, s);
 const muted = (s: string): string => style(T.muted, s);
@@ -188,7 +187,7 @@ async function runStatus(): Promise<number> {
   const cfg = readTelemetryConfig();
   const gateway = resolveGatewayBase();
   const auditOn = auditSyncEnabledFor(gateway, cfg);
-  stdout.write(`${bold("Telemetry")}\n`);
+  stdout.write(`${accent("Telemetry")}\n`);
   stdout.write(
     `  state:      ${
       cfg.hardDisabled

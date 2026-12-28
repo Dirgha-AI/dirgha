@@ -2,7 +2,7 @@
 
 <!-- evidence: scripts/__tests__/trust-artifacts.test.mjs -->
 
-**Release pointer:** `CHANGELOG.md` 2.2.8 (2026-12-21).
+**Release pointer:** `CHANGELOG.md` 2.2.9 (2026-12-27).
 
 **Declared:** 2026-12-26. **Applies to:** the release workflow in
 [`.github/workflows/publish.yml`](../../.github/workflows/publish.yml) and the artefacts it

@@ -33,10 +33,10 @@ import {
   shippedModulesFile,
   shippedProfileFile,
   SHIPPED_PROFILES_DIR,
-  SHIPPED_RELEASE_PUBLIC_KEY,
+  SHIPPED_ARTIFACT_KEYRING,
 } from "../../stack/io.js";
 import { doctorStackStrict } from "../../stack/doctor.js";
-import { loadArtifactKey, loadArtifactKeyring } from "../../stack/artifacts.js";
+import { loadArtifactKeyring } from "../../stack/artifacts.js";
 import type { StackLockfile, StackManifest, StackModuleManifest } from "../../stack/types.js";
 
 const DIRGHA_DIR = join(homedir(), ".dirgha");
@@ -623,11 +623,20 @@ async function checkStackStrict(cwd: string): Promise<CheckResult[]> {
   }
   if (!keys && dirname(modulesPath) === SHIPPED_PROFILES_DIR) {
     const refs = new Set(
-      modules.map((m) => (m.artifact.signature ? m.artifact.signatureRef : undefined)).filter(Boolean),
+      modules
+        .map((m) => (m.artifact.signature ? m.artifact.signatureRef : undefined))
+        .filter((ref): ref is string => typeof ref === "string"),
     );
-    if (refs.size === 1) {
+    if (refs.size > 0) {
       try {
-        keys = { [refs.values().next().value as string]: await loadArtifactKey(SHIPPED_RELEASE_PUBLIC_KEY) };
+        const keyring = await loadArtifactKeyring(SHIPPED_ARTIFACT_KEYRING);
+        const shipped: Record<string, string> = {};
+        for (const ref of refs) {
+          const key = keyring[ref];
+          if (!key) throw new Error(`missing shipped key for ${ref}`);
+          shipped[ref] = key;
+        }
+        keys = shipped;
       } catch {
         keys = undefined;
       }

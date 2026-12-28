@@ -155,6 +155,8 @@ const VALUE_FLAGS = new Set<string>([
   "status",
   "ask-timeout",
   "base",
+  "branch",
+  "issue-file",
   "budget-usd",
   "bundle-id",
   "color",
