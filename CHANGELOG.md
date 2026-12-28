@@ -4,6 +4,15 @@
 
 ### Added
 
+- **CLI: seven-group `--help` index.** `dirgha --help` now opens with the
+  first-run path (`Start here: dirgha init → dirgha login → dirgha models
+  default <id> → dirgha status → dirgha chat`) and lists every subcommand
+  under seven task-oriented groups — `Work`, `Control`, `Automation`,
+  `Connect`, `Evidence`, `Diagnostics`, `Reference` — instead of one flat
+  list. Commands, flags and descriptions are unchanged; `docs/CLI-REFERENCE.md`
+  is regenerated from the same `CLI_HELP` string and shell completion still
+  covers every verb.
+
 - **Control plane: SIEM export and per-workspace TTL retention/purge
   (ENT-INTEGRATIONS).**
   - **SIEM export** (`packages/control-plane/src/siem/`): one sink per workspace
