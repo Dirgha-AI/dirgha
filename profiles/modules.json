@@ -21,7 +21,8 @@
     "platforms": ["linux-x64", "macos-arm64", "windows-x64"],
     "artifact": {
       "digest": "sha256:acc812197b91082514209cbc996757ef91645a7db1151f696e4964cd82d1afae",
-      "signatureRef": "arniko-release-unassigned"
+      "signatureRef": "arniko-release-2026-12",
+      "signature": "9jOTbQNa7mDbDzOeLTkYMNCHlT_OsKjmKe16Apa1odnCwQ_2OOY3OipghQVQh4BscI0pSAywSzYDgGAf9y-vAQ"
     },
     "source": { "repository": "arniko" }
   }
