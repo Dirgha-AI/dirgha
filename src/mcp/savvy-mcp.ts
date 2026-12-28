@@ -26,7 +26,7 @@ export interface SavvyDetection {
   installed: boolean;
   /** Absolute path to the detected executable, or null when missing. */
   command: string | null;
-  source: "env" | "path" | null;
+  source: "env" | "config" | "path" | null;
 }
 
 export interface SavvyDetectionOptions {
@@ -34,6 +34,8 @@ export interface SavvyDetectionOptions {
   env?: Record<string, string | undefined>;
   /** Injectable platform for tests (defaults to process.platform). */
   platform?: NodeJS.Platform;
+  /** Config file to read `savvy.bin` from (defaults to ~/.dirgha/config.json). */
+  configPath?: string;
 }
 
 /** Path of the user-level CLI config that holds the Savvy preference. */
@@ -54,12 +56,35 @@ function isExecutableFile(path: string, platform: NodeJS.Platform): boolean {
 }
 
 /**
+ * Read the recorded `savvy.bin` executable path from `~/.dirgha/config.json`.
+ * Missing, unreadable, malformed or non-string values mean no recorded path.
+ */
+export function readSavvyBin(configPath: string = savvyConfigPath()): string | null {
+  try {
+    if (!existsSync(configPath)) return null;
+    const parsed: unknown = JSON.parse(readFileSync(configPath, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const savvy = (parsed as Record<string, unknown>).savvy;
+    if (!savvy || typeof savvy !== "object" || Array.isArray(savvy)) {
+      return null;
+    }
+    const bin = (savvy as Record<string, unknown>).bin;
+    return typeof bin === "string" && bin.trim() !== "" ? bin.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Locate the Savvy executable without executing anything.
  *
  * `SAVVY_BIN` is an authoritative override: when set, only that path is
  * checked (a broken override reports "not installed" rather than silently
- * falling back to a different binary). Otherwise PATH is scanned for
- * `savvy` (and `savvy.exe` on Windows).
+ * falling back to a different binary). Otherwise a `savvy.bin` path recorded
+ * by `dirgha computer setup` is used when it still points at an executable,
+ * then PATH is scanned for `savvy` (and `savvy.exe` on Windows).
  */
 export function detectSavvy(opts: SavvyDetectionOptions = {}): SavvyDetection {
   const env = opts.env ?? process.env;
@@ -70,6 +95,11 @@ export function detectSavvy(opts: SavvyDetectionOptions = {}): SavvyDetection {
     return isExecutableFile(override, platform)
       ? { installed: true, command: override, source: "env" }
       : { installed: false, command: null, source: null };
+  }
+
+  const recorded = readSavvyBin(opts.configPath);
+  if (recorded && isExecutableFile(recorded, platform)) {
+    return { installed: true, command: recorded, source: "config" };
   }
 
   const pathVar = env.PATH ?? env.Path ?? "";

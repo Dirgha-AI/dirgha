@@ -1,5 +1,7 @@
 # Typed workflows and versioned checkpoints
 
+<!-- evidence: src/context/__tests__/workspace-checkpoints.test.ts src/context/__tests__/workflow-prompt.test.ts -->
+
 This slice defines a typed workflow/step contract (`src/workflow/`) and a
 versioned, checksummed checkpoint envelope. It is the foundation for resumable
 long-horizon runs; it does not add durable waits, signals or timers.

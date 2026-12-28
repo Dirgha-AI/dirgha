@@ -7,7 +7,9 @@ import {
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
+import { connectionErrorText } from "../../app/errorText";
 import type {
+  ConnectionInfo,
   ProviderTestResult,
   ProviderVerificationStage,
 } from "../../generated/app-server";
@@ -16,6 +18,8 @@ import styles from "./ConnectionVerification.module.css";
 interface ConnectionVerificationProps {
   result: ProviderTestResult;
   compact?: boolean;
+  /** The connection being checked, for error copy that names it. */
+  connection?: ConnectionInfo | null;
 }
 
 const STAGE_LABELS: Record<ProviderVerificationStage["id"], string> = {
@@ -32,6 +36,7 @@ const STAGE_LABELS: Record<ProviderVerificationStage["id"], string> = {
 export function ConnectionVerification({
   result,
   compact = false,
+  connection = null,
 }: ConnectionVerificationProps) {
   const { t } = useTranslation();
   const label =
@@ -66,7 +71,19 @@ export function ConnectionVerification({
               <strong>
                 {t(`provider.verification.stage.${stage.id}`, STAGE_LABELS[stage.id])}
               </strong>
-              <small>{stage.detail}</small>
+              <small>
+                {stage.status === "failed"
+                  ? connectionErrorText(
+                      stage.detail,
+                      {
+                        label: connection?.label ?? null,
+                        apiBase: connection?.apiBase ?? null,
+                        local: connection?.local ?? false,
+                      },
+                      t,
+                    )
+                  : stage.detail}
+              </small>
             </span>
           </div>
         ))}

@@ -1,5 +1,7 @@
 # Desktop enterprise surfaces
 
+<!-- evidence: desktop/src/features/enterprise/EnterpriseSurfacesPage.test.tsx -->
+
 The desktop **Enterprise** page (`desktop/src/features/enterprise/`) is the
 workspace-administration surface: six read-only views over the Dirgha control
 plane, reached from the sidebar (`Enterprise`) or the command palette.

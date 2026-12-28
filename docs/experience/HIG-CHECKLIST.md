@@ -1,5 +1,7 @@
 # Platform-conventions (HIG) checklist
 
+<!-- evidence: desktop/src/styles/shell-states.test.ts desktop/src/styles/tokens.test.ts mobile/src/approvals/sheet-states.test.ts -->
+
 The desktop shell runs on Windows, macOS and Linux through Tauri v2. This file
 inventories the platform conventions a desktop app is usually held to, records
 what this repository actually proves for each one, and states plainly what has

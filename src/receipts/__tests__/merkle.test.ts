@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   EMPTY_ROOT,
   MerkleTree,
+  consistencyProofLength,
   leafHash,
   merkleRoot,
   nodeHash,
@@ -205,5 +206,54 @@ describe("RFC 6962 Merkle tree", () => {
     expect(verifyConsistency(0, 0, [], EMPTY_ROOT, EMPTY_ROOT)).toBe(true);
     expect(verifyConsistency(1, 1, [Buffer.alloc(32)], ROOTS[0]!, ROOTS[0]!)).toBe(false);
     expect(verifyInclusion(LEAVES[0]!, 0, 0, [], ROOTS[0]!)).toBe(false);
+  });
+
+  it("binds the claimed tree sizes to the canonical proof length", () => {
+    const leaves = Array.from({ length: 33 }, (_, index) => Buffer.from(`leaf-${index}`));
+    for (let n = 1; n <= 33; n += 1) {
+      const tree = new MerkleTree(leaves.slice(0, n));
+      for (let m = 1; m <= n; m += 1) {
+        const proof = tree.consistencyProof(m);
+        expect(proof.length).toBe(consistencyProofLength(m, n));
+        expect(
+          verifyConsistency(m, n, proof, new MerkleTree(leaves.slice(0, m)).root(), tree.root()),
+        ).toBe(true);
+      }
+    }
+    expect(consistencyProofLength(0, 0)).toBe(0);
+    expect(consistencyProofLength(5, 5)).toBe(0);
+    expect(() => consistencyProofLength(6, 5)).toThrow(RangeError);
+
+    // A proof whose length does not match the claimed sizes is rejected.
+    const tree5 = new MerkleTree(leaves.slice(0, 5));
+    const proof24 = new MerkleTree(leaves.slice(0, 4)).consistencyProof(2);
+    expect(proof24.length).toBe(1);
+    expect(consistencyProofLength(2, 5)).toBe(2);
+    expect(
+      verifyConsistency(
+        2,
+        5,
+        proof24,
+        new MerkleTree(leaves.slice(0, 2)).root(),
+        tree5.root(),
+      ),
+    ).toBe(false);
+  });
+
+  it("documents the shape collision: (5, 10) and (5, 11) share a proof shape", () => {
+    const leaves = Array.from({ length: 11 }, (_, index) => Buffer.from(`leaf-${index}`));
+    const tree = new MerkleTree(leaves);
+    const proof = tree.consistencyProof(5);
+    const root5 = new MerkleTree(leaves.slice(0, 5)).root();
+    const root10 = new MerkleTree(leaves.slice(0, 10)).root();
+    const root11 = tree.root();
+    expect(proof.length).toBe(consistencyProofLength(5, 10));
+    expect(proof.length).toBe(consistencyProofLength(5, 11));
+    // The proof authenticates the roots it was built for; the claimed size
+    // alone does not authenticate n when the shapes collide. Callers take n
+    // and the roots from a signed checkpoint (verifyConsistencyProofBundle).
+    expect(verifyConsistency(5, 11, proof, root5, root11)).toBe(true);
+    expect(verifyConsistency(5, 10, proof, root5, root10)).toBe(false);
+    expect(verifyConsistency(5, 10, proof, root5, root11)).toBe(true);
   });
 });

@@ -1,5 +1,7 @@
 # Governed AI teammates — the 10-minute hero path (UN10)
 
+<!-- evidence: scripts/hero-demo.test.mjs -->
+
 `npm run hero-demo` runs the hero wedge end to end from a **fresh temporary
 HOME and a fresh temporary git repository**, fully offline, with a
 deterministic scripted provider (no API keys, no network, no build step):

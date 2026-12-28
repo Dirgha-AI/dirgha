@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 242,
-    "riskyFlows": 129,
-    "dryRunCovered": 11,
-    "acceptedRisk": 118,
-    "acceptedRiskFromDefaults": 96,
+    "scannedFiles": 250,
+    "riskyFlows": 136,
+    "dryRunCovered": 12,
+    "acceptedRisk": 124,
+    "acceptedRiskFromDefaults": 102,
     "unclassified": 0
   },
   "flows": [
@@ -110,6 +110,19 @@
         "mutation"
       ],
       "entryPoint": "cluster.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:computer-setup",
+      "file": "src/cli/subcommands/computer-setup.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "computer-setup.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
@@ -392,6 +405,19 @@
       "classificationSource": "root-default"
     },
     {
+      "id": "cli:linear-agent",
+      "file": "src/cli/subcommands/linear-agent.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "linear-agent.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
       "id": "cli:login",
       "file": "src/cli/subcommands/login.ts",
       "riskCategories": [
@@ -424,6 +450,19 @@
         "mutation"
       ],
       "entryPoint": "lsp.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:merge",
+      "file": "src/cli/subcommands/merge.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "merge.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
@@ -476,6 +515,32 @@
         "mutation"
       ],
       "entryPoint": "policy.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:pr-fix",
+      "file": "src/cli/subcommands/pr-fix.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "pr-fix.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:pr-receipt",
+      "file": "src/cli/subcommands/pr-receipt.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "pr-receipt.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
@@ -810,6 +875,21 @@
         "flag": "dry-run",
         "guard": "NEEDS_APPROVAL",
         "test": "src/cli/subcommands/__tests__/wallet.test.ts"
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "cli:work",
+      "file": "src/cli/subcommands/work.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "dirgha work agent/start/link (dry-run by default; --apply executes)",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "apply",
+        "guard": "runWorkItemAgentSession",
+        "test": "src/work/__tests__/linear-like.test.ts"
       },
       "classificationSource": "registry-entry"
     },
@@ -1192,6 +1272,19 @@
         "network"
       ],
       "entryPoint": "index.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "integration:linear-agent",
+      "file": "src/integrations/linear-agent.ts",
+      "riskCategories": [
+        "network"
+      ],
+      "entryPoint": "linear-agent.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."

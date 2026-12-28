@@ -1,5 +1,7 @@
 # Lab release process (offline, dry-run first)
 
+<!-- evidence: scripts/__tests__/lab-release.test.mjs -->
+
 This process produces local release evidence only. Tagging, pushing and
 publishing are human-gated and are not performed by any script here.
 

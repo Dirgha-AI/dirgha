@@ -1,5 +1,7 @@
 # What Dirgha is now
 
+<!-- evidence: desktop/src/rpc/contract-inventory.test.ts -->
+
 **Date:** 21 December 2026 · **Scope:** as-built snapshot of this repository.
 Every claim cites a repo path; targets are labelled **target**; no internal status,
 pricing, or private evidence is included here (see `docs/PUBLIC-PRIVATE-POLICY.md`).

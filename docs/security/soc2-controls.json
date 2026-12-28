@@ -1,0 +1,931 @@
+{
+  "schema": "dirgha.soc2-control-map/v1",
+  "title": "Dirgha SOC 2 Type I control-to-evidence binder (readiness map; not an audit or certification)",
+  "as_of": "2026-12-27",
+  "status_note": "Readiness binder. Not an audit, not an opinion, not a certification. Status values: evidence-present = the cited artefact exists at HEAD and supports the control as written; partial = some evidence exists but a named gap remains; gap = no evidence in the repository or organisation today.",
+  "scope": {
+    "system": "Dirgha security plane: CLI/TUI, loopback gateway, WASM policy gate (lokahi-gate), self-hostable control plane and web console, canonical receipts/ledger/checkpoint and offline verifier (dirgha.receipt/v1, RFC 8785, RFC 6962, Ed25519).",
+    "trust_services_categories": [
+      "Security (CC1-CC9)",
+      "Availability (A1)",
+      "Confidentiality (C1)",
+      "Processing Integrity (PI1)",
+      "Privacy (P1-P8)"
+    ],
+    "type": "SOC 2 Type I (point-in-time as-of date to be set with the auditor; target window Q1 2027)",
+    "carve_outs": [
+      "Customer-managed infrastructure (host, volume encryption, network, identity provider) where the customer self-hosts",
+      "Third-party identity providers (OIDC/SAML), mail, billing and model providers configured by the operator",
+      "Organisational controls outside the repository (HR, background checks, board oversight, insurance, contracts) are listed as gaps, not evidence"
+    ]
+  },
+  "owners": {
+    "founder": "Founder / CEO",
+    "engineering": "Engineering",
+    "security": "Security",
+    "operations": "Operations",
+    "counsel": "Counsel"
+  },
+  "controls": [
+    {
+      "id": "CC1.1-01",
+      "criterion": "CC1.1",
+      "category": "Control Environment",
+      "control": "Integrity and ethical values are documented and expected of contributors (code of conduct, contribution rules, security disclosure policy).",
+      "evidence": [
+        "CODE_OF_CONDUCT.md",
+        "CONTRIBUTING.md",
+        "GOVERNANCE.md",
+        "SECURITY.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No signed acknowledgement, no annual attestation, no disciplinary process; single founder.",
+      "owner": "founder",
+      "automation": "auto"
+    },
+    {
+      "id": "CC1.2-01",
+      "criterion": "CC1.2",
+      "category": "Control Environment",
+      "control": "The board or an independent body exercises oversight of internal control.",
+      "evidence": [
+        "GOVERNANCE.md"
+      ],
+      "commands": [],
+      "status": "gap",
+      "gap": "No board, no advisors with oversight authority; single founder. Governance document describes maintainership only.",
+      "owner": "founder",
+      "automation": "manual"
+    },
+    {
+      "id": "CC1.3-01",
+      "criterion": "CC1.3",
+      "category": "Control Environment",
+      "control": "Management establishes structures, reporting lines, and authorities for internal control (ownership, release authority, code ownership).",
+      "evidence": [
+        "CODEOWNERS",
+        "GOVERNANCE.md",
+        "docs/RELEASE-CAPTAIN.md",
+        "docs/RELEASES.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "Structures are documented for the repository and release process; no formal org chart, no second human owner, no segregation-of-duties evaluation.",
+      "owner": "founder",
+      "automation": "auto"
+    },
+    {
+      "id": "CC1.4-01",
+      "criterion": "CC1.4",
+      "category": "Control Environment",
+      "control": "The organisation demonstrates commitment to competence through hiring, training and review practices.",
+      "evidence": [
+        "CONTRIBUTING.md",
+        "docs/REDTEAM.md",
+        "docs/security/SECURITY-QUESTIONNAIRE.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No security-awareness training programme, no background checks, no training records.",
+      "owner": "founder",
+      "automation": "manual"
+    },
+    {
+      "id": "CC1.5-01",
+      "criterion": "CC1.5",
+      "category": "Control Environment",
+      "control": "Internal control responsibilities are held accountable (code ownership, release gates, review requirements).",
+      "evidence": [
+        "CODEOWNERS",
+        "docs/RELEASE-CAPTAIN.md",
+        "docs/security/OVERVIEW.md",
+        "SUPPORT.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No performance evaluation or disciplinary process; accountability rests on one founder.",
+      "owner": "founder",
+      "automation": "manual"
+    },
+    {
+      "id": "CC2.1-01",
+      "criterion": "CC2.1",
+      "category": "Communication and Information",
+      "control": "Information about the system, its boundaries, data flows and control objectives is produced and communicated to reviewers.",
+      "evidence": [
+        "docs/ARCHITECTURE.md",
+        "docs/security/OVERVIEW.md",
+        "docs/security/QUESTIONNAIRE.md",
+        "docs/security/SECURITY-QUESTIONNAIRE.md",
+        "docs/security/DATA-FLOW.md",
+        "docs/security/TENANCY.md",
+        "docs/KNOWN-LIMITS.md"
+      ],
+      "commands": [],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "security",
+      "automation": "auto"
+    },
+    {
+      "id": "CC2.2-01",
+      "criterion": "CC2.2",
+      "category": "Communication and Information",
+      "control": "Internal control responsibilities and security expectations are communicated to contributors.",
+      "evidence": [
+        "SECURITY.md",
+        "CONTRIBUTING.md",
+        "docs/REDTEAM.md",
+        "docs/security/DISCLOSURE.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No internal policy portal or acknowledgement record; communication is repository documentation.",
+      "owner": "security",
+      "automation": "auto"
+    },
+    {
+      "id": "CC2.3-01",
+      "criterion": "CC2.3",
+      "category": "Communication and Information",
+      "control": "External parties (researchers, customers) have a documented channel for security reports and support.",
+      "evidence": [
+        "SECURITY.md",
+        "SUPPORT.md",
+        "docs/security/DISCLOSURE.md"
+      ],
+      "commands": [],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "security",
+      "automation": "auto"
+    },
+    {
+      "id": "CC3.1-01",
+      "criterion": "CC3.1",
+      "category": "Risk Assessment",
+      "control": "Objectives are specified to enable identification and assessment of risks to the system.",
+      "evidence": [
+        "docs/security/OVERVIEW.md",
+        "docs/security/SOC2-GAP.md",
+        "docs/KNOWN-LIMITS.md",
+        "docs/security/DATA-FLOW.md"
+      ],
+      "commands": [],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "security",
+      "automation": "auto"
+    },
+    {
+      "id": "CC3.2-01",
+      "criterion": "CC3.2",
+      "category": "Risk Assessment",
+      "control": "Risks to the system are identified and analysed (trust boundaries, red-team campaigns, sandbox red-team report, threat model).",
+      "evidence": [
+        "docs/security/OVERVIEW.md",
+        "docs/REDTEAM.md",
+        "docs/security/sandbox-redteam-report.json",
+        "docs/security/SOC2-GAP.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No dated risk register with owners and review cadence in the repository; the AUDIT-READY threat-model pack is the first register.",
+      "owner": "security",
+      "automation": "auto"
+    },
+    {
+      "id": "CC3.3-01",
+      "criterion": "CC3.3",
+      "category": "Risk Assessment",
+      "control": "Fraud risk is considered in the design of approvals and financial controls (dual control, quorum, digest-bound approvals).",
+      "evidence": [
+        "docs/APPROVALS.md",
+        "src/safety/approval-contract.ts",
+        "docs/security/SOC2-GAP.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No formal fraud risk assessment; dual-control/quorum exists in code for approvals, not for organisational finance.",
+      "owner": "founder",
+      "automation": "auto"
+    },
+    {
+      "id": "CC3.4-01",
+      "criterion": "CC3.4",
+      "category": "Risk Assessment",
+      "control": "Changes in the business, regulatory and operational environment are identified and assessed.",
+      "evidence": [
+        "CHANGELOG.md",
+        "docs/RELEASES.md",
+        "docs/KNOWN-LIMITS.md",
+        "docs/security/SOC2-GAP.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No periodic risk-review cadence or dated management review minutes.",
+      "owner": "founder",
+      "automation": "manual"
+    },
+    {
+      "id": "CC4.1-01",
+      "criterion": "CC4.1",
+      "category": "Monitoring Activities",
+      "control": "Ongoing and separate evaluations test controls (CI gates, red-team self-audit, scorecard, nightly e2e, backup drill, evidence index).",
+      "evidence": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/redteam-selfaudit.yml",
+        ".github/workflows/scorecard.yml",
+        ".github/workflows/nightly-e2e.yml",
+        ".github/workflows/backup-drill.yml",
+        "scripts/evidence-index.mjs",
+        "docs/security/sandbox-redteam-report.json"
+      ],
+      "commands": [
+        "node scripts/evidence-index.mjs --check"
+      ],
+      "status": "partial",
+      "gap": "No independent external audit or penetration test; evaluations are internal/automated.",
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "CC4.2-01",
+      "criterion": "CC4.2",
+      "category": "Monitoring Activities",
+      "control": "Control deficiencies are evaluated and communicated for remediation (known advisories, known limits, gap assessment).",
+      "evidence": [
+        "SECURITY.md",
+        "docs/KNOWN-LIMITS.md",
+        "docs/security/SOC2-GAP.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No ticketed remediation SLAs or management sign-off; three open dependency advisories with documented deferrals.",
+      "owner": "security",
+      "automation": "auto"
+    },
+    {
+      "id": "CC5.1-01",
+      "criterion": "CC5.1",
+      "category": "Control Activities",
+      "control": "Control activities are selected and developed to mitigate risks (pre-execution gate, digest-bound approvals, signed receipts, fail-closed defaults).",
+      "evidence": [
+        "docs/ARCHITECTURE.md",
+        "docs/security/OVERVIEW.md",
+        "docs/APPROVALS.md",
+        "docs/GUARD.md",
+        "docs/receipts.md"
+      ],
+      "commands": [],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "CC5.2-01",
+      "criterion": "CC5.2",
+      "category": "Control Activities",
+      "control": "Technology general controls support the functioning of control activities (CI, SBOM, signing, dependency policy, backup drill, pinned lockfiles).",
+      "evidence": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/publish.yml",
+        "scripts/sbom.mjs",
+        "scripts/backup-restore-drill.mjs",
+        "docs/SUPPLY-CHAIN.md",
+        "deny.toml",
+        "renovate.json",
+        "package-lock.json",
+        "Cargo.lock",
+        "docs/deploy/env.md"
+      ],
+      "commands": [],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "CC5.3-01",
+      "criterion": "CC5.3",
+      "category": "Control Activities",
+      "control": "Policies and procedures are documented and deployed (security policy, contribution rules, pilot operations, SLO, backup/restore).",
+      "evidence": [
+        "SECURITY.md",
+        "CONTRIBUTING.md",
+        "GOVERNANCE.md",
+        "docs/pilot-operations.md",
+        "docs/operations/SLO.md",
+        "docs/operations/BACKUP-RESTORE-DRILL.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No formal policy set with annual review/approval records; policies live as repository docs.",
+      "owner": "founder",
+      "automation": "auto"
+    },
+    {
+      "id": "CC6.1-01",
+      "criterion": "CC6.1",
+      "category": "Logical and Physical Access",
+      "control": "Logical access security software and infrastructure protect information assets (password hashing, session cookies, CSRF, bearer token hashing, OAuth PKCE, OIDC, SAML, TOTP MFA, step-up, lockout).",
+      "evidence": [
+        "packages/control-plane/src/auth/passwords.ts",
+        "packages/control-plane/src/auth/sessions.ts",
+        "packages/control-plane/src/auth/oauth.ts",
+        "packages/control-plane/src/auth/oidc-tokens.ts",
+        "packages/control-plane/src/auth/saml.ts",
+        "packages/control-plane/src/auth/mfa.ts",
+        "packages/control-plane/src/auth/lockout.ts",
+        "packages/control-plane/src/approvals/step-up.ts",
+        "packages/control-plane/src/auth/webauthn.ts",
+        "packages/control-plane/README.md",
+        "docs/security/OVERVIEW.md",
+        "docs/security/SAML-SSO.md"
+      ],
+      "commands": [
+        "node --test packages/control-plane/test/mfa.test.ts packages/control-plane/test/saml.test.ts packages/control-plane/test/auth-lockout.test.ts"
+      ],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "CC6.2-01",
+      "criterion": "CC6.2",
+      "category": "Logical and Physical Access",
+      "control": "Users are registered, authorised and deprovisioned through controlled processes (invites, OIDC/SAML role mapping, inbound SCIM, session revocation).",
+      "evidence": [
+        "packages/control-plane/src/auth/routes.ts",
+        "packages/control-plane/src/auth/scim.ts",
+        "packages/control-plane/src/auth/oidc-roles.ts",
+        "packages/control-plane/src/auth/saml-routes.ts",
+        "packages/control-plane/README.md"
+      ],
+      "commands": [],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "CC6.3-01",
+      "criterion": "CC6.3",
+      "category": "Logical and Physical Access",
+      "control": "Role-based access enforces least privilege (owner > admin > approver > viewer; cross-workspace 403 without row disclosure; owner refused from SSO claims).",
+      "evidence": [
+        "packages/control-plane/src/auth/routes.ts",
+        "packages/control-plane/README.md",
+        "docs/security/TENANCY.md",
+        "packages/control-plane/test/auth-lockout.test.ts"
+      ],
+      "commands": [],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "CC6.4-01",
+      "criterion": "CC6.4",
+      "category": "Logical and Physical Access",
+      "control": "Physical access to facilities and infrastructure is restricted.",
+      "evidence": [
+        "deploy/README.md",
+        "docs/privacy/DATA-RESIDENCY.md"
+      ],
+      "commands": [],
+      "status": "gap",
+      "gap": "No office or data centre; self-hosted deployments inherit the operator's physical controls. No facility access policy or cloud-provider attestation in the repository.",
+      "owner": "operations",
+      "automation": "manual"
+    },
+    {
+      "id": "CC6.5-01",
+      "criterion": "CC6.5",
+      "category": "Logical and Physical Access",
+      "control": "Disposal of data and assets is controlled (retention sweep, deletion guidance, decommissioning).",
+      "evidence": [
+        "docs/privacy/DATA-RESIDENCY.md",
+        "packages/control-plane/src/retention",
+        "packages/control-plane/README.md",
+        "docs/security/QUESTIONNAIRE.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No workspace-delete endpoint, no cryptographic erasure, no legal hold; traces/scans/approvals are not auto-purged.",
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "CC6.6-01",
+      "criterion": "CC6.6",
+      "category": "Logical and Physical Access",
+      "control": "The system is protected against threats from outside its boundary (loopback binding, Host/Origin checks, HTTP framing/smuggling validation, SSRF/private-network rejection, DNS-rebinding pinning, non-root containers, NetworkPolicy).",
+      "evidence": [
+        "src/gateway/security.ts",
+        "src/gateway/server.ts",
+        "src/gateway/auth.ts",
+        "deploy/helm/dirgha/templates/networkpolicy.yaml",
+        "deploy/compose/docker-compose.yml",
+        "deploy/Dockerfile",
+        "docs/security/OVERVIEW.md",
+        "docs/security/DATA-FLOW.md"
+      ],
+      "commands": [],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "CC6.7-01",
+      "criterion": "CC6.7",
+      "category": "Logical and Physical Access",
+      "control": "Data movement is restricted to documented flows (egress list, telemetry opt-in, audit sync disclosure, no network in offline verification).",
+      "evidence": [
+        "docs/security/DATA-FLOW.md",
+        "docs/privacy/DATA-RESIDENCY.md",
+        "docs/privacy/CLI-TELEMETRY.md",
+        "src/gateway/security.ts"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "Audit sync is on by default when logged in and is not covered by the telemetry toggle; public copy says 'No telemetry'.",
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "CC6.8-01",
+      "criterion": "CC6.8",
+      "category": "Logical and Physical Access",
+      "control": "Unauthorised or malicious software is prevented or detected (dependency policy, scorecard, secret scanning, pack hygiene, SBOM, provenance checks).",
+      "evidence": [
+        ".github/workflows/scorecard.yml",
+        "docs/SUPPLY-CHAIN.md",
+        "deny.toml",
+        "scripts/check-pack-hygiene.mjs",
+        "scripts/release/check-provenance.mjs",
+        "scripts/release/check-competitor-names.mjs",
+        "src/security"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No endpoint EDR/allowlisting; three open dependency advisories (tar High install-time, cookie Medium, glib Medium).",
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "CC7.1-01",
+      "criterion": "CC7.1",
+      "category": "System Operations",
+      "control": "Configuration and vulnerability management detect changes and exposures (CI gates, docs-truth, renovate, advisory register, release pipeline).",
+      "evidence": [
+        ".github/workflows/ci.yml",
+        "renovate.json",
+        "SECURITY.md",
+        "docs/SUPPLY-CHAIN.md",
+        "scripts/docs-truth.mjs",
+        "scripts/check-doc-paths.mjs"
+      ],
+      "commands": [
+        "node scripts/docs-truth.mjs"
+      ],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "CC7.2-01",
+      "criterion": "CC7.2",
+      "category": "System Operations",
+      "control": "System components are monitored for anomalies (SLO endpoint, observability, gateway metrics, audit log).",
+      "evidence": [
+        "docs/operations/SLO.md",
+        "docs/OBSERVABILITY.md",
+        "packages/control-plane/src/observability",
+        "src/gateway/observability",
+        "src/audit"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No SIEM/log shipping, no alerting integration, no status page; the SLO endpoint is a snapshot, not a tenant SLA report.",
+      "owner": "operations",
+      "automation": "auto"
+    },
+    {
+      "id": "CC7.3-01",
+      "criterion": "CC7.3",
+      "category": "System Operations",
+      "control": "Security events are evaluated (red-team campaigns, disclosure process, pilot incident runbook).",
+      "evidence": [
+        "docs/REDTEAM.md",
+        "docs/security/DISCLOSURE.md",
+        "docs/pilot-operations.md",
+        "SECURITY.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No formal incident-response plan, severity matrix, on-call rota or comms plan.",
+      "owner": "security",
+      "automation": "auto"
+    },
+    {
+      "id": "CC7.4-01",
+      "criterion": "CC7.4",
+      "category": "System Operations",
+      "control": "Security incidents are responded to through a defined programme.",
+      "evidence": [
+        "docs/pilot-operations.md",
+        "SECURITY.md",
+        "SUPPORT.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "Only a 'first five minutes' pilot runbook and a vulnerability-report path (48 h ack / 14-day status); no company-wide IR plan or breach-notification runbook.",
+      "owner": "operations",
+      "automation": "manual"
+    },
+    {
+      "id": "CC7.5-01",
+      "criterion": "CC7.5",
+      "category": "System Operations",
+      "control": "Recovery from incidents is planned and tested (backup/restore drill in CI, restore documentation).",
+      "evidence": [
+        "scripts/backup-restore-drill.mjs",
+        ".github/workflows/backup-drill.yml",
+        "docs/operations/BACKUP-RESTORE-DRILL.md",
+        "deploy/compose/BACKUP-RESTORE.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "Single-host SQLite only; no HA/failover; no RTO/RPO commitment; backups are unencrypted by the app.",
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "CC8.1-01",
+      "criterion": "CC8.1",
+      "category": "Change Management",
+      "control": "Changes are authorised, designed, developed, tested, approved and implemented through a controlled process (CI gates on the exact head, independent review, changelog, release pipeline, branch protection script).",
+      "evidence": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/publish.yml",
+        "CONTRIBUTING.md",
+        "CODEOWNERS",
+        "docs/RELEASES.md",
+        "CHANGELOG.md",
+        "scripts/apply-branch-protection.sh",
+        "docs/SUPPLY-CHAIN.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "Independent review is model-based (another agent/model), not a second human; branch protection is a script, not verified as enforced on every repo.",
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "CC9.1-01",
+      "criterion": "CC9.1",
+      "category": "Risk Mitigation",
+      "control": "Risk mitigation activities exist for business disruptions (backup/restore, air-gap bundle, pilot operations).",
+      "evidence": [
+        "docs/operations/BACKUP-RESTORE-DRILL.md",
+        "docs/pilot-operations.md",
+        "deploy/airgap/README.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No business-continuity plan, no key-person plan, no insurance.",
+      "owner": "founder",
+      "automation": "manual"
+    },
+    {
+      "id": "CC9.2-01",
+      "criterion": "CC9.2",
+      "category": "Risk Mitigation",
+      "control": "Vendor and business-partner risks are assessed and managed (sub-processor table, licence allowlist, third-party notices, supply-chain policy).",
+      "evidence": [
+        "docs/privacy/DATA-RESIDENCY.md",
+        "docs/SUPPLY-CHAIN.md",
+        "THIRD_PARTY_NOTICES.md",
+        "scripts/release/licence-allowlist.json",
+        "scripts/release/licence-evidence.json"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No vendor risk assessments, DPAs or security reviews on file for sub-processors.",
+      "owner": "founder",
+      "automation": "auto"
+    },
+    {
+      "id": "A1.1-01",
+      "criterion": "A1.1",
+      "category": "Availability",
+      "control": "Capacity is managed against current and expected demand (SLO targets, latency benchmark, memory soak, performance limits).",
+      "evidence": [
+        "docs/operations/SLO.md",
+        "docs/KNOWN-LIMITS.md",
+        "scripts/benchmark-gateway-latency.mjs",
+        "scripts/soak-memory.mjs",
+        ".github/workflows/cli-startup-bench.yml"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No load test report or capacity plan; performance figures are named-hardware measurements with no universal SLA.",
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "A1.2-01",
+      "criterion": "A1.2",
+      "category": "Availability",
+      "control": "Backup, recovery and environmental protections support availability (SQLite online backup, volume archive/restore, restore drill).",
+      "evidence": [
+        "scripts/backup-restore-drill.mjs",
+        ".github/workflows/backup-drill.yml",
+        "docs/operations/BACKUP-RESTORE-DRILL.md",
+        "deploy/compose/BACKUP-RESTORE.md",
+        "deploy/compose/docker-compose.yml"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No HA/failover/leader election; single SQLite writer; no RTO/RPO commitment; backups unencrypted by the app.",
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "A1.3-01",
+      "criterion": "A1.3",
+      "category": "Availability",
+      "control": "Recovery plan procedures are tested (weekly backup/restore drill in CI, documented restore steps).",
+      "evidence": [
+        ".github/workflows/backup-drill.yml",
+        "docs/operations/BACKUP-RESTORE-DRILL.md",
+        "scripts/backup-restore-drill.mjs"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "Drill runs on a scratch database on one host; no multi-host or full-volume restore test.",
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "C1.1-01",
+      "criterion": "C1.1",
+      "category": "Confidentiality",
+      "control": "Confidentiality commitments and objectives are documented (data residency, data flow, telemetry, tenancy).",
+      "evidence": [
+        "docs/privacy/DATA-RESIDENCY.md",
+        "docs/security/DATA-FLOW.md",
+        "docs/privacy/CLI-TELEMETRY.md",
+        "docs/security/TENANCY.md"
+      ],
+      "commands": [],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "security",
+      "automation": "auto"
+    },
+    {
+      "id": "C1.2-01",
+      "criterion": "C1.2",
+      "category": "Confidentiality",
+      "control": "Confidential information is disposed of when no longer needed (retention sweep, deletion guidance).",
+      "evidence": [
+        "docs/privacy/DATA-RESIDENCY.md",
+        "packages/control-plane/src/retention",
+        "packages/control-plane/README.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No workspace-delete endpoint, no cryptographic erasure, no legal hold; evidence tables are not auto-purged.",
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "PI1.1-01",
+      "criterion": "PI1.1",
+      "category": "Processing Integrity",
+      "control": "Processing objectives, inputs and the governed action path are defined (gate -> approval -> receipt -> offline verify).",
+      "evidence": [
+        "docs/ARCHITECTURE.md",
+        "docs/receipts.md",
+        "docs/GUARD.md",
+        "docs/APPROVALS.md",
+        "src/receipts",
+        "crates/dirgha-core/src/receipt.rs"
+      ],
+      "commands": [],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "PI1.2-01",
+      "criterion": "PI1.2",
+      "category": "Processing Integrity",
+      "control": "Processing is accurate, complete and timely (canonical JCS, Ed25519, hash chain, RFC 6962 Merkle checkpoints, frozen vectors, cross-language parity).",
+      "evidence": [
+        "src/receipts/chain.ts",
+        "src/receipts/merkle.ts",
+        "src/receipts/canonical.ts",
+        "src/receipts/vectors",
+        "packages/receipt-conformance/check.mjs",
+        "crates/dirgha-core/tests",
+        "fixtures/receipts/jcs-parity-v1.json"
+      ],
+      "commands": [
+        "npm run test:conformance",
+        "npx vitest run --dir src --config vitest.offline.config.ts src/receipts src/evidence"
+      ],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "PI1.3-01",
+      "criterion": "PI1.3",
+      "category": "Processing Integrity",
+      "control": "System outputs are accurate and retained as evidence (signed receipts, evidence bundles, audit export with digest header, offline verifier CLI).",
+      "evidence": [
+        "docs/receipts.md",
+        "docs/security/OVERVIEW.md",
+        "src/cli/subcommands/receipt.ts",
+        "src/evidence",
+        "docs/KNOWN-LIMITS.md"
+      ],
+      "commands": [
+        "node bin/dirgha.mjs demo --json"
+      ],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "PI1.4-01",
+      "criterion": "PI1.4",
+      "category": "Processing Integrity",
+      "control": "Processing integrity is monitored (receipt conformance 617 vectors, malformed corpus, red-team self-audit, evidence index).",
+      "evidence": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/redteam-selfaudit.yml",
+        "scripts/evidence-index.mjs",
+        "docs/REDTEAM.md",
+        "src/receipts/vectors/malformed-v1.json"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No production monitoring of receipt verification failures; monitoring is CI-time only.",
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "PI1.5-01",
+      "criterion": "PI1.5",
+      "category": "Processing Integrity",
+      "control": "Processing errors are detected and handled (named failure reasons, fail-closed verification, malformed-input corpus, exit-code contract).",
+      "evidence": [
+        "src/receipts/receipt.ts",
+        "src/receipts/vectors/malformed-v1.json",
+        "docs/receipts.md",
+        "src/cli/subcommands/receipt.ts"
+      ],
+      "commands": [],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "P1.1-01",
+      "criterion": "P1.1",
+      "category": "Privacy",
+      "control": "A privacy notice and commitments are provided to data subjects.",
+      "evidence": [
+        "docs/privacy/CLI-TELEMETRY.md",
+        "docs/privacy/PRIVACY_AND_DIAGNOSTICS.md",
+        "docs/privacy/DATA-RESIDENCY.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No public privacy notice in the repository (the website /privacy and /dpa are outside this tree); audit-sync disclosure is incomplete.",
+      "owner": "counsel",
+      "automation": "auto"
+    },
+    {
+      "id": "P2.1-01",
+      "criterion": "P2.1",
+      "category": "Privacy",
+      "control": "Choice and consent are obtained for optional data collection (telemetry opt-in, default off, hard kill switch).",
+      "evidence": [
+        "docs/privacy/CLI-TELEMETRY.md",
+        "docs/security/QUESTIONNAIRE.md",
+        "docs/security/DATA-FLOW.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "Audit sync is on when logged in and ignores the telemetry toggle; consent-withdrawal propagation is not implemented.",
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "P3.1-01",
+      "criterion": "P3.1",
+      "category": "Privacy",
+      "control": "Personal information collection is limited to the stated objectives (minimal telemetry fields, masked inputs, no prompts/file contents in telemetry).",
+      "evidence": [
+        "docs/privacy/CLI-TELEMETRY.md",
+        "docs/security/DATA-FLOW.md",
+        "docs/privacy/PRIVACY_AND_DIAGNOSTICS.md"
+      ],
+      "commands": [],
+      "status": "evidence-present",
+      "gap": null,
+      "owner": "security",
+      "automation": "auto"
+    },
+    {
+      "id": "P4.1-01",
+      "criterion": "P4.1",
+      "category": "Privacy",
+      "control": "Personal information is used, retained and disposed of consistently with the objectives (retention windows, sweep, journal).",
+      "evidence": [
+        "docs/privacy/DATA-RESIDENCY.md",
+        "packages/control-plane/README.md",
+        "packages/control-plane/src/retention"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No automatic retention for traces/scans/approvals; no data-subject erasure workflow; no legal hold.",
+      "owner": "engineering",
+      "automation": "auto"
+    },
+    {
+      "id": "P5.1-01",
+      "criterion": "P5.1",
+      "category": "Privacy",
+      "control": "Data subjects can access their personal information on request.",
+      "evidence": [
+        "docs/privacy/DATA-RESIDENCY.md"
+      ],
+      "commands": [],
+      "status": "gap",
+      "gap": "No data-subject access request workflow in-tree; erasure is operator action plus database deletion.",
+      "owner": "operations",
+      "automation": "manual"
+    },
+    {
+      "id": "P6.1-01",
+      "criterion": "P6.1",
+      "category": "Privacy",
+      "control": "Disclosure of personal information to third parties is limited to documented sub-processors and purposes.",
+      "evidence": [
+        "docs/privacy/DATA-RESIDENCY.md",
+        "docs/security/DATA-FLOW.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No live public sub-processor page in this tree; no executed DPAs with sub-processors.",
+      "owner": "counsel",
+      "automation": "auto"
+    },
+    {
+      "id": "P7.1-01",
+      "criterion": "P7.1",
+      "category": "Privacy",
+      "control": "Personal information is accurate, complete and relevant.",
+      "evidence": [
+        "docs/privacy/DATA-RESIDENCY.md"
+      ],
+      "commands": [],
+      "status": "gap",
+      "gap": "No data-quality process or correction workflow.",
+      "owner": "operations",
+      "automation": "manual"
+    },
+    {
+      "id": "P8.1-01",
+      "criterion": "P8.1",
+      "category": "Privacy",
+      "control": "Privacy incidents are identified, reported and handled (breach notification, disclosure path).",
+      "evidence": [
+        "docs/security/DISCLOSURE.md",
+        "docs/pilot-operations.md",
+        "SECURITY.md"
+      ],
+      "commands": [],
+      "status": "partial",
+      "gap": "No privacy incident/breach-notification runbook in the repository; the 72-hour notice commitment lives on the website DPA.",
+      "owner": "counsel",
+      "automation": "manual"
+    }
+  ]
+}

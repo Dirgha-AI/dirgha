@@ -208,6 +208,36 @@ in `--json` or non-TTY mode. `dirgha computer --help` lists verbs.
 `/computer <verb>` (`src/cli/slash/computer.ts`) uses the REPL approval bus
 via `SlashContext.getApprovalBus()`.
 
+**One-step setup.** `dirgha computer setup [--model <id>] [--base-url <url>]
+[--dry-run] [--json]` (`src/cli/subcommands/computer-setup.ts`) takes a fresh
+install to a working engine in four reported steps:
+
+1. `engine` — detect `savvy`; when missing, `pip install --user --upgrade
+   dirgha-savvy` (falling back to a dedicated virtualenv at
+   `~/.dirgha/savvy-venv` when the system Python refuses user installs) and
+   record `savvy.bin` in `~/.dirgha/config.json` when the console script lands
+   outside PATH. Detection order is `SAVVY_BIN`, recorded `savvy.bin`, PATH.
+2. `model` — resolve the profile with `savvy models show <id> --json` (a
+   warning when the installed engine predates the command) and probe
+   `<base-url>/models`; an unreachable model server is a warning because the
+   engine is dry-run by default.
+3. `enable` — write `savvy.enabled = true` plus `savvy.model` and
+   `savvy.baseUrl` into `~/.dirgha/config.json`.
+4. `smoke` — run `savvy doctor --json` and `savvy demo --quiet`.
+
+`--dry-run` installs nothing, writes nothing and runs no engine command. The
+launcher (`bin/dirgha.mjs`) routes these Savvy sub-verbs to the TypeScript CLI;
+the bare `dirgha computer` verb stays the native-host workstation inspection.
+
+`--api-key-env <VAR>` names the environment variable holding a hosted
+OpenAI-compatible endpoint's key: the key is read from the environment for the
+`/models` probe and is never written to config or printed; only the variable
+name is recorded (`savvy.apiKeyEnv`). `savvy.model`, `savvy.baseUrl` and
+`savvy.apiKeyEnv` are recorded for the operator and for later setup runs — the
+Savvy engine's MCP server and task CLI do not read `~/.dirgha/config.json`
+today, so pass `--base-url`/`--model` to `savvy run` (the setup report prints
+the exact command) or configure the engine directly.
+
 ### Desktop
 
 `desktop/src/features/computer/ComputerUsePanel.tsx` renders at three widths
@@ -218,6 +248,14 @@ artifacts. `SavvyBrowserBridge` implements the existing `BrowserBridge`
 (`load`, `runStep`, `screenshot`, console log, `setAgentControl`, optional
 `stop`) so the D11 browser panel uses Savvy when a client is supplied.
 
+When the engine is unavailable the panel renders `ComputerUseSetup.tsx`: a
+model-profile select, an optional model server URL, and a **Set up computer
+use** button that calls the sidecar's `savvy/setup` RPC (which runs
+`dirgha computer setup --json` argv-only and returns the report). Each step
+renders with pass / warn / fail / skipped, its reason and hint, and the next
+steps; a successful setup re-checks the engine. Browser-only builds with no
+runtime show the `dirgha computer setup` command instead of a button.
+
 ### Mobile
 
 `mobile/www/computer/index.html` + `computer-view.js`: status, events,
@@ -227,7 +265,7 @@ state with disabled controls when no bridge is connected.
 ## Tests
 
 ```bash
-npx vitest run src/savvy src/cli/subcommands/__tests__/computer.test.ts \
+npx vitest run src/savvy src/cli/subcommands/__tests__/computer.test.ts src/cli/subcommands/__tests__/computer-setup.test.ts \
   src/cli/slash/__tests__/computer.test.ts --config vitest.offline.config.ts
 npx vitest run mobile/www/computer --config vitest.offline.config.ts
 (cd desktop && npx vitest run src/features/computer --config vite.config.ts)

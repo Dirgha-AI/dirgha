@@ -1,7 +1,11 @@
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { ClientRuntime } from "../../rpc/contracts";
 import { useViewportWidth } from "../browser/BrowserUsePanel";
+import { ComputerUseSetup } from "./ComputerUseSetup";
 import type { SavvyTarget, SavvyTaskClient, TaskPhase } from "./savvyClient";
+import { createRuntimeSavvySetupRunner, type SavvySetupRunner } from "./savvySetup";
 import { useComputerTask } from "./useComputerTask";
 import styles from "./ComputerUsePanel.module.css";
 
@@ -28,14 +32,26 @@ const PHASE_LABEL: Record<TaskPhase, string> = {
 export interface ComputerUsePanelProps {
   /** Null or omitted means no bridge is attached: the panel says so. */
   client?: SavvyTaskClient | null;
+  /** Opens Settings → General → Computer use so the engine can be enabled. */
+  onOpenSettings?: () => void;
+  /** Sidecar runtime for the one-step setup (`savvy/setup`). */
+  runtime?: ClientRuntime | null;
+  /** Explicit setup runner (tests); defaults to the runtime-backed runner. */
+  setup?: SavvySetupRunner | null;
 }
 
 /**
  * Desktop computer-use panel (not browser-only): start a task, watch the
  * agent-control state, approve or deny destructive requests, stop or take
- * over, and keep screenshots plus the event log as artifacts.
+ * over, and keep screenshots plus the event log as artifacts. When the
+ * engine is unavailable the panel offers the one-step setup flow.
  */
-export function ComputerUsePanel({ client = null }: ComputerUsePanelProps) {
+export function ComputerUsePanel({
+  client = null,
+  onOpenSettings,
+  runtime = null,
+  setup,
+}: ComputerUsePanelProps) {
   const { t } = useTranslation();
   const run = useComputerTask(client);
   const layout = computerLayout(useViewportWidth());
@@ -44,6 +60,10 @@ export function ComputerUsePanel({ client = null }: ComputerUsePanelProps) {
     run.phase === "running" ||
     run.phase === "paused" ||
     run.phase === "waiting_approval";
+  const setupRunner = useMemo(() => {
+    if (setup !== undefined) return setup;
+    return runtime ? createRuntimeSavvySetupRunner(runtime) : null;
+  }, [runtime, setup]);
 
   return (
     <div
@@ -70,13 +90,29 @@ export function ComputerUsePanel({ client = null }: ComputerUsePanelProps) {
       </header>
 
       {run.unavailableReason ? (
-        <p className={styles.unavailable} role="alert">
-          {t(
-            "computer.unavailableDetail",
-            "Engine unavailable: {{reason}}. Start a task once the bridge is connected.",
-            { reason: run.unavailableReason },
-          )}
-        </p>
+        <div className={styles.unavailable} role="alert">
+          <p>
+            {t(
+              "computer.unavailableDetail",
+              "Engine unavailable: {{reason}}. Start a task once the bridge is connected.",
+              { reason: run.unavailableReason },
+            )}
+          </p>
+          <p>
+            {t(
+              "computer.unavailableHint",
+              "Enable Dirgha Computer Use in Settings → General → Computer use, then install the CLI with pip install dirgha-savvy.",
+            )}
+          </p>
+          {onOpenSettings ? (
+            <button type="button" onClick={onOpenSettings}>
+              {t("computer.openSettings", "Open Computer use settings")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {!available ? (
+        <ComputerUseSetup runner={setupRunner} onComplete={() => run.refresh()} />
       ) : null}
       {run.capabilities ? (
         <p className={styles.caps}>

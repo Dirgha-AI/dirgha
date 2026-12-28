@@ -38,7 +38,7 @@ const SELF = "skip-allowlist.test.ts";
  * list, never a side effect.
  */
 const BUILT_CLI_GATES: Array<{ file: string; minGatedTests: number }> = [
-  { file: "acp.test.ts", minGatedTests: 10 },
+  { file: "acp.test.ts", minGatedTests: 11 },
   { file: "demo.test.ts", minGatedTests: 2 },
   { file: "e2e.test.ts", minGatedTests: 1 },
 ];

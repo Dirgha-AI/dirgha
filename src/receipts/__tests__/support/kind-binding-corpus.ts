@@ -206,6 +206,45 @@ export function buildKindBindingCorpus(): KindBindingCorpus {
       },
     ],
   });
+  add("pr_review", "pr.review", {
+    schema: "dirgha.pr.review-receipt/v1",
+    repo: "Dirgha-AI/dirgha",
+    base: "main",
+    head: "feat/x",
+    head_sha: "b".repeat(40),
+    diff_sha256: "a".repeat(64),
+    artifact_sha256: "c".repeat(64),
+    findings: { total: 1, open_high: 0 },
+    reviewer: { kind: "model", name: "reviewer", model: "m" },
+  });
+  add("pr_merge_decision", "pr.merge.decision", {
+    schema: "dirgha.pr.merge-decision/v1",
+    repo: "Dirgha-AI/dirgha",
+    pr: 500,
+    head_sha: "b".repeat(40),
+    base: "main",
+    verdict: "allow",
+    gates: [{ id: "head_sha", status: "pass", detail: "ok" }],
+    reasons: [],
+  });
+  add("pr_dossier", "pr.dossier", {
+    schema: "dirgha.pr.dossier/v1",
+    repo: "Dirgha-AI/dirgha",
+    pr: 500,
+    head_sha: "b".repeat(40),
+    verdict: "allow",
+    review_receipt_sha256: "a".repeat(64),
+    merge_decision_receipt_sha256: "b".repeat(64),
+    evidence: [],
+  });
+  add("inference_generation", "inference.generation", {
+    schema: "dirgha.inference/v1",
+    request_id: "req-1",
+    output_digest: `sha256:${"a".repeat(64)}`,
+    determinism_hash: `sha256:${"b".repeat(64)}`,
+    finish_reason: "stop",
+    output_tokens: 3,
+  });
   add("guard_decision_log_head", "guard.decision-log.head", {
     count: 3,
     head: "a".repeat(64),

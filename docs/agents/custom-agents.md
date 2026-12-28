@@ -1,5 +1,7 @@
 # Custom agents and commands
 
+<!-- evidence: src/cli/subcommands/__tests__/agents.test.ts -->
+
 Define reusable agents and slash commands as files in your project or home
 directory. Both are plain Markdown (commands also accept TOML) and need no
 code or restart beyond starting a session.

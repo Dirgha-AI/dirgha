@@ -250,11 +250,11 @@ describe("complete App modal keyboard routing", () => {
     try {
       await openModel(app);
       await app.key("a");
-      await app.waitFor((f) => f.includes("filter: a"), "model filter");
+      await app.waitFor((f) => f.includes("❯ a") && f.includes("1 match"), "model filter");
       await app.key("\u001b");
       await app.waitFor((f) => f.includes("2 models"), "cleared model filter");
       expect(app.lastFrame()).toContain("Select model");
-      expect(app.lastFrame()).not.toContain("filter: a");
+      expect(app.lastFrame()).not.toContain("❯ a");
 
       await app.key("\u001b");
       await app.waitFor((f) => f.includes("Pick a provider"), "provider picker after model cancel");

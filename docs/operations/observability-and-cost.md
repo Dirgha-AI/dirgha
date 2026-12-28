@@ -1,5 +1,7 @@
 # Observability & cost
 
+<!-- evidence: packages/control-plane/test/observability.test.ts -->
+
 How the CLI accounts for tokens and spend, exports sessions, and decides
 whether telemetry may leave the machine.
 

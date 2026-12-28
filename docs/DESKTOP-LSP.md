@@ -1,5 +1,7 @@
 # Desktop editor LSP client (D5)
 
+<!-- evidence: desktop/src/features/lsp/__tests__/protocol.test.ts -->
+
 Minimal, clean-room LSP client for the desktop code workbench. It covers
 navigation only — go-to-definition, find-references and symbol quick-pick —
 and is explicit about every unavailable or empty state.

@@ -669,6 +669,31 @@ export function doctorWantsHumanOutput({ argv = [], isTTY = false } = {}) {
   return isTTY === true && !argv.includes("--json");
 }
 
+/** Sub-verbs of the TypeScript Savvy computer-use CLI (`dirgha computer <verb>`). */
+const SAVVY_COMPUTER_VERBS = new Set([
+  "setup",
+  "status",
+  "start",
+  "pause",
+  "stop",
+  "inject",
+  "respond",
+  "events",
+  "screenshot",
+  "--help",
+  "-h",
+  "help",
+]);
+
+/**
+ * True when `dirgha computer ...` names the TypeScript Savvy computer-use
+ * surface rather than the native-host workstation inspection. `args` is the
+ * full argv (`["computer", "setup", ...]`).
+ */
+export function isSavvyComputerCommand(args = []) {
+  return args[0] === "computer" && args[1] !== undefined && SAVVY_COMPUTER_VERBS.has(args[1]);
+}
+
 /**
  * Execute `dirgha doctor` combining v2.0 Sovereign Kernel + WASM + provider diagnostics
  * and TypeScript coding CLI status.
@@ -998,8 +1023,13 @@ async function main() {
       || args[1] === "path"
     );
 
+  // `dirgha computer setup|status|start|...` is the TypeScript Savvy
+  // computer-use surface; the bare `computer` verb stays a native-host
+  // workstation inspection.
+  const canonicalComputerCommand = cmd === "computer" && isSavvyComputerCommand(args);
+
   // Route v2.0 Sovereign Kernel & Physical AI verbs directly to `dirgha-native-host`
-  if (cmd && V2_KERNEL_VERBS.has(cmd) && !canonicalEvidenceCommand) {
+  if (cmd && V2_KERNEL_VERBS.has(cmd) && !canonicalEvidenceCommand && !canonicalComputerCommand) {
     const nativeBin = resolveNativeBinary();
     if (nativeBin) {
       const { spawnSync } = await loadChildProcess();

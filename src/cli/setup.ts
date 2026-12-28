@@ -42,8 +42,8 @@ export const PROVIDERS: ProviderEntry[] = [
     env: "OPENROUTER_API_KEY",
     helpUrl: "https://openrouter.ai/keys",
     suggested: [
-      "inclusionai/ring-2.6-1t:free",
-      "qwen/qwen3-coder:free",
+      "nvidia/nemotron-3.5-lightning:free",
+      "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
       "moonshotai/kimi-k2.6",
       "deepseek/deepseek-v3.2-exp",
       "google/gemini-3.1-pro-preview",

@@ -1,5 +1,7 @@
 # Cross-surface approval and receipt parity proof
 
+<!-- evidence: desktop/src/features/governance/verdict.test.ts -->
+
 `scripts/parity-smoke.mjs` is a Node-stdlib-only smoke that runs one
 deterministic governed flow against the built modules and CLI and prints a
 machine-readable JSON report (`dirgha.parity-smoke/v1`):

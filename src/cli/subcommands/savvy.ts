@@ -36,7 +36,7 @@ export interface SavvyStatus {
   enabled: boolean;
   installed: boolean;
   command: string | null;
-  source: "env" | "path" | null;
+  source: "env" | "config" | "path" | null;
   configPath: string;
   hint: string | null;
 }
@@ -45,14 +45,26 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export interface SavvyConfigPatch {
+  enabled?: boolean;
+  model?: string;
+  baseUrl?: string;
+  /** Environment variable name; null removes a previously recorded name. */
+  apiKeyEnv?: string | null;
+  bin?: string;
+}
+
 /**
- * Persist `savvy.enabled` into `~/.dirgha/config.json`, preserving every
- * other key (including sibling keys inside `savvy`). Malformed JSON is
- * tolerated: a warning is written to stderr and the file is rewritten with
- * a valid object. The write goes through a temp file + rename.
+ * Persist Savvy keys into `~/.dirgha/config.json`, preserving every other
+ * key (including sibling keys inside `savvy`). Malformed JSON is tolerated:
+ * a warning is written to stderr and the file is rewritten with a valid
+ * object. The write goes through a temp file + rename.
  */
-export function writeSavvyEnabled(enabled: boolean): void {
-  const cfgPath = savvyConfigPath();
+export function writeSavvyConfig(
+  patch: SavvyConfigPatch,
+  configPath: string = savvyConfigPath(),
+): void {
+  const cfgPath = configPath;
   const dir = dirname(cfgPath);
   mkdirSync(dir, { recursive: true });
 
@@ -74,11 +86,23 @@ export function writeSavvyEnabled(enabled: boolean): void {
   }
 
   const existingSavvy = isPlainObject(raw.savvy) ? raw.savvy : {};
-  raw.savvy = { ...existingSavvy, enabled };
+  const nextSavvy: Record<string, unknown> = { ...existingSavvy };
+  if (patch.enabled !== undefined) nextSavvy.enabled = patch.enabled;
+  if (patch.model !== undefined) nextSavvy.model = patch.model;
+  if (patch.baseUrl !== undefined) nextSavvy.baseUrl = patch.baseUrl;
+  if (patch.apiKeyEnv === null) delete nextSavvy.apiKeyEnv;
+  else if (patch.apiKeyEnv !== undefined) nextSavvy.apiKeyEnv = patch.apiKeyEnv;
+  if (patch.bin !== undefined) nextSavvy.bin = patch.bin;
+  raw.savvy = nextSavvy;
 
   const tmpPath = join(dir, `.config.json.${process.pid}.${randomUUID()}.tmp`);
   writeFileSync(tmpPath, JSON.stringify(raw, null, 2), "utf8");
   renameSync(tmpPath, cfgPath);
+}
+
+/** Persist `savvy.enabled` into `~/.dirgha/config.json`. */
+export function writeSavvyEnabled(enabled: boolean): void {
+  writeSavvyConfig({ enabled });
 }
 
 /** Compute the current Savvy status without executing anything. */
@@ -88,7 +112,7 @@ export function getSavvyStatus(opts: SavvyDetectionOptions = {}): SavvyStatus {
   const detection = detectSavvy(opts);
   const hint =
     enabled && !detection.installed
-      ? `Savvy is enabled but not installed. Install it with: ${SAVVY_INSTALL_HINT} (or set SAVVY_BIN to the executable).`
+      ? `Savvy is enabled but not installed. Run 'dirgha computer setup' for the one-step install, or install it with: ${SAVVY_INSTALL_HINT} (or set SAVVY_BIN to the executable).`
       : null;
   return {
     enabled,

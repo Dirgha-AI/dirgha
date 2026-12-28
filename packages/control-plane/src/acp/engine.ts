@@ -8,10 +8,11 @@
  *     run already gets: secret isolation, destructive shell, workspace
  *     confinement. Consulted only when it denies; its allow is not an allow.
  *  2. `createPolicyEngine` — the RFC-ordered rule engine, WASM capability gate
- *     first, then rules. The host supplies its own rule set *ahead of* the
- *     shipped defaults so an agent working inside its own sandbox may read and
- *     write there, while deletion, shell execution and network access still
- *     fall through to the shipped `require_approval` rules.
+ *     first, then rules. The host supplies its own rule set and replaces the
+ *     shipped generic `write-inside-cwd` ask with a workspace-scoped allow, so
+ *     an agent working inside its own sandbox may read and write there, while
+ *     deletion, shell execution and network access still fall through to the
+ *     shipped `require_approval` rules. Builtin denies are never removable.
  *
  * The verdict is ALLOW, REFUSE or ESCALATE. There is no path here that turns an
  * unrecognised action into an allow: the engine's own default is deny.
@@ -68,7 +69,11 @@ interface PolicyRule {
 }
 
 interface PolicyModule {
-  createPolicyEngine(opts: { cwd: string; rules?: PolicyRule[] }): {
+  createPolicyEngine(opts: {
+    cwd: string;
+    rules?: PolicyRule[];
+    omitBuiltinRuleIds?: string[];
+  }): {
     evaluate(check: PolicyCheck): PolicyDecision;
   };
   DEFAULT_RULES: PolicyRule[];
@@ -205,7 +210,13 @@ export class AcpPolicyEngine {
     if (cached) return cached;
     const built = {
       headless: this.modules.headless.createHeadlessPermissionEngine(cwd),
-      policy: this.modules.policy.createPolicyEngine({ cwd, rules: ACP_HOST_RULES }),
+      policy: this.modules.policy.createPolicyEngine({
+        cwd,
+        rules: ACP_HOST_RULES,
+        // The host's workspace-write allow replaces the shipped generic ask;
+        // outside-cwd writes, deletes, exec and network still hit builtin rules.
+        omitBuiltinRuleIds: ["write-inside-cwd"],
+      }),
     };
     this.cwdEngines.set(cwd, built);
     return built;

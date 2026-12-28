@@ -1,240 +1,140 @@
 import { describe, it, expect, vi } from "vitest";
+import {
+  ModelPickerController,
+  pickerInputFromInk,
+} from "../cli/model-picker-state.js";
+import type { ModelChoice } from "../intelligence/model-search.js";
 
 /**
- * ModelPicker key-handler logic extracted for unit testing.
- * Mirrors ModelPicker.tsx lines 128-169.
+ * ModelPicker key-handler behaviour, exercised through the real controller
+ * shared by the Ink TUI picker and the plain readline picker.
  */
-function handleModelPickerKey(
+function makeController(ids = ["model-a", "model-b", "model-c"]) {
+  const models: ModelChoice[] = ids.map((id) => ({
+    id,
+    provider: "test",
+    inputPerM: 1,
+    outputPerM: 2,
+    free: false,
+  }));
+  return new ModelPickerController(models, { pageSize: 10 });
+}
+
+function press(
+  controller: ModelPickerController,
   ch: string,
-  key: {
-    escape: boolean;
-    upArrow: boolean;
-    downArrow: boolean;
-    return: boolean;
-    backspace: boolean;
-    delete: boolean;
-    ctrl: boolean;
-    meta: boolean;
-  },
-  state: { filtered: string[]; cursor: number; filter: string },
-  onPick: (id: string) => void,
-  onCancel: () => void,
-  setCursor: (fn: (c: number) => number) => void,
-  setFilter: (fn: (f: string) => string) => void,
-): void {
-  if (key.escape) {
-    if (state.filter.length > 0) {
-      setFilter(() => "");
-      return;
-    }
-    onCancel();
-    return;
-  }
-  if (key.upArrow || (key.ctrl && ch === "p")) {
-    setCursor((c) => Math.max(0, c - 1));
-    return;
-  }
-  if (key.downArrow || (key.ctrl && ch === "n")) {
-    setCursor((c) =>
-      Math.min(Math.max(0, state.filtered.length - 1), c + 1),
-    );
-    return;
-  }
-  if (key.return || ch === "\n") {
-    const picked = state.filtered[state.cursor];
-    if (picked) onPick(picked);
-    return;
-  }
-  if (key.backspace || key.delete) {
-    setFilter((f) => f.slice(0, -1));
-    return;
-  }
-  if (ch && /^[1-9]$/.test(ch) && state.filter.length === 0) {
-    const n = Number(ch) - 1;
-    if (n < state.filtered.length) {
-      const picked = state.filtered[n];
-      if (picked) onPick(picked);
-    }
-    return;
-  }
-  if (ch && !key.ctrl && !key.meta && /^[\w@\-./:]$/.test(ch)) {
-    setFilter((f) => f + ch);
-  }
+  key: Record<string, unknown> = {},
+) {
+  return controller.handle(pickerInputFromInk(ch, key));
 }
 
 describe("ModelPicker key handler", () => {
-  const defaultKey = {
-    escape: false,
-    upArrow: false,
-    downArrow: false as boolean,
-    return: false as boolean,
-    backspace: false,
-    delete: false,
-    ctrl: false,
-    meta: false,
-  };
-
-  const makeState = (overrides?: Partial<{ filtered: string[]; cursor: number; filter: string }>) => ({
-    filtered: overrides?.filtered ?? ["model-a", "model-b", "model-c"],
-    cursor: overrides?.cursor ?? 0,
-    filter: overrides?.filter ?? "",
-  });
-
   it("picks current cursor model on Enter", () => {
-    const onPick = vi.fn();
-    const onCancel = vi.fn();
-    const setCursor = vi.fn();
-    const setFilter = vi.fn();
-
-    const state = makeState({ cursor: 1 });
-
-    handleModelPickerKey(
-      "\r",
-      { ...defaultKey, return: true },
-      state,
-      onPick,
-      onCancel,
-      setCursor,
-      setFilter,
-    );
-
-    expect(onPick).toHaveBeenCalledWith("model-b");
-    expect(onCancel).not.toHaveBeenCalled();
+    const c = makeController();
+    press(c, "", { downArrow: true });
+    const state = press(c, "\r", { return: true });
+    expect(state.done).toBe(true);
+    expect(state.selectedId).toBe("model-b");
+    expect(state.cancelled).toBe(false);
   });
 
   it("does nothing on Enter when cursor is out of bounds", () => {
-    const onPick = vi.fn();
-    const onCancel = vi.fn();
-    const setCursor = vi.fn();
-    const setFilter = vi.fn();
-
-    const state = makeState({ cursor: 5 }); // out of bounds
-
-    handleModelPickerKey(
-      "\r",
-      { ...defaultKey, return: true },
-      state,
-      onPick,
-      onCancel,
-      setCursor,
-      setFilter,
-    );
-
-    expect(onPick).not.toHaveBeenCalled();
+    const c = makeController();
+    c.state = { ...c.state, cursor: 5 };
+    const state = press(c, "\r", { return: true });
+    expect(state.done).toBe(false);
+    expect(state.selectedId).toBeNull();
   });
 
   it("Enter with empty filtered list does nothing", () => {
-    const onPick = vi.fn();
-    const onCancel = vi.fn();
-    const setCursor = vi.fn();
-    const setFilter = vi.fn();
-
-    const state = makeState({ filtered: [] });
-
-    handleModelPickerKey(
-      "\r",
-      { ...defaultKey, return: true },
-      state,
-      onPick,
-      onCancel,
-      setCursor,
-      setFilter,
-    );
-
-    expect(onPick).not.toHaveBeenCalled();
+    const c = makeController();
+    for (const ch of "zzz") press(c, ch);
+    expect(c.state.rows).toEqual([]);
+    const state = press(c, "\r", { return: true });
+    expect(state.done).toBe(false);
+    expect(state.selectedId).toBeNull();
   });
 
   it("Enter still works after typing filter characters", () => {
-    const onPick = vi.fn();
-    const onCancel = vi.fn();
-    let cursor = 0;
-    let filter = "";
-
-    const state1 = makeState({ filter: "" });
-    // Simulate typing "mo"
-    handleModelPickerKey(
-      "m",
-      { ...defaultKey },
-      state1,
-      () => {},
-      onCancel,
-      (fn) => { cursor = fn(cursor); },
-      (fn) => { filter = fn(filter); },
-    );
-    expect(filter).toBe("m");
-
-    const state2 = makeState({ filter: "m", filtered: ["model-a", "model-b"], cursor: 0 });
-    handleModelPickerKey(
-      "o",
-      { ...defaultKey },
-      state2,
-      () => {},
-      onCancel,
-      (fn) => { cursor = fn(cursor); },
-      (fn) => { filter = fn(filter); },
-    );
-    // Now press Enter — should pick model-a (cursor at 0)
-    const state3 = makeState({ filter: "mo", filtered: ["model-a", "model-b"], cursor: 0 });
-    handleModelPickerKey(
-      "\r",
-      { ...defaultKey, return: true },
-      state3,
-      onPick,
-      onCancel,
-      (fn) => { cursor = fn(cursor); },
-      (fn) => { filter = fn(filter); },
-    );
-
-    expect(onPick).toHaveBeenCalledWith("model-a");
+    const c = makeController();
+    press(c, "m");
+    press(c, "o");
+    expect(c.state.query).toBe("mo");
+    const state = press(c, "\r", { return: true });
+    expect(state.selectedId).toBe("model-a");
   });
 
   it("Enter is not consumed by filter char check", () => {
-    // '\r' does not match /^[\w@\-./:]$/
-    expect(/^[\w@\-./:]$/.test("\r")).toBe(false);
-    // '\n' does not match either
-    expect(/^[\w@\-./:]$/.test("\n")).toBe(false);
+    expect(pickerInputFromInk("\r", {}).key.enter).toBe(true);
+    expect(pickerInputFromInk("\n", {}).key.enter).toBe(true);
+    expect(pickerInputFromInk("\r", {}).ch).toBe("");
+    expect(pickerInputFromInk("\n", {}).ch).toBe("");
   });
 
   it("numeral keys 1-9 work when filter is empty", () => {
-    const onPick = vi.fn();
-    const onCancel = vi.fn();
-    const setCursor = vi.fn();
-    const setFilter = vi.fn();
-
-    const state = makeState();
-
-    handleModelPickerKey(
-      "2",
-      { ...defaultKey },
-      state,
-      onPick,
-      onCancel,
-      setCursor,
-      setFilter,
-    );
-
-    expect(onPick).toHaveBeenCalledWith("model-b");
+    const c = makeController();
+    const state = press(c, "2");
+    expect(state.done).toBe(true);
+    expect(state.selectedId).toBe("model-b");
   });
 
   it("Enter as LF (\\n) picks model when key.return is false", () => {
+    const c = makeController();
+    const state = press(c, "\n", { return: false });
+    expect(state.done).toBe(true);
+    expect(state.selectedId).toBe("model-a");
+  });
+
+  it("Esc clears a non-empty filter first, then cancels", () => {
+    const c = makeController();
+    press(c, "m");
+    let state = press(c, "", { escape: true });
+    expect(state.query).toBe("");
+    expect(state.done).toBe(false);
+    state = press(c, "", { escape: true });
+    expect(state.done).toBe(true);
+    expect(state.cancelled).toBe(true);
+  });
+
+  it("Backspace edits the filter and Ctrl-U clears it", () => {
+    const c = makeController();
+    press(c, "m");
+    press(c, "o");
+    press(c, "", { backspace: true });
+    expect(c.state.query).toBe("m");
+    press(c, "u", { ctrl: true });
+    expect(c.state.query).toBe("");
+    expect(c.state.rows).toHaveLength(3);
+  });
+
+  it("Tab completes the highlighted model id", () => {
+    const c = makeController();
+    press(c, "m");
+    press(c, "o");
+    const state = press(c, "", { tab: true });
+    expect(state.query).toBe("model-a");
+    expect(state.rows[0]?.model.id).toBe("model-a");
+  });
+
+  it("j/k move while the filter is empty", () => {
+    const c = makeController();
+    press(c, "j");
+    expect(c.state.cursor).toBe(1);
+    press(c, "k");
+    expect(c.state.cursor).toBe(0);
+    expect(c.state.query).toBe("");
+  });
+
+  it("invokes onPick/onCancel through the done state", () => {
+    const c = makeController();
     const onPick = vi.fn();
     const onCancel = vi.fn();
-    const setCursor = vi.fn();
-    const setFilter = vi.fn();
-
-    const state = makeState({ cursor: 0 });
-
-    // Simulate LF-Enter: ch is '\n', key.return is false
-    handleModelPickerKey(
-      "\n",
-      { ...defaultKey, return: false },
-      state,
-      onPick,
-      onCancel,
-      setCursor,
-      setFilter,
-    );
-
+    const state = press(c, "", { return: true });
+    if (state.done) {
+      if (state.cancelled) onCancel();
+      else if (state.selectedId) onPick(state.selectedId);
+    }
     expect(onPick).toHaveBeenCalledWith("model-a");
+    expect(onCancel).not.toHaveBeenCalled();
   });
 });

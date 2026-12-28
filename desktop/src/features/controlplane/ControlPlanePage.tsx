@@ -171,6 +171,15 @@ export function ControlPlanePage() {
               "Start the control plane on this machine (PORT=4100), mint a drg_live_ token, and paste it into the connection panel above.",
             )}
           </p>
+          <pre className={styles.command}>
+            <code>cd deploy/compose && docker compose up -d --build</code>
+          </pre>
+          <p className={styles.dim}>
+            {t(
+              "controlPlane.unconfiguredHint",
+              "Then mint a drg_live_ token with POST /api/v1/tokens and paste it into the connection panel above.",
+            )}
+          </p>
         </div>
       ) : session.phase === "connecting" ? (
         <p className={styles.loading} role="status">
