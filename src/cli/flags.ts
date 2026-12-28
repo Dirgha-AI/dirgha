@@ -76,6 +76,9 @@ const BOOLEAN_FLAGS = new Set<string>([
   "clear-cycle",
   "clear-parent",
   "clear-estimate",
+  // PR review security pass switches.
+  "security",
+  "security-external",
   // Opt-in local span export (off by default).
   "otel",
   "lsp",
@@ -90,6 +93,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "no-mcp",
   // dirgha models route: restrict to providers whose key is set.
   "configured-only",
+  "active",
   "user",
   "verify",]);
 
@@ -193,6 +197,7 @@ const VALUE_FLAGS = new Set<string>([
   "manifest-path",
   "md",
   "max-attempts",
+  "max-findings",
   "max-bytes",
   "max-cost-usd",
   "max-identical-content-repeats",
@@ -210,6 +215,7 @@ const VALUE_FLAGS = new Set<string>([
   "message",
   "mode",
   "model",
+  "bug-finder",
   "name",
   "note",
   "org",

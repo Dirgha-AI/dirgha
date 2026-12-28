@@ -93,6 +93,9 @@ export type FindingCategory =
 
 export type FindingSeverity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
+/** Where a finding came from: a hand-written annotation, the model pass or the security pass. */
+export type FindingSource = 'annotation' | 'model' | 'security';
+
 export interface FindingInput {
   file: string;
   line: number;
@@ -102,12 +105,14 @@ export interface FindingInput {
   confidence: number;
   message?: string;
   side?: 'new' | 'old';
+  source?: FindingSource;
 }
 
-export interface ReviewFinding extends Required<Omit<FindingInput, 'side'>> {
+export interface ReviewFinding extends Required<Omit<FindingInput, 'side' | 'source'>> {
   id: string;
   side: 'new' | 'old';
   hunk?: number;
+  source?: FindingSource;
 }
 
 export interface ReviewStep {

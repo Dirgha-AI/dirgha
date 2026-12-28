@@ -36,9 +36,11 @@ import { runPrReceipt } from './pr-receipt.js';
 import { execCommandRunner } from '../../git/runner.js';
 import { draftPullRequest, submitPullRequest } from '../../git/pr.js';
 import { loadConfig } from '../config.js';
+import { redactSecretsInText } from '../../security/builtin-secret-scanner.js';
 import { ProviderRegistry } from '../../providers/index.js';
 import {
   applyPatchWithGit,
+  buildModelReviewPrompt,
   buildPrReviewReceiptPayload,
   buildReviewArtifact,
   createIssueBranch,
@@ -66,6 +68,8 @@ import {
   resolvePullRequestNumber,
   restackStacks,
   runAutofixLoop,
+  runModelReview as runBugFinderReview,
+  runSecurityReview,
   runShip,
   type CompleteFn,
   signPrReviewReceipt,
@@ -91,10 +95,20 @@ Commands:
   review [--step] [--base=<branch>] [--head=<branch>] [--diff=<file>]
          [--annotations=<file>] [--out=<file>] [--md=<file>] [--json]
          [--post] [--pr=<n>] [--dry-run]
+         [--model=<m>] [--bug-finder=<m>] [--max-findings=<n>]
+         [--security] [--security-external]
       Walk the diff hunk by hunk, accept annotations, and emit a deterministic
       JSON + Markdown review artifact. --post posts the Markdown as a PR
       comment (--pr=<n> or the current branch's PR); --dry-run prints the
-      command instead of posting.
+      command instead of posting. --model runs the model review adapter
+      (requires DIRGHA_REVIEW_BASE_URL or OPENAI_BASE_URL and
+      DIRGHA_REVIEW_MODEL). --bug-finder runs a model-backed bug finder over
+      the diff through the provider registry and adds its findings to the
+      artifact (source: model, never auto-applied); --bug-finder --dry-run
+      prints the prompt without calling the model. --security runs the
+      built-in secret scanner over every added line (source: security,
+      secrets redacted); --security-external also runs the local external
+      scanners and keeps findings on added diff lines.
   from-issue <n> [--base=<branch>] [--branch=<name>] [--issue-file=<file>]
                [--apply] [--json]
       Draft a branch name and PR title/body (with Closes #<n>) from an issue
@@ -245,9 +259,10 @@ async function runStack(
   }
 }
 
-async function runReview(
+export async function runReview(
   flags: Record<string, string | boolean>,
   cwd: string,
+  deps: { complete?: CompleteFn } = {},
 ): Promise<number> {
   try {
     const base = typeof flags.base === 'string' ? flags.base : 'main';
@@ -270,6 +285,15 @@ async function runReview(
     }
 
     const annotations = await readAnnotations(flags);
+    if (typeof flags.security === 'string' && flags.security !== 'true') {
+      throw new Error('--security is a switch and takes no value.');
+    }
+    if (typeof flags['security-external'] === 'string' && flags['security-external'] !== 'true') {
+      throw new Error('--security-external is a switch and takes no value.');
+    }
+    const securityFlag = flags.security === true || flags.security === 'true';
+    const securityExternal =
+      flags['security-external'] === true || flags['security-external'] === 'true';
     const stepMode = flags.step === true;
     const interactive = stepMode && !flags.json && Boolean(stdin.isTTY);
     if (stepMode && !flags.json) {
@@ -284,7 +308,7 @@ async function runReview(
         for (let i = 0; i < hunks.length; i += 1) {
           const entry = hunks[i]!;
           stdout.write(`\n── Step ${i + 1}/${hunks.length} · ${entry.file} · hunk ${entry.hunk} ──\n`);
-          stdout.write(`${entry.patch}\n`);
+          stdout.write(`${securityFlag || securityExternal ? redactSecretsInText(entry.patch) : entry.patch}\n`);
           if (rl) {
             const answer = (await rl.question('Annotation JSON (Enter to skip): ')).trim();
             if (answer) {
@@ -299,6 +323,116 @@ async function runReview(
         }
       } finally {
         rl?.close();
+      }
+    }
+
+    if (flags['bug-finder'] === true) {
+      throw new Error('--bug-finder requires a value (for example --bug-finder=<provider/model>).');
+    }
+    if (flags['max-findings'] === true) {
+      throw new Error('--max-findings requires a value.');
+    }
+    const bugFinderFlag = typeof flags['bug-finder'] === 'string' ? flags['bug-finder'] : undefined;
+    if (bugFinderFlag !== undefined && bugFinderFlag.trim() === '') {
+      throw new Error('--bug-finder requires a non-empty value.');
+    }
+
+    let securityReview:
+      | {
+          builtin: { findings: number; scannedFiles: number; scannedLines: number };
+          external?: {
+            requested: string[];
+            completed: string[];
+            skipped: string[];
+            failed: string[];
+            findings: number;
+            warnings: string[];
+          };
+        }
+      | undefined;
+    if (securityFlag || securityExternal) {
+      const result = await runSecurityReview({
+        diffText,
+        ...(securityExternal ? { external: { cwd } } : {}),
+      });
+      annotations.push(...result.findings);
+      securityReview = {
+        builtin: result.builtin,
+        ...(result.external ? { external: result.external } : {}),
+      };
+      if (flags.json !== true) {
+        const externalNote = result.external
+          ? `; external: ${result.external.completed.join(', ') || 'none completed'}${
+              result.external.skipped.length > 0 ? `, skipped: ${result.external.skipped.join(', ')}` : ''
+            }${result.external.failed.length > 0 ? `, failed: ${result.external.failed.join(', ')}` : ''}${
+              result.external.warnings.length > 0
+                ? `, ${result.external.warnings.length} warning(s)`
+                : ''
+            }`
+          : '';
+        stderr.write(
+          `Security review: ${result.findings.length} finding(s) across ${result.builtin.scannedLines} added line(s) in ${result.builtin.scannedFiles} file(s)${externalNote}\n`,
+        );
+        for (const warning of result.external?.warnings ?? []) {
+          stderr.write(`  security warning: ${warning}\n`);
+        }
+      }
+    }
+
+    let modelReview:
+      | {
+          model: string;
+          findings: number;
+          dropped: Array<{ index?: number; reason: string }>;
+          truncated: boolean;
+        }
+      | undefined;
+    if (bugFinderFlag !== undefined) {
+      const maxFindings =
+        typeof flags['max-findings'] === 'string' ? Number(flags['max-findings']) : undefined;
+      if (maxFindings !== undefined && (!Number.isInteger(maxFindings) || maxFindings < 1)) {
+        throw new Error('--max-findings must be a positive integer.');
+      }
+      if (flags['dry-run'] === true) {
+        const built = buildModelReviewPrompt(
+          diffText,
+          maxFindings !== undefined ? { maxFindings } : {},
+        );
+        const withPost = flags.post === true;
+        const target = withPost ? stderr : stdout;
+        if (flags.json === true && !withPost) {
+          target.write(
+            `${JSON.stringify(
+              { dryRun: true, model: bugFinderFlag, system: built.system, prompt: built.prompt, truncated: built.truncated },
+              null,
+              2,
+            )}\n`,
+          );
+        } else {
+          target.write(
+            `Dry run: model review prompt for ${bugFinderFlag} (nothing was sent).\n\n[system]\n${built.system}\n\n[user]\n${built.prompt}\n`,
+          );
+        }
+        if (!withPost) return 0;
+      } else {
+        const complete = deps.complete ?? createModelComplete(bugFinderFlag);
+        const result = await runBugFinderReview({
+          diffText,
+          complete,
+          ...(maxFindings !== undefined ? { maxFindings } : {}),
+        });
+        annotations.push(...result.findings);
+        modelReview = {
+          model: bugFinderFlag,
+          findings: result.findings.length,
+          dropped: result.dropped,
+          truncated: result.truncated,
+        };
+        if (flags.json !== true) {
+          stderr.write(
+            `Model review (${bugFinderFlag}): ${result.findings.length} finding(s)${result.dropped.length > 0 ? `, ${result.dropped.length} dropped` : ''}${result.truncated ? ' (diff truncated)' : ''}\n`,
+          );
+        }
       }
     }
 
@@ -336,6 +470,14 @@ async function runReview(
     } else {
       artifact = buildReviewArtifact({ diffText, base, head, findings: annotations });
       reviewer = { kind: 'human', name: typeof flags.reviewer === 'string' ? flags.reviewer : 'human' };
+    }
+    if (securityFlag || securityExternal) {
+      for (const step of artifact.steps) {
+        step.patch = step.patch
+          .split('\n')
+          .map((line) => redactSecretsInText(line))
+          .join('\n');
+      }
     }
     if (typeof flags['receipt-out'] === 'string') {
       if (typeof flags.key !== 'string' || typeof flags['key-id'] !== 'string') {
@@ -396,11 +538,22 @@ async function runReview(
     if (wroteMd) await writeFile(flags.md as string, markdown, 'utf8');
 
     if (flags.json) {
-      stdout.write(
-        postResult
-          ? `${JSON.stringify({ artifact, post: postResult }, null, 2)}\n`
-          : jsonText,
-      );
+      if (postResult || modelReview || securityReview) {
+        stdout.write(
+          `${JSON.stringify(
+            {
+              artifact,
+              ...(securityReview ? { securityReview } : {}),
+              ...(modelReview ? { modelReview } : {}),
+              ...(postResult ? { post: postResult } : {}),
+            },
+            null,
+            2,
+          )}\n`,
+        );
+      } else {
+        stdout.write(jsonText);
+      }
     } else if (!(wroteJson && wroteMd)) {
       stdout.write(markdown);
     }

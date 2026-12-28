@@ -397,6 +397,57 @@
 
 ### Added
 
+- **PR review: security pass (`dirgha pr review --security [--security-external]`).**
+  `src/pr/security-review.ts` runs the built-in secret scanner over every
+  added line in the diff and maps hits to new-file line numbers; findings join
+  the review artifact with `category: "security"`, `source: "security"` and
+  the scanner's redacted match. Every patch line in the artifact (added,
+  context and deleted) is redacted with the same helper and `--step` prints
+  the redacted patch, so the raw secret never reaches the artifact, Markdown,
+  JSON or step output. Deleted lines, context lines, deleted files and binary
+  files are not scanned for findings. `--security-external` also runs the local external
+  scanners (gitleaks, semgrep, trivy; the built-in directory scanner is left
+  out because the diff pass covers it) over the working directory and keeps
+  only findings on files in the diff: added-line findings keep their line,
+  other lines of a changed file attach to the first added line with a
+  warning, and findings outside the diff are dropped and summarized in one
+  warning; missing or failing scanners are reported as skipped or failed
+  without failing the review. `--json` adds a `securityReview` summary. Tests:
+  `src/pr/__tests__/security-review.test.ts` and
+  `src/cli/subcommands/__tests__/pr-security.test.ts`; docs in
+  `docs/pr-stack-review.md`.
+
+- **PR review: model-backed bug finder (`dirgha pr review --bug-finder=<provider/model>`).**
+  `src/pr/model-review.ts` sends the diff to a model through the injected
+  completion function and turns the reply into validated findings: a finding
+  outside the diff, a non-positive line, an unknown category or severity, or a
+  duplicate is dropped with a reason; a missing confidence defaults to 0.5 and
+  out-of-range values are clamped to `[0, 1]`. Findings join the deterministic
+  review artifact with `source: "model"` (shown as `· source: model` in the
+  Markdown) and are never applied or posted on their own. `--max-findings=<n>`
+  caps the kept findings (default 20); diffs over 60 000 characters are
+  truncated with a note in the prompt and `truncated: true` in the summary.
+  `--bug-finder --dry-run` prints the prompt without calling the model, and
+  `--json` adds a `modelReview` summary to the output. Tests:
+  `src/pr/__tests__/model-review.test.ts` and
+  `src/cli/subcommands/__tests__/pr-model.test.ts`; docs in
+  `docs/pr-stack-review.md`.
+- **Unified agent board: `dirgha agents view [--active] [--json]`.**
+  `src/agents/board.ts` builds one read-only snapshot of the background-run
+  dashboard (`~/.dirgha/agents/runs.json`), the custom agent definitions
+  (`.dirgha/agents` and `~/.dirgha/agents`) and the custom commands
+  (`.dirgha/commands` and `~/.dirgha/commands`), with counts for running,
+  queued, done, failed and canceled runs plus definition errors. The text
+  board shows the summary line, the run table with each run's task, each
+  agent's effective tools and each command's arguments; `--active` limits
+  the runs list to queued/running/stop-requested while counts still cover
+  every persisted run; `--json` returns
+  `{ counts, runs, agents, commands, errors }`. Effective tools resolve
+  against the built-in tool registry when no list is passed, and `view`
+  exits 1 when a definition error is reported. Read-only: it never starts
+  or stops a run. Tests: `src/agents/__tests__/board.test.ts`,
+  `src/cli/subcommands/__tests__/agents-view.test.ts`; docs in
+  `docs/agents/custom-agents.md`.
 - **Issue to PR: `dirgha pr from-issue <n>` drafts a branch and PR body from an issue.**
   `src/pr/issue.ts` reads an issue with
   `gh issue view <n> --json number,title,body,labels,url,author,state` or from
