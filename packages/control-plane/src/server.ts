@@ -10,6 +10,7 @@ import { deployEnvIssues, formatDeployEnvIssues, EXIT_CONFIG } from "./deploy/en
 import { startBillingReconciliationScheduler } from "./billing/scheduler.ts";
 import { startAutomationScheduler } from "./automations/store.ts";
 import { startRetentionScheduler } from "./retention/service.ts";
+import { startSiemScheduler } from "./siem/exporter.ts";
 
 export interface RunningServer {
   url: string;
@@ -56,12 +57,15 @@ export async function startServer(config: AppConfig = loadConfig()): Promise<Run
   // Automatic retention sweep for expired approvals, rotated audit exports and
   // closed rate-limit windows. Off when DIRGHA_RETENTION_INTERVAL_MS=0.
   const retention = startRetentionScheduler(app.ctx);
+  // SIEM export flush for every enabled workspace sink. Off when
+  // DIRGHA_SIEM_INTERVAL_MS=0; manual flush routes still work.
+  const siem = startSiemScheduler(app.ctx);
   process.stdout.write(
     `dirgha control plane listening on ${url} (db: ${config.dbPath}, master key: ${
       config.masterKey ? "configured" : "NOT configured - policy signing will refuse"
     }, billing reconciliation: ${reconciliation ? `every ${reconciliation.intervalMs}ms` : "off"}, automations: ${
       automations ? `every ${automations.intervalMs}ms` : "off"
-    })\n`,
+    }, siem: ${siem ? `every ${siem.intervalMs}ms` : "off"})\n`,
   );
 
   return {
@@ -69,6 +73,7 @@ export async function startServer(config: AppConfig = loadConfig()): Promise<Run
     async close() {
       automations?.stop();
       retention?.stop();
+      siem?.stop();
       reconciliation?.stop();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       repo.close();
