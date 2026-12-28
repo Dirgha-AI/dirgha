@@ -67,6 +67,16 @@ export function runtimeNoticeText(
   t: TFunction,
 ): [title: string, message: string] {
   const report = browser ? browserReport(code, serviceOffline, t) : null;
+  if (report) return report;
+  if (code === "STARTUP_TIMEOUT") {
+    return [
+      t("runtime.startupTimeout", "The local app server did not start"),
+      t(
+        "runtime.startupTimeoutHelp",
+        "It did not answer within 15 seconds. Retry; if it keeps happening, open Settings → General → Diagnostics and export a report.",
+      ),
+    ];
+  }
   return (
     report ?? [
       serviceOffline

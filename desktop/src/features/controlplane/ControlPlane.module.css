@@ -22,6 +22,19 @@
   line-height: 1.55;
 }
 
+.command {
+  max-width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-code);
+  color: var(--text-primary);
+  font: var(--text-xs) var(--font-mono);
+  text-align: left;
+}
+
 /* ── connection ─────────────────────────────────────────────────────────── */
 
 .statusChip {

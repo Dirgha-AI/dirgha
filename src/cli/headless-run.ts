@@ -29,7 +29,7 @@ import {
 } from "../tools/index.js";
 import {
   createHeadlessPermissionEngine,
-  HEADLESS_ALLOWED_TOOLS,
+  headlessAllowedTools,
 } from "../safety/headless-policy.js";
 import { createDefaultGuardDecisionLog } from "../safety/guard/default-log.js";
 import type { GuardDecisionLog } from "../safety/guard/decision-log.js";
@@ -37,6 +37,9 @@ import { composeHooks, enforceMode } from "../context/mode-enforcement.js";
 import { isAutoApprove, type Mode } from "../context/mode.js";
 import { ProviderRegistry } from "../providers/index.js";
 import type { DirghaConfig } from "./config.js";
+import type { LoopGuardConfig } from "../subagents/loop-guard.js";
+import { loadHeadlessMcpTools } from "./headless-mcp.js";
+import { mergeLoopGuardConfig } from "./headless-options.js";
 import { appendAudit } from "../audit/writer.js";
 import {
   buildAgentHooksFromConfig,
@@ -86,6 +89,12 @@ export interface HeadlessRunOptions {
   stderr?: (chunk: string) => void;
   audit?: LifecycleHookRunnerOptions["audit"];
   now?: () => string;
+  /** Loop-guard overrides; merged over `config.loopGuard`. */
+  loopGuard?: Partial<LoopGuardConfig>;
+  /** Provider request timeout in ms; overrides `config.providerTimeoutMs`. */
+  providerTimeoutMs?: number;
+  /** Load configured MCP servers (default true). `false` disables them. */
+  mcp?: boolean;
 }
 
 class RunStreamEmitter {
@@ -247,6 +256,9 @@ export async function runHeadless(
   const maxTurns = opts.maxTurns ?? opts.config.maxTurns ?? 16;
   const now = opts.now ?? (() => new Date().toISOString());
   const emitter = new RunStreamEmitter(format, out, err, now);
+  const providerTimeoutMs = opts.providerTimeoutMs ?? opts.config.providerTimeoutMs;
+  const loopGuard = mergeLoopGuardConfig(opts.config.loopGuard, opts.loopGuard ?? {});
+  const mcpEnabled = opts.mcp !== false;
 
   emitter.emit("run_start", {
     sessionId,
@@ -268,10 +280,15 @@ export async function runHeadless(
     try {
       provider = (
         opts.providerFactory ??
-        ((m: string) => new ProviderRegistry().forModel(m))
+        ((m: string) =>
+          new ProviderRegistry(
+            providerTimeoutMs !== undefined ? { timeoutMs: providerTimeoutMs } : {},
+          ).forModel(m))
       )(model);
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const { enrichProviderKeyError } = await import("./provider-defaults.js");
+      const raw = e instanceof Error ? e.message : String(e);
+      const message = enrichProviderKeyError(raw);
       emitter.emit("error", { message, reason: "provider" });
       emitter.emit("run_end", {
         sessionId,
@@ -345,9 +362,40 @@ export async function runHeadless(
     await runner.flush();
     return RUN_EXIT_FAILURE;
   }
+  // Load configured MCP servers (same config sources as the interactive
+  // CLI). Bridged tools join the registry and the headless allowlist; every
+  // call still passes through the headless permission engine and the Guard
+  // decision log.
+  let mcpShutdown: () => Promise<void> = async () => {};
+  const mcpToolNames: string[] = [];
+  if (mcpEnabled) {
+    try {
+      const mcp = await loadHeadlessMcpTools({
+        cwd,
+        config: opts.config,
+        onWarn: (msg) => err(`warning: ${msg}\n`),
+      });
+      mcpShutdown = mcp.shutdown;
+      for (const tool of mcp.tools) {
+        try {
+          registry.register(tool);
+          mcpToolNames.push(tool.name);
+        } catch (e) {
+          err(
+            `warning: mcp tool '${tool.name}' not registered: ${e instanceof Error ? e.message : String(e)}\n`,
+          );
+        }
+      }
+    } catch (e) {
+      err(
+        `warning: MCP load failed: ${e instanceof Error ? e.message : String(e)}\n`,
+      );
+    }
+  }
   const permission = createHeadlessPermissionEngine(cwd, {
     onAdvisory: (msg) => err(`${msg}\n`),
     guardLog,
+    extraAllowedTools: mcpToolNames,
   });
   const executor = createToolExecutor({
     registry,
@@ -358,7 +406,7 @@ export async function runHeadless(
   });
   const sanitized = registry.sanitize({
     descriptionLimit: 200,
-    allowlist: HEADLESS_ALLOWED_TOOLS,
+    allowlist: headlessAllowedTools(mcpToolNames),
   });
 
   const messages: Message[] = [];
@@ -367,7 +415,9 @@ export async function runHeadless(
 
   taskDelegatorRef.current = new SubagentDelegator({
     registry,
-    providers: new ProviderRegistry(),
+    providers: new ProviderRegistry(
+      providerTimeoutMs !== undefined ? { timeoutMs: providerTimeoutMs } : {},
+    ),
     defaultModel: model,
     cwd,
     parentSessionId: sessionId,
@@ -460,6 +510,7 @@ export async function runHeadless(
       events,
       autoApprove: isAutoApprove(mode),
       ...(hooks !== undefined ? { hooks } : {}),
+      ...(Object.keys(loopGuard).length > 0 ? { loopGuard } : {}),
     });
   } catch (e) {
     thrown = e;
@@ -576,6 +627,10 @@ export async function runHeadless(
     if (text.length > 0 && !text.endsWith("\n")) out("\n");
   }
 
+  await Promise.race([
+    mcpShutdown().catch(() => {}),
+    new Promise((r) => setTimeout(r, 1500)),
+  ]).catch(() => {});
   await runner.flush();
   return exitCode;
 }

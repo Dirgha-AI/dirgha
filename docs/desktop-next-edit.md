@@ -1,5 +1,7 @@
 # Desktop next-edit suggestions
 
+<!-- evidence: desktop/src/features/inspector/FilesPanel.nextEdit.test.tsx -->
+
 Status: implemented in the desktop renderer with a deterministic local
 provider and an injectable provider interface. No model-backed provider is
 wired yet; a future provider plugs into `NextEditProvider` without changing

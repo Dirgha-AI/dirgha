@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createPolicyEngine, evaluateLokahiGateSync, type LokahiWasmSyncExports } from "../policy.js";
+import {
+  createPolicyEngine,
+  evaluateLokahiGateSync,
+  type LokahiWasmSyncExports,
+  type PolicyRule,
+} from "../policy.js";
 
 const originalOptOut = process.env.DIRGHA_ALLOW_UNGATED;
 
@@ -113,5 +118,85 @@ describe("Declarative policy engine fail-closed defaults", () => {
       requiresApproval: false,
       reason: "default-deny: unrecognized tool or action without explicit policy permit",
     });
+  });
+});
+
+describe("Host policy replacing a builtin ask default", () => {
+  const hostRules: PolicyRule[] = [
+    {
+      id: "acp.allow.workspace_write",
+      applies: { actions: ["write"] },
+      when: { outsideCwd: false },
+      effect: "allow",
+      reason: "host policy: writes inside the session sandbox are permitted",
+    },
+  ];
+
+  it("allows a host workspace write when the generic builtin ask is omitted", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "dirgha-policy-host-"));
+    try {
+      const engine = createPolicyEngine({
+        cwd,
+        rules: hostRules,
+        omitBuiltinRuleIds: ["write-inside-cwd"],
+      });
+      const inside = engine.evaluate({ tool: "fs_edit", action: "write", target: "note.txt" });
+      expect(inside.allowed).toBe(true);
+      expect(inside.requiresApproval).toBe(false);
+      expect(inside.reason).toContain("acp.allow.workspace_write");
+      expect(inside.reason).toContain("inside the session sandbox");
+
+      const outside = engine.evaluate({ tool: "fs_edit", action: "write", target: "../escape.txt" });
+      expect(outside.allowed).toBe(false);
+      expect(outside.requiresApproval).toBe(false);
+      expect(outside.reason).toContain("write-outside-cwd");
+
+      // Deletion and shell execution stay refused (the WASM gate blocks the
+      // S2-critical targets); network access still requires approval.
+      expect(
+        engine.evaluate({ tool: "fs_delete", action: "delete", target: "note.txt" }).allowed,
+      ).toBe(false);
+      expect(
+        engine.evaluate({ tool: "shell", action: "exec", target: "echo hi" }).allowed,
+      ).toBe(false);
+      expect(
+        engine.evaluate({ tool: "browser", action: "network", target: "https://example.com" })
+          .requiresApproval,
+      ).toBe(true);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("never omits a builtin deny rule", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "dirgha-policy-deny-"));
+    try {
+      const engine = createPolicyEngine({
+        cwd,
+        rules: hostRules,
+        omitBuiltinRuleIds: ["write-inside-cwd", "write-outside-cwd", "secret-isolation"],
+      });
+      const outside = engine.evaluate({ tool: "fs_edit", action: "write", target: "../escape.txt" });
+      expect(outside.allowed).toBe(false);
+      expect(outside.reason).toContain("write-outside-cwd");
+      const secret = engine.evaluate({ tool: "read_file", action: "read", target: ".env" });
+      expect(secret.allowed).toBe(false);
+      expect(secret.reason).toContain("secret isolation");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the builtin write-inside-cwd ask when the host does not omit it", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "dirgha-policy-default-"));
+    try {
+      const engine = createPolicyEngine({ cwd, rules: hostRules });
+      const inside = engine.evaluate({ tool: "fs_edit", action: "write", target: "note.txt" });
+      expect(inside.allowed).toBe(true);
+      expect(inside.requiresApproval).toBe(true);
+      expect(inside.reason).toContain("write-inside-cwd");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 });

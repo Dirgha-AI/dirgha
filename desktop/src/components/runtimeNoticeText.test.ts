@@ -36,6 +36,20 @@ it("words every connection report of the browser runtime in Chinese", () => {
   expect(texts.filter((text) => english(text).length)).toEqual([]);
 });
 
+it("explains a desktop startup timeout with a retry and where to get diagnostics", () => {
+  const t = i18n.t.bind(i18n);
+  const [title, message] = runtimeNoticeText(
+    "STARTUP_TIMEOUT",
+    "The local app server did not start within 15 seconds.",
+    { serviceOffline: true, browser: false },
+    t,
+  );
+  expect(title).toBe("The local app server did not start");
+  expect(message).toContain("15 seconds");
+  expect(message).toContain("Retry");
+  expect(message).toContain("Diagnostics");
+});
+
 it("keeps the Desktop service's own message for codes it reuses", () => {
   // The Desktop relay says CONNECTION_LOST for a slow read and RESULT_UNKNOWN
   // for a slow write (app_server/native_client.py); its message is accurate.

@@ -5,6 +5,7 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
+import type { TFunction } from "i18next";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -16,8 +17,10 @@ import type {
   SettingsSnapshot,
   Thread,
 } from "../../generated/app-server";
+import { connectionErrorText, connectionLabel } from "../../app/errorText";
 import { Dialog } from "../../components/Dialog";
 import type { ClientRuntime } from "../../rpc/contracts";
+import { hasUsableProvider } from "../onboarding/providerReadiness";
 import { useConnectionCatalog } from "../settings/useConnectionCatalog";
 import { effortLabel } from "./effortLabel";
 import styles from "./ModelPicker.module.css";
@@ -28,6 +31,8 @@ interface ModelPickerProps {
   thread: Thread | null;
   settings: SettingsSnapshot | null;
   disabled: boolean;
+  /** Opens Settings → Agent config so a missing credential can be added. */
+  onConfigureModel?: () => void;
   onChange(
     connectionId: string | null,
     model: string | null,
@@ -42,6 +47,7 @@ export function ModelPicker({
   thread,
   settings,
   disabled,
+  onConfigureModel,
   onChange,
 }: ModelPickerProps) {
   const { t } = useTranslation();
@@ -71,6 +77,26 @@ export function ModelPicker({
     effectiveModel,
   );
   const selectedConnectionId = connectionId || effectiveConnection?.id || "";
+  const connections = connectionCatalog?.connections ?? [];
+  const selectedConnection =
+    connections.find((connection) => connection.id === selectedConnectionId) ??
+    null;
+  // A connection with no credential (or one that is disabled) cannot run a
+  // model: its rows are disabled and the dialog says what to do instead of
+  // offering a choice that fails on the first Turn. A local template
+  // (Ollama, no key required) stays selectable: choosing it for the Session
+  // is how a running local endpoint becomes usable.
+  const selectedConnectionBlocked = selectedConnection
+    ? !selectedConnection.enabled ||
+      selectedConnection.credentialSource === "missing"
+    : false;
+  // The chip follows the Session's own connection (or the agent default),
+  // not the picker's fallback to a local template: a fresh install with no
+  // Session choice still reads "No model connected" until one is applied.
+  const sessionConnectionId = thread?.connectionId ?? defaults.connection ?? null;
+  const noUsableProvider =
+    connectionCatalog !== null &&
+    !hasUsableProvider(connections, sessionConnectionId);
   const selectedModel = useMemo(
     () =>
       catalog?.connectionId === selectedConnectionId
@@ -90,8 +116,9 @@ export function ModelPicker({
   // The trigger's visible text: the model on the strong and the effort on the
   // em. The accessible name is built from the same two strings, so a screen
   // reader hears exactly what a sighted user reads (WCAG 2.5.3).
-  const triggerModel =
-    effectiveModel || t("composer.model.configured", "Configured model");
+  const triggerModel = noUsableProvider
+    ? t("composer.model.none", "No model connected")
+    : effectiveModel || t("composer.model.configured", "Configured model");
   const triggerEffort = effortLabel(effectiveEffort, t);
   const effectiveContextWindow = thread?.contextWindow ?? null;
   const contextOptions = useMemo(
@@ -139,9 +166,22 @@ export function ModelPicker({
       )
       .slice(0, 120);
   }, [catalog, query, selectedConnectionId]);
+  const errorContext = {
+    label: selectedConnection?.label ?? null,
+    apiBase: selectedConnection?.apiBase ?? null,
+    local: selectedConnection?.local ?? false,
+  };
   const modelError =
     modelFailure?.connectionId === selectedConnectionId
-      ? modelFailure.message
+      ? connectionErrorText(modelFailure.message, errorContext, t)
+      : null;
+  const catalogError =
+    catalog?.connectionId === selectedConnectionId && catalog.error
+      ? connectionErrorText(catalog.error, errorContext, t)
+      : null;
+  const connectionHint =
+    selectedConnection && selectedConnectionBlocked
+      ? blockedConnectionHint(selectedConnection, t)
       : null;
   const loadingModels =
     refreshingModels ||
@@ -249,7 +289,11 @@ export function ModelPicker({
             <button
               type="button"
               onClick={() => void refresh()}
-              disabled={!selectedConnectionId || loadingModels}
+              disabled={
+                !selectedConnectionId ||
+                selectedConnectionBlocked ||
+                loadingModels
+              }
               aria-label={t("composer.model.refresh", "Refresh model catalog")}
             >
               <RefreshCw size={14} />
@@ -287,6 +331,23 @@ export function ModelPicker({
             </select>
           </label>
 
+          {connectionHint ? (
+            <div className={styles.connectNotice} role="note">
+              <span>{connectionHint}</span>
+              {onConfigureModel ? (
+                <button type="button" onClick={onConfigureModel}>
+                  {selectedConnection?.credentialSource === "missing"
+                    ? t("composer.model.connectAction", "Connect {{label}}", {
+                        label:
+                          selectedConnection.label ||
+                          connectionLabel(selectedConnection.id),
+                      })
+                    : t("composer.model.setupAction", "Open Settings")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
           <label className={styles.search}>
             <Search size={14} />
             <span>{t("composer.model.search", "Search models")}</span>
@@ -306,8 +367,11 @@ export function ModelPicker({
                   type="button"
                   role="option"
                   aria-selected={selected}
+                  aria-disabled={selectedConnectionBlocked || undefined}
+                  disabled={selectedConnectionBlocked}
                   key={model.id}
                   onClick={() => {
+                    if (selectedConnectionBlocked) return;
                     setModelId(model.id);
                     setReasoningEffort("auto");
                     setContextWindow(null);
@@ -334,12 +398,14 @@ export function ModelPicker({
             ) : null}
             {!loadingModels && !models.length ? (
               <p>
-                {modelError ??
-                  catalog?.error ??
+                {connectionHint ? null : (
+                  modelError ??
+                  catalogError ??
                   t(
                     "composer.model.noMatches",
                     "No matching models. Enter an exact model ID below.",
-                  )}
+                  )
+                )}
               </p>
             ) : null}
           </div>
@@ -423,6 +489,7 @@ export function ModelPicker({
               onChange={(event) => setManualModel(event.target.value)}
               placeholder={t("composer.model.exactId", "Exact model ID")}
               aria-label={t("composer.model.exactId", "Exact model ID")}
+              disabled={selectedConnectionBlocked}
             />
             <button
               type="button"
@@ -431,7 +498,11 @@ export function ModelPicker({
                 setReasoningEffort("auto");
                 setContextWindow(null);
               }}
-              disabled={!selectedConnectionId || !manualModel.trim()}
+              disabled={
+                !selectedConnectionId ||
+                selectedConnectionBlocked ||
+                !manualModel.trim()
+              }
             >
               {t("composer.model.select", "Select")}
             </button>
@@ -439,7 +510,9 @@ export function ModelPicker({
               type="button"
               className={styles.apply}
               onClick={apply}
-              disabled={!selectedConnectionId || !modelId}
+              disabled={
+                !selectedConnectionId || selectedConnectionBlocked || !modelId
+              }
             >
               {t("composer.model.apply", "Apply")}
             </button>
@@ -457,6 +530,25 @@ export function ModelPicker({
         </Dialog>
       ) : null}
     </div>
+  );
+}
+
+function blockedConnectionHint(
+  connection: ConnectionInfo,
+  t: TFunction,
+): string {
+  const label = connection.label || connectionLabel(connection.id);
+  if (!connection.enabled) {
+    return t(
+      "composer.model.disabledConnection",
+      "{{label}} is disabled in Settings → Agent config.",
+      { label },
+    );
+  }
+  return t(
+    "composer.model.connectFirst",
+    "{{label}} needs a credential before its models can run.",
+    { label },
   );
 }
 

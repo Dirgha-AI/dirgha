@@ -753,4 +753,20 @@ describe("ChangesPanel split/unified rendering and hunk edge cases", () => {
     );
     expect(hunkButton("src/a.ts", 0, "accept").disabled).toBe(false);
   });
+
+  it("turns raw git stderr into a sentence with a next step", () => {
+    renderPanel(
+      workbench({
+        git: null,
+        gitError:
+          "fatal: not a git repository (or any parent up to mount point /) Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).",
+      }),
+    );
+    expect(
+      screen.getByText(
+        "This folder isn't a Git repository yet. Run `git init` in it, then Refresh.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/GIT_DISCOVERY_ACROSS_FILESYSTEM/)).toBeNull();
+  });
 });

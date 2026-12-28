@@ -221,6 +221,7 @@ export interface MethodParams {
   "editor/complete": EditorCompleteParams;
   "savvy/status": EmptyParams;
   "savvy/set-enabled": SavvySetEnabledParams;
+  "savvy/setup": SavvySetupParams;
   "telemetry/consent/get": EmptyParams;
   "telemetry/consent/set": TelemetryConsentSetParams;
   "marketplace/status": EmptyParams;
@@ -935,6 +936,12 @@ export interface EditorCompleteParams {
 export interface SavvySetEnabledParams {
   enabled: boolean;
 }
+export interface SavvySetupParams {
+  model?: string;
+  baseUrl?: string;
+  apiKeyEnv?: string;
+  dryRun?: boolean;
+}
 export interface TelemetryConsentSetParams {
   enabled: boolean;
   payloadVersion?: string;
@@ -1290,6 +1297,7 @@ export interface MethodResults {
   "editor/complete": EditorCompleteResult;
   "savvy/status": SavvyStatusResult;
   "savvy/set-enabled": SavvyStatusResult;
+  "savvy/setup": SavvySetupResult;
   "telemetry/consent/get": TelemetryConsentResult;
   "telemetry/consent/set": TelemetryConsentResult;
   "marketplace/status": MarketplaceStatusResult;
@@ -2898,16 +2906,40 @@ export interface EditorCompleteResult {
   latencyMs?: number;
 }
 /**
- * Savvy opt-in status read from the CLI user config (~/.dirgha/config.json). Desktop never installs, probes or starts Savvy.
+ * Savvy opt-in status read from the CLI user config (~/.dirgha/config.json). The status and toggle handlers never install, probe or start Savvy; savvy/setup is the explicit one-step setup flow.
  */
 export interface SavvyStatusResult {
   enabled: boolean;
   installed: boolean;
   command: null | string;
-  source: ("env" | "path") | null;
+  source: ("env" | "config" | "path") | null;
   configPath: string;
   hint: null | string;
   warning: null | string;
+}
+/**
+ * Report from `dirgha computer setup --json`: engine install, model profile, enable and smoke test, each with pass/warn/fail/skipped and a reason.
+ */
+export interface SavvySetupResult {
+  ok: boolean;
+  dryRun: boolean;
+  model: string;
+  baseUrl: string;
+  engine: {
+    installed: boolean;
+    command: null | string;
+    source: ("env" | "config" | "path") | null;
+    installedNow: boolean;
+  };
+  enabled: boolean;
+  steps: SavvySetupStep[];
+  nextSteps: string[];
+}
+export interface SavvySetupStep {
+  id: "engine" | "model" | "enable" | "smoke";
+  status: "pass" | "warn" | "fail" | "skipped";
+  detail: string;
+  hint: null | string;
 }
 export interface TelemetryConsentResult {
   version: number;

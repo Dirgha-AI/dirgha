@@ -1,5 +1,7 @@
 # Computer-use planner spike
 
+<!-- evidence: src/cli/subcommands/__tests__/computer.test.ts -->
+
 ## Status and boundary
 
 This is a standalone, inert spike. It does not register a tool, change default

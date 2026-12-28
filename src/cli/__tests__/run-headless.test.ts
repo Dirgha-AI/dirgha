@@ -67,6 +67,7 @@ async function runAndCapture(opts: {
   cwd?: string;
   maxTurns?: number;
   audit?: (entry: Record<string, unknown>) => void;
+  mcp?: boolean;
 }) {
   const out: string[] = [];
   const err: string[] = [];
@@ -75,6 +76,7 @@ async function runAndCapture(opts: {
     cwd: opts.cwd ?? process.cwd(),
     config: opts.config ?? makeConfig(),
     model: "mock-model",
+    mcp: opts.mcp ?? false,
     ...(opts.provider ? { provider: opts.provider } : {}),
     ...(opts.providerFactory ? { providerFactory: opts.providerFactory } : {}),
     ...(opts.outputFormat ? { outputFormat: opts.outputFormat } : {}),

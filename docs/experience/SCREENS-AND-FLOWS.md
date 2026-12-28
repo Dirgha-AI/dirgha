@@ -1,5 +1,7 @@
 # Screens and flows atlas
 
+<!-- evidence: desktop/src/app/i18n.test.ts packages/control-plane/test/observability-workspace-metrics.test.ts packages/control-plane/test/observability.test.ts -->
+
 Grounded inventory of every surface's screens/destinations and the canonical flows
 across them. Every name below is read from source in this worktree on 2026-12-21;
 paths are repository-relative. Where evidence is rendered (screenshot matrix) or

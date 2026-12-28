@@ -1,5 +1,7 @@
 # Deterministic replay, fixture evals and memory policy
 
+<!-- evidence: scripts/__tests__/run-eval-ci.test.mjs src/cli/subcommands/__tests__/eval-fixtures.test.ts src/cli/subcommands/__tests__/memory-policy.test.ts -->
+
 This slice covers three linked guarantees for offline agent verification:
 
 1. a recorded run can be replayed through the real agent loop with an

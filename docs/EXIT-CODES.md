@@ -71,6 +71,7 @@ that a deterministic offline test cannot provide hermetically.
 | `agent inbox --wait` deadline, nothing delivered | 2 (`MAILBOX-TIMEOUT`) | `src/cli/subcommands/agent.ts:54-56`, `:335-341`; `docs/agent-bus.md:76-82` and `:259` | executed — `src/__tests__/agent-mailbox.test.ts:211-222` |
 | Other `agent` verbs | 0 ok / 1 usage, refusal, or storage failure | `src/cli/subcommands/agent.ts:98-108`, `:253-280` | executed in part — `src/__tests__/agent-mailbox.test.ts`; remainder source-audited |
 | Usage errors inside most subcommands | 2 | e.g. `src/cli/subcommands/memory.ts:57`, `src/cli/subcommands/ledger.ts:66`, `src/cli/subcommands/keys.ts:173` | source-audited (representative lines) |
+| Ambiguous partial model id | 2 for `-m/--model` (main, `fleet`, `ask`, `chat`, `resume`, `verify`, `audit-codebase`) and `models default`; 1 for `models info` (`INVALID_ARGUMENT` in `--json`); 3 for `run` with a `MODEL_AMBIGUOUS` envelope; candidate list on stderr | `src/cli/model-flag.ts`, `src/cli/subcommands/models.ts`, `src/cli/subcommands/run.ts` | executed — `src/cli/__tests__/model-flag.test.ts`, `src/cli/subcommands/__tests__/models.test.ts`, dry-run transcript |
 | One-shot prompt ends `stopReason: "error"` | 2 | `src/cli/main.ts:1147-1150` | source-audited — needs a provider |
 | One-shot prompt reaches max turns | 75 (`EX_TEMPFAIL`), resume hint on stderr | `src/cli/main.ts:1151-1157` | source-audited — needs a provider |
 | One-shot prompt succeeds | 0 (implicit fall-through) | `src/cli/main.ts:1146-1158` | source-audited — needs a provider |

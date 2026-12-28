@@ -306,6 +306,98 @@
       "nonce": "00112233445566778899aabbccddeeff",
       "signature": "s55lnhXIkngjIqxedcFBXzjOrzHdWvh8wow8Kri6VntBUub5+qZRKnj0KzkVx3TgS4ZkhVOEXQTQmNtt0ZF1CQ=="
     },
+    "pr_review": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "pr.review",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "schema": "dirgha.pr.review-receipt/v1",
+        "repo": "Dirgha-AI/dirgha",
+        "base": "main",
+        "head": "feat/x",
+        "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "diff_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "artifact_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "findings": {
+          "total": 1,
+          "open_high": 0
+        },
+        "reviewer": {
+          "kind": "model",
+          "name": "reviewer",
+          "model": "m"
+        }
+      },
+      "payload_sha256": "c634cf927ce5ad211f11d29825796b4adaf371eef4668ce0f038481deb371c57",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "hghoM19ePVfv1ujXILMfhUzTshVj70dq0Pg7I/+0vDwpKeqCh6d08AwcL7eT/p+WVG69tgQ2TPp6ITc/FuOPBw=="
+    },
+    "pr_merge_decision": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "pr.merge.decision",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "schema": "dirgha.pr.merge-decision/v1",
+        "repo": "Dirgha-AI/dirgha",
+        "pr": 500,
+        "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "base": "main",
+        "verdict": "allow",
+        "gates": [
+          {
+            "id": "head_sha",
+            "status": "pass",
+            "detail": "ok"
+          }
+        ],
+        "reasons": []
+      },
+      "payload_sha256": "7b6b9400368ecd111c0cbe55ee13b15b6e7415fedd64320b9859e90aa81fb646",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "kt9lhjRptSNJ9qCXncbdX9+iaH+LuaGGf/gF6/WGT3SvbvD81BsTS5og2jXcP3hMBYrQ9oqYJq1pSMlsYweWAg=="
+    },
+    "pr_dossier": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "pr.dossier",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "schema": "dirgha.pr.dossier/v1",
+        "repo": "Dirgha-AI/dirgha",
+        "pr": 500,
+        "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "verdict": "allow",
+        "review_receipt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "merge_decision_receipt_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "evidence": []
+      },
+      "payload_sha256": "3450b4f7512d8cd66d73a664858feca2f1b9966772fac900ad5f935db6b2e969",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "SgWB/DAlhTAb6My+fwTNJ3J6O8sL5CiUATqVcKzmn6B6H+JbouE2yBy6lScHJ/na8jRmOfqsZhhRAKU951qsCA=="
+    },
+    "inference_generation": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "inference.generation",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "schema": "dirgha.inference/v1",
+        "request_id": "req-1",
+        "output_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "determinism_hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "finish_reason": "stop",
+        "output_tokens": 3
+      },
+      "payload_sha256": "9c2853a5ccee7814366c3a90a767ed644461c6a6926be23ea2e6180694385f14",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "jKSPOiS3TCbCZRcBF6M1QWozDQzE4K6zPCoIkphbtbI43I9fQWHU9eTHOPRSyJKNJ1s8NXNh3X7q1I8lzqYHAg=="
+    },
     "guard_decision_log_head": {
       "schema": "dirgha.receipt/v1",
       "kind": "guard.decision-log.head",
@@ -486,6 +578,30 @@
       "ok": true,
       "reason": "ok",
       "kind": "verify.attempt",
+      "kind_known": true
+    },
+    "pr_review": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "pr.review",
+      "kind_known": true
+    },
+    "pr_merge_decision": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "pr.merge.decision",
+      "kind_known": true
+    },
+    "pr_dossier": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "pr.dossier",
+      "kind_known": true
+    },
+    "inference_generation": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "inference.generation",
       "kind_known": true
     },
     "guard_decision_log_head": {

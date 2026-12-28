@@ -17,17 +17,32 @@ patterns:
 
 | Pattern | Default threshold | Trigger |
 | --- | --- | --- |
-| `repeated_tool_call` | 5 calls | Same tool name and canonically identical args |
-| `repeated_refusal` | 2 calls | Same tool/args returning `isError: true` |
-| `repeated_error` | 2 calls | Identical error text, even across different tools/args |
-| `repeated_content` | 2 calls | Same tool/args returning the same error content prefix |
+| `repeated_tool_call` | 8 calls | Same tool name and canonically identical args |
+| `repeated_refusal` | 6 calls | Same tool/args returning `isError: true` |
+| `repeated_error` | 6 calls | Identical error text, even across different tools/args |
+| `repeated_content` | 6 calls | Same tool/args returning the same error content prefix |
 | `output_stagnation` | 3 turns | Assistant output prefix unchanged across turns |
-| `no_progress_turns` | 3 turns | Consecutive turns with no successful tool call |
+| `no_progress_turns` | 6 turns | Consecutive turns with no successful tool call |
+
+The identical-failure thresholds sit above a normal test-fix-retest loop
+(edit, re-run the same failing command, see a different error, edit again):
+a model that is making progress is not aborted after two runs of the same
+command. A true loop still trips — the same failing call or identical error
+text repeated 6–8 times, or six consecutive turns with no successful tool
+call.
 
 Thresholds are configurable per run through `AgentLoopConfig.loopGuard`
 (`maxRepeatedToolCalls`, `maxIdenticalRefusals`, `maxIdenticalErrors`,
 `maxIdenticalContentRepeats`, `maxTurnsWithoutProgress`, `maxNoProgressTurns`,
 `contentPrefixLen`). Non-positive or non-finite overrides are ignored.
+
+For the CLI, the same values come from `--max-identical-refusals`,
+`--max-identical-errors`, `--max-repeated-tool-calls`,
+`--max-identical-content-repeats`, `--max-turns-without-progress`,
+`--max-no-progress-turns`; the `DIRGHA_LOOP_GUARD_*` environment variables;
+or a `loopGuard` block in the user config (`~/.dirgha/config.json`) or the
+project config (`<workspace>/.dirgha/config.json`). Flags win over env, env
+wins over config.
 
 When a pattern trips, the loop:
 

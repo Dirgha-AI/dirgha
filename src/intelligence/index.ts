@@ -4,3 +4,4 @@ export * from "./prices.js";
 export * from "./telemetry.js";
 export * from "./remote-catalogue.js";
 export * from "./health-monitor.js";
+export * from "./model-router.js";
