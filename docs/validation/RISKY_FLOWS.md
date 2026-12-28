@@ -11,8 +11,8 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
 - Scanned files: **249**
 - Risky flows: **135**
-- Dry-run covered: **11**
-- Accepted risk: **124** (102 from documented root defaults)
+- Dry-run covered: **12**
+- Accepted risk: **123** (101 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -24,6 +24,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:spend` | dirgha spend: capped envelope + reserve/commit/release ledger (dry-run by default; --apply writes) | git-write, spend | `(plan at caller)` | `assertRealDispatchAllowed` | `src/spend/__tests__/spend-cli.test.ts` |
 | `cli:stack` | dirgha stack up --dry-run | deploy | `dry-run` | `dryRunPlan` | `src/cli/subcommands/__tests__/stack.test.ts` |
 | `cli:wallet` | dirgha wallet: balance, caps and approvals; cap changes and approvals require the service approval state | spend | `dry-run` | `NEEDS_APPROVAL` | `src/cli/subcommands/__tests__/wallet.test.ts` |
+| `cli:work` | dirgha work agent/start/link (dry-run by default; --apply executes) | mutation | `apply` | `runWorkItemAgentSession` | `src/work/__tests__/linear-like.test.ts` |
 | `fleet:apply-back` | applyBack (commit + 3way/merge/cherry-pick) | git-write | `dryRun` | `assertRealDispatchAllowed` | `src/fleet/__tests__/apply-back-dry-run.test.ts` |
 | `fleet:runner` | runFleet | dispatch | `dryRun` | `assertRealDispatchAllowed` | `src/fleet/__tests__/runner-dry-run.test.ts` |
 | `gpu:jobs` | registerGPUJob (spend ledger write) | spend | `(plan at caller)` | `assertRealDispatchAllowed` | `src/safety/__tests__/dry-run.test.ts` |
@@ -94,7 +95,6 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:update` | update.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:verify` | verify.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:voice` | voice.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
-| `cli:work` | work.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `fleet:cli-command` | dirgha fleet CLI front-end | dispatch | Front-end for runFleet and the mailbox; both adapters guard themselves, so the CLI cannot dispatch under DRY_RUN. | registry-entry |
 | `fleet:dag` | fleet DAG step notifications | send | Notifications go through Mailbox.send, which refuses under DRY_RUN; no external transport. | registry-entry |
 | `fleet:host-session` | authenticated host session | dispatch, send | The session enforces replay guards, bounded queues and channel pinning; there is no spend/send/deploy transport to plan. | registry-entry |

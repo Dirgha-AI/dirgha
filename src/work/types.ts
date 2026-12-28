@@ -6,6 +6,10 @@
  * never owns the tracker; it reads a work item, plans against it, and writes
  * status/comments back through a provider.
  *
+ * The local provider is the native, zero-dependency tracker: items, cycles,
+ * projects, relations, sub-items, comments, activity, saved views and a board
+ * all live under `.dirgha/work/` in plain JSON.
+ *
  * Licensed under the Apache License, Version 2.0.
  */
 
@@ -19,6 +23,14 @@ export type WorkItemStatus =
   | 'in_review'
   | 'done'
   | 'canceled';
+
+export type WorkRelationType = 'blocks' | 'blocked_by' | 'related' | 'duplicate';
+
+export interface WorkRelation {
+  type: WorkRelationType;
+  /** Canonical or provider-native id of the related item. */
+  item: string;
+}
 
 export interface WorkComment {
   at: string;
@@ -47,6 +59,16 @@ export interface WorkItem {
   acceptance: string[];
   comments?: WorkComment[];
   updatedAt?: string;
+  /** Cycle id or name (local provider: `cycle-1`). */
+  cycle?: string;
+  /** Parent work item id for sub-items. */
+  parent?: string;
+  /** Directed relations (blocks / blocked_by / related / duplicate). */
+  relations?: WorkRelation[];
+  /** Optional estimate in points. */
+  estimate?: number;
+  createdAt?: string;
+  completedAt?: string;
 }
 
 export interface WorkItemCreateInput {
@@ -58,6 +80,11 @@ export interface WorkItemCreateInput {
   priority?: number;
   repo?: string;
   acceptance?: string[];
+  assignee?: string;
+  cycle?: string;
+  parent?: string;
+  estimate?: number;
+  status?: WorkItemStatus;
 }
 
 export interface WorkItemUpdateInput {
@@ -65,11 +92,112 @@ export interface WorkItemUpdateInput {
   labels?: string[];
   assignee?: string;
   comment?: string;
+  title?: string;
+  description?: string;
+  priority?: number;
+  project?: string;
+  team?: string;
+  /** `null` clears the cycle. */
+  cycle?: string | null;
+  /** `null` clears the parent. */
+  parent?: string | null;
+  /** `null` clears the estimate. */
+  estimate?: number | null;
+  repo?: string;
+  relations?: WorkRelation[];
+  addRelations?: WorkRelation[];
+  removeRelations?: WorkRelation[];
 }
 
-export interface WorkItemListOptions {
-  limit?: number;
+export type WorkItemSortField = 'id' | 'priority' | 'updated' | 'created' | 'title' | 'status';
+
+export interface WorkItemFilter {
   status?: WorkItemStatus;
+  statuses?: WorkItemStatus[];
+  /** Free-text search over title, description, id, labels, comments, project, team and assignee. */
+  query?: string;
+  label?: string;
+  labels?: string[];
+  assignee?: string;
+  priority?: number;
+  priorities?: number[];
+  project?: string;
+  cycle?: string;
+  team?: string;
+  parent?: string;
+  repo?: string;
+}
+
+export interface WorkItemSort {
+  field: WorkItemSortField;
+  order: 'asc' | 'desc';
+}
+
+export interface WorkItemListOptions extends WorkItemFilter {
+  limit?: number;
+  sort?: WorkItemSortField;
+  order?: 'asc' | 'desc';
+}
+
+export interface WorkCycle {
+  id: string;
+  name: string;
+  number: number;
+  startDate?: string;
+  endDate?: string;
+  status: 'upcoming' | 'active' | 'completed';
+  createdAt: string;
+  completedAt?: string;
+}
+
+export interface WorkCycleCreateInput {
+  name?: string;
+  startDate?: string;
+  endDate?: string;
+}
+
+export interface WorkProject {
+  id: string;
+  name: string;
+  description?: string;
+  lead?: string;
+  status: 'planned' | 'started' | 'paused' | 'completed' | 'canceled';
+  targetDate?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface WorkProjectCreateInput {
+  name: string;
+  description?: string;
+  lead?: string;
+  status?: WorkProject['status'];
+  targetDate?: string;
+}
+
+export interface WorkProjectUpdateInput {
+  name?: string;
+  description?: string;
+  lead?: string;
+  status?: WorkProject['status'];
+  targetDate?: string;
+}
+
+export interface WorkView {
+  name: string;
+  filter: WorkItemFilter;
+  sort?: WorkItemSort;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkActivityEntry {
+  at: string;
+  item: string;
+  type: string;
+  actor?: string;
+  detail?: string;
+  data?: Record<string, unknown>;
 }
 
 export interface WorkItemProvider {
@@ -79,6 +207,23 @@ export interface WorkItemProvider {
   create(input: WorkItemCreateInput): Promise<WorkItem>;
   update(id: string, input: WorkItemUpdateInput): Promise<WorkItem>;
   comment(id: string, body: string): Promise<void>;
+  relate?(id: string, type: WorkRelationType, other: string): Promise<WorkItem>;
+  unrelate?(id: string, type: WorkRelationType, other: string): Promise<WorkItem>;
+  close?(id: string, options?: { comment?: string }): Promise<WorkItem>;
+  listActivity?(options?: { item?: string; limit?: number }): Promise<WorkActivityEntry[]>;
+  listCycles?(): Promise<WorkCycle[]>;
+  getCycle?(idOrName: string): Promise<WorkCycle>;
+  createCycle?(input: WorkCycleCreateInput): Promise<WorkCycle>;
+  closeCycle?(idOrName: string): Promise<WorkCycle>;
+  listProjects?(): Promise<WorkProject[]>;
+  getProject?(idOrName: string): Promise<WorkProject>;
+  createProject?(input: WorkProjectCreateInput): Promise<WorkProject>;
+  updateProject?(idOrName: string, input: WorkProjectUpdateInput): Promise<WorkProject>;
+  listViews?(): Promise<WorkView[]>;
+  getView?(name: string): Promise<WorkView>;
+  saveView?(input: { name: string; filter: WorkItemFilter; sort?: WorkItemSort }): Promise<WorkView>;
+  deleteView?(name: string): Promise<void>;
+  runView?(name: string, options?: { limit?: number }): Promise<WorkItem[]>;
 }
 
 export class WorkItemError extends Error {
@@ -138,7 +283,10 @@ export function branchNameForWorkItem(item: Pick<WorkItem, 'externalId' | 'title
 }
 
 /** Render a work item as the markdown context an agent or reviewer reads. */
-export function workItemToMarkdown(item: WorkItem): string {
+export function workItemToMarkdown(
+  item: WorkItem,
+  extras: { activity?: WorkActivityEntry[]; children?: WorkItem[] } = {},
+): string {
   const lines = [
     `# ${item.title}`,
     '',
@@ -148,12 +296,61 @@ export function workItemToMarkdown(item: WorkItem): string {
   if (item.url) lines.push(`- **URL:** ${item.url}`);
   if (item.team) lines.push(`- **Team:** ${item.team}`);
   if (item.project) lines.push(`- **Project:** ${item.project}`);
+  if (item.cycle) lines.push(`- **Cycle:** ${item.cycle}`);
+  if (item.parent) lines.push(`- **Parent:** ${item.parent}`);
   if (item.repo) lines.push(`- **Repo:** ${item.repo}`);
   if (item.assignee) lines.push(`- **Assignee:** ${item.assignee}`);
+  if (item.priority !== undefined) lines.push(`- **Priority:** ${priorityLabel(item.priority)}`);
+  if (item.estimate !== undefined) lines.push(`- **Estimate:** ${item.estimate}`);
   if (item.labels.length > 0) lines.push(`- **Labels:** ${item.labels.join(', ')}`);
+  if (item.relations && item.relations.length > 0) {
+    lines.push(`- **Relations:** ${item.relations.map((relation) => `${relation.type} ${relation.item}`).join(', ')}`);
+  }
   lines.push('', '## Description', '', item.description.trim() || '(none)');
   if (item.acceptance.length > 0) {
     lines.push('', '## Acceptance criteria', '', ...item.acceptance.map((entry) => `- ${entry}`));
   }
+  if (extras.children && extras.children.length > 0) {
+    lines.push('', '## Sub-items', '');
+    for (const child of extras.children) {
+      lines.push(`- ${child.id} [${child.status}] ${child.title}`);
+    }
+  }
+  if (item.comments && item.comments.length > 0) {
+    lines.push('', '## Comments', '');
+    for (const comment of item.comments) {
+      const who = comment.author ? `${comment.author} ` : '';
+      lines.push(`- ${comment.at} ${who}${comment.body}`.trimEnd());
+    }
+  }
+  if (extras.activity && extras.activity.length > 0) {
+    lines.push('', '## Activity', '');
+    for (const entry of extras.activity) {
+      const detail = entry.detail ? ` — ${entry.detail}` : '';
+      lines.push(`- ${entry.at} ${entry.type}${detail}`);
+    }
+  }
   return `${lines.join('\n')}\n`;
+}
+
+/** Safe file stem for a work item id (used for plan artifacts). */
+export function workItemFileStem(id: string): string {
+  return id.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '') || 'work-item';
+}
+
+export function priorityLabel(priority: number | undefined): string {
+  switch (priority) {
+    case 1:
+      return 'urgent (1)';
+    case 2:
+      return 'high (2)';
+    case 3:
+      return 'medium (3)';
+    case 4:
+      return 'low (4)';
+    case 0:
+      return 'none (0)';
+    default:
+      return priority === undefined ? 'none' : String(priority);
+  }
 }

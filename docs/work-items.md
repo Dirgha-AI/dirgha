@@ -1,0 +1,89 @@
+# Native work items (`dirgha work`)
+
+<!-- evidence: src/work/__tests__/linear-like.test.ts src/cli/subcommands/__tests__/work-linear.test.ts -->
+
+Dirgha's work layer is a local-first, Linear-like tracker that lives in the
+repository under `.dirgha/work/`. It needs no external service and adds no
+dependencies: the CLI and the agent loop run on Node built-ins and the
+existing TypeScript stack.
+
+## Linear capability gap list
+
+| Linear capability | Before | Now |
+|---|---|---|
+| Issues (title, description, status, priority, assignee, labels, project, team, comments) | Yes (`WorkItem` + local provider) | Yes, plus `estimate`, `createdAt`, `completedAt` |
+| Workflow states | 7 canonical states (`triage` → `canceled`) | Same 7 states, board columns and status shortcuts; custom per-team state names are not implemented |
+| Cycles / sprints | Missing | `work cycle create/list/current/show/close/add`, `--cycle` on items, cycle filter |
+| Projects | String field only | `work project create/list/show/update` with lead, status, target date and progress |
+| Labels | String array | String array with add/remove/replace flags and label filters; no colour registry |
+| Priorities | 0–4 field | 0–4 with validation, sorting and filtering |
+| Assignees | String field | String field with filtering; no user registry or permissions |
+| Relations | Missing | `blocks`, `blocked_by`, `related`, `duplicate` with inverse links and `work relate --remove` |
+| Sub-items | Missing | `parent` field, `work new --parent`, `work update --parent`, cycle prevention, sub-item list in `show` |
+| Comments | Yes | Yes, with author and timestamp, plus activity entries |
+| Activity | Missing | Append-only `.dirgha/work/activity.jsonl`, `work activity [<id>]` |
+| Search / filter / sort | Status + limit only | `--query`, `--label`, `--assignee`, `--priority`, `--project`, `--cycle`, `--team`, `--parent`, `--sort`, `--order`, `--limit` |
+| Saved views | Missing | `work view save/list/show/run/delete`, `work list --view <name>` |
+| Local board view | Missing | `work board` (columns by status, ANSI colour on a TTY, `--json`) |
+| Keyboard-first TUI | Missing | `work tui` / `work board --tui`: `j/k`, `h/l`, `g/G`, `Enter`, `s` or `1–7`, `c`, `/`, `r`, `?`, `q` |
+| Agent loop (pick → start → link PR → comment → close) | `start`/`link`/`comment` only | `work agent` and `createWorkItemAgentHandler` |
+| Multi-user auth, real-time sync, notifications, attachments, mobile/desktop UI | Missing | Out of scope for the local-first layer; git provides sync and review |
+
+## Data files
+
+Everything is plain JSON/JSONL under `.dirgha/work/` and can be reviewed,
+diffed and committed:
+
+- `items.json` — `{ "version": 1, "items": [...] }` (backward compatible)
+- `cycles.json` — `{ "version": 1, "cycles": [...] }`
+- `projects.json` — `{ "version": 1, "projects": [...] }`
+- `views.json` — `{ "version": 1, "views": [...] }`
+- `activity.jsonl` — one activity entry per line
+- `plans/<item>.json` — plan artifacts written by `work start` / `work agent`
+
+## Commands
+
+```bash
+dirgha work new --title "Fix parser" --label bug --priority 1 --assignee salik \
+  --project Parser --cycle "Sprint 1" --estimate 3
+dirgha work list --query parser --label bug --sort priority --order asc
+dirgha work update local-1 --status in_progress --add-label urgent --message "picked up"
+dirgha work relate local-1 blocks local-2
+dirgha work cycle create --name "Sprint 1" --start 2026-12-20 --end 2027-01-02
+dirgha work project create --name Parser --lead salik --status started
+dirgha work view save "Salik bugs" --label bug --assignee salik --sort priority
+dirgha work view run "Salik bugs"
+dirgha work board
+dirgha work tui
+dirgha work next
+dirgha work agent --command "dirgha run ..." --apply
+dirgha work close local-1 --message "shipped"
+```
+
+`start`, `link` and `agent` are dry-run by default; pass `--apply` to write.
+
+## Agent loop and the Linear Agent bridge
+
+`work agent` picks the next ready item (or uses the id given), writes the
+plan, creates the branch, moves the item to `in_progress`, runs the command
+with `DIRGHA_WORK_ITEM_*` environment variables, links a GitHub PR URL found
+in stdout (moving the item to `in_review`), comments the summary and closes
+the item as `done`. A non-zero exit comments the failure and leaves the item
+in progress.
+
+`createWorkItemAgentHandler` returns an `onSession`-shaped function
+(`context -> { summary, prUrl? }`) that resolves the local item named by
+`context.issue.identifier` and runs the same loop. It is dry-run by default
+(`apply: true` to execute), refuses an unknown identifier unless
+`pickFallback: true`, and only picks the next ready item when the session has
+no identifier. The Linear Agent webhook receiver can pass it directly as
+`onSession`, so agent sessions operate on Dirgha's own work items rather than
+depending on Linear.
+
+## Licence note
+
+No external tracker is a dependency and no third-party code was copied. The
+work layer is Apache-2.0 like the rest of Dirgha; Linear compatibility is
+protocol-level only (field names and status conventions), and any future
+reuse of MIT/Apache-2.0 code would be attributed in `THIRD_PARTY_NOTICES.md`,
+while AGPL/GPL/EPL/MPL projects would stay API-only.

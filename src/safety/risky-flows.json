@@ -396,6 +396,17 @@
         "mode": "accepted-risk",
         "reason": "Binds a loopback-only authenticated server; it is a service entry point, not a spend/send/deploy flow that can be planned."
       }
+    },
+    {
+      "file": "src/cli/subcommands/work.ts",
+      "category": "mutation",
+      "entryPoint": "dirgha work agent/start/link (dry-run by default; --apply executes)",
+      "dryRun": {
+        "mode": "supported",
+        "flag": "apply",
+        "guard": "runWorkItemAgentSession",
+        "test": "src/work/__tests__/linear-like.test.ts"
+      }
     }
   ],
   "criticalExemptions": [
