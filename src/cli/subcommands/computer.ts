@@ -2,6 +2,7 @@
  * `dirgha computer` — drive the Savvy computer-use engine from the CLI.
  *
  * Verbs:
+ *   setup [--model <id>] [--base-url <url>] [--dry-run] [--json]
  *   status [--task <id>] [--json]
  *   start <intent...> [--target desktop|browser|terminal|phone] [--json]
  *   pause <taskId> [--json]
@@ -30,15 +31,24 @@ import {
   type SavvyTaskClient,
 } from "../../savvy/bridge.js";
 import { emitJson, fail, isJsonFlag, ok, type JsonErrorCode } from "../json.js";
+import {
+  formatComputerSetup,
+  runComputerSetup,
+  type ComputerSetupOptions,
+} from "./computer-setup.js";
 import type { Subcommand } from "./index.js";
 
 export interface ComputerCommandDeps {
   client?: SavvyTaskClient;
   approvalBus?: ApprovalBus;
+  setup?: ComputerSetupOptions;
 }
 
 const USAGE = [
   "usage: dirgha computer <verb> [args] [--json]",
+  "  setup [--model <id>] [--base-url <url>] [--api-key-env <VAR>] [--dry-run]",
+  "        [--python <path>] [--no-install] [--no-enable] [--no-smoke]",
+  "                                       One-step engine install, model, enable, smoke test",
   "  status [--task <id>]                 Engine health/capabilities, or one task",
   "  start <intent...> [--target <t>]     Start a task (approval required)",
   "  pause <taskId>                       Pause the running task",
@@ -55,7 +65,16 @@ interface ParsedArgs {
   flags: Map<string, string | true>;
 }
 
-const VALUE_FLAGS = new Set(["--task", "--target", "--after", "--out"]);
+const VALUE_FLAGS = new Set([
+  "--task",
+  "--target",
+  "--after",
+  "--out",
+  "--model",
+  "--base-url",
+  "--api-key-env",
+  "--python",
+]);
 const TARGETS: readonly SavvyTarget[] = ["desktop", "browser", "terminal", "phone"];
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -200,8 +219,30 @@ export function createComputerSubcommand(
     parsed: ParsedArgs,
     json: boolean,
   ): Promise<number> {
-    const client = resolveClient();
     const { positional } = parsed;
+
+    if (verb === "setup") {
+      const model = stringFlag(parsed, "--model");
+      const baseUrl = stringFlag(parsed, "--base-url");
+      const apiKeyEnv = stringFlag(parsed, "--api-key-env");
+      const python = stringFlag(parsed, "--python");
+      const report = await runComputerSetup({
+        ...deps.setup,
+        ...(model !== undefined ? { model } : {}),
+        ...(baseUrl !== undefined ? { baseUrl } : {}),
+        ...(apiKeyEnv !== undefined ? { apiKeyEnv } : {}),
+        ...(python !== undefined ? { python } : {}),
+        ...(parsed.flags.has("--dry-run") ? { dryRun: true } : {}),
+        ...(parsed.flags.has("--no-install") ? { install: false } : {}),
+        ...(parsed.flags.has("--no-enable") ? { enable: false } : {}),
+        ...(parsed.flags.has("--no-smoke") ? { smoke: false } : {}),
+      });
+      if (json) emitJson(ok(report));
+      else stdout.write(formatComputerSetup(report));
+      return report.ok ? 0 : 1;
+    }
+
+    const client = resolveClient();
 
     switch (verb) {
       case "status": {
@@ -384,7 +425,8 @@ export function createComputerSubcommand(
 
   return {
     name: "computer",
-    description: "Drive Savvy computer-use tasks (start/status/pause/stop/inject/respond/events/screenshot)",
+    description:
+      "Set up and drive Savvy computer-use tasks (setup/start/status/pause/stop/inject/respond/events/screenshot)",
     async run(argv: string[]): Promise<number> {
       if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
         stdout.write(USAGE + "\n");

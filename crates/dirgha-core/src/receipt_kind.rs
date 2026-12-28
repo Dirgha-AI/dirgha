@@ -45,6 +45,8 @@ pub const JOB_EXECUTION_RECEIPT_SCHEMA: &str = "dirgha.job.execution-receipt/v1"
 pub const JOB_VERIFICATION_RECEIPT_SCHEMA: &str = "dirgha.job.verification-receipt/v1";
 /// `src/verify/evidence.ts` — VERIFY_EVIDENCE_SCHEMA.
 pub const VERIFY_EVIDENCE_SCHEMA: &str = "dirgha.verify-evidence/1";
+/// `crates/dirgha-run/src/receipt.rs` — INFERENCE_RECEIPT_SCHEMA.
+pub const INFERENCE_RECEIPT_SCHEMA: &str = "dirgha.inference/v1";
 /// `src/pr/receipt.ts` — PR_REVIEW_RECEIPT_SCHEMA.
 pub const PR_REVIEW_RECEIPT_SCHEMA: &str = "dirgha.pr.review-receipt/v1";
 /// `src/pr/receipt.ts` — PR_MERGE_DECISION_SCHEMA.
@@ -176,6 +178,10 @@ fn pr_dossier(payload: &Map<String, Value>) -> bool {
 
 fn verify_attempt(payload: &Map<String, Value>) -> bool {
     string_is(payload, "source_schema", VERIFY_EVIDENCE_SCHEMA)
+}
+
+fn inference_generation(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "schema", INFERENCE_RECEIPT_SCHEMA)
 }
 
 /// The registry, in the same order as `KIND_SPECS` in `src/receipts/kinds.ts`.
@@ -442,6 +448,19 @@ static KIND_SPECS: &[ReceiptKindSpec] = &[
         counts: &[("evidence_count", "evidence")],
     },
     ReceiptKindSpec {
+        kind: "inference.generation",
+        title: "Inference generation receipt",
+        matches: Some(inference_generation),
+        pick_fields: &[
+            "request_id",
+            "output_digest",
+            "determinism_hash",
+            "finish_reason",
+            "output_tokens",
+        ],
+        counts: &[],
+    },
+    ReceiptKindSpec {
         kind: GUARD_DECISION_LOG_HEAD_KIND,
         title: "Guard decision-log head pin",
         matches: None,
@@ -543,6 +562,7 @@ mod tests {
                 "pr.review",
                 "pr.merge.decision",
                 "pr.dossier",
+                "inference.generation",
                 "guard.decision-log.head",
                 "decision",
                 "audit",
@@ -611,6 +631,10 @@ mod tests {
             ("pr.review", json!({"schema": PR_REVIEW_RECEIPT_SCHEMA})),
             ("pr.merge.decision", json!({"schema": PR_MERGE_DECISION_SCHEMA})),
             ("pr.dossier", json!({"schema": PR_DOSSIER_SCHEMA})),
+            (
+                "inference.generation",
+                json!({"schema": INFERENCE_RECEIPT_SCHEMA}),
+            ),
         ];
         for (kind, payload) in cases {
             assert_eq!(receipt_kind_binding_error(kind, &payload), None, "{kind}");
@@ -639,6 +663,7 @@ mod tests {
             "pr.review",
             "pr.merge.decision",
             "pr.dossier",
+            "inference.generation",
         ] {
             assert_eq!(
                 receipt_kind_binding_error(kind, &json!({"unrelated": true})),

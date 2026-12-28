@@ -66,6 +66,16 @@ const BOOLEAN_FLAGS = new Set<string>([
   "post",
   "yes",
   "no-post",
+  // Work board / agent switches (SANC-373).
+  "tui",
+  "pick",
+  "remove",
+  "keep-open",
+  "no-branch",
+  "no-color",
+  "clear-cycle",
+  "clear-parent",
+  "clear-estimate",
   // Opt-in local span export (off by default).
   "otel",
   "lsp",
@@ -80,7 +90,7 @@ const BOOLEAN_FLAGS = new Set<string>([
   "no-mcp",
   // dirgha models route: restrict to providers whose key is set.
   "configured-only",
-]);
+  "verify",]);
 
 /**
  * Long flags callers read as strings (`flags.model`, `flags["max-turns"]`,
@@ -271,6 +281,25 @@ const VALUE_FLAGS = new Set<string>([
   "project",
   "label",
   "priority",
+  "query",
+  "search",
+  "assignee",
+  "cycle",
+  "parent",
+  "estimate",
+  "sort",
+  "order",
+  "start",
+  "end",
+  "target-date",
+  "lead",
+  "command",
+  "add-label",
+  "remove-label",
+  "comment",
+  "to",
+  "type",
+  "view",
   "ref",
   "plan",
   "rationale",
@@ -296,6 +325,17 @@ const VALUE_FLAGS = new Set<string>([
   "reviewer-kind",
 
   "proposals",
+  "policy-reason",
+  "required-approvals",
+  "command",
+  "body",
+  "signature",
+  "now",
+  "timestamp",
+  "reason-code",
+  "proposed-action",
+  "action-id",
+  "item",
 ]);
 /**
  * Single-letter flags callers read as strings (-m model, -t temperature,

@@ -4,6 +4,29 @@
 
 ### Added
 
+- **`dirgha-run`: a local inference runtime with a Lokahi gate and signed
+  receipts.** A new `crates/dirgha-run` crate runs a GGUF model in-process
+  through an `InferenceEngine` trait: `LlamaCppEngine` embeds llama.cpp
+  (pinned to v1.2.0, built with the optional `llama` feature, CPU or CUDA)
+  and `ScriptedEngine` drives tests without a model. Each request is
+  generated deterministically (fixed seed, greedy sampling, optional GBNF
+  grammar, token ids and a `determinism_hash` recorded), parsed into a tool
+  call, and checked by the Lokahi gate before anything executes: `read_file`,
+  `list_dir` and `write_file` run only on an allow, while `shell` and unknown
+  tools are denied with a rule id (for example `SEC-008` for `shell`,
+  `SEC-007` for paths outside the workspace). Every run is signed as a
+  `dirgha.inference/v1` receipt (kind `inference.generation`, Ed25519 via
+  `dirgha-core`) and appended to a hash-chained replay log; `dirgha-run
+  replay` re-checks the chain, receipts and gate decisions and can re-run the
+  engine to confirm identical token ids, and `dirgha-run verify` rejects a
+  tampered receipt. `dirgha-run serve` exposes `/health`, `/v1/generate`,
+  `/v1/verify` and `/v1/receipts` on loopback only and refuses any
+  non-loopback bind. The `inference.generation` kind is registered in both
+  the Rust and TypeScript receipt registries with a frozen binding vector.
+  Verified offline on one GPU box with Qwen2.5-0.5B-Instruct Q4_K_M: allow
+  and deny tool calls, identical replay, tamper rejection and a loopback
+  daemon round-trip.
+
 - **Release-truth gate: version, manifest, naming and security-pack drift now fail CI.**
   `scripts/release-truth.mjs` (`npm run release:truth`, wired into the
   `docs-freeze` CI job and `docs:gates`) ties the security and trust pack to
@@ -115,6 +138,39 @@
   `docs/security/QUESTIONNAIRE.md` row 19,
   `docs/security/SECURITY-QUESTIONNAIRE.md` Q2.1/Q2.4,
   `docs/AGENT-INTEGRATION.md` §7.
+
+- **One-step Dirgha Computer Use setup from the CLI and the desktop panel.**
+  `dirgha computer setup [--model <id>] [--base-url <url>] [--api-key-env <VAR>]
+  [--dry-run] [--json]` (`src/cli/subcommands/computer-setup.ts`) takes a fresh
+  install to a working Savvy engine in four reported steps: `engine` checks
+  Python 3.11+ and detects `savvy`, or installs `dirgha-savvy` with pip
+  (`--user`, falling back to a dedicated virtualenv at `~/.dirgha/savvy-venv`
+  when the system Python refuses user installs) and records `savvy.bin` in
+  `~/.dirgha/config.json` when the console script lands outside PATH; `model`
+  resolves the profile with `savvy models show <id> --json` (a warning when the
+  installed engine predates the command) and probes `<base-url>/models` (an
+  optional `--api-key-env <VAR>` key is read from the environment for the probe
+  and never stored); `enable` writes `savvy.enabled`, `savvy.model`,
+  `savvy.baseUrl` and `savvy.apiKeyEnv`; `smoke` runs `savvy doctor --json` and
+  `savvy demo --quiet`.
+  `--dry-run` installs nothing, writes nothing and runs no engine command.
+  Detection now honours a recorded `savvy.bin` (source `config`) after
+  `SAVVY_BIN` and before PATH in both the TypeScript bridge and the Python
+  sidecar. The launcher (`bin/dirgha.mjs`) routes the Savvy `computer`
+  sub-verbs to the TypeScript CLI while the bare `computer` verb stays the
+  native-host workstation inspection. Desktop: the Computer Use panel renders
+  `ComputerUseSetup` when the engine is unavailable — model profile select,
+  optional model server URL, **Set up computer use** button, per-step
+  pass/warn/fail/skipped report and next steps — backed by the new
+  `savvy/setup` RPC (`app_server/savvy.py` runs `dirgha computer setup --json`
+  argv-only and unwraps the envelope; protocol schema, generated types,
+  inventory and `docs/PROTOCOL.md` updated). `savvy/setup` is listed in
+  `SLOW_METHOD_TIMEOUTS` (420 s) so the service advertises the budget in
+  `initialize` and the desktop waits for a real pip install instead of timing
+  out at 25–30 s. Tests:
+  `src/cli/subcommands/__tests__/computer-setup.test.ts`,
+  `src/mcp/__tests__/savvy-mcp.test.ts`, `bin/dirgha.test.mjs`,
+  `app_server/test_savvy.py`, `desktop/src/features/computer/ComputerUseSetup.test.tsx`.
 
 ### Fixed
 
@@ -309,6 +365,28 @@
   `src/cli/subcommands/__tests__/models.test.ts`,
   `src/tui/ink/components/__tests__/model-picker.integration.test.ts`,
   `src/__tests__/model-picker.test.ts`.
+
+- **Native, Linear-like work tracker on top of `dirgha work` (local-first, no
+  external service, no new dependencies).** The local provider under
+  `.dirgha/work/` now covers the Linear capabilities the tracker-neutral work
+  layer was missing: cycles (`work cycle create|list|current|show|close|add`),
+  projects with lead, status, target date and progress
+  (`work project create|list|show|update`), bidirectional relations
+  (`blocks`, `blocked_by`, `related`, `duplicate` via `work relate`), sub-items
+  (`--parent` with cycle prevention), estimates, an append-only activity log
+  (`work activity`), search/filter/sort (`--query`, `--label`, `--assignee`,
+  `--priority`, `--project`, `--cycle`, `--team`, `--parent`, `--sort`,
+  `--order`), saved views (`work view save|list|show|run|delete`), a local
+  board (`work board`, `--json`) and a keyboard-first TUI (`work tui`:
+  `j/k`, `h/l`, `Enter`, `s`/`1–7`, `c`, `/`, `r`, `?`, `q`). `work update`
+  edits fields, labels and comments; `work close` closes an item. The new
+  `work agent` loop picks an item (or takes an id), starts it, runs a command
+  with `DIRGHA_WORK_ITEM_*` env vars, links a PR URL from stdout, comments and
+  closes it (dry-run by default, `--apply` to execute), and
+  `createWorkItemAgentHandler` exposes the same loop as an `onSession`-shaped
+  handler for the Linear Agent webhook receiver. Docs: `docs/work-items.md`.
+  Tests: `src/work/__tests__/linear-like.test.ts` and
+  `src/cli/subcommands/__tests__/work-linear.test.ts` (22 tests, offline).
 - **Desktop: one-click local model setup (hardware check, runtime detection,
   download, default model).** The Models settings page now opens with a
   "Run a model on this computer" card. Native Tauri commands
@@ -493,6 +571,52 @@
   certification. Tests: `scripts/__tests__/soc2-evidence-bundle.test.mjs`,
   `scripts/__tests__/crypto-review-harness.test.mjs`.
 
+- **Work decision receipts (`dirgha work decide`, `dirgha work decisions`).**
+  `src/work/decisions.ts` records knowledge-work decisions (triage, priority,
+  scope, customer requests) as signed, offline-verifiable
+  `dirgha.decision-receipt/1` receipts in the workspace evidence ledger: the
+  proposed action is digested with JCS + SHA-256, the decision (ALLOW, DENY,
+  INDETERMINATE, ESCALATE), reason code, rationale and actor are signed in
+  the `work.decision` policy block, and receipt ids are deterministic per
+  (action id, item, decision, reason code) so repeating the same decision is
+  rejected by the ledger (pass `--action-id` to record a distinct decision
+  action); `dirgha work decisions --item` accepts the bare or
+  provider-prefixed id. `dirgha work decide <id>`
+  signs with `--key`/`--key-id` or the workspace audit key; `dirgha work
+  decisions [--item] [--decision] [--verify] [--public-key]` lists and
+  verifies receipts, exiting 1 on any tamper or wrong key. Tests:
+  `src/work/__tests__/decisions.test.ts`,
+  `src/cli/subcommands/__tests__/work-decisions.test.ts`.
+- **Linear Agent receiver (`dirgha linear-agent`).** `src/integrations/linear-agent.ts`
+  implements the Linear Agent Interaction protocol: `Linear-Signature`
+  HMAC-SHA256 verification over the raw body (timing-safe), a 60-second
+  `webhookTimestamp` freshness window (the signed body field, UNIX milliseconds), an Agent Activity
+  client (`agentActivityCreate` with `thought`, `action`, `elicitation`,
+  `response`, `error`; `agentSessionUpdate` with `externalUrls`), an
+  `AgentSessionEvent` handler for `created` and `prompted` actions that emits
+  a thought, runs the session callback, emits a response or error activity,
+  and attaches the pull request URL to the session, plus a small HTTP
+  receiver that acknowledges within the 5-second budget. `dirgha linear-agent
+  serve` runs the receiver (`--dry-run` records activities locally,
+  `--command` runs a shell command per session with the session context in
+  `DIRGHA_LINEAR_*` env vars and extracts a GitHub PR URL from stdout);
+  `dirgha linear-agent verify` checks a captured payload offline. Tests:
+  `src/integrations/__tests__/linear-agent.test.ts`,
+  `src/cli/subcommands/__tests__/linear-agent.test.ts`.
+- **Merge gate (`dirgha merge check`).** `src/merge/gate.ts` evaluates a
+  pull request against ten deterministic gates — full head SHA, not a
+  draft, mergeable, required checks green on the exact head (pending,
+  skipped, cancelled and failed all refuse), no open high/critical findings
+  in the review artifact, an independent reviewer who is not the author,
+  approvals bound to the exact head SHA with risk-tier defaults (low 0,
+  medium 1, high/very_high 2), a changelog entry, a secret scan of added
+  lines, and an optional Dirgha Guard policy decision that fails closed on
+  refuse/escalate. `dirgha merge check --pr <n>` reads PR metadata and the
+  diff through `gh` (injectable runner), signs a `pr.merge.decision` receipt
+  with `--key`/`--key-id`, and only runs
+  `gh pr merge --squash --match-head-commit <sha>` with `--apply` when the
+  verdict is allow. Tests: `src/merge/__tests__/gate.test.ts`,
+  `src/cli/subcommands/__tests__/merge.test.ts`.
 - **Model review adapter and bounded autofix CLI.** `src/pr/review-adapter.ts`
   turns a diff (plus optional work-item context and `REVIEW.md` /
   `.dirgha/review.md` criteria) into the existing deterministic

@@ -392,6 +392,7 @@ export function InspectorView({
         {tab === "computer" ? (
           <ComputerUsePanel
             client={savvyClient}
+            runtime={runtime}
             onOpenSettings={onOpenSettings}
           />
         ) : null}
