@@ -1,5 +1,7 @@
 # Architecture diagram pack
 
+<!-- evidence: desktop/src/rpc/contract-inventory.test.ts -->
+
 **Wave S1b, 21 Dec 2026.** Every path and symbol below was verified to exist in this
 worktree by scoped reads/greps (see the verification log at the end). This pack is
 deliberately small: one diagram per topic, ≤ ~25 nodes each, captions of one or two

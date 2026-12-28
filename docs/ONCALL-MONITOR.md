@@ -1,5 +1,7 @@
 # On-Call Monitor Loop (`dirgha monitor`)
 
+<!-- evidence: src/cli/subcommands/__tests__/monitor.test.ts src/monitor/__tests__/fix.test.ts src/monitor/__tests__/monitor.test.ts -->
+
 Production/on-call triage for logs and alerts: deterministic ingestion, PII and
 secret redaction before any output, root-cause grouping with burst dedupe, and
 rule-based draft fix proposals staged in an isolated git worktree behind an

@@ -67,7 +67,20 @@ dirgha keys set OPENROUTER_API_KEY sk-or-...
 dirgha models list
 ```
 
+On a terminal, `dirgha models list` opens a type-to-filter picker: type part
+of a model id, provider or label to filter live (exact > prefix > substring >
+subsequence), move with the arrow keys or `j`/`k`, press Enter to pick, Tab to
+complete, Esc to clear or cancel, Ctrl-U to clear. Each row shows the provider,
+the in/out price per million tokens and a `free` tag; the default and recently
+used models are marked and sorted first. `dirgha models list <query>` prints
+the ranked matches, `dirgha models list --no-pick` prints the static table, and
+piping or `--json` keeps the machine-readable output unchanged. `-m/--model`
+and `dirgha models default|info` accept an alias or a partial id when it
+matches exactly one model, and list the candidates when it is ambiguous.
+
 Keys go to `~/.dirgha/keys.json`. You can also use environment variables such as `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`.
+
+Not sure which model to pick? `dirgha models route --task code --budget balanced` ranks the catalogue for the task and explains the choice; see [models-route.md](models-route.md).
 
 **Local model, no internet.** Install [Ollama](https://ollama.com), then:
 
@@ -106,3 +119,27 @@ dirgha export-session <id> session.json
 - Use the kernel's tools from another agent: [mcp-tools.md](mcp-tools.md)
 - Try robot simulation: [robotics.md](robotics.md)
 - On Windows: [windows-installation.md](windows-installation.md)
+
+## 6. Computer use in one step
+
+Dirgha Computer Use (Savvy) is off by default. One command installs the engine,
+records the model profile, enables it and runs the smoke test:
+
+```bash
+dirgha computer setup --dry-run          # show the plan, change nothing
+dirgha computer setup                    # install dirgha-savvy, enable, smoke test
+dirgha computer setup --model qwen3-vl-4b --base-url http://127.0.0.1:8000/v1
+dirgha computer setup --base-url https://your-endpoint/v1 --api-key-env SAVVY_API_KEY
+dirgha computer status --json            # engine health and capabilities
+dirgha computer start "open the settings app" --target desktop
+```
+
+`setup` needs Python 3.11+. When the system Python refuses user installs it
+creates a private virtualenv at `~/.dirgha/savvy-venv`; when the `savvy` script
+lands outside PATH it records `savvy.bin` in `~/.dirgha/config.json`. The model
+step resolves the profile and probes `<base-url>/models`; an unreachable model
+server is a warning (the engine stays dry-run) with the exact `llama-server` or
+`vllm` command to start one. In the desktop app, the Computer Use panel shows
+the same setup (model profile, optional model server URL, **Set up computer
+use**) whenever the engine is unavailable. Details:
+[docs/savvy/SURFACES.md](savvy/SURFACES.md).

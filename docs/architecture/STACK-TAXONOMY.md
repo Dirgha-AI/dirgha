@@ -1,5 +1,7 @@
 # Stack taxonomy — the Dirgha stack in one page
 
+<!-- evidence: desktop/src/rpc/contract-inventory.test.ts -->
+
 **Wave S1, 21 Dec 2026.** Grounded in this repo at `7f7f975c`. Every path below was verified to
 exist in this worktree; numbers carry the command behind them (§5). Nothing here is marketing copy.
 

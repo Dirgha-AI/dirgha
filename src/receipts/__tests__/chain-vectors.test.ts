@@ -433,8 +433,14 @@ describe("receipt chain vectors", () => {
           second_root_hex: tree.root_hex,
           proof: consistency.proof,
         };
-        expect(verifyConsistencyProofBundle(bundle)).toBe(true);
-        expect(verifyConsistencyProofBundle({ ...bundle, proof: [] })).toBe(false);
+        const expected = {
+          firstSize: consistency.first_size,
+          secondSize: tree.size,
+          firstRootHex: firstRoot,
+          secondRootHex: tree.root_hex,
+        };
+        expect(verifyConsistencyProofBundle(bundle, expected)).toBe(true);
+        expect(verifyConsistencyProofBundle({ ...bundle, proof: [] }, expected)).toBe(false);
       }
       expect(tree.consistency.length).toBe(Math.max(tree.size - 1, 0));
     }

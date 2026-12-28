@@ -1,5 +1,7 @@
 # Eval gate evidence
 
+<!-- evidence: scripts/__tests__/redteam-selfaudit.test.mjs src/gateway/__tests__/injection-corpus.test.ts -->
+
 `eval-gate.json` is the latest committed run of the offline eval gate:
 
 ```bash
@@ -50,7 +52,7 @@ node scripts/redteam-selfaudit.mjs
 
 It scores eleven fixed corpora against the floors in
 `docs/validation/redteam-selfaudit-baseline.json`, and records per-corpus
-counts, the git commit, the probed host capability, the offline limits, and a
+counts, the git commit, the probed host capabilities, the offline limits, and a
 `runHash` over the verdicts only. The corpora are:
 
 - DI9 sandbox red-team (`sandbox-redteam`)
@@ -78,8 +80,8 @@ corpus change that produced it.
 
 The committed baseline is checked by
 `scripts/__tests__/redteam-selfaudit.test.mjs`, which also covers the planted
-regression, missing-corpus, lost-test, capability-fallback and malformed-
-baseline paths.
+regression, missing-corpus, lost-test, capability-fallback tiers and
+malformed-baseline paths.
 
 ## Policy decision parity
 

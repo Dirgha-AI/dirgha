@@ -92,6 +92,19 @@ describe("onboarding checklist state", () => {
     expect(storage.data.has(ONBOARDING_STATE_KEY)).toBe(false);
   });
 
+  it("stays visible at two of three after a first Turn without a provider", () => {
+    const state = mergeOnboardingSignals(emptyOnboardingState(), {
+      workspace: true,
+      "first-message": true,
+    });
+    expect(onboardingProgress(state)).toMatchObject({
+      completed: 2,
+      total: 3,
+      complete: false,
+    });
+    expect(isChecklistDismissed(state)).toBe(false);
+  });
+
   it("hides when every step is complete", () => {
     let state = emptyOnboardingState();
     for (const step of ONBOARDING_STEPS) state = completeOnboardingStep(state, step.id);

@@ -298,6 +298,18 @@ const make: Record<string, () => unknown> = {
       }),
       MAIL_OUTCOME_RECEIPT_KIND,
     ),
+  ["inference.generation"]: () =>
+    signCanonical(
+      {
+        schema: "dirgha.inference/v1",
+        request_id: "req-1",
+        output_digest: `sha256:${"a".repeat(64)}`,
+        determinism_hash: `sha256:${"b".repeat(64)}`,
+        finish_reason: "stop",
+        output_tokens: 3,
+      },
+      "inference.generation",
+    ),
 };
 
 describe("canonical receipt kinds verify offline", () => {

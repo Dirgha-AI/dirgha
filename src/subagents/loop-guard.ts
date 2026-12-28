@@ -27,15 +27,43 @@ export interface LoopGuardConfig {
   maxNoProgressTurns: number;
 }
 
-const DEFAULT_CONFIG: LoopGuardConfig = {
-  maxRepeatedToolCalls: 5,
+/**
+ * Built-in thresholds. The identical-failure thresholds are deliberately
+ * above a normal test-fix-retest loop (edit, run the same failing command,
+ * see a different error, edit again): a model that is making progress must
+ * not be aborted after two runs of the same command. A true loop — the same
+ * failing call or identical error text repeated without progress — still
+ * trips at 6–8 repeats, and `no_progress_turns` still stops a run whose tool
+ * calls all fail six turns in a row.
+ */
+export const DEFAULT_LOOP_GUARD_CONFIG: LoopGuardConfig = {
+  maxRepeatedToolCalls: 8,
   maxTurnsWithoutProgress: 3,
-  maxIdenticalRefusals: 2,
-  maxIdenticalContentRepeats: 2,
+  maxIdenticalRefusals: 6,
+  maxIdenticalContentRepeats: 6,
   contentPrefixLen: 200,
-  maxIdenticalErrors: 2,
-  maxNoProgressTurns: 3,
+  maxIdenticalErrors: 6,
+  maxNoProgressTurns: 6,
 };
+
+/**
+ * Merge caller overrides over the defaults. Non-positive or non-finite
+ * values are ignored so a bad flag/env value cannot disable the guard or
+ * make it trip on the first call.
+ */
+export function resolveLoopGuardConfig(
+  overrides: Partial<LoopGuardConfig> | undefined,
+): LoopGuardConfig {
+  const out: LoopGuardConfig = { ...DEFAULT_LOOP_GUARD_CONFIG };
+  if (!overrides) return out;
+  for (const key of Object.keys(DEFAULT_LOOP_GUARD_CONFIG) as Array<keyof LoopGuardConfig>) {
+    const value = overrides[key];
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+      out[key] = Math.floor(value);
+    }
+  }
+  return out;
+}
 
 /**
  * Stable JSON stringify with sorted keys. Used so identical args with
@@ -66,7 +94,7 @@ export class StableLoopGuard {
   private lastPattern: LoopPattern | null = null;
 
   constructor(config: Partial<LoopGuardConfig> = {}) {
-    this.config = { ...DEFAULT_CONFIG, ...config };
+    this.config = resolveLoopGuardConfig(config);
   }
 
   /**

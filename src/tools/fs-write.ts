@@ -31,7 +31,7 @@ function resolvePath(raw: Record<string, unknown>): string {
 export const fsWriteTool: Tool = {
   name: "fs_write",
   description:
-    "Write content to a file. Creates parent directories when createDirs is true. Overwrites existing files.",
+    "Write content to a file. Creates parent directories by default (pass createDirs: false to require the parent directory to exist). Overwrites existing files.",
   inputSchema: {
     type: "object",
     properties: {
@@ -40,7 +40,7 @@ export const fsWriteTool: Tool = {
       content: { type: "string" },
       createDirs: {
         type: "boolean",
-        description: "Create parent directories if they do not exist.",
+        description: "Create parent directories if they do not exist (default: true).",
       },
     },
     required: ["content"],
@@ -62,7 +62,7 @@ export const fsWriteTool: Tool = {
       .then(() => true)
       .catch(() => false);
     if (existed) before = await readFile(abs, "utf8");
-    else if (input.createDirs) await mkdir(dirname(abs), { recursive: true });
+    else if (input.createDirs !== false) await mkdir(dirname(abs), { recursive: true });
 
     const sanitized = decodeLiteralUnicodeEscapes(input.content);
     const diff = unifiedDiff(before, sanitized, {

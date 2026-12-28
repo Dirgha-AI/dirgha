@@ -1,5 +1,7 @@
 # External solvers and parameter sweeps
 
+<!-- evidence: packages/lab-drivers/tests/solver.test.ts -->
+
 CFD, FEA and SPICE class tools are **installed binaries invoked as external
 processes**. The lab stack never links solver code, so no GPL solver source or
 library enters the dependency graph (ADR-R3). The adapter boundary is unchanged:

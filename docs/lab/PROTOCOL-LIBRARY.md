@@ -1,5 +1,7 @@
 # Protocol library
 
+<!-- evidence: packages/lab-packs/tests/protocol-packs.test.ts -->
+
 `@dirgha/lab-protocols` is a versioned, offline catalog of assay protocols. It
 pairs each frozen `dirgha.lab.protocol/1` contract with an assay family, the
 workcell capabilities the protocol needs, and a human-readable summary. The

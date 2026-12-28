@@ -47,11 +47,16 @@ Boundaries that are explicitly **not** provided (stated, not implied away):
 - **Desktop contract (contained).** The desktop contract is
   `protocol/app-server.schema.json` in-tree, and
   `desktop/src/generated/app-server.ts` is generated from it. At the measured
-  inventory (2026-12-26), 136 methods are declared, 94 are called by the
-  desktop, 106 are implemented in the app-server, and 0 are delegated to the
+  inventory (2026-12-27), 137 methods are declared, 95 are called by the
+  desktop, 107 are implemented in the app-server, and 0 are delegated to the
   upstream dispatcher; unimplemented panels must fail honestly, not fabricate
   data. (`docs/ARCHITECTURE.md` "Desktop contract"; `docs/PROTOCOL.md`;
-  `docs/KNOWN-LIMITS.md`.)
+  `docs/KNOWN-LIMITS.md`.) `savvy/setup` runs the Dirgha CLI's `computer
+  setup` argv-only with a validated model id, an http(s) base URL without
+  credentials and an environment variable *name* (never a key value); the key
+  is read from the sidecar's environment for the `/models` probe only and is
+  never written to config or returned. The renderer already holds terminal and
+  file RPC, so this adds no new trust boundary.
 - **Cockpit and gateway listeners.** The cockpit serves `127.0.0.1` with a
   bearer token and sends no cross-origin headers. These listeners process
   connections sequentially and "are not hardened for untrusted public
@@ -114,10 +119,13 @@ Roles: `owner` > `admin` > `approver` > `viewer`, enforced per endpoint
   overridden by a bypass flag. Inspect with `dirgha policy status`.
 - **S2 approvals.** A critical/irreversible action is allowed only with a
   signature over the exact action, single-use, default 45-second lifetime:
-  silence, invalid signatures and replayed nonces are refused.
-  Multi-steward and k-of-n approval are not shipped. The app-server and
-  the native runtime use separate approval wire formats that are not
-  interchangeable. (`docs/safety.md`; `SECURITY.md` §2;
+  silence, invalid signatures and replayed nonces are refused. The native
+  Rust S2 path is single-approver; the control-plane approval queue supports
+  an optional m-of-n quorum (`quorum: { m, n }`, CLI `--quorum=2-of-3`;
+  distinct signed S2 votes, deny wins, one ticket one vote ever, fail closed
+  without a verifier). The app-server and the native runtime use separate
+  approval wire formats that are not interchangeable. (`docs/safety.md`;
+  `SECURITY.md` §2; `docs/APPROVALS.md` "m-of-n quorum";
   `packages/control-plane/README.md` "Approvals".)
 - **Digest binding.** An approval is bound to the digest of the exact
   `{tool, input}` payload, so a ticket minted for one action cannot be
@@ -261,7 +269,7 @@ Roles: `owner` > `admin` > `approver` > `viewer`, enforced per endpoint
 
 ## 7. Supply chain
 
-- **Release pipeline** (`.github/workflows/publish.yml`). On a `v2.*`
+- **Release pipeline** (`.github/workflows/publish.yml`). On a `v*`
   tag: tag must match `package.json` version; `npm ci` + lint + typecheck
   + build + test + packaged-install smoke; npm trusted publishing (OIDC)
   with provenance. Rust native-host binaries are built cross-platform
@@ -330,6 +338,8 @@ variants) are maintained outside this public repository.
 
 ## 10. Reading guide
 
+- Trust centre index: [`docs/trust/README.md`](../trust/README.md) links every
+  security, assurance, privacy and release document in this pack.
 - Findings: `QUESTIONNAIRE.md` (statuses), `SOC2-GAP.md` (control-family
   gaps), `DISCLOSURE.md` (reporting), `DATA-FLOW.md` (what leaves the
   host).

@@ -22,6 +22,7 @@
 import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { PRIVACY_POLICY_URL } from "../../app/links";
 import { Dialog } from "../../components/Dialog";
 import {
   TelemetryEventList,
@@ -83,7 +84,14 @@ export function TelemetryConsentPrompt({
           {t(
             "settings.telemetry.consentHonest",
             "This build has no telemetry endpoint configured, so answering records your choice only — nothing leaves your machine yet.",
-          )}
+          )}{" "}
+          <a
+            href={PRIVACY_POLICY_URL}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {t("settings.telemetry.consentPrivacy", "Read the privacy policy")}
+          </a>
         </p>
         <details className={styles.details}>
           <summary className={styles.detailsSummary}>

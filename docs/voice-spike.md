@@ -1,5 +1,7 @@
 # Voice spike: provider-agnostic realtime session state machine
 
+<!-- evidence: src/voice/__tests__/realtime.test.ts -->
+
 **Status: spike — not shipped.** This document specifies a state machine
 over a provider seam. It does not ship a provider integration, captures
 no audio, and claims no realtime latency. There is no network call, no

@@ -47,6 +47,26 @@
   border: 1px solid var(--attention);
 }
 
+.unavailable {
+  display: grid;
+  gap: 6px;
+}
+
+.unavailable p {
+  margin: 0;
+}
+
+.unavailable button {
+  justify-self: start;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
 .caps,
 .muted {
   margin: 0;
