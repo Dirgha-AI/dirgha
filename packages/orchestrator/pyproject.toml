@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "dirgha-dag-ctl"
+version = "0.1.0"
+description = "Dirgha DAG control plane: durable node import and atomic path-leased claims"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Dirgha" }]
+# Draft 2020-12 schema validation; the standard library has no JSON Schema validator.
+dependencies = ["jsonschema>=4.18,<5"]
+[project.scripts]
+dag = "dag_ctl.cli:main"
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["dag_ctl*"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]

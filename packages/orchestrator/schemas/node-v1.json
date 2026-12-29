@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dirgha/dag-node-v1.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "title", "kind", "inputs", "outputs", "depends_on", "lease_scope_paths", "owner_kind", "priority", "wave", "state", "execution", "expected_outputs"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"},
+    "title": {"type": "string", "minLength": 1, "maxLength": 200},
+    "kind": {"enum": ["build", "review", "merge", "research", "ops"]},
+    "inputs": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}},
+    "outputs": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}},
+    "depends_on": {"type": "array", "uniqueItems": true, "items": {"type": "object", "additionalProperties": false, "required": ["node_id", "at_state"], "properties": {"node_id": {"type": "string"}, "at_state": {"enum": ["review", "merged"]}, "artifact": {"type": "string"}}}},
+    "lease_scope_paths": {"type": "array", "uniqueItems": true, "items": {"type": "object", "additionalProperties": false, "required": ["repo_id", "path"], "properties": {"repo_id": {"type": "string", "format": "uuid"}, "path": {"type": "string", "minLength": 1}}}},
+    "owner_kind": {"enum": ["crew", "river", "opencode", "forge", "capy"]},
+    "priority": {"enum": ["P0", "P1", "P2", "P3"]},
+    "wave": {"enum": ["A", "B", "C"]},
+    "state": {"enum": ["queued", "leased", "running", "review", "merge_car", "merged", "failed", "parked"]},
+    "execution": {"type": ["object", "null"], "additionalProperties": false, "required": ["image_sha256", "argv", "egress_allowlist"], "properties": {"image_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "argv": {"type": "array", "items": {"type": "string"}}, "egress_allowlist": {"type": "array", "items": {"type": "string", "description": "Exact broker endpoint aliases, not arbitrary URLs."}}}},
+    "expected_outputs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+  }
+}
