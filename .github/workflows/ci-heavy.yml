@@ -197,7 +197,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           # verifier/BUILD.txt records go1.24.7 output; pin it so the
           # byte-equality gate (checker exit 6) is reproducible.
