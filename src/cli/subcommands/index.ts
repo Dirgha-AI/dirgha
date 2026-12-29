@@ -108,6 +108,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("demo", async () => (await import("./demo.js")).demoSubcommand),
   entry("teleop", async () => (await import("./teleop.js")).teleopSubcommand),
   entry("robot", async () => (await import("./robot.js")).robotSubcommand),
+  entry("robotics", async () => (await import("./robotics.js")).roboticsSubcommand),
   entry("desktop", async () => (await import("./desktop.js")).desktopSubcommand, ["ui", "workbench"]),
   entry("science", async () => (await import("./science.js")).scienceSubcommand, ["sci"]),
   entry("lab", async () => (await import("./lab.js")).labSubcommand, ["wetlab"]),

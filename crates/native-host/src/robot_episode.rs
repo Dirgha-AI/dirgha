@@ -67,7 +67,7 @@ impl RobotPolicyContract {
         {
             return Err("policy_contract_invalid");
         }
-        if self.chunk_horizon == 0 || self.chunk_horizon > 64 {
+        if self.chunk_horizon == 0 || self.chunk_horizon > 128 {
             return Err("policy_contract_invalid");
         }
         if !self.control_hz.is_finite() || self.control_hz <= 0.0 || self.control_hz > 1000.0 {
@@ -293,7 +293,7 @@ impl RobotEpisodeReceipt {
             || !self.action_max.is_finite()
             || self.action_min > self.action_max
             || self.chunk_horizon == 0
-            || self.chunk_horizon > 64
+            || self.chunk_horizon > 128
             || !self.control_hz.is_finite()
             || self.control_hz <= 0.0
             || self.control_hz > 1000.0

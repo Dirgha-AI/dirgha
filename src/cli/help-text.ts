@@ -66,6 +66,7 @@ Work:
   voice [prompt|--list]               Record, transcribe and optionally send as an ask prompt
   resume [<session-id>] [prompt]      Resume a stored session or open the picker
   robot <replay|model|verify-receipt> Robot replay, model registry and receipt checks
+  robotics <ros2-check|policy-check>  ROS 2 / MoveIt 2 export checks and policy contract checks
   science <verb> [...args]            Launcher for the Dirgha Science engine
   lab <command> [...args]             Launcher for the Dirgha Lab SDK
   agents <status|...>                 Custom agent definitions and background runs
