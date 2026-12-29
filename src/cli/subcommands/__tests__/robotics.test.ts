@@ -62,9 +62,9 @@ describe("dirgha robotics ros2-check", () => {
     expect(report.joint_limits).toBe(27);
     expect(report.findings).toEqual([]);
   });
-  it("fails missing limits, unknown controller joints, a missing SRDF and a DOF mismatch", async () => {
+  it("fails missing limits, a duplicate link, unknown controller joints, a missing SRDF and a DOF mismatch", async () => {
     const dir = await scratchPackage({
-      "urdf/dex_arm_01.urdf": urdf('lower="-1.5" upper="1.5" velocity="6.3"'),
+      "urdf/dex_arm_01.urdf": urdf('lower="-1.5" upper="1.5" velocity="6.3"').replace('<link name="link_0"/>', '<link name="link_0"/><link name="link_0"/>'),
       "config/controllers.yaml": "arm_controller:\n  ros__parameters:\n    joints: [J1, ghost_joint]\n",
       "urdf/dex_arm_01.srdf": null,
     });
@@ -73,7 +73,7 @@ describe("dirgha robotics ros2-check", () => {
     cap.restore();
     expect(code).toBe(1);
     const codes = JSON.parse(cap.out()).findings.map((item: { code: string }) => item.code);
-    expect(codes).toEqual(expect.arrayContaining(["urdf.joint_limit_missing", "controllers.unknown_joint", "srdf.missing", "urdf.dof_mismatch"]));
+    expect(codes).toEqual(expect.arrayContaining(["urdf.joint_limit_missing", "urdf.duplicate_link", "controllers.unknown_joint", "srdf.missing", "urdf.dof_mismatch"]));
   });
   it("exits 2 for usage errors and a missing package directory", async () => {
     const cap = capture();

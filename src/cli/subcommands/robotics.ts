@@ -1,17 +1,9 @@
 /**
  * `dirgha robotics` — check an exported ROS 2 / MoveIt 2 package and a robot
- * policy contract.
- *
- *   dirgha robotics ros2-check --package <dir> [--expect-dof <n>] [--json]
- *   dirgha robotics policy-check --policy <id-or-path> [--expect-dof <n>] [--expect-horizon <n>] [--json]
- *
- * `ros2-check` reads package.xml, CMakeLists.txt, URDF, SRDF and the controller
- * and joint_limits YAML, and refuses an export that misses any of them.
- * `policy-check` validates a `dirgha.robot_policy/v1` contract without importing
- * a backend, and reports the SHA-256 of the policy module and contract.
- *
- * Exit codes: 0 every check passed · 1 a check failed · 2 usage or unreadable
- * input.
+ * policy contract: `ros2-check` reads package.xml, CMakeLists.txt, URDF, SRDF
+ * and the controller and joint_limits YAML; `policy-check` validates a
+ * `dirgha.robot_policy/v1` contract and reports the SHA-256 of its files.
+ * Exit codes: 0 passed · 1 a check failed · 2 usage or unreadable input.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -66,6 +58,7 @@ function checkUrdf(text: string, file: string, findings: Finding[]): UrdfModel {
   const links = [...text.matchAll(/<link\b[^>]*\bname="([^"]+)"/g)].map((match) => match[1] ?? "").filter(Boolean);
   const linkSet = new Set(links);
   if (links.length === 0) addFinding(findings, "urdf.no_links", "URDF declares no <link> elements.", file);
+  for (const dup of new Set(links.filter((link, index) => links.indexOf(link) !== index))) addFinding(findings, "urdf.duplicate_link", `Link ${dup} is declared more than once.`, file);
   const joints: UrdfJoint[] = [];
   const names = new Set<string>();
   const mimics: Array<{ joint: string; target: string }> = [];
@@ -106,19 +99,13 @@ function checkUrdf(text: string, file: string, findings: Finding[]): UrdfModel {
     joints.push({ name, type, lower, upper, effort, velocity });
   }
   if (joints.length === 0) addFinding(findings, "urdf.no_joints", "URDF declares no <joint> elements.", file);
-  for (const mimic of mimics) {
-    if (mimic.target === "" || mimic.target === mimic.joint || !names.has(mimic.target)) {
-      addFinding(findings, "urdf.mimic_unknown", `Joint ${mimic.joint} mimics ${mimic.target || "nothing"}, which is not another declared joint.`, file);
-    }
-  }
+  for (const mimic of mimics) if (mimic.target === "" || mimic.target === mimic.joint || !names.has(mimic.target)) addFinding(findings, "urdf.mimic_unknown", `Joint ${mimic.joint} mimics ${mimic.target || "nothing"}, which is not another declared joint.`, file);
   return { robotName, links, joints };
 }
 function checkSrdf(text: string, file: string, urdf: UrdfModel | null, findings: Finding[]): void {
   const robotName = /<robot\b[^>]*\bname="([^"]+)"/.exec(text)?.[1] ?? "";
   if (!urdf) { addFinding(findings, "srdf.urdf_missing", "SRDF cannot be checked without a URDF in the package.", file); return; }
-  if (robotName !== urdf.robotName) {
-    addFinding(findings, "srdf.robot_name_mismatch", `SRDF names robot ${robotName || "(unnamed)"} but the URDF names ${urdf.robotName}.`, file);
-  }
+  if (robotName !== urdf.robotName) addFinding(findings, "srdf.robot_name_mismatch", `SRDF names robot ${robotName || "(unnamed)"} but the URDF names ${urdf.robotName}.`, file);
   const links = new Set(urdf.links);
   const joints = new Set(urdf.joints.map((joint) => joint.name));
   for (const match of text.matchAll(/<chain\b([^>]*)\/?>/g)) {
@@ -315,18 +302,13 @@ function validatePolicyContract(raw: unknown, findings: Finding[], file: string)
   } else {
     const keys = observation.keys;
     const shapes = observation.shapes as Record<string, unknown> | undefined;
-    if (!Array.isArray(keys) || keys.length === 0 || !keys.every((key) => typeof key === "string" && key !== "") || new Set(keys).size !== keys.length) {
-      invalid("observation.keys must be unique non-empty strings.");
-    } else if (typeof shapes !== "object" || shapes === null || Object.keys(shapes).sort().join(",") !== [...keys].sort().join(",")) {
-      invalid("observation.shapes must describe every observation key.");
-    } else {
-      for (const key of keys as string[]) if (!isPositiveShape(shapes[key])) invalid(`observation.shapes.${key} must be a non-empty list of positive integers.`);
-    }
+    if (!Array.isArray(keys) || keys.length === 0 || !keys.every((key) => typeof key === "string" && key !== "") || new Set(keys).size !== keys.length) invalid("observation.keys must be unique non-empty strings.");
+    else if (typeof shapes !== "object" || shapes === null || Object.keys(shapes).sort().join(",") !== [...keys].sort().join(",")) invalid("observation.shapes must describe every observation key.");
+    else for (const key of keys as string[]) if (!isPositiveShape(shapes[key])) invalid(`observation.shapes.${key} must be a non-empty list of positive integers.`);
   }
   const action = record.action as Record<string, unknown> | undefined;
-  if (typeof action !== "object" || action === null || Object.keys(action).sort().join(",") !== "kind,max,min,shape") {
-    invalid("action must have exactly kind, shape, min and max.");
-  } else {
+  if (typeof action !== "object" || action === null || Object.keys(action).sort().join(",") !== "kind,max,min,shape") invalid("action must have exactly kind, shape, min and max.");
+  else {
     if (action.kind !== "joint_position") invalid("action.kind must be joint_position.");
     if (typeof dof === "number" && (!isPositiveShape(action.shape) || action.shape.length !== 1 || action.shape[0] !== dof)) invalid(`action.shape must be [${String(dof)}].`);
     const { min, max } = action;
@@ -355,9 +337,7 @@ function runPolicyCheck(argv: string[], ctx: SubcommandCtx): number {
   if (expectHorizon === "error") return 2;
   const cwd = resolve(ctx.cwd);
   const ref = policyFlag.trim();
-  const moduleCandidate = ref.endsWith(".py") || ref.includes("/") || ref.includes("\\")
-    ? resolve(cwd, ref)
-    : resolve(cwd, "data", "robots", "policies", ref, "policy.py");
+  const moduleCandidate = ref.endsWith(".py") || ref.includes("/") || ref.includes("\\") ? resolve(cwd, ref) : resolve(cwd, "data", "robots", "policies", ref, "policy.py");
   const findings: Finding[] = [];
   let contract: PolicyContract | null = null;
   let contractSha = "", policySha = "";
