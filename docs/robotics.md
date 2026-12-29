@@ -144,9 +144,12 @@ Physical actions use safety class `S2HardwareOrCritical` and need a signed appro
 
 A policy is a directory under `data/robots/policies/<id>/` holding a `policy.py` that defines
 `act(observation) -> [horizon, dof]` and a `policy.json` contract: observation keys and shapes,
-action kind/shape/range, `chunk_horizon`, `control_hz`, `normalisation` and `dof`. The contract
-is the source of the `dirgha_policy_load` response — no model call is involved. A module that
-resolves outside the workspace is refused with `policy_module_outside_workspace`.
+action kind/shape/range, `chunk_horizon` (1 to 128), `control_hz`, `normalisation` and `dof`
+(1 to 32). The contract is the source of the `dirgha_policy_load` response — no model call is
+involved. A module that resolves outside the workspace is refused with
+`policy_module_outside_workspace`.
+
+`data/robots/policies/dex_arm_01_act/` holds the DEX ARM 01 ACT contract: 27-DoF joint positions, `observation.state` `[27]`, `observation.environment_state` `[7]`, 100-step chunks at 30 Hz, backend `lerobot`, checkpoint `checkpoints/act` (weights not vendored, so `checkpoint_present` is false until a checkpoint is placed there). The LeRobot adapter calls `predict_action_chunk` when present and otherwise loops `select_action` for `chunk_horizon` steps, returning the full `[horizon, dof]` chunk.
 
 `dirgha_policy_infer` runs `act` in the sidecar and validates the returned action chunk against
 the contract. During an evaluation the trace material opens with `policy_sha256=<hash>`, so
@@ -179,6 +182,19 @@ These show the interface for future integrations. They do not call real models, 
 - `robotics_skill_invoke`: fixed example outputs.
 
 The acceptance scenarios named `NOMINAL_SEED_VARIATION` vary the start-pose seed and are reported as a separate `seed_variation` signal. They never change the gate verdict: only `CRITICAL` and `NON_CRITICAL` scenarios gate. Each scenario records the perturbations the sidecar measured back off the compiled model (`applied_perturbations`), and the run refuses to emit a dossier when a scenario's label, description and applied perturbation disagree.
+
+## Check a ROS 2 export and a policy contract
+
+```bash
+dirgha robotics ros2-check --package <dir> [--expect-dof 27] [--json]
+dirgha robotics policy-check --policy dex_arm_01_act [--expect-dof 27] [--expect-horizon 100] [--json]
+```
+
+`ros2-check` reads `package.xml`, `CMakeLists.txt`, the URDF, the SRDF, the controller YAML and the `joint_limits` YAML. It checks package metadata and the `ament_` build tool dependency, `project()` and `ament_package()`, finite joint limits with `lower < upper` and positive effort and velocity, duplicate joints, links and mimic targets, SRDF references against the URDF, controller joints, and enabled `joint_limits` bounds with no disabled velocity or effort limit. A missing URDF, SRDF, controller YAML or `joint_limits` block is a finding, never a pass.
+
+`policy-check` validates a `dirgha.robot_policy/v1` contract without importing a backend: `dof`, `chunk_horizon` up to 128, observation keys and shapes, action kind/shape/bounds, `control_hz`, `normalisation`, the checkpoint path inside the policy directory, and the SHA-256 of `policy.py` and `policy.json`. `--expect-dof` and `--expect-horizon` report `policy.dof_mismatch` or `policy.horizon_mismatch`; a path outside the workspace is `policy_module_outside_workspace`.
+
+Exit codes for both: 0 every check passed · 1 a check failed · 2 usage or unreadable input.
 
 ## Roadmap
 
