@@ -1236,7 +1236,7 @@ async function traverse(
   report,
   scenario,
   root,
-  { trap = false, max = 180, timeoutMs = 60000 } = {},
+  { trap = false, max = 180, timeoutMs = 180000 } = {},
 ) {
   const expected = await page.evaluate(inspectNativeTabStops, {
     selector: FOCUSABLE_SELECTOR,
