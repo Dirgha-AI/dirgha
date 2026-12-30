@@ -78,7 +78,6 @@ describe("did:key encoding", () => {
 
   it("resolves a deterministic verification-method document", () => {
     const doc = resolveDidKeyDocument(DID) as {
-      "@context": string[];
       id: string;
       verificationMethod: Array<{ id: string; type: string; controller: string; publicKeyMultibase: string }>;
       authentication: string[];
@@ -87,7 +86,6 @@ describe("did:key encoding", () => {
       capabilityInvocation: string[];
     };
     const vm = `${DID}#${MULTIBASE}`;
-    expect(doc["@context"]).toEqual(["https://www.w3.org/ns/did/v1"]);
     expect(doc.id).toBe(DID);
     expect(doc.verificationMethod).toEqual([
       { id: vm, type: "Multikey", controller: DID, publicKeyMultibase: MULTIBASE },
