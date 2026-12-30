@@ -1,5 +1,16 @@
 # Changelog
 
+- **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
+  `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
+  directly and covers help, JSON and human summaries, `--out` writing,
+  `--dry-run` (without writing), `--include-tests`, secret-path skipping and
+  the fail-closed error path.
+
+- **Parity ledger: direct tests for the Spend Authority key file (D-SPND-002).**
+  `src/spend/__tests__/keyfile.test.ts` imports the key-file module directly
+  and covers key creation, 0600 load-or-create, public-key derivation,
+  malformed key files and offline public-key reading.
+
 ## [Unreleased]
 
 ### Added
@@ -20,6 +31,14 @@
   -p dirgha-relay` (incl. `crates/dirgha-channel/tests/hybrid.rs`: 9 passed) and the snow
   fork unit tests (21 passed, incl. ACVP FIPS 203 ML-KEM-768 keyGen KAT).
 
+
+- **Parity ledger: direct tests for the Identity trust store and control-plane shared-projects modules (D-IDN-006, D-CP-038).**
+  `src/identity/__tests__/trust-store.test.ts` covers add/lookup/find-by-DID,
+  rotation and revocation chains, verification resolution windows, 0600 save/load, v1-compatible export and validation error codes.
+  `packages/control-plane/test/shared-projects-modules.test.ts` imports the
+  store, event journal and route registration directly and covers comments,
+  steer queue/delivery, presence expiry, audit listing, run snapshots and the
+  registered route table.
 - **Docs: enterprise crypto-agility page (algorithm ids, rotation, PQC timeline).**
   `docs/security/CRYPTO-AGILITY.md` documents every `alg` identifier in use
   (`ed25519`, `ml-dsa-44`, `ml-dsa-65`, `hybrid-ed25519-ml-dsa-44/-65`, the ML-DSA
