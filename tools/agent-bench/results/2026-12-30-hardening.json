@@ -1,0 +1,105 @@
+{
+  "generated": "2026-12-30T11:43:22.126Z",
+  "bin": "node /data/home/.capy/work/AGENT-BENCH/dirgha-src/bin/dirgha.mjs",
+  "suite": "agent-bench/hardening",
+  "passed": 6,
+  "total": 6,
+  "results": [
+    {
+      "scenario": "cold-start",
+      "pass": true,
+      "reason": "cold start ok; first event 92ms; 3 messages",
+      "wall_s": 5.2,
+      "first_event_ms": 92,
+      "exit_code": 0,
+      "session": {
+        "entries": 5,
+        "messages": 3,
+        "assistantMessages": 2,
+        "toolMessages": 0,
+        "usageEntries": 2,
+        "duplicateConsecutive": 0,
+        "duplicateGlobal": 0,
+        "orderViolations": 0,
+        "parseErrors": 0,
+        "sha256": "e9c208d78cbe181bf74b1b81b8ad7263eee5b122dc632bae70a0284cfea771e7",
+        "bytes": 741
+      },
+      "timestamp": "2026-12-30T11:42:17.475Z",
+      "run_id": "02b4857056c6ba1d"
+    },
+    {
+      "scenario": "long-horizon-60",
+      "pass": true,
+      "reason": "61 turns; session 121 messages, 0 duplicates, order ok",
+      "wall_s": 5.6,
+      "exit_code": 0,
+      "turns": 61,
+      "session": {
+        "entries": 182,
+        "messages": 121,
+        "assistantMessages": 61,
+        "toolMessages": 0,
+        "usageEntries": 61,
+        "duplicateConsecutive": 0,
+        "duplicateGlobal": 0,
+        "orderViolations": 0,
+        "parseErrors": 0,
+        "sha256": "aaa7a2f8121a77791a224d65d69b7fae8eeac22ea10ce3b0c79b393ede45f68d",
+        "bytes": 31192
+      },
+      "timestamp": "2026-12-30T11:42:23.059Z",
+      "run_id": "58a59bd49f4d8a22"
+    },
+    {
+      "scenario": "resume-no-duplicate",
+      "pass": true,
+      "reason": "resumed session grew 5→7 messages, no duplicates",
+      "wall_s": 10.3,
+      "exit_code": 0,
+      "session": {
+        "entries": 11,
+        "messages": 7,
+        "assistantMessages": 4,
+        "toolMessages": 0,
+        "usageEntries": 4,
+        "duplicateConsecutive": 0,
+        "duplicateGlobal": 0,
+        "orderViolations": 0,
+        "parseErrors": 0,
+        "sha256": "6dd62f5304caf71ba6a96ac0f12abe46b0fbaf150fa36ed9cafd018976f99233",
+        "bytes": 1615
+      },
+      "timestamp": "2026-12-30T11:42:33.407Z",
+      "run_id": "637c92dbc9d7c871"
+    },
+    {
+      "scenario": "timeout-retry-not-aborted",
+      "pass": true,
+      "reason": "retried after timeout (2 attempts), status ok",
+      "wall_s": 7.4,
+      "exit_code": 0,
+      "attempts": 2,
+      "timestamp": "2026-12-30T11:42:40.765Z",
+      "run_id": "ba8dd601ac0df8a2"
+    },
+    {
+      "scenario": "stall-retry-not-fatal",
+      "pass": true,
+      "reason": "retried after stall (2 attempts), status ok",
+      "wall_s": 36.2,
+      "exit_code": 0,
+      "attempts": 2,
+      "timestamp": "2026-12-30T11:43:16.930Z",
+      "run_id": "1b4a8a858684d76c"
+    },
+    {
+      "scenario": "session-append-order",
+      "pass": true,
+      "reason": "60 concurrent appends persisted in call order",
+      "wall_s": 0,
+      "timestamp": "2026-12-30T11:43:22.126Z",
+      "run_id": "627be483e7e8a810"
+    }
+  ]
+}

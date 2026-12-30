@@ -41,6 +41,11 @@
 
 ### Fixed
 
+- **Headless and resume runs pass the error classifier into the agent
+  loop.** `dirgha run` and `dirgha resume` called `runAgentLoop` without an
+  `errorClassifier`, so after timeouts were reclassified as retryable
+  (SANC-640 D4) those two paths could not retry them. Both now wire
+  `createErrorClassifier()`, matching the interactive CLI and TUI.
 - **Desktop bridge frame limit negotiated with the App Server, plus automatic
   sidecar restart (SANC-640 D3).** The Tauri sidecar and the browser runtime
   rejected any frame over 1 MiB while the App Server accepts 4 MiB, so reading
@@ -91,6 +96,12 @@
 
 ### Added
 
+- **Agent-bench hardening suite and fleet runner.** `tools/agent-bench/` adds
+  a zero-cost contract suite (cold start, 60-turn long-horizon, resume,
+  provider timeout/stall retry, session append order), two real long-horizon
+  tasks, per-run receipts with token/cost accounting, fleet shard planning
+  and scoreboard merging, and a public benchmark catalogue with versions and
+  licences.
 - **SwarmSpec v1 YAML schema with `dag swarm validate` and `dag swarm plan`.**
   `packages/orchestrator/src/dag_ctl/swarm_spec.py` validates a SwarmSpec v1
   document against `schemas/swarm-spec-v1.schema.json` plus semantic checks
@@ -128,6 +139,15 @@
   message or receipt, and reads clamp to a bounded page size with an explicit
   read budget. `swarm_messages.message_log_digest` defines the shared message
   log digest used by the swarm export verifier.
+- **Swarm run store with path-leased claims, renewal and reaper (DAG control plane).**
+  `dag_ctl.swarm_store` adds `create_run`, `claim_node`, `renew_lease`, `release_lease`,
+  `complete_node`, `reap_expired`, `run_status` and `run_complete` over new SQLite tables
+  (`swarm_runs`, `swarm_nodes`, `swarm_leases`, `swarm_lease_paths`, `swarm_attempts`,
+  migration `0010_swarm_runs.sql`). Claims hand out only nodes whose dependencies are done,
+  reduce scope globs to literal path prefixes, refuse overlapping active leases, fence every
+  lease with a monotonic token, expire overdue leases into reassignment or orphaned nodes,
+  and mint an `swarm_attempt_completed` receipt on completion. CLI subcommands:
+  `dag swarm store init|claim|renew|reap|status`.
 - **Swarm per-route in-flight caps and stable replica assignment.**
   `packages/orchestrator` gains `swarm_routes` (migration
   `0009_swarm_routes.sql`) and `dag swarm route init|acquire|release|status`.
