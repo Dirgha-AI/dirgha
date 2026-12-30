@@ -83,7 +83,7 @@
   `packages/orchestrator` gains the worker-facing commands a fleet run needs to
   be lease-driven and receipted: `dag lease renew` heartbeats an active lease
   under its current fence token and `dag lease release` releases it to `review`
-  or `queued` while destroying the lease sandbox; `dag receipt verify`
+  or `failed` (terminal) while destroying the lease sandbox; `dag receipt verify`
   recomputes every `dirgha.receipt/v1` body digest and `prev_sha256` link for
   one root or all roots and fails closed on a broken chain; `dag evidence
   seal` signs a `dirgha.evidence/v1` envelope from a JSON spec with a
