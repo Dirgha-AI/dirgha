@@ -234,10 +234,11 @@ export async function recordWorkflowReview(
   }
   const pr = options.pr ?? projection.pr;
   const now = options.now ? options.now() : new Date();
+  const reviewHeadSha = options.headSha ?? pr?.head_sha;
   const review: WorkflowReviewRecord = {
     reviewer: options.reviewer,
     verdict: options.verdict,
-    ...(options.headSha ? { head_sha: options.headSha } : {}),
+    ...(reviewHeadSha ? { head_sha: reviewHeadSha } : {}),
     ...(options.artifactSha256 ? { artifact_sha256: options.artifactSha256 } : {}),
     at: now.toISOString(),
   };

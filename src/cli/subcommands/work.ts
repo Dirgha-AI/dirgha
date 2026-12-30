@@ -41,6 +41,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import type { KeyObject } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { stdout, stderr } from 'node:process';
@@ -1143,7 +1144,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function resolveWorkflowKey(
     flags: Record<string, string | boolean>,
     cwd: string,
-  ): Promise<{ privateKey: string; keyId: string; keySource: 'explicit' | 'workspace-audit' }> {
+  ): Promise<{ privateKey: string | KeyObject; keyId: string; keySource: 'explicit' | 'workspace-audit' }> {
     if (typeof flags.key === 'string' && typeof flags['key-id'] === 'string') {
       return { privateKey: await readFile(flags.key, 'utf8'), keyId: flags['key-id'], keySource: 'explicit' };
     }

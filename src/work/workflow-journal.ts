@@ -123,7 +123,7 @@ export function foldWorkflowJournal(entries: readonly WorkflowJournalEntry[], re
     if (entry.event !== 'review') projection.state = entry.to;
     if (entry.run) projection.run = entry.run;
     if (entry.pr) projection.pr = entry.pr;
-    if (entry.review) projection.reviews.push(entry.review);
+    if (entry.review && entry.event === 'review') projection.reviews.push(entry.review);
     if (entry.merge_decision) projection.merge_decision = entry.merge_decision;
     if (entry.receipt?.payload_sha256) projection.last_receipt_sha256 = entry.receipt.payload_sha256;
   }
