@@ -15,6 +15,16 @@
 
 ### Fixed
 
+- **Provider stalls and timeouts are retried instead of ending the run as a
+  user cancellation (SANC-640 D4).** A provider stream that went quiet, a
+  connect timeout, or the per-turn stream timeout used to surface as
+  `stopReason: "aborted"` (or a non-retryable `unknown` error) with no retry.
+  Connect/headers timeouts, byte stalls and the per-turn timeout are now
+  retryable `ProviderError`s classified as `timeout`; the connect timeout no
+  longer covers the whole SSE body, so a long generation with flowing bytes is
+  never cut off; and only the caller's own abort signal counts as a
+  cancellation. The declared `streamTtfbTimeoutMs` (3 min default) is now
+  enforced as a first-event timeout.
 - **Duplicate turn persistence on runs, resumes, the readline REPL and the Ink
   TUI (SANC-640 D1).** The kernel loop already appends each assistant message
   and tool result to the session log, and the four entry points appended

@@ -1197,13 +1197,28 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         // already aborted. Uses the same raceSignals pattern as the tool
         // timeout for consistent cleanup.
         const streamTimeoutMs = cfg.streamTimeoutMs ?? 300_000;
+        const ttfbTimeoutMs = cfg.streamTtfbTimeoutMs ?? 180_000;
         const streamCtrl = new AbortController();
+        let firstStreamEvent = false;
+        let streamTimeoutKind: "ttfb" | "total" | null = null;
         const streamTimer = streamTimeoutMs > 0
-          ? setTimeout(() => { if (!signal.aborted) streamCtrl.abort(); }, streamTimeoutMs)
+          ? setTimeout(() => {
+              if (signal.aborted) return;
+              streamTimeoutKind = "total";
+              streamCtrl.abort();
+            }, streamTimeoutMs)
           : null;
-        const { signal: streamSignal, cancel: cancelStreamRace } = streamTimeoutMs > 0
-          ? raceSignals(signal, streamCtrl.signal)
-          : { signal, cancel: () => {} };
+        const ttfbTimer = ttfbTimeoutMs > 0
+          ? setTimeout(() => {
+              if (signal.aborted || firstStreamEvent) return;
+              streamTimeoutKind = "ttfb";
+              streamCtrl.abort();
+            }, ttfbTimeoutMs)
+          : null;
+        const { signal: streamSignal, cancel: cancelStreamRace } =
+          streamTimeoutMs > 0 || ttfbTimeoutMs > 0
+            ? raceSignals(signal, streamCtrl.signal)
+            : { signal, cancel: () => {} };
         try {
           const dispatchModel = resolveModelForDispatch(activeModel);
           for await (const ev of activeProvider.stream({
@@ -1212,6 +1227,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
             tools: cfg.tools,
             signal: streamSignal,
           })) {
+            firstStreamEvent = true;
             streamEvents.push(ev);
             events.emit(ev);
             if (signal.aborted) break;
@@ -1223,21 +1239,20 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         providerSpan?.end();
         turnSpan?.setStatus("STATUS_CODE_ERROR", spanErrMsg);
         turnSpan?.end();
-        // AbortError from our per-turn timeout is restructured as a clean
-        // "stream timed out" error so the retry logic (PER_REASON_MAX_RETRIES)
-        // picks it up as a retryable timeout.
+        // Our own per-turn timeout is restructured as a plain "stream timed
+        // out" error (never an AbortError) so the classifier maps it to the
+        // retryable `timeout` reason instead of a user cancellation.
         const err =
           streamCtrl.signal.aborted && !signal.aborted
-            ? Object.assign(new Error("stream timed out"), { name: "AbortError" })
+            ? new Error(
+                streamTimeoutKind === "ttfb"
+                  ? "stream TTFB timed out"
+                  : "stream timed out",
+              )
             : rawErr;
-        // An AbortError mid-stream is a clean cancellation, not a
-        // failure. Distinguish so callers (and `dirgha audit`) see
-        // `stopReason: 'aborted'` instead of misleading 'error'.
-        const isAbort =
-          (err instanceof Error &&
-            (err.name === "AbortError" ||
-              /aborted|abort/i.test(err.message))) ||
-          signal.aborted;
+        // Only the caller's own signal is a clean cancellation. A provider
+        // stream that stalls or times out must not be reported as `aborted`.
+        const isAbort = signal.aborted;
         if (isAbort) {
           stopReason = "aborted";
           recordRequest(activeProvider.id, false, 0);
@@ -1448,6 +1463,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         // signal must be disposed every turn regardless of success/failure
         // to prevent timer leaks across long autonomous sprints.
         if (streamTimer) clearTimeout(streamTimer);
+        if (ttfbTimer) clearTimeout(ttfbTimer);
         cancelStreamRace();
       }
 

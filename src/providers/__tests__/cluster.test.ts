@@ -475,7 +475,7 @@ describe("ClusterProvider failure handling", () => {
     expect(await pending).toEqual([
       {
         type: "error",
-        message: "Cluster inference failed: Network error: Request timed out after 180000ms",
+        message: "Cluster inference failed: Request timed out after 180000ms",
         ...INFERENCE_ERROR_RETRYABLE,
       },
     ]);
@@ -489,7 +489,7 @@ describe("ClusterProvider failure handling", () => {
     expect(events).toEqual([
       {
         type: "error",
-        message: "Cluster inference failed: Network error: Request timed out after 25ms",
+        message: "Cluster inference failed: Request timed out after 25ms",
         ...INFERENCE_ERROR_RETRYABLE,
       },
     ]);
