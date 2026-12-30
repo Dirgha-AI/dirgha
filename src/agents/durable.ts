@@ -14,7 +14,18 @@
  * expired after a crash is reclaimed and recorded as a `resumed` event.
  */
 
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -23,6 +34,7 @@ import {
   lastLineOf,
   type AgentTokenUsage,
   type BackgroundRunRequest,
+  type BackgroundRunResumeEvent,
   type BackgroundRunUpdate,
   type BackgroundRunner,
 } from "./background.js";
@@ -80,6 +92,7 @@ export type NewBackgroundJobEvent =
       usage: AgentTokenUsage;
       sessionId?: string;
       outputTail?: string;
+      error?: string;
     };
 
 export type BackgroundJobEvent = NewBackgroundJobEvent & { seq: number; at: number };
@@ -99,6 +112,8 @@ export interface BackgroundJobStore {
   listManifests(): BackgroundJobManifest[];
   appendEvent(id: string, event: BackgroundJobEvent): void;
   readEvents(id: string, afterSeq?: number): BackgroundJobEvent[];
+  /** Serialize manifest/event mutations per job; optional for in-memory stores. */
+  withJobLock?<T>(id: string, fn: () => T): T;
 }
 
 const DURABLE_STATES: ReadonlySet<string> = new Set([
@@ -249,16 +264,80 @@ function normalizeEvent(value: unknown): BackgroundJobEvent | undefined {
 export interface FileBackgroundJobStoreOptions {
   dir?: string;
   now?: () => number;
+  lockTimeoutMs?: number;
+  lockStaleMs?: number;
+}
+
+function sleepSync(ms: number): void {
+  const buffer = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(buffer, 0, 0, ms);
 }
 
 /** File-backed manifest and event log under `~/.dirgha/agents/jobs`. */
 export class FileBackgroundJobStore implements BackgroundJobStore {
   readonly dir: string;
   private readonly now: () => number;
+  private readonly lockTimeoutMs: number;
+  private readonly lockStaleMs: number;
+  private readonly heldLocks = new Set<string>();
 
   constructor(opts: FileBackgroundJobStoreOptions = {}) {
     this.dir = opts.dir ?? join(homedir(), ".dirgha", "agents", "jobs");
     this.now = opts.now ?? Date.now;
+    this.lockTimeoutMs = opts.lockTimeoutMs ?? 10_000;
+    this.lockStaleMs = opts.lockStaleMs ?? 30_000;
+  }
+
+  /**
+   * Interprocess lock file per job. Re-entrant within this instance so
+   * functions that already hold the lock can call each other.
+   */
+  withJobLock<T>(id: string, fn: () => T): T {
+    const key = safeId(id);
+    if (this.heldLocks.has(key)) return fn();
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    const lockPath = join(this.dir, `${key}.lock`);
+    const deadline = Date.now() + this.lockTimeoutMs;
+    let fd: number | undefined;
+    for (;;) {
+      try {
+        fd = openSync(lockPath, "wx");
+        writeFileSync(fd, `${process.pid}\n${Date.now()}\n`);
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "EEXIST") throw error;
+        try {
+          const stat = statSync(lockPath);
+          if (Date.now() - stat.mtimeMs > this.lockStaleMs) {
+            unlinkSync(lockPath);
+            continue;
+          }
+        } catch {
+          // Lock vanished between open and stat; retry immediately.
+        }
+        if (Date.now() >= deadline) {
+          throw new Error(`timed out waiting for background job lock ${key}`);
+        }
+        sleepSync(5 + Math.floor(Math.random() * 10));
+      }
+    }
+    this.heldLocks.add(key);
+    try {
+      return fn();
+    } finally {
+      this.heldLocks.delete(key);
+      try {
+        closeSync(fd);
+      } catch {
+        // Already closed.
+      }
+      try {
+        unlinkSync(lockPath);
+      } catch {
+        // Lock already removed as stale.
+      }
+    }
   }
 
   manifestPath(id: string): string {
@@ -336,6 +415,10 @@ export class FileBackgroundJobStore implements BackgroundJobStore {
   }
 }
 
+function withJobLock<T>(store: BackgroundJobStore, id: string, fn: () => T): T {
+  return store.withJobLock ? store.withJobLock(id, fn) : fn();
+}
+
 export function checkpointOf(manifest: BackgroundJobManifest): JobCheckpoint {
   return {
     jobId: manifest.id,
@@ -364,6 +447,9 @@ export function createBackgroundJob(
 ): BackgroundJobManifest {
   const now = input.now ?? Date.now();
   let id = input.id ?? `job_${randomUUID().slice(0, 8)}`;
+  if (input.id !== undefined && store.loadManifest(id)) {
+    throw new Error(`background job ${id} already exists`);
+  }
   while (store.loadManifest(id)) id = `job_${randomUUID().slice(0, 8)}`;
   const tools = effectiveAgentTools(input.definition, input.knownTools ?? input.definition.tools.allow);
   const manifest: BackgroundJobManifest = {
@@ -414,6 +500,7 @@ function applyEventToManifest(manifest: BackgroundJobManifest, event: Background
       manifest.usage = { ...event.usage };
       if (event.sessionId) manifest.sessionId = event.sessionId;
       if (event.outputTail !== undefined) manifest.outputTail = event.outputTail;
+      if (event.error !== undefined) manifest.error = event.error;
       break;
   }
 }
@@ -428,12 +515,7 @@ export interface AppendEventOptions {
   owner?: string;
 }
 
-/**
- * Append one event, advance the manifest checkpoint to its sequence number and
- * persist. With `owner`, the append is refused (`lease-lost`) once the lease
- * has expired or moved to another supervisor.
- */
-export function appendJobEvent(
+function appendJobEventUnlocked(
   store: BackgroundJobStore,
   id: string,
   input: NewBackgroundJobEvent,
@@ -458,6 +540,21 @@ export function appendJobEvent(
   return { ok: true, event, manifest: cloneManifest(manifest) };
 }
 
+/**
+ * Append one event, advance the manifest checkpoint to its sequence number and
+ * persist. With `owner`, the append is refused (`lease-lost`) once the lease
+ * has expired or moved to another supervisor. The read-modify-write runs under
+ * the job's interprocess lock so concurrent supervisors cannot interleave.
+ */
+export function appendJobEvent(
+  store: BackgroundJobStore,
+  id: string,
+  input: NewBackgroundJobEvent,
+  opts: AppendEventOptions = {},
+): AppendEventResult {
+  return withJobLock(store, id, () => appendJobEventUnlocked(store, id, input, opts));
+}
+
 export type ClaimResult =
   | {
       ok: true;
@@ -465,6 +562,7 @@ export type ClaimResult =
       resumed: boolean;
       fromSeq: number;
       checkpoint: JobCheckpoint;
+      priorCheckpoint: JobCheckpoint;
       events: BackgroundJobEvent[];
     }
   | {
@@ -490,50 +588,54 @@ export const DEFAULT_LEASE_TTL_MS = 30_000;
  * A resumed claim records `resumed` with the exact checkpoint it continues from.
  */
 export function claimJob(store: BackgroundJobStore, id: string, opts: ClaimJobOptions): ClaimResult {
-  const manifest = store.loadManifest(id);
-  if (!manifest) return { ok: false, reason: "unknown" };
-  const now = opts.now ?? Date.now();
-  if (isTerminalDurableState(manifest.state)) {
-    return { ok: false, reason: "terminal", manifest: cloneManifest(manifest), checkpoint: checkpointOf(manifest) };
-  }
-  if (manifest.lease && manifest.lease.expiresAt > now) {
-    return {
-      ok: false,
-      reason: "lease-held",
-      manifest: cloneManifest(manifest),
-      checkpoint: checkpointOf(manifest),
-      holder: manifest.lease.owner,
-      expiresAt: manifest.lease.expiresAt,
-    };
-  }
-  const ttlMs = Math.max(1, opts.ttlMs ?? DEFAULT_LEASE_TTL_MS);
-  const fromSeq = manifest.checkpointSeq;
-  const attempt = manifest.attempt + 1;
-  manifest.attempt = attempt;
-  manifest.lease = { owner: opts.owner, acquiredAt: now, expiresAt: now + ttlMs, attempt };
-  manifest.updatedAt = now;
-  store.saveManifest(manifest);
+  return withJobLock(store, id, () => {
+    const manifest = store.loadManifest(id);
+    if (!manifest) return { ok: false, reason: "unknown" };
+    const now = opts.now ?? Date.now();
+    if (isTerminalDurableState(manifest.state)) {
+      return { ok: false, reason: "terminal", manifest: cloneManifest(manifest), checkpoint: checkpointOf(manifest) };
+    }
+    if (manifest.lease && manifest.lease.expiresAt > now) {
+      return {
+        ok: false,
+        reason: "lease-held",
+        manifest: cloneManifest(manifest),
+        checkpoint: checkpointOf(manifest),
+        holder: manifest.lease.owner,
+        expiresAt: manifest.lease.expiresAt,
+      };
+    }
+    const ttlMs = Math.max(1, opts.ttlMs ?? DEFAULT_LEASE_TTL_MS);
+    const fromSeq = manifest.checkpointSeq;
+    const priorCheckpoint = checkpointOf(manifest);
+    const attempt = manifest.attempt + 1;
+    manifest.attempt = attempt;
+    manifest.lease = { owner: opts.owner, acquiredAt: now, expiresAt: now + ttlMs, attempt };
+    manifest.updatedAt = now;
+    store.saveManifest(manifest);
 
-  const events: BackgroundJobEvent[] = [];
-  const record = (input: NewBackgroundJobEvent): void => {
-    const appended = appendJobEvent(store, id, input, { now });
-    if (appended.ok) events.push(appended.event);
-  };
-  if (attempt > 1) record({ type: "resumed", attempt, fromSeq, owner: opts.owner });
-  record({
-    type: "state",
-    state: "running",
-    lastLine: attempt > 1 ? `resuming from checkpoint #${fromSeq}` : "starting",
+    const events: BackgroundJobEvent[] = [];
+    const record = (input: NewBackgroundJobEvent): void => {
+      const appended = appendJobEventUnlocked(store, id, input, { now });
+      if (appended.ok) events.push(appended.event);
+    };
+    if (attempt > 1) record({ type: "resumed", attempt, fromSeq, owner: opts.owner });
+    record({
+      type: "state",
+      state: "running",
+      lastLine: attempt > 1 ? `resuming from checkpoint #${fromSeq}` : "starting",
+    });
+    const latest = store.loadManifest(id)!;
+    return {
+      ok: true,
+      manifest: cloneManifest(latest),
+      resumed: attempt > 1,
+      fromSeq,
+      checkpoint: checkpointOf(latest),
+      priorCheckpoint,
+      events,
+    };
   });
-  const latest = store.loadManifest(id)!;
-  return {
-    ok: true,
-    manifest: cloneManifest(latest),
-    resumed: attempt > 1,
-    fromSeq,
-    checkpoint: checkpointOf(latest),
-    events,
-  };
 }
 
 /** Extend a live lease; false once it expired or moved to another owner. */
@@ -543,24 +645,28 @@ export function renewLease(
   owner: string,
   opts: { now?: number; ttlMs?: number } = {},
 ): boolean {
-  const manifest = store.loadManifest(id);
-  if (!manifest || !manifest.lease || manifest.lease.owner !== owner) return false;
-  const now = opts.now ?? Date.now();
-  if (manifest.lease.expiresAt <= now) return false;
-  manifest.lease.expiresAt = now + Math.max(1, opts.ttlMs ?? DEFAULT_LEASE_TTL_MS);
-  manifest.updatedAt = now;
-  store.saveManifest(manifest);
-  return true;
+  return withJobLock(store, id, () => {
+    const manifest = store.loadManifest(id);
+    if (!manifest || !manifest.lease || manifest.lease.owner !== owner) return false;
+    const now = opts.now ?? Date.now();
+    if (manifest.lease.expiresAt <= now) return false;
+    manifest.lease.expiresAt = now + Math.max(1, opts.ttlMs ?? DEFAULT_LEASE_TTL_MS);
+    manifest.updatedAt = now;
+    store.saveManifest(manifest);
+    return true;
+  });
 }
 
 /** Release the lease when this owner still holds it. */
 export function releaseLease(store: BackgroundJobStore, id: string, owner: string, now = Date.now()): boolean {
-  const manifest = store.loadManifest(id);
-  if (!manifest || manifest.lease?.owner !== owner) return false;
-  delete manifest.lease;
-  manifest.updatedAt = now;
-  store.saveManifest(manifest);
-  return true;
+  return withJobLock(store, id, () => {
+    const manifest = store.loadManifest(id);
+    if (!manifest || manifest.lease?.owner !== owner) return false;
+    delete manifest.lease;
+    manifest.updatedAt = now;
+    store.saveManifest(manifest);
+    return true;
+  });
 }
 
 export interface FinishJobInput {
@@ -580,37 +686,36 @@ export type FinishJobResult =
 
 /** Record a terminal outcome and clear the lease; only the lease holder may finish. */
 export function finishJob(store: BackgroundJobStore, id: string, input: FinishJobInput): FinishJobResult {
-  const manifest = store.loadManifest(id);
-  if (!manifest) return { ok: false, reason: "unknown" };
-  const now = input.now ?? Date.now();
-  if (!manifest.lease || manifest.lease.owner !== input.owner) {
-    return { ok: false, reason: "lease-lost", manifest: cloneManifest(manifest) };
-  }
-  if (input.error !== undefined) {
-    manifest.error = input.error;
-    store.saveManifest(manifest);
-  }
-  const appended = appendJobEvent(
-    store,
-    id,
-    {
-      type: "output",
-      state: input.state,
-      lastLine: input.lastLine,
-      usage: input.usage,
-      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
-      ...(input.outputTail !== undefined ? { outputTail: input.outputTail } : {}),
-    },
-    { now, owner: input.owner },
-  );
-  if (!appended.ok) {
-    return { ok: false, reason: appended.reason, ...(appended.reason === "lease-lost" ? { manifest: cloneManifest(manifest) } : {}) };
-  }
-  const latest = store.loadManifest(id)!;
-  delete latest.lease;
-  latest.updatedAt = now;
-  store.saveManifest(latest);
-  return { ok: true, manifest: cloneManifest(latest), event: appended.event, checkpoint: checkpointOf(latest) };
+  return withJobLock(store, id, () => {
+    const manifest = store.loadManifest(id);
+    if (!manifest) return { ok: false, reason: "unknown" };
+    const now = input.now ?? Date.now();
+    if (!manifest.lease || manifest.lease.owner !== input.owner || manifest.lease.expiresAt <= now) {
+      return { ok: false, reason: "lease-lost", manifest: cloneManifest(manifest) };
+    }
+    const appended = appendJobEventUnlocked(
+      store,
+      id,
+      {
+        type: "output",
+        state: input.state,
+        lastLine: input.lastLine,
+        usage: input.usage,
+        ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+        ...(input.outputTail !== undefined ? { outputTail: input.outputTail } : {}),
+        ...(input.error !== undefined ? { error: input.error } : {}),
+      },
+      { now, owner: input.owner },
+    );
+    if (!appended.ok) {
+      return { ok: false, reason: appended.reason, ...(appended.reason === "lease-lost" ? { manifest: cloneManifest(manifest) } : {}) };
+    }
+    const latest = store.loadManifest(id)!;
+    delete latest.lease;
+    latest.updatedAt = now;
+    store.saveManifest(latest);
+    return { ok: true, manifest: cloneManifest(latest), event: appended.event, checkpoint: checkpointOf(latest) };
+  });
 }
 
 export interface JobSnapshot {
@@ -637,6 +742,8 @@ export interface RunDurableJobOptions {
   runner: BackgroundRunner;
   now?: () => number;
   leaseTtlMs?: number;
+  /** Lease heartbeat interval; defaults to a third of the lease TTL. */
+  heartbeatMs?: number;
   outputTailLimit?: number;
   onEvent?: (event: BackgroundJobEvent) => void;
 }
@@ -666,6 +773,15 @@ function oneLine(text: string, limit: number): string {
 function tailOf(text: string, limit: number): string {
   if (text.length <= limit) return text;
   return `…${text.slice(text.length - limit)}`;
+}
+
+function summarizeResumeEvent(event: BackgroundJobEvent): BackgroundRunResumeEvent {
+  const summary: BackgroundRunResumeEvent = { seq: event.seq, type: event.type, at: event.at };
+  if ("state" in event && event.state !== undefined) summary.state = event.state;
+  if ("lastLine" in event && event.lastLine !== undefined) summary.lastLine = event.lastLine;
+  if ("usage" in event && event.usage !== undefined) summary.usage = { ...event.usage };
+  if ("sessionId" in event && event.sessionId !== undefined) summary.sessionId = event.sessionId;
+  return summary;
 }
 
 /**
@@ -718,6 +834,22 @@ export async function runDurableJob(opts: RunDurableJobOptions): Promise<Durable
     return true;
   };
 
+  const heartbeatMs = Math.max(5, opts.heartbeatMs ?? Math.floor(ttlMs / 3));
+  const heartbeat = setInterval(() => {
+    if (leaseLost) return;
+    if (!renewLease(opts.store, manifest.id, opts.owner, { now: now(), ttlMs })) {
+      leaseLost = true;
+      controller.abort();
+    }
+  }, heartbeatMs);
+  heartbeat.unref?.();
+  const stopHeartbeat = (): void => {
+    clearInterval(heartbeat);
+  };
+
+  const priorEvents = claim.resumed
+    ? opts.store.readEvents(opts.jobId).filter((event) => event.seq <= claim.fromSeq)
+    : [];
   const request: BackgroundRunRequest = {
     definition: manifest.definition,
     task: manifest.task,
@@ -725,6 +857,19 @@ export async function runDurableJob(opts: RunDurableJobOptions): Promise<Durable
     toolAllowlist: manifest.tools,
     cwd: manifest.cwd,
     ...(manifest.definition.model !== undefined ? { model: manifest.definition.model } : {}),
+    ...(claim.resumed
+      ? {
+          resume: {
+            attempt: claim.manifest.attempt,
+            fromSeq: claim.fromSeq,
+            previousLastLine: claim.priorCheckpoint.lastLine,
+            previousUsage: { ...claim.priorCheckpoint.usage },
+            events: priorEvents.map(summarizeResumeEvent),
+            ...(claim.priorCheckpoint.sessionId ? { sessionId: claim.priorCheckpoint.sessionId } : {}),
+            ...(claim.manifest.outputTail !== undefined ? { outputTail: claim.manifest.outputTail } : {}),
+          },
+        }
+      : {}),
   };
 
   try {
@@ -770,11 +915,12 @@ export async function runDurableJob(opts: RunDurableJobOptions): Promise<Durable
       return { ok: false, reason: "lease-lost", manifest: claim.manifest };
     }
     const message = error instanceof Error ? error.message : String(error);
+    const current = opts.store.loadManifest(manifest.id);
     const finished = finishJob(opts.store, manifest.id, {
       owner: opts.owner,
       state: "failed",
       lastLine: oneLine(message, 160),
-      usage: { inputTokens: 0, outputTokens: 0 },
+      usage: current ? { ...current.usage } : { inputTokens: 0, outputTokens: 0 },
       error: message,
       now: now(),
     });
@@ -789,6 +935,8 @@ export async function runDurableJob(opts: RunDurableJobOptions): Promise<Durable
       resumedFrom: claim.fromSeq,
       events,
     };
+  } finally {
+    stopHeartbeat();
   }
 }
 
@@ -802,25 +950,27 @@ export function attachWatcher(
   id: string,
   opts: { watcherId?: string; label?: string; now?: number } = {},
 ): AttachResult {
-  const manifest = store.loadManifest(id);
-  if (!manifest) return { ok: false, reason: "unknown" };
-  const now = opts.now ?? Date.now();
-  const watcherId = opts.watcherId ?? `wat_${randomUUID().slice(0, 8)}`;
-  const existing = manifest.attachments.find((attachment) => attachment.watcherId === watcherId);
-  let attached = false;
-  if (!existing) {
-    manifest.attachments.push({ watcherId, label: opts.label ?? watcherId, attachedAt: now });
-    manifest.updatedAt = now;
-    store.saveManifest(manifest);
-    attached = true;
-  }
-  return {
-    ok: true,
-    manifest: cloneManifest(manifest),
-    watcherId,
-    attached,
-    checkpoint: checkpointOf(manifest),
-  };
+  return withJobLock(store, id, () => {
+    const manifest = store.loadManifest(id);
+    if (!manifest) return { ok: false, reason: "unknown" };
+    const now = opts.now ?? Date.now();
+    const watcherId = opts.watcherId ?? `wat_${randomUUID().slice(0, 8)}`;
+    const existing = manifest.attachments.find((attachment) => attachment.watcherId === watcherId);
+    let attached = false;
+    if (!existing) {
+      manifest.attachments.push({ watcherId, label: opts.label ?? watcherId, attachedAt: now });
+      manifest.updatedAt = now;
+      store.saveManifest(manifest);
+      attached = true;
+    }
+    return {
+      ok: true,
+      manifest: cloneManifest(manifest),
+      watcherId,
+      attached,
+      checkpoint: checkpointOf(manifest),
+    };
+  });
 }
 
 export type DetachResult =
@@ -834,16 +984,18 @@ export function detachWatcher(
   watcherId: string,
   opts: { now?: number } = {},
 ): DetachResult {
-  const manifest = store.loadManifest(id);
-  if (!manifest) return { ok: false, reason: "unknown" };
-  const before = manifest.attachments.length;
-  manifest.attachments = manifest.attachments.filter((attachment) => attachment.watcherId !== watcherId);
-  const removed = manifest.attachments.length !== before;
-  if (removed) {
-    manifest.updatedAt = opts.now ?? Date.now();
-    store.saveManifest(manifest);
-  }
-  return { ok: true, manifest: cloneManifest(manifest), removed, checkpoint: checkpointOf(manifest) };
+  return withJobLock(store, id, () => {
+    const manifest = store.loadManifest(id);
+    if (!manifest) return { ok: false, reason: "unknown" };
+    const before = manifest.attachments.length;
+    manifest.attachments = manifest.attachments.filter((attachment) => attachment.watcherId !== watcherId);
+    const removed = manifest.attachments.length !== before;
+    if (removed) {
+      manifest.updatedAt = opts.now ?? Date.now();
+      store.saveManifest(manifest);
+    }
+    return { ok: true, manifest: cloneManifest(manifest), removed, checkpoint: checkpointOf(manifest) };
+  });
 }
 
 export { oneLine as oneLineText, tailOf as tailOfText };

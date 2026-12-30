@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -272,5 +273,146 @@ describe("durable background jobs", () => {
     await writeFile(store.manifestPath(job.id), JSON.stringify({ ...old, schema: "nope" }));
     expect(store.loadManifest(job.id)).toBeUndefined();
     expect(checkpointOf(job).state).toBe("queued");
+  });
+
+  it("heartbeats the lease so a long quiet run keeps its lease and a rival claim is refused", async () => {
+    const store = await storeWithDir();
+    const job = createBackgroundJob(store, {
+      definition: definition(),
+      task: "long quiet run",
+      cwd: "/repo",
+      ownerSessionId: "ses_1",
+      knownTools: ["fs_read"],
+      now: 1000,
+    });
+    let rival: ReturnType<typeof claimJob> | undefined;
+    const runner = fakeRunner(async (_request, hooks) => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      rival = claimJob(store, job.id, { owner: "supervisor-b", now: Date.now(), ttlMs: 40 });
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      hooks.update({ lastLine: "late progress from the surviving owner" });
+      return { output: "done after a quiet stretch\n", usage: { inputTokens: 3, outputTokens: 2 } };
+    });
+    const outcome = await runDurableJob({
+      store,
+      jobId: job.id,
+      owner: "supervisor-a",
+      runner,
+      leaseTtlMs: 40,
+      heartbeatMs: 10,
+      now: () => Date.now(),
+    });
+    expect(rival?.ok).toBe(false);
+    if (rival && !rival.ok) expect(rival.reason).toBe("lease-held");
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.manifest.state).toBe("completed");
+    expect(outcome.manifest.lease).toBeUndefined();
+    expect(outcome.manifest.lastLine).toBe("done after a quiet stretch");
+  });
+
+  it("hands a resumed run the prior checkpoint, session and events instead of a fresh request", async () => {
+    const store = await storeWithDir();
+    const job = createBackgroundJob(store, {
+      definition: definition(),
+      task: "resume with context",
+      cwd: "/repo",
+      ownerSessionId: "ses_1",
+      knownTools: ["fs_read"],
+      now: 1000,
+    });
+    const first = claimJob(store, job.id, { owner: "supervisor-a", now: 2000, ttlMs: 1000 });
+    expect(first.ok).toBe(true);
+    const progress = appendJobEvent(
+      store,
+      job.id,
+      {
+        type: "progress",
+        lastLine: "at step 3",
+        usage: { inputTokens: 4, outputTokens: 1 },
+        sessionId: "ses_prior",
+      },
+      { now: 2500, owner: "supervisor-a" },
+    );
+    expect(progress.ok).toBe(true);
+    const priorSeq = progress.ok ? progress.event.seq : -1;
+
+    let seen: BackgroundRunRequest | undefined;
+    const runner = fakeRunner(async (request) => {
+      seen = request;
+      return { output: "resumed and finished\n", usage: { inputTokens: 2, outputTokens: 1 }, sessionId: "ses_prior" };
+    });
+    const resumed = await runDurableJob({
+      store,
+      jobId: job.id,
+      owner: "supervisor-b",
+      runner,
+      now: () => 4000,
+      leaseTtlMs: 1000,
+    });
+    expect(resumed.ok).toBe(true);
+    if (!resumed.ok) return;
+    expect(resumed.resumedFrom).toBe(priorSeq);
+    expect(seen?.resume).toMatchObject({
+      attempt: 2,
+      fromSeq: priorSeq,
+      previousLastLine: "at step 3",
+      previousUsage: { inputTokens: 4, outputTokens: 1 },
+      sessionId: "ses_prior",
+    });
+    expect(seen?.resume?.events.map((event) => event.type)).toEqual(["created", "state", "progress"]);
+    expect(seen?.resume?.events.map((event) => event.seq)).toEqual([1, 2, priorSeq]);
+
+    let freshRequest: BackgroundRunRequest | undefined;
+    const freshJob = createBackgroundJob(store, {
+      definition: definition(),
+      task: "fresh run",
+      cwd: "/repo",
+      ownerSessionId: "ses_1",
+      knownTools: ["fs_read"],
+      now: 1000,
+    });
+    const freshRunner = fakeRunner(async (request) => {
+      freshRequest = request;
+      return { output: "fresh done\n", usage: { inputTokens: 0, outputTokens: 0 } };
+    });
+    const freshOutcome = await runDurableJob({
+      store,
+      jobId: freshJob.id,
+      owner: "supervisor-a",
+      runner: freshRunner,
+      now: () => 2000,
+    });
+    expect(freshOutcome.ok).toBe(true);
+    expect(freshRequest?.resume).toBeUndefined();
+  });
+
+  it("serializes manifest mutations through the job lock file", async () => {
+    const store = await storeWithDir();
+    const job = createBackgroundJob(store, {
+      definition: definition(),
+      task: "locked",
+      cwd: "/repo",
+      ownerSessionId: "ses_1",
+      knownTools: ["fs_read"],
+      now: 1000,
+    });
+    const lockPath = join(store.dir, `${job.id}.lock`);
+
+    // A stale lock left by a crashed process is broken.
+    await writeFile(lockPath, "stale\n");
+    const past = new Date(Date.now() - 60_000);
+    await utimes(lockPath, past, past);
+    expect(attachWatcher(store, job.id, { watcherId: "wat_lock", now: 1100 }).ok).toBe(true);
+    expect(existsSync(lockPath)).toBe(false);
+
+    // A fresh lock blocks another process until the timeout.
+    const blocked = new FileBackgroundJobStore({ dir: store.dir, lockTimeoutMs: 30 });
+    await writeFile(lockPath, "held\n");
+    expect(() => blocked.withJobLock(job.id, () => 1)).toThrow(/timed out/);
+    await unlink(lockPath);
+
+    // The lock is re-entrant within one store instance.
+    expect(store.withJobLock(job.id, () => store.withJobLock(job.id, () => 42))).toBe(42);
   });
 });

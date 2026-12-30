@@ -242,8 +242,13 @@ export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number
         return EXIT_FAILED;
       }
       const fromFlag = parsed.flags.from;
-      const from = typeof fromFlag === "string" ? Number.parseInt(fromFlag, 10) : 0;
-      if (!Number.isFinite(from) || from < 0) {
+      const from =
+        typeof fromFlag === "string"
+          ? /^\d+$/.test(fromFlag)
+            ? Number(fromFlag)
+            : Number.NaN
+          : 0;
+      if (!Number.isInteger(from) || from < 0) {
         stdout.write(`invalid --from value "${String(fromFlag)}"\n`);
         return EXIT_FAILED;
       }
@@ -271,7 +276,11 @@ export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number
       if (!follow) return EXIT_OK;
       let after = snapshot.events.length > 0 ? snapshot.events[snapshot.events.length - 1]!.seq : from;
       const intervalFlag = parsed.flags.interval;
-      const rawInterval = typeof intervalFlag === "string" ? Number.parseInt(intervalFlag, 10) : 1000;
+      if (typeof intervalFlag === "string" && !/^\d+$/.test(intervalFlag)) {
+        stdout.write(`invalid --interval value "${intervalFlag}"\n`);
+        return EXIT_FAILED;
+      }
+      const rawInterval = typeof intervalFlag === "string" ? Number(intervalFlag) : 1000;
       const interval = Number.isFinite(rawInterval) ? Math.min(60_000, Math.max(10, rawInterval)) : 1000;
       const sleep = ctx?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
       for (;;) {
