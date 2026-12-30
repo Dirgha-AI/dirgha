@@ -65,6 +65,13 @@
 
 ### Added
 
+- **DAG receipt chain verification (`dag receipt verify`)** in
+  `packages/orchestrator`. Recomputes every `dirgha.receipt/v1` body digest and
+  `prev_sha256` link for one root (`--root`) or every root in the receipt log,
+  and fails closed with `receipt_chain_invalid` plus the broken sequence rows
+  on a rewritten body, broken link or sequence gap. The write path was
+  already hash-chained; there was no way to check a chain after a run.
+
 - **Optional PostgreSQL store for the control plane.** Setting
   `DIRGHA_DATABASE_URL` (or Helm `database.type: postgres` with
   `database.existingSecret`) switches the control plane from the default
