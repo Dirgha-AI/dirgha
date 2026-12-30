@@ -4,6 +4,24 @@
 
 ### Added
 
+- **PQC: hybrid receipts — Ed25519 + ML-DSA signatures, both must verify.**
+  `Receipt::seal_hybrid(body, ed_key, ml_key)` seals a receipt under
+  `hybrid-ed25519-ml-dsa-44` or `hybrid-ed25519-ml-dsa-65`: `alg` names the pair
+  (and rides in the chain material), `ed25519_sig_hex` holds the Ed25519 half and
+  the new optional `pq_pubkey_hex` / `pq_sig_hex` fields hold the ML-DSA half,
+  absent on non-hybrid receipts. `Receipt::verify_hybrid_with_keys(ed_key,
+  pq_key)` requires **both** signatures over `entry_hash` under their own trust
+  anchors; a failure in either half fails closed, an ML-DSA anchor of the wrong
+  parameter set is refused, and the single-algorithm
+  `verify_signature_with_key` refuses hybrid receipts outright (no half-verified
+  receipt). `verify_hybrid_receipt_chain` applies the same checks to a whole
+  chain. `tools/verify_ml_dsa_receipt.py` verifies hybrid receipts offline
+  (Ed25519 half plus ML-DSA half, `--pubkey-hex` / `--pq-pubkey-hex` anchors),
+  reporting `unchecked` (never `verified`) when no ML-DSA backend is installed.
+  Tests: `crates/dirgha-core/src/host.rs`
+  (`hybrid_receipt_requires_both_signatures_to_verify`),
+  `tools/test_verify_ml_dsa_receipt.py` (7 tests).
+
 - **Control plane: per-plan request, run, concurrency and storage quotas (G-08).**
   A single per-plan limit map (`community`, `pilot`, `team`, `enterprise`;
   unknown plans fall back to community, no tier unlimited) is enforced with
