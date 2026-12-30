@@ -5,11 +5,12 @@
 ### Added
 
 - **CI verifies every `dirgha.receipt/v1` produced by the test suite.**
-  When `DIRGHA_RECEIPT_RECORD_DIR` is set, `signReceipt` appends each emitted
-  canonical receipt to a per-process hash-chained JSONL log
-  (`dirgha.receipt-record/v1`: a `dirgha.receipt-chain-entry/v1` entry plus the
-  signer's raw Ed25519 public key). The `unit` job in `ci-fast.yml` and the
-  Linux leg of the `typescript` job in `ci-heavy.yml` run
+  When `DIRGHA_RECEIPT_RECORD_DIR` is set, the CLI's `signReceipt` and the
+  control plane's `signCanonicalReceipt` append each emitted canonical receipt
+  to a per-process hash-chained JSONL log (`dirgha.receipt-record/v1`: a
+  `dirgha.receipt-chain-entry/v1` entry plus the signer's raw Ed25519 public
+  key). The `unit` job in `ci-fast.yml`, the Linux leg of the `typescript`
+  job and the `control-plane-receipts` job in `ci-heavy.yml` run
   `scripts/verify-test-receipts.mjs` right after the tests; it validates every
   recorded receipt against `src/receipts/schema/dirgha.receipt.v1.schema.json`,
   recomputes `payload_sha256`, verifies the Ed25519 signature under the

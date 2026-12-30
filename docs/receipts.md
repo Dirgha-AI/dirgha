@@ -452,12 +452,14 @@ implementation.
 ## CI verification of test-emitted receipts
 
 CI verifies every `dirgha.receipt/v1` the Node test runs emit, in the same run
-that produced it. Setting `DIRGHA_RECEIPT_RECORD_DIR` makes `signReceipt`
-append each emitted receipt to a per-process JSONL log
-(`dirgha.receipt-record/v1`): a `dirgha.receipt-chain-entry/v1` entry chained
-to the previous receipt, plus the signer's raw Ed25519 public key. The `unit`
-job in `ci-fast.yml` and the Linux leg of the `typescript` job in
-`ci-heavy.yml` run `scripts/verify-test-receipts.mjs` right after the tests.
+that produced it. Setting `DIRGHA_RECEIPT_RECORD_DIR` makes the CLI's
+`signReceipt` and the control plane's `signCanonicalReceipt` append each
+emitted receipt to a per-process JSONL log (`dirgha.receipt-record/v1`): a
+`dirgha.receipt-chain-entry/v1` entry chained to the previous receipt, plus
+the signer's raw Ed25519 public key. The `unit` job in `ci-fast.yml`, the
+Linux leg of the `typescript` job in `ci-heavy.yml`, and the
+`control-plane-receipts` job in `ci-heavy.yml` run
+`scripts/verify-test-receipts.mjs` right after the tests.
 It checks every recorded receipt:
 
 * against the published JSON Schema
@@ -492,6 +494,9 @@ default-profile HMAC/unsigned behaviour, adapter round-trips and CLI output.
 
 * Offline only: anchoring is a hook/metadata field; no network publishing is
   performed here.
+* The CI receipt gate covers `dirgha.receipt/v1` receipts emitted through the
+  Node signers (`src/receipts` and `packages/control-plane`); Rust receipts
+  are verified by the Rust workspace tests and the shared conformance vectors.
 * Strict RFC 8785 JCS serializes integral numbers as integers (`1.0` -> `1`);
   legacy artifacts authored with non-JCS float formatting must be re-emitted
   through an adapter rather than verified byte-for-byte as canonical.

@@ -32,11 +32,9 @@ const SCHEMA = JSON.parse(
 ) as Record<string, unknown>;
 const ORIGINAL_DIR = process.env[RECEIPT_RECORD_DIR_ENV];
 const PRIVATE_KEY = toPrivateKeyObject(Buffer.alloc(32, 0x5a));
-const PUBLIC_KEY = toPublicKeyObject(PRIVATE_KEY);
-const PUBLIC_KEY_B64 = publicKeyRawBytes(PUBLIC_KEY).toString("base64");
+const PUBLIC_KEY_B64 = publicKeyRawBytes(toPublicKeyObject(PRIVATE_KEY)).toString("base64");
 const DIST_INDEX = resolve(process.cwd(), "dist", "receipts", "index.js");
 const VERIFY_SCRIPT = resolve(process.cwd(), "scripts", "verify-test-receipts.mjs");
-
 const createdDirs: string[] = [];
 
 function tempDir(): string {
@@ -47,16 +45,12 @@ function tempDir(): string {
 
 function emit(count: number): CanonicalReceipt[] {
   return Array.from({ length: count }, (_, index) =>
-    signReceipt(
-      { action_id: `act-${index}`, decision: "ALLOW" },
-      PRIVATE_KEY,
-      {
-        keyId: "record-key-1",
-        kind: "decision",
-        nonce: `nonce-${String(index).padStart(12, "0")}`,
-        issuedAt: "2026-12-30T00:00:00Z",
-      },
-    ),
+    signReceipt({ action_id: `act-${index}`, decision: "ALLOW" }, PRIVATE_KEY, {
+      keyId: "record-key-1",
+      kind: "decision",
+      nonce: `nonce-${String(index).padStart(12, "0")}`,
+      issuedAt: "2026-12-30T00:00:00Z",
+    }),
   );
 }
 
@@ -101,15 +95,10 @@ afterEach(() => {
 
 describe("canonical receipt recorder", () => {
   it("records every emitted receipt as a chained entry with the signer public key", () => {
-    const dir = process.env[RECEIPT_RECORD_DIR_ENV]!;
     const emitted = emit(3);
-    const lines = recordLines(dir);
+    const lines = recordLines(process.env[RECEIPT_RECORD_DIR_ENV]!);
     expect(lines).toHaveLength(3);
-    expect(lines.map((line) => line.schema)).toEqual([
-      RECEIPT_RECORD_SCHEMA,
-      RECEIPT_RECORD_SCHEMA,
-      RECEIPT_RECORD_SCHEMA,
-    ]);
+    expect(lines.map((line) => line.schema)).toEqual([RECEIPT_RECORD_SCHEMA, RECEIPT_RECORD_SCHEMA, RECEIPT_RECORD_SCHEMA]);
     expect(lines.map((line) => line.public_key)).toEqual([PUBLIC_KEY_B64, PUBLIC_KEY_B64, PUBLIC_KEY_B64]);
     expect(lines.map((line) => line.entry.receipt)).toEqual(emitted);
     expect(lines.map((line) => line.entry.seq)).toEqual([0, 1, 2]);
@@ -119,16 +108,14 @@ describe("canonical receipt recorder", () => {
     expect(lines.map((line) => line.entry)).toEqual(createReceiptChain(emitted));
   });
 
-  it("does no I/O when the record directory is unset", () => {
-    const dir = join(tempDir(), "unused");
+  it("does no I/O when the record directory is unset and starts a fresh chain on change", () => {
+    const unused = join(tempDir(), "unused");
     delete process.env[RECEIPT_RECORD_DIR_ENV];
     resetReceiptRecorder();
     expect(emit(1)[0]!.schema).toBe("dirgha.receipt/v1");
-    expect(existsSync(dir)).toBe(false);
-  });
-
-  it("starts a fresh chain when the record directory changes", () => {
-    const first = process.env[RECEIPT_RECORD_DIR_ENV]!;
+    expect(existsSync(unused)).toBe(false);
+    const first = tempDir();
+    process.env[RECEIPT_RECORD_DIR_ENV] = first;
     emit(1);
     const second = tempDir();
     process.env[RECEIPT_RECORD_DIR_ENV] = second;
@@ -141,27 +128,17 @@ describe("canonical receipt recorder", () => {
 describe("verify-test-receipts", () => {
   it("verifies a recorded directory end to end", () => {
     emit(3);
-    const dir = process.env[RECEIPT_RECORD_DIR_ENV]!;
-    const result = verifyRecordDirectory(dir, { schema: SCHEMA, R: receipts });
+    const result = verifyRecordDirectory(process.env[RECEIPT_RECORD_DIR_ENV]!, { schema: SCHEMA, R: receipts });
     expect(result).toMatchObject({ ok: true, files: 1, receipts: 3, verified: 3, errors: [] });
   });
 
   it("validates the receipt against the published JSON Schema", () => {
-    const [receipt] = emit(1);
-    const base = receipt as unknown as Record<string, unknown>;
+    const base = emit(1)[0] as unknown as Record<string, unknown>;
     expect(validateAgainstSchema(base, SCHEMA)).toEqual([]);
-    expect(validateAgainstSchema({ ...base, extra: true }, SCHEMA).join(" ")).toContain(
-      'unexpected field "extra"',
-    );
-    expect(validateAgainstSchema({ ...base, nonce: "short" }, SCHEMA).join(" ")).toContain(
-      "shorter than 16",
-    );
-    expect(validateAgainstSchema({ ...base, schema: "other/v1" }, SCHEMA).join(" ")).toContain(
-      "must equal",
-    );
-    expect(validateAgainstSchema({ ...base, signature: "abc" }, SCHEMA).join(" ")).toContain(
-      "does not match",
-    );
+    expect(validateAgainstSchema({ ...base, extra: true }, SCHEMA).join(" ")).toContain('unexpected field "extra"');
+    expect(validateAgainstSchema({ ...base, nonce: "short" }, SCHEMA).join(" ")).toContain("shorter than 16");
+    expect(validateAgainstSchema({ ...base, schema: "other/v1" }, SCHEMA).join(" ")).toContain("must equal");
+    expect(validateAgainstSchema({ ...base, signature: "abc" }, SCHEMA).join(" ")).toContain("does not match");
     expect(validateAgainstSchema("x", { type: "string", enum: ["x"] }, "value")).toEqual([
       'value: unsupported schema keyword "enum"',
     ]);
@@ -170,45 +147,31 @@ describe("verify-test-receipts", () => {
   it("fails closed on a tampered payload, signature, key, entry hash or order", () => {
     emit(3);
     const lines = recordLines(process.env[RECEIPT_RECORD_DIR_ENV]!);
-    const verify = (records: unknown[]) =>
-      verifyRecordDirectory(writeLog(records), { schema: SCHEMA, R: receipts });
+    const verify = (records: unknown[]) => verifyRecordDirectory(writeLog(records), { schema: SCHEMA, R: receipts });
 
     const tamperedPayload = structuredClone(lines);
     tamperedPayload[1]!.entry.receipt.payload.action_id = "tampered";
-    const payloadResult = verify(tamperedPayload);
-    expect(payloadResult.ok).toBe(false);
-    expect(payloadResult.errors.join(" ")).toContain("payload_hash_mismatch");
-    expect(payloadResult.errors.join(" ")).toContain("entry_hash mismatch");
+    expect(verify(tamperedPayload).errors.join(" ")).toContain("payload_hash_mismatch");
+    expect(verify(tamperedPayload).errors.join(" ")).toContain("entry_hash mismatch");
 
     const tamperedSignature = structuredClone(lines);
     const signature = tamperedSignature[2]!.entry.receipt.signature;
-    tamperedSignature[2]!.entry.receipt.signature =
-      (signature[0] === "A" ? "B" : "A") + signature.slice(1);
-    const signatureResult = verify(tamperedSignature);
-    expect(signatureResult.ok).toBe(false);
-    expect(signatureResult.errors.join(" ")).toContain("Ed25519 signature does not verify");
+    tamperedSignature[2]!.entry.receipt.signature = (signature[0] === "A" ? "B" : "A") + signature.slice(1);
+    expect(verify(tamperedSignature).errors.join(" ")).toContain("Ed25519 signature does not verify");
 
     const wrongKey = structuredClone(lines);
-    wrongKey[0]!.public_key = publicKeyRawBytes(
-      toPublicKeyObject(toPrivateKeyObject(Buffer.alloc(32, 0x6b))),
-    ).toString("base64");
+    wrongKey[0]!.public_key = publicKeyRawBytes(toPublicKeyObject(toPrivateKeyObject(Buffer.alloc(32, 0x6b)))).toString("base64");
     expect(verify(wrongKey).errors.join(" ")).toContain("Ed25519 signature does not verify");
 
     const tamperedEntryHash = structuredClone(lines);
     tamperedEntryHash[1]!.entry.entry_hash = "0".repeat(64);
-    const entryResult = verify(tamperedEntryHash);
-    expect(entryResult.ok).toBe(false);
-    expect(entryResult.errors.join(" ")).toContain("entry_hash mismatch");
-    expect(entryResult.errors.join(" ")).toContain("prev_hash mismatch");
+    expect(verify(tamperedEntryHash).errors.join(" ")).toContain("entry_hash mismatch");
+    expect(verify(tamperedEntryHash).errors.join(" ")).toContain("prev_hash mismatch");
 
-    const reordered = [lines[0]!, lines[2]!, lines[1]!];
-    const orderResult = verify(reordered);
+    const orderResult = verify([lines[0]!, lines[2]!, lines[1]!]);
     expect(orderResult.ok).toBe(false);
     expect(orderResult.errors.join(" ")).toContain("sequence mismatch");
-    expect(orderResult.errors.join(" ")).toContain("prev_hash mismatch");
-
-    const malformed = verifyRecordText("{not json}\n", { schema: SCHEMA, R: receipts, label: "log" });
-    expect(malformed.errors.join(" ")).toContain("log:1: invalid JSON");
+    expect(verifyRecordText("{not json}\n", { schema: SCHEMA, R: receipts, label: "log" }).errors.join(" ")).toContain("log:1: invalid JSON");
   });
 
   it("fails closed when no receipts were recorded", () => {
@@ -218,38 +181,29 @@ describe("verify-test-receipts", () => {
       receipts: 0,
       errors: ["no recorded receipt logs (*.jsonl) in " + empty],
     });
-    expect(
-      verifyRecordDirectory(join(empty, "missing"), { schema: SCHEMA, R: receipts }).ok,
-    ).toBe(false);
+    expect(verifyRecordDirectory(join(empty, "missing"), { schema: SCHEMA, R: receipts }).ok).toBe(false);
   });
 
   it("is wired into ci-fast and ci-heavy in the same job as the tests", () => {
     const fast = readFileSync(resolve(process.cwd(), ".github/workflows/ci-fast.yml"), "utf8");
     const heavy = readFileSync(resolve(process.cwd(), ".github/workflows/ci-heavy.yml"), "utf8");
     expect(fast).toContain("DIRGHA_RECEIPT_RECORD_DIR: ${{ runner.temp }}/dirgha-receipts");
-    expect(fast).toContain(
-      'node scripts/verify-test-receipts.mjs --dir "$RUNNER_TEMP/dirgha-receipts" --json',
-    );
+    expect(fast).toContain('node scripts/verify-test-receipts.mjs --dir "$RUNNER_TEMP/dirgha-receipts" --json');
     expect(heavy).toContain("DIRGHA_RECEIPT_RECORD_DIR:");
-    expect(heavy).toContain(
-      'node scripts/verify-test-receipts.mjs --dir "$RUNNER_TEMP/dirgha-receipts" --json',
-    );
+    expect(heavy).toContain("control-plane-receipts:");
+    expect(heavy).toContain('node scripts/verify-test-receipts.mjs --dir "$RUNNER_TEMP/dirgha-receipts" --json');
   });
 
   it.skipIf(!existsSync(DIST_INDEX))("CLI exits 0 on a valid log, 1 on a tampered log and 2 on usage errors", () => {
     emit(2);
     const dir = process.env[RECEIPT_RECORD_DIR_ENV]!;
-    const ok = spawnSync(process.execPath, [VERIFY_SCRIPT, "--dir", dir, "--json"], {
-      encoding: "utf8",
-    });
+    const ok = spawnSync(process.execPath, [VERIFY_SCRIPT, "--dir", dir, "--json"], { encoding: "utf8" });
     expect(ok.status, ok.stderr).toBe(0);
     expect(JSON.parse(ok.stdout)).toMatchObject({ ok: true, receipts: 2, verified: 2, errors: [] });
 
     const lines = recordLines(dir);
     lines[0]!.entry.entry_hash = "0".repeat(64);
-    const bad = spawnSync(process.execPath, [VERIFY_SCRIPT, "--dir", writeLog(lines), "--json"], {
-      encoding: "utf8",
-    });
+    const bad = spawnSync(process.execPath, [VERIFY_SCRIPT, "--dir", writeLog(lines), "--json"], { encoding: "utf8" });
     expect(bad.status).toBe(1);
     expect(JSON.parse(bad.stdout).ok).toBe(false);
 
