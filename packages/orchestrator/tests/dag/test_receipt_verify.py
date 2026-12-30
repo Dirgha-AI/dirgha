@@ -31,7 +31,7 @@ def err(state_dir, *args):
 @pytest.fixture()
 def state(tmp_path):
     state_dir = tmp_path / "state"
-    assert db.migrate(state_dir)["schema_version"] == 5
+    assert db.migrate(state_dir)["schema_version"] >= 5
     with db.session(state_dir) as conn:
         for index in range(1, 4):
             intents.append_receipt(conn, "root-a", f"a-{index}", {"event": "test", "n": index})

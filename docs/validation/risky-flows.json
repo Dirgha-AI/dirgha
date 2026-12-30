@@ -15,10 +15,10 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 262,
-    "riskyFlows": 143,
+    "scannedFiles": 263,
+    "riskyFlows": 144,
     "dryRunCovered": 12,
-    "acceptedRisk": 131,
+    "acceptedRisk": 132,
     "acceptedRiskFromDefaults": 109,
     "unclassified": 0
   },
@@ -1010,6 +1010,19 @@
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "The session enforces replay guards, bounded queues and channel pinning; there is no spend/send/deploy transport to plan."
+      },
+      "classificationSource": "registry-entry"
+    },
+    {
+      "id": "fleet:instabox-host",
+      "file": "src/fleet/instabox-host.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "fleet InstaBox host transport",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Only boxes named by the host policy are granted; the dispatch is reached through runFleet's assertRealDispatchAllowed dry-run guard and a stopped box is terminal, never relocated."
       },
       "classificationSource": "registry-entry"
     },

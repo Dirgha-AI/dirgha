@@ -142,10 +142,18 @@ async function doLaunch(
   let templateOverride: string | undefined = opts.template;
   let dagStateDir: string | undefined = process.env.DIRGHA_DAG_STATE_DIR;
   let dagBox: string | undefined = process.env.DIRGHA_DAG_BOX;
+  const hosts: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--single") {
       single = true;
+      continue;
+    }
+    if (a.startsWith("--host=") || a === "--host") {
+      const value = a === "--host" ? argv[++i] : a.slice("--host=".length);
+      for (const host of String(value ?? "").split(",")) {
+        if (host.trim()) hosts.push(host.trim());
+      }
       continue;
     }
     if (a.startsWith("--dag-state-dir=")) {
@@ -201,6 +209,12 @@ async function doLaunch(
     );
     return 1;
   }
+  if (hosts.length > 0 && !dagStateDir) {
+    process.stderr.write(
+      "fleet launch: --host requires --dag-state-dir <dir> (remote workers are lease-bound through the Task DAG)\n",
+    );
+    return 1;
+  }
   const events = createEventStream();
   if (opts.verbose) subscribeVerbose(events);
   const config: FleetConfig = {
@@ -215,6 +229,7 @@ async function doLaunch(
     verbose: opts.verbose,
     template: templateOverride,
     ...(dagStateDir ? { dag: { stateDir: dagStateDir, ...(dagBox ? { box: dagBox } : {}) } } : {}),
+    ...(hosts.length > 0 ? { hosts } : {}),
     ...(single
       ? {
           subtasks: [
@@ -444,13 +459,52 @@ async function doList(opts: FleetCommandOptions): Promise<number> {
   return 0;
 }
 
+const MERGE_BOOLEAN_FLAGS = new Set(["json", "verbose", "auto-merge", "help"]);
+
 async function doMerge(
   argv: string[],
   opts: FleetCommandOptions,
 ): Promise<number> {
-  const target = argv[0];
+  // DAG-gated merge: when a DAG state dir is named, the fleet merge goes
+  // through the merge car (approved exact-head nodes only), never straight
+  // into applyBack.
+  const flag = new Map<string, string>();
+  const positional: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith("--") && a.includes("=")) {
+      const idx = a.indexOf("=");
+      flag.set(a.slice(2, idx), a.slice(idx + 1));
+    } else if (a.startsWith("--")) {
+      const name = a.slice(2);
+      const next = argv[i + 1];
+      if (!MERGE_BOOLEAN_FLAGS.has(name) && next !== undefined && !next.startsWith("-")) {
+        flag.set(name, next);
+        i++;
+      } else {
+        flag.set(name, "");
+      }
+    } else {
+      positional.push(a);
+    }
+  }
+  const dagStateDir = flag.get("dag-state-dir") ?? process.env.DIRGHA_DAG_STATE_DIR;
+  // An empty `--dag-state-dir` (or a bare `--root`) is still a DAG merge request:
+  // fail closed rather than falling back to a direct apply.
+  const dagMergeRequested =
+    flag.has("dag-state-dir") || Boolean(process.env.DIRGHA_DAG_STATE_DIR) || flag.has("root");
+  if (dagMergeRequested) {
+    if (!dagStateDir || !flag.get("root")) {
+      process.stderr.write(
+        "fleet merge: a DAG-scheduled merge needs --dag-state-dir <dir> and --root <id>; refusing to fall back to a direct apply\n",
+      );
+      return 1;
+    }
+    return doCarMerge(dagStateDir, positional[0], flag, opts);
+  }
+  const target = positional[0];
   if (!target) {
-    process.stderr.write("usage: dirgha fleet merge <branch|agent-id>\n");
+    process.stderr.write("usage: dirgha fleet merge <branch|agent-id> [--dag-state-dir <dir> --root <id> --repo <r> --base <sha> --expected-old-main <sha> --git-dir <dir> --node <id>]\n");
     return 1;
   }
   const repoRoot = await getRepoRoot(opts.cwd ?? process.cwd());
@@ -488,6 +542,52 @@ async function doMerge(
     }
   }
   return result.success ? 0 : 1;
+}
+
+async function doCarMerge(
+  stateDir: string,
+  target: string | undefined,
+  flag: Map<string, string>,
+  opts: FleetCommandOptions,
+): Promise<number> {
+  const root = flag.get("root") ?? "";
+  const repo = flag.get("repo") ?? "";
+  const base = flag.get("base") ?? "";
+  const expectedOldMain = flag.get("expected-old-main") ?? base;
+  const gitDir = flag.get("git-dir") ?? (opts.cwd ?? process.cwd());
+  const node = flag.get("node") ?? target ?? "";
+  const owner = flag.get("owner") ?? "fleet:merge";
+  const admission = (flag.get("admission") ?? "rehearsal") as "normal" | "rehearsal" | "emergency";
+  if (!repo || !base || !node) {
+    process.stderr.write("fleet merge (car): --root, --repo, --base and a node (--node or the target) are required\n");
+    return 1;
+  }
+  try {
+    const plane = new DagPlane({ stateDir });
+    const acquired = await plane.acquireRailOwner({ root, repo, owner });
+    const car = await plane.buildMergeCar({
+      root,
+      repo,
+      base,
+      expectedOldMain,
+      nodes: [node],
+      owner,
+      gitDir,
+      epoch: acquired.fencing_epoch,
+      admission,
+    });
+    if (opts.json) {
+      process.stdout.write(`${JSON.stringify({ car }, null, 2)}\n`);
+    } else {
+      process.stdout.write(
+        `Merge car ${String(car.car_id)} built for ${node}: integrated ${String(car.integrated_commit_git)} (${String(car.ci_result)} gate).\n`,
+      );
+    }
+    return 0;
+  } catch (error) {
+    process.stderr.write(`fleet merge: gated by the merge car — ${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
 }
 
 async function doDiscard(
@@ -726,6 +826,7 @@ Options (applicable where relevant):
   --strategy <kind>    3way (default) | merge | cherry-pick
   --dag-state-dir <d>  Schedule the launch through the Task DAG (one node + lease per worker)
   --box <id>           Host box id recorded on the lease (default: this hostname)
+  --host <box>         Dispatch to an InstaBox host (repeat or comma-list to spread subtasks)
   --root <id>          DAG root whose receipt chain fleet status verifies
   --verbose            Mirror agent text to stderr
   --json               NDJSON output to stdout
