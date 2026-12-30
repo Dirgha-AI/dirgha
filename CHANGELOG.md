@@ -41,6 +41,11 @@
 
 ### Fixed
 
+- **Headless and resume runs pass the error classifier into the agent
+  loop.** `dirgha run` and `dirgha resume` called `runAgentLoop` without an
+  `errorClassifier`, so after timeouts were reclassified as retryable
+  (SANC-640 D4) those two paths could not retry them. Both now wire
+  `createErrorClassifier()`, matching the interactive CLI and TUI.
 - **Desktop bridge frame limit negotiated with the App Server, plus automatic
   sidecar restart (SANC-640 D3).** The Tauri sidecar and the browser runtime
   rejected any frame over 1 MiB while the App Server accepts 4 MiB, so reading
