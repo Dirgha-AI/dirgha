@@ -108,11 +108,29 @@ function gradeMutation(task, ws) {
   };
 }
 
+function gradeContains(task, ws) {
+  const o = task.oracle;
+  for (const f of o.files ?? []) {
+    const p = path.join(ws, f.path);
+    if (!fs.existsSync(p)) return { pass: false, reason: `missing file ${f.path}` };
+    const text = fs.readFileSync(p, "utf8");
+    if (f.contains !== undefined && !text.includes(f.contains)) {
+      return { pass: false, reason: `${f.path} does not contain ${JSON.stringify(f.contains)}` };
+    }
+    if (f.lines !== undefined) {
+      const lines = text.split("\n").filter((l) => l.trim() !== "");
+      if (lines.length !== f.lines) return { pass: false, reason: `${f.path} has ${lines.length} lines, need ${f.lines}` };
+    }
+  }
+  return { pass: true, reason: `files ok (${(o.files ?? []).length})` };
+}
+
 export function grade(task, ws, info = {}) {
   try {
     if (task.oracle.type === "cite") return gradeCite(task, ws, info);
     if (task.oracle.type === "tests") return gradeTests(task, ws);
     if (task.oracle.type === "mutation") return gradeMutation(task, ws);
+    if (task.oracle.type === "contains") return gradeContains(task, ws);
     return { pass: false, reason: `unknown oracle type ${task.oracle.type}` };
   } catch (err) {
     return { pass: false, reason: `grader error: ${err instanceof Error ? err.message : String(err)}` };

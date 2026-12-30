@@ -80,3 +80,70 @@ DISPLAY=:95 node tools/agent-bench/desktop.mjs \
   0 tokens because the OpenAI-compatible endpoint reports no usage.
 
 Raw rows: `results/2026-12-30-cli.jsonl`; summary: `results/2026-12-30-summary.md`.
+
+## Suite v2 — hardening tasks, contract suite, fleet sharding
+
+The 16 baseline tasks stay the regression floor. The release suite adds:
+
+| file | what it adds |
+|---|---|
+| `tasks-hardening.jsonl` | 2 real-model tasks: `coldstart-first-run` (fresh README-less HOME, write two notes) and `lh-receipts-60` (60 per-row receipt files + manifest, `--max-turns 70`) |
+| `hardening.mjs` | 6 deterministic, zero-cost contract scenarios against a loopback mock SSE provider: cold-start, 60-turn long-horizon, resume-no-duplicate, timeout-retry, stall-retry, session-append-order |
+| `contract.mjs` | session inspection (duplicate turns, tool-result ordering), canonical hashing, per-run receipts, cost accounting |
+| `fleet.mjs` | `plan` shards task×arm units across worker boxes; `merge` combines shard results into one scoreboard |
+| `catalogue.json` | public benchmark coverage map with pinned versions, licences and integration status |
+| `summarize.mjs` | markdown summary + JSON scoreboard from result rows |
+
+### Contract suite (zero model spend)
+
+```bash
+npm run build
+node tools/agent-bench/hardening.mjs \
+  --bin "node $PWD/bin/dirgha.mjs" \
+  --out results/hardening.json --receipts receipts/
+# subset: --only cold,long,resume,timeout,stall,append
+```
+
+Every scenario starts its own isolated `HOME` (sessions, cost ledger, audit log)
+and its own loopback mock server; no keys or network are needed for the core
+scenarios. The suite maps 1:1 to the SANC-640 audit defects:
+
+| scenario | audit defect | pass condition |
+|---|---|---|
+| `cold-start` | — | fresh HOME, exit 0, files written, session persisted, first event recorded |
+| `long-horizon-60` | — | 60 tool turns, exit 0, ordered session, 0 duplicate messages |
+| `resume-no-duplicate` | D1 duplicate turn persistence | resume grows the session without duplicated messages or tool results |
+| `session-append-order` | D2 session append race | 60 concurrent appends land on disk in call order |
+| `timeout-retry-not-aborted` | D4 timeout misclassified as cancel | one silent request → retried → status ok, not aborted |
+| `stall-retry-not-fatal` | D4 byte-stall fatal | a 32 s wait on the first attempt → retry → status ok |
+
+### Fleet sharding, receipts and cost
+
+```bash
+# one shard file per worker box
+node tools/agent-bench/fleet.mjs plan \
+  --tasks tasks.jsonl --arms arms.json --shards 6 --out shards/
+
+# on each worker box (one shard each)
+node tools/agent-bench/bench.mjs --tasks-file tasks.jsonl --units shard.jsonl \
+  --arms arms.json --bin dirgha --out results/shard.jsonl \
+  --receipts receipts/ --runs-dir runs/
+
+# back on the aggregator
+node tools/agent-bench/fleet.mjs merge --results results/ \
+  --out results/summary.md --scoreboard results/scoreboard.json
+```
+
+Each row carries `run_id`, `bin_sha256`, `config_hash`, `stream_sha256`,
+`session_sha256`, token counts, `cost_usd`, and session invariants; each run
+writes a canonical receipt JSON (`receipt_sha256`) in `--receipts`. The
+scoreboard is one row per (task, arm, model, provider, base URL).
+
+### Public benchmark catalogue
+
+`catalogue.json` records the public benchmarks the suite tracks and their
+pinned versions/licences: Terminal-Bench 2.0 / 2.1 (Apache-2.0, Harbor 0.32.0),
+SWE-bench Verified / Lite / Multimodal (MIT), SciCode, tau-bench / tau2-bench
+(MIT), AgentBench (Apache-2.0), OSWorld (Apache-2.0, external Savvy driver),
+WebArena (Apache-2.0) and GAIA (no licence declared, gated — catalogued only).
+Use `jq '.benchmarks[] | {id, status, licence}' catalogue.json` to list them.

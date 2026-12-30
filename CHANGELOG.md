@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Agent-bench hardening suite and fleet runner.** `tools/agent-bench/` adds
+  a zero-cost contract suite (cold start, 60-turn long-horizon, resume,
+  provider timeout/stall retry, session append order), two real long-horizon
+  tasks, per-run receipts with token/cost accounting, fleet shard planning
+  and scoreboard merging, and a public benchmark catalogue with versions and
+  licences.
 - **PQC: hybrid receipts — Ed25519 + ML-DSA signatures, both must verify.**
   `Receipt::seal_hybrid(body, ed_key, ml_key)` seals a receipt under
   `hybrid-ed25519-ml-dsa-44` or `hybrid-ed25519-ml-dsa-65`: `alg` names the pair
