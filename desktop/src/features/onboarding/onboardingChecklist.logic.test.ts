@@ -56,6 +56,12 @@ describe("onboarding checklist state", () => {
     expect(onboardingProgress(loadOnboardingState(storage)).percent).toBe(67);
   });
 
+  it("keeps canonical step order when the provider step completes last", () => {
+    let state = completeOnboardingStep(emptyOnboardingState(), "workspace");
+    state = completeOnboardingStep(state, "provider-key");
+    expect(state.completed).toEqual(["provider-key", "workspace"]);
+  });
+
   it("is idempotent when a step completes twice", () => {
     const once = completeOnboardingStep(emptyOnboardingState(), "workspace");
     const twice = completeOnboardingStep(once, "workspace");
@@ -84,6 +90,19 @@ describe("onboarding checklist state", () => {
     const reset = resetOnboardingState(storage);
     expect(isChecklistDismissed(reset)).toBe(false);
     expect(storage.data.has(ONBOARDING_STATE_KEY)).toBe(false);
+  });
+
+  it("stays visible at two of three after a first Turn without a provider", () => {
+    const state = mergeOnboardingSignals(emptyOnboardingState(), {
+      workspace: true,
+      "first-message": true,
+    });
+    expect(onboardingProgress(state)).toMatchObject({
+      completed: 2,
+      total: 3,
+      complete: false,
+    });
+    expect(isChecklistDismissed(state)).toBe(false);
   });
 
   it("hides when every step is complete", () => {

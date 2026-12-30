@@ -34,7 +34,7 @@ records digest-bound approvals, and writes receipts that verify offline.
   default; no native desktop-control tool ships enabled by default.
 - **Compliance or audit certification** — Dirgha is not the auditor and does not
   certify compliance; no SOC 2/ISO certification or independent penetration test.
-- **High availability** — single-host, single SQLite writer; no HA or failover claim.
+- **High availability** — not implemented: single-host, single SQLite writer; no HA or failover claim.
 
 ## 2. Entry points
 
@@ -46,7 +46,7 @@ records digest-bound approvals, and writes receipts that verify offline.
 | [`desktop/src/generated/app-server.ts`](../../desktop/src/generated/app-server.ts) | Typed desktop RPC (generated from [`protocol/app-server.schema.json`](../../protocol/app-server.schema.json); do not edit) |
 | `https://dirgha.ai/llms.txt` | Compact public index (repo mirror: `llms.txt`) |
 | `dirgha modules --json` | Module inventory as one JSON envelope ([`MODULES.md`](../MODULES.md)) |
-| `dirgha doctor` | Local environment report; exits 0 when CLI and gate are healthy |
+| `dirgha doctor` | Check that Dirgha is ready (model provider, policy gate, tools, workspace); exits 0 when ready |
 | `dirgha demo` | Zero-key offline proof: signs a receipt, verifies it, rejects a tampered copy |
 
 Start clean:

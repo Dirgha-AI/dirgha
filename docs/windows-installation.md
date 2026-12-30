@@ -1,8 +1,34 @@
 # Installing Dirgha on Windows
 
-This guide covers installing `@dirgha/code` on Windows — including the optional SQLite-backed features (chat history, session search) that require a one-time native build step on some systems.
+<!-- evidence: desktop/src/features/windows/WindowsCard.test.tsx -->
 
-## Quick install
+This guide covers installing Dirgha on Windows. The standalone `dirgha.exe` is the one-file install; the npm package `@dirgha/code` remains available for Node.js users.
+
+## Standalone `dirgha.exe` (no Node.js needed)
+
+Download `dirgha-<version>-win32-x64.exe` from the [latest release](https://github.com/Dirgha-AI/dirgha/releases/latest) and save it as `dirgha.exe` in a folder on your `PATH`. The executable embeds its own Node.js runtime, the built CLI and the policy gate, so there is no `npm install` step and no `dirgha.cmd` shim.
+
+```powershell
+$version = "2.2.8"   # the release you are installing
+$dir = "$env:LOCALAPPDATA\Programs\dirgha"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Invoke-WebRequest "https://github.com/Dirgha-AI/dirgha/releases/download/v$version/dirgha-$version-win32-x64.exe" -OutFile "$dir\dirgha.exe"
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if ($userPath -notlike "*$dir*") { [Environment]::SetEnvironmentVariable("Path", "$userPath;$dir", "User") }
+```
+
+Open a new PowerShell window and verify:
+
+```powershell
+dirgha --version
+dirgha doctor
+```
+
+`dirgha doctor` exits 0 with `lokahi_wasm_gate` at `50/50 red-team PASS, C ABI verified`. The first run extracts the bundled package into `%USERPROFILE%\.dirgha\cli\<version>` (about 60 MB, once per version); set `DIRGHA_CLI_CACHE_DIR` to put that cache elsewhere. The Dirgha desktop app prefers `dirgha.exe` on `PATH` (or `DIRGHA_CLI_PATH`) over the npm `.cmd` shim.
+
+The optional Rust kernel (`dirgha-native-host`) is not embedded: `dirgha doctor` reports it as `OPTIONAL`, and native-only verbs refuse to run with a message saying so. Everything else — the agent loop, `ask`, `models`, `mcp`, `demo`, the gateway and the 29 built-in tools — runs from the single file. The binaries are unsigned, like the desktop preview installers, so Windows SmartScreen may ask for confirmation on first launch.
+
+## npm install
 
 Open PowerShell or Windows Terminal and run:
 
@@ -78,15 +104,20 @@ dirgha doctor
 A healthy `dirgha doctor` output looks like this:
 
 ```
-dirgha doctor
-  ✓ core         CLI runtime OK (v1.18.x)
-  ✓ sqlite        better-sqlite3 loaded — chat history and session search enabled
-  ✓ node          Node.js v22.x — supported
-  ✓ network       connectivity OK
-  ✓ config        ~/.dirgha/config.json found
+Ready — Dirgha is set up and you can start working.
+
+  Model provider  OpenRouter connected
+  Policy gate     On
+  Tools           Available
+  Workspace       Ready
+
+Next: dirgha
 ```
 
-If `sqlite` shows a warning instead of a checkmark, run `dirgha setup --features` to resolve it.
+If a line shows something missing, it includes the command that fixes it. Run
+`dirgha doctor --verbose` for the internal details. `dirgha setup --features`
+repairs optional native dependencies (SQLite for chat history and session
+search) if they failed to install.
 
 ## Common issues
 

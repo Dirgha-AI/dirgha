@@ -1,0 +1,11 @@
+{
+  "builder": "fixture-builder",
+  "sourceTreeDigest": "sha256:d5799e59b4379e081beefaebc3d913f62221107e7b8115ea0ff645a6f16095e0",
+  "imageDigest": "sha256:8810c61dc998e2ef39791e76b6377bcb78d6b99809e08aeff51ba98216529ece",
+  "inputs": [
+    {
+      "name": "source",
+      "digest": "sha256:d5799e59b4379e081beefaebc3d913f62221107e7b8115ea0ff645a6f16095e0"
+    }
+  ]
+}

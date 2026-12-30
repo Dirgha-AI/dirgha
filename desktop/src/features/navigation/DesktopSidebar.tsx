@@ -21,10 +21,13 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
+  Store,
   WandSparkles,
   X,
 } from "lucide-react";
+import type { ComponentType } from "react";
 import { useEffect, useMemo, useRef } from "react";
 
 import {
@@ -33,6 +36,11 @@ import {
 } from "../../app/projectPresentation";
 import type { Project, Thread } from "../../generated/app-server";
 import type { DesktopDestination } from "../../app/useDesktopUi";
+import {
+  MARKETPLACE_SECTIONS,
+  type MarketplaceRoute,
+  type MarketplaceSection,
+} from "../marketplace/routes";
 import { parseChord } from "../../app/settings/chords";
 import {
   effectiveChord,
@@ -48,6 +56,60 @@ import { ScopeSelector } from "../scope/ScopeSelector";
 import { useTranslation } from "react-i18next";
 
 import styles from "./DesktopSidebar.module.css";
+
+interface SidebarDestination {
+  id: DesktopDestination;
+  label: string;
+  icon: ComponentType<{ size?: number; "aria-hidden"?: boolean }>;
+}
+
+const DESTINATION_GROUPS: ReadonlyArray<{
+  id: string;
+  label: string;
+  destinations: ReadonlyArray<SidebarDestination>;
+}> = [
+  {
+    id: "work",
+    label: "Work",
+    destinations: [
+      { id: "threads", label: "Sessions", icon: MessageSquare },
+      { id: "marketplace", label: "Marketplace", icon: Store },
+      { id: "automations", label: "Automations", icon: Sparkles },
+      { id: "agents", label: "Agent inbox", icon: Inbox },
+      { id: "tasks", label: "Task manager", icon: ClipboardList },
+      { id: "issues", label: "Issues", icon: ListChecks },
+      { id: "notifications", label: "Notifications", icon: Bell },
+    ],
+  },
+  {
+    id: "build",
+    label: "Build",
+    destinations: [
+      { id: "skills", label: "Skills", icon: WandSparkles },
+      { id: "plugins", label: "Plugins", icon: SlidersHorizontal },
+      { id: "extensions", label: "Extensions", icon: Blocks },
+      { id: "mcp", label: "MCP", icon: Cable },
+      { id: "lanes", label: "Worktree lanes", icon: GitBranch },
+    ],
+  },
+  {
+    id: "knowledge",
+    label: "Knowledge",
+    destinations: [
+      { id: "wiki", label: "Repo wiki", icon: BookOpen },
+      { id: "science", label: "Science runs", icon: FlaskConical },
+      { id: "evidence", label: "Evidence", icon: FileJson },
+    ],
+  },
+  {
+    id: "workspace",
+    label: "Workspace",
+    destinations: [
+      { id: "control-plane", label: "Control plane", icon: ShieldCheck },
+      { id: "enterprise", label: "Enterprise", icon: Building2 },
+    ],
+  },
+];
 
 interface DesktopSidebarProps {
   /** The element id the narrow layout's menu button controls. */
@@ -67,9 +129,12 @@ interface DesktopSidebarProps {
   busy: boolean;
   runtime: SidecarStatus;
   destination: DesktopDestination;
+  /** The active Marketplace sub-view; sub-items render under the single entry. */
+  marketplaceRoute?: MarketplaceRoute;
   settingsOpen: boolean;
   onOpenCommandPalette?(): void;
   onDestination(destination: DesktopDestination): void;
+  onMarketplaceSection?(section: MarketplaceSection): void;
   onOpenSettings(): void;
   onQueryChange(query: string): void;
   onOpenProject(): void;
@@ -139,9 +204,11 @@ export function DesktopSidebar({
   busy,
   runtime,
   destination,
+  marketplaceRoute,
   settingsOpen,
   onOpenCommandPalette,
   onDestination,
+  onMarketplaceSection,
   onOpenSettings,
   onQueryChange,
   onOpenProject,
@@ -160,6 +227,7 @@ export function DesktopSidebar({
 }: DesktopSidebarProps) {
   const { t } = useTranslation();
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const destinationsRef = useRef<HTMLElement | null>(null);
   const newThreadShortcut = ariaShortcutFor("action.new-thread");
   const paletteShortcut = ariaShortcutFor("nav.command-palette");
   const settingsShortcut = ariaShortcutFor("nav.settings");
@@ -237,6 +305,25 @@ export function DesktopSidebar({
   const activeGroupKey =
     projectGroups.find((group) => group.active)?.key ?? null;
   const disclosure = useProjectDisclosure(activeGroupKey);
+  const destinationGroups = DESTINATION_GROUPS.map((group) => {
+    if (group.id !== "workspace") return group;
+    return {
+      ...group,
+      destinations: [
+        ...(onOpenCommandPalette
+          ? [{ id: "command-palette" as const, label: t("sidebar.commandPalette", "Command palette"), icon: Search }]
+          : []),
+        ...group.destinations,
+      ],
+    };
+  });
+
+  useEffect(() => {
+    // Reveal a deep-linked or final grouped destination without moving focus.
+    destinationsRef.current
+      ?.querySelector<HTMLElement>(`[data-destination="${destination}"]`)
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [destination]);
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -348,158 +435,83 @@ export function DesktopSidebar({
         onSelectProject={onSelectProject}
       />
 
-      <nav className={styles.destinations} aria-label={t("sidebar.destinations", "Dirgha destinations")}>
-        <button
-          type="button"
-          data-active={destination === "threads"}
-          onClick={() => onDestination("threads")}
-        >
-          <MessageSquare size={16} />
-          {t("sidebar.threads", "Sessions")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "automations"}
-          onClick={() => onDestination("automations")}
-        >
-          <Sparkles size={16} />
-          {t("sidebar.automations", "Automations")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "skills"}
-          onClick={() => onDestination("skills")}
-        >
-          <WandSparkles size={16} />
-          {t("sidebar.skills", "Skills")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "plugins"}
-          onClick={() => onDestination("plugins")}
-        >
-          <Puzzle size={16} />
-          {t("sidebar.plugins", "Plugins")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "extensions"}
-          onClick={() => onDestination("extensions")}
-        >
-          <Blocks size={16} />
-          {t("sidebar.extensions", "Extensions")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "mcp"}
-          onClick={() => onDestination("mcp")}
-        >
-          <Cable size={16} />
-          {t("sidebar.mcp", "MCP")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "agents"}
-          onClick={() => onDestination("agents")}
-        >
-          <Inbox size={16} />
-          {t("sidebar.agents", "Agent inbox")}
-        </button>
-        <button
-            type="button"
-          data-active={destination === "tasks"}
-          onClick={() => onDestination("tasks")}
-        >
-          <ClipboardList size={16} />
-          {t("sidebar.tasks", "Task manager")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "wiki"}
-          onClick={() => onDestination("wiki")}
-        >
-          <BookOpen size={16} />
-          {t("sidebar.wiki", "Repo wiki")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "science"}
-          onClick={() => onDestination("science")}
-        >
-          <FlaskConical size={16} />
-          {t("sidebar.science", "Science runs")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "control-plane"}
-          onClick={() => onDestination("control-plane")}
-        >
-          <ShieldCheck size={16} />
-          {t("sidebar.controlPlane", "Control plane")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "enterprise"}
-          onClick={() => onDestination("enterprise")}
-        >
-          <Building2 size={16} />
-          {t("sidebar.enterprise", "Enterprise")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "evidence"}
-          onClick={() => onDestination("evidence")}
-        >
-          <FileJson size={16} />
-          {t("sidebar.evidence", "Evidence")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "issues"}
-          onClick={() => onDestination("issues")}
-        >
-          <ListChecks size={16} />
-          {t("sidebar.issues", "Issues")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "notifications"}
-          onClick={() => onDestination("notifications")}
-        >
-          <Bell size={16} />
-          {t("sidebar.notifications", "Notifications")}
-        </button>
-        <button
-          type="button"
-          data-active={destination === "lanes"}
-          onClick={() => onDestination("lanes")}
-        >
-          <GitBranch size={16} />
-          {t("sidebar.lanes", "Worktree lanes")}
-        </button>
-        {onOpenCommandPalette ? (
-          // No aria-label here: the accessible name is the visible label plus
-          // the shortcut hint, so the two cannot drift apart (WCAG 2.5.3).
-          <button
-            type="button"
-            onClick={onOpenCommandPalette}
-            title={`${modKey()}K`}
-            aria-keyshortcuts={paletteShortcut}
-          >
-            <Search size={16} />
-            {t("sidebar.commandPalette", "Command palette")}
-            <kbd className={styles.shortcutHint}>{modKey()}K</kbd>
-          </button>
-        ) : null}
-        <button
-          type="button"
-          data-active={settingsOpen}
-          onClick={onOpenSettings}
-          aria-keyshortcuts={settingsShortcut}
-        >
-          <Settings size={16} />
-          {t("sidebar.settings", "Settings")}
-        </button>
+      <nav ref={destinationsRef} className={styles.destinations} aria-label={t("sidebar.destinations", "Dirgha destinations")}>
+        {destinationGroups.map((group) => {
+          const headingId = `destination-group-${group.id}`;
+          return (
+            <section className={styles.destinationGroup} key={group.id} aria-labelledby={headingId}>
+              <h2 className={styles.destinationHeading} id={headingId}>
+                {t(`sidebar.groups.${group.id}`, group.label)}
+              </h2>
+              {group.destinations.map((entry) => {
+                const Icon = entry.icon;
+                const isCommand = entry.id === "command-palette";
+                const isMarketplace = entry.id === "marketplace";
+                const activeSection = marketplaceRoute?.section ?? "hub";
+                const marketplaceOpen = destination === "marketplace";
+                const current = isMarketplace
+                  ? marketplaceOpen && activeSection === "hub"
+                  : !isCommand && destination === entry.id;
+                const button = (
+                  <button
+                    type="button"
+                    key={entry.id}
+                    data-active={isMarketplace ? marketplaceOpen : current}
+                    data-destination={entry.id}
+                    aria-current={current ? "page" : undefined}
+                    aria-expanded={isMarketplace ? marketplaceOpen : undefined}
+                    aria-controls={isMarketplace ? "marketplace-subnav" : undefined}
+                    aria-keyshortcuts={isCommand ? paletteShortcut : undefined}
+                    title={isCommand ? `${modKey()}K` : undefined}
+                    onClick={() => {
+                      if (entry.id === "command-palette") onOpenCommandPalette?.();
+                      else onDestination(entry.id);
+                    }}
+                  >
+                    <Icon size={16} aria-hidden={true} />
+                    {entry.id === "control-plane"
+                      ? t("sidebar.controlPlane", entry.label)
+                      : entry.id === "command-palette"
+                        ? entry.label
+                        : t(`sidebar.${entry.id}`, entry.label)}
+                    {isCommand ? <kbd className={styles.shortcutHint}>{modKey()}K</kbd> : null}
+                  </button>
+                );
+                if (!isMarketplace) return button;
+                return (
+                  <div key={entry.id} className={styles.marketplaceGroup}>
+                    {button}
+                    {marketplaceOpen ? (
+                      <div
+                        id="marketplace-subnav"
+                        className={styles.marketplaceSubnav}
+                        role="group"
+                        aria-label={t("sidebar.marketplaceSections", "Marketplace sections")}
+                      >
+                        {MARKETPLACE_SECTIONS.filter((section) => section.id !== "hub").map((section) => {
+                          const active = activeSection === section.id;
+                          return (
+                            <button
+                              key={section.id}
+                              type="button"
+                              className={styles.marketplaceSubitem}
+                              data-marketplace-section={section.id}
+                              data-active={active}
+                              aria-current={active ? "page" : undefined}
+                              onClick={() => onMarketplaceSection?.(section.id)}
+                            >
+                              {t(`sidebar.marketplace.${section.id}`, section.label)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </section>
+          );
+        })}
       </nav>
 
       <div className={styles.sectionHeading}>
@@ -601,6 +613,19 @@ export function DesktopSidebar({
           })
         )}
       </nav>
+
+      <button
+        type="button"
+        className={styles.pinnedSettings}
+        data-active={settingsOpen}
+        data-destination="settings"
+        aria-current={settingsOpen ? "page" : undefined}
+        aria-keyshortcuts={settingsShortcut}
+        onClick={onOpenSettings}
+      >
+        <Settings size={16} aria-hidden={true} />
+        {t("sidebar.settings", "Settings")}
+      </button>
 
       <footer className={styles.footer}>
         <Sparkles size={14} aria-hidden="true" />

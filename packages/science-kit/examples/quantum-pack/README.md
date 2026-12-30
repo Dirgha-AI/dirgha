@@ -4,6 +4,6 @@
 schema (quantum resource evidence: classical baseline + logical counts + physical layer +
 sourced assumptions + limitations). Validate it with:
 
-    python -m science_kit.cli pack examples/quantum-pack/evidence-input.json --task-dir examples/circpack-mini
+    python -m dirgha_science.cli pack examples/quantum-pack/evidence-input.json --task-dir examples/circpack-mini
 
 Real packs replace fixture values with Qualtran/Azure-QRE outputs and cited sources (P1).

@@ -9,6 +9,7 @@ import {
   evaluateLokahiGateSync,
   type PolicyEngine,
 } from "../safety/policy.js";
+import { extractToolIntent } from "../safety/lokahi-runtime.js";
 import type { PermissionCheck, PermissionDecision } from "../tools/permission.js";
 import { canonicalWorkspace } from "./audit/audit-storage.js";
 
@@ -148,6 +149,8 @@ export function classifyToolCall(
   };
 }
 
+const UNKNOWN_ACTION = "unknown" as unknown as PermissionCheck["action"];
+
 /**
  * Evaluates an intercepted tool call through Lokahi Gate & Policy Engine
  */
@@ -157,8 +160,25 @@ export function evaluateInterceptedToolCall(
   cwd: string = process.cwd()
 ): ToolInterceptionResult {
   const workspace = canonicalWorkspace(cwd);
-  const { action, target } = classifyToolCall(toolName, args);
-  const isS2Critical = action === "delete" || action === "exec";
+  // classifyToolCall keeps the gateway's argument validation and fail-closed
+  // unknown-tool action; the evaluated action, target and S2 criticality come
+  // from the shared intent extraction.
+  const classified = classifyToolCall(toolName, args);
+  const intent = extractToolIntent(
+    { id: "gateway-interceptor", name: toolName, input: args },
+    workspace,
+  );
+  const isS2Critical = intent.isS2Critical;
+  const check: PermissionCheck =
+    classified.action === UNKNOWN_ACTION
+      ? {
+          tool: toolName,
+          action: classified.action,
+          target: classified.target,
+          critical: isS2Critical,
+        }
+      : { ...intent.check, critical: isS2Critical };
+  const { action, target } = check;
 
   // 1. Direct WebAssembly Gate check
   const gate = evaluateLokahiGateSync(target, isS2Critical);
@@ -181,11 +201,7 @@ export function evaluateInterceptedToolCall(
 
   // 2. Declarative Policy Engine check
   const engine = getOrCreatePolicyEngine(workspace);
-  const decision: PermissionDecision = engine.evaluate({
-    tool: toolName,
-    action,
-    target,
-  });
+  const decision: PermissionDecision = engine.evaluate(check);
 
   const verdict = !decision.allowed
     ? "REFUSE"

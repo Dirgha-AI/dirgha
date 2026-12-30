@@ -1,5 +1,7 @@
 # Desktop agent panel
 
+<!-- evidence: src/__tests__/agent-a2a.test.ts -->
+
 The desktop app's **Agent inbox** (`desktop/src/features/agents/`) is a
 management page over the M14 mailbox and M19 task lifecycle
 (`docs/agent-bus.md`): one session's inbox with read state, its tasks in
@@ -57,8 +59,13 @@ cannot spawn processes, so the desktop runner is one thin Tauri command,
 `dirgha <argv...>` with `std::process::Command::arg` per element — **an
 argv array at every layer, never a shell string** — so message text cannot
 become shell syntax. `DIRGHA_CLI_PATH` may point at a specific binary
-(e.g. a Windows `.cmd` shim). In browser/web mode the runner reports the
-typed missing-CLI state rather than pretending an inbox exists.
+(e.g. a Windows `.cmd` shim). On Windows the PATH step searches for
+`dirgha.exe`, `dirgha.cmd` and `dirgha.bat` in PATHEXT order, because
+`CreateProcess` only appends `.exe` to a bare name while the npm install is
+a `dirgha.cmd` shim; the resolved batch file still runs through
+`Command::arg` per element (Rust invokes `cmd.exe /c` with its own
+escaping). In browser/web mode the runner reports the typed missing-CLI
+state rather than pretending an inbox exists.
 
 Rejected alternatives: new App Server RPC methods (Python backend +
 generated types for a read-mostly panel — not bounded), and direct SQLite

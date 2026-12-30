@@ -8,6 +8,10 @@ import { projectCanExecute } from "./app/projectPresentation";
 import { latestExecutingTurn } from "./app/interactiveTurnRouter";
 import { useAppearance } from "./app/useAppearance";
 import { useDesktopUi } from "./app/useDesktopUi";
+import {
+  marketplaceRouteHash,
+  parseMarketplaceRoute,
+} from "./features/marketplace/routes";
 import { useEscapeLayer } from "./app/escapeLayer";
 import { FLOATING_REVIEW } from "./app/layout";
 import { useFocusHandoff } from "./app/useFocusHandoff";
@@ -51,6 +55,8 @@ import { ThreadHeader } from "./features/thread/ThreadHeader";
 import { TrustFolderDialog } from "./features/thread/TrustFolderDialog";
 import { OnboardingChecklist } from "./features/onboarding/OnboardingChecklist";
 import { OnboardingLaunchpad } from "./features/onboarding/OnboardingLaunchpad";
+import { hasUsableProvider } from "./features/onboarding/providerReadiness";
+import { useProviderConnections } from "./features/onboarding/useProviderConnections";
 import { useTranscriptMode } from "./features/thread/transcriptMode";
 import { useRecommendations } from "./features/recommendations/useRecommendations";
 import { SessionFolderContext } from "./features/thread/sessionFolder";
@@ -152,6 +158,52 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   // and exposed so appearance commands in the palette share the same store.
   const appearance = useAppearance();
   const ui = useDesktopUi();
+  // Marketplace deep links: `#/marketplace/...` (and the six top-level
+  // aliases) open the Marketplace destination on the matching sub-view.
+  const openMarketplaceRef = useRef(ui.openMarketplace);
+  openMarketplaceRef.current = ui.openMarketplace;
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const openFromHash = () => {
+      const parsed = parseMarketplaceRoute(window.location.hash);
+      if (parsed) void openMarketplaceRef.current(parsed);
+    };
+    openFromHash();
+    window.addEventListener("hashchange", openFromHash);
+    window.addEventListener("popstate", openFromHash);
+    return () => {
+      window.removeEventListener("hashchange", openFromHash);
+      window.removeEventListener("popstate", openFromHash);
+    };
+  }, []);
+  // Keep the hash in sync while Marketplace is open so every sub-view is a
+  // copyable deep link; clear it when leaving so another destination never
+  // inherits a Marketplace route.
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.history?.replaceState) return;
+    if (ui.settingsOpen) return;
+    if (ui.destination === "marketplace") {
+      const nextHash = marketplaceRouteHash(ui.marketplaceRoute);
+      if (window.location.hash === nextHash) return;
+      try {
+        window.history.replaceState(null, "", nextHash);
+      } catch {
+        // Deep-link hash sync is best-effort; navigation works without it.
+      }
+      return;
+    }
+    if (parseMarketplaceRoute(window.location.hash)) {
+      try {
+        window.history.replaceState(
+          null,
+          "",
+          `${window.location.pathname}${window.location.search}`,
+        );
+      } catch {
+        // Ignore environments that disallow history updates.
+      }
+    }
+  }, [ui.destination, ui.marketplaceRoute, ui.settingsOpen]);
   const openInNewWindow = useOpenInNewWindow();
   const windowTarget = useWindowTargetHydration({
     controller,
@@ -257,10 +309,20 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
   const activeWorkflow = latestWorkflow
     ? ["queued", "running", "waiting"].includes(latestWorkflow.status)
     : false;
-  const hasConfiguredModel = state.settings
-    ? state.settings.providers.some((provider) => provider.configured) ||
-      state.settings.models.length > 0
-    : true;
+  // Readiness comes from the connection catalog, not the legacy settings
+  // provider/model view: the model catalog is always populated, and a
+  // built-in local template reports configured even when nothing listens.
+  const providerConnections = useProviderConnections(
+    runtime,
+    state.settings !== null,
+    state.settings
+      ? `${state.settings.configRevision}:${ui.settingsOpen ? "open" : "closed"}`
+      : null,
+  );
+  const hasConfiguredModel = hasUsableProvider(
+    providerConnections,
+    selectedThread?.connectionId ?? null,
+  );
   const workspaceAvailable = projectCanExecute(selectedProject);
   const threadUnreadable =
     selectedThread !== null && state.unreadableThreadId === selectedThread.id;
@@ -682,6 +744,18 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       data-sidebar-collapsed={sidebarHidden || undefined}
       data-pane-expanded={ui.threadExpanded ? "thread" : undefined}
     >
+      <a
+        className={styles.skipLink}
+        href="#main-workspace"
+        onClick={(event) => {
+          event.preventDefault();
+          const target = document.getElementById("main-workspace");
+          target?.focus();
+          target?.scrollIntoView?.({ block: "start" });
+        }}
+      >
+        {t("app.skipToMain", "Skip to main content")}
+      </a>
       {sidebarHidden ? null : (
         <DesktopSidebar
         id={NAVIGATION_ID}
@@ -697,6 +771,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         busy={state.busy}
         runtime={state.runtime}
         destination={ui.destination}
+        marketplaceRoute={ui.marketplaceRoute}
         settingsOpen={ui.settingsOpen}
         onOpenCommandPalette={() => {
           closeNavigation();
@@ -704,7 +779,12 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
         }}
         onDestination={(destination) => {
           closeNavigation();
-          void ui.navigateTo(destination);
+          if (destination === "marketplace") void ui.openMarketplace({ section: "hub" });
+          else void ui.navigateTo(destination);
+        }}
+        onMarketplaceSection={(section) => {
+          closeNavigation();
+          void ui.openMarketplace({ section });
         }}
         onOpenSettings={() => {
           closeNavigation();
@@ -775,8 +855,13 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
       ) : null}
 
       <section
+        id="main-workspace"
+        tabIndex={-1}
         className={styles.workspace}
-        aria-labelledby="thread-title"
+        aria-label={t("app.workspaceRegion", "Workspace")}
+        aria-labelledby={
+          showingThreads && !startupConnecting ? "thread-title" : undefined
+        }
         inert={navigationOpen || reviewFloating}
       >
         <button
@@ -967,7 +1052,15 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
 
             {selectedProject && selectedProject.trustState !== "trusted" ? (
               <div className={styles.trustNotice} role="status">
-                <p>{t("app.trust.inline", "Agent execution is paused until this folder is trusted.")}</p>
+                <div className={styles.trustCopy}>
+                  <p>{t("app.trust.inline", "Agent execution is paused until this folder is trusted.")}</p>
+                  <small>
+                    {t(
+                      "app.trust.inlineNote",
+                      "Trusted folders can run agent tools and shell commands in this workspace.",
+                    )}
+                  </small>
+                </div>
                 <button
                   type="button"
                   aria-label={t("app.trust.inlineAction", "Trust folder now")}
@@ -1028,6 +1121,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                   disabledReason={disabledReason}
                   transcriptMode={transcript.mode}
                   onTranscriptModeChange={transcript.selectMode}
+                  onConfigureModel={() => ui.openSettings("agent-config")}
                   onModelChange={(
                     connectionId,
                     model,
@@ -1107,6 +1201,16 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 project={selectedProject}
                 projects={state.projects}
                 threadId={selectedThread?.id ?? null}
+                marketplaceRoute={ui.marketplaceRoute}
+                onMarketplaceRouteChange={ui.setMarketplaceRoute}
+                onSelectProject={(projectId) => {
+                  if (projectId === state.selectedProjectId) return;
+                  void (async () => {
+                    if (await ui.confirmDiscardInspectorDraft()) {
+                      await controller.selectProject(projectId);
+                    }
+                  })();
+                }}
                 onThreadCreated={controller.registerThread}
                 onOpenThread={(threadId) => {
                   void (async () => {
@@ -1186,6 +1290,7 @@ export function App({ runtime }: { runtime: ClientRuntime }) {
                 openInNewWindow.open({ kind: "file", path })
               }
               openInNewWindowReason={openInNewWindow.disabledReason}
+              onOpenSettings={() => ui.openSettings("general")}
             />
           </Suspense>
         </section>

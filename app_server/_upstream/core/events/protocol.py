@@ -378,6 +378,15 @@ class ToolCompleted:
     # run), a PreToolUse hook, or a tool outside this turn's set. It is an
     # error for the model (``is_error`` stays true), but no failure.
     denied: bool = False
+    # The gate decision and canonical receipt for this call, when the session
+    # has a gate attached. ``None`` keeps CLI/TUI events unchanged.
+    gate: dict[str, Any] | None = None
+    # "not_requested", "approved" or "refused" — what the approval layer said.
+    approval: str | None = None
+    # True when the call was refused before it ran (gate, policy, hook, human).
+    refused: bool = False
+    # The runner's short reason for a refusal, when it has one.
+    detail: str = ""
     type: str = field(default="tool_completed", init=False)
 
 

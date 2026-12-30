@@ -1,12 +1,17 @@
-# Dirgha Desktop (v2.2.8)
+# Dirgha Desktop (v2.2.9)
 
 Dirgha Desktop is the native **Tauri v2 workbench** for Dirgha. It provides an interactive visual client for Dirgha agents, sessions, models, skills, git review, terminal execution, and Lokahi capability gate approvals.
 
 Desktop is a visual client that connects directly to the Dirgha daemon and native Rust kernel (`crates/native-host`).
 
 > **Support scope:** the Linux native launch-to-receipt smoke is proven
-> (`docs/release/desktop-native-e2e.md`). Full desktop RPC parity is still in
-> progress; see `docs/KNOWN-LIMITS.md` for the measured coverage.
+> (`docs/release/desktop-native-e2e.md`). The desktop app-server implements all
+> 85 called RPC methods locally (`app_server/rpc/` for the 70 previously
+> delegated methods); the vendored core services remain the state/execution
+> engine. Real app-server tool steps are evaluated by the bundled
+> `dirgha-native-host` gate and carry a canonical `dirgha.decision-receipt/1`
+> receipt on the item; the native e2e stub remains simulated test evidence.
+> See `docs/KNOWN-LIMITS.md` for the measured coverage.
 
 ---
 
@@ -24,6 +29,7 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 * **Lokahi Gate & Human Approvals:** Visual popups for human-in-the-loop `S2` approval tickets and irreversible action confirmations from one configured trusted approver.
 * **Notifications & Tray:** Local notification center for approvals, finished runs and errors, with per-category switches, quiet hours and deep links back to the exact thread; the native tray coordinates background Sessions while the window is hidden.
 * **Provider Switcher:** Switch between supported LLM providers, BYOK endpoints, or local Ollama / GGUF models.
+* **One-click local model setup:** Settings → Models checks RAM, cores and GPU, detects Ollama / llama.cpp / LM Studio, recommends the strongest model that fits, downloads it with progress and cancellation, verifies the connection and makes it the default agent model — or explains the next step (install Ollama, start it, connect an existing server, or use a cloud key).
 * **Settings Search & Navigation:** Cross-section search across section labels, card descriptions, keywords, and setting keys, with results grouped by section, arrow/Enter keyboard navigation, an explicit empty state, breadcrumbs, and hash deep links. `Ctrl+,` / `Cmd+,` opens Settings from anywhere; `/` focuses the search field unless you are already typing in a control. Unavailable sections remain indexed and land on their honest placeholder.
 
 ### Settings search and deep links
@@ -113,10 +119,15 @@ npm run tauri:build   # Build standalone native installer (.msi / .exe)
 
 ## Release builds (Tauri)
 
-Releases are cut from a `desktop-v*` tag by `.github/workflows/desktop-release.yml`.
-The pipeline **fails closed**: a tag build never produces an unsigned installer.
-The full runbook (manifest/update-feed format, exact offline dry-run commands,
-secrets, proven-vs-unproven matrix and gap list) is in
+Releases are cut from a `desktop-v*` tag (production signed) or a
+`desktop-preview-v*` tag (unsigned preview with a signed updater manifest) by
+`.github/workflows/desktop-release.yml`. The production pipeline **fails
+closed**: a `desktop-v*` tag build never produces an unsigned installer.
+Unsigned previews are an explicit separate tag prefix that requires only the
+Tauri updater signing key; see the first-run and verification steps in
+[`docs/desktop/RELEASE.md`](../docs/desktop/RELEASE.md). The full runbook
+(manifest/update-feed format, exact offline dry-run commands, secrets,
+proven-vs-unproven matrix and gap list) is in
 [`docs/desktop/RELEASE.md`](../docs/desktop/RELEASE.md).
 
 ### Production prerequisites (exact secrets)
@@ -147,6 +158,37 @@ is deliberately excluded until Debian signing and verification are wired.
 > and validates the updater overlay and imports the Windows PFX into a
 > certificate-thumbprint overlay; those paths still require a credentialed
 > runner to prove them. See `docs/KNOWN-LIMITS.md` for remaining limits.
+
+### Unsigned preview releases (`desktop-preview-v*`)
+
+No paid certificates are required for a preview. `desktop/scripts/validate-release-environment.py --platform <macos|windows|linux> --preview`
+requires only `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_UPDATER_PUBLIC_KEY`; the
+platform certificate requirements (`APPLE_*`, `WINDOWS_CERTIFICATE*`,
+`LINUX_GPG_*`, `APPIMAGETOOL_SIGN_PASSPHRASE`) are skipped and the validator
+names what stays unsigned. The workflow still builds the sidecar, verifies the
+bundles, writes `SHA256SUMS.txt`, generates the manifest and updater feed, signs
+both with the updater key, and attaches them plus `updater.pubkey` and GitHub
+build provenance attestations to the draft release.
+
+Preview installers are **unsigned** (no Windows Authenticode, macOS Developer
+ID/notarization or Linux GPG/AppImage signature). First-run steps:
+
+- **Windows:** SmartScreen → **More info → Run anyway**.
+- **macOS:** right-click the app → **Open**, or
+  `xattr -d com.apple.quarantine /Applications/Dirgha.app`.
+- **Linux:** the AppImage needs FUSE 2 (`fusermount` from `libfuse2`; on
+  Debian 13 trixie the package is `libfuse2t64`). Without it, run
+  `./Dirgha_2.2.9_amd64.AppImage --appimage-extract-and-run`. The app-server
+  state lives in `${XDG_DATA_HOME:-~/.local/share}/ai.dirgha.desktop/state`
+  and persists across launches in both modes.
+
+Verify downloads with `sha256sum -c SHA256SUMS.txt` (or `shasum -a 256 -c`),
+the signed manifest via `node desktop/scripts/verify-updater-signature.mjs
+--manifest release-manifest.json --feed latest.json --artifacts-dir .`, and
+`gh attestation verify <installer> --repo Dirgha-AI/dirgha`. The signed
+`release-manifest.json` and `latest.json` are the feeds the desktop update card
+and Tauri updater verify against `updater.pubkey`. Full details:
+[`docs/desktop/RELEASE.md`](../docs/desktop/RELEASE.md).
 
 ### Unsigned drafts (manual runs only)
 

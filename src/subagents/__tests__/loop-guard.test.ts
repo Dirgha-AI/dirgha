@@ -26,11 +26,13 @@ describe("StableLoopGuard", () => {
     expect(guard.isLoopDetected()).toBe(false);
   });
 
-  // T02: same tool same args 5 times triggers loop
-  it("T02 same_tool_same_args_5_times_triggers_loop", () => {
-    for (let i = 0; i < 5; i++) {
+  // T02: same tool same args 8 times triggers loop (default maxRepeatedToolCalls)
+  it("T02 same_tool_same_args_8_times_triggers_loop", () => {
+    for (let i = 0; i < 7; i++) {
       guard.observe("my_tool", { x: 1, y: 2 });
     }
+    expect(guard.isLoopDetected()).toBe(false);
+    guard.observe("my_tool", { x: 1, y: 2 });
     expect(guard.isLoopDetected()).toBe(true);
     expect(guard.reason()).toMatch(/repeated_tool_call/);
   });
@@ -49,18 +51,24 @@ describe("StableLoopGuard", () => {
   it("T04 reshuffled_key_order_counts_as_same", () => {
     guard.observe("my_tool", { a: 1, b: 2 });
     guard.observe("my_tool", { b: 2, a: 1 }); // same after stable stringify
-    // After 2 calls, not yet threshold (default 5)
+    // After 2 calls, not yet threshold (default 8)
     expect(guard.isLoopDetected()).toBe(false);
-    // Continue to 5 calls (3 more with either ordering)
+    // Continue to 8 calls (6 more with either ordering)
     guard.observe("my_tool", { a: 1, b: 2 });
     guard.observe("my_tool", { b: 2, a: 1 });
     guard.observe("my_tool", { a: 1, b: 2 });
+    guard.observe("my_tool", { b: 2, a: 1 });
+    guard.observe("my_tool", { a: 1, b: 2 });
+    expect(guard.isLoopDetected()).toBe(false);
+    guard.observe("my_tool", { b: 2, a: 1 });
     expect(guard.isLoopDetected()).toBe(true);
   });
 
-  // T05: isError increments refusal counter
+  // T05: isError increments refusal counter (default maxIdenticalRefusals = 6)
   it("T05 isError_increments_refusal_counter", () => {
-    guard.observe(makeCall('my_tool', { x: 1 }), makeResult(true, 'refused'));
+    for (let i = 0; i < 5; i++) {
+      guard.observe(makeCall('my_tool', { x: 1 }), makeResult(true, 'refused'));
+    }
     expect(guard.isLoopDetected()).toBe(false);
     guard.observe(makeCall('my_tool', { x: 1 }), makeResult(true, 'refused'));
     expect(guard.isLoopDetected()).toBe(true);
@@ -75,9 +83,11 @@ describe("StableLoopGuard", () => {
     expect(guard.reason()).toBeNull();
   });
 
-  // T07: content prefix repeats trigger content loop
+  // T07: content prefix repeats trigger content loop (default = 6)
   it("T07 content_prefix_repeats_trigger_content_loop", () => {
-    guard.observe(makeCall('my_tool', { x: 1 }), makeResult(true, 'hello world'));
+    for (let i = 0; i < 5; i++) {
+      guard.observe(makeCall('my_tool', { x: 1 }), makeResult(true, 'hello world'));
+    }
     expect(guard.isLoopDetected()).toBe(false);
     guard.observe(makeCall('my_tool', { x: 1 }), makeResult(true, 'hello world'));
     expect(guard.isLoopDetected()).toBe(true);
@@ -110,7 +120,7 @@ describe("StableLoopGuard", () => {
 
   // T10: reset clears all state
   it("T10 reset_clears_all_state", () => {
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 8; i++) {
       guard.observe("my_tool", { x: 1 });
     }
     expect(guard.isLoopDetected()).toBe(true);
@@ -129,7 +139,7 @@ describe("StableLoopGuard", () => {
 
   // T12: reason persists to first match
   it("T12 reason_persists_to_first_match", () => {
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 8; i++) {
       guard.observe(makeCall('my_tool', { x: 1 }), makeResult(true, 'err'));
     }
     expect(guard.isLoopDetected()).toBe(true);
@@ -152,5 +162,73 @@ describe("StableLoopGuard", () => {
   // T14: legacy LoopDetector alias exists and is same class
   it("T14 legacy_loopdetector_alias_exists", () => {
     expect(StableLoopGuard).toBe(LoopDetector);
+  });
+
+  // T15: a test-fix-retest loop (same failing command, different error text)
+  // survives five failures and trips on the sixth identical refusal.
+  it("T15 test_fix_retest_loop_tolerates_five_failures", () => {
+    for (let i = 0; i < 5; i++) {
+      guard.observe(
+        makeCall('shell', { command: 'node --test' }),
+        makeResult(true, `failure #${i}: assertion ${i} failed`),
+      );
+      expect(guard.isLoopDetected()).toBe(false);
+    }
+    guard.observe(
+      makeCall('shell', { command: 'node --test' }),
+      makeResult(true, 'failure #5: assertion 5 failed'),
+    );
+    expect(guard.isLoopDetected()).toBe(true);
+    expect(guard.reason()).toMatch(/repeated_refusal/);
+  });
+
+  // T16: identical error text across different tool calls trips repeated_error
+  // at the default threshold (6).
+  it("T16 identical_error_text_across_calls_trips_at_default", () => {
+    for (let i = 0; i < 5; i++) {
+      guard.observe(
+        makeCall(`tool_${i}`, { attempt: i }),
+        makeResult(true, 'permission denied: blocked path'),
+      );
+    }
+    expect(guard.isLoopDetected()).toBe(false);
+    guard.observe(
+      makeCall('tool_5', { attempt: 5 }),
+      makeResult(true, 'permission denied: blocked path'),
+    );
+    expect(guard.isLoopDetected()).toBe(true);
+    expect(guard.reason()).toMatch(/repeated_error/);
+  });
+
+  // T17: refusal and error thresholds are configurable independently.
+  it("T17 refusal_and_error_thresholds_are_configurable", () => {
+    const strict = new StableLoopGuard({
+      maxIdenticalRefusals: 3,
+      maxIdenticalErrors: 4,
+    });
+    for (let i = 0; i < 2; i++) {
+      strict.observe(
+        makeCall('shell', { command: 'npm test' }),
+        makeResult(true, `distinct failure ${i}`),
+      );
+    }
+    expect(strict.isLoopDetected()).toBe(false);
+    strict.observe(
+      makeCall('shell', { command: 'npm test' }),
+      makeResult(true, 'distinct failure 2'),
+    );
+    expect(strict.isLoopDetected()).toBe(true);
+    expect(strict.reason()).toMatch(/repeated_refusal/);
+  });
+
+  // T18: non-positive overrides are ignored (guard cannot be disabled by 0).
+  it("T18 non_positive_overrides_are_ignored", () => {
+    const guardWithZero = new StableLoopGuard({
+      maxIdenticalRefusals: 0,
+      maxIdenticalErrors: -1,
+      maxRepeatedToolCalls: Number.NaN,
+    });
+    guardWithZero.observe(makeCall('my_tool', { x: 1 }), makeResult(true, 'refused'));
+    expect(guardWithZero.isLoopDetected()).toBe(false);
   });
 });

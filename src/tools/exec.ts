@@ -485,7 +485,7 @@ async function runTool(
   callId?: string,
 ): Promise<ToolResult> {
   const started = Date.now();
-  const deadlineMs = tool.timeoutMs ?? 0;
+  const deadlineMs = tool.resolveTimeoutMs?.(input) ?? tool.timeoutMs ?? 0;
 
   // Link caller AbortSignal to a per-call AbortController so that tool timeouts
   // also abort underlying child processes / HTTP requests cleanly.

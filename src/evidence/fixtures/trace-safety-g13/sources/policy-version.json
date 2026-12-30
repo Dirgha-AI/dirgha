@@ -1,0 +1,16 @@
+{
+  "schema": "evidence.ai-policy-version/1",
+  "policyId": "hiring-screening-policy",
+  "version": "2.3.0",
+  "digest": "sha256:e5f8b5273e2b1563b3be9cc5c00680b76b5a2c0a8139044d608a85481c481254",
+  "effectiveAt": "2026-12-26T18:30:00Z",
+  "publishedBy": "policy-owner@example.test",
+  "release": {
+    "releaseId": "rel-fixture-2026-12-26",
+    "releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254",
+    "deploymentId": "deploy-fixture-2026-12-26",
+    "environment": "fixture-prod",
+    "instanceId": "inst-fixture-prod-01",
+    "region": "eu-central-1"
+  }
+}

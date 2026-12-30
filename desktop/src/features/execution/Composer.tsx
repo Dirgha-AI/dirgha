@@ -92,6 +92,8 @@ interface ComposerProps {
     reasoningEffort: string | null,
     contextWindow: number | null,
   ): void;
+  /** Opens Settings → Agent config from the model picker's connect hint. */
+  onConfigureModel?: () => void;
   onAccessPresetChange(preset: ExecutionAccessPreset | null): Promise<boolean>;
   onSetGoal(input: GoalDefinitionInput): Promise<boolean>;
   onPauseGoal(): Promise<void>;
@@ -144,6 +146,7 @@ export function Composer({
   transcriptMode,
   onTranscriptModeChange,
   onModelChange,
+  onConfigureModel,
   onAccessPresetChange,
   onSetGoal,
   onPauseGoal,
@@ -208,6 +211,7 @@ export function Composer({
   const dictation = useDictation({
     runtime,
     onTranscript: insertAtCaret,
+    refreshKey: JSON.stringify(settings?.dictation ?? null),
   });
   const skillCatalog = useSkillCatalog(runtime, project?.id ?? null);
   const presetCatalog = usePresetCatalog(
@@ -917,6 +921,7 @@ export function Composer({
               thread={thread}
               settings={settings}
               disabled={busy}
+              onConfigureModel={onConfigureModel}
               onChange={onModelChange}
             />
             <PresetPicker

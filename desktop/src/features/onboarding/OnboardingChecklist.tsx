@@ -122,8 +122,8 @@ export function OnboardingChecklist({
                 {done ? <Check size={14} /> : index + 1}
               </span>
               <div className={styles.copy}>
-                <strong>{step.title}</strong>
-                <span>{step.body}</span>
+                <strong>{t(step.title)}</strong>
+                <span>{t(step.body)}</span>
               </div>
               {done ? (
                 <span className={styles.doneLabel}>
@@ -135,9 +135,9 @@ export function OnboardingChecklist({
                   type="button"
                   onClick={action}
                   disabled={!action}
-                  aria-label={`${step.action}: ${step.title}`}
+                  aria-label={`${t(step.action)}: ${t(step.title)}`}
                 >
-                  {step.action}
+                  {t(step.action)}
                   <ChevronRight size={14} />
                 </button>
               )}

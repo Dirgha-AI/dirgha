@@ -15,11 +15,13 @@
  *
  * Requires a prior `npm run build:web` (dist/ + dist/web-build.json) and a
  * Chromium available to Playwright. Exits 1 on serious/critical violations,
- * page errors or failed states; the artifact is still written.
+ * non-contrast incomplete nodes such as invalid ARIA references, page errors
+ * or failed states; the artifact is still written.
  */
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { countSemanticIncomplete } from "./a11y-semantic-incomplete.mjs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { chromium } from "@playwright/test";
@@ -413,6 +415,7 @@ function summarizeRun(state, target, viewport, raw) {
     seriousOrCritical: violations.critical + violations.serious,
     violationIds: raw.violations.map((violation) => violation.id),
     incompleteIds: raw.incomplete.map((entry) => entry.id),
+    semanticIncomplete: countSemanticIncomplete(raw.incomplete),
     passes: raw.passes,
     incomplete: raw.incomplete.reduce(
       (sum, entry) => sum + entry.nodes.length,
@@ -485,6 +488,7 @@ async function main() {
 
   const runs = [];
   const totals = { critical: 0, serious: 0, moderate: 0, minor: 0, total: 0 };
+  let semanticIncomplete = 0;
   let failed = false;
   try {
     for (const width of options.widths) {
@@ -521,8 +525,9 @@ async function main() {
           const run = summarizeRun(state, target, width, raw);
           run.pageErrors = pageErrors;
           if (pageErrors.length > 0) failed = true;
-          if (run.seriousOrCritical > 0) failed = true;
+          if (run.seriousOrCritical > 0 || run.semanticIncomplete > 0) failed = true;
           addViolations(totals, run.violations);
+          semanticIncomplete += run.semanticIncomplete;
           runs.push(run);
           console.log(
             `[a11y-browser] ${width}px ${state}: ${run.violations.total} violations ` +
@@ -584,6 +589,7 @@ async function main() {
     runs,
     totals,
     seriousOrCritical,
+    semanticIncomplete,
     artifactSha256: null,
   };
   // Deterministic digest over the run data (not including the digest field).
@@ -595,7 +601,8 @@ async function main() {
   writeFileSync(options.out, `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
   console.log(
     `[a11y-browser] wrote ${options.out} (${runs.length} runs, ` +
-      `${totals.total} violations, ${seriousOrCritical} serious/critical)`,
+      `${totals.total} violations, ${seriousOrCritical} serious/critical, ` +
+      `${semanticIncomplete} semantic incomplete)`,
   );
   if (failed) process.exitCode = 1;
 }

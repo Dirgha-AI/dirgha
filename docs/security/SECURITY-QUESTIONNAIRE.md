@@ -1,8 +1,10 @@
 # Security review questionnaire — answer pack
 
+<!-- evidence: packages/control-plane/test/approval-step-up.test.ts packages/control-plane/test/auth-lockout.test.ts packages/control-plane/test/mfa.test.ts packages/control-plane/test/saml.test.ts scripts/__tests__/release-truth.test.mjs -->
+
 **Scope.** Answers for a pilot or enterprise security reviewer, grounded in
-this public repository at the current release (see `package.json` and
-`CHANGELOG.md`; last reviewed 21 December 2026). Every answer names the
+this public repository at the current release (`CHANGELOG.md` 2.2.9; last
+reviewed 27 December 2026). Every answer names the
 evidence path that proves it and carries one status:
 
 - **Verified-with-file** — the behaviour is implemented or documented in the
@@ -25,7 +27,7 @@ Companion pages: `docs/security/OVERVIEW.md`, `docs/security/QUESTIONNAIRE.md`,
 | 4 | Policy enforcement and approvals | Verified-with-file core; Partial limits |
 | 5 | Sandboxing | Partial (Linux bwrap verified; other tiers limited or unavailable) |
 | 6 | Receipts, audit evidence and offline verification | Verified-with-file core; Partial retention/anchoring limits |
-| 7 | Access control, authentication, MFA, SSO | Partial (RBAC/OIDC/SCIM/TOTP, session step-up and lockout verified; no SAML/passkeys) |
+| 7 | Access control, authentication, MFA, SSO | Partial (RBAC/OIDC/SAML/SCIM/TOTP, session step-up and lockout verified; no passkey sign-in) |
 | 8 | Tenancy and high availability | Partial tenancy; Gap HA |
 | 9 | Dependency and supply-chain security | Partial |
 | 10 | Vulnerability disclosure | Verified-with-file (targets published; no support window) |
@@ -105,7 +107,11 @@ and offline exports perform no network calls.
 defaults to "no"; the choice is persisted in `~/.dirgha/config.json`
 (`telemetry.enabled`). `DIRGHA_TELEMETRY=0|false|off` is a hard kill switch
 that skips the prompt and blocks sending; `DIRGHA_TELEMETRY=1` alone does not
-enable telemetry without explicit opt-in. Commands: `dirgha telemetry
+enable telemetry without explicit opt-in. Audit sync to a gateway is off by
+default too and is controlled by the same toggle: `dirgha telemetry enable`
+records the opt-in for the current gateway (`DIRGHA_GATEWAY_URL`, default
+`https://api.dirgha.ai`) under `telemetry.auditSync.gateways`, and `dirgha
+telemetry disable` clears every gateway opt-in. Commands: `dirgha telemetry
 status|enable|disable|endpoint <url>`.
 
 **Status:** Verified-with-file
@@ -153,15 +159,23 @@ disable`.
 - **The update check** queries the npm registry at most once every six hours
   for the latest `@dirgha/code` version; it sends no prompts, content, keys or
   identifiers and is disabled with `DIRGHA_NO_UPDATE_CHECK=1`.
-- **Audit sync** is ON while the CLI holds an unexpired login token: at the end
-  of each agent turn the CLI POSTs that turn's audit records to
+- **Audit sync** is opt-in per gateway and OFF by default: it runs only when
+  telemetry is enabled (`dirgha telemetry enable`, not
+  `DIRGHA_TELEMETRY=0|false|off`), the current gateway base URL is opted in
+  under `telemetry.auditSync.gateways` in `~/.dirgha/config.json`, and the CLI
+  holds an unexpired login token. `dirgha telemetry enable` records the opt-in
+  for the gateway in effect at that moment (`DIRGHA_GATEWAY_URL`, default
+  `https://api.dirgha.ai`); `dirgha telemetry disable` clears every gateway
+  opt-in. While all three hold, at the end of each agent turn the CLI POSTs
+  that turn's audit records to
   `https://api.dirgha.ai/api/agent-sessions/<session-id>/logs` (override
   `DIRGHA_GATEWAY_URL`), one entry per request, body `kind`, `ts`, `payload`,
   `sessionId`. The payload is the local audit record — tool name, action,
   resource path/URL, decision and rule ids, writable roots, and tool inputs
-  after the secret masker. It is not gated by the telemetry toggle; `dirgha
-  logout` stops it, and the receiving route is not in this repository so its
-  retention cannot be verified from this tree.
+  after the secret masker. The telemetry toggle controls it: `dirgha telemetry
+  disable`, `DIRGHA_TELEMETRY=0` or `dirgha logout` stops it, and the receiving
+  route is not in this repository so its retention cannot be verified from
+  this tree.
 - **Local span export** is off by default, supports only `file`/`console`
   exporters (no network exporter), and deliberately excludes prompts,
   responses, tool arguments and file contents; `DIRGHA_TELEMETRY=0` also
@@ -346,17 +360,25 @@ approvals that cannot name a digest do not count.
 `src/approvals/model.ts`; `src/approvals/store.ts`; `docs/APPROVALS.md`.
 
 ### Q4.5 — What approval features are not shipped?
-**Answer.** Multi-steward routing and k-of-n approvals are not shipped. The
-canonical approval `stepUp` hook's default verifier only requires a listed
-method and a proof string of at least 8 characters; wiring real WebAuthn/TOTP
-verifiers behind the `StepUpVerifier` hook remains a follow-up. Desktop/web
-approval-center rendering of all canonical fields and a durable-runner-backed
-`ApprovalWaiter` are also listed follow-ups.
+**Answer.** Optional m-of-n quorum is shipped on the control-plane approval
+queue (`quorum: { m, n }`, CLI `--quorum=2-of-3`; votes are distinct signed
+S2 tickets, deny wins, one ticket one vote ever, fail closed without a
+verifier), and the native Rust S2 path stays single-approver. The built-in
+TOTP step-up verifier and the env-gated WebAuthn step-up verifier
+(`DIRGHA_WEBAUTHN_STEP_UP_ENABLED=1`) are wired behind the `StepUpVerifier`
+seam; the historical presence/shape default only applies when no verifier is
+configured. Not shipped: multi-steward routing (assigning specific stewards),
+desktop/web approval-center rendering of all canonical fields, and a
+durable-runner-backed `ApprovalWaiter`.
 
-**Status:** Gap
+**Status:** Partial
 
-**Evidence:** `docs/safety.md` "S2 approvals"; `docs/APPROVALS.md` "State
-rules", "Remaining UN4 follow-ups".
+**Evidence:** `docs/APPROVALS.md` "m-of-n quorum", "State rules", "Remaining
+UN4 follow-ups"; `packages/control-plane/src/approvals/quorum.ts`;
+`packages/control-plane/src/approvals/totp-stepup.ts`;
+`packages/control-plane/src/auth/webauthn.ts`;
+`packages/control-plane/test/approval-quorum.test.ts`;
+`packages/control-plane/test/approval-stepup-webauthn.test.ts`.
 
 ### Q4.6 — What are the stated limits of the policy gate?
 **Answer.** The gate is a pattern-based first pass: it will miss some harmful
@@ -563,9 +585,15 @@ prefix is a valid chain unless `expectedHead`/`expectedCount` is pinned). Local
 trust is trust-on-first-use by default and can be defeated by an attacker who
 controls the OS account and deletes or rolls back both workspace and external
 identity metadata; independently provisioned keys and separately controlled
-checkpoint storage are required for stronger guarantees. There is no automatic
-retention/purge for traces, scans or approvals, no bulk tenant-wide export
-bundle, no legal hold, and no deletion audit log.
+checkpoint storage are required for stronger guarantees. A scheduled retention
+sweep deletes expired approvals after a grace window, rotated audit exports,
+closed rate-limit windows, elapsed lockouts, dead sessions/invites/share
+tokens, expired single-use rows, terminal operational rows, terminal contact
+submissions, billing webhook dedupe rows, the event replay stream and the cost
+ledger; there is no automatic retention/purge for traces, evidence bundles,
+scans, run records, audit chains, billing orders, pilot records, users or
+policies, no bulk tenant-wide export bundle, no legal hold, and no deletion
+audit log.
 
 **Status:** Partial
 
@@ -605,44 +633,50 @@ the same OS user is inside the trust boundary.
 | Bearer token | `Authorization: Bearer drg_live_…`; only SHA-256 stored; plaintext once in mint response; revoke not delete | Verified-with-file |
 | GitHub / Google OAuth | Authorization-code flow with PKCE (S256) only; 32-byte single-use `state` (SHA-256 stored, consumed atomically) pinned to browser in short-lived HttpOnly `dirgha_oauth` cookie; unverified provider email refused `403 oauth_email_unverified` | Verified-with-file |
 | Generic OIDC SSO | Discovery document, JWKS signature check, `iss`/`aud`/`azp`/`exp`/`iat`/`nbf`/`nonce`, 60 s skew; boolean-true `email_verified` required (claim name configurable, e.g. Entra ID `xms_edov`); group claims map to roles (`OIDC_ROLE_MAP`), `owner` refused from claims, default role `viewer`/`approver` never escalates; back-channel logout served only when the provider advertises support, otherwise 404 and the session ends by logout or expiry | Verified-with-file |
+| SAML 2.0 SSO | Service-provider Web Browser SSO: SP metadata (`/api/auth/saml/metadata`), HTTP-Redirect AuthnRequest (`/api/auth/saml`), HTTP-POST ACS (`/api/auth/saml/acs`); XMLDSig against the configured IdP certificate (SHA-256+, SHA-1 refused), Conditions/NotBefore/NotOnOrAfter, Audience, InResponseTo, Recipient, single-use assertion ID, 60 s skew; group attributes map to roles (`SAML_ROLE_MAP`), `owner` refused; same session/CSRF cookies and step-up semantics as password/OIDC login; disabled until `SAML_ENTITY_ID`, `SAML_ACS_URL` and IdP metadata are configured; no IdP-initiated SSO, single logout, encrypted assertions or SP-signed AuthnRequests | Verified-with-file |
 | Inbound SCIM 2.0 | `/scim/v2/…` Users and Groups scoped to one configured workspace (`DIRGHA_SCIM_WORKSPACE_ID` + `DIRGHA_SCIM_BEARER_TOKEN`; `503` until both set); can never grant `owner`; deprovision (`active=false`) removes membership, drops SSO grant and revokes live sessions; no outbound SCIM client | Verified-with-file |
 | TOTP MFA | Optional per-user RFC 6238 TOTP (`/api/v1/auth/mfa/enroll|activate|status|disable`, `/api/v1/auth/login/mfa`); secret sealed AES-256-GCM with `DIRGHA_MASTER_KEY`; recovery codes SHA-256 hashed; single-use 5-minute challenge, 5 attempts; `503 master_key_unconfigured` without master key; login unchanged for users without MFA | Verified-with-file |
 | Session step-up | `POST /api/v1/auth/step-up` accepts exactly one of the account password or a fresh TOTP code (`totpCode`, or `method=totp` + `code`), persists `sessions.step_up_at`, and high-risk approval approves (`high`/`critical` default, 300 s TTL) fail closed with `403 step_up_required` without fresh browser-session re-authentication; deny decisions are never blocked; failed password/TOTP attempts count toward the login lockout buckets | Verified-with-file |
-| Failed-login and approval step-up lockout | Persistent SQLite `login_lockouts`: per normalized email and per client IP buckets (`DIRGHA_AUTH_LOCKOUT_*`; default enabled, 5 per email, 20 per IP, 900 s window and lockout) plus a separate per-user `approval-stepup:<userId>` bucket; the Nth failure is `429 account_locked` with `Retry-After`; a store read failure fails closed (`429 lockout_unavailable`); an admin/owner can clear a workspace member's email and approval step-up buckets via `POST /api/v1/workspaces/:workspaceId/lockouts/unlock` (no unlock UI; IP buckets are never cleared); not covered: OAuth/OIDC/SCIM logins, local CLI approvals, account-unlock UI and IP-bucket unlock | Verified-with-file |
+| Failed-login and approval step-up lockout | Persistent SQLite `login_lockouts`: per normalized email and per client IP buckets (`DIRGHA_AUTH_LOCKOUT_*`; default enabled, 5 per email, 20 per IP, 900 s window and lockout) plus a separate per-user `approval-stepup:<userId>` bucket; the Nth failure is `429 account_locked` with `Retry-After`; a store read failure fails closed (`429 lockout_unavailable`); an admin/owner can clear a workspace member's email and approval step-up buckets via `POST /api/v1/workspaces/:workspaceId/lockouts/unlock` (no unlock UI; IP buckets are never cleared); not covered: OAuth/OIDC/SAML/SCIM logins, local CLI approvals, account-unlock UI and IP-bucket unlock | Verified-with-file |
 
 **Status:** Verified-with-file (for the methods listed)
 
 **Evidence:** `packages/control-plane/src/auth/passwords.ts`,
 `sessions.ts`, `oauth.ts`, `oidc-routes.ts`, `oidc-discovery.ts`,
-`oidc-tokens.ts`, `oidc-roles.ts`, `scim.ts`, `scim-routes.ts`, `mfa.ts`,
+`oidc-tokens.ts`, `oidc-roles.ts`, `saml.ts`, `saml-routes.ts`,
+`saml-config.ts`, `saml-xml.ts`, `scim.ts`, `scim-routes.ts`, `mfa.ts`,
 `routes.ts`, `lockout.ts`; `packages/control-plane/src/approvals/step-up.ts`,
 `stepup-lockout.ts`, `totp-stepup.ts`;
 `packages/control-plane/test/mfa.test.ts`,
 `packages/control-plane/test/auth-lockout.test.ts`,
 `packages/control-plane/test/auth-lockout-unlock.test.ts`,
-`packages/control-plane/test/approval-step-up.test.ts`; `docs/deploy/env.md`;
-`docs/security/OVERVIEW.md` §2.1; `docs/AGENT-INTEGRATION.md` §3.3;
-`docs/APPROVALS.md`.
+`packages/control-plane/test/approval-step-up.test.ts`,
+`packages/control-plane/test/saml.test.ts`; `docs/deploy/env.md`;
+`docs/security/OVERVIEW.md` §2.1; `docs/security/SAML-SSO.md`;
+`docs/AGENT-INTEGRATION.md` §3.3; `docs/APPROVALS.md`.
 
 ### Q7.3 — Which identity features are absent?
-**Answer.** The remaining identity gaps are SAML 2.0, WebAuthn/passkeys,
+**Answer.** The remaining identity gaps are WebAuthn passkey sign-in
+(passkeys are an env-gated approval step-up verifier, not a login ceremony),
 SSO-enforced MFA, session-anomaly detection, an account-unlock UI (a workspace
 admin/owner can unlock a member's email and approval step-up buckets through
 `POST /api/v1/workspaces/:workspaceId/lockouts/unlock`, but there is no UI),
 and a generic privileged-action re-authentication beyond the approval step-up.
-Session-level step-up re-authentication is implemented for high-risk
-control-plane approvals (`packages/control-plane/src/approvals/step-up.ts`;
-`POST /api/v1/auth/step-up` accepts the account password or TOTP), and
-persistent failed-login and approval step-up lockout is implemented
+SAML 2.0 SP-initiated SSO is implemented (`docs/security/SAML-SSO.md`); SAML
+single logout, IdP-initiated SSO, encrypted assertions and SP-signed
+AuthnRequests are not. Session-level step-up re-authentication is implemented
+for high-risk control-plane approvals
+(`packages/control-plane/src/approvals/step-up.ts`; `POST /api/v1/auth/step-up`
+accepts the account password or TOTP), and persistent failed-login and
+approval step-up lockout is implemented
 (`packages/control-plane/src/auth/lockout.ts`,
 `packages/control-plane/src/approvals/stepup-lockout.ts`; SQLite
 `login_lockouts`; defaults 5 per email / 20 per IP, 900 s window and
 lockout). For approval `stepUp` methods other than the built-in TOTP verifier
-(`packages/control-plane/src/approvals/totp-stepup.ts`), the default hook is
-a presence/shape check (method + ≥8-character proof), not a real WebAuthn
-verifier; no WebAuthn/passkey verifier ships in-tree. Password policy is
-length-only; formal complexity/reuse/expiry must be enforced at the IdP if
-required.
+(`packages/control-plane/src/approvals/totp-stepup.ts`), an env-gated in-tree
+WebAuthn assertion verifier is available (`DIRGHA_WEBAUTHN_STEP_UP_ENABLED=1`);
+passkey sign-in is not implemented. Password policy is length-only; formal
+complexity/reuse/expiry must be enforced at the IdP if required.
 
 **Status:** Gap
 
@@ -655,7 +689,7 @@ approval step-up"; `docs/security/QUESTIONNAIRE.md` rows 2, 7.
 **Answer.** Four ordered roles — `owner` > `admin` > `approver` > `viewer` —
 enforced per endpoint. Examples: a `viewer` is read-only on the pilot queue;
 anonymous callers get `401`; a member of another workspace gets `403` with no
-hint that the row exists. OIDC group mappings are rewritten into
+hint that the row exists. OIDC and SAML group mappings are rewritten into
 `workspace_members` at each sign-in only for SSO-granted memberships recorded
 in `oidc_role_grants`, so hand-set roles are not quietly undone. Workspace API
 tokens are scoped to their workspace and require the creator to remain a member
@@ -729,11 +763,12 @@ throttles, rate limits, SSE replay, metrics, ACP session maps, OIDC caches and
 billing scheduling. Multiple active instances against one SQLite file are a
 corruption path, not scale-out. The reference Compose topology is one
 container, one writer, one durable volume, no failover; a restart is recovery
-from process failure, not HA. The Helm enterprise overlay's `replicaCount: 3`
-and Postgres DSN reference are explicitly not a working HA deployment — reading
-that overlay as HA is wrong. True HA requires a separate implementation project
-(Postgres repository port, shared coordination, durable workers, failover
-exercises) that has not been built.
+from process failure, not HA. The Helm chart runs one replica on SQLite and
+rejects `replicaCount > 1`, `database.type: postgres` and `hpa.maxReplicas > 1`
+at render time; the enterprise overlay is a non-HA overlay. True HA requires a
+separate implementation project (Postgres repository port, shared coordination,
+durable workers, failover exercises) that has not been built; the proposed
+design and acceptance criteria are in `docs/design/store-ha-design.md`.
 
 **Status:** Gap
 
@@ -741,21 +776,28 @@ exercises) that has not been built.
 `docs/KNOWN-LIMITS.md` "High availability and multi-tenancy";
 `docs/security/OVERVIEW.md` §8; `deploy/compose/README.md`;
 `deploy/helm/dirgha/values-enterprise.yaml`;
+`docs/design/store-ha-design.md` (proposed, not implemented);
 `docs/security/SOC2-GAP.md` §2.
 
 ### Q8.3 — What availability, RPO and RTO commitments exist?
 **Answer.** No availability SLA, failover promise or performance SLA is
 claimed. Budgets are measured on named hardware with published raw samples, not
-a universal guarantee. The backup drill lists planning targets only: RPO equal
-to the backup interval (up to 24 hours with the daily 02:00 backup) and RTO
-under 60 minutes for a sub-GB database restored on the same VM; these are
-targets, not measured promises, and no measured RTO is recorded in the
-repository. Host loss is downtime until the volume is restored elsewhere.
+a universal guarantee. RPO equals the backup interval (up to 24 hours with the
+daily 02:00 backup). RTO is measured by the single-host kill/restore drill
+(`scripts/db-kill-restore-drill.mjs`): on 2026-12-27, a 203.7 MB database
+restored from its backup bundle after `SIGKILL` and host-volume loss reached
+health in a median 1,166 ms (5 runs, 1,111–1,318 ms), losing exactly the 10
+acknowledged writes made after the backup and preserving all 5 before it. That
+is a same-host, same-disk-class measurement, not a production RTO and not a
+failover claim. The draft SLA schedule in `docs/operations/SLA-SCHEDULE.md`
+proposes 99.9% monthly availability for a signed enterprise agreement; it is
+not in force. Host loss is downtime until the volume is restored elsewhere.
 
-**Status:** Gap (no SLA); Partial (backup targets documented, not measured)
+**Status:** Gap (no signed SLA); Partial (single-host RTO/RPO measured)
 
 **Evidence:** `docs/KNOWN-LIMITS.md` "Performance";
 `docs/operations/BACKUP-RESTORE-DRILL.md` "RPO / RTO targets", "Honest gaps";
+`docs/operations/RTO-RPO-DRILL.md`; `docs/operations/SLA-SCHEDULE.md`;
 `docs/operations/SLO.md`; `docs/security/QUESTIONNAIRE.md` row 23.
 
 ### Q8.4 — What crash recovery exists for durable runs?
@@ -890,8 +932,7 @@ tagged release commit, and forks/unofficial mirrors are out of scope.
 `docs/security/OVERVIEW.md` §10.
 
 ### Q10.2 — What response targets and safe-harbour wording are published?
-**Answer.** Acknowledgement within 48 hours of receipt and a remediation
-status update within 14 days. Patch, CVE and CSAF publication have no fixed
+**Answer.** The response targets are acknowledgement within 48 hours and a remediation status update within 14 days. Patch, CVE and CSAF publication have no fixed
 deadline and depend on severity, reproducibility and maintainer capacity. The
 safe-harbour wording is maintainer-intended practice, not legal advice, and
 does not create a contractual SLA, bounty entitlement or advisory obligation.
@@ -935,16 +976,18 @@ wording"; `docs/security/SOC2-GAP.md`; `docs/safety.md` "Limits";
 **Answer.** `SOC2-GAP.md` records current evidence and gaps per family
 (Security CC1–CC7, Availability A1, Confidentiality C1, Processing Integrity
 PI1, Privacy P1–P8). Documented evidence includes pinned release change
-control, OIDC/OAuth/SCIM/RBAC, hashed credential storage, digest-bound
+control, OIDC/OAuth/SAML/SCIM/RBAC, hashed credential storage, digest-bound
 approvals, the fail-closed WASM gate, offline-verifiable signed receipts,
 persistent failed-login and approval step-up lockout, high-risk approval
 session step-up, scan evidence ingest and an advisory register. Documented
-gaps include missing WebAuthn/SAML, SSO-enforced MFA, session-anomaly
+gaps include missing WebAuthn passkey sign-in, SSO-enforced MFA, session-anomaly
 detection and an account-unlock UI (the API-level admin unlock for workspace
 members exists; no UI), pattern-based gate without an independent
 assessment, no HA, application-level encryption absent for DB/volume/backups,
-limited secret masking, no per-tenant keys or cryptographic erasure, no
-automatic retention for most tables, no workspace delete endpoint, no
+limited secret masking, no per-tenant keys or cryptographic erasure, a
+retention sweep that covers expired and terminal operational rows but not
+traces, evidence bundles, scans, run records, audit chains, billing orders,
+pilot records, users or policies, no workspace delete endpoint, no
 DPA/sub-processor list for a hosted service in-tree, no privacy notice beyond
 telemetry, no data-subject request workflow, and no legal hold or deletion
 audit log.
@@ -979,16 +1022,26 @@ an incident": read the pilot metrics endpoint, export the stage audit for the
 day, read the event sink around the same instant, stop the service and restore
 the newest verified backup if the database is damaged (comparing printed audit
 length), and record the backup file, restore output and metrics snapshots in an
-incident note. `docs/support.md` and the private disclosure route (§10) are the
-contact paths. There is no formal company-wide incident-response plan, named
-roles/SLAs, status-page SLA or on-call commitment in this tree; for a
-self-hosted deployment the operator owns detection and escalation.
+incident note. `docs/operations/INCIDENT-RESPONSE-COMMS.md` adds the
+company-wide plan: Sev1–Sev4 mapping, roles, first 15 minutes, evidence
+preservation, communication cadence, customer templates, privacy escalation,
+post-incident review and a tabletop/game-day record.
+`docs/operations/SLA-SCHEDULE.md` is a draft schedule for a signed enterprise
+agreement (not in force), `docs/operations/STATUS-PAGE.md` documents the
+static status-page generator, `docs/operations/ONCALL-ROTA.md` and
+`ops/oncall-rota.template.yaml` are the rota procedure and template, and
+`docs/operations/RTO-RPO-DRILL.md` records the measured single-host
+kill/restore numbers. There is no signed SLA, hosted status page, staffed 24x7
+rota or named second engineer yet; for a self-hosted deployment the operator
+owns detection and escalation.
 
 **Status:** Partial
 
 **Evidence:** `docs/pilot-operations.md` §7; `docs/support.md`;
-`SECURITY.md` §1; `docs/security/SOC2-GAP.md` §2, §6;
-`docs/security/QUESTIONNAIRE.md` row 16.
+`docs/operations/INCIDENT-RESPONSE-COMMS.md`; `docs/operations/SLA-SCHEDULE.md`;
+`docs/operations/STATUS-PAGE.md`; `docs/operations/ONCALL-ROTA.md`;
+`docs/operations/RTO-RPO-DRILL.md`; `SECURITY.md` §1;
+`docs/security/SOC2-GAP.md` §2, §6; `docs/security/QUESTIONNAIRE.md` row 16.
 
 ### Q12.2 — How do control-plane backup and restore work?
 **Answer.** `scripts/backup-control-plane.mjs` takes a consistent SQLite
@@ -1114,8 +1167,14 @@ failure also downgrades allow/ask to deny (`guard.audit_unavailable`). A
 TypeScript process crash can leave a stale ledger lock that fails closed until
 an operator confirms no writer is active and removes it. Audit coverage is
 limited to instrumented Dirgha paths; direct OS actions and third-party
-behaviour are not recorded. Most control-plane tables have no automatic
-retention/purge, and there is no built-in deletion-audit log.
+behaviour are not recorded. A scheduled retention sweep covers expired
+approvals, rotated audit exports, closed rate-limit windows, elapsed lockouts,
+dead sessions/invites/share tokens, expired single-use rows, terminal
+operational rows, terminal contact submissions, billing webhook dedupe rows,
+the event replay stream and the cost ledger; traces, evidence bundles, scans,
+run records, audit chains, billing orders, pilot records, users and policies
+have no automatic retention/purge, and there is no built-in deletion-audit
+log.
 
 **Status:** Partial
 

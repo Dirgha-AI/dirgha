@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { initI18n } from "../../app/i18n";
+import { initI18n, __setLocaleForTests } from "../../app/i18n";
 import {
   EnterpriseError,
   type ActivitySnapshot,
@@ -188,6 +188,67 @@ describe("EnterpriseSurfacesPage", () => {
     expect(screen.getByText("1 valid · 1 invalid · 2 shown")).toBeTruthy();
   });
 
+  it("keeps Refresh focused and prevents duplicate reads while a real request is pending", async () => {
+    let finishRefresh!: () => void;
+    const identityRead = vi.fn<EnterpriseClient["identity"]>()
+      .mockResolvedValue(identity);
+    renderPage(makeClient({ identity: identityRead }));
+    expect(await screen.findByText("owner@example.com")).toBeTruthy();
+    // The page and its Identity view each perform their own initial read.
+    await waitFor(() => expect(identityRead).toHaveBeenCalledTimes(2));
+    identityRead.mockImplementationOnce(() => new Promise((resolve) => {
+      finishRefresh = () => resolve(identity);
+    }));
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    refresh.focus();
+    fireEvent.click(refresh);
+    await waitFor(() => expect(identityRead).toHaveBeenCalledTimes(3));
+    const pending = screen.getByRole("button", { name: "Refreshing…" });
+    expect(pending).toBe(refresh);
+    expect(pending).toHaveProperty("disabled", false);
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(refresh);
+    fireEvent.click(pending, { detail: 0 });
+    expect(identityRead).toHaveBeenCalledTimes(3);
+    finishRefresh();
+    await screen.findByRole("button", { name: "Refresh" });
+    expect(document.activeElement).toBe(refresh);
+  });
+
+  it("localizes provider availability without changing identifiers or account data", async () => {
+    await __setLocaleForTests("zh-CN");
+    try {
+      renderPage(makeClient());
+      expect(await screen.findByText("密码: 已提供")).toBeTruthy();
+      expect(screen.getByText("GitHub: 已提供")).toBeTruthy();
+      expect(screen.getByText("Google: 未提供")).toBeTruthy();
+      expect(screen.getByText("SSO (OIDC): 已提供")).toBeTruthy();
+      expect(screen.getByText("owner@example.com")).toBeTruthy();
+    } finally {
+      await __setLocaleForTests("en");
+    }
+  });
+
+  it("presents a cached authorization failure without a transport retry", async () => {
+    const policies = vi
+      .fn<EnterpriseClient["policies"]>()
+      .mockResolvedValueOnce({ policies: [] })
+      .mockRejectedValueOnce(new EnterpriseError("forbidden", "This role cannot read policies."));
+    renderPage(makeClient({ policies }));
+    expect(await screen.findByText("owner@example.com")).toBeTruthy();
+    openTab("Policy");
+    expect(await screen.findByText("0 signed · 0 draft · 0 tool rules")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByRole("heading", { name: "Permission required" })).toBeTruthy();
+    expect(within(alert).getByText(/last successful response is retained below/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByTestId("enterprise-stale")).toBeNull();
+    expect(screen.getByText("0 signed · 0 draft · 0 tool rules")).toBeTruthy();
+    expect(policies).toHaveBeenCalledTimes(2);
+  });
+
   it("says explicitly when pending invites are not readable for this role", async () => {
     renderPage(makeClient({ members: vi.fn(async () => ({ ...members, invites: null, seats: null })) }));
     openTab("Members");
@@ -200,7 +261,7 @@ describe("EnterpriseSurfacesPage", () => {
     render(<EnterpriseSurfacesPage client={null} workspaceId="wsp_1" />);
     const notice = await screen.findByTestId("enterprise-offline");
     expect(within(notice).getByText(/no control-plane connection/)).toBeTruthy();
-    expect(within(notice).getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(within(notice).getByRole("button", { name: "Try again" })).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
   });
 
@@ -228,7 +289,7 @@ describe("EnterpriseSurfacesPage", () => {
       renderPage(offline(method));
       openTab(name);
       const notice = await screen.findByTestId("enterprise-offline");
-      expect(within(notice).getByRole("button", { name: "Retry" })).toBeTruthy();
+      expect(within(notice).getByRole("button", { name: "Try again" })).toBeTruthy();
       expect(within(notice).getByText(/did not answer/)).toBeTruthy();
       expect(screen.queryByRole("table")).toBeNull();
     },
@@ -252,7 +313,7 @@ describe("EnterpriseSurfacesPage", () => {
     openTab(name);
     const notice = await screen.findByTestId("enterprise-offline");
     fail = false;
-    fireEvent.click(within(notice).getByRole("button", { name: "Retry" }));
+    fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.queryByTestId("enterprise-offline")).toBeNull());
     expect(screen.queryAllByRole("table").length).toBeGreaterThan(0);
   });
@@ -278,6 +339,22 @@ describe("EnterpriseSurfacesPage", () => {
     fireEvent.click(within(stale).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByTestId("enterprise-stale")).toBeNull());
     expect(screen.getByText("owner@example.com")).toBeTruthy();
+  });
+
+  it.each([
+    ["unauthorized", 401],
+    ["forbidden", 403],
+  ] as const)("presents typed %s failures as permission recovery without retry", async (kind, status) => {
+    renderPage(makeClient({
+      identity: vi.fn(async () => {
+        throw new EnterpriseError(kind, "The workspace role cannot read this surface.", status);
+      }),
+    }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.dataset.kind).toBe("permission");
+    expect(within(alert).getByText(/workspace administrator/)).toBeTruthy();
+    expect(within(alert).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(within(alert).getByText("The workspace role cannot read this surface.")).toBeTruthy();
   });
 
   it("moves the selected tab with the arrow, Home and End keys", async () => {

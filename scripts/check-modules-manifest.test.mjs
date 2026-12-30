@@ -93,7 +93,7 @@ function assertValid(manifest, root, extra = ["--no-docs"]) {
 test("the repository manifest passes the gate", () => {
   const result = runScript();
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /modules manifest ok: 12 module\(s\)/);
+  assert.match(result.stdout, /modules manifest ok: 13 module\(s\)/);
 });
 
 test("a valid fixture manifest passes and --json reports ok", (t) => {

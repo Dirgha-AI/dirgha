@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 
 import type { Approval, ApprovalDecision } from "../../generated/app-server";
 import type { PlanGateDecision } from "../plan/planReview.logic";
+import { readKernelGate } from "../governance/verdict";
 import { approvalCategoryLabel } from "./itemPresentation";
 import { approvalState, canRespond } from "./approvalState";
 import styles from "./ApprovalCard.module.css";
@@ -23,6 +24,27 @@ interface ApprovalCardProps {
    * only a deny can be sent: an unapproved plan can never authorize a write.
    */
   planGate?: PlanGateDecision | null;
+  /** Kernel gate verdict from `gate/check`, or its kernel_unavailable error. */
+  kernelGate?: unknown;
+}
+
+function kernelGateLabel(
+  decision: "allow" | "deny" | "escalate" | "kernel_unavailable",
+  t: (key: string, defaultValue: string) => string,
+): string {
+  switch (decision) {
+    case "allow":
+      return t("approval.kernelGate.allow", "Kernel gate: allow");
+    case "deny":
+      return t("approval.kernelGate.deny", "Kernel gate: deny");
+    case "escalate":
+      return t("approval.kernelGate.escalate", "Kernel gate: escalate");
+    default:
+      return t(
+        "approval.kernelGate.unavailable",
+        "Kernel gate unavailable (kernel_unavailable)",
+      );
+  }
 }
 
 function requestDetail(approval: Approval, t: (key: string, defaultValue: string, options?: Record<string, string>) => string): string {
@@ -104,11 +126,21 @@ function outcomeLabel(
   }
 }
 
-export function ApprovalCard({ approval, busy, onRespond, planGate = null }: ApprovalCardProps) {
+export function ApprovalCard({
+  approval,
+  busy,
+  onRespond,
+  planGate = null,
+  kernelGate = null,
+}: ApprovalCardProps) {
   const { t } = useTranslation();
   const argumentsPreview = requestArguments(approval);
   const state = approvalState(approval.status);
   const gated = planGate !== null && planGate.action !== "allow";
+  const requestRecord = approval.request as Record<string, unknown>;
+  const gate = readKernelGate(
+    kernelGate ?? requestRecord.kernelGate ?? requestRecord.gate,
+  );
   const respond = (decision: ApprovalDecision) => {
     // Fail closed even if a click slips past the disabled buttons.
     if (gated && decision !== "denied") return;
@@ -142,6 +174,16 @@ export function ApprovalCard({ approval, busy, onRespond, planGate = null }: App
               "approval.planGate",
               "The plan must be approved before this call can run.",
             )}
+        </p>
+      ) : null}
+      {gate ? (
+        <p
+          className={styles.kernelGate}
+          data-kernel-gate={gate.decision}
+          role="status"
+        >
+          {kernelGateLabel(gate.decision, t)}
+          {gate.reason ? `: ${gate.reason}` : ""}
         </p>
       ) : null}
       {state.status === "pending" ? (

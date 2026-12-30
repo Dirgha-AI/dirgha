@@ -109,6 +109,31 @@ export class FakeShellRuntime implements ClientRuntime {
       }
       case "settings/read":
         return { settings: this.settingsState } as MethodResults[M];
+      case "provider/list":
+        return {
+          connections: this.settingsState.providers.map((provider) => ({
+            id: provider.id ?? provider.name,
+            label: provider.label,
+            providerName: provider.name,
+            adapter: "openai_compat",
+            apiBase: provider.apiBase,
+            apiKeyEnv: null,
+            modelCatalog: "auto",
+            manualModels: [],
+            manualModelEntries: [],
+            configured: provider.configured,
+            credentialSource:
+              provider.credentialSource === "config"
+                ? "credential_store"
+                : provider.credentialSource,
+            local: provider.local,
+            enabled: true,
+            explicit: false,
+          })),
+          templates: [],
+          configPath: this.settingsState.configPath,
+          credentialPath: "/tmp/dirgha-desktop-e2e-credentials.json",
+        } as unknown as MethodResults[M];
       case "settings/update":
         return { settings: this.settingsState } as MethodResults[M];
       case "diagnostics/read":
@@ -122,6 +147,16 @@ export class FakeShellRuntime implements ClientRuntime {
           configPath: "/tmp/dirgha-cli-config.json",
           hint: null,
           warning: null,
+        } as MethodResults[M];
+      case "marketplace/status":
+        return {
+          configured: false,
+          baseUrl: null,
+          reachable: false,
+          simulation: false,
+          checkedAt: "2026-12-26T00:00:00Z",
+          serviceVersion: null,
+          message: "The marketplace service is not configured in this test runtime.",
         } as MethodResults[M];
       case "savvy/set-enabled": {
         const request = params as MethodParams["savvy/set-enabled"];

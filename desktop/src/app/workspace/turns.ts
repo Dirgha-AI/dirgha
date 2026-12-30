@@ -96,7 +96,9 @@ export function retryTurnOperation(
     if (!turn || turn.threadId !== dependencies.selectedThreadId) return;
     const snapshot = await dependencies.runtime.request("turn/retry", {
       turnId,
-      useCurrentSelection: false,
+      // Resolve the Session's current selection so a provider or model
+      // configured after the failure is used instead of the frozen profile.
+      useCurrentSelection: true,
     });
     dependencies.dispatch({ type: "snapshot", snapshot });
   });

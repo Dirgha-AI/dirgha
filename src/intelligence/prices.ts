@@ -17,10 +17,18 @@ export interface PricePoint {
   supportsTools?: boolean;
   /** True if the model surfaces a separate "thinking" / reasoning channel. */
   supportsThinking?: boolean;
+  /** True if the model accepts image input. Absent means not known to. */
+  supportsVision?: boolean;
   /** Free-text family for grouping in the picker (`gpt`, `claude`, `kimi`, …). */
   family?: string;
   /** True when prices are estimates, not confirmed from the provider. */
   estimated?: boolean;
+  /**
+   * True when the provider no longer offers this model (verified against the
+   * live catalogue). Kept for cost history and alias compatibility; selection
+   * surfaces mark it unavailable.
+   */
+  retired?: boolean;
 }
 
 // Refreshed 2026-04-25 against the live OpenRouter registry. Models that
@@ -482,6 +490,7 @@ export const PRICES: PricePoint[] = [
     model: "qwen/qwen3-vl-235b-a22b-instruct",
     inputPerM: 0.2,
     outputPerM: 0.88,
+    supportsVision: true,
   },
 
   // OpenRouter — Tencent
@@ -524,21 +533,67 @@ export const PRICES: PricePoint[] = [
     outputPerM: 0.4,
   },
 
-  // OpenRouter — Free tier (2026-04-28 refresh — top-of-list per OR registry)
+  // OpenRouter — Free tier (verified live against /api/v1/models 2026-12-27)
+  {
+    provider: "openrouter",
+    model: "nvidia/nemotron-3.5-lightning:free",
+    inputPerM: 0,
+    outputPerM: 0,
+    contextWindow: 1_000_000,
+    maxOutput: 65_536,
+    supportsTools: true,
+    family: "nemotron",
+  },
   {
     provider: "openrouter",
     model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     inputPerM: 0,
     outputPerM: 0,
+    contextWindow: 256_000,
+    maxOutput: 65_536,
+    supportsTools: true,
     supportsThinking: true,
     family: "nemotron",
   },
+  {
+    provider: "openrouter",
+    model: "z-ai/glm-5.3:free",
+    inputPerM: 0,
+    outputPerM: 0,
+    contextWindow: 1_048_576,
+    supportsTools: true,
+    family: "glm",
+  },
+  {
+    provider: "openrouter",
+    model: "google/gemma-4-31b-it:free",
+    inputPerM: 0,
+    outputPerM: 0,
+    contextWindow: 262_144,
+    maxOutput: 32_768,
+    supportsTools: true,
+    family: "gemini",
+  },
+  {
+    provider: "openrouter",
+    model: "google/gemma-4-26b-a4b-it:free",
+    inputPerM: 0,
+    outputPerM: 0,
+    contextWindow: 262_144,
+    maxOutput: 32_768,
+    supportsTools: true,
+    family: "gemini",
+  },
+  // Retired free models: no longer offered by OpenRouter (404 on
+  // 2026-12-27). Kept for cost history and alias compatibility; marked
+  // unavailable by `dirgha models list` / `models info`.
   {
     provider: "openrouter",
     model: "poolside/laguna-xs.2:free",
     inputPerM: 0,
     outputPerM: 0,
     family: "poolside",
+    retired: true,
   },
   {
     provider: "openrouter",
@@ -546,48 +601,42 @@ export const PRICES: PricePoint[] = [
     inputPerM: 0,
     outputPerM: 0,
     family: "poolside",
+    retired: true,
   },
   {
     provider: "openrouter",
     model: "inclusionai/ring-2.6-1t:free",
     inputPerM: 0,
     outputPerM: 0,
+    retired: true,
   },
   {
     provider: "openrouter",
     model: "inclusionai/ling-2.6-flash:free",
     inputPerM: 0,
     outputPerM: 0,
+    retired: true,
   },
   {
     provider: "openrouter",
     model: "minimax/minimax-m2.5:free",
     inputPerM: 0,
     outputPerM: 0,
+    retired: true,
   },
   {
     provider: "openrouter",
     model: "qwen/qwen3-coder:free",
     inputPerM: 0,
     outputPerM: 0,
+    retired: true,
   },
   {
     provider: "openrouter",
     model: "z-ai/glm-4.5-air:free",
     inputPerM: 0,
     outputPerM: 0,
-  },
-  {
-    provider: "openrouter",
-    model: "google/gemma-4-31b-it:free",
-    inputPerM: 0,
-    outputPerM: 0,
-  },
-  {
-    provider: "openrouter",
-    model: "google/gemma-4-26b-a4b-it:free",
-    inputPerM: 0,
-    outputPerM: 0,
+    retired: true,
   },
 
   // ─────────────────────────────────────────────────────────────────
@@ -660,6 +709,7 @@ export const PRICES: PricePoint[] = [
     inputPerM: 2.5,
     outputPerM: 10,
     contextWindow: 256_000,
+    supportsVision: true,
     family: "cohere",
   },
   {
@@ -907,7 +957,17 @@ export function findPrice(
   provider: string,
   model: string,
 ): PricePoint | undefined {
-  return PRICES.find((p) => p.provider === provider && p.model === model);
+  const exact = PRICES.find((p) => p.provider === provider && p.model === model);
+  if (exact) return exact;
+  // Routed ids carry a provider prefix (`openrouter/deepseek/...`,
+  // `deepseek/deepseek-v4-flash`). Retry without the first segment so a
+  // prefixed id prices against the catalogue entry it routes to.
+  const slash = model.indexOf("/");
+  if (slash > 0) {
+    const bare = model.slice(slash + 1);
+    return PRICES.find((p) => p.provider === provider && p.model === bare);
+  }
+  return undefined;
 }
 
 /**
@@ -1046,6 +1106,11 @@ const CONTEXT_WINDOWS: Record<string, number> = {
   "z-ai/glm-4.7": 128_000,
   "z-ai/glm-4.7-flash": 32_000,
   // OpenRouter — free
+  "nvidia/nemotron-3.5-lightning:free": 1_000_000,
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": 256_000,
+  "z-ai/glm-5.3:free": 1_048_576,
+  "google/gemma-4-31b-it:free": 262_144,
+  "google/gemma-4-26b-a4b-it:free": 262_144,
   "inclusionai/ring-2.6-1t:free": 1_000_000,
   "minimax/minimax-m2.5:free": 200_000,
   "qwen/qwen3-coder:free": 32_000,
@@ -1061,8 +1126,34 @@ export function contextWindowFor(modelId: string): number {
   );
 }
 
+export function findMaxOutput(modelId: string): number | undefined {
+  const hit = PRICES.find((p) => p.model === modelId);
+  return hit?.maxOutput;
+}
+
+/**
+ * Output-token capability for a model id: the models.dev cache first, then
+ * the price catalogue's `maxOutput`, then DEFAULT_MAX_OUTPUT (8192) when the
+ * model is unknown.
+ */
 export function maxOutputFor(modelId: string): number {
-  return getMaxOutputSync(modelId) ?? DEFAULT_MAX_OUTPUT;
+  return getMaxOutputSync(modelId) ?? findMaxOutput(modelId) ?? DEFAULT_MAX_OUTPUT;
+}
+
+/**
+ * Compaction budget for a model id: its context window and output-token
+ * capability. Callers building a compaction transform should spread this so
+ * the reserve is derived from the model's real output budget (with the
+ * documented DEFAULT_MAX_OUTPUT fallback when unknown) instead of zero.
+ */
+export function compactionBudgetFor(modelId: string): {
+  contextWindow: number;
+  maxOutputTokens: number;
+} {
+  return {
+    contextWindow: contextWindowFor(modelId),
+    maxOutputTokens: maxOutputFor(modelId),
+  };
 }
 
 /**
@@ -1089,7 +1180,7 @@ const MODEL_FAILOVERS: Record<string, string> = {
   "deepseek-ai/deepseek-v4-pro": "deepseek-ai/deepseek-v4-flash",
   // NIM → OpenRouter mirror (transient failure fallback)
   "qwen/qwen3-next-80b-a3b-instruct": "qwen/qwen3-235b-a22b-thinking-2507",
-  "meta/llama-3.3-70b-instruct": "qwen/qwen3-coder:free",
+  "meta/llama-3.3-70b-instruct": "nvidia/nemotron-3.5-lightning:free",
   // Anthropic-native → OpenRouter mirror (no key needed if OR set)
   "claude-opus-4-7": "anthropic/claude-opus-4-7",
   "claude-sonnet-4-6": "anthropic/claude-sonnet-4-6",
@@ -1166,10 +1257,11 @@ const MODEL_ALIASES: Record<string, string> = {
   deepseek: "deepseek-ai/deepseek-v4-pro",
   "deepseek-pro": "deepseek-ai/deepseek-v4-pro",
   "deepseek-flash": "deepseek-ai/deepseek-v4-flash",
-  // OpenRouter free tier
-  ling: "inclusionai/ring-2.6-1t:free",
-  ring: "inclusionai/ring-2.6-1t:free",
-  hy3: "inclusionai/ring-2.6-1t:free",
+  // OpenRouter free tier — the 2026-04 ring/ling/hy3 models were retired;
+  // the aliases point at the verified live free model.
+  ling: "nvidia/nemotron-3.5-lightning:free",
+  ring: "nvidia/nemotron-3.5-lightning:free",
+  hy3: "nvidia/nemotron-3.5-lightning:free",
 };
 
 export function resolveModelAlias(input: string): string {

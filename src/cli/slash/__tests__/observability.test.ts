@@ -153,4 +153,20 @@ describe('/status', () => {
     expect(out).toContain('tokens)');
     expect(out).toContain('uptime');
   });
+
+  it('renders one actionable line when the provider key is missing instead of throwing', async () => {
+    const session = fakeSession('session-a', usageEntries());
+    const ctx = ctxFor(session, fakeStore(new Map()));
+    ctx.getProvider = () => {
+      throw new Error(
+        'DEEPSEEK_API_KEY is required. Set it via one of: (1) export DEEPSEEK_API_KEY=sk-... in your shell.',
+      );
+    };
+    const out = await statusCommand.execute([], ctx);
+    expect(out).toContain('Dirgha runtime status');
+    expect(out).toContain('unavailable');
+    expect(out).toContain('DEEPSEEK_API_KEY is required');
+    expect(out).not.toContain('at ProviderRegistry');
+    expect(out).not.toContain('file://');
+  });
 });

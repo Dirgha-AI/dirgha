@@ -11,11 +11,14 @@
   sealed evaluate.py, program_0 + broken_program → `conformance` must pass.
 - Run: `science-kit run <task> --key-file <exported HMAC key>` (P0 driver) or
   loop via tools (autonomous_run / run_h2o_pack / run_sakana_proof).
-- Verify anyone's run: `science-kit verify <run_dir>` (chain) or
-  `--pub-key-file <pubkey.pem>` (Ed25519). No network needed.
+- Verify anyone's run: `science-kit verify <run_dir> --task-dir <task>
+  --pub-key-file <trust-root-pubkey.pem>` (Ed25519) or `--key-file` (HMAC dev).
+  Add `--task-dir` to re-hash the seal; evidence digests are always re-hashed.
+  No network needed.
 - Keys: dev keys live in gitignored `.tmp-test/`; production keys never enter
-  the repo (receipts carry signatures only). Rotate by generating a new
-  pair; old envelopes remain verifiable with their embedded pubkey copies.
+  the repo (receipts carry signatures only). Rotate by generating a new pair;
+  distribute the trust-root pubkey out of band, never from inside a run dir.
+  MCP verify reads `SCIENCE_PUBKEY_FILE`; the inspector takes `--pubkey`.
 
 ## Troubleshooting
 - `conformance failed: broken_program did not fail` → evaluator cannot

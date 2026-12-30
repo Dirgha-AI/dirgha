@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dirgha.ai/schema/receipt.schema.json",
+  "title": "Dirgha canonical receipt v1",
+  "description": "One signed receipt envelope shared by core run records, lab attestations and ContextDesk evidence receipts. The signature covers canonical JSON of every member except signature.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "kind",
+    "key_id",
+    "algorithm",
+    "payload",
+    "payload_sha256",
+    "issued_at",
+    "nonce",
+    "signature"
+  ],
+  "properties": {
+    "schema": { "const": "dirgha.receipt/v1" },
+    "kind": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9._-]*$"
+    },
+    "key_id": { "type": "string", "minLength": 1 },
+    "algorithm": { "const": "Ed25519" },
+    "payload": { "type": "object" },
+    "payload_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "issued_at": { "type": "string", "minLength": 1 },
+    "nonce": { "type": "string", "minLength": 16 },
+    "signature": {
+      "type": "string",
+      "minLength": 88,
+      "maxLength": 88,
+      "pattern": "^[A-Za-z0-9+/]{86}==$"
+    }
+  }
+}

@@ -1,5 +1,7 @@
 # Architecture
 
+<!-- evidence: desktop/src/rpc/contract-inventory.test.ts -->
+
 Dirgha is a local-first execution harness for coding agents and physical-AI
 workflows: one governed action path — provider call, tool call, policy verdict,
 approval, receipt — reachable from five surfaces that share the same policy
@@ -76,13 +78,15 @@ types in the `dirgha-web` console's `controlPlaneContract.ts`. Contract deltas a
 additive and pasted into that file; no existing request or response shape is
 changed in place.
 
-**The caveat.** The desktop schema *source* is not in this tree. The generated
-`app-server.ts` is checked in, but there is no generator, no codegen script and
-no JSON Schema to regenerate it from, so a method can drift between the schema
-and the implementation with nothing failing. `docs/KNOWN-LIMITS.md` records the
-consequence: the contract defines 111 RPC methods, 4 of 16 sampled methods are
-implemented in the desktop server, and unimplemented states are labelled in the
-UI rather than filled with plausible data. Treat this as a gap, not a design.
+**The caveat.** The desktop schema is committed at
+`protocol/app-server.schema.json`, and `desktop/src/generated/app-server.ts` is
+generated from it by `desktop/scripts/generate-protocol.mjs`, guarded
+byte-for-byte by `npm run protocol:check` in CI. `docs/PROTOCOL.md` records the
+measured inventory (2026-12-26): 136 declared methods, 94 called by the
+desktop, 106 implemented in the app server, 0 delegated to the upstream
+dispatcher and 0 called methods without an implementation. The drift guards are
+`protocol:check`, `desktop/src/rpc/contract-inventory.test.ts` and
+`app_server/inventory_methods.py --check`.
 
 ## Data and evidence
 
@@ -106,6 +110,16 @@ UI rather than filled with plausible data. Treat this as a gap, not a design.
   states exactly what the gateway ledger, the Rust host receipt and the policy
   trace each emit, and that their verdict vocabularies and key encodings differ.
   They are not interchangeable, and no proof transfers between them.
+- **Desktop tool receipts.** The real desktop app-server evaluates every tool
+  call through the bundled `dirgha-native-host` gate before the permission
+  engine and attaches a canonical `dirgha.decision-receipt/1` record to the
+  tool item (`verdict`, `decision`, `receipt`, `receiptHash`, `gate`,
+  `approval`). The receipt is unsigned (`signature: null`, `issuer: null`) and
+  carries the kernel's signed audit entry in `policy.auditEntry`; the UI shows
+  `ALLOW · recorded sha256:…`. A missing kernel, kernel error, missing audit
+  entry or invalid audit chain fails closed with `UNMEASURABLE` and no receipt.
+  The native e2e stub's `dirgha.native-e2e-receipt/1` remains simulated test
+  evidence, not a production receipt.
 
 A valid signature proves integrity and authorship. It does not prove that a
 decision was wise, and Dirgha is not the auditor — it produces evidence an
@@ -117,16 +131,18 @@ auditor can check offline.
 |---|---|---|
 | Local single host | The default. CLI, TUI, desktop and control plane on one machine, state in `~/.dirgha` and one SQLite file | The only supported shape for the pilot scope |
 | Container image | `deploy/Dockerfile`: pinned distroless Node 22, uid `65532`, one writable volume at `/data`, read-only root; `DIRGHA_REQUIRE_DEPLOY_ENV=1` exits `78` naming a missing variable instead of failing on the first request | One container, one writer |
-| Helm | `deploy/helm/dirgha`: non-root, read-only root, capabilities dropped, probes on `/api/health`, NetworkPolicy, org policy lock mountable at `/etc/dirgha/policy.json` | Default `replicaCount: 1` |
+| Helm | `deploy/helm/dirgha`: non-root, read-only root, capabilities dropped, probes on `/api/health`, NetworkPolicy, org policy lock mountable at `/etc/dirgha/policy.json` | One replica on SQLite; `replicaCount > 1`, `database.type: postgres` and `hpa.maxReplicas > 1` are rejected at render time |
 | Cloud templates | `deploy/aws`, `deploy/azure`, `deploy/gcp` — the same image digest in all three, secret store and durable volume supplied per platform | One task or one Cloud Run instance (`maxScale: 1`) |
 
 **There is no HA claim.** `docs/KNOWN-LIMITS.md` states it plainly: one host, no
-failover claim, no multi-tenant isolation proof beyond local tests. The Helm
-enterprise overlay ships `replicaCount: 3` and a Postgres DSN reference, but the
-server's store is SQLite through `node:sqlite` and the code has no Postgres
-driver, so reading that overlay as a high-availability deployment would be
-reading it wrong. Multiple writers against one SQLite file is a corruption
-path, not a scale-out plan; anything larger needs a design pass first.
+failover claim, no multi-tenant isolation proof beyond local tests. The server's
+store is SQLite through `node:sqlite` and the code has no Postgres driver. The
+Helm chart runs one replica and rejects `replicaCount > 1`, `database.type:
+postgres` and `hpa.maxReplicas > 1` at render time; the enterprise overlay is a
+non-HA overlay (OIDC/SCIM secret references, stricter egress, ServiceMonitor,
+org policy lock). Multiple writers against one SQLite file is a corruption
+path, not a scale-out plan; anything larger needs the Postgres HA design
+(`docs/design/store-ha-design.md`, proposed and not implemented).
 
 ## Where to change what
 

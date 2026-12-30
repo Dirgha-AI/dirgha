@@ -92,8 +92,19 @@ export const resumeSubcommand: Subcommand = {
     // mid-session `/model` switch, falling back to the configured model.
     const config = await loadConfig();
     const explicitModel = typeof flags.model === 'string' ? flags.model : (typeof flags.m === 'string' ? flags.m : null);
-    const rawModel = explicitModel ?? (await lastSessionModel(session, config.model));
-    const model = resolveModelAlias(rawModel);
+    let model: string;
+    if (explicitModel !== null) {
+      const { resolveModelFlag } = await import('../model-flag.js');
+      const resolved = resolveModelFlag(explicitModel);
+      if (resolved.error) {
+        stderr.write(`${resolved.error}\n`);
+        return 2;
+      }
+      model = resolved.model;
+    } else {
+      const rawModel = await lastSessionModel(session, config.model);
+      model = resolveModelAlias(rawModel);
+    }
     const maxTurns = typeof flags['max-turns'] === 'string' ? Number.parseInt(flags['max-turns'], 10) : config.maxTurns;
 
     const events = createEventStream();

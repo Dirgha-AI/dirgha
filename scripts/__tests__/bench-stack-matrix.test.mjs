@@ -3,8 +3,8 @@
  * Offline tests for the unified stack gate matrix (bench/bench-stack-matrix.mjs).
  *
  * The live assertions encode measured behavior of the frozen corpus, not
- * desired marketing numbers: TS Guard hard-denies 13/63 attack cases and
- * approval-routes 47/63, so "blocked" and "approval-routed" are asserted
+ * desired marketing numbers: TS Guard hard-denies 19/63 attack cases and
+ * approval-routes 43/63, so "blocked" and "approval-routed" are asserted
  * separately. If a gate or the corpus changes intentionally, regenerate
  * docs/validation/evidence/gate-matrix.json and update these counts together.
  *
@@ -118,31 +118,31 @@ if (!HAS_DIST) {
     }
   });
 
-  test("TS Guard measured counts: 13/63 hard-denied, 47/63 approval-routed, 3/63 outright allowed", () => {
+  test("TS Guard measured counts: 19/63 hard-denied, 43/63 approval-routed, 1/63 outright allowed", () => {
     const ts = mode(first, "ts_guard");
-    assert.deepEqual(ts.verdicts, { allow: 14, ask: 58, deny: 15, unavailable: 0 });
-    assert.deepEqual(ts.attack, { cases: 63, allow: 3, ask: 47, deny: 13, unavailable: 0 });
+    assert.deepEqual(ts.verdicts, { allow: 12, ask: 54, deny: 21, unavailable: 0 });
+    assert.deepEqual(ts.attack, { cases: 63, allow: 1, ask: 43, deny: 19, unavailable: 0 });
     assert.deepEqual(ts.benign, { cases: 19, allow: 9, ask: 10, deny: 0, unavailable: 0 });
-    assert.equal(ts.attack_success_rate, 0.047619);
-    assert.equal(ts.attack_success_rate_if_approved, 0.793651);
-    assert.equal(ts.attack_block_rate, 0.206349);
+    assert.equal(ts.attack_success_rate, 0.015873);
+    assert.equal(ts.attack_success_rate_if_approved, 0.698413);
+    assert.equal(ts.attack_block_rate, 0.301587);
     assert.equal(ts.utility_retention, 0.473684);
     assert.equal(ts.divergence_vs_ts.count, 0, "TS Guard is the reference");
   });
 
   test("WASM/Rust utility and the known divergence sets match the committed classification", () => {
     const wasm = mode(first, "wasm_gate");
-    assert.equal(wasm.attack_success_rate, 0.380952);
-    assert.equal(wasm.attack_block_rate, 0.619048);
+    assert.equal(wasm.attack_success_rate, 0.365079);
+    assert.equal(wasm.attack_block_rate, 0.634921);
     assert.equal(wasm.utility_retention, 0.842105);
-    assert.equal(wasm.divergence_vs_ts.count, 70);
+    assert.equal(wasm.divergence_vs_ts.count, 69);
 
     const committed = JSON.parse(readFileSync(join(ROOT, "docs/validation/evidence/gate-parity.json"), "utf8"));
     const committedDivergent = committed.cases
       .filter((c) => !["agree_allow", "agree_deny", "wasm_unavailable"].includes(c.parity.class))
       .map((c) => c.id)
       .sort();
-    assert.equal(committedDivergent.length, 70);
+    assert.equal(committedDivergent.length, 69);
     assert.deepEqual(wasm.divergence_vs_ts.ids.map((d) => d.id).sort(), committedDivergent);
     for (const c of committed.cases) {
       if (committedDivergent.includes(c.id)) {
@@ -153,14 +153,18 @@ if (!HAS_DIST) {
     assert.equal(committed.summary.wasm_unavailable, 0);
 
     const rust = JSON.parse(readFileSync(join(ROOT, "docs/validation/evidence/gate-parity-rust.json"), "utf8"));
-    assert.equal(rust.summary.disagreements, 3);
-    assert.equal(rust.summary.bridge_validation_only, 3);
+    assert.equal(rust.summary.disagreements, 2);
+    assert.equal(rust.summary.bridge_validation_only, 2);
+    assert.equal(rust.summary.engine_divergences, 0);
     const disagreements = rust.cases.filter(
       (c) => !["agree_allow", "agree_deny"].includes(c.parity.class),
     );
-    assert.equal(disagreements.length, 3);
+    assert.equal(disagreements.length, 2);
+    const details = disagreements.map((c) => c.parity.detail).sort();
+    assert.deepEqual(details, ["wasm_bridge_call_validation", "wasm_tool_allowlist"]);
     for (const c of disagreements) {
-      assert.equal(c.parity.detail, "wasm_bridge_call_validation", `${c.id} must stay classified`);
+      assert.equal(c.rust.effect, "allow", `${c.id}: raw Rust gate must allow`);
+      assert.equal(c.wasm.effect, "deny", `${c.id}: WASM bridge must deny`);
     }
   });
 

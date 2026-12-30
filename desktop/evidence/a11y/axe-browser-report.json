@@ -2,12 +2,12 @@
   "schema": "dirgha.desktop.a11y.axe-browser-report/1",
   "generator": "desktop/scripts/a11y-browser-sweep.mjs",
   "axeCoreVersion": "4.14.1",
-  "browserVersion": "160.0.8195.19",
+  "browserVersion": "154.0.8037.57",
   "targets": {
     "webBuild": {
       "path": "desktop/dist",
-      "version": "2.2.8",
-      "buildId": "d77ce2ddfb47d1d3e072",
+      "version": "2.5.0",
+      "buildId": "c2d9d8c16be69040d58e",
       "protocolVersion": "1.0",
       "note": "Built web shell served by vite preview without a backend; renders the real shell with the runtime connection-lost notice and the onboarding/empty state."
     },
@@ -63,6 +63,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 21,
       "incomplete": 4,
       "inapplicable": 42,
@@ -119,13 +120,30 @@
       },
       "seriousOrCritical": 0,
       "violationIds": [],
-      "incompleteIds": [],
+      "incompleteIds": [
+        "color-contrast"
+      ],
+      "semanticIncomplete": 0,
       "passes": 23,
-      "incomplete": 0,
+      "incomplete": 1,
       "inapplicable": 40,
       "horizontalOverflow": false,
       "details": [],
-      "incompleteDetails": [],
+      "incompleteDetails": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "nodes": [
+            {
+              "target": [
+                "._skip_15suu_146"
+              ],
+              "html": "<button class=\"_skip_15suu_146\" type=\"button\">Skip for now</button>",
+              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it's partially obscured by another element"
+            }
+          ]
+        }
+      ],
       "pageErrors": []
     },
     {
@@ -144,6 +162,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 29,
       "incomplete": 11,
       "inapplicable": 34,
@@ -252,6 +271,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 29,
       "incomplete": 17,
       "inapplicable": 34,
@@ -402,6 +422,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 23,
       "incomplete": 4,
       "inapplicable": 40,
@@ -461,8 +482,9 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 30,
-      "incomplete": 13,
+      "incomplete": 12,
       "inapplicable": 33,
       "horizontalOverflow": false,
       "details": [],
@@ -508,9 +530,9 @@
             },
             {
               "target": [
-                "._railGroup_41fg4_130:nth-child(3) > ._railButton_41fg4_150[data-active=\"false\"]:nth-child(4) > ._railLabel_41fg4_178"
+                "._railGroup_k96mp_138:nth-child(3) > ._railButton_k96mp_158[data-active=\"false\"]:nth-child(4) > ._railLabel_k96mp_186"
               ],
-              "html": "<span class=\"_railLabel_41fg4_178\">Keyboard shortcuts</span>",
+              "html": "<span class=\"_railLabel_k96mp_186\">Keyboard shortcuts</span>",
               "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it's partially obscured by another element"
             },
             {
@@ -539,13 +561,6 @@
                 "details[data-verdict=\"unrecorded\"] > summary > ._runStepCopy_1xqsk_366 > strong"
               ],
               "html": "<strong title=\"node scripts/desktop-screenshots.mjs\">node scripts/desktop-screenshots.mjs</strong>",
-              "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
-            },
-            {
-              "target": [
-                "fieldset > label:nth-child(2)"
-              ],
-              "html": "<label><input type=\"checkbox\"> Silence desktop alerts between</label>",
               "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
             },
             {
@@ -583,6 +598,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 32,
       "incomplete": 12,
       "inapplicable": 31,
@@ -630,9 +646,9 @@
             },
             {
               "target": [
-                "._railGroup_41fg4_130:nth-child(3) > ._railButton_41fg4_150[data-active=\"false\"]:nth-child(3) > ._railLabel_41fg4_178"
+                "._railGroup_k96mp_138:nth-child(3) > ._railButton_k96mp_158[data-active=\"false\"]:nth-child(3) > ._railLabel_k96mp_186"
               ],
-              "html": "<span class=\"_railLabel_41fg4_178\">Notifications</span>",
+              "html": "<span class=\"_railLabel_k96mp_186\">Notifications</span>",
               "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it's partially obscured by another element"
             },
             {
@@ -698,6 +714,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 33,
       "incomplete": 15,
       "inapplicable": 30,
@@ -745,23 +762,23 @@
             },
             {
               "target": [
-                "._railGroup_41fg4_130:nth-child(1) > ._railButton_41fg4_150[data-active=\"false\"]:nth-child(2) > ._railLabel_41fg4_178"
+                "._railGroup_k96mp_138:nth-child(1) > ._railButton_k96mp_158[data-active=\"false\"]:nth-child(2) > ._railLabel_k96mp_186"
               ],
-              "html": "<span class=\"_railLabel_41fg4_178\">Instructions</span>",
+              "html": "<span class=\"_railLabel_k96mp_186\">Instructions</span>",
               "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
             },
             {
               "target": [
-                "._railGroup_41fg4_130:nth-child(1) > ._railButton_41fg4_150[data-active=\"false\"]:nth-child(3) > ._railLabel_41fg4_178"
+                "._railGroup_k96mp_138:nth-child(1) > ._railButton_k96mp_158[data-active=\"false\"]:nth-child(3) > ._railLabel_k96mp_186"
               ],
-              "html": "<span class=\"_railLabel_41fg4_178\">Skills</span>",
+              "html": "<span class=\"_railLabel_k96mp_186\">Skills</span>",
               "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
             },
             {
               "target": [
-                "._railGroup_41fg4_130:nth-child(1) > ._railButton_41fg4_150[data-active=\"false\"]:nth-child(4) > ._railLabel_41fg4_178"
+                "._railGroup_k96mp_138:nth-child(1) > ._railButton_k96mp_158[data-active=\"false\"]:nth-child(4) > ._railLabel_k96mp_186"
               ],
-              "html": "<span class=\"_railLabel_41fg4_178\">Plugins</span>",
+              "html": "<span class=\"_railLabel_k96mp_186\">Plugins</span>",
               "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it is overlapped by another element"
             },
             {
@@ -787,7 +804,7 @@
             },
             {
               "target": [
-                "#settings-permissions > ._formGrid_jm8ot_396 > label > select"
+                "#settings-permissions > ._formGrid_18898_396 > label > select"
               ],
               "html": "<select><option value=\"\">Use resolved fallback · Ask</option><option value=\"ask\">Ask</option><option value=\"read_only\">Read only</option><option value=\"full_access\">Full access</option></select>",
               "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background image"
@@ -832,28 +849,15 @@
       "seriousOrCritical": 0,
       "violationIds": [],
       "incompleteIds": [
-        "aria-valid-attr-value",
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 23,
-      "incomplete": 2,
+      "incomplete": 1,
       "inapplicable": 40,
       "horizontalOverflow": false,
       "details": [],
       "incompleteDetails": [
-        {
-          "id": "aria-valid-attr-value",
-          "impact": "critical",
-          "nodes": [
-            {
-              "target": [
-                "._workspace_1nflc_26"
-              ],
-              "html": "<section class=\"_workspace_1nflc_26\" aria-labelledby=\"thread-title\" style=\"\">",
-              "failureSummary": "Fix all of the following:\n  ARIA attribute element ID does not exist on the page: aria-labelledby=\"thread-title\""
-            }
-          ]
-        },
         {
           "id": "color-contrast",
           "impact": "serious",
@@ -883,29 +887,14 @@
       },
       "seriousOrCritical": 0,
       "violationIds": [],
-      "incompleteIds": [
-        "aria-valid-attr-value"
-      ],
+      "incompleteIds": [],
+      "semanticIncomplete": 0,
       "passes": 21,
-      "incomplete": 1,
+      "incomplete": 0,
       "inapplicable": 42,
       "horizontalOverflow": false,
       "details": [],
-      "incompleteDetails": [
-        {
-          "id": "aria-valid-attr-value",
-          "impact": "critical",
-          "nodes": [
-            {
-              "target": [
-                "._workspace_1nflc_26"
-              ],
-              "html": "<section class=\"_workspace_1nflc_26\" aria-labelledby=\"thread-title\" style=\"\">",
-              "failureSummary": "Fix all of the following:\n  ARIA attribute element ID does not exist on the page: aria-labelledby=\"thread-title\""
-            }
-          ]
-        }
-      ],
+      "incompleteDetails": [],
       "pageErrors": []
     },
     {
@@ -924,6 +913,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 31,
       "incomplete": 11,
       "inapplicable": 32,
@@ -1030,6 +1020,7 @@
       "seriousOrCritical": 0,
       "violationIds": [],
       "incompleteIds": [],
+      "semanticIncomplete": 0,
       "passes": 24,
       "incomplete": 0,
       "inapplicable": 39,
@@ -1052,6 +1043,7 @@
       "seriousOrCritical": 0,
       "violationIds": [],
       "incompleteIds": [],
+      "semanticIncomplete": 0,
       "passes": 25,
       "incomplete": 0,
       "inapplicable": 38,
@@ -1076,9 +1068,10 @@
       "incompleteIds": [
         "color-contrast"
       ],
-      "passes": 28,
+      "semanticIncomplete": 0,
+      "passes": 29,
       "incomplete": 7,
-      "inapplicable": 35,
+      "inapplicable": 34,
       "horizontalOverflow": false,
       "details": [],
       "incompleteDetails": [
@@ -1156,6 +1149,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 29,
       "incomplete": 7,
       "inapplicable": 34,
@@ -1236,6 +1230,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 23,
       "incomplete": 6,
       "inapplicable": 40,
@@ -1309,6 +1304,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 30,
       "incomplete": 7,
       "inapplicable": 33,
@@ -1389,6 +1385,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 32,
       "incomplete": 7,
       "inapplicable": 31,
@@ -1469,6 +1466,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 33,
       "incomplete": 10,
       "inapplicable": 30,
@@ -1516,21 +1514,21 @@
             },
             {
               "target": [
-                "#_r_6_-option-section\\.general > ._resultDescription_41fg4_352"
+                "#_r_6_-option-section\\.general > ._resultDescription_k96mp_366"
               ],
-              "html": "<span class=\"_resultDescription_41fg4_352\">Machine-local defaults: Session access, language, appearance, Dirgha Computer Use, background service, updates, and diagnostics.</span>",
+              "html": "<span class=\"_resultDescription_k96mp_366\">Machine-local defaults: Session access, language, appearance, Dirgha Computer Use, background service, updates, and diagnostics.</span>",
               "failureSummary": "Fix any of the following:\n  Element's background color could not be determined because it partially overlaps other elements"
             },
             {
               "target": [
-                "#settings-language > ._formGrid_jm8ot_396 > label > select"
+                "#settings-language > ._formGrid_18898_396 > label > select"
               ],
               "html": "<select><option value=\"en\">English</option><option value=\"zh-CN\">简体中文</option></select>",
               "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background image"
             },
             {
               "target": [
-                "#settings-permissions > ._formGrid_jm8ot_396 > label > select"
+                "#settings-permissions > ._formGrid_18898_396 > label > select"
               ],
               "html": "<select><option value=\"\">Use resolved fallback · Ask</option><option value=\"ask\">Ask</option><option value=\"read_only\">Read only</option><option value=\"full_access\">Full access</option></select>",
               "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background image"
@@ -1567,29 +1565,14 @@
       },
       "seriousOrCritical": 0,
       "violationIds": [],
-      "incompleteIds": [
-        "aria-valid-attr-value"
-      ],
-      "passes": 25,
-      "incomplete": 1,
-      "inapplicable": 38,
+      "incompleteIds": [],
+      "semanticIncomplete": 0,
+      "passes": 26,
+      "incomplete": 0,
+      "inapplicable": 37,
       "horizontalOverflow": false,
       "details": [],
-      "incompleteDetails": [
-        {
-          "id": "aria-valid-attr-value",
-          "impact": "critical",
-          "nodes": [
-            {
-              "target": [
-                "._workspace_1nflc_26"
-              ],
-              "html": "<section class=\"_workspace_1nflc_26\" aria-labelledby=\"thread-title\" style=\"\">",
-              "failureSummary": "Fix all of the following:\n  ARIA attribute element ID does not exist on the page: aria-labelledby=\"thread-title\""
-            }
-          ]
-        }
-      ],
+      "incompleteDetails": [],
       "pageErrors": []
     },
     {
@@ -1605,29 +1588,14 @@
       },
       "seriousOrCritical": 0,
       "violationIds": [],
-      "incompleteIds": [
-        "aria-valid-attr-value"
-      ],
-      "passes": 24,
-      "incomplete": 1,
-      "inapplicable": 39,
+      "incompleteIds": [],
+      "semanticIncomplete": 0,
+      "passes": 25,
+      "incomplete": 0,
+      "inapplicable": 38,
       "horizontalOverflow": false,
       "details": [],
-      "incompleteDetails": [
-        {
-          "id": "aria-valid-attr-value",
-          "impact": "critical",
-          "nodes": [
-            {
-              "target": [
-                "._workspace_1nflc_26"
-              ],
-              "html": "<section class=\"_workspace_1nflc_26\" aria-labelledby=\"thread-title\" style=\"\">",
-              "failureSummary": "Fix all of the following:\n  ARIA attribute element ID does not exist on the page: aria-labelledby=\"thread-title\""
-            }
-          ]
-        }
-      ],
+      "incompleteDetails": [],
       "pageErrors": []
     },
     {
@@ -1646,9 +1614,10 @@
       "incompleteIds": [
         "color-contrast"
       ],
-      "passes": 30,
+      "semanticIncomplete": 0,
+      "passes": 31,
       "incomplete": 7,
-      "inapplicable": 33,
+      "inapplicable": 32,
       "horizontalOverflow": false,
       "details": [],
       "incompleteDetails": [
@@ -1724,6 +1693,7 @@
       "seriousOrCritical": 0,
       "violationIds": [],
       "incompleteIds": [],
+      "semanticIncomplete": 0,
       "passes": 24,
       "incomplete": 0,
       "inapplicable": 39,
@@ -1746,6 +1716,7 @@
       "seriousOrCritical": 0,
       "violationIds": [],
       "incompleteIds": [],
+      "semanticIncomplete": 0,
       "passes": 25,
       "incomplete": 0,
       "inapplicable": 38,
@@ -1770,6 +1741,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 29,
       "incomplete": 7,
       "inapplicable": 34,
@@ -1850,6 +1822,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 29,
       "incomplete": 7,
       "inapplicable": 34,
@@ -1930,6 +1903,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 31,
       "incomplete": 13,
       "inapplicable": 32,
@@ -2052,6 +2026,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 30,
       "incomplete": 7,
       "inapplicable": 33,
@@ -2132,6 +2107,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 32,
       "incomplete": 7,
       "inapplicable": 31,
@@ -2212,6 +2188,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 33,
       "incomplete": 10,
       "inapplicable": 30,
@@ -2266,14 +2243,14 @@
             },
             {
               "target": [
-                "#settings-language > ._formGrid_jm8ot_396 > label > select"
+                "#settings-language > ._formGrid_18898_396 > label > select"
               ],
               "html": "<select><option value=\"en\">English</option><option value=\"zh-CN\">简体中文</option></select>",
               "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background image"
             },
             {
               "target": [
-                "#settings-permissions > ._formGrid_jm8ot_396 > label > select"
+                "#settings-permissions > ._formGrid_18898_396 > label > select"
               ],
               "html": "<select><option value=\"\">Use resolved fallback · Ask</option><option value=\"ask\">Ask</option><option value=\"read_only\">Read only</option><option value=\"full_access\">Full access</option></select>",
               "failureSummary": "Fix any of the following:\n  Element's background color could not be determined due to a background image"
@@ -2310,29 +2287,14 @@
       },
       "seriousOrCritical": 0,
       "violationIds": [],
-      "incompleteIds": [
-        "aria-valid-attr-value"
-      ],
+      "incompleteIds": [],
+      "semanticIncomplete": 0,
       "passes": 26,
-      "incomplete": 1,
+      "incomplete": 0,
       "inapplicable": 37,
       "horizontalOverflow": false,
       "details": [],
-      "incompleteDetails": [
-        {
-          "id": "aria-valid-attr-value",
-          "impact": "critical",
-          "nodes": [
-            {
-              "target": [
-                "._workspace_1nflc_26"
-              ],
-              "html": "<section class=\"_workspace_1nflc_26\" aria-labelledby=\"thread-title\" style=\"\">",
-              "failureSummary": "Fix all of the following:\n  ARIA attribute element ID does not exist on the page: aria-labelledby=\"thread-title\""
-            }
-          ]
-        }
-      ],
+      "incompleteDetails": [],
       "pageErrors": []
     },
     {
@@ -2348,29 +2310,14 @@
       },
       "seriousOrCritical": 0,
       "violationIds": [],
-      "incompleteIds": [
-        "aria-valid-attr-value"
-      ],
+      "incompleteIds": [],
+      "semanticIncomplete": 0,
       "passes": 25,
-      "incomplete": 1,
+      "incomplete": 0,
       "inapplicable": 38,
       "horizontalOverflow": false,
       "details": [],
-      "incompleteDetails": [
-        {
-          "id": "aria-valid-attr-value",
-          "impact": "critical",
-          "nodes": [
-            {
-              "target": [
-                "._workspace_1nflc_26"
-              ],
-              "html": "<section class=\"_workspace_1nflc_26\" aria-labelledby=\"thread-title\" style=\"\">",
-              "failureSummary": "Fix all of the following:\n  ARIA attribute element ID does not exist on the page: aria-labelledby=\"thread-title\""
-            }
-          ]
-        }
-      ],
+      "incompleteDetails": [],
       "pageErrors": []
     },
     {
@@ -2389,6 +2336,7 @@
       "incompleteIds": [
         "color-contrast"
       ],
+      "semanticIncomplete": 0,
       "passes": 31,
       "incomplete": 7,
       "inapplicable": 32,
@@ -2462,5 +2410,6 @@
     "total": 0
   },
   "seriousOrCritical": 0,
-  "artifactSha256": "962dce7aa80bb7581708b0718c507d4390ebc13bf082d549a4192af518a9aed5"
+  "semanticIncomplete": 0,
+  "artifactSha256": "48944a1eb02aea76747d4e2df810ddabbc117851274fe82246c07d1841517841"
 }

@@ -1,5 +1,7 @@
 # Screens and flows atlas
 
+<!-- evidence: desktop/src/app/i18n.test.ts packages/control-plane/test/observability-workspace-metrics.test.ts packages/control-plane/test/observability.test.ts -->
+
 Grounded inventory of every surface's screens/destinations and the canonical flows
 across them. Every name below is read from source in this worktree on 2026-12-21;
 paths are repository-relative. Where evidence is rendered (screenshot matrix) or
@@ -81,7 +83,7 @@ availability come from `settingsSectionMeta.ts` (single source of truth):
 
 | Group | Sections (availability) |
 |---|---|
-| Agent | Instructions (available) · Skills (available) · Plugins (available) · Sessions (available) · Git & PRs (unavailable placeholder) |
+| Agent | Instructions (available) · Skills (available) · Plugins (available) · Sessions (available) · Git & PRs (available) |
 | Review | Repositories (available) · Agent config (available) |
 | Organization | General (available) · Notifications (available) · Keyboard shortcuts (available) · Identity & access (available) · Policy (unavailable) · Members (unavailable) · Billing (unavailable) · Usage (available) · Activity (unavailable) · Audit log (unavailable) |
 
@@ -92,10 +94,18 @@ placeholder page announces the status once opened
 (`SettingsDialog.test.tsx`). Every placeholder reads the same way
 (`UnavailableSection.tsx`): the status, `Missing` (what Settings cannot do yet)
 and `Where to find it today` (the real in-app surface that already holds the
-data — the Inspector's git tab for Git & PRs, the Enterprise workspace for
-Policy, Members, Billing, Activity and Audit log, General for local
-diagnostics), and it renders no button, input, select or link, so nothing looks
-enabled when it is not.
+data — the Enterprise workspace for Policy, Members, Billing, Activity and
+Audit log, General for local diagnostics), and it renders no button, input,
+select or link, so nothing looks enabled when it is not.
+
+Git & PRs is not a placeholder: it renders the Inspector's `GitPanel` for the
+active Session's workspace over the local `git/status`, `git/branch/*`,
+`git/pull-request/list` and `git/pull-request/files` RPCs. Three honest states
+stand in for data it does not have: no Session open (the section says so and
+renders no panel), a workspace with no GitHub origin remote (pull requests say
+so and branches and changes still render), and a failed remote read (the
+reason is named). `settingsSectionMeta.ts` marks it `available`, so the command
+palette opens it instead of disabling it.
 
 Settings has cross-section search and deep links (`settingsSearch.ts`,
 `SettingsDialog.tsx`): `/` focuses search, `Ctrl/Cmd+,` opens/refocuses
@@ -117,7 +127,8 @@ describes that instead of calling it missing (`settingsSearch.ts`).
 | Trust folder | `features/thread/TrustFolderDialog.tsx` + inline trust notice | gates `agentExecutionEnabled` |
 | Onboarding launchpad | `features/onboarding/OnboardingLaunchpad.tsx` | shown when no project is open |
 | Onboarding checklist | `features/onboarding/OnboardingChecklist.tsx` | 3 live-state steps; `onboarding` screenshot scene |
-| Telemetry consent | `features/telemetry/TelemetryConsentPrompt.tsx` | mounted at shell level in `desktopMain.tsx` |
+| Telemetry consent | `features/telemetry/TelemetryConsentPrompt.tsx` | mounted at shell level in `desktopMain.tsx`; compact dialog with a pinned footer and the event list behind a disclosure |
+| Voice input (dictation) settings | `features/settings/DictationSettingsCard.tsx` | Settings → General; enable, endpoint, model, language hint, API key env var, timeout, max recording, test microphone; writes the user-scoped `dictation` block through `settings/update`; the composer microphone appears after saving (`DictationSettingsCard.test.tsx`, `useDictation.test.ts`) |
 | Full-access confirm | `features/settings/sections/PermissionCard.tsx` | "Use Full access by default?" acknowledgement before saving `full_access` |
 | Handoff | `features/handoff/HandoffDialog.tsx` | send/receive/cloud panels; continues into a new Session |
 | Rename session | `features/navigation/RenameThreadDialog.tsx` | |
@@ -327,7 +338,7 @@ worktree.
 | Surface | Entry point | Key states | Evidence |
 |---|---|---|---|
 | Desktop | Launchpad (no project) → checklist dock | 3 live-state steps — provider-key, workspace, first-message; "Skip for now" persisted; progress survives restart | V: `OnboardingChecklist.test.tsx`, `desktopJourneys.test.tsx` scenarios "onboarding: …", screenshots `docs/validation/screenshots/desktop/320/onboarding.png`, `docs/validation/screenshots/desktop/768/onboarding.png`, `docs/validation/screenshots/desktop/1440/onboarding.png` |
-| Desktop | Telemetry consent at shell start | ask once, persisted decision, preview before opt-in | V: `TelemetryConsentPrompt.test.tsx`, `telemetryJourney.test.tsx` |
+| Desktop | Telemetry consent at shell start | ask once, persisted decision, preview before opt-in; compact dialog, pinned answers, event list behind a disclosure | V: `TelemetryConsentPrompt.test.tsx`, `telemetryJourney.test.tsx`, `desktop/scripts/telemetry-consent-dry-run.mjs` (Chromium dry run at 1440×900, 1152×720, 1024×640, 360×680, 360×560) |
 | CLI | `dirgha setup` / first-run | wizard writes config; clean mode `--clean` ignores it | V: `src/cli/setup.ts`, `src/cli/first-run.ts` exist; no rendered evidence |
 | TUI | First REPL start | KeySetOverlay / ProviderPicker overlay | Partial: `KeySetOverlay.tsx` exists; no first-run journey test found |
 | Web console | — | account creation lives in auth routes (`auth/routes.ts`, `registerAuthRoutes`) | GAP (no console UI in repo) |
@@ -543,10 +554,9 @@ automated evidence, with file-level next steps:
    manifest pattern in `src/cli/subcommands/index.ts` (with its drift-guard
    test), and note it in the CLI help text.
 6. **Enterprise settings sections are honest placeholders.** Policy, Members,
-   Billing, Activity, Audit log (and Git & PRs) in Settings render the
+   Billing, Activity, Audit log in Settings render the
    unavailable page, now tagged in the rail and cross-linked to where the data
-   lives today (the Enterprise workspace, or the Inspector's git tab for Git &
-   PRs); the real enterprise tables are in the Enterprise destination
+   lives today (the Enterprise workspace); the real enterprise tables are in the Enterprise destination
    (`EnterpriseSurfacesPage.tsx`). The placeholder itself remains: none of
    these can be managed from Desktop Settings.
    *Next step:* replace a placeholder with a real section only when the

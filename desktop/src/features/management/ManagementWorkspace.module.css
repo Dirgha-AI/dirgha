@@ -65,7 +65,7 @@
   justify-content: center;
   gap: 6px;
   padding: 0 11px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-xs);
   background: var(--surface-raised);
   color: var(--text-secondary);
@@ -127,7 +127,7 @@
 .scopeBar select {
   min-height: 34px;
   padding: 0 32px 0 11px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-sm);
   background-color: var(--surface-raised);
   color: var(--text-primary);
@@ -421,7 +421,7 @@
   min-width: 0;
   min-height: 36px;
   padding: 7px 11px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-sm);
   outline: 0;
   /* background-color, not the shorthand: the shorthand also resets
@@ -453,16 +453,23 @@
   grid-column: 1 / -1;
 }
 
-.checkboxField {
+.checkboxField,
+.formGrid label:has(> input[type="checkbox"]) {
   display: flex !important;
   min-height: 34px;
   align-items: center;
   grid-template-columns: auto 1fr;
 }
 
-.checkboxField input {
-  width: auto;
-  min-height: 0;
+.checkboxField input,
+.formGrid label > input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  flex: 0 0 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
   accent-color: var(--signal);
 }
 
@@ -492,6 +499,28 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
+}
+
+.sectionNav {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sectionNav button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+}
+
+.sectionNav button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .settingsGrid .formCard {
@@ -708,9 +737,20 @@
 
 .page[aria-labelledby="skills-title"] .cardList > .emptyCopy::before,
 .page[aria-labelledby="skills-title"] .detailPane > .emptyCopy::before,
-.page[aria-labelledby="skills-title"] .emptyState::before {
+.page[aria-labelledby="skills-title"] .emptyState::before,
+.page[aria-labelledby="extensions-title"] .emptyCopy::before,
+.page[aria-labelledby="extensions-title"] .emptyState::before,
+[aria-labelledby="marketplace-title"] .emptyCopy::before,
+[aria-labelledby="marketplace-title"] .emptyState::before {
   -webkit-mask-image: url("../../assets/phosphor/puzzle-piece-light.svg");
   mask-image: url("../../assets/phosphor/puzzle-piece-light.svg");
+}
+
+/* Science states already include a meaningful Lucide icon next to their
+   copy. The generic mask has no science-specific image, so painting it left a
+   solid square above that icon. */
+.page[aria-labelledby="science-title"] .emptyState::before {
+  display: none;
 }
 
 .page[aria-labelledby="mcp-title"] .cardList > .emptyCopy::before {
@@ -858,7 +898,7 @@
   align-items: center;
   gap: 7px;
   padding: 0 10px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
   color: var(--text-tertiary);
@@ -930,7 +970,7 @@
   align-items: center;
   gap: 6px;
   padding: 0 10px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   font-size: var(--text-2xs);

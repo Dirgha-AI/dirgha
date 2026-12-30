@@ -93,28 +93,40 @@ outbound SCIM client in this tree.
 What is implemented:
 
 - **Session lifetime.** `DIRGHA_SESSION_TTL_HOURS` (default 168) bounds a session;
-  an expired or revoked session is rejected on every request. Expired session
-  rows are not deleted automatically — they stop authenticating but stay until an
-  operator purges them.
+  an expired or revoked session is rejected on every request. Dead session rows
+  are deleted by the retention sweep after `DIRGHA_RETENTION_ACCESS_DAYS`
+  (default 30).
 - **API tokens** are revoked, not deleted, so the audit keeps the fact of
   revocation (`api_tokens.revoked_at`).
 - **SCIM deprovision** (`PATCH /scim/v2/Users/:id` with `active=false`) removes the
   membership, drops the SSO grant and revokes every live session for that account
   in the same request.
 - **Approval windows** close by TTL; the row remains with `expired` or
-  `expired_unowned` so the audit can show that nobody decided.
-- **Pilot records** have the one timer-like retention flow: an explicit admin
-  purge that first reports the affected count, then deletes at most 500 closed
-  requests per call whose last stage change is older than
-  `DIRGHA_PILOT_RETENTION_DAYS` (default 365). Open requests are never eligible.
+  `expired_unowned` so the audit can show that nobody decided, until the
+  retention sweep deletes it after `DIRGHA_APPROVAL_RETENTION_GRACE_SECONDS`
+  (default 24 h).
+- **Retention sweep.** Runs once at startup and then every
+  `DIRGHA_RETENTION_INTERVAL_MS` (default 6 h; `0` disables the timer). It
+  deletes expired approvals after the grace window, rotated audit exports,
+  closed rate-limit windows, elapsed lockouts, dead sessions/invites/share
+  tokens, expired single-use rows (OAuth state, MFA challenges, pairing codes,
+  shared-project presence, idempotency keys), terminal operational rows,
+  terminal contact submissions, billing webhook dedupe rows, the event replay
+  stream and the cost ledger. (`packages/control-plane/README.md` "Persisted
+  rate limits and automatic retention"; `packages/control-plane/src/retention/service.ts`.)
+- **Pilot records** have an explicit admin purge that first reports the affected
+  count, then deletes at most 500 closed requests per call whose last stage
+  change is older than `DIRGHA_PILOT_RETENTION_DAYS` (default 365). Open
+  requests are never eligible.
 - **Targeted deletes** exist for policies, run records, published artifacts,
   invites, API tokens, agents/threads/memories/skills/issues and MCP server
   registrations.
 
 What is **not** implemented, and must not be promised to a buyer:
 
-- No automatic retention or purge for traces, scans, approvals, sessions,
-  events, users or workspaces. A row stays until it is deleted.
+- No automatic retention or purge for traces, evidence bundles, scans, run
+  records, audit chains, billing orders, pilot records, users, policies or
+  workspaces. Those rows stay until an operator deletes them.
 - No `DELETE /api/v1/workspaces/:id` endpoint. Tenant deletion is an operator
   action (stop the service, delete rows and/or the database, delete the workspace
   sandbox directory, then delete backups). Some child tables declare

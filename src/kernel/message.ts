@@ -73,6 +73,8 @@ export interface AssembledTurn {
   inputTokens: number;
   outputTokens: number;
   cachedTokens: number;
+  /** Provider finish reason mapped to the canonical vocabulary, when emitted. */
+  stopReason?: import("./types.js").StopReason;
 }
 
 export function assembleTurn(events: AgentEvent[]): AssembledTurn {
@@ -83,6 +85,7 @@ export function assembleTurn(events: AgentEvent[]): AssembledTurn {
   let inputTokens = 0;
   let outputTokens = 0;
   let cachedTokens = 0;
+  let stopReason: import("./types.js").StopReason | undefined;
 
   const flushText = () => {
     if (textBuf.length > 0) {
@@ -142,6 +145,9 @@ export function assembleTurn(events: AgentEvent[]): AssembledTurn {
         outputTokens += ev.outputTokens;
         cachedTokens += ev.cachedTokens ?? 0;
         break;
+      case "stop_reason":
+        stopReason = ev.reason;
+        break;
     }
   }
   flushText();
@@ -163,6 +169,7 @@ export function assembleTurn(events: AgentEvent[]): AssembledTurn {
     inputTokens,
     outputTokens,
     cachedTokens,
+    ...(stopReason !== undefined ? { stopReason } : {}),
   };
 }
 

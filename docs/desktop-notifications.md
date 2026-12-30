@@ -1,5 +1,7 @@
 # Desktop notifications, tray and background sessions
 
+<!-- evidence: desktop/src/features/notifications/approvalNotifications.test.ts -->
+
 The desktop shell raises local notifications for approval requests, finished
 runs and errors, keeps an in-app notification center as the honest fallback,
 and lets the native tray coordinate background work. Everything here is

@@ -1,5 +1,7 @@
 # What Dirgha is now
 
+<!-- evidence: desktop/src/rpc/contract-inventory.test.ts -->
+
 **Date:** 21 December 2026 · **Scope:** as-built snapshot of this repository.
 Every claim cites a repo path; targets are labelled **target**; no internal status,
 pricing, or private evidence is included here (see `docs/PUBLIC-PRIVATE-POLICY.md`).
@@ -71,7 +73,7 @@ dirgha doctor   # exits 0 when CLI + WASM gate are healthy
 
 | Measurement | Value | Source |
 |---|---|---|
-| Desktop memory (Linux AppImage) | idle ~471 MB; active ~520–576 MB | `desktop/evidence/perf/README.md` (21 Dec 2026, single-session baseline) |
+| Desktop memory (Linux AppImage) | hosted-gate idle 193.9–207.3 MB on WebKitGTK 2.54.5 (stub sidecar excluded); full tree with Python sidecar 286.6 MB; 21 Dec full-session baseline ~471 MB idle / ~520–576 MB active | `desktop/evidence/perf/README.md` (25 Dec 2026 re-measurement; 21 Dec 2026 baseline) |
 | Desktop shell ready (web bundle, headless Chromium) | 854 ms median (n=5) | `desktop/evidence/benchmarks/desktop-bench-2026-12-20T13-25-35-159Z.md` |
 | Desktop bundle (gzip total) | 1.48 MB | `desktop/bundle-budget.json` |
 | Design conformance | 7 palettes, 518 contrast pairs, 604 files, 6 documented exceptions | `scripts/design-conformance.mjs --check` |
@@ -97,7 +99,7 @@ From `docs/KNOWN-LIMITS.md`, `README.md`, `docs/desktop/RELEASE.md` and
   desktop-control tool ships enabled by default.
 - **Eval harness:** foundation only (`src/eval/`); SWE-Bench Lite and Terminal-Bench loaders
   exist behind an injected executor; no benchmark numbers are claimed.
-- **State / HA:** single-writer SQLite on one host; no HA/failover; no Postgres path.
+- **State:** single-writer SQLite on one host; no HA/failover; no Postgres path (design note: `docs/design/store-ha-design.md`, not implemented).
 - **Compliance:** pre-audit — no SOC 2/ISO certification, no independent penetration test.
 - **Surface parity:** web-console React screens live in a separate project; mobile has no
   rendered matrix and no send-turn/BYOK flow; TUI/CLI lack end-to-end journey tests;

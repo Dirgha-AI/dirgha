@@ -4,6 +4,7 @@
  */
 
 import { loadOidcConfig, type OidcConfig } from "./auth/oidc-config.ts";
+import { loadSamlConfig, type SamlConfig } from "./auth/saml-config.ts";
 import { RETENTION_MAX_DAYS } from "./pilot/retention.ts";
 import {
   DEFAULT_ACCESS_RETENTION_DAYS,
@@ -20,6 +21,7 @@ import {
   RETENTION_MAX_DAYS as APP_RETENTION_MAX_DAYS,
   type RetentionConfig,
 } from "./retention/config.ts";
+import { loadSiemConfig, type SiemRuntimeConfig } from "./siem/config.ts";
 import type { BillingProviderId } from "./types.ts";
 
 export type OAuthProviderId = "github" | "google";
@@ -171,6 +173,8 @@ export interface AppConfig {
   oauth: OAuthConfig;
   /** Enterprise SSO by generic OIDC. Disabled unless issuer, client id and secret all exist. */
   oidc: OidcConfig;
+  /** Enterprise SSO by SAML 2.0. Disabled unless entity id, ACS URL and IdP metadata all exist. */
+  saml: SamlConfig;
   resend: ResendConfig;
   leads: LeadsConfig;
   contact: ContactConfig;
@@ -220,6 +224,8 @@ export interface AppConfig {
    * historic server-signed vote path (`DIRGHA_APPROVAL_APPROVER_RING` unset).
    */
   approvalApproverRing?: ApprovalApproverKey[];
+  /** SIEM exporter runtime knobs (scheduler period, batch size, retries, destination allowlist). */
+  siem?: SiemRuntimeConfig;
 }
 
 /** One registered approver key; the same shape the local store accepts. */
@@ -486,6 +492,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       : null,
     staticDir: strFromEnv(env.STATIC_DIR),
     oidc: loadOidcConfig(env),
+    saml: loadSamlConfig(env),
     oauth: {
       redirectBase: strFromEnv(env.OAUTH_REDIRECT_BASE)?.replace(/\/+$/, "") ?? null,
       successPath: strFromEnv(env.OAUTH_SUCCESS_PATH),
@@ -643,6 +650,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       requireUserVerification: env.DIRGHA_WEBAUTHN_REQUIRE_USER_VERIFICATION !== "0",
     },
     approvalApproverRing: approvalApproverRing(env.DIRGHA_APPROVAL_APPROVER_RING),
+    siem: loadSiemConfig(env),
     pilot: {
       workspaceId: strFromEnv(env.DIRGHA_PILOT_WORKSPACE_ID),
       intakeLimitPerWindow: intFromEnv(env.DIRGHA_PILOT_INTAKE_LIMIT, 5),

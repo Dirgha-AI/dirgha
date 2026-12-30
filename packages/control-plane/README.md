@@ -65,7 +65,14 @@ summary — skips are counted separately, never silently absorbed into passes.
 | `PORT` | `4100` | Listen port. |
 | `HOST` | `127.0.0.1` | Bind address. Keep it loopback for a local install. |
 | `DIRGHA_DB_PATH` | `data/control-plane.sqlite` | SQLite file. WAL mode, foreign keys on. |
-| `DIRGHA_MASTER_KEY` | *(none)* | AES-256-GCM key that encrypts workspace Ed25519 private keys at rest. Accepts 64 hex chars or base64 for 32 bytes; any other string is SHA-256 derived. **Without it, policy signing refuses with `503 master_key_unconfigured`.** |
+| `DIRGHA_MASTER_KEY` | *(none)* | AES-256-GCM key that seals workspace Ed25519 private keys, SIEM sink secrets, TOTP secrets, OAuth tokens, automation webhook signing secrets and MCP env values at rest. Accepts 64 hex chars or base64 for 32 bytes; any other string is SHA-256 derived. **Without it, policy signing refuses with `503 master_key_unconfigured`.** |
+| `DIRGHA_SIEM_INTERVAL_MS` | `60000` | SIEM flush period; `0` disables the timer (manual flush still works). |
+| `DIRGHA_SIEM_BATCH_SIZE` | `100` | Default events per batch when a workspace sink omits `batchSize`. |
+| `DIRGHA_SIEM_MAX_ATTEMPTS` | `5` | Consecutive retryable failures before a batch is dead-lettered. |
+| `DIRGHA_SIEM_TIMEOUT_MS` | `5000` | Per-delivery timeout (100–60000 ms). |
+| `DIRGHA_SIEM_MAX_BATCHES_PER_RUN` | `20` | Upper bound on batches drained by one flush. |
+| `DIRGHA_SIEM_ALLOWED_HOSTS` | *(none)* | Comma-separated hostnames, wildcards (`*.example.com`), IP literals or CIDRs allowed as SIEM destinations. Loopback, private, link-local and reserved destinations are refused unless named here. |
+| `DIRGHA_SIEM_ALLOW_PRIVATE_NETWORK` | `0` | Set to `1` to allow loopback/private SIEM destinations without naming each one. Link-local/metadata addresses still require an explicit allowlist entry. |
 | `CORS_ORIGIN` | `http://localhost:5173` | The one origin allowed to call with credentials. |
 | `DIRGHA_SESSION_TTL_HOURS` | `168` | Session lifetime. |
 | `DIRGHA_APPROVAL_TTL_SECONDS` | `45` | Default S2 approval window (Ahimsa "silence = refusal"). |
@@ -92,6 +99,19 @@ summary — skips are counted separately, never silently absorbed into passes.
 | `OIDC_WORKSPACE` | *(none)* | Workspace slug SSO grants membership into. Unset leaves membership to the workspace API. |
 | `OIDC_EMAIL_VERIFIED_CLAIM` | `email_verified` | Claim that must be boolean-true before an email may link an account. See the Entra ID note. |
 | `OIDC_DISCOVERY_TTL_SECONDS` | `300` | How long the discovery document and JWKS are cached before a refetch. |
+| `SAML_ENTITY_ID` | *(none)* | Service-provider entity id, e.g. `https://console.example.com/api/auth/saml/metadata`. Required with the ACS URL and IdP metadata before `saml` appears in `/api/v1/auth/providers`. |
+| `SAML_ACS_URL` | *(none)* | Service-provider Assertion Consumer Service URL, e.g. `https://console.example.com/api/auth/saml/acs`. Must be https (loopback http is accepted for local development). |
+| `SAML_IDP_METADATA_URL` | *(none)* | IdP metadata XML URL. Fetched lazily and cached for `SAML_METADATA_TTL_SECONDS`. |
+| `SAML_IDP_METADATA_XML` | *(none)* | Inline IdP metadata XML; takes precedence over the URL when both are set. |
+| `SAML_IDP_CERTIFICATE` | metadata signing certificate | IdP signing certificate as PEM or base64 DER (multiple certificates accepted for rotation). Overrides the metadata certificate when set. |
+| `SAML_GROUP_ATTRIBUTE` | `groups` | Attribute carrying group names (matched by `Name` or `FriendlyName`). |
+| `SAML_EMAIL_ATTRIBUTE` | *(auto)* | Attribute carrying the email address; common names and an email-shaped NameID are tried when unset. |
+| `SAML_NAME_ATTRIBUTE` | *(auto)* | Attribute carrying the display name; common names and the email local part are tried when unset. |
+| `SAML_ROLE_MAP` | `{}` | JSON object of group name to `admin`, `approver` or `viewer`. `owner` is refused. |
+| `SAML_DEFAULT_ROLE` | `viewer` | Role for an account whose groups match nothing. Only `approver` or `viewer` are accepted. |
+| `SAML_REQUIRED_GROUPS` | *(none)* | Comma-separated groups a user must belong to for SSO-owned access; a user outside all of them loses SSO-owned access. |
+| `SAML_WORKSPACE` | *(none)* | Workspace slug or id SSO grants membership into. Unset leaves membership to the workspace API. |
+| `SAML_METADATA_TTL_SECONDS` | `300` | IdP metadata cache lifetime. |
 | `RESEND_API_KEY` | *(none)* | Enables the lead confirmation email. Unset means the send is skipped and recorded as skipped on the row. |
 | `RESEND_FROM` | `Dirgha <hello@dirgha.ai>` | Sender address for that confirmation. |
 | `LEADS_NOTIFY_TO` | *(none)* | Optional comma-separated owner recipients for a new-lead notification. Unset, or no valid address, disables it. At most 5 valid addresses are used; malformed and duplicate entries are dropped rather than sent. Best-effort: it also needs `RESEND_API_KEY`, it cannot fail the request, it never changes the public lead response, and its outcome is logged only when `DIRGHA_CP_DEBUG=1`. |
@@ -122,8 +142,11 @@ local stand-in provider over real HTTP.
 
 The control plane is an OpenID Connect **relying party**, not an integration with
 one vendor. Every endpoint comes from the provider's discovery document, so the
-same code runs against Keycloak, Microsoft Entra ID and Okta. SAML and SCIM are
-not part of this slice.
+same code runs against Keycloak, Microsoft Entra ID and Okta. SAML 2.0 is a
+separate service-provider slice documented in
+[docs/security/SAML-SSO.md](../../docs/security/SAML-SSO.md); SCIM provisioning
+is documented in [docs/AGENT-INTEGRATION.md](../../docs/AGENT-INTEGRATION.md)
+§3.3.
 
 ### The flow
 
@@ -277,7 +300,23 @@ keys.
 - No implicit flow, no password grant, no token in a URL fragment.
 - No account is ever linked by an unverified email address.
 - No `owner` from a claim, and no default role that escalates.
-- SAML 2.0 and SCIM provisioning are not implemented in this slice.
+- No SAML single logout, IdP-initiated SSO, encrypted assertions or SP-signed
+  AuthnRequests (see [docs/security/SAML-SSO.md](../../docs/security/SAML-SSO.md)).
+
+## Enterprise SSO (SAML 2.0)
+
+The control plane is also a SAML 2.0 service provider for SP-initiated Web
+Browser SSO. `GET /api/auth/saml/metadata` serves SP metadata,
+`GET /api/auth/saml` redirects with an HTTP-Redirect AuthnRequest, and
+`POST /api/auth/saml/acs` validates a signed Response/Assertion (XML signature
+against the configured IdP certificate, Conditions/NotBefore/NotOnOrAfter,
+Audience, InResponseTo, single-use assertion ID) and issues the same session
+cookies as password and OIDC login. Configuration is environment-only
+(`SAML_ENTITY_ID`, `SAML_ACS_URL`, `SAML_IDP_METADATA_URL` or
+`SAML_IDP_METADATA_XML`, `SAML_IDP_CERTIFICATE`, role and attribute mapping)
+and the provider fails closed when unconfigured. Full setup, validation rules,
+error codes and limits are in
+[docs/security/SAML-SSO.md](../../docs/security/SAML-SSO.md).
 
 ## Endpoints
 
@@ -313,6 +352,20 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | POST | `/api/v1/traces/verify` | any | Verify an uploaded bundle offline. |
 | GET | `/api/v1/traces?workspaceId=` | viewer | Ledger with valid/invalid counts. |
 | GET | `/api/v1/traces/export?workspaceId=` | admin | Audit bundle in JSON or NDJSON, with `x-dirgha-bundle-digest`. |
+| GET | `/api/v1/workspaces/:id/siem` | viewer | SIEM sink config (secret redacted) and export status. |
+| PUT | `/api/v1/workspaces/:id/siem` | admin | Configure the webhook or syslog sink (JSON or CEF). |
+| DELETE | `/api/v1/workspaces/:id/siem` | admin | Remove the SIEM sink. |
+| POST | `/api/v1/workspaces/:id/siem/flush` | admin | Flush pending events to the sink now. |
+| POST | `/api/v1/workspaces/:id/siem/test` | admin | Send one synthetic `siem.test` event through the sink. |
+| GET | `/api/v1/workspaces/:id/siem/dead-letters` | admin | List permanently refused batches. |
+| POST | `/api/v1/workspaces/:id/siem/dead-letters/:deadLetterId/replay` | admin | Re-deliver a dead-lettered batch. |
+| GET | `/api/v1/workspaces/:id/retention` | viewer | Effective retention policy, legal hold and eligible counts. |
+| PUT | `/api/v1/workspaces/:id/retention` | admin | Set per-workspace TTL days (0 = keep forever). |
+| POST | `/api/v1/workspaces/:id/retention/legal-hold` | admin | Place or lift a legal hold (reason required to place). |
+| POST | `/api/v1/workspaces/:id/retention/preview` | admin | Dry-run: cutoffs and eligible counts, deletes nothing. |
+| POST | `/api/v1/workspaces/:id/retention/purge` | admin | Run the TTL purge and write a signed deletion receipt (`vacuum: true` reclaims pages after commit). |
+| GET | `/api/v1/workspaces/:id/retention/receipts` | viewer | Deletion receipts with verification status and the receipt-chain check. |
+| GET | `/api/v1/workspaces/:id/retention/receipts/:receiptId` | viewer | One deletion receipt with verification status. |
 | GET | `/api/v1/traces/:id` | viewer | One bundle with entries and public key. |
 | POST | `/api/v1/scans/ingest` | approver | SARIF / CycloneDX / arniko JSON / OpenVEX / CSAF. |
 | GET | `/api/v1/scans?workspaceId=` | viewer | Findings grouped by the six evidence states. |
@@ -369,7 +422,7 @@ A retention sweep runs once at startup and then on a timer:
 | `DIRGHA_RETENTION_CONTACT_DAYS` | `180` | Days a terminal contact submission is kept (pending rows are never deleted) |
 | `DIRGHA_RETENTION_BILLING_WEBHOOK_DAYS` | `400` | Days a billing webhook dedupe row is kept |
 | `DIRGHA_RETENTION_COST_LEDGER_DAYS` | `365` | Days a per-step cost-ledger row is kept |
-| `DIRGHA_RETENTION_EVENT_DAYS` | `90` | Days the workspace event replay stream is kept |
+| `DIRGHA_RETENTION_EVENT_DAYS` | `90` | Days the workspace event replay stream is kept (events an enabled SIEM sink has not exported yet are never swept) |
 
 What the sweep covers, and only this:
 
@@ -392,7 +445,10 @@ What the sweep covers, and only this:
 - `contact_submissions` in a terminal `sent`/`failed`/`skipped`/`spam` state.
   A `pending` submission is never selected.
 - `billing_webhook_events`, the workspace `events` replay stream and
-  `avatar_cost_ledger` rows past their long windows.
+  `avatar_cost_ledger` rows past their long windows. Events whose `seq` is past
+  the checkpoint of an enabled SIEM sink are skipped, so an outage longer than
+  the event window cannot delete the unexported backlog; the table can grow
+  while a sink is down until it catches up.
 
 Every batch that deletes rows writes a `retention_journal` row under the exact
 cutoff used, in the same transaction as the delete, so a sweep can be
@@ -402,7 +458,7 @@ What it does **not** cover, deliberately: `traces`, `evidence_bundles`,
 `desktop_evidence`, `scans`, `run_records`, `published_artifacts`, the
 append-only audit chains (`approval_audit`, `approval_votes`,
 `shared_project_audit`, `billing_reconciliation_audit`), billing orders and
-pilot records, SCIM/OIDC grants, users, policies, or the retention journal
+pilot records, SCIM/OIDC/SAML grants, users, policies, or the retention journal
 itself. Those are evidence, financial or audit records and are removed only by
 tenant/workspace deletion or the explicit pilot retention purge. There is no
 legal hold and no operator preview; trace retention remains the deployment's
@@ -411,6 +467,141 @@ backup policy, as described above.
 Malformed retention configuration is refused at startup (`EXIT_CONFIG`), not
 silently converted to a different policy. `DIRGHA_RETENTION_INTERVAL_MS=0`
 disables the timer; a manual `runRetention` call still works.
+
+### Workspace retention and purge
+
+Each workspace can set its own TTL policy (`GET/PUT /api/v1/workspaces/:id/retention`):
+`traceRetentionDays`, `evidenceRetentionDays`, `runRetentionDays`,
+`scanRetentionDays`, `desktopRetentionDays` and `backupRetentionDays`
+(1–3650; `0` means keep forever for the five data tables; `backupRetentionDays`
+must be at least 1). Defaults are 365 / 365 / 180 / 180 / 180 / 35 days. The
+defaults are display-only until a policy is stored: `GET …/retention` and an
+explicit purge use them, but the scheduler only purges workspaces with a stored
+policy, so nothing is deleted automatically until an admin saves one.
+
+- **Legal hold.** `POST …/retention/legal-hold` with `{ active: true, reason }`
+  blocks every purge for the workspace with `409 legal_hold_active` until an
+  admin lifts it. The reason, actor and timestamp are stored on the policy.
+- **Preview and dry run.** `POST …/retention/preview` (read-only, no CSRF by
+  design) and `POST …/retention/purge` with `{ dryRun: true }` return cutoffs
+  and eligible counts per table and delete nothing. `dryRun` must be a JSON
+  boolean and `source` must be `"primary"` or `"restored_backup"`; any other
+  value is a `400`, never a real purge.
+- **Purge.** `POST …/retention/purge` deletes rows whose `created_at` is at or
+  before the cutoff in `traces`, `evidence_bundles`, `run_records`, `scans` and
+  `desktop_evidence`, in bounded batches. Deleting a run record also removes
+  its `run_shares` and `run_comments` rows; those counts are journaled and
+  included in the receipt's `deletedByTable` and `totalDeleted` so a cascade is
+  never understated. The deletes, their `retention_journal` rows, the signed
+  receipt and the `retention.purged` event commit as one transaction: a failure
+  rolls every delete back. `vacuum` must be a JSON boolean; `{ vacuum: true }`
+  runs SQLite `VACUUM` after the transaction commits to reclaim free pages
+  (SQLite refuses `VACUUM` inside a transaction), and every purge truncates the
+  WAL with `PRAGMA wal_checkpoint(TRUNCATE)` so deleted pages do not linger in
+  the log. The result reports `maintenance: { vacuumed, walCheckpoint }`.
+- **Deletion receipt.** Each purge writes a `dirgha.deletion-receipt.v1` row
+  with the policy snapshot, cutoffs, per-table counts, a SHA-256 digest and —
+  when a workspace key is available — an Ed25519 signature. Each receipt also
+  records `previousReceiptDigest`, the digest of the workspace's previous
+  receipt (null for the first), forming a hash chain across purges. The receipt
+  records `restoreExpiryAt` (purge time + `backupRetentionDays`).
+  `GET …/retention/receipts` returns each receipt with a fresh verification
+  verdict (`valid`, `digestValid`, `signatureValid`, `keyStatus`) plus a
+  `chain` verdict (`valid`, `checked`, `head`, and `reason`/`brokenReceiptId`
+  when a receipt was removed or rewritten); `GET …/retention/receipts/:id`
+  returns one receipt with its verification. A tampered row fails with
+  `digest_mismatch`, and a missing or rewritten link fails the chain with
+  `chain_break` or `receipt_invalid:*`.
+- **Restored backups.** Running the same purge against a restored database copy
+  with `{ source: "restored_backup" }` removes the resurrected rows and records
+  a second receipt marked `restored_backup`. `source` is supplied by the caller
+  and signed as claimed; deriving it from server-side context is a later release.
+- **Automated.** The retention scheduler runs the workspace purge for every
+  workspace with a stored policy on each tick (startup + `DIRGHA_RETENTION_INTERVAL_MS`),
+  skipping legal holds; the receipt's `purgedBy` is `system:scheduler`.
+
+What the workspace purge does **not** touch: append-only audit chains
+(`approval_audit`, `approval_votes`, `shared_project_audit`,
+`billing_reconciliation_audit`), billing orders, pilot records, users,
+policies, keys, SIEM state or the receipts themselves. Those remain governed by
+the global dead-row sweep above or by explicit tenant deletion.
+
+### SIEM export
+
+One sink per workspace (`PUT /api/v1/workspaces/:id/siem`):
+
+- **Webhook** — `{ type: "webhook", url, format: "json" | "cef", secret?, batchSize? }`.
+  Public destinations must use HTTPS; plain HTTP is allowed only for loopback
+  or private destinations the operator allowed. URLs with embedded credentials
+  are refused. `secret` is sealed with `DIRGHA_MASTER_KEY` and used to
+  HMAC-SHA256 the exact body (`x-dirgha-signature: sha256=<hex>`); responses
+  only ever say `hasSecret`. Omitting `secret` on an update keeps the stored
+  secret; send `secret: null` to clear it (an empty string or non-string is a
+  `400`).
+- **Syslog** — `{ type: "syslog", host, port, transport: "tcp" | "udp" | "tls", format }`.
+  Public destinations must use TLS; plain TCP/UDP is allowed only for loopback
+  or private destinations the operator allowed. RFC 5424 messages (facility 13,
+  severity mapped from the event severity, structured data `[dirgha@32473 …]`
+  with SD-PARAM escaping), octet-counted framing on TCP/TLS and one datagram
+  per message on UDP. Syslog has no HMAC secret; sending `secret` with a syslog
+  sink is a `400`.
+- **Destination policy (SSRF allowlist).** Loopback, private, link-local
+  (including the cloud metadata address `169.254.169.254`), CGNAT, multicast
+  and reserved destinations are refused with `400 siem_destination_not_allowed`
+  unless the host is named in `DIRGHA_SIEM_ALLOWED_HOSTS` (hostname, wildcard
+  `*.example.com`, IP literal or CIDR) or `DIRGHA_SIEM_ALLOW_PRIVATE_NETWORK=1`
+  is set for a local/in-VPC collector. Link-local and reserved addresses always
+  require an explicit IP/CIDR allowlist entry. The policy is checked when the
+  sink is saved and again before every delivery, where the hostname is resolved
+  and every answer is checked — a DNS record that changes to an internal
+  address after configuration is refused (`siem_destination_not_allowed`) and
+  the checkpoint is held. Public destinations with plain HTTP/TCP/UDP are
+  refused with `400 siem_destination_insecure`.
+
+Every event is a `dirgha.siem.event.v1` envelope: `id`, per-workspace
+`sequence`, `type`, `category`, `action`, `outcome`, `severity` (0–10),
+`occurredAt`, `correlation` (`workspaceId`, `actorId`, `actorKind`, `runId`,
+`approvalId`, `incidentId`, `requestId`, `traceId`), `redaction`
+(`dirgha.redaction.v1` + `fieldsRedacted`) and `integrity` (`payloadDigest`,
+`prevDigest`, `digest`). The digest chains each exported event to the previous
+one, so a receiver can detect a dropped, reordered or edited event.
+
+Classification covers approval requested/approved/denied/expired/cancelled/
+applied, trace ingest and tamper detection (`trace.ingested` with
+`valid: false` → `trace.tamper_detected`, outcome `deny`, severity 8), evidence
+and scan ingest, policy signing, auth lockout unlock, retention
+purge/policy/legal hold and SIEM configuration. Unknown types export as
+`category: "other"`.
+
+Redaction is part of the schema: secret-shaped keys (`password`, `secret`,
+`token`, `authorization`, `cookie`, `csrf`, `apiKey`, `privateKey`,
+`credential`, `sessionId`, `totp`, `recoveryCode`, …) and raw restricted inputs
+(`input`, `inputJson`, `prompt`, `transcript`, `content`, `messages`, `env`,
+`stdout`, `stderr`, `command`, `args`, `diff`, `patch`, `code`, …) are replaced
+with `[redacted]` and named in `fieldsRedacted`; strings over 512 characters
+are truncated; depth, array length and key count are bounded.
+
+Delivery is replay-safe: the checkpoint is the monotonic per-workspace `seq`
+of the last acknowledged event plus the last envelope sequence and chain
+digest. `seq` comes from a persistent per-workspace counter (`event_sequences`)
+and is never reused — unlike a SQLite rowid, which restarts when the table
+empties — so a retention purge can never make the exporter skip new events. A
+retryable failure (network, timeout, 429, 5xx) leaves the checkpoint untouched
+and the next flush re-sends the identical batch (same ids, sequences and
+digests). A permanent 4xx or `DIRGHA_SIEM_MAX_ATTEMPTS` consecutive failures
+moves the batch to `siem_dead_letters` and advances the checkpoint so one
+poison batch cannot block the stream; `POST …/siem/dead-letters/:id/replay`
+re-delivers it. The dead-letter queue is capped at 500 rows per workspace
+(oldest dropped). Flushes for one workspace are serialised in-process and the
+checkpoint only moves forward, so a manual flush cannot race the scheduler into
+double delivery or a rewound checkpoint. Events an enabled sink has not
+exported yet are protected from the event retention sweep; if events are
+removed out of band the flush reports `gapsDetected` and the scheduler logs it.
+`POST …/siem/test` sends one out-of-band `siem.test` event with `sequence: 0`
+and `prevDigest: null` without moving the checkpoint. The scheduler flushes
+every enabled sink every `DIRGHA_SIEM_INTERVAL_MS` (default 60 s; `0` disables
+the timer). Delivery is at-least-once: receivers should deduplicate on
+`id`/`sequence`.
 
 ### Failed-login lockout and approval step-up
 
@@ -495,7 +686,7 @@ member's bucket everywhere. There is no unlock UI in this package.
 Coverage: password login, the password and TOTP step-up methods, and
 control-plane approval decision step-up proofs on approve (including an
 injected `StepUpVerifier`), under separate `email:`/`ip:` and
-`approval-stepup:<userId>` buckets. Non-coverage: OAuth/OIDC/SCIM logins are
+`approval-stepup:<userId>` buckets. Non-coverage: OAuth/OIDC/SAML/SCIM logins are
 not counted here, approval proofs have no IP bucket, the local CLI approval
 store is not rate-limited, the passkey verifier has no browser-authenticator
 test in CI, there is no unlock UI (only the admin unlock API above), IP
@@ -1023,5 +1214,6 @@ ring the historic server-signed vote path is unchanged: the server signs the
 vote with the workspace key and no approver ticket is verified. An approver
 mints a ticket with `dirgha policy approve --tool=<tool> --input='<json>'
 --key=<approver.private.pem> --approver=<approver-id>`. Non-coverage:
-no in-tree ticket minting UI, SAML, passkey sign-in, HA and encryption-at-rest
-remain out of scope.
+no in-tree ticket minting UI, HA, encryption-at-rest, outbound SCIM, RFC 3161
+TSA timestamps, ticketing connectors or signed desktop installers remain out of
+scope.

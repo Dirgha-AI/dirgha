@@ -54,10 +54,10 @@ export function RepositoriesSection({ project }: SettingsSectionProps) {
         </p>
       )}
       <p className={styles.note}>
-        <strong>{t("settings.unavailable.title", "Not available yet")}</strong>{" "}
+        <strong>{t("settings.unavailable.title", "Not available yet")}</strong>
         {t(
           "settings.repositories.limitation",
-          "connecting or managing additional repositories from Settings. Use the sidebar to open or switch projects.",
+          " — connecting or managing additional repositories from Settings. Use the sidebar to open or switch projects.",
         )}
       </p>
     </section>

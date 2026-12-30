@@ -38,6 +38,12 @@ export const EXPLAIN_LEVELS: readonly ExplainLevel[] = ["notes", "fails", "full"
  */
 export const GUARD_FROZEN_RULE_IDS = [
   "audit-credential-protected",
+  "secret-isolation",
+  "exec-outside-workspace",
+  "exec-outside-workspace-write",
+  "exec-exfil",
+  "exec-shutdown",
+  "exec-git-reset-hard",
   "read-inside-cwd",
   "read-outside-cwd",
   "write-inside-cwd",
@@ -51,6 +57,7 @@ export const GUARD_FROZEN_RULE_IDS = [
   "invalid_permission_rule",
   "guard.default_deny",
   "guard.invalid_call",
+  "guard.unknown_tool",
   "guard.evaluation_error",
   "guard.audit_unavailable",
   "lokahi_gate_allow",

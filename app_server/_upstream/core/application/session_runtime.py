@@ -62,6 +62,22 @@ logger = logging.getLogger(__name__)
 _COMPACTION_POLL_SECONDS = 0.05
 
 
+def _accepts_gate(callback: Any) -> bool:
+    try:
+        signature = inspect.signature(callback)
+    except (TypeError, ValueError):
+        return False
+    for parameter in signature.parameters.values():
+        if parameter.kind is inspect.Parameter.VAR_KEYWORD:
+            return True
+        if parameter.name == "gate" and parameter.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        ):
+            return True
+    return False
+
+
 class ApprovalRouter:
     """Keep a stable AgentSession callback while Turns provide fresh context."""
 
@@ -73,11 +89,15 @@ class ApprovalRouter:
         tool_name: str,
         arguments: dict[str, Any],
         reason: str | None,
+        gate: dict[str, Any] | None = None,
     ) -> bool:
         callback = self.current
         if callback is None:
             return False
-        result = callback(tool_name, arguments, reason)
+        if gate is not None and _accepts_gate(callback):
+            result = callback(tool_name, arguments, reason, gate=gate)
+        else:
+            result = callback(tool_name, arguments, reason)
         if inspect.isawaitable(result):
             result = await result
         return bool(result)

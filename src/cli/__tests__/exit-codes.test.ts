@@ -113,6 +113,51 @@ describe("CLI exit-code contract (executed through bin/dirgha.mjs)", () => {
     expect(stdout).toBe("");
     expect(stderr).toContain('unknown command "logi"');
     expect(stderr).toContain('Did you mean "login"?');
+    expect(stderr).toContain('dirgha ask "logi"');
+  });
+
+  it("treats `help` and `help <verb>` like --help (exit 0)", () => {
+    const top = run(["help"]);
+    expect(top.status).toBe(0);
+    expect(top.stdout).toContain("Usage:");
+    expect(top.stderr).toBe("");
+    const scoped = run(["help", "verify"]);
+    expect(scoped.status).toBe(0);
+    expect(scoped.stdout).toContain("usage: dirgha verify");
+  });
+
+  it("treats `version` like --version (exit 0)", () => {
+    const { status, stdout, stderr } = run(["version"]);
+    expect(status).toBe(0);
+    expect(stdout.trim()).toMatch(/^(@dirgha\/code|dirgha) \d+\.\d+\.\d+/);
+    expect(stderr).toBe("");
+  });
+
+  it("gateway --help prints usage and exits 0 without starting the server", () => {
+    const { status, stdout } = run(["gateway", "--help"]);
+    expect(status).toBe(0);
+    expect(stdout).toContain("Usage: dirgha gateway");
+    expect(stdout).toContain("--port");
+  });
+
+  it("verify --help lists every accepted flag", () => {
+    const { status, stdout } = run(["verify", "--help"]);
+    expect(status).toBe(0);
+    for (const flag of ["--accept", "--max-attempts", "--retries", "--accept-timeout", "--json"]) {
+      expect(stdout).toContain(flag);
+    }
+  });
+
+  it("policy sign without --key is a usage error (exit 2)", () => {
+    const { status, stderr } = run(["policy", "sign", "manifest.json"]);
+    expect(status).toBe(2);
+    expect(stderr).toContain("Usage: dirgha policy sign");
+  });
+
+  it("policy verify without --pubkey is a usage error (exit 2)", () => {
+    const { status, stderr } = run(["policy", "verify", "manifest.json"]);
+    expect(status).toBe(2);
+    expect(stderr).toContain("Usage: dirgha policy verify");
   });
 
   it("demo --bogus exits 2 (usage)", () => {

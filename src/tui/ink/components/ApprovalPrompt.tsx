@@ -58,6 +58,10 @@ function ApprovalPromptInner(props: ApprovalPromptProps): React.JSX.Element {
   const recordMode = request.approvalMode === 'record';
 
   useInput((ch, key) => {
+    // Ink reports Ctrl+Y with ch === 'y'. Modified keys must never become an
+    // unmodified destructive approval decision; global controls are handled
+    // only by the focused input in App/InputBox.
+    if (key.ctrl || key.meta) return;
     if (recordMode) {
       if (ch === 'n' || ch === 'N') { onResolve('deny_once'); return; }
       if (ch === 'd' || ch === 'D') { onResolve('deny_always'); return; }

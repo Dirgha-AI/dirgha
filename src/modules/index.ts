@@ -112,12 +112,12 @@ export {
   type ScannerExecutionResult,
 } from "./arniko/local-scan.js";
 export {
-  ARNIKO_STAGED_ARTIFACT,
-  ARNIKO_STAGED_SIGNATURE_REF,
+  ARNIKO_RELEASE_ARTIFACT,
+  ARNIKO_RELEASE_SIGNATURE_REF,
   arnikoArtifactDigest,
   buildArnikoArtifactBytes,
   stageArnikoArtifactSigning,
-  type ArnikoStagedArtifact,
+  type ArnikoReleaseArtifact,
 } from "./arniko/artifact.js";
 export {
   LAB_CAMPAIGN_BUNDLE_SCHEMA,

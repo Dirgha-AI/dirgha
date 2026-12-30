@@ -1,5 +1,7 @@
 # SOC 2 control-family gap assessment — Dirgha (no certification claim)
 
+<!-- evidence: scripts/__tests__/release-truth.test.mjs -->
+
 > **Disclaimer.** This page is a gap reading of public repository
 > artefacts against the five SOC 2 Trust Services Categories. It is
 > **not** a SOC 2 audit, not a Type I / Type II report, not an opinion, and
@@ -36,8 +38,10 @@
 **Gaps (missing work before an audit could succeed).**
 
 1. TOTP MFA exists (optional per user, sealed with `DIRGHA_MASTER_KEY`,
-   5-minute challenge, 5 attempts) but WebAuthn/passkeys and SAML are absent,
-   and SSO-enforced MFA is not shipped. Session-level step-up
+   5-minute challenge, 5 attempts); an env-gated WebAuthn/passkey approval
+   step-up verifier exists, and SAML 2.0 SP-initiated SSO is implemented
+   (`docs/security/SAML-SSO.md`), but passkey sign-in and SSO-enforced MFA are
+   not shipped. Session-level step-up
    re-authentication is implemented for high-risk control-plane approvals
    (browser-session password or TOTP, default `high`/`critical`, 300 s TTL;
    `packages/control-plane/src/approvals/step-up.ts`), and persistent
@@ -72,9 +76,11 @@
   (SQLite online backup + volume archive, quarterly restore drill).
   (`deploy/README.md`; `deploy/compose/README.md`;
   `docs/pilot-operations.md`.)
-- The enterprise Helm overlay ships `replicaCount: 3`, but the server
-  store is SQLite with no Postgres driver, so it is not HA — the repo
-  states this explicitly as a "read it wrong" trap.
+- The Helm chart runs one replica on SQLite and rejects `replicaCount > 1`,
+  `database.type: postgres` and `hpa.maxReplicas > 1` at render time; the
+  enterprise overlay is a non-HA overlay. The server store is SQLite with no
+  Postgres driver, so it is not HA. HA/Postgres is a proposed design only
+  (`docs/design/store-ha-design.md`, not implemented).
   (`docs/ARCHITECTURE.md`; `docs/KNOWN-LIMITS.md`.)
 
 **Gaps.**
@@ -86,8 +92,12 @@
    report, or capacity plan in this tree. Performance figures are
    named-hardware measurements, explicitly "no universal SLA."
    (`docs/KNOWN-LIMITS.md`.)
-3. No monitoring/alerting integration, status page, or documented
-   escalation for a self-hosted outage; the operator owns detection.
+3. The repository ships synthetic SLO probes and burn-rate alerts
+   (`scripts/slo-synthetic.mjs`), a static status-page generator
+   (`scripts/status-page.mjs`) and an incident-response runbook
+   (`docs/operations/INCIDENT-RESPONSE-COMMS.md`), but no hosted
+   monitoring/alerting deployment or hosted status page is in this tree;
+   the operator owns detection for a self-hosted outage.
 4. Control-plane listeners are sequential per connection and "not
    hardened for untrusted public exposure" — an availability-relevant
    caveat for any internet-facing deployment. (`docs/safety.md`.)
@@ -180,10 +190,17 @@
 1. No privacy notice beyond the telemetry page, no published DPA, no
    data-subject request (access/erasure) workflow in-tree, and no
    documented data-processing legal basis for the control plane itself.
-2. No automatic retention for most control-plane tables; no
-   workspace-delete endpoint; no legal-hold or deletion-audit log.
+2. A scheduled retention sweep covers expired approvals (after a grace
+   window), rotated audit exports, closed rate-limit windows, elapsed
+   lockouts, dead sessions/invites/share tokens, expired single-use rows,
+   terminal operational rows, terminal contact submissions, billing webhook
+   dedupe rows, the event replay stream and the cost ledger. It deliberately
+   does not cover traces, evidence bundles, scans, run records, audit chains,
+   billing orders, pilot records, users or policies; there is no
+   workspace-delete endpoint and no legal-hold or deletion-audit log.
    Erasure today means operator action plus database deletion.
-   (`docs/privacy/DATA-RESIDENCY.md` §3.)
+   (`docs/privacy/DATA-RESIDENCY.md` §3; `packages/control-plane/README.md`
+   "Persisted rate limits and automatic retention".)
 3. No residency attestation emitted by the application; the code cannot
    prove the volume, backup target or IdP sits in the claimed region.
    (`docs/privacy/DATA-RESIDENCY.md` §2.)
@@ -195,13 +212,18 @@
 
 - An independent penetration test and a SOC 2 Type I observation period
   (both already stated roadmap items in `README.md` and `docs/safety.md`).
-- An HA design (external database, multi-writer store, multi-replica and
-  failover proof) before any availability claim.
+- A required HA design (external database, multi-writer store, multi-replica
+  and failover proof) must exist before any availability claim; the proposed
+  design and its acceptance criteria are in `docs/design/store-ha-design.md`
+  (not implemented).
 - Multi-tenant isolation testing and per-tenant key/encryption design.
-- Automated retention, workspace deletion, and subject-request workflows.
-- A formal incident-response plan with named roles and SLAs, a DPA with a
-  hosted-service sub-processor list, and a dated remediation plan for the
-  three open advisories in `SECURITY.md` §4.
+- Retention for the remaining data classes (traces, evidence bundles, scans,
+  run records, audit chains, billing orders, pilot records, users, policies),
+  workspace deletion, and subject-request workflows.
+- A signed SLA and staffed 24x7 rota (the incident-response runbook, on-call
+  rota template and draft SLA schedule exist in `docs/operations/`), a DPA
+  with a hosted-service sub-processor list, and a dated remediation plan for
+  the three open advisories in `SECURITY.md` §4.
 
 Until then the only data-point this repo offers an auditor is the
 offline-verifiable evidence chain itself: six entry kinds, signed

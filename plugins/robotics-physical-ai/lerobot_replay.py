@@ -13,6 +13,12 @@ broken replay:
 3. Replay the recorded actions open-loop in MuJoCo through a PD position servo
    and compare the simulated joint stream with the recorded one.
 
+A replay can also be named: `--task <id>` reads `data/robots/tasks/<id>.json`
+(see `robot_task.py`), which fixes the dataset, episode, model and the trace the
+recording must reproduce. `--model-path <dir>` takes the model from a licensed
+bundle under `data/robots/models/` — one whose `LICENSE` and `provenance.json`
+are both on record, refused with `model_licence_missing` otherwise.
+
 Trace definition (canonical; also in `docs/robotics.md`):
 
     frame_bytes(i) = float32le(observation.state[i]) || float32le(action[i])
@@ -28,7 +34,8 @@ Exit codes: 0 trace and replay both reproduce the recording · 1 the recording
 or the replay does not reproduce (trace mismatch, or the simulated state drifts
 past the tolerance) · 2 usage error or malformed dataset · 3 no stored trace to
 compare against (indeterminate, an honest answer rather than a pass) · 4 replay
-unavailable (missing dependency, MuJoCo, or model).
+unavailable (missing dependency, MuJoCo, or model — including a model bundle
+without a licence or a provenance record).
 """
 
 from __future__ import annotations
@@ -43,7 +50,13 @@ import sys
 from pathlib import Path
 
 PLUGIN_DIR = Path(__file__).resolve().parent
+REPO_ROOT = PLUGIN_DIR.parents[1]
 SIDECAR_PATH = PLUGIN_DIR / "mujoco_eval_sidecar.py"
+
+if str(PLUGIN_DIR) not in sys.path:
+    sys.path.insert(0, str(PLUGIN_DIR))
+
+import robot_task  # noqa: E402  (path first: this module is also loaded by file path)
 
 DEFAULT_ROBOT = "so101_6dof_arm"
 DEFAULT_FPS = 50.0
@@ -67,12 +80,19 @@ REASON_EXIT_CODES = {
     "episode_schema_invalid": EXIT_USAGE,
     "episode_too_short": EXIT_USAGE,
     "model_dimension_mismatch": EXIT_USAGE,
+    "task_not_found": EXIT_USAGE,
+    "task_spec_invalid": EXIT_USAGE,
     "no_stored_trace": EXIT_INDETERMINATE,
     "numpy_unavailable": EXIT_UNAVAILABLE,
     "pyarrow_unavailable": EXIT_UNAVAILABLE,
     "blake3_unavailable": EXIT_UNAVAILABLE,
     "mujoco_unavailable": EXIT_UNAVAILABLE,
     "model_invalid": EXIT_UNAVAILABLE,
+    "model_not_found": EXIT_UNAVAILABLE,
+    "model_licence_missing": EXIT_UNAVAILABLE,
+    "model_provenance_missing": EXIT_UNAVAILABLE,
+    "model_provenance_invalid": EXIT_UNAVAILABLE,
+    "model_bundle_incomplete": EXIT_UNAVAILABLE,
     "replay_diverged": EXIT_UNAVAILABLE,
 }
 
@@ -350,6 +370,17 @@ def rollout(model, states, actions, substeps: int, kp: float, kd: float):
     return simulated
 
 
+def resolve_model_bundle(model_path: str, cwd: Path | None = None) -> dict:
+    """Load a licensed model bundle, translating a refusal into a replay reason."""
+    path = Path(model_path).expanduser()
+    if not path.is_absolute() and cwd is not None:
+        path = cwd / path
+    try:
+        return robot_task.load_model_bundle(path.resolve())
+    except robot_task.SpecError as error:
+        raise ReplayError(error.reason, error.detail) from error
+
+
 def replay_dataset(
     dataset_dir: Path,
     episode_index: int = 0,
@@ -357,9 +388,14 @@ def replay_dataset(
     mjcf_path: str = "",
     kp: float = DEFAULT_KP,
     kd: float = DEFAULT_KD,
+    model_path: str = "",
+    task: dict | None = None,
 ) -> dict:
     """Recompute the recorded trace, replay the episode in MuJoCo, and report both."""
     np = _require("numpy", "numpy_unavailable", "pip install numpy")
+    bundle = resolve_model_bundle(model_path) if model_path else None
+    if bundle is not None and not mjcf_path:
+        mjcf_path = bundle["model_xml"]
     episode = read_episode(dataset_dir, episode_index)
     states, actions = episode.states, episode.actions
 
@@ -399,6 +435,12 @@ def replay_dataset(
     max_error = float(error.max()) if error.size else 0.0
     state_match = bool(max_error <= STATE_MATCH_TOLERANCE_RAD)
 
+    task_block = None
+    if task is not None:
+        task_block = robot_task.describe_task(task)
+        task_block["trace_matches_expected"] = recorded_hash == task["expected_trace_hash"]
+        task_block["frames_match_expected"] = episode.frames == task["expected_trace_frames"]
+
     report = {
         "ok": True,
         "verb": "robot replay",
@@ -406,6 +448,8 @@ def replay_dataset(
         "episode": episode_index,
         "frames": episode.frames,
         "fps": episode.fps,
+        "task": task_block,
+        "model_bundle": robot_task.describe_bundle(bundle) if bundle is not None else None,
         "trace": {
             "algorithm": "blake3",
             "encoding": TRACE_ENCODING,
@@ -437,10 +481,16 @@ def replay_dataset(
 
 def report_exit_code(report: dict) -> int:
     replay = report["replay"]
+    task = report.get("task") or {}
+    task_reproduced = (
+        task.get("trace_matches_expected") is not False
+        and task.get("frames_match_expected") is not False
+    )
     verified = (
         report["trace_match"] is True
         and replay["state_match"] is True
         and replay["deterministic"] is True
+        and task_reproduced
     )
     return EXIT_OK if verified else EXIT_MISMATCH
 
@@ -462,30 +512,60 @@ def main(argv=None) -> int:
         prog="lerobot_replay",
         description="Recompute a LeRobot v2.x episode's BLAKE3 trace and replay it in MuJoCo.",
     )
-    parser.add_argument("--dataset", required=True, help="LeRobot v2.x dataset directory")
-    parser.add_argument("--episode", type=int, default=0, help="episode index (default 0)")
-    parser.add_argument("--robot", default=DEFAULT_ROBOT, help="MuJoCo builtin model id")
+    parser.add_argument("--dataset", default="", help="LeRobot v2.x dataset directory")
+    parser.add_argument("--task", default="", help="named task id from data/robots/tasks")
+    parser.add_argument("--tasks-dir", default="", help="directory of task specs")
+    parser.add_argument("--repo-root", default="", help="repository root that task paths resolve against")
+    parser.add_argument("--episode", type=int, default=None, help="episode index (task default, else 0)")
+    parser.add_argument("--robot", default="", help="MuJoCo builtin model id")
     parser.add_argument("--mjcf-path", default="", help="MJCF file to load instead of a builtin")
+    parser.add_argument("--model-path", default="", help="licensed model bundle directory")
     parser.add_argument("--kp", type=float, default=DEFAULT_KP, help="replay servo P gain")
     parser.add_argument("--kd", type=float, default=DEFAULT_KD, help="replay servo D gain")
     parser.add_argument("--json", action="store_true", help="accepted for symmetry; output is JSON")
     args = parser.parse_args(argv)
-    if args.episode < 0:
+    if not args.dataset and not args.task:
+        parser.error("--dataset <path> or --task <id> is required")
+    if args.dataset and args.task:
+        parser.error("--dataset and --task are mutually exclusive")
+    if args.model_path and args.mjcf_path:
+        parser.error("--model-path and --mjcf-path are mutually exclusive")
+    if args.episode is not None and args.episode < 0:
         parser.error("--episode must be zero or greater")
     if not math.isfinite(args.kp) or not math.isfinite(args.kd) or args.kp <= 0 or args.kd < 0:
         parser.error("--kp/--kd must be finite, with kp > 0 and kd >= 0")
 
+    repo_root = Path(args.repo_root).expanduser().resolve() if args.repo_root else REPO_ROOT
+    tasks_dir = Path(args.tasks_dir).expanduser().resolve() if args.tasks_dir else repo_root / "data" / "robots" / "tasks"
+    task = None
+    dataset_dir = Path(args.dataset).expanduser() if args.dataset else None
+    episode = args.episode if args.episode is not None else 0
+    model_path = args.model_path
     try:
+        if args.task:
+            task = robot_task.load_task(args.task, tasks_dir, repo_root)
+            dataset_dir = task["dataset_path"]
+            if args.episode is None:
+                episode = task["episode"]
+            if not model_path and not args.mjcf_path and task["model_path"]:
+                model_path = str((repo_root / task["model_path"]).resolve())
+        robot = args.robot or (task["robot"] if task else DEFAULT_ROBOT)
         report = replay_dataset(
-            Path(args.dataset).expanduser(),
-            episode_index=args.episode,
-            robot=args.robot,
+            dataset_dir,
+            episode_index=episode,
+            robot=robot,
             mjcf_path=args.mjcf_path,
             kp=args.kp,
             kd=args.kd,
+            model_path=model_path,
+            task=task,
         )
+    except robot_task.SpecError as spec_error:
+        error = ReplayError(spec_error.reason, spec_error.detail)
+        print(json.dumps(failure_payload(error, str(dataset_dir or args.dataset or args.task), episode)))
+        return error.exit_code
     except ReplayError as error:
-        print(json.dumps(failure_payload(error, args.dataset, args.episode)))
+        print(json.dumps(failure_payload(error, str(dataset_dir or args.dataset or args.task), episode)))
         return error.exit_code
     print(json.dumps(report))
     return report_exit_code(report)

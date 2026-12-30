@@ -1,11 +1,13 @@
 /**
- * `dirgha models <list|default|info>` — richer model management.
+ * `dirgha models <list|default|info|route>` — richer model management.
  *
  *   list                      Table of every model in the catalogue.
  *   default [modelId]         Print the current default, or persist
  *                             `modelId` into ~/.dirgha/config.json.
  *   info <modelId>            Pricing + provider + rough context
  *                             window for a single model.
+ *   route [options]           Deterministic model router: rank the catalogue
+ *                             for a task and budget, explain the choice.
  *
  * Complements the simpler `dirgha models` already implemented in
  * `models-cmd.ts`; this subcommand supersedes it via the dispatcher.
@@ -15,21 +17,39 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { stdout, stderr } from 'node:process';
+import {
+  MAX_ROUTE_LIMIT,
+  ROUTE_BUDGETS,
+  ROUTE_NEEDS,
+  ROUTE_TASKS,
+  renderRouteDecision,
+  routeModel,
+  type RouteBudget,
+  type RouteNeed,
+  type RouteTask,
+} from '../../intelligence/model-router.js';
 import { PRICES, contextWindowFor } from '../../intelligence/prices.js';
+import { isProviderConfigured } from '../../providers/catalogues.js';
 import { refreshAllModels, readCache, writeCache, isCacheFresh, type ModelsCache } from '../../intelligence/models-refresh.js';
-import { listProviders } from '../../auth/providers.js';
+import { findProviderById, listProviders } from '../../auth/providers.js';
+import { routeModel as providerForModel } from '../../providers/dispatch.js';
 import { style, defaultTheme } from '../../tui/theme.js';
+import { parseFlags, type ParsedFlags } from '../flags.js';
 import { fail, isJsonFlag, emitJson, ok } from '../json.js';
+import { authenticatedProviderEnvs } from '../provider-defaults.js';
+import { buildModelCatalogue } from '../../intelligence/model-catalogue.js';
+import {
+  filterModels,
+  formatAmbiguousModelError,
+  formatModelPrice,
+  resolveModelSelection,
+} from '../../intelligence/model-search.js';
+import { readRecentModelsSync, recordRecentModel } from '../../intelligence/recent-models.js';
+import { runModelPickerDetached } from '../model-picker.js';
 import type { Subcommand } from './index.js';
 
-const PROVIDER_ENV: Record<string, string> = {
-  anthropic: 'ANTHROPIC_API_KEY',
-  openai: 'OPENAI_API_KEY',
-  gemini: 'GEMINI_API_KEY',
-  nvidia: 'NVIDIA_API_KEY',
-  openrouter: 'OPENROUTER_API_KEY',
-  ollama: '',
-};
+// Providers that need no API key (local runtimes and the hosted account).
+const NO_KEY_PROVIDERS = new Set(['ollama', 'llamacpp', 'cluster', 'machine1', 'dirgha']);
 
 function configPath(): string {
   return join(homedir(), '.dirgha', 'config.json');
@@ -46,22 +66,92 @@ async function writeConfig(cfg: Record<string, unknown>): Promise<void> {
   await writeFile(configPath(), JSON.stringify(cfg, null, 2) + '\n', 'utf8');
 }
 
+/**
+ * Env vars that authenticate a provider, from the shared provider registry.
+ * Returns `[]` for providers that need no key and `null` for an unknown
+ * provider — never treats "unmapped" as configured (the old bug that marked
+ * nine unkeyed providers as configured).
+ */
+function providerEnvVars(provider: string): readonly string[] | null {
+  if (NO_KEY_PROVIDERS.has(provider)) return [];
+  const info = findProviderById(provider);
+  return info ? info.envVars : null;
+}
+
 function configured(provider: string): boolean {
-  const env = PROVIDER_ENV[provider];
-  if (!env) return true;
-  const raw = process.env[env];
-  return Boolean(raw && raw.length > 0);
+  const envVars = providerEnvVars(provider);
+  if (envVars === null) return false;
+  if (envVars.length === 0) return true;
+  return envVars.some((env) => Boolean(process.env[env]?.trim().length));
+}
+
+function configuredLabel(provider: string): string {
+  const envVars = providerEnvVars(provider);
+  if (envVars === null) return 'unknown provider';
+  if (envVars.length === 0) return provider === 'dirgha' ? 'account sign-in' : 'no key required';
+  const present = envVars.find((env) => Boolean(process.env[env]?.trim().length));
+  if (present) return 'configured';
+  return `set ${envVars[0]} to enable`;
 }
 
 function priceText(value: number): string {
   return value === 0 ? 'free' : `$${value.toFixed(2)}/M`;
 }
 
-function runList(json: boolean): number {
+function runListFiltered(query: string): number {
+  const matches = filterModels(buildModelCatalogue(), query);
+  if (matches.length === 0) {
+    stdout.write(`\nNo models match "${query}".\n`);
+    return 0;
+  }
+  stdout.write(
+    `\n${style(defaultTheme.accent, 'Model catalogue')} — ${matches.length} match${matches.length === 1 ? '' : 'es'} for "${query}"\n\n`,
+  );
+  const idWidth = Math.max(28, ...matches.map((m) => m.model.id.length));
+  const providerWidth = Math.max(8, ...matches.map((m) => m.model.provider.length));
+  stdout.write(
+    `  ${'#'.padStart(2)}  ${'model'.padEnd(idWidth)}  ${'provider'.padEnd(providerWidth)}  ${'in/out per M'.padEnd(14)}  tag\n`,
+  );
+  matches.forEach((match, index) => {
+    const m = match.model;
+    const tag = m.free ? 'free' : '';
+    stdout.write(
+      `  ${String(index + 1).padStart(2)}  ${m.id.padEnd(idWidth)}  ${m.provider.padEnd(providerWidth)}  ${(m.free ? '$0/$0' : formatModelPrice(m.inputPerM, m.outputPerM)).padEnd(14)}  ${tag}\n`,
+    );
+  });
+  stdout.write(`\nUse \`dirgha models default <id>\` to persist a new default.\n`);
+  return 0;
+}
+
+async function runListInteractive(): Promise<number> {
+  const cfg = await readConfig();
+  const defaultModel = typeof cfg.model === 'string' ? cfg.model : process.env.DIRGHA_MODEL ?? '';
+  const recent = readRecentModelsSync();
+  const result = await runModelPickerDetached({
+    models: buildModelCatalogue(),
+    currentModel: defaultModel || undefined,
+    defaultModel: defaultModel || undefined,
+    recentModels: recent,
+  });
+  if (!result.id) {
+    stdout.write(style(defaultTheme.muted, 'cancelled — default model unchanged\n'));
+    return 0;
+  }
+  const match = PRICES.find(p => p.model === result.id);
+  cfg.model = result.id;
+  await writeConfig(cfg);
+  await recordRecentModel(result.id);
+  stdout.write(`${style(defaultTheme.success, '✓')} default model set to ${result.id}${match ? ` (${match.provider})` : ''}\n`);
+  return 0;
+}
+
+async function runList(json: boolean, query: string, interactive: boolean): Promise<number> {
   if (json) {
     emitJson(ok(PRICES));
     return 0;
   }
+  if (query.trim().length > 0) return runListFiltered(query.trim());
+  if (interactive) return runListInteractive();
   stdout.write(`\n${style(defaultTheme.accent, 'Model catalogue')}\n`);
   const byProvider = new Map<string, typeof PRICES>();
   for (const row of PRICES) {
@@ -70,52 +160,118 @@ function runList(json: boolean): number {
     byProvider.set(row.provider, bucket);
   }
   for (const [provider, rows] of byProvider) {
-    const env = PROVIDER_ENV[provider] ?? '';
+    const label = configuredLabel(provider);
     const marker = configured(provider)
-      ? style(defaultTheme.success, 'configured')
-      : style(defaultTheme.muted, env ? `set ${env} to enable` : 'no key required');
+      ? style(defaultTheme.success, label)
+      : style(defaultTheme.muted, label);
     stdout.write(`\n${style(defaultTheme.userPrompt, provider)}  (${marker})\n`);
     for (const row of rows) {
-      stdout.write(`  ${row.model.padEnd(44)}  in ${priceText(row.inputPerM).padEnd(10)} out ${priceText(row.outputPerM)}\n`);
+      const retired = row.retired ? `  ${style(defaultTheme.muted, '(unavailable)')}` : '';
+      stdout.write(`  ${row.model.padEnd(44)}  in ${priceText(row.inputPerM).padEnd(10)} out ${priceText(row.outputPerM)}${retired}\n`);
     }
   }
   stdout.write(`\nUse \`dirgha models default <id>\` to persist a new default.\n`);
   return 0;
 }
 
-async function runDefault(id: string | undefined): Promise<number> {
+async function runDefault(id: string | undefined, cwd: string): Promise<number> {
   if (!id) {
     const cfg = await readConfig();
-    const current = typeof cfg.model === 'string' ? cfg.model : process.env.DIRGHA_MODEL ?? '(using DEFAULT_CONFIG)';
+    const { loadConfig } = await import('../config.js');
+    const loaded = await loadConfig(cwd);
+    const current = loaded.model;
+    let provider = 'unknown';
+    try { provider = providerForModel(current); } catch { /* unknown bare id */ }
+    const envVars = providerEnvVars(provider);
+    let keyStatus: string;
+    if (envVars === null) keyStatus = 'unknown provider';
+    else if (envVars.length === 0) keyStatus = provider === 'dirgha' ? 'account sign-in' : 'no key required';
+    else {
+      const present = envVars.find((env) => Boolean(process.env[env]?.trim().length));
+      keyStatus = present
+        ? `${present} set`
+        : `${envVars[0]} missing; run \`dirgha models default <id>\` or pass \`-m <id>\``;
+    }
     stdout.write(`${current}\n`);
+    stderr.write(`  provider ${provider} — ${keyStatus}\n`);
+    if (typeof cfg.model === 'string' && cfg.model.length > 0) {
+      stderr.write(`  source: ${configPath()}\n`);
+    } else if (process.env.DIRGHA_MODEL) {
+      stderr.write(`  source: DIRGHA_MODEL\n`);
+    } else {
+      const stored = authenticatedProviderEnvs();
+      stderr.write(`  source: built-in default${stored.length > 0 ? ` resolved from stored ${stored.join(', ')}` : ' (no provider key stored)'}\n`);
+    }
     return 0;
   }
-  const match = PRICES.find(p => p.model === id);
+  const resolved = resolveModelSelection(id, buildModelCatalogue());
+  if (resolved.kind === 'ambiguous') {
+    stderr.write(`${formatAmbiguousModelError(id, resolved.candidates, resolved.total)}\n`);
+    return 2;
+  }
+  const target = resolved.kind === 'exact' || resolved.kind === 'unique' ? resolved.id : id;
+  const match = PRICES.find(p => p.model === target);
   if (!match) {
-    stderr.write(`${id} is not in the catalogue. Models with no route will still work if the provider accepts it.\n`);
+    stderr.write(`${target} is not in the catalogue. Models with no route will still work if the provider accepts it.\n`);
+  } else if (match.retired) {
+    stderr.write(`warning: ${target} is no longer offered by ${match.provider}; pick a live model (for example nvidia/nemotron-3.5-lightning:free).\n`);
   }
   const cfg = await readConfig();
-  cfg.model = id;
+  cfg.model = target;
   await writeConfig(cfg);
-  stdout.write(`${style(defaultTheme.success, '✓')} default model set to ${id}${match ? ` (${match.provider})` : ''}\n`);
+  await recordRecentModel(target);
+  stdout.write(`${style(defaultTheme.success, '✓')} default model set to ${target}${match ? ` (${match.provider})` : ''}\n`);
   return 0;
 }
 
 function runInfo(id: string, json: boolean): number {
-  const all = PRICES.filter(p => p.model === id);
-  if (all.length === 0) {
+  const resolved = resolveModelSelection(id, buildModelCatalogue());
+  if (resolved.kind === 'ambiguous') {
+    const message = formatAmbiguousModelError(id, resolved.candidates, resolved.total);
     if (json) {
-      emitJson(fail('NOT_FOUND', `model "${id}" is not in the catalogue`, 'run "dirgha models list" to see the catalogue'));
+      emitJson(fail('INVALID_ARGUMENT', message, 'pass a longer model id'));
       return 1;
     }
-    stderr.write(`model "${id}" is not in the catalogue\n`);
+    stderr.write(`${message}\n`);
     return 1;
+  }
+  const target = resolved.kind === 'exact' || resolved.kind === 'unique' ? resolved.id : id;
+  const all = PRICES.filter(p => p.model === target);
+  if (all.length === 0) {
+    const entry = buildModelCatalogue().find(m => m.id === target);
+    if (!entry) {
+      if (json) {
+        emitJson(fail('NOT_FOUND', `model "${id}" is not in the catalogue`, 'run "dirgha models list" to see the catalogue'));
+        return 1;
+      }
+      stderr.write(`model "${id}" is not in the catalogue\n`);
+      return 1;
+    }
+    if (json) {
+      emitJson(ok([{
+        model: entry.id,
+        provider: entry.provider,
+        inputPerM: entry.inputPerM,
+        outputPerM: entry.outputPerM,
+        contextWindow: entry.contextWindow ?? contextWindowFor(entry.id),
+        configured: isProviderConfigured(entry.provider),
+      }]));
+      return 0;
+    }
+    stdout.write(`\n${style(defaultTheme.accent, entry.id)}\n`);
+    stdout.write(`  provider       ${entry.provider}\n`);
+    if (entry.label) stdout.write(`  label          ${entry.label}\n`);
+    stdout.write(`  context        ${(entry.contextWindow ?? contextWindowFor(entry.id)).toLocaleString()} tokens\n`);
+    stdout.write(`  input / M      ${priceText(entry.inputPerM)}\n`);
+    stdout.write(`  output / M     ${priceText(entry.outputPerM)}\n`);
+    stdout.write(`  configured?    ${configuredLabel(entry.provider)}\n\n`);
+    return 0;
   }
   if (json) {
     emitJson(ok(all.map(row => ({
       ...row,
       contextWindow: contextWindowFor(row.model),
-      configured: configured(row.provider),
+      configured: isProviderConfigured(row.provider),
     }))));
     return 0;
   }
@@ -123,6 +279,9 @@ function runInfo(id: string, json: boolean): number {
     stdout.write(`\n${style(defaultTheme.accent, row.model)}\n`);
     stdout.write(`  provider       ${row.provider}\n`);
     if (row.family) stdout.write(`  family         ${row.family}\n`);
+    if (row.retired) {
+      stdout.write(`  status         unavailable (no longer offered by ${row.provider})\n`);
+    }
     // Context window comes from the per-row override OR the canonical
     // CONTEXT_WINDOWS map (in prices.ts) — `contextWindowFor` handles
     // both, falls back to DEFAULT_CONTEXT_WINDOW only when neither has
@@ -140,9 +299,7 @@ function runInfo(id: string, json: boolean): number {
     if (row.supportsThinking !== undefined) {
       stdout.write(`  thinking       ${row.supportsThinking ? 'yes' : 'no'}\n`);
     }
-    const env = PROVIDER_ENV[row.provider] ?? '';
-    const marker = configured(row.provider) ? 'configured' : env ? `set ${env} to enable` : 'no key required';
-    stdout.write(`  configured?    ${marker}\n`);
+    stdout.write(`  configured?    ${configuredLabel(row.provider)}\n`);
   }
   stdout.write('\n');
   return 0;
@@ -151,10 +308,158 @@ function runInfo(id: string, json: boolean): number {
 function usage(): string {
   return [
     'usage:',
-    '  dirgha models list',
+    '  dirgha models list [query] [--no-pick]   (TTY: type-to-filter picker; Enter sets the default)',
     '  dirgha models default [modelId]',
     '  dirgha models info <modelId>',
+    '  dirgha models route [--task code|review|plan|chat|vision|long-context|tools]',
+    '                      [--budget cheap|balanced|best] [--needs tools,vision,thinking,long-context]',
+    '                      [--max-input-price N] [--max-output-price N] [--provider P]',
+    '                      [--configured-only] [--limit N] [--json]',
   ].join('\n');
+}
+
+const ROUTE_USAGE = `usage: dirgha models route [options]
+
+Options:
+  --task <code|review|plan|chat|vision|long-context|tools>  Task kind (default code).
+  --budget <cheap|balanced|best>                            Cost/quality weight (default balanced).
+  --needs <tools,vision,thinking,long-context>              Extra hard requirements.
+  --max-input-price <usd-per-M>                             Reject models priced above this input price.
+  --max-output-price <usd-per-M>                            Reject models priced above this output price.
+  --provider <id>                                           Only consider one provider.
+  --configured-only                                         Only providers whose key is set (or keyless).
+  --limit <n>                                               Ranked candidates to print (1-50, default 5).
+  --json                                                    Print the decision as JSON.`;
+
+function routeUsageError(message: string, json: boolean): number {
+  if (json) {
+    emitJson(fail('INVALID_ARGUMENT', message, 'run dirgha models route --help'));
+    return 2;
+  }
+  stderr.write(`${message}\n${ROUTE_USAGE}\n`);
+  return 2;
+}
+
+function routeStringFlag(flags: ParsedFlags['flags'], name: string): string | undefined {
+  const value = flags[name];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new Error(`--${name} requires a value`);
+  return value;
+}
+
+function routeNumberFlag(flags: ParsedFlags['flags'], name: string): number | undefined {
+  const raw = routeStringFlag(flags, name);
+  if (raw === undefined) return undefined;
+  const value = Number(raw);
+  if (raw.trim() === '' || !Number.isFinite(value) || value < 0) {
+    throw new Error(`--${name} must be a non-negative number`);
+  }
+  return value;
+}
+
+async function runRoute(argv: string[], json: boolean): Promise<number> {
+  const { flags, positionals, unknownFlags } = parseFlags(argv);
+  if (flags.help === true || flags.h === true) {
+    stdout.write(`${ROUTE_USAGE}\n`);
+    return 0;
+  }
+  if (positionals.length > 0) return routeUsageError(`unexpected argument: ${positionals[0]}`, json);
+  const allowed = [
+    'task',
+    'budget',
+    'needs',
+    'max-input-price',
+    'max-output-price',
+    'provider',
+    'configured-only',
+    'limit',
+    'help',
+    'h',
+  ];
+  // A value flag followed by another flag (or a negative number) is left as
+  // `true` by parseFlags; report the missing value before the stray token is
+  // blamed as an unknown option.
+  for (const name of ['task', 'budget', 'needs', 'max-input-price', 'max-output-price', 'provider', 'limit']) {
+    if (flags[name] === true) return routeUsageError(`--${name} requires a value`, json);
+  }
+  for (const name of Object.keys(flags)) {
+    if (!allowed.includes(name)) return routeUsageError(`unknown option: --${name}`, json);
+  }
+  if (unknownFlags.length > 0) return routeUsageError(`unknown option: --${unknownFlags[0]}`, json);
+
+  let task: RouteTask = 'code';
+  let budget: RouteBudget = 'balanced';
+  let needs: RouteNeed[] = [];
+  let maxInputPrice: number | undefined;
+  let maxOutputPrice: number | undefined;
+  let limit: number | undefined;
+  let provider: string | undefined;
+  let configuredOnly = false;
+  try {
+    const taskValue = routeStringFlag(flags, 'task');
+    if (taskValue !== undefined) {
+      if (!(ROUTE_TASKS as readonly string[]).includes(taskValue)) {
+        return routeUsageError(`unknown task: ${taskValue} (expected ${ROUTE_TASKS.join(', ')})`, json);
+      }
+      task = taskValue as RouteTask;
+    }
+    const budgetValue = routeStringFlag(flags, 'budget');
+    if (budgetValue !== undefined) {
+      if (!(ROUTE_BUDGETS as readonly string[]).includes(budgetValue)) {
+        return routeUsageError(`unknown budget: ${budgetValue} (expected ${ROUTE_BUDGETS.join(', ')})`, json);
+      }
+      budget = budgetValue as RouteBudget;
+    }
+    const needsValue = routeStringFlag(flags, 'needs');
+    if (needsValue !== undefined) {
+      const parsed = needsValue.split(',').map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+      for (const need of parsed) {
+        if (!(ROUTE_NEEDS as readonly string[]).includes(need)) {
+          return routeUsageError(`unknown need: ${need} (expected ${ROUTE_NEEDS.join(', ')})`, json);
+        }
+      }
+      needs = parsed as RouteNeed[];
+    }
+    maxInputPrice = routeNumberFlag(flags, 'max-input-price');
+    maxOutputPrice = routeNumberFlag(flags, 'max-output-price');
+    provider = routeStringFlag(flags, 'provider');
+    const configuredRaw = flags['configured-only'];
+    if (configuredRaw === true || configuredRaw === 'true') {
+      configuredOnly = true;
+    } else if (configuredRaw !== undefined && configuredRaw !== 'false') {
+      return routeUsageError('--configured-only must be true or false', json);
+    }
+    const limitValue = routeStringFlag(flags, 'limit');
+    if (limitValue !== undefined) {
+      const parsed = Number(limitValue);
+      if (!Number.isInteger(parsed) || parsed <= 0) {
+        return routeUsageError('--limit must be a positive integer', json);
+      }
+      if (parsed > MAX_ROUTE_LIMIT) {
+        return routeUsageError(`--limit must be between 1 and ${MAX_ROUTE_LIMIT}`, json);
+      }
+      limit = parsed;
+    }
+  } catch (error) {
+    return routeUsageError(error instanceof Error ? error.message : String(error), json);
+  }
+
+  const decision = routeModel({
+    task,
+    budget,
+    ...(needs.length > 0 ? { needs } : {}),
+    ...(maxInputPrice !== undefined ? { maxInputPrice } : {}),
+    ...(maxOutputPrice !== undefined ? { maxOutputPrice } : {}),
+    ...(provider !== undefined ? { provider } : {}),
+    ...(configuredOnly ? { configuredOnly: true } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  });
+  if (json) {
+    emitJson(ok(decision));
+  } else {
+    stdout.write(`${renderRouteDecision(decision)}\n`);
+  }
+  return decision.chosen === null ? 1 : 0;
 }
 
 const CACHE_PATH = join(homedir(), '.dirgha', 'models-cache.json');
@@ -205,17 +510,43 @@ async function runCacheShow(jsonOut: boolean): Promise<number> {
 export const modelsSubcommand: Subcommand = {
   name: 'models',
   description: 'List, inspect, and refresh the live model catalogue',
-  async run(argv): Promise<number> {
+  async run(argv, ctx): Promise<number> {
     const json = isJsonFlag(argv);
-    const args = argv.filter(a => a !== '--json');
-    const [op, arg] = args;
-    if (op === '--help' || op === '-h' || op === 'help') {
+    const noPick = argv.includes('--no-pick');
+    const args = argv.filter(a => a !== '--json' && a !== '--no-pick');
+    const [op, ...rest] = args;
+    const arg = rest[0];
+    const isHelp = (token: string | undefined): boolean =>
+      token === '--help' || token === '-h' || token === 'help';
+    if (isHelp(op)) {
       stdout.write(`${usage()}\n  dirgha models refresh\n  dirgha models cache\n`);
       return 0;
     }
-    if (!op || op === 'list') return runList(json);
-    if (op === 'default') return runDefault(arg);
+    if (!op || op === 'list') {
+      if (isHelp(arg)) {
+        stdout.write(`${usage()}\n`);
+        return 0;
+      }
+      const interactive = !json && !noPick && Boolean(process.stdout.isTTY) && Boolean(process.stdin.isTTY);
+      return runList(json, rest.join(' '), interactive);
+    }
+    if (op === 'route') return runRoute(rest, json);
+    if (op === 'default') {
+      if (isHelp(arg)) {
+        stdout.write(
+          'usage: dirgha models default [modelId]\n' +
+            '  With no id, prints the resolved default model, its provider and key status.\n' +
+            '  With an id, persists it to ~/.dirgha/config.json.\n',
+        );
+        return 0;
+      }
+      return runDefault(arg, ctx.cwd);
+    }
     if (op === 'info') {
+      if (isHelp(arg)) {
+        stdout.write(`${usage()}\n`);
+        return 0;
+      }
       if (!arg) {
         if (json) {
           emitJson(fail('INVALID_ARGUMENT', 'models info requires a model id', 'usage: dirgha models info <modelId>'));
@@ -229,7 +560,19 @@ export const modelsSubcommand: Subcommand = {
     if (op === 'refresh') return runRefresh(json);
     if (op === 'cache')   return runCacheShow(json);
     // Single bare model id? treat it as a shorthand for `info <id>`.
-    if (!arg && PRICES.some(p => p.model === op)) return runInfo(op, json);
+    if (!arg) {
+      const resolved = resolveModelSelection(op, buildModelCatalogue());
+      if (resolved.kind === 'exact' || resolved.kind === 'unique') return runInfo(resolved.id, json);
+      if (resolved.kind === 'ambiguous') {
+        const message = formatAmbiguousModelError(op, resolved.candidates, resolved.total);
+        if (json) {
+          emitJson(fail('INVALID_ARGUMENT', message, 'pass a longer model id'));
+          return 1;
+        }
+        stderr.write(`${message}\n`);
+        return 1;
+      }
+    }
     stderr.write(`unknown subcommand "${op}"\n${usage()}\n`);
     return 1;
   },

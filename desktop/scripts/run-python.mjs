@@ -15,6 +15,7 @@ const candidates = configured
   : process.platform === "win32"
     ? [
         { command: "py", prefix: ["-3.12"] },
+        { command: "py", prefix: ["-3"] },
         { command: "python", prefix: [] },
         { command: "python3", prefix: [] },
       ]

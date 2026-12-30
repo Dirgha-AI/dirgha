@@ -420,15 +420,16 @@ export function InputBox(props: InputBoxProps): React.JSX.Element {
   // edits the buffer is gated on focus exactly as before.
   useInput(
     (inputCh, key) => {
-      // Most specific scope first: while a turn streams, `busy` keys (queue
-      // editing) win over `insert` ones, and both still see `global` bindings.
-      const modes: InputMode[] = props.busy
-        ? focus
+      // Live global commands, including YOLO, belong only to a focused input.
+      // A modal or approval prompt owns the key event when focus is false;
+      // queue commands retain their existing busy-mode scope.
+      const modes: InputMode[] = !focus
+        ? props.busy
+          ? ["busy"]
+          : []
+        : props.busy
           ? ["busy", "insert", "global"]
-          : ["busy", "global"]
-        : focus
-          ? ["insert", "global"]
-          : ["global"];
+          : ["insert", "global"];
       const shot = engineRef.current.press({ input: inputCh, key }, modes);
       if (shot.consumed) {
         if (shot.command !== null) runCommand(shot.command);

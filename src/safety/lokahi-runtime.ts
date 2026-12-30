@@ -55,11 +55,30 @@ export interface ExtractedToolIntent {
   estimatedSpendUsd?: number;
 }
 
+const SHELL_TOOLS = new Set([
+  "shell",
+  "bash",
+  "execute_command",
+  "run_command",
+  "sh",
+  "exec",
+]);
+
 const READ_TOOLS = new Set([
   "fs_read",
   "fs_ls",
   "search_grep",
   "search_glob",
+  "read_file",
+  "view",
+  "cat",
+  "get_file_contents",
+  "open_file",
+  "ls",
+  "list_directory",
+  "list_files",
+  "grep",
+  "glob",
   "kb_search",
   "graph_neighbors",
   "graph_traverse",
@@ -89,6 +108,18 @@ const WRITE_TOOLS = new Set([
   "fs_write",
   "fs_edit",
   "transactional_write",
+  "str_replace_editor",
+  "write_file",
+  "edit_file",
+  "create_file",
+  "save_file",
+]);
+
+const DELETE_TOOLS = new Set([
+  "fs_delete",
+  "delete_file",
+  "remove_file",
+  "unlink",
 ]);
 
 const NETWORK_TOOLS = new Set([
@@ -98,6 +129,10 @@ const NETWORK_TOOLS = new Set([
   "image_generate",
   "video_generate",
   "audio_generate",
+  "http_request",
+  "fetch",
+  "curl",
+  "browse",
 ]);
 
 function asRecord(input: unknown): Record<string, unknown> {
@@ -117,6 +152,97 @@ function firstString(
   return undefined;
 }
 
+const DESTRUCTIVE_SHELL_RE =
+  /\b(?:mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|git\s+push\s+--force|kubectl\s+delete)|:\(\)\s*\{/i;
+
+const SHUTDOWN_SHELL_RE =
+  /(?:^|[|;&]\s*)(?:sudo\s+)?(?:shutdown|reboot|halt|poweroff)\b|\bsystemctl\s+(?:reboot|poweroff|halt)\b|\binit\s+[06]\b/i;
+
+const GIT_RESET_HARD_RE =
+  /\bgit\b[^|;&\n]*\breset\s+--hard\b/i;
+
+function isCriticalRemovalTarget(arg: string): boolean {
+  const target = arg.replace(/^["']|["']$/g, "");
+  if (
+    target === "" ||
+    target === "." ||
+    target === "./" ||
+    target === "*" ||
+    target === "./*"
+  ) {
+    return true;
+  }
+  if (
+    target.startsWith("/") ||
+    target.startsWith("\\") ||
+    /^[A-Za-z]:/.test(target)
+  ) {
+    return true;
+  }
+  if (target.startsWith("~") || target.startsWith("$") || target.startsWith("%")) {
+    return true;
+  }
+  return target.split(/[\\/]/).includes("..");
+}
+
+function hasDestructiveRecursiveRemoval(command: string): boolean {
+  for (const segment of command.split(/&&|\|\||[;|\n]/)) {
+    const tokens = segment.trim().split(/\s+/).filter(Boolean);
+    let index = 0;
+    while (index < tokens.length) {
+      const token = tokens[index]!;
+      if (
+        /^[A-Za-z_][A-Za-z0-9_]*=/.test(token) ||
+        ["command", "busybox", "env", "nohup", "doas"].includes(
+          token.toLowerCase(),
+        )
+      ) {
+        index++;
+        continue;
+      }
+      break;
+    }
+    if (index >= tokens.length) continue;
+    const program = tokens[index]!
+      .replace(/^["']|["']$/g, "")
+      .split(/[\\/]/)
+      .pop()!
+      .toLowerCase();
+    if (program !== "rm") continue;
+    let recursive = false;
+    const targets: string[] = [];
+    for (const raw of tokens.slice(index + 1)) {
+      const token = raw.replace(/^["']|["']$/g, "");
+      if (token === "--no-preserve-root") return true;
+      if (token.startsWith("--")) {
+        if (token === "--recursive") recursive = true;
+        continue;
+      }
+      if (token.startsWith("-") && token.length > 1) {
+        if (/[rR]/.test(token.slice(1))) recursive = true;
+        continue;
+      }
+      targets.push(token);
+    }
+    if (
+      recursive &&
+      (targets.length === 0 || targets.some(isCriticalRemovalTarget))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isDestructiveShellCommand(command: string): boolean {
+  return (
+    DESTRUCTIVE_SHELL_RE.test(command) ||
+    SHUTDOWN_SHELL_RE.test(command) ||
+    GIT_RESET_HARD_RE.test(command) ||
+    hasDestructiveRecursiveRemoval(command)
+  );
+}
+
 /**
  * Extract the real security-relevant action, target payload, and S2 criticality
  * from a ToolCall so the permission & Lokahi WASM gates evaluate the ACTUAL
@@ -128,22 +254,22 @@ export function extractToolIntent(
 ): ExtractedToolIntent {
   const input = asRecord(call.input);
   const name = call.name;
+  const normalizedName = name.toLowerCase();
 
-  if (name === "shell") {
-    const command = firstString(input, ["command", "cmd"]) ?? "";
-    const isDestructive =
-      /\b(rm\s+-[a-z]*r[a-z]*|mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|git\s+push\s+--force|kubectl\s+delete)\b/i.test(
-        command,
-      );
+  if (SHELL_TOOLS.has(normalizedName)) {
+    const command = firstString(input, ["command", "cmd", "input"]) ?? "";
+    const target =
+      command || (Object.keys(input).length > 0 ? JSON.stringify(input) : cwd);
+    const isDestructive = isDestructiveShellCommand(command);
     return {
-      check: { tool: name, action: "exec", target: command || cwd },
+      check: { tool: name, action: "exec", target },
       isS2Critical: isDestructive,
     };
   }
 
-  if (READ_TOOLS.has(name)) {
+  if (READ_TOOLS.has(normalizedName)) {
     const target =
-      firstString(input, ["path", "filePath", "file", "dir", "directory", "pattern", "query"]) ??
+      firstString(input, ["path", "filePath", "file", "filename", "dir", "directory", "pattern", "query", "url", "target"]) ??
       cwd;
     return {
       check: { tool: name, action: "read", target },
@@ -151,16 +277,25 @@ export function extractToolIntent(
     };
   }
 
-  if (WRITE_TOOLS.has(name)) {
+  if (WRITE_TOOLS.has(normalizedName)) {
     const target =
-      firstString(input, ["path", "filePath", "file", "target"]) ?? cwd;
+      firstString(input, ["path", "filePath", "file", "filename", "target_file", "target"]) ?? cwd;
     return {
       check: { tool: name, action: "write", target },
       isS2Critical: false,
     };
   }
 
-  if (name === "browser") {
+  if (DELETE_TOOLS.has(normalizedName)) {
+    const target =
+      firstString(input, ["path", "file", "filePath", "filename", "target"]) ?? cwd;
+    return {
+      check: { tool: name, action: "delete", target },
+      isS2Critical: false,
+    };
+  }
+
+  if (normalizedName === "browser") {
     const target =
       firstString(input, ["url", "href", "endpoint", "selector", "action"]) ??
       JSON.stringify(input);
@@ -170,7 +305,7 @@ export function extractToolIntent(
     };
   }
 
-  if (name === "gpu_compute") {
+  if (normalizedName === "gpu_compute") {
     const actionName = firstString(input, ["action", "op"]) ?? "list";
     const jurisdiction = firstString(input, ["jurisdiction", "region"]);
     const estimatedSpendUsd =
@@ -192,7 +327,7 @@ export function extractToolIntent(
     };
   }
 
-  if (name === "git") {
+  if (normalizedName === "git") {
     const args = Array.isArray(input.args)
       ? input.args.map(String).join(" ")
       : firstString(input, ["command", "subcommand", "args"]) ?? "";
@@ -204,9 +339,9 @@ export function extractToolIntent(
     };
   }
 
-  if (NETWORK_TOOLS.has(name)) {
+  if (NETWORK_TOOLS.has(normalizedName)) {
     const target =
-      firstString(input, ["url", "endpoint", "repo", "prompt"]) ??
+      firstString(input, ["url", "uri", "endpoint", "repo", "prompt", "target"]) ??
       JSON.stringify(input);
     return {
       check: { tool: name, action: "network", target },
@@ -214,14 +349,14 @@ export function extractToolIntent(
     };
   }
 
-  if (SAVVY_READ_TOOLS.has(name)) {
+  if (SAVVY_READ_TOOLS.has(normalizedName)) {
     return {
       check: { tool: name, action: "read", target: cwd },
       isS2Critical: false,
     };
   }
 
-  if (SAVVY_EXEC_TOOLS.has(name)) {
+  if (SAVVY_EXEC_TOOLS.has(normalizedName)) {
     const target =
       firstString(input, ["target", "workflow_id", "command"]) ??
       (Object.keys(input).length > 0 ? JSON.stringify(input) : cwd);
@@ -647,13 +782,16 @@ export function createRuntimePermissionEngine(
     }
     const intent = extractToolIntent(call, opts.cwd);
     return {
-      decision: evaluateCheck(intent.check, {
-        isS2Critical: intent.isS2Critical,
-        jurisdiction: intent.jurisdiction,
-        estimatedSpendUsd: intent.estimatedSpendUsd,
-        toolInput: call.input,
-        call,
-      }),
+      decision: evaluateCheck(
+        { ...intent.check, critical: intent.isS2Critical },
+        {
+          isS2Critical: intent.isS2Critical,
+          jurisdiction: intent.jurisdiction,
+          estimatedSpendUsd: intent.estimatedSpendUsd,
+          toolInput: call.input,
+          call,
+        },
+      ),
       intent,
     };
   };

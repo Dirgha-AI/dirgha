@@ -1,8 +1,9 @@
 # Connectors: provider adapters and event-triggered Avatar routines
 
 The connector layer gives Avatars and agents governed access to six engineering
-and observability providers, and lets provider webhooks wake a bound Avatar
-routine with the same fail-closed guarantees as direct tool calls.
+and observability providers plus InstaBox compute sandboxes, and lets provider
+webhooks wake a bound Avatar routine with the same fail-closed guarantees as
+direct tool calls.
 
 - **Catalog + gateway:** `packages/integrations/` — declarative tools, credential
   vault (AES-256-GCM), policy gate, hash-chained audit log.
@@ -26,6 +27,7 @@ fetch fixtures and provider webhook payload fixtures under
 | Datadog | `https://api.datadoghq.com` | `DD-API-KEY` header | `monitors_read`, `events_read`, `logs_read_index_data`, `monitors_write` | monitors list/get, events list, logs query | monitor mute/unmute |
 | Sentry | `https://sentry.io/api/0` | Bearer token | `org:read`, `project:read`, `event:read`, `event:write` | projects list, issues list/get, events list | issue update |
 | Grafana | `https://grafana.example.com` (replace with your instance URL in an operator catalog copy) | Bearer service-account token | `alerts:read`, `dashboards:read`, `alerts:write`, `annotations:write` | alerts list, alert rules list, dashboards search/get | silence create, annotation create |
+| InstaBox | `https://api.instabox.sh` | `X-API-Key` header (API key `ibk_...`) | `machines:read`, `machines:write` | machines list/get, usage | machine create, exec command, suspend/resume/stop/start, delete |
 
 Notes:
 
@@ -49,6 +51,12 @@ Notes:
   resolving the `cloudId` used in tool paths.
 - **Grafana self-hosting.** `apiBase` is an example placeholder; self-hosted
   operators provide a catalog copy with their instance URL.
+- **InstaBox sandboxes.** Heavy processing is offloaded to InstaBox cloud Linux
+  machines: lifecycle calls send a fresh `Idempotency-Key` per request,
+  `machines.delete` requires `X-Confirm-Delete` equal to the machine id, and
+  every write (create, exec, suspend/resume/stop/start, delete) is
+  approval-gated. No webhook events; InstaBox bills machine runtime while a
+  machine runs, so the approval gate is also the spend control.
 
 ## Error taxonomy
 
@@ -196,6 +204,18 @@ Avatar's instructions/model. Any connector write tool they call still goes
 through the integrations gateway policy gate: `APPROVAL_REQUIRED` without a
 recorded human approval, allow-listed tools only when the connection has an
 allow-list, and every decision appended to the hash-chained audit log.
+
+## Literature connectors (science deep research)
+
+Separate from the six provider adapters above. The Science `research` verb
+queries three public literature APIs, Europe PMC, arXiv and OpenAlex, over
+standard-library `urllib` in the science package. They are read-only public
+search endpoints, so they have no vault entry, no approval gate and no audit
+entry here; the guarantee is different, because every quote is verified against
+the archived text rather than trusted from a provider response. The verb, its
+flags and its exit codes are written up in the science repository's deep
+research document and packaged for agents as the `research-with-citations`
+built-in skill.
 
 ## Tests
 

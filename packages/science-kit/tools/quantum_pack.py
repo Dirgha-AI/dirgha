@@ -4,7 +4,7 @@ Chain: PySCF classical baseline (HF/MP2/CCSD totals) -> OpenFermion JW
 (terms, qubits, lambda) -> Qualtran sparse qubitization walk operator
 (T per query) -> total T via documented O(lambda/epsilon) query estimate
 -> Azure QDK local estimator physical layer. Output validates against
-science_kit.evidence schema. Requires: pyscf, openfermion, openfermionpyscf,
+dirgha_science.evidence schema. Requires: pyscf, openfermion, openfermionpyscf,
 qualtran, qdk.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from science_kit.evidence import build_pack
+from dirgha_science.evidence import build_pack
 
 EPSILON_HA = 1.6e-3  # chemical-accuracy scale assumption (documented in pack)
 BITS_STATE_PREP = 12

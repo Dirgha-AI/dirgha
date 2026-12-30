@@ -37,6 +37,12 @@ There is no failover: SQLite is single-writer and the topology is one host
 ([KNOWN-LIMITS.md](../KNOWN-LIMITS.md)). RTO here means "host down until the
 volume is restored somewhere else", not an automatic switch.
 
+The kill/restore drill ([`RTO-RPO-DRILL.md`](RTO-RPO-DRILL.md)) measures the
+same-host recovery on a realistic database: on 2026-12-27 a 203.7 MB database
+reached health in a median 1,166 ms after `SIGKILL` and host-volume loss
+(5 runs, 1,111–1,318 ms), losing exactly the acknowledged writes made after
+the backup.
+
 ## Prerequisites
 
 - Node.js >= 22.6 (`package.json` `engines`), and dependencies installed
@@ -263,7 +269,7 @@ the drill runs `npm ci` first in CI.
 
 `.github/workflows/backup-drill.yml` runs `npm run backup:drill` weekly
 (Monday 03:00 UTC) and on `workflow_dispatch`, on Node 24 with `contents: read`
-and the same pinned action SHAs as `ci.yml`; `ci.yml` also runs the drill on
+and the same pinned action SHAs as `ci-heavy.yml`; `ci-heavy.yml` also runs the drill on
 pull requests. `scripts/docs-backup-drill-workflow.test.mjs` fails the docs
 gates if that workflow stops invoking the drill or the runbook stops describing
 the cryptographic verification.

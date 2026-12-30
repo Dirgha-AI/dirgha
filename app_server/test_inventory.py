@@ -175,10 +175,10 @@ class RealRepositoryInventoryTests(unittest.TestCase):
         self.assertEqual(
             inventory["explicitly_unsupported"], explicitly_unsupported
         )
-        self.assertEqual(len(declared), 126)
-        self.assertEqual(len(called), 85)
-        self.assertEqual(len(implemented), 26)
-        self.assertEqual(len(upstream_delegated), 70)
+        self.assertEqual(len(declared), 137)
+        self.assertEqual(len(called), 95)
+        self.assertEqual(len(implemented), 107)
+        self.assertEqual(len(upstream_delegated), 0)
         self.assertEqual(explicitly_unsupported, [])
         self.assertEqual(
             inventory["declared_not_called"], sorted(set(declared) - set(called))
@@ -207,9 +207,8 @@ class RealRepositoryInventoryTests(unittest.TestCase):
                 "telemetry/consent/set",
             }.issubset(set(implemented))
         )
-        self.assertEqual(
-            set(upstream_delegated), set(called) - set(implemented)
-        )
+        self.assertEqual(set(upstream_delegated), set())
+        self.assertTrue(set(called).issubset(set(implemented)))
         self.assertFalse(has_gaps(inventory))
 
     def test_every_disposition_exists_in_both_generated_interfaces(self):

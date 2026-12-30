@@ -16,7 +16,7 @@ cd your-project
 dirgha init
 ```
 
-If `DIRGHA.md` already exists, dirgha will show what it found:
+If `DIRGHA.md` already exists, Dirgha will show what it found:
 
 ```
 $ dirgha init

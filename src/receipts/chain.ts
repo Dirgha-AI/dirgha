@@ -601,11 +601,41 @@ export function buildConsistencyProof(
   };
 }
 
+export interface ConsistencyExpectation {
+  firstSize: number;
+  secondSize: number;
+  firstRootHex: string;
+  secondRootHex: string;
+}
+
+/**
+ * Verify a consistency proof bundle against the sizes and roots the caller
+ * expects. The bundle's self-reported sizes and roots are untrusted: a proof
+ * for `(m, n+1)` can verify under a claimed `n` when the larger tree's root
+ * is supplied (CR-01), so the expected values must come from signed
+ * checkpoints (or another trusted source). Missing or malformed expectations
+ * fail closed.
+ */
 export function verifyConsistencyProofBundle(
   bundle: unknown,
-  expected?: { firstRootHex?: string; secondRootHex?: string },
+  expected: ConsistencyExpectation,
 ): boolean {
   try {
+    if (!isRecord(expected)) return false;
+    if (
+      typeof expected.firstSize !== "number" ||
+      !Number.isInteger(expected.firstSize) ||
+      typeof expected.secondSize !== "number" ||
+      !Number.isInteger(expected.secondSize)
+    ) {
+      return false;
+    }
+    if (typeof expected.firstRootHex !== "string" || !HEX64_RE.test(expected.firstRootHex)) {
+      return false;
+    }
+    if (typeof expected.secondRootHex !== "string" || !HEX64_RE.test(expected.secondRootHex)) {
+      return false;
+    }
     if (!isRecord(bundle) || bundle.kind !== "consistency") return false;
     if (
       typeof bundle.first_size !== "number" ||
@@ -621,12 +651,10 @@ export function verifyConsistencyProofBundle(
     if (typeof bundle.second_root_hex !== "string" || !HEX64_RE.test(bundle.second_root_hex)) {
       return false;
     }
-    if (expected?.firstRootHex !== undefined && bundle.first_root_hex !== expected.firstRootHex) {
-      return false;
-    }
-    if (expected?.secondRootHex !== undefined && bundle.second_root_hex !== expected.secondRootHex) {
-      return false;
-    }
+    if (bundle.first_size !== expected.firstSize) return false;
+    if (bundle.second_size !== expected.secondSize) return false;
+    if (bundle.first_root_hex !== expected.firstRootHex) return false;
+    if (bundle.second_root_hex !== expected.secondRootHex) return false;
     if (!Array.isArray(bundle.proof) || bundle.proof.some((item) => typeof item !== "string")) {
       return false;
     }

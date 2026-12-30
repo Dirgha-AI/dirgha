@@ -9,10 +9,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from science_kit.interop import export_metriq_record, import_sakana_task
+from dirgha_science.interop import export_metriq_record, import_sakana_task
 
 HAS_CRYPTO = None  # resolved lazily in signing tests
-from science_kit.task import _clean_env, check_conformance, load_task
+from dirgha_science.task import _clean_env, check_conformance, load_task
 
 
 class EnvAllowlistTests(unittest.TestCase):
@@ -73,8 +73,8 @@ class PackSigningTests(unittest.TestCase):
 
         if importlib.util.find_spec("cryptography") is None:
             self.skipTest("cryptography not installed")
-        from science_kit import signing
-        from science_kit.problems import ProblemRecord, sign_record, verify_record
+        from dirgha_science import signing
+        from dirgha_science.problems import ProblemRecord, sign_record, verify_record
 
         priv_pem, pub_pem = signing.generate_keypair()
         record = ProblemRecord(id="x", title="T", domain="d", task_dir="examples/x",
@@ -95,7 +95,7 @@ class MetriqExportTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_export_record_from_run(self):
-        from science_kit.loop import run_loop
+        from dirgha_science.loop import run_loop
 
         result = run_loop(ROOT / "examples" / "quantum-grover", "grover",
                           self.tmp / "runs", key=b"k", max_steps=4)
@@ -158,7 +158,7 @@ class RobinIngestTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_ingest_robin_output_sealed(self):
-        from science_kit.interop import ingest_robin_output
+        from dirgha_science.interop import ingest_robin_output
 
         src = self.tmp / "robin_output" / "DISEASE_20261205T000000"
         src.mkdir(parents=True)

@@ -207,7 +207,7 @@ def build_permission_engine(
         mode_override=mode_override,
         profile_override=execution_security_profile,
     )
-    return PermissionEngine(
+    engine = PermissionEngine(
         mode=PermissionMode(profile.permission_mode.value),
         rules=rules_from_snapshots(profile.permission_rules),
         cwd=cwd,
@@ -237,3 +237,10 @@ def build_permission_engine(
             else None
         ),
     )
+    # Phase-2 policy-decision contract: the Rust lokahi-gate runs advisory-only
+    # behind DIRGHA_RUST_POLICY_DECISION (off by default). Off, this returns
+    # the engine untouched; on, it records the gate's decision and never
+    # changes the Python decision.
+    from app_server.policy_decision import attach_advisory
+
+    return attach_advisory(engine)

@@ -82,7 +82,9 @@ const project: Project = {
   lastOpenedAt: "2026-12-07T00:00:00.000Z",
 };
 
-function fakeRuntime(): ClientRuntime {
+function fakeRuntime(
+  overrides: Record<string, unknown> = {},
+): ClientRuntime {
   const emptyCatalogByMethod: Record<string, unknown> = {
     "preset/list": { presets: [] },
     "provider/list": {
@@ -120,6 +122,7 @@ function fakeRuntime(): ClientRuntime {
       reason: null,
       pullRequests: [],
     },
+    ...overrides,
   };
   return {
     request: vi.fn(async (method: string) => emptyCatalogByMethod[method] ?? {}),
@@ -462,6 +465,42 @@ describe("Settings dialog navigation", () => {
     });
   });
 
+  it("says plainly that a Session workspace has no GitHub remote", async () => {
+    const runtime = fakeRuntime({
+      "git/pull-request/list": {
+        available: false,
+        source: null,
+        reason: "no GitHub origin remote",
+        pullRequests: [],
+      },
+    });
+    render(
+      <SettingsDialog
+        runtime={runtime}
+        project={project}
+        settings={settings}
+        busy={false}
+        onRefresh={vi.fn(async () => {})}
+        onUpdate={vi.fn(async () => true)}
+        onClose={vi.fn()}
+        initialSection="git-prs"
+        threadId="thread-1"
+      />,
+    );
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 5_000 },
+    );
+    // Git itself works: branches and the working tree still render.
+    expect(
+      (await within(dialog).findByTestId("git-status-line")).textContent,
+    ).toContain("main");
+    const note = within(dialog).getByText(/no GitHub origin remote/);
+    expect(note.getAttribute("data-git-pr-remote")).toBe("absent");
+    expect(within(dialog).queryByText("No open pull requests.")).toBeNull();
+  });
+
   it("states that a Session is needed for Git & PRs when none is active", async () => {
     const dialog = await renderDialog("git-prs");
     const content = settingsContent(dialog);
@@ -668,6 +707,33 @@ describe("Settings search and navigation (D2)", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("starts on the dialog heading, contains Tab, and restores the opener on close", async () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Open Settings";
+    document.body.append(opener);
+    opener.focus();
+    try {
+      const dialog = await renderDialog();
+      expect(document.activeElement).toBe(
+        within(dialog).getByRole("heading", { name: "Settings" }),
+      );
+
+      const scope = within(dialog).getByRole("combobox", { name: "Write to" });
+      scope.focus();
+      fireEvent.keyDown(scope, { key: "Tab", shiftKey: true });
+      const wrappedLast = document.activeElement;
+      expect(wrappedLast).not.toBe(scope);
+      expect(dialog.contains(wrappedLast)).toBe(true);
+      fireEvent.keyDown(wrappedLast as HTMLElement, { key: "Tab" });
+      expect(document.activeElement).toBe(scope);
+
+      cleanup();
+      expect(document.activeElement).toBe(opener);
+    } finally {
+      opener.remove();
+    }
+  });
+
   it("focuses search on / unless the user is typing in a control", async () => {
     const dialog = await renderDialog();
     const search = within(dialog).getByRole("combobox", {
@@ -688,14 +754,17 @@ describe("Settings search and navigation (D2)", () => {
     const dialog = await renderDialog();
     const search = within(dialog).getByRole("combobox", {
       name: "Search settings",
-    });
+    }) as HTMLInputElement;
     const close = within(dialog).getByRole("button", {
       name: "Close settings",
     });
 
+    fireEvent.change(search, { target: { value: "agent" } });
     close.focus();
     fireEvent.keyDown(window, { key: ",", ctrlKey: true });
     expect(document.activeElement).toBe(search);
+    expect(search.selectionStart).toBe(0);
+    expect(search.selectionEnd).toBe(5);
 
     close.focus();
     fireEvent.keyDown(window, { key: ",", metaKey: true });

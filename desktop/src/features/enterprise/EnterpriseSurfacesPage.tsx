@@ -57,6 +57,8 @@ import {
   type EnterpriseLoader,
   type EnterpriseResource,
 } from "./useEnterpriseResource";
+import { BusyButton } from "../../components/BusyButton";
+import { OperationError } from "../management/OperationError";
 import styles from "./EnterpriseSurfaces.module.css";
 
 export type EnterpriseTab = "identity" | "policy" | "members" | "billing" | "activity" | "audit";
@@ -296,28 +298,42 @@ function OfflineNotice({
   title,
   detail,
   onRetry,
+  permissionDenied = false,
+  retrying = false,
 }: {
   title: string;
   detail: string;
   onRetry?: () => void;
+  permissionDenied?: boolean;
+  retrying?: boolean;
 }) {
-  const { t } = useTranslation();
   return (
-    <div className={styles.offline} role="alert" data-testid="enterprise-offline">
-      <h2>{title}</h2>
-      <p>{detail}</p>
-      {onRetry ? (
-        <button className={styles.secondaryButton} type="button" onClick={onRetry}>
-          <RefreshCw size={14} />
-          {t("enterprise.retry", "Retry")}
-        </button>
-      ) : null}
+    <div data-testid="enterprise-offline">
+      <OperationError
+        error={detail}
+        title={title}
+        permissionDenied={permissionDenied}
+        onRetry={onRetry}
+        retrying={retrying}
+      />
     </div>
   );
 }
 
 function StaleBanner({ error, onRetry }: { error: EnterpriseError | null; onRetry: () => void }) {
   const { t } = useTranslation();
+  if (error?.kind === "forbidden" || error?.kind === "unauthorized") {
+    return (
+      <OperationError
+        error={error}
+        permissionDenied
+        permissionExplanation={t(
+          "enterprise.stalePermissionBody",
+          "Ask a workspace administrator to grant the required permission. Your last successful response is retained below; it may not include newer changes.",
+        )}
+      />
+    );
+  }
   return (
     <div className={styles.stale} role="status" data-testid="enterprise-stale">
       <p>
@@ -362,6 +378,8 @@ function ViewShell<T>({
           "This desktop has no usable control-plane address and token, so there is nothing to read. No rows are shown rather than sample ones.",
         )}
         onRetry={source.reconnect}
+        permissionDenied={source.identity.error?.kind === "forbidden"}
+        retrying={source.identity.phase === "loading"}
       />
     );
   }
@@ -375,6 +393,7 @@ function ViewShell<T>({
           t("enterprise.offline.body", "The control plane did not answer. Nothing is shown rather than guessing.")
         }
         onRetry={resource.reload}
+        permissionDenied={resource.error?.kind === "forbidden" || resource.error?.kind === "unauthorized"}
       />
     );
   }
@@ -392,6 +411,7 @@ function ViewShell<T>({
             )
           }
           onRetry={source.identity.reload}
+          permissionDenied={source.identity.error?.kind === "forbidden" || source.identity.error?.kind === "unauthorized"}
         />
       );
     }
@@ -426,6 +446,7 @@ function ViewShell<T>({
         title={t("enterprise.offline.title", "{{view}} could not be read", { view: title })}
         detail={resource.error?.message ?? t("enterprise.offline.body", "The control plane did not answer.")}
         onRetry={resource.reload}
+        permissionDenied={resource.error?.kind === "forbidden" || resource.error?.kind === "unauthorized"}
       />
     );
   }
@@ -434,17 +455,15 @@ function ViewShell<T>({
     <>
       {resource.data !== null ? (
         <div className={styles.viewActions}>
-          <button
+          <BusyButton
             className={styles.secondaryButton}
-            type="button"
-            disabled={resource.phase === "loading"}
-            onClick={resource.reload}
+            busy={resource.phase === "loading"}
+            busyLabel={t("enterprise.refreshing", "Refreshing…")}
+            onAsync={resource.reload}
           >
             <RefreshCw size={13} />
-            {resource.phase === "loading"
-              ? t("enterprise.refreshing", "Refreshing…")
-              : t("enterprise.refresh", "Refresh")}
-          </button>
+            {t("enterprise.refresh", "Refresh")}
+          </BusyButton>
         </div>
       ) : null}
       {resource.stale ? <StaleBanner error={resource.error} onRetry={resource.reload} /> : null}
@@ -486,10 +505,15 @@ function shortHash(value: string): string {
 function providerLabel(
   key: keyof IdentitySnapshot["providers"],
   offered: boolean,
+  translate: (key: string, fallback: string) => string,
 ): string {
-  const name =
-    key === "oidc" ? "SSO (OIDC)" : key === "github" ? "GitHub" : key === "google" ? "Google" : "Password";
-  return `${name}: ${offered ? "offered" : "not offered"}`;
+  const name = key === "password"
+    ? translate("enterprise.identity.passwordProvider", "Password")
+    : key === "oidc" ? "SSO (OIDC)" : key === "github" ? "GitHub" : "Google";
+  const availability = offered
+    ? translate("enterprise.identity.providerOffered", "offered")
+    : translate("enterprise.identity.providerNotOffered", "not offered");
+  return `${name}: ${availability}`;
 }
 
 function IdentityView({ source }: { source: ViewSource }) {
@@ -525,7 +549,7 @@ function IdentityView({ source }: { source: ViewSource }) {
                 <ul className={styles.inlineList}>
                   {(Object.keys(data.providers) as Array<keyof IdentitySnapshot["providers"]>).map(
                     (key) => (
-                      <li key={key}>{providerLabel(key, data.providers[key])}</li>
+                      <li key={key}>{providerLabel(key, data.providers[key], t)}</li>
                     ),
                   )}
                 </ul>

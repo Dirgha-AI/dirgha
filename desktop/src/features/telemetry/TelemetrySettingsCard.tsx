@@ -28,7 +28,25 @@ import {
   type TelemetryClient,
 } from "./telemetryClient";
 import { TELEMETRY_PAYLOAD_VERSION } from "./telemetryCatalog";
+import { SETTINGS_ANCHORS } from "../settings/settingsAnchors";
 import viewStyles from "./Telemetry.module.css";
+
+/** A recorded answer's timestamp in the reader's local date and time. */
+export function formatRecordedAt(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date);
+  } catch {
+    return date.toLocaleString();
+  }
+}
 
 export interface TelemetrySettingsCardProps {
   /** Tests inject a client over memory storage and a fake transport. */
@@ -56,7 +74,7 @@ export function TelemetrySettingsCard({ client }: TelemetrySettingsCardProps) {
   };
 
   return (
-    <section className={styles.formCard}>
+    <section id={SETTINGS_ANCHORS.telemetry} className={styles.formCard}>
       <header>
         <div>
           <h2>{t("settings.telemetry.title", "Usage data")}</h2>
@@ -103,7 +121,7 @@ export function TelemetrySettingsCard({ client }: TelemetrySettingsCardProps) {
             : t(
                 "settings.telemetry.decidedAt",
                 "Your answer was recorded on {{date}}.",
-                { date: decidedAt ?? "" },
+                { date: decidedAt ? formatRecordedAt(decidedAt) : "" },
               )}
         </p>
 

@@ -15,7 +15,9 @@ path = "src/main.rs"
 
 [dependencies]
 blake3 = { workspace = true }
+ed25519-dalek = { workspace = true }
 hex = { workspace = true }
+sha2 = { workspace = true }
 libc = "0.2"
 agent-loop = { version = "2.0.4", path = "../agent-loop" }
 arniko-audit = { version = "2.0.4", path = "../arniko-audit" }

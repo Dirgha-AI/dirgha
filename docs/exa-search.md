@@ -1,5 +1,7 @@
 # Exa search for Dirgha agents
 
+<!-- evidence: src/__tests__/kb-search.test.ts -->
+
 Dirgha registers Exa's official hosted MCP server in the source repository's [`.mcp.json`](https://github.com/Dirgha-AI/dirgha/blob/main/.mcp.json), so any MCP client started from that repository gets web search and page fetch without writing a wrapper.
 
 ## Why this shape

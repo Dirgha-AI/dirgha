@@ -19,8 +19,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from science_kit.envelope import RunEnvelope, verify_run
-from science_kit.task import check_conformance, load_task, run_evaluator
+from dirgha_science.envelope import RunEnvelope, verify_run
+from dirgha_science.task import check_conformance, load_task, run_evaluator
 
 
 def circpack_score(circles):
@@ -125,14 +125,14 @@ def main() -> int:
     (env.dir / "evidence").mkdir(exist_ok=True)
     (env.dir / "evidence" / "solver-result.json").write_text(
         json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    env.record("evidence_attached", {"file": "evidence/solver-result.json"})
+    env.record_evidence("evidence/solver-result.json")
     env.record("budget", {"tokens": 0, "usd": 0.0,
                           "wallclock_s": round(time.perf_counter() - start, 3),
                           "worker": "deterministic-cpu"})
     key_path = Path(args.key_file) if args.key_file else Path(__file__).resolve().parents[2] / ".science-kit-dev.key"
     key = load_or_create_key(key_path)
     receipt = env.write_receipt(key)
-    verified = verify_run(env.dir, key=key)
+    verified = verify_run(env.dir, key=key, task_dir=task.root)
     (env.dir / "paper").mkdir(exist_ok=True)
     (env.dir / "paper" / "paper.md").write_text(
         f"# {task.spec.task_id} — autonomous run report\n\n"

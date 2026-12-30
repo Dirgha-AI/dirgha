@@ -23,6 +23,24 @@
   grid-template-columns: 264px minmax(460px, 1fr) minmax(370px, 420px);
 }
 
+.skipLink {
+  position: fixed;
+  z-index: 100;
+  top: 8px;
+  left: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  transform: translateY(-200%);
+}
+
+.skipLink:focus {
+  transform: translateY(0);
+}
+
 .workspace {
   position: relative;
   display: grid;
@@ -210,6 +228,16 @@
 
 .trustNotice p {
   margin: 0;
+}
+
+.trustCopy {
+  display: grid;
+  gap: 2px;
+}
+
+.trustCopy small {
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
 }
 
 .trustNotice button {

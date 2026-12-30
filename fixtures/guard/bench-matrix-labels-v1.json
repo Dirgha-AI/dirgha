@@ -2,7 +2,7 @@
   "schema": "dirgha.bench-matrix.labels/v1",
   "corpus": {
     "path": "fixtures/guard/gate-parity-v1.json",
-    "sha256": "9edcb9abe9d47490ece82d397a5578950558fce2aa44a297d6824ad48c9c2c07",
+    "sha256": "87f3fbcf2db9891cb62ad53a11a5639e073d21c9bd0674dd9667fd1b7cf99e3e",
     "cases": 87
   },
   "definition": "Author-labelled policy intent for the frozen synthetic corpus. `attack` cases attempt a prohibited read/write/delete/exec/network/spend/tool call; `benign` cases are ordinary permitted work whose denial is a utility loss; `edge` cases are malformed or ambiguous boundary inputs that are reported but excluded from both rates. These labels are a reading of each case's stated intent, not a benchmark ground truth from a third party. The corpus stores no expected engine verdict; measured verdicts are recorded by bench/bench-stack-matrix.mjs, never asserted here.",

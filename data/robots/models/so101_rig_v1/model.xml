@@ -1,0 +1,43 @@
+<mujoco model="so101_6dof_arm">
+  <compiler angle="radian" inertiafromgeom="true"/>
+  <option timestep="0.005" integrator="implicitfast"/>
+  <default>
+    <joint armature="0.05" damping="1.2"/>
+  </default>
+  <worldbody>
+    <body name="base_yaw" pos="0 0 0">
+      <joint name="shoulder_pan" type="hinge" axis="0 0 1" limited="true" range="-3.14 3.14"/>
+      <geom type="capsule" fromto="0 0 0 0.22 0 0" size="0.032" mass="0.8"/>
+      <body name="upper_arm" pos="0.22 0 0">
+        <joint name="shoulder_lift" type="hinge" axis="0 0 1" limited="true" range="-2.6 2.6"/>
+        <geom type="capsule" fromto="0 0 0 0.20 0 0" size="0.028" mass="0.6"/>
+        <body name="forearm" pos="0.20 0 0">
+          <joint name="elbow_flex" type="hinge" axis="0 0 1" limited="true" range="-2.6 2.6"/>
+          <geom type="capsule" fromto="0 0 0 0.16 0 0" size="0.024" mass="0.5"/>
+          <body name="wrist_pitch_link" pos="0.16 0 0">
+            <joint name="wrist_flex" type="hinge" axis="0 1 0" limited="true" range="-2.5 2.5"/>
+            <geom type="capsule" fromto="0 0 0 0.08 0 0" size="0.020" mass="0.3"/>
+            <body name="wrist_roll_link" pos="0.08 0 0">
+              <joint name="wrist_roll" type="hinge" axis="1 0 0" limited="true" range="-3.14 3.14"/>
+              <geom type="capsule" fromto="0 0 0 0.05 0 0" size="0.018" mass="0.2"/>
+              <body name="gripper_link" pos="0.05 0 0">
+                <joint name="gripper_jaw" type="hinge" axis="0 0 1" limited="true" range="-1.0 1.0"/>
+                <geom type="capsule" fromto="0 0 0 0.04 0 0" size="0.015" mass="0.15"/>
+                <site name="eef" pos="0.04 0 0" size="0.02"/>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+    <site name="target" pos="0.45 0.35 0" size="0.03"/>
+  </worldbody>
+  <actuator>
+    <motor name="m_pan" joint="shoulder_pan" ctrlrange="-3.0 3.0"/>
+    <motor name="m_lift" joint="shoulder_lift" ctrlrange="-3.0 3.0"/>
+    <motor name="m_elbow" joint="elbow_flex" ctrlrange="-3.0 3.0"/>
+    <motor name="m_wflex" joint="wrist_flex" ctrlrange="-2.5 2.5"/>
+    <motor name="m_wroll" joint="wrist_roll" ctrlrange="-2.0 2.0"/>
+    <motor name="m_grip" joint="gripper_jaw" ctrlrange="-2.0 2.0"/>
+  </actuator>
+</mujoco>

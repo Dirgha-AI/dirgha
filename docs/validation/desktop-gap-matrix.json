@@ -171,18 +171,18 @@
         "scripts/soak-memory.mjs",
         "docs/validation/benchmarks/README.md"
       ],
-      "note": "Measured ~471 MB idle and ~520-576 MB active, above both targets and not reduced in S7-S21. `soak-memory.mjs` exposes `--self-test`, `--max-drift-pct`; CI runs only the self-test, never a soak against a live process tree, and no soak JSON is committed. A memory ratchet now exists as a gate: `check-memory-budget.mjs` (ceiling 471/576 MB, warn >5%, fail >10%) landed in `e47ac4e4` (PR #301) with its logic tested in the `desktop` CI job and is wired via `.github/workflows/desktop-memory.yml` on a self-hosted runner (opt-in through `DESKTOP_MEMORY_GATE=1`). That gate stops regressions past the current baseline; it does not move the build toward the 250/350 MB targets. Targets remain unmet and unchanged in this refresh, so the row stays open until the build meets the budgets or the budgets are re-set with evidence."
+      "note": "Measured ~471 MB idle and ~520-576 MB active, above both targets and not reduced in S7-S21. `soak-memory.mjs` exposes `--self-test`, `--max-drift-pct`; CI runs only the self-test, never a soak against a live process tree, and no soak JSON is committed. A memory ratchet now exists as a gate: `check-memory-budget.mjs` (ceiling 471/576 MB, warn >5%, fail >10%) landed in `e47ac4e4` (PR #301) with its logic tested in the `desktop` CI job and is wired via `.github/workflows/desktop-memory.yml` on hosted `ubuntu-latest`, which builds the binary, launches it under `xvfb-run` with the stdio stub sidecar and measures the live tree (D-13). That gate stops regressions past the current baseline; it does not move the build toward the 250/350 MB targets. Targets remain unmet and unchanged in this refresh, so the row stays open until the build meets the budgets or the budgets are re-set with evidence. 25 Dec 2026 re-measurement on the dock device (WebKitGTK 2.54.5): the hosted-gate launch (stdio stub sidecar excluded, software rendering) measured 193.9-207.3 MB idle after `desktop/src-tauri/src/lib.rs` skipped GL probing on X11 hosts without a DRM render node (235.1 MB before on the same harness; WebKitGTK 2.52 keeps EGL and disables accelerated compositing instead); the full tree with the Python sidecar was 286.6 MB (sidecar 97.2 MB), so the full-session idle target is still unmet and the active state was not re-measured. The 21 Dec host was not re-measured; ceilings stay 471/576 MB."
     },
     {
       "id": "GATE-01",
       "item": "CI jobs for app-server Python tests and control-plane runner recovery",
       "status": "verified",
       "evidence": [
-        ".github/workflows/ci.yml",
+        ".github/workflows/ci-heavy.yml",
         "packages/control-plane/package.json",
         "packages/control-plane/test/runner-crash-recovery.test.ts"
       ],
-      "note": "`app-server-python` and `control-plane-runner-tests` jobs are wired in `.github/workflows/ci.yml` (S8 `9b82d79c`, S11 `6d69af8d`), with `test:runner` added for the crash-recovery/SLO gate. S16 `528c19b9` added the `desktop-rust-tests` job (the sidecar launcher env-scrub parity test on Linux) and a `governed-workflows` offline eval step in the TypeScript job; both are additional gate coverage on the same workflow. Wiring plus committed tests are the evidence; a green run on the hosted runner is not recorded in this artifact."
+      "note": "`app-server-python` and `control-plane-runner-tests` jobs are wired in `.github/workflows/ci-heavy.yml` (S8 `9b82d79c`, S11 `6d69af8d`), with `test:runner` added for the crash-recovery/SLO gate. S16 `528c19b9` added the `desktop-rust-tests` job (the sidecar launcher env-scrub parity test on Linux) and a `governed-workflows` offline eval step in the TypeScript job; both are additional gate coverage on the same workflow. Wiring plus committed tests are the evidence; a green run on the hosted runner is not recorded in this artifact."
     },
     {
       "id": "GATE-02",
@@ -192,7 +192,7 @@
         "scripts/docs-truth.mjs",
         "scripts/check-doc-paths.mjs",
         "scripts/check-public-docs.mjs",
-        ".github/workflows/ci.yml",
+        ".github/workflows/ci-heavy.yml",
         "docs/experience/INDUSTRY-STANDARDS.md"
       ],
       "note": "S9 `cc5e59ba` wired all three into CI; the S9/S10 revision records `216 files, 0 unsupported claim(s), 29 allowlisted` and `29 file(s) scanned, 615 path(s) checked, 0 missing` on 2026-12-21, both exit 0. This lane re-ran the same two checkers after the edit; see the report, not this row."
@@ -204,7 +204,7 @@
       "evidence": [
         "scripts/check-bench-regression.mjs",
         "docs/validation/benchmarks/README.md",
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci-heavy.yml"
       ],
       "note": "S8 `e409cb90` added the checker, S11 `2c6a2109` added the 25 us / 100 us noise floors after sub-10us micro-benchmark noise produced false failures. Gate runs in CI after the safety bench; it catches order-of-magnitude regressions, not small drift."
     }

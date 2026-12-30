@@ -8,7 +8,7 @@
 > audit opinion, or compliance claim of any kind.
 >
 > **Scope note.** This pack describes the repository at the current release
-> (`CHANGELOG.md`: `2.1.15`, 2026-12-16) and the documented surfaces in
+> (`CHANGELOG.md`: `2.2.9`, 2026-12-27) and the documented surfaces in
 > `docs/ARCHITECTURE.md`. Deployment-specific facts (region, sub-processors
 > enabled, retention choices) are chosen by the operator and are covered in
 > `docs/privacy/DATA-RESIDENCY.md` and `docs/deploy/env.md`.
@@ -44,12 +44,19 @@ Boundaries that are explicitly **not** provided (stated, not implied away):
   The transport off the machine is not deployed; the relay runs on loopback
   for the demo. Hosts are identified by Ed25519 key fingerprint, never by
   hostname. (`README.md` "Core capabilities"; `docs/KNOWN-LIMITS.md`.)
-- **Desktop contract gap (contained).** The desktop schema source is not
-  in-tree; the generated types are hand-maintained. At the measured
-  inventory, 15 of 115 declared methods are implemented in the app-server;
-  unimplemented panels must fail honestly, not fabricate data.
-  (`docs/ARCHITECTURE.md` "The caveat"; `docs/PROTOCOL.md`;
-  `docs/KNOWN-LIMITS.md`.)
+- **Desktop contract (contained).** The desktop contract is
+  `protocol/app-server.schema.json` in-tree, and
+  `desktop/src/generated/app-server.ts` is generated from it. At the measured
+  inventory (2026-12-27), 137 methods are declared, 95 are called by the
+  desktop, 107 are implemented in the app-server, and 0 are delegated to the
+  upstream dispatcher; unimplemented panels must fail honestly, not fabricate
+  data. (`docs/ARCHITECTURE.md` "Desktop contract"; `docs/PROTOCOL.md`;
+  `docs/KNOWN-LIMITS.md`.) `savvy/setup` runs the Dirgha CLI's `computer
+  setup` argv-only with a validated model id, an http(s) base URL without
+  credentials and an environment variable *name* (never a key value); the key
+  is read from the sidecar's environment for the `/models` probe only and is
+  never written to config or returned. The renderer already holds terminal and
+  file RPC, so this adds no new trust boundary.
 - **Cockpit and gateway listeners.** The cockpit serves `127.0.0.1` with a
   bearer token and sends no cross-origin headers. These listeners process
   connections sequentially and "are not hardened for untrusted public
@@ -70,15 +77,16 @@ plane. (`docs/ARCHITECTURE.md`; `docs/AGENT-INTEGRATION.md` §2.1, §3.)
 | Cookie session | `dirgha_session` HttpOnly cookie + `x-dirgha-csrf` header. Double-submit CSRF: readable `dirgha_csrf` cookie and header must match each other and the hash on the session row. Session TTL `DIRGHA_SESSION_TTL_HOURS` (default 168). `DIRGHA_SECURE_COOKIES=1` behind TLS. | `packages/control-plane/README.md`; `docs/deploy/env.md`; `docs/AGENT-INTEGRATION.md` §4.1. |
 | Bearer tokens | `Authorization: Bearer drg_live_…`. Only the SHA-256 hash is stored; the plaintext exists once in the mint response. Revocation, not deletion, so revocation stays auditable. | `packages/control-plane/README.md`. |
 | GitHub / Google OAuth | Authorization-code flow with PKCE (S256) only (never implicit). 32-byte single-use `state` (only its SHA-256 stored, consumed atomically), pinned to the browser in a short-lived HttpOnly `dirgha_oauth` cookie. Unverified provider email is refused with `403 oauth_email_unverified` and creates no row. | `packages/control-plane/README.md` "Design notes". |
-| Generic OIDC SSO | OpenID Connect relying party using the provider's discovery document (JWKS signature check; `iss`, `aud`/`azp`, `exp`, `iat`, `nbf`, `nonce`; 60 s clock skew). Requires a boolean-true `email_verified` claim (configurable; Entra ID note documented). Group claims map to roles (`OIDC_ROLE_MAP`); `owner` is refused from claims and the default role never escalates. Back-channel logout is served only when the provider advertises support — otherwise the endpoint returns 404 and the session ends by logout or expiry (stated gap). SAML is not implemented. | `packages/control-plane/README.md` "Enterprise SSO". |
+| Generic OIDC SSO | OpenID Connect relying party using the provider's discovery document (JWKS signature check; `iss`, `aud`/`azp`, `exp`, `iat`, `nbf`, `nonce`; 60 s clock skew). Requires a boolean-true `email_verified` claim (configurable; Entra ID note documented). Group claims map to roles (`OIDC_ROLE_MAP`); `owner` is refused from claims and the default role never escalates. Back-channel logout is served only when the provider advertises support — otherwise the endpoint returns 404 and the session ends by logout or expiry (stated gap). | `packages/control-plane/README.md` "Enterprise SSO". |
+| SAML 2.0 SSO | Service-provider Web Browser SSO: `GET /api/auth/saml/metadata` serves SP metadata, `GET /api/auth/saml` redirects with an HTTP-Redirect AuthnRequest, and `POST /api/auth/saml/acs` validates a signed Response/Assertion (XMLDSig against the configured IdP certificate, Conditions/NotBefore/NotOnOrAfter, Audience, InResponseTo, Recipient, single-use assertion ID) before issuing the same session/CSRF cookies as password and OIDC login. Group attributes map to roles (`SAML_ROLE_MAP`); `owner` is refused and hand-set roles are preserved. Disabled until `SAML_ENTITY_ID`, `SAML_ACS_URL` and IdP metadata are configured. Not implemented: IdP-initiated SSO, single logout, encrypted assertions, SP-signed AuthnRequests; SHA-1 is refused. | `docs/security/SAML-SSO.md`; `packages/control-plane/src/auth/saml*.ts`; `packages/control-plane/test/saml.test.ts`. |
 | SCIM (inbound) | `/scim/v2/…` for Users and Groups, scoped to one configured workspace (`DIRGHA_SCIM_WORKSPACE_ID` + `DIRGHA_SCIM_BEARER_TOKEN`; `503` until both are set). Can never grant `owner`. Deprovision (`active=false`) removes membership, drops the SSO grant and revokes every live session. No outbound SCIM client exists in this tree. | `docs/AGENT-INTEGRATION.md` §3.3; `docs/privacy/DATA-RESIDENCY.md` §2–§3; `packages/control-plane/src/auth/scim.ts`, `scim-routes.ts`. |
-| TOTP MFA | Optional per-user TOTP (RFC 6238) enrolment and activation under `/api/v1/auth/mfa/*`, sealed with `DIRGHA_MASTER_KEY` (AES-256-GCM). Recovery codes are stored as SHA-256 hashes; a pending login challenge expires after 5 minutes and is limited to 5 attempts. Without `DIRGHA_MASTER_KEY` MFA endpoints return `503 master_key_unconfigured`; login falls through unchanged for users without MFA. WebAuthn/passkeys are a separate, env-gated approval step-up verifier (the next two rows); SAML is not implemented. | `packages/control-plane/src/auth/mfa.ts`, `packages/control-plane/test/mfa.test.ts`. |
+| TOTP MFA | Optional per-user TOTP (RFC 6238) enrolment and activation under `/api/v1/auth/mfa/*`, sealed with `DIRGHA_MASTER_KEY` (AES-256-GCM). Recovery codes are stored as SHA-256 hashes; a pending login challenge expires after 5 minutes and is limited to 5 attempts. Without `DIRGHA_MASTER_KEY` MFA endpoints return `503 master_key_unconfigured`; login falls through unchanged for users without MFA. WebAuthn/passkeys are a separate, env-gated approval step-up verifier (the next two rows). | `packages/control-plane/src/auth/mfa.ts`, `packages/control-plane/test/mfa.test.ts`. |
 | Session step-up re-authentication | `POST /api/v1/auth/step-up` accepts exactly one of the account password or a fresh TOTP code from an enrolled authenticator (shared replay high-water mark with login; `400 totp_not_enrolled` when no TOTP is enrolled) and persists `sessions.step_up_at`. High-risk approvals (`high`/`critical` by default; TTL 300 s; `DIRGHA_APPROVAL_STEP_UP_*`) require fresh browser-session step-up and refuse with `403 step_up_required`; deny decisions and non-high-risk records are unaffected. Failed password or TOTP step-up attempts count toward the same lockout buckets as login. An env-gated in-tree WebAuthn assertion verifier is available for approval proofs (the next two rows); the injectable `StepUpVerifier` seam is unchanged. | `packages/control-plane/src/auth/routes.ts`; `packages/control-plane/src/approvals/step-up.ts`; `packages/control-plane/src/approvals/totp-stepup.ts`; `packages/control-plane/src/config.ts`; `packages/control-plane/test/approval-step-up.test.ts`; `docs/APPROVALS.md`. |
 | WebAuthn passkey enrolment (env-gated) | `POST /api/v1/auth/webauthn/register/options` then `/register/verify` enrol an ES256 (P-256) credential for the signed-in user in a browser session, CSRF-protected. Only public material is stored: the SPKI public key, the COSE algorithm and the signature counter - never a secret. Attestation is accepted only as `fmt: "none"` and its statement is not validated, so the authenticator model is not attested; any other format is `400`. At most 10 credentials per account; `GET /credentials` lists them and `DELETE /credentials/:id` removes only your own. | `packages/control-plane/src/auth/webauthn.ts`; `packages/control-plane/src/db/schema.ts` (`webauthn_credentials`); `packages/control-plane/test/approval-stepup-webauthn.test.ts`. |
 | WebAuthn step-up assertion (env-gated) | With `DIRGHA_WEBAUTHN_STEP_UP_ENABLED=1`, `POST /api/v1/auth/webauthn/step-up/options` issues a single-use challenge (TTL `DIRGHA_WEBAUTHN_CHALLENGE_TTL_SECONDS`, default 120 s) and `/step-up/verify` accepts an assertion only when the challenge is unspent, unexpired and issued to this user; `clientDataJSON.type` is `webauthn.get`; its `origin` is one of `DIRGHA_WEBAUTHN_ORIGINS`; `rpIdHash` is SHA-256 of `DIRGHA_WEBAUTHN_RP_ID`; the user-presence flag is set; the user-verification flag is set too unless `DIRGHA_WEBAUTHN_REQUIRE_USER_VERIFICATION=0`; the credential is registered to the deciding user; the ES256 signature verifies over `authenticatorData \|\| SHA-256(clientDataJSON)`; and the signature counter did not go backwards. Success persists `sessions.step_up_at` with method `webauthn`. The same verifier answers a decide body's `stepUp: { method: "webauthn", proof }`, and `totp` keeps its built-in RFC 6238 check. Off by default; enabled without an RP id or origin, every passkey route answers `503 webauthn_not_configured`. Not verified here: no real browser or authenticator run is in CI - the tests sign with a P-256 key generated in-process - and a deployment that relaxes `DIRGHA_WEBAUTHN_REQUIRE_USER_VERIFICATION` to presence only weakens the step-up to "someone touched the key". | `packages/control-plane/src/auth/webauthn.ts`; `packages/control-plane/src/config.ts` (`webauthnStepUp`); `packages/control-plane/test/approval-stepup-webauthn.test.ts`; `docs/deploy/env.md`. |
 | Failed-login and approval step-up lockout | Persistent SQLite (`login_lockouts`) buckets for normalized email and client IP, plus a separate per-user `approval-stepup:<userId>` bucket for failed approval step-up proofs. Defaults: enabled, 5 failures per email (also the approval step-up limit), 20 per IP, 900 s window and 900 s lockout (`DIRGHA_AUTH_LOCKOUT_*`). The Nth failure returns `429 account_locked` with `Retry-After`; a correct password clears the email bucket and a successful approval proof clears the approval bucket. An admin or owner can clear a workspace member's email and approval step-up buckets through `POST /api/v1/workspaces/:workspaceId/lockouts/unlock` (no unlock UI; IP buckets are never cleared). A store read failure fails closed (`429 lockout_unavailable`); a store write failure still enforces the in-memory deadline. Not covered: OAuth/OIDC/SCIM logins, local CLI approvals, IP-bucket unlock and an account-unlock UI. | `packages/control-plane/src/auth/lockout.ts`; `packages/control-plane/src/approvals/stepup-lockout.ts`; `packages/control-plane/test/auth-lockout.test.ts`; `packages/control-plane/test/auth-lockout-unlock.test.ts`; `packages/control-plane/test/approval-stepup-lockout.test.ts`; `packages/control-plane/README.md` "Failed-login lockout and approval step-up". |
 
-**Not implemented (no evidence found in this tree):** SAML 2.0 and SOC 2 / ISO 27001 certification, and WebAuthn passkey *sign-in* (passkeys are an env-gated approval step-up verifier with no login ceremony and no attestation trust). TOTP MFA is implemented (optional per user, requires `DIRGHA_MASTER_KEY`); session-level step-up re-authentication and persistent failed-login / approval step-up lockout are implemented as above. The remaining identity gaps are recorded as `not-implemented` or `partial` in `QUESTIONNAIRE.md`, not assumed.
+**Not implemented (no evidence found in this tree):** SOC 2 / ISO 27001 certification, and WebAuthn passkey *sign-in* (passkeys are an env-gated approval step-up verifier with no login ceremony and no attestation trust). SAML 2.0 SSO is implemented with the limits stated in its row (no IdP-initiated SSO, single logout, encrypted assertions or SP-signed AuthnRequests). TOTP MFA is implemented (optional per user, requires `DIRGHA_MASTER_KEY`); session-level step-up re-authentication and persistent failed-login / approval step-up lockout are implemented as above. The remaining identity gaps are recorded as `not-implemented` or `partial` in `QUESTIONNAIRE.md`, not assumed.
 
 ### 2.2 Roles and endpoint authorization
 
@@ -89,7 +97,7 @@ Roles: `owner` > `admin` > `approver` > `viewer`, enforced per endpoint
   decision, stage move, proposal, onboarding, purge) refuses with `403`.
 - Anonymous callers get `401`; a member of another workspace gets `403`
   with no hint that the row exists. (`packages/control-plane/README.md`.)
-- OIDC group mappings are rewritten into `workspace_members` at each
+- OIDC and SAML group mappings are rewritten into `workspace_members` at each
   sign-in, but only for SSO-granted memberships (recorded in
   `oidc_role_grants`); a hand-set role is never quietly undone.
 - Pilot retention purge requires the previewed cutoff plus
@@ -111,10 +119,13 @@ Roles: `owner` > `admin` > `approver` > `viewer`, enforced per endpoint
   overridden by a bypass flag. Inspect with `dirgha policy status`.
 - **S2 approvals.** A critical/irreversible action is allowed only with a
   signature over the exact action, single-use, default 45-second lifetime:
-  silence, invalid signatures and replayed nonces are refused.
-  Multi-steward and k-of-n approval are not shipped. The app-server and
-  the native runtime use separate approval wire formats that are not
-  interchangeable. (`docs/safety.md`; `SECURITY.md` §2;
+  silence, invalid signatures and replayed nonces are refused. The native
+  Rust S2 path is single-approver; the control-plane approval queue supports
+  an optional m-of-n quorum (`quorum: { m, n }`, CLI `--quorum=2-of-3`;
+  distinct signed S2 votes, deny wins, one ticket one vote ever, fail closed
+  without a verifier). The app-server and the native runtime use separate
+  approval wire formats that are not interchangeable. (`docs/safety.md`;
+  `SECURITY.md` §2; `docs/APPROVALS.md` "m-of-n quorum";
   `packages/control-plane/README.md` "Approvals".)
 - **Digest binding.** An approval is bound to the digest of the exact
   `{tool, input}` payload, so a ticket minted for one action cannot be
@@ -258,7 +269,7 @@ Roles: `owner` > `admin` > `approver` > `viewer`, enforced per endpoint
 
 ## 7. Supply chain
 
-- **Release pipeline** (`.github/workflows/publish.yml`). On a `v2.*`
+- **Release pipeline** (`.github/workflows/publish.yml`). On a `v*`
   tag: tag must match `package.json` version; `npm ci` + lint + typecheck
   + build + test + packaged-install smoke; npm trusted publishing (OIDC)
   with provenance. Rust native-host binaries are built cross-platform
@@ -300,12 +311,14 @@ Roles: `owner` > `admin` > `approver` > `viewer`, enforced per endpoint
   and mounts the volume and backups. (`docs/privacy/DATA-RESIDENCY.md`
   §1–§2.)
 - **No HA / failover claim.** Single host, no multi-tenant isolation proof
-  beyond local tests. The Helm enterprise overlay ships
-  `replicaCount: 3` and a Postgres DSN reference, but the server's store
-  is SQLite via `node:sqlite` with no Postgres driver, so reading that
-  overlay as a high-availability deployment would be wrong. Multiple
+  beyond local tests. The server's store is SQLite via `node:sqlite` with no
+  Postgres driver. The Helm chart runs one replica and rejects
+  `replicaCount > 1`, `database.type: postgres` and `hpa.maxReplicas > 1` at
+  render time; the enterprise overlay is a non-HA overlay (OIDC/SCIM secret
+  references, stricter egress, ServiceMonitor, org policy lock). Multiple
   writers against one SQLite file is a corruption path, not scale-out.
-  (`docs/ARCHITECTURE.md`; `docs/KNOWN-LIMITS.md`.)
+  HA and Postgres are a proposed design only (`docs/design/store-ha-design.md`,
+  not implemented). (`docs/ARCHITECTURE.md`; `docs/KNOWN-LIMITS.md`.)
 - **Seat limits are data.** Entitlements come from `workspace_plans.seats`
   (community 5, pilot 10, team 25, enterprise capped at 1,000,000) and
   invitations past the limit are refused with `409
@@ -318,7 +331,7 @@ Roles: `owner` > `admin` > `approver` > `viewer`, enforced per endpoint
 |---|---|---|---|
 | Local single host | CLI/TUI/desktop on one machine, state in `~/.dirgha` + one SQLite file | The only supported shape for the pilot scope. | `docs/ARCHITECTURE.md`. |
 | Container image | `deploy/Dockerfile`: pinned distroless Node 22, uid `65532`, one writable volume at `/data`, read-only root. `DIRGHA_REQUIRE_DEPLOY_ENV=1` exits `78` naming a missing variable. | One container, one writer. TLS via reverse proxy; `DIRGHA_SECURE_COOKIES=1` behind TLS. | `docs/ARCHITECTURE.md`; `docs/deploy/env.md`; `deploy/compose/README.md`. |
-| Helm | `deploy/helm/dirgha`: non-root (uid `10001`), read-only root, capabilities dropped, probes on `/api/health`, NetworkPolicy; org policy lock mountable at `/etc/dirgha/policy.json`. Default `replicaCount: 1`. | Same single-writer constraint as above. | `docs/ARCHITECTURE.md`; `deploy/README.md`. |
+| Helm | `deploy/helm/dirgha`: non-root (uid `10001`), read-only root, capabilities dropped, probes on `/api/health`, NetworkPolicy; org policy lock mountable at `/etc/dirgha/policy.json`. One replica on SQLite; `replicaCount > 1`, `database.type: postgres` and `hpa.maxReplicas > 1` are rejected at render time. | Same single-writer constraint as above. | `docs/ARCHITECTURE.md`; `deploy/README.md`. |
 | Cloud templates | `deploy/aws`, `deploy/azure`, `deploy/gcp` — same image digest, secret store + durable volume per platform. | One task / one Cloud Run instance (`maxScale: 1`). | `deploy/README.md`; `docs/ARCHITECTURE.md`. |
 
 Private deployment templates (Compose, Kubernetes, Helm, Terraform
@@ -327,6 +340,8 @@ variants) are maintained outside this public repository.
 
 ## 10. Reading guide
 
+- Trust centre index: [`docs/trust/README.md`](../trust/README.md) links every
+  security, assurance, privacy and release document in this pack.
 - Findings: `QUESTIONNAIRE.md` (statuses), `SOC2-GAP.md` (control-family
   gaps), `DISCLOSURE.md` (reporting), `DATA-FLOW.md` (what leaves the
   host).

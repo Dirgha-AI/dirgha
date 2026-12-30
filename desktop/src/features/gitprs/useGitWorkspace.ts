@@ -2,13 +2,14 @@
  * State machine for the Git panel: one workspace's status, branches and pull
  * requests, with explicit unavailable and empty outcomes.
  *
- * The four UI states are deliberately distinct:
+ * The three phases are deliberate:
  *   - `loading`        first load (or a refresh) is in flight;
  *   - `unavailable`    Git is not reachable right now (offline / no repo /
  *                      missing binary / disconnected app server) — the panel
  *                      shows "Git unavailable", never empty data;
- *   - `empty`          Git works but there is nothing to show;
- *   - `ready`          data is present.
+ *   - `ready`          Git works; empty branches, no open pull requests and a
+ *                      workspace with no GitHub remote are all `ready` with
+ *                      their own stated reason, never a fabricated list.
  * A checkout or changed-files action that fails surfaces `actionError` without
  * collapsing the rest of the panel. No path fabricates a list.
  */

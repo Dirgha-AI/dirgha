@@ -75,18 +75,22 @@ async function loadCatalogIndex(): Promise<CatalogIndexLike> {
  * is classified before dialling, the socket is pinned to the validated
  * address, and a 3xx is surfaced as a normal non-ok response — the gateway
  * returns it in-envelope instead of following it with credentials attached.
+ * The gateway owns the request deadline through `signal` (per-tool
+ * `timeoutMs`, e.g. 630 s for InstaBox exec), so no socket timer is set when
+ * a signal is supplied; the full response body is returned, never truncated.
  */
-const safeFetchAdapter = async (url: string | URL, options: RequestInit = {}): Promise<Response> => {
+export const safeFetchAdapter = async (url: string | URL, options: RequestInit = {}): Promise<Response> => {
   const targetUrl = String(url);
   const target = await resolveSafeFetchTarget(targetUrl);
+  const signal = (options.signal ?? undefined) as AbortSignal | undefined;
   const res = await safeFetch(targetUrl, target, {
     method: options.method ?? "GET",
     headers: (options.headers ?? {}) as Record<string, string>,
     body: typeof options.body === "string" ? options.body : undefined,
-    signal: (options.signal ?? undefined) as AbortSignal | undefined,
-    timeoutMs: 15_000,
+    signal,
+    ...(signal ? {} : { timeoutMs: 15_000 }),
   });
-  const bodyText = res.text();
+  const bodyText = res.body.toString("utf8");
   return {
     ok: res.status >= 200 && res.status < 300 && !isRedirectStatus(res.status),
     status: res.status,

@@ -6,7 +6,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { ApiError, notFound } from "./http/errors.ts";import { MethodNotAllowed, Router, type RouteResult } from "./http/router.ts";
+import { ApiError, badRequest, notFound } from "./http/errors.ts";import { MethodNotAllowed, Router, type RouteResult } from "./http/router.ts";
 import { buildOpenApiDocument } from "./http/openapi.ts";
 import { parseCookies } from "./http/cookies.ts";
 import type { AppContext, RequestContext } from "./http/context.ts";
@@ -194,7 +194,15 @@ const ctx: AppContext = {
       return;
     }
 
-    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
+    } catch {
+      const error = badRequest("Malformed request URL or Host header");
+      sendJson(res, error.status, error.toJSON());
+      recordRequest();
+      return;
+    }
     let route: ReturnType<Router["match"]>;
     try {
       route = router.match(req.method ?? "GET", url.pathname);

@@ -1,5 +1,7 @@
 # Formal verifier
 
+<!-- evidence: src/cli/subcommands/__tests__/formal.test.ts -->
+
 `dirgha formal` is a small formal-verification loop: it turns a fixture spec
 describing a state-machine, permission or concurrency property into a Lean
 theorem stub and proof attempt, runs the proof when a Lean toolchain is

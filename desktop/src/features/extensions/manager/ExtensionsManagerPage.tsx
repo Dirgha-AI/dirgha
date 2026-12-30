@@ -10,13 +10,15 @@
  */
 
 import { FileUp, Package, RefreshCw, Trash2 } from "lucide-react";
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { NARROW_LAYOUT } from "../../../app/layout";
 import { useMediaQuery } from "../../../app/useMediaQuery";
 import { confirmAction } from "../../../platform/confirmAction";
+import { BusyButton } from "../../../components/BusyButton";
 import page from "../../management/ManagementWorkspace.module.css";
+import { OperationError } from "../../management/OperationError";
 import { desktopExtensionRegistry } from "./desktopExtensionRegistry";
 import { ExtensionPermissionPrompt } from "./ExtensionPermissionPrompt";
 import {
@@ -61,6 +63,7 @@ export function ExtensionsManagerPage({
   const registry = useMemo(() => client ?? desktopExtensionRegistry(), [client]);
   const extensions = useExtensions(registry);
   const narrow = useMediaQuery(NARROW_LAYOUT);
+  const installPending = useRef(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [manifestText, setManifestText] = useState("");
   const [fileError, setFileError] = useState<string | null>(null);
@@ -81,23 +84,39 @@ export function ExtensionsManagerPage({
 
   const submitInstall = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (await extensions.installFromManifest(manifestText)) {
-      setManifestText("");
-      setFileError(null);
-      setInstallOpen(false);
+    // The form, not BusyButton's onAsync, owns this operation. Block a
+    // repeated submit before React renders the hook's loading state.
+    if (installPending.current || unavailable || busy || manifestText.trim() === "") return;
+    installPending.current = true;
+    try {
+      if (await extensions.installFromManifest(manifestText)) {
+        setManifestText("");
+        setFileError(null);
+        setInstallOpen(false);
+      }
+    } finally {
+      installPending.current = false;
     }
   };
 
   const installPackage = async () => {
     if (!runtime) return;
-    const path = await runtime.pickFile();
-    if (path) await extensions.installFromPackage(path);
+    let path: string | null;
+    try {
+      path = await runtime.pickFile();
+    } catch (error: unknown) {
+      setFileError(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    if (path) {
+      setFileError(null);
+      await extensions.installFromPackage(path);
+    }
   };
 
   const toggle = (extension: InstalledExtension) => {
     if (extension.enabled) {
-      void extensions.setEnabled(extension, false);
-      return;
+      return extensions.setEnabled(extension, false);
     }
     setPendingEnable(extension);
   };
@@ -108,34 +127,31 @@ export function ExtensionsManagerPage({
     if (await extensions.setEnabled(pending, true)) setPendingEnable(null);
   };
 
-  const update = (extension: InstalledExtension) => {
+  const update = async (extension: InstalledExtension): Promise<void> => {
     const version = extension.updateAvailable?.version;
     if (!version) return;
-    void (async () => {
-      const confirmed = await confirmAction(
-        t(
-          "extensions.updateConfirm",
-          "Update “{{name}}” from {{from}} to {{to}}? The host replaces its files.",
-          { name: extension.name, from: extension.version, to: version },
-        ),
-        { confirmLabel: t("extensions.update", "Update") },
-      );
-      if (confirmed) await extensions.update(extension);
-    })();
+    const confirmed = await confirmAction(
+      t(
+        "extensions.updateConfirm",
+        "Update “{{name}}” from {{from}} to {{to}}? The host replaces its files.",
+        { name: extension.name, from: extension.version, to: version },
+      ),
+      { confirmLabel: t("extensions.update", "Update") },
+    );
+    // The button's lock must include both confirmation and the mutation.
+    if (confirmed) await extensions.update(extension);
   };
 
-  const remove = (extension: InstalledExtension) => {
-    void (async () => {
-      const confirmed = await confirmAction(
-        t(
-          "extensions.removeConfirm",
-          "Remove “{{name}}” {{version}}? Its files are deleted and it stops running.",
-          { name: extension.name, version: extension.version },
-        ),
-        { destructive: true, confirmLabel: t("extensions.remove", "Remove") },
-      );
-      if (confirmed) await extensions.remove(extension);
-    })();
+  const remove = async (extension: InstalledExtension): Promise<void> => {
+    const confirmed = await confirmAction(
+      t(
+        "extensions.removeConfirm",
+        "Remove “{{name}}” {{version}}? Its files are deleted and it stops running.",
+        { name: extension.name, version: extension.version },
+      ),
+      { destructive: true, confirmLabel: t("extensions.remove", "Remove") },
+    );
+    if (confirmed) await extensions.remove(extension);
   };
 
   return (
@@ -143,6 +159,7 @@ export function ExtensionsManagerPage({
       className={page.page}
       data-narrow={narrow}
       aria-labelledby="extensions-title"
+      aria-busy={busy}
     >
       <header className={page.pageHeader}>
         <div>
@@ -155,24 +172,25 @@ export function ExtensionsManagerPage({
           </p>
         </div>
         <div className={page.formActions}>
-          <button
+          <BusyButton
             className={page.secondaryButton}
-            type="button"
-            disabled={busy || unavailable}
-            onClick={() => void extensions.refresh()}
+            busy={busy}
+            busyLabel={t("extensions.reloading", "Reloading…")}
+            disabled={unavailable}
+            onAsync={extensions.refresh}
           >
             <RefreshCw size={14} />
             {t("extensions.reload", "Reload")}
-          </button>
-          <button
+          </BusyButton>
+          <BusyButton
             className={page.primaryButton}
-            type="button"
+            busy={busy}
             disabled={unavailable}
-            onClick={() => setInstallOpen(true)}
+            onAsync={() => setInstallOpen(true)}
           >
             <FileUp size={14} />
             {t("extensions.install", "Install from manifest")}
-          </button>
+          </BusyButton>
         </div>
       </header>
 
@@ -182,10 +200,21 @@ export function ExtensionsManagerPage({
           {extensions.unavailableReason}
         </p>
       ) : null}
-      {extensions.error ? (
-        <p className={page.errorBanner} role="alert">
-          {extensions.error}
-        </p>
+      {extensions.error || extensions.operation ? (
+        <OperationError
+          error={extensions.operation ?? extensions.error}
+          title={extensions.operation
+            ? t("extensions.errors.operationTitle", "The extension change could not be completed")
+            : t("extensions.errors.loadTitle", "Extensions could not be loaded")}
+          explanation={extensions.operation
+            ? t("extensions.errors.operationExplanation", "Check the extension host and try again. The requested change was not confirmed.")
+            : t("extensions.errors.loadExplanation", "Check the extension host connection and try again. Your installed snapshot is retained when it is available.")}
+          onRetry={extensions.operation
+            ? (extensions.canRetryOperation ? extensions.retryOperation : undefined)
+            : extensions.refresh}
+          retrying={busy}
+          focus={!pendingEnable}
+        />
       ) : null}
 
       {installOpen ? (
@@ -208,6 +237,7 @@ export function ExtensionsManagerPage({
             <input
               type="file"
               accept=".json,application/json"
+              disabled={busy || unavailable}
               onChange={(event) => void loadManifestFile(event.target.files?.[0])}
             />
           </label>
@@ -218,21 +248,21 @@ export function ExtensionsManagerPage({
               value={manifestText}
               rows={8}
               spellCheck={false}
+              disabled={busy || unavailable}
               placeholder={'{"schema": "dirgha.extension/1", "id": "…"}'}
               onChange={(event) => setManifestText(event.target.value)}
             />
           </label>
           <footer className={page.formActions}>
             {runtime ? (
-              <button
+              <BusyButton
                 className={page.secondaryButton}
-                type="button"
-                disabled={busy}
-                onClick={() => void installPackage()}
+                busy={busy}
+                onAsync={installPackage}
               >
                 <Package size={14} />
                 {t("extensions.installPackage", "Install package…")}
-              </button>
+              </BusyButton>
             ) : null}
             <button
               className={page.secondaryButton}
@@ -244,19 +274,22 @@ export function ExtensionsManagerPage({
             >
               {t("extensions.cancel", "Cancel")}
             </button>
-            <button
+            <BusyButton
               className={page.primaryButton}
               type="submit"
-              disabled={busy || manifestText.trim() === ""}
+              busy={busy}
+              disabled={unavailable || manifestText.trim() === ""}
+              // The form still owns submission and only closes on a real result.
             >
               {t("extensions.installAction", "Install")}
-            </button>
+            </BusyButton>
           </footer>
         </form>
       ) : null}
 
-      {busy && extensions.extensions.length === 0 ? (
-        <p className={page.emptyState}>
+      {busy && extensions.extensions.length === 0 && !extensions.error && !extensions.operation ? (
+        <p className={page.emptyState} role="status">
+          <RefreshCw size={16} className={page.spinner} aria-hidden={true} />
           {t("extensions.loading", "Reading installed extensions…")}
         </p>
       ) : extensions.extensions.length > 0 ? (
@@ -299,7 +332,7 @@ export function ExtensionsManagerPage({
                   ) : null}
                 </div>
                 <div className={styles.rowActions}>
-                  <button
+                  <BusyButton
                     type="button"
                     role="switch"
                     aria-checked={extension.enabled}
@@ -310,8 +343,9 @@ export function ExtensionsManagerPage({
                     }
                     className={styles.toggle}
                     data-on={extension.enabled}
-                    disabled={busy || unavailable || Boolean(extension.error)}
-                    onClick={() => toggle(extension)}
+                    busy={busy}
+                    disabled={unavailable || Boolean(extension.error)}
+                    onAsync={() => toggle(extension)}
                   >
                     <span className={styles.toggleTrack} aria-hidden="true" />
                     <span className={styles.toggleText}>
@@ -319,24 +353,24 @@ export function ExtensionsManagerPage({
                         ? t("extensions.on", "On")
                         : t("extensions.off", "Off")}
                     </span>
-                  </button>
-                  <button
-                    type="button"
+                  </BusyButton>
+                  <BusyButton
                     className={page.secondaryButton}
-                    disabled={busy || unavailable || !extension.updateAvailable}
-                    onClick={() => update(extension)}
+                    busy={busy}
+                    disabled={unavailable || !extension.updateAvailable}
+                    onAsync={() => update(extension)}
                   >
                     {t("extensions.update", "Update")}
-                  </button>
-                  <button
-                    type="button"
+                  </BusyButton>
+                  <BusyButton
                     className={styles.dangerButton}
-                    disabled={busy || unavailable}
-                    onClick={() => remove(extension)}
+                    busy={busy}
+                    disabled={unavailable}
+                    onAsync={() => remove(extension)}
                   >
                     <Trash2 size={14} />
                     {t("extensions.remove", "Remove")}
-                  </button>
+                  </BusyButton>
                 </div>
               </li>
             );
@@ -363,7 +397,7 @@ export function ExtensionsManagerPage({
           extension={pendingEnable}
           busy={busy}
           onCancel={() => setPendingEnable(null)}
-          onConfirm={() => void confirmEnable()}
+          onConfirm={confirmEnable}
         />
       ) : null}
     </section>

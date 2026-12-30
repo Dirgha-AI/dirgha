@@ -1,5 +1,7 @@
 # Desktop follow-up cards
 
+<!-- evidence: desktop/src/features/recommendations/RecommendationCards.test.tsx -->
+
 After a Turn finishes, the desktop offers two to four follow-up prompts as
 cards above the composer — "Add tests", "Explain the diff", "Open changed
 file", and so on. A card is a *prompt*, not an action: accepting one puts its

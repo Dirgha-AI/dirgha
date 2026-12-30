@@ -88,6 +88,12 @@ class ConfiguredAgentSessionFactory:
         ) = None
         self._plugin_revision_provider: Callable[[], str] | None = None
         self._mcp_status_observer: Callable[[str, tuple[Any, ...]], None] | None = None
+        self._gate_checker: Any | None = None
+
+    def configure_gate_checker(self, gate_checker: Any | None) -> None:
+        """Attach the application-owned gate evaluated before every tool call."""
+
+        self._gate_checker = gate_checker
 
     def configure_plugin_mcp(
         self,
@@ -177,6 +183,7 @@ class ConfiguredAgentSessionFactory:
             project_hook_approval=project_hook_approval,
             plugin_mcp_servers=plugin_mcp_servers,
             mcp_status_observer=self._mcp_status_observer,
+            gate_checker=self._gate_checker,
             # Every Session the service runs, whichever client or command
             # asked for it. Sub-agents are built elsewhere and never get it.
             prompt_cue=prompt_cue_enabled(),

@@ -193,4 +193,77 @@ describe("ApprovalCard", () => {
     fireEvent.click(allow);
     expect(onRespond).toHaveBeenCalledExactlyOnceWith("apr-1", "approved_once");
   });
+
+  it.each([
+    [
+      { verdict: { Allow: { rule_checked: "read_only" } }, allowed: true },
+      "Kernel gate: allow: read_only",
+    ],
+    [
+      { verdict: { Deny: { rule_id: "L2", reason: "write outside workspace" } }, allowed: false },
+      "Kernel gate: deny: write outside workspace",
+    ],
+    [
+      { verdict: { DenyTimeout: { waited_ms: 5000 } }, allowed: false },
+      "Kernel gate: escalate: timed out waiting for approval after 5000 ms",
+    ],
+  ])("shows the kernel gate verdict %s", (kernelGate, expected) => {
+    render(
+      <ApprovalCard
+        approval={approval({ toolName: "bash" })}
+        busy={false}
+        onRespond={vi.fn()}
+        kernelGate={kernelGate}
+      />,
+    );
+    const gate = screen.getByRole("status");
+    expect(gate.textContent).toBe(expected);
+    expect(gate.getAttribute("data-kernel-gate")).toBe(
+      expected.includes("allow") ? "allow" : expected.includes("deny") ? "deny" : "escalate",
+    );
+  });
+
+  it("shows kernel_unavailable honestly", () => {
+    render(
+      <ApprovalCard
+        approval={approval({ toolName: "bash" })}
+        busy={false}
+        onRespond={vi.fn()}
+        kernelGate={{
+          error: { code: "kernel_unavailable", message: "dirgha-native-host is not available" },
+        }}
+      />,
+    );
+    const gate = screen.getByRole("status");
+    expect(gate.getAttribute("data-kernel-gate")).toBe("kernel_unavailable");
+    expect(gate.textContent).toBe(
+      "Kernel gate unavailable (kernel_unavailable): dirgha-native-host is not available",
+    );
+  });
+
+  it("shows the gate verdict carried by the approval request", () => {
+    render(
+      <ApprovalCard
+        approval={approval({
+          toolName: "write",
+          arguments: { file_path: "native-smoke.txt", content: "hello" },
+          reason: "Changing files needs your approval.",
+          kernelGate: {
+            allowed: true,
+            decision: "allow",
+            label: "ALLOW",
+            reason: "Lokahi-18-PASS",
+            verdict: { Allow: { rule_checked: "Lokahi-18-PASS" } },
+          },
+        })}
+        busy={false}
+        onRespond={vi.fn()}
+      />,
+    );
+    const gate = screen.getByRole("status");
+    expect(gate.getAttribute("data-kernel-gate")).toBe("allow");
+    expect(gate.textContent).toBe("Kernel gate: allow: Lokahi-18-PASS");
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
+  });
 });

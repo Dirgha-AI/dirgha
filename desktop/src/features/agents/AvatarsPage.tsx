@@ -760,8 +760,13 @@ function WorkspaceAvatarsView({
 
   useEffect(() => {
     setDraftInstructions(avatar?.instructions ?? "");
-    setConfirmingDelete(false);
   }, [avatar?.id, avatar?.instructions]);
+
+  // A pending delete confirmation belongs to the Avatar it was opened on: a
+  // late detail or instruction read must not close it under the pointer.
+  useEffect(() => {
+    setConfirmingDelete(false);
+  }, [avatar?.id]);
 
   // Create form state.
   const [templateId, setTemplateId] = useState("");

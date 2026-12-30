@@ -1,0 +1,283 @@
+{
+  "expected_ingest": {
+    "canonical_forged_wrong_key": {
+      "format": "canonical",
+      "ok": false,
+      "reason": "signature_invalid"
+    },
+    "canonical_ok": {
+      "format": "canonical",
+      "key_id": "canonical-2026-01",
+      "ok": true,
+      "reason": "ok"
+    },
+    "canonical_revoked_key": {
+      "format": "canonical",
+      "key_id": "revoked-2026-01",
+      "ok": false,
+      "reason": "key_revoked"
+    },
+    "canonical_tampered_payload": {
+      "format": "canonical",
+      "ok": false,
+      "reason": "payload_hash_mismatch"
+    },
+    "canonical_tampered_signature": {
+      "format": "canonical",
+      "ok": false,
+      "reason": "signature_invalid"
+    },
+    "contextdesk_ok": {
+      "format": "contextdesk",
+      "key_id": "contextdesk-2026-01",
+      "ok": true,
+      "reason": "ok"
+    },
+    "core_ed25519_ok": {
+      "format": "core",
+      "key_id": "core-2026-01",
+      "ok": true,
+      "reason": "ok"
+    },
+    "core_ed25519_tampered": {
+      "format": "core",
+      "ok": false,
+      "reason": "core_signature_invalid"
+    },
+    "core_hmac_ok": {
+      "format": "core",
+      "ok": false,
+      "reason": "hmac_not_allowed"
+    },
+    "core_unsigned": {
+      "format": "core",
+      "ok": false,
+      "reason": "chain_only_not_allowed"
+    },
+    "labs_attacker_embedded_key": {
+      "format": "labs",
+      "ok": false,
+      "reason": "untrusted_key"
+    },
+    "labs_ok": {
+      "format": "labs",
+      "key_id": "labs-2026-01",
+      "ok": true,
+      "reason": "ok"
+    },
+    "labs_revoked_key": {
+      "format": "labs",
+      "key_id": "revoked-2026-01",
+      "ok": false,
+      "reason": "key_revoked"
+    }
+  },
+  "generated_at": "2026-12-19T00:00:00Z",
+  "hmac_key": "frozen-hmac-key",
+  "receipts": {
+    "canonical_forged_wrong_key": {
+      "algorithm": "Ed25519",
+      "issued_at": "2026-12-19T00:00:00Z",
+      "key_id": "canonical-2026-01",
+      "kind": "run-record",
+      "nonce": "ffeeddccbbaa99887766554433221100",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c",
+        "run_id": "run-frozen-1",
+        "score": 1.0,
+        "task_id": "circpack-mini"
+      },
+      "payload_sha256": "9fb3e8a8e00ade84aaadf916027102b9d15d42f5e4d2dacd6b941361a210be85",
+      "schema": "dirgha.receipt/v1",
+      "signature": "ERnrExDPLc1TN+6xm4pxrVmysnQOEhGDqFk40b81krxmwduVsQvQrQeW9KmvjBPPx0PZXCIMUKIudCrkevc2Aw=="
+    },
+    "canonical_ok": {
+      "algorithm": "Ed25519",
+      "issued_at": "2026-12-19T00:00:00Z",
+      "key_id": "canonical-2026-01",
+      "kind": "run-record",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c",
+        "run_id": "run-frozen-1",
+        "score": 1.0,
+        "task_id": "circpack-mini"
+      },
+      "payload_sha256": "9fb3e8a8e00ade84aaadf916027102b9d15d42f5e4d2dacd6b941361a210be85",
+      "schema": "dirgha.receipt/v1",
+      "signature": "1SozlobshcZfTlfN5d1Pto9QgV4YCRou7plIEVXHPRgYLvPeHnnrA8KcwVklEak+JF7G/hpn81fjqSFAeE7gBw=="
+    },
+    "canonical_revoked_key": {
+      "algorithm": "Ed25519",
+      "issued_at": "2026-12-19T00:00:00Z",
+      "key_id": "revoked-2026-01",
+      "kind": "run-record",
+      "nonce": "11112222333344445555666677778888",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c",
+        "run_id": "run-frozen-1",
+        "score": 1.0,
+        "task_id": "circpack-mini"
+      },
+      "payload_sha256": "9fb3e8a8e00ade84aaadf916027102b9d15d42f5e4d2dacd6b941361a210be85",
+      "schema": "dirgha.receipt/v1",
+      "signature": "FWRwYea90/azXkohfKb8zM6rz+ACjoZpCOMRrIbHzrbUyfuaVQ873+MuaHUft1nMEAHB2IamKlG0jVsjTM2JCg=="
+    },
+    "canonical_tampered_payload": {
+      "algorithm": "Ed25519",
+      "issued_at": "2026-12-19T00:00:00Z",
+      "key_id": "canonical-2026-01",
+      "kind": "run-record",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c",
+        "run_id": "run-frozen-1",
+        "score": 0.0,
+        "task_id": "circpack-mini"
+      },
+      "payload_sha256": "9fb3e8a8e00ade84aaadf916027102b9d15d42f5e4d2dacd6b941361a210be85",
+      "schema": "dirgha.receipt/v1",
+      "signature": "1SozlobshcZfTlfN5d1Pto9QgV4YCRou7plIEVXHPRgYLvPeHnnrA8KcwVklEak+JF7G/hpn81fjqSFAeE7gBw=="
+    },
+    "canonical_tampered_signature": {
+      "algorithm": "Ed25519",
+      "issued_at": "2026-12-19T00:00:00Z",
+      "key_id": "canonical-2026-01",
+      "kind": "run-record",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "payload": {
+        "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c",
+        "run_id": "run-frozen-1",
+        "score": 1.0,
+        "task_id": "circpack-mini"
+      },
+      "payload_sha256": "9fb3e8a8e00ade84aaadf916027102b9d15d42f5e4d2dacd6b941361a210be85",
+      "schema": "dirgha.receipt/v1",
+      "signature": "ASozlobshcZfTlfN5d1Pto9QgV4YCRou7plIEVXHPRgYLvPeHnnrA8KcwVklEak+JF7G/hpn81fjqSFAeE7gBw=="
+    },
+    "contextdesk_ok": {
+      "algorithm": "Ed25519",
+      "payload": {
+        "algorithm": "Ed25519",
+        "evidence_items": 1,
+        "evidence_map_sha256": "c3c95bd311fe6f5ed5c8528abe84602d6ba6a12e2132566fcfe40636ee912812",
+        "manifest_sha256": "67432d59847c0d29a84b369549fe30e85cedf3b3ea3d8a378efe53078ee3ae48",
+        "model": "frozen-model",
+        "run_id": "run-cd-frozen-1",
+        "verify_report_sha256": "6c37c55e8d19c9d3ea0f4bf2e80d55307e3eb3d11849a09601c2299d6c58645d"
+      },
+      "public_key": "F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+      "signature": "zowviKhWF1ICj/6/QFBl3I4KdlhRkSXxz9YtdUpSmaJHjSGqSEkWrVakNCe73zcj4Byl94N7aYn8wo+iwdXqDA=="
+    },
+    "core_ed25519_ok": {
+      "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c",
+      "issued_at": "2026-12-19T00:00:00Z",
+      "last_seq": 2,
+      "manifest_sha256": "efd258fed1ec1049681e0948316bfb68bae4bd65471735338bcf76f3a654c197",
+      "scheme": "ed25519-v1",
+      "signature": "70cd68eb189b3f9d83b7a11202c6779bc7a3a0e9789ce3cda0da3b2b80e54a8136f59c377d012986059d8bb22fac9a0510ca68fafe82e1a48f1c24a8dd0a550d",
+      "task_id": "circpack-mini"
+    },
+    "core_ed25519_tampered": {
+      "head_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "issued_at": "2026-12-19T00:00:00Z",
+      "last_seq": 2,
+      "manifest_sha256": "efd258fed1ec1049681e0948316bfb68bae4bd65471735338bcf76f3a654c197",
+      "scheme": "ed25519-v1",
+      "signature": "70cd68eb189b3f9d83b7a11202c6779bc7a3a0e9789ce3cda0da3b2b80e54a8136f59c377d012986059d8bb22fac9a0510ca68fafe82e1a48f1c24a8dd0a550d",
+      "task_id": "circpack-mini"
+    },
+    "core_hmac_ok": {
+      "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c",
+      "issued_at": "2026-12-19T00:00:00Z",
+      "last_seq": 2,
+      "manifest_sha256": "efd258fed1ec1049681e0948316bfb68bae4bd65471735338bcf76f3a654c197",
+      "scheme": "hmac-sha256-dev",
+      "signature": "8e8866fe0d07e0766981ade5a05a1eb212fcd81adf74ca04379996b6acd7c406",
+      "task_id": "circpack-mini"
+    },
+    "core_unsigned": {
+      "head_hash": "617e674cc83ca16f8251b87340670fd5eafa4d645a2c8075c1b5138fd82bcf7c",
+      "issued_at": "2026-12-19T00:00:00Z",
+      "last_seq": 2,
+      "manifest_sha256": "efd258fed1ec1049681e0948316bfb68bae4bd65471735338bcf76f3a654c197",
+      "scheme": "unsigned-dev",
+      "signature": null,
+      "task_id": "circpack-mini"
+    },
+    "labs_attacker_embedded_key": {
+      "algorithm": "Ed25519",
+      "payload": {
+        "algorithm": "Ed25519",
+        "job_id": "job-forged-1",
+        "payload_sha256": "a7d975b0a35fa4ba3063eaeb93d1e3fd4cded95514fcba55dc2c586ef0310e28",
+        "verdict": "passed"
+      },
+      "public_key": "NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+      "signature": "/+JjuS+mNzFhfY7ftavtadtYqX8vjTR6KR89sxoK8Cn27Bn80QYW96aWfoUVQbK/GiFDL2lAiMS/MSxU8eLxBg=="
+    },
+    "labs_ok": {
+      "algorithm": "Ed25519",
+      "payload": {
+        "algorithm": "Ed25519",
+        "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "job_id": "job-frozen-1",
+        "payload_sha256": "291dcb0121c8d89fea6fde17541f56e44753e6cf16e9938230e85c16f48c745c",
+        "provider": "local-process",
+        "result_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "verdict": "passed"
+      },
+      "public_key": "oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+      "signature": "ohillwwrSKHRSqvL9/G2lJgFAd96Q/RKVDUZeImu4vPnyoj1CNRRhhg8SGJhjryCj56bcAnrL/5Lkkwa2PmVAQ=="
+    },
+    "labs_revoked_key": {
+      "algorithm": "Ed25519",
+      "payload": {
+        "algorithm": "Ed25519",
+        "job_id": "job-revoked-1",
+        "payload_sha256": "8f9775037e214f977f85fed580afe55ed0debe3435f7369f4a7a11dc32998f63",
+        "verdict": "passed"
+      },
+      "public_key": "xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+      "signature": "AVBnbY3cG8bOgZqyHg6GdthGcqeMLgoifLQTFRzX+Z9iQIs3dbcIM364cp2hsDhj/Xb2//j+YDKNN1m6QJakCw=="
+    }
+  },
+  "schema": "dirgha.receipt-vectors/v1",
+  "trust_store": {
+    "keys": [
+      {
+        "algorithm": "Ed25519",
+        "key_id": "canonical-2026-01",
+        "public_key": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+        "status": "active"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "labs-2026-01",
+        "public_key": "oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+        "status": "active"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "contextdesk-2026-01",
+        "public_key": "F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+        "status": "active"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "core-2026-01",
+        "public_key": "11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=",
+        "status": "active"
+      },
+      {
+        "algorithm": "Ed25519",
+        "key_id": "revoked-2026-01",
+        "public_key": "xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+        "revocation_reason": "compromised",
+        "revoked_at": "2026-12-18T00:00:00Z",
+        "status": "revoked"
+      }
+    ],
+    "schema": "dirgha.trust-store/v1"
+  }
+}

@@ -1,5 +1,7 @@
 # Dirgha Lab operations console
 
+<!-- evidence: packages/lab-console/tests/console.test.ts -->
+
 `packages/lab-console` (`@dirgha/lab-console`) is a dependency-free,
 loopback-only, read-only console over a directory of Dirgha Lab JSON artifacts.
 It scans a root tree, classifies recognized artifacts by their frozen `schema`
@@ -17,7 +19,7 @@ the frozen `@dirgha/lab-contracts` types and `verifyCampaignBundle` from
 Build the TypeScript once, then start the console against an artifact root:
 
 ```sh
-npx tsc -p packages/lab-console/tsconfig.json
+npm run build:lab-console
 node packages/lab-console/dist/packages/lab-console/src/cli.js D:/lab-artifacts --public-key ./public.pem
 
 # optional: a fixed port, IPv6 loopback, trust store, or development-only unsigned opt-in
@@ -52,7 +54,8 @@ To verify signed evidence bundles, pass verification keys programmatically:
 ```ts
 const console = await createConsoleServer({
   root: "D:/lab-artifacts",
-  verificationKeys: { hmacKey: process.env.LAB_HMAC_KEY, publicKey: publicPem },
+  hmacKey: process.env.LAB_HMAC_KEY,
+  publicKey: publicPem,
 });
 ```
 
@@ -178,19 +181,52 @@ single-column fact lists below 640 px and a two-column report grid at 760 px
 and wider. Captured screenshots (320, 768 and 1440 px) live in
 `docs/lab/screenshots/lab-console-{320,768,1440}.png`.
 
-Recapture them with the installed Chromium and Playwright dev dependency:
+Recapture them through the root build and capture commands. `npm ci` installs
+the pinned `axe-core` and Playwright development dependencies; an existing
+Chromium is required and is never downloaded. Set `CHROME_PATH` only when the
+auto-discovery does not find it.
 
 ```sh
-npx tsc -p packages/lab-console/tsconfig.json
-node scripts/capture-lab-console-screens.mjs
+npm ci
+npm run capture:lab-console
 ```
 
-The capture script records full-page screenshots, fails on page-level
-horizontal overflow, fails on any non-console network request, and runs an
-axe WCAG 2 A/AA sweep when `axe-core` is available on the machine (set
-`AXE_PATH` to point at `axe.min.js` if it is not auto-discovered). The recorded
-run on 2026-12-19 reported zero axe violations (zero serious/critical) at all
-three widths.
+The capture script builds and starts the real local console, generates and
+seals a development HMAC evidence fixture, and proves it through both
+`/api/evidence` and the verified inventory/report badges. It records full-page
+screenshots, fails on page-level horizontal overflow, fails on any non-console
+network request, and runs axe's default-enabled rules with `color-contrast`
+explicitly enabled. `axe-core` is mandatory: a missing module or invalid
+`AXE_PATH` fails before the server or browser starts. Every axe violation is a
+failure regardless of impact.
+
+This is not a complete-rule-set or conformance claim. In axe-core 4.14.1, 90
+rules are enabled by default and 15 are disabled; the committed runs contain
+only the 90 default-enabled rule IDs. Disabled and therefore unmeasured rules
+include WCAG 2.2 AA `target-size`, `css-orientation-lock`, `p-as-heading`, and
+other experimental, AAA or deprecated rules. No passing result is claimed for
+these excluded rules. This capture does not establish `target-size` compliance
+or replace separate real-browser target measurements.
+
+Raw axe results are committed per viewport at
+`docs/lab/evidence/lab-console-a11y-{320,768,1440}.json`. Each document keeps
+the source, tool and browser versions, executed steps, verification decision,
+target failures, and unabridged `findings`, `incomplete`, `passes` and
+`inapplicable` records. The recorded run on 2026-12-26 used axe-core 4.14.1,
+Playwright 1.66.0 and Chromium 154.0.8037.57:
+
+| Width | Default-enabled findings | Incomplete | Default-enabled passes | Overflow / external requests | Target failures |
+|---|---:|---:|---:|---|---:|
+| 320 px | 0 | 1 | 53 | none | 0 |
+| 768 px | 0 | 0 | 52 | none | 0 |
+| 1440 px | 0 | 0 | 52 | none | 0 |
+
+At 320 px, the incomplete rule is `color-contrast`, covering five table nodes
+whose backgrounds axe could not determine because they were partially clipped
+by the horizontal scroll region. Its nodes and failure summaries are preserved
+in the JSON; do not describe contrast at those five nodes as fully evaluated.
+The signed fixture was verified as `hmac-sha256-dev` by the API and both badges
+at all three widths.
 
 ## Recognized artifacts
 
@@ -268,6 +304,8 @@ From the repository root:
 ```sh
 npx tsc -p packages/lab-console/tsconfig.json --noEmit
 npx tsc --noEmit -p tsconfig.json
+npm run build:lab-console
+npm run test:lab-console-evidence
 npx vitest run --config vitest.offline.config.ts packages/lab-console/tests
 ```
 

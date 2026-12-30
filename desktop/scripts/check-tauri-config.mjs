@@ -212,13 +212,35 @@ if (!isRecord(baseUpdater)) {
     "plugins.updater must be an object; the updater plugin panics at startup when it receives null",
   );
 }
-// The checked-in config is a placeholder only: release builds overlay a real
-// pubkey and endpoint via create-release-config.py. No fake URL may live here.
-if (typeof baseUpdater.pubkey !== "string" || baseUpdater.pubkey !== "") {
-  fail("checked-in plugins.updater.pubkey must be an empty placeholder");
+// The checked-in config carries the real release key, so a locally built app
+// can verify updates too. The key lives in src-tauri/updater.pubkey and the
+// config must be its base64 form; a placeholder or a stale key is a failure.
+const updaterKeyPath = resolve(tauriRoot, "updater.pubkey");
+let updaterKeyText;
+try {
+  updaterKeyText = await readFile(updaterKeyPath, "utf8");
+} catch {
+  fail("src-tauri/updater.pubkey is missing; generate it with scripts/generate-updater-key.mjs");
 }
-if (!Array.isArray(baseUpdater.endpoints) || baseUpdater.endpoints.length !== 0) {
-  fail("checked-in plugins.updater.endpoints must be empty; release config supplies it");
+const updaterKeyLines = updaterKeyText
+  .split(/\r?\n/)
+  .filter((line) => line.trim() !== "");
+const updaterKeyRecord = Buffer.from(updaterKeyLines[1] ?? "", "base64");
+if (
+  updaterKeyRecord.length !== 42 ||
+  updaterKeyRecord.subarray(0, 2).toString("latin1") !== "Ed"
+) {
+  fail("src-tauri/updater.pubkey must be a minisign public key (42-byte Ed record)");
+}
+const expectedUpdaterKey = Buffer.from(updaterKeyText, "utf8").toString("base64");
+if (baseUpdater.pubkey !== expectedUpdaterKey) {
+  fail(
+    "checked-in plugins.updater.pubkey must be the base64 of src-tauri/updater.pubkey " +
+      "(regenerate both with scripts/generate-updater-key.mjs)",
+  );
+}
+if (!Array.isArray(baseUpdater.endpoints) || baseUpdater.endpoints.length === 0) {
+  fail("checked-in plugins.updater.endpoints must list the update feed");
 }
 
 const config = overlayConfigs.reduce(mergeConfig, baseConfig);

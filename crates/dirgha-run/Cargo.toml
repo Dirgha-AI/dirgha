@@ -1,0 +1,34 @@
+[package]
+name = "dirgha-run"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Dirgha Run spike: sovereign local inference runtime — engine trait, embedded llama.cpp backend, deterministic replay, Lokahi tool-call gate and signed inference receipts."
+
+[lib]
+name = "dirgha_run"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dirgha-run"
+path = "src/main.rs"
+
+[features]
+default = []
+# Links the embedded llama.cpp/ggml libraries built from a pinned checkout.
+# Off by default so `cargo test --workspace` stays hermetic on every CI runner.
+llama = []
+
+[dependencies]
+dirgha-core = { version = "2.0.4", path = "../dirgha-core" }
+ed25519-dalek = { workspace = true }
+hex = { workspace = true }
+lokahi-gate = { version = "2.0.4", path = "../lokahi-gate" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }

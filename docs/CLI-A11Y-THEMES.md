@@ -1,5 +1,7 @@
 # CLI accessibility & themes
 
+<!-- evidence: src/tui/__tests__/a11y-themes.test.ts -->
+
 The Dirgha CLI (`dirgha`) is usable without colour, without animation and
 without a full-screen UI. This page covers the accessibility switches, the
 named themes, and the guarantees each mode makes.

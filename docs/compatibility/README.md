@@ -10,13 +10,13 @@ and the release train is described in [`../RELEASES.md`](../RELEASES.md).
 
 ## Current matrix
 
-See [`manifest-2026-12-21.json`](manifest-2026-12-21.json).
+See [`manifest-2026-12-27.json`](manifest-2026-12-27.json); the 21 December manifest is kept as history.
 
 | Product | Package | Latest tag | Compatibility status |
 |---|---|---|---|
-| Dirgha | 2.2.8 | v2.2.8 | Standalone, embedded Lokahi gate, native desktop smoke and web 0.1.24 tested |
-| Arniko | 0.2.3 (Cargo workspace 0.2.0) | v0.3.0-pilot.1 | **Version drift** — no external compatibility claim |
-| Lokahi | 1.3.3 | v1.3.2 | **Package ahead of tag** — no external compatibility claim |
+| Dirgha | 2.2.9 | v2.2.9 | Standalone, embedded Lokahi gate, native desktop smoke and web 0.1.24 tested |
+| Arniko | 0.3.0 (Cargo workspace 0.3.0) | v0.3.0 (prepared; npm publish pending) | Version aligned; external compatibility not tested in this manifest |
+| Lokahi | 1.3.3 | v1.3.3 | Tagged; external compatibility not tested in this manifest |
 | Abundance | 0.1.1 | v0.1.1 | Tagged; optional payment rail, no live-settlement claim |
 
 ## Upgrade order
@@ -34,6 +34,6 @@ Never move a published tag to reconcile versions. Cut a new patch release.
 
 ## What this matrix does not prove
 
-- Arniko and Lokahi external compatibility is blocked on their version drift.
+- Arniko and Lokahi external compatibility is not claimed by this manifest; Lokahi is tagged v1.3.3 and Arniko is version-aligned at 0.3.0 with the tag prepared, but the cross-product matrix was not re-run.
 - Abundance live settlement is not exercised by the Dirgha demo or mock billing.
 - No HA or multi-tenant isolation claim is made.

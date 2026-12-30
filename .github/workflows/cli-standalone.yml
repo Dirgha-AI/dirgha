@@ -1,0 +1,80 @@
+name: Standalone CLI (dirgha.exe)
+
+# Builds the single-file `dirgha` executable (Node SEA: the built package plus
+# the production dependency tree embedded in the Node binary) for Windows x64,
+# macOS arm64 and Linux x64, smoke-tests each executable, and uploads it as a
+# release artifact. publish.yml calls this workflow on v* tags so the binaries
+# land on the GitHub Release beside the npm tarball and desktop installers.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "bin/**"
+      - "scripts/build-standalone.mjs"
+      - "scripts/sea-launcher.cjs"
+      - "scripts/smoke-standalone.mjs"
+      - "scripts/__tests__/standalone-cli.test.mjs"
+      - ".github/workflows/cli-standalone.yml"
+      - "package.json"
+      - "package-lock.json"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Standalone CLI (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: win32-x64
+            os: windows-latest
+          - label: darwin-arm64
+            os: macos-latest
+          - label: linux-x64
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+
+      - name: Use npm 11 (the lock file is written by npm 11)
+        run: npm install -g npm@11
+
+      - run: npm ci
+
+      - run: npm run build
+
+      - name: Unit tests (standalone build helpers)
+        run: node --test scripts/__tests__/standalone-cli.test.mjs
+
+      - name: Build standalone executable
+        run: node scripts/build-standalone.mjs --output-dir release-artifacts
+
+      - name: Resolve executable path
+        id: exe
+        shell: bash
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          EXT=""
+          if [ "${{ matrix.label }}" = "win32-x64" ]; then EXT=".exe"; fi
+          echo "path=release-artifacts/dirgha-${VERSION}-${{ matrix.label }}${EXT}" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke-test the executable
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: node scripts/smoke-standalone.mjs "${{ steps.exe.outputs.path }}"
+
+      - name: Upload standalone executable
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dirgha-standalone-${{ matrix.label }}
+          path: |
+            release-artifacts/dirgha-*-${{ matrix.label }}*
+          if-no-files-found: error

@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **235**
-- Risky flows: **124**
-- Dry-run covered: **9**
-- Accepted risk: **115** (96 from documented root defaults)
+- Scanned files: **254**
+- Risky flows: **137**
+- Dry-run covered: **12**
+- Accepted risk: **125** (103 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -20,8 +20,11 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | ID | Entry point | Categories | Dry-run | Guard | Test |
 |---|---|---|---|---|---|
 | `cli:agent` | dirgha agent send --dry-run | send | `dry-run` | `planMailboxSend` | `src/state/__tests__/mailbox-dry-run.test.ts` |
+| `cli:jobs` | dirgha jobs: canonical dirgha.job.v1 lifecycle over the Abundance contract or the local simulated adapter | spend | `dry-run` | `requireYes` | `src/cli/subcommands/__tests__/jobs.test.ts` |
 | `cli:spend` | dirgha spend: capped envelope + reserve/commit/release ledger (dry-run by default; --apply writes) | git-write, spend | `(plan at caller)` | `assertRealDispatchAllowed` | `src/spend/__tests__/spend-cli.test.ts` |
 | `cli:stack` | dirgha stack up --dry-run | deploy | `dry-run` | `dryRunPlan` | `src/cli/subcommands/__tests__/stack.test.ts` |
+| `cli:wallet` | dirgha wallet: balance, caps and approvals; cap changes and approvals require the service approval state | spend | `dry-run` | `NEEDS_APPROVAL` | `src/cli/subcommands/__tests__/wallet.test.ts` |
+| `cli:work` | dirgha work agent/start/link (dry-run by default; --apply executes) | mutation | `apply` | `runWorkItemAgentSession` | `src/work/__tests__/linear-like.test.ts` |
 | `fleet:apply-back` | applyBack (commit + 3way/merge/cherry-pick) | git-write | `dryRun` | `assertRealDispatchAllowed` | `src/fleet/__tests__/apply-back-dry-run.test.ts` |
 | `fleet:runner` | runFleet | dispatch | `dryRun` | `assertRealDispatchAllowed` | `src/fleet/__tests__/runner-dry-run.test.ts` |
 | `gpu:jobs` | registerGPUJob (spend ledger write) | spend | `(plan at caller)` | `assertRealDispatchAllowed` | `src/safety/__tests__/dry-run.test.ts` |
@@ -39,13 +42,14 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:avatar` | avatar.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:browser-qa` | browser-qa.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:cluster` | cluster.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:computer-setup` | computer-setup.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:computer` | computer.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:cost` | cost.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:desktop` | desktop.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:digest` | digest.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:doctor` | doctor.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:eval` | eval.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
-| `cli:evidence` | evidence.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:evidence` | dirgha evidence: export/verify canonical receipts, release dossiers, authority attestations and the G6 receipt bridge (offline; writes only --out) | spend | Offline evidence CLI: reads local files, verifies signatures and hashes with no network, spend, send, deploy or git-write calls, and writes only the caller's --out path. The critical spend indicator matches only the help text describing the Abundance order/escrow receipt format; no wallet, escrow or payment operation is invoked. | registry-entry |
 | `cli:export-session` | export-session.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:feature-setup` | feature-setup.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:formal` | formal.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
@@ -53,23 +57,31 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:guard` | guard.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:identity` | identity.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:import-agent` | import-agent.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
-| `cli:index` | index.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:index` | subcommand manifest: lazy imports and help metadata for every dirgha command | spend | Subcommand registry only: lazy import thunks and help metadata; it declares no transport, spend or mutation path of its own. | registry-entry |
 | `cli:init` | init.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:integrations` | integrations.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:jobs-cli-common` | shared CLI helpers for jobs/wallet/market/receipts: service resolution, flag parsing and the requireYes gate | spend | Shared helper module only: resolves the mock or HTTP service and parses flags; it declares no transport, spend or mutation path of its own. | registry-entry |
 | `cli:kb` | kb.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:keys` | keys.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:linear-agent` | linear-agent.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:login` | login.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:logout` | logout.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:loop` | loop.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:lsp` | lsp.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:merge` | merge.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:models` | models.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:monitor` | monitor.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:node` | node.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:policy` | policy.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:pr-fix` | pr-fix.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:pr-receipt` | pr-receipt.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:pr` | pr.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:receipt` | receipt.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:receipts` | receipts.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:redteam` | dirgha redteam campaign (local throwaway fixture repository) | git-write | The only git write is a local commit in a throwaway fixture repository under the campaign output directory; it never commits or pushes to the caller's repository. The redteam CLI has no dry-run flag yet. | registry-entry |
 | `cli:register` | register.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:release` | release.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:robot` | robot.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:savvy` | savvy.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:scaffold` | scaffold.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:scan` | scan.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
@@ -110,6 +122,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `integration:entitlements` | entitlements.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `integration:http` | http.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `integration:index` | index.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
+| `integration:linear-agent` | linear-agent.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `module:index` | Abundance spend evaluation | spend | This module evaluates mandates through an injected backend; it never signs, holds funds or executes a payment. The backend is authoritative for caps and approvals. | registry-entry |
 | `module:types` | types.ts module | spend | Exempt: Type declarations only. | exemption |
 | `module:index` | index.ts module | mutation | In-process module host; no transport of its own. | root-default |

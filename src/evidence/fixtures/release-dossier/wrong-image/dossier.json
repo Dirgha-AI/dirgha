@@ -1,0 +1,209 @@
+{
+  "schema": "evidence.release/1",
+  "releaseId": "rel-fixture-2026-12-26",
+  "createdAt": "2026-12-26T21:40:00Z",
+  "subject": {
+    "product": "dirgha-fixture",
+    "version": "0.0.0-fixture",
+    "commit": "dcdb85993a2a6200979f24c406f0eb64c3febfa9"
+  },
+  "source": {
+    "reviewDiff": {
+      "path": "annex/review.diff",
+      "sha256": "sha256:e51a1a3cf58a790f2cea44ee495d0120f0ef77e07a4bc47055458a7804b6386b",
+      "bytes": 168,
+      "baseCommit": "94582a59fb6fd9b8aaf4a7793383d1192cb8ca94",
+      "headCommit": "dcdb85993a2a6200979f24c406f0eb64c3febfa9"
+    },
+    "treeDigest": "sha256:d5799e59b4379e081beefaebc3d913f62221107e7b8115ea0ff645a6f16095e0"
+  },
+  "build": {
+    "provenance": {
+      "path": "annex/provenance.json",
+      "sha256": "sha256:5cfd739a755b0a2acc3b827579b4e1ca9a25a545de43d661340fee3e9f549261",
+      "bytes": 369
+    },
+    "imageDigest": "sha256:d0f71c22427ef3821c7e433d321683757b73dfa829d9f48c7c04709c87e62fc9",
+    "builderId": "fixture-builder",
+    "reproducible": false
+  },
+  "policy": {
+    "policyId": "fixture-policy",
+    "version": "1",
+    "digest": "sha256:98ed60e2e85b57d4e351e0bfad570befaa066e629c837220eb4b5b8dbef9c5c1",
+    "head": "sha256:b0b3a38c5b87ea5fc7337882cd6b645ea584252eaa8db3bd4a504ec42412d51c",
+    "artifact": {
+      "path": "annex/policy.json",
+      "sha256": "sha256:98ed60e2e85b57d4e351e0bfad570befaa066e629c837220eb4b5b8dbef9c5c1",
+      "bytes": 138
+    }
+  },
+  "annexes": [
+    {
+      "id": "tests",
+      "kind": "test",
+      "path": "annex/tests.json",
+      "sha256": "sha256:78a02a7ed968c70de57abfc02fc2adea3246983c97843e58843f4a4c6340212a",
+      "bytes": 61
+    },
+    {
+      "id": "scan",
+      "kind": "scan",
+      "path": "annex/scan.json",
+      "sha256": "sha256:75b69fde4707b6757485786a297c17b19ef1467f8b6f5308b1081a2ffd29e228",
+      "bytes": 49
+    },
+    {
+      "id": "sbom",
+      "kind": "sbom",
+      "path": "annex/sbom.json",
+      "sha256": "sha256:fc24b0790905f2e0ba7746364e801f1f40a94ffab34e3f5fc487806afbffb5da",
+      "bytes": 150
+    },
+    {
+      "id": "review-diff",
+      "kind": "diff",
+      "path": "annex/review.diff",
+      "sha256": "sha256:e51a1a3cf58a790f2cea44ee495d0120f0ef77e07a4bc47055458a7804b6386b",
+      "bytes": 168
+    },
+    {
+      "id": "provenance",
+      "kind": "provenance",
+      "path": "annex/provenance.json",
+      "sha256": "sha256:5cfd739a755b0a2acc3b827579b4e1ca9a25a545de43d661340fee3e9f549261",
+      "bytes": 369
+    },
+    {
+      "id": "policy",
+      "kind": "policy",
+      "path": "annex/policy.json",
+      "sha256": "sha256:98ed60e2e85b57d4e351e0bfad570befaa066e629c837220eb4b5b8dbef9c5c1",
+      "bytes": 138
+    },
+    {
+      "id": "ledger",
+      "kind": "ledger",
+      "path": "annex/ledger.jsonl",
+      "sha256": "sha256:a322c75bd75ab8c2ea378e1f76b64e7cfa670050dc604c3ea2a6df2f90e79218",
+      "bytes": 3656
+    },
+    {
+      "id": "checkpoint",
+      "kind": "checkpoint",
+      "path": "annex/checkpoint.json",
+      "sha256": "sha256:92a40d3b8d7c61d6812f7b496a3da473a51452d985ec356122e4e519bfa8f7eb",
+      "bytes": 504
+    }
+  ],
+  "approvals": [
+    {
+      "role": "author",
+      "identity": "fixture-author@example.test",
+      "approvedAt": "2026-12-26T20:00:00Z"
+    },
+    {
+      "role": "reviewer",
+      "identity": "fixture-reviewer@example.test",
+      "approvedAt": "2026-12-26T20:30:00Z"
+    },
+    {
+      "role": "approver",
+      "identity": "fixture-approver@example.test",
+      "approvedAt": "2026-12-26T20:45:00Z",
+      "keyId": "release-signer-2026"
+    }
+  ],
+  "deployment": {
+    "environment": "fixture-staging",
+    "target": "fixture-cluster",
+    "deployer": {
+      "identity": "fixture-deployer@example.test",
+      "keyId": "release-signer-2026"
+    },
+    "deployedAt": "2026-12-26T21:10:00Z",
+    "outcome": {
+      "status": "SUCCEEDED",
+      "observedAt": "2026-12-26T21:12:00Z",
+      "digest": "sha256:1b425b8a34eb3939ddd8f6f1812aee7b4a5afd61e4dc11221a6dac932d6697d4",
+      "observer": "fixture-observer"
+    }
+  },
+  "sensitivity": {
+    "classification": "internal",
+    "containsPersonalData": false,
+    "containsSecrets": false,
+    "manifest": [
+      {
+        "path": "annex/review.diff",
+        "classification": "internal",
+        "sha256": "sha256:e51a1a3cf58a790f2cea44ee495d0120f0ef77e07a4bc47055458a7804b6386b"
+      },
+      {
+        "path": "annex/provenance.json",
+        "classification": "internal",
+        "sha256": "sha256:5cfd739a755b0a2acc3b827579b4e1ca9a25a545de43d661340fee3e9f549261"
+      },
+      {
+        "path": "annex/policy.json",
+        "classification": "internal",
+        "sha256": "sha256:98ed60e2e85b57d4e351e0bfad570befaa066e629c837220eb4b5b8dbef9c5c1"
+      },
+      {
+        "path": "annex/tests.json",
+        "classification": "internal",
+        "sha256": "sha256:78a02a7ed968c70de57abfc02fc2adea3246983c97843e58843f4a4c6340212a"
+      },
+      {
+        "path": "annex/scan.json",
+        "classification": "internal",
+        "sha256": "sha256:75b69fde4707b6757485786a297c17b19ef1467f8b6f5308b1081a2ffd29e228"
+      },
+      {
+        "path": "annex/sbom.json",
+        "classification": "internal",
+        "sha256": "sha256:fc24b0790905f2e0ba7746364e801f1f40a94ffab34e3f5fc487806afbffb5da"
+      },
+      {
+        "path": "annex/ledger.jsonl",
+        "classification": "internal",
+        "sha256": "sha256:a322c75bd75ab8c2ea378e1f76b64e7cfa670050dc604c3ea2a6df2f90e79218"
+      },
+      {
+        "path": "annex/checkpoint.json",
+        "classification": "internal",
+        "sha256": "sha256:92a40d3b8d7c61d6812f7b496a3da473a51452d985ec356122e4e519bfa8f7eb"
+      }
+    ]
+  },
+  "customerAcceptance": {
+    "status": "ACCEPTED",
+    "acceptedBy": "fixture-customer@example.test",
+    "acceptedAt": "2026-12-26T21:30:00Z",
+    "reference": "FIXTURE-ACCEPTANCE-001"
+  },
+  "clauses": {
+    "legal.dpia": {
+      "status": "not_applicable",
+      "reviewer": "fixture-dpo@example.test",
+      "reason": "Synthetic fixture contains no personal data."
+    }
+  },
+  "chain": {
+    "ledger": {
+      "path": "annex/ledger.jsonl",
+      "sha256": "sha256:a322c75bd75ab8c2ea378e1f76b64e7cfa670050dc604c3ea2a6df2f90e79218",
+      "bytes": 3656
+    },
+    "checkpoint": {
+      "path": "annex/checkpoint.json",
+      "sha256": "sha256:92a40d3b8d7c61d6812f7b496a3da473a51452d985ec356122e4e519bfa8f7eb",
+      "bytes": 504
+    }
+  },
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "release-signer-2026",
+    "value": "ZJyw-yvUhSaqoemcBliWPQ48ruELCqxVAsC4UjwAwdL1q7bO8kk7ysjYVpUy929cbZ3_unebgeWALjL9_caPAw"
+  }
+}

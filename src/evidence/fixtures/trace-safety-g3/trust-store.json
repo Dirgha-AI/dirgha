@@ -1,0 +1,29 @@
+{
+  "schema": "evidence.trust-store/1",
+  "keys": [
+    {
+      "keyId": "release-signer-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAukJFjoO6eSa6i48+mrnKrw8cSRjdqMVRCE966xBlt0s=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-01-01T00:00:00Z"
+    },
+    {
+      "keyId": "release-signer-2025",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAf3R7Z70/5jwqc2c53+QBVtYiNHNG5w9o9RwXinXOVTc=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2025-01-01T00:00:00Z",
+      "notAfter": "2026-06-01T00:00:00Z"
+    },
+    {
+      "keyId": "anchor-authority-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAo4bD6cjrPwCsZw1qW75e8NB03MfvDgyOsQKpXc5DvWo=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-01-01T00:00:00Z"
+    }
+  ]
+}

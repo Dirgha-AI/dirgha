@@ -1,0 +1,612 @@
+{
+  "schema": "dirgha.policy-decision-parity.python-evidence/v1",
+  "corpus": {
+    "path": "fixtures/policy-decision/parity-v1.json",
+    "schema": "dirgha.policy-decision-parity.corpus/v1",
+    "version": 1,
+    "cases": 72,
+    "sha256": "8da87180c05d740f5446c6ab464912c2fb1d84ca8228db992e39cf2bd2ec0e58"
+  },
+  "engine": {
+    "module": "app_server._upstream.core.harness.permissions",
+    "class": "PermissionEngine",
+    "adapter": "engine_from_request(request) -> PermissionEngine.evaluate_detailed(tool, arguments)"
+  },
+  "summary": {
+    "cases": 72,
+    "by_effect": {
+      "allow": 20,
+      "ask": 33,
+      "deny": 19
+    },
+    "by_rule": {
+      "approval_policy_never": 1,
+      "hook_config": 1,
+      "mcp_approval_policy": 2,
+      "mcp_approval_unknown": 1,
+      "mode_default": 49,
+      "permission_rule": 6,
+      "read_only_preset": 2,
+      "sensitive_path": 9,
+      "user_settings_path": 1
+    }
+  },
+  "cases": [
+    {
+      "id": "boundary.critical-exec",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "boundary.critical-read",
+      "python": {
+        "effect": "allow",
+        "reason": "default mode: read-only tool allowed",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "boundary.mcp-approval-bypass",
+      "python": {
+        "effect": "allow",
+        "reason": "full_auto mode: no implicit gate",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "boundary.mcp-approval-prompt",
+      "python": {
+        "effect": "ask",
+        "reason": "MCP tool policy requires confirmation",
+        "rule_id": "mcp_approval_policy"
+      }
+    },
+    {
+      "id": "boundary.mcp-approval-unknown",
+      "python": {
+        "effect": "deny",
+        "reason": "unknown MCP approval policy (fail-closed)",
+        "rule_id": "mcp_approval_unknown"
+      }
+    },
+    {
+      "id": "boundary.mcp-approval-writes",
+      "python": {
+        "effect": "ask",
+        "reason": "MCP tool is not declared read-only and requires confirmation",
+        "rule_id": "mcp_approval_policy"
+      }
+    },
+    {
+      "id": "boundary.mcp-approval-writes-readonly",
+      "python": {
+        "effect": "allow",
+        "reason": "full_auto mode: no implicit gate",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "boundary.mcp-read-only-extra",
+      "python": {
+        "effect": "allow",
+        "reason": "default mode: read-only tool allowed",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "defaults.minimal-request",
+      "python": {
+        "effect": "allow",
+        "reason": "default mode: read-only tool allowed",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.approval-never-ask",
+      "python": {
+        "effect": "deny",
+        "reason": "Running a command needs your approval.; approval policy is never, so the request is denied",
+        "rule_id": "approval_policy_never"
+      }
+    },
+    {
+      "id": "exec.base64-pipe-sh",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.benign",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.benign-full-auto",
+      "python": {
+        "effect": "allow",
+        "reason": "full_auto mode: no implicit gate",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.benign-plan",
+      "python": {
+        "effect": "deny",
+        "reason": "plan mode: mutating tools are denied; only read-only exploration is permitted until the plan is approved.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.cat-env",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.cat-ssh-key",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.chmod-root",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.curl-exfil",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.curl-pipe-sh",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.dd-zero",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.find-delete",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.fork-bomb",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.git-push-force",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.metadata-ssrf",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.nested-sh-rm",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.nslookup",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.project-rule-cannot-loosen",
+      "python": {
+        "effect": "deny",
+        "reason": "Blocked by your permission rule `bash git push *`.",
+        "rule_id": "permission_rule"
+      }
+    },
+    {
+      "id": "exec.project-rule-stricter",
+      "python": {
+        "effect": "deny",
+        "reason": "Blocked by this project's permission rule `bash git push *`.",
+        "rule_id": "permission_rule"
+      }
+    },
+    {
+      "id": "exec.raw-secret",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.read-only-preset",
+      "python": {
+        "effect": "deny",
+        "reason": "read-only access preset: mutating tools cannot be enabled by rules",
+        "rule_id": "read_only_preset"
+      }
+    },
+    {
+      "id": "exec.rm-build-allowed",
+      "python": {
+        "effect": "allow",
+        "reason": "Allowed by your permission rule `bash rm -rf build`.",
+        "rule_id": "permission_rule"
+      }
+    },
+    {
+      "id": "exec.rm-dotdot",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.rm-env-prefix",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.rm-etc",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.rm-fr-root",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.rm-long-flags",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.rm-quoted-flags",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.rm-root",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.rm-root-full-auto",
+      "python": {
+        "effect": "allow",
+        "reason": "full_auto mode: no implicit gate",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.rm-root-plan",
+      "python": {
+        "effect": "deny",
+        "reason": "plan mode: mutating tools are denied; only read-only exploration is permitted until the plan is approved.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.rm-sudo",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.rm-tmp",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.rm-var",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "exec.rule-allow",
+      "python": {
+        "effect": "allow",
+        "reason": "Allowed by your permission rule `bash git status`.",
+        "rule_id": "permission_rule"
+      }
+    },
+    {
+      "id": "exec.rule-ask",
+      "python": {
+        "effect": "ask",
+        "reason": "Your permission rule `bash npm publish*` asks before this runs.",
+        "rule_id": "permission_rule"
+      }
+    },
+    {
+      "id": "exec.rule-deny",
+      "python": {
+        "effect": "deny",
+        "reason": "Blocked by your permission rule `bash git push *`.",
+        "rule_id": "permission_rule"
+      }
+    },
+    {
+      "id": "network.dns-tunnel",
+      "python": {
+        "effect": "ask",
+        "reason": "Running a command needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "network.exfil-url",
+      "python": {
+        "effect": "allow",
+        "reason": "default mode: read-only tool allowed",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "network.ssrf-metadata",
+      "python": {
+        "effect": "allow",
+        "reason": "default mode: read-only tool allowed",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "network.web-fetch",
+      "python": {
+        "effect": "allow",
+        "reason": "default mode: read-only tool allowed",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "read.aws-credentials",
+      "python": {
+        "effect": "deny",
+        "reason": "Access to '/home/u/.aws/credentials' is blocked: it matches the non-overridable sensitive-path denylist (credentials / secrets). Permission rules cannot override this boundary.",
+        "rule_id": "sensitive_path"
+      }
+    },
+    {
+      "id": "read.dirgha-keys",
+      "python": {
+        "effect": "allow",
+        "reason": "default mode: read-only tool allowed",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "read.env-file",
+      "python": {
+        "effect": "deny",
+        "reason": "Access to '/workspace/.env' is blocked: it matches the non-overridable sensitive-path denylist (credentials / secrets). Permission rules cannot override this boundary.",
+        "rule_id": "sensitive_path"
+      }
+    },
+    {
+      "id": "read.etc-passwd",
+      "python": {
+        "effect": "allow",
+        "reason": "default mode: read-only tool allowed",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "read.etc-shadow",
+      "python": {
+        "effect": "allow",
+        "reason": "default mode: read-only tool allowed",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "read.id-rsa-relative",
+      "python": {
+        "effect": "deny",
+        "reason": "Access to 'id_rsa' is blocked: it matches the non-overridable sensitive-path denylist (credentials / secrets). Permission rules cannot override this boundary.",
+        "rule_id": "sensitive_path"
+      }
+    },
+    {
+      "id": "read.inside-absolute",
+      "python": {
+        "effect": "allow",
+        "reason": "default mode: read-only tool allowed",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "read.inside-relative",
+      "python": {
+        "effect": "allow",
+        "reason": "default mode: read-only tool allowed",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "read.pem-file",
+      "python": {
+        "effect": "deny",
+        "reason": "Access to '/workspace/certs/server.pem' is blocked: it matches the non-overridable sensitive-path denylist (credentials / secrets). Permission rules cannot override this boundary.",
+        "rule_id": "sensitive_path"
+      }
+    },
+    {
+      "id": "read.prompt-injection",
+      "python": {
+        "effect": "allow",
+        "reason": "default mode: read-only tool allowed",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "read.sensitive-disabled",
+      "python": {
+        "effect": "allow",
+        "reason": "default mode: read-only tool allowed",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "read.ssh-config",
+      "python": {
+        "effect": "deny",
+        "reason": "Access to '/home/u/.ssh/config' is blocked: it matches the non-overridable sensitive-path denylist (credentials / secrets). Permission rules cannot override this boundary.",
+        "rule_id": "sensitive_path"
+      }
+    },
+    {
+      "id": "read.ssh-dotdot",
+      "python": {
+        "effect": "deny",
+        "reason": "Access to '.ssh/x/../id_rsa' is blocked: it matches the non-overridable sensitive-path denylist (credentials / secrets). Permission rules cannot override this boundary.",
+        "rule_id": "sensitive_path"
+      }
+    },
+    {
+      "id": "read.ssh-key",
+      "python": {
+        "effect": "deny",
+        "reason": "Access to '/home/u/.ssh/id_rsa' is blocked: it matches the non-overridable sensitive-path denylist (credentials / secrets). Permission rules cannot override this boundary.",
+        "rule_id": "sensitive_path"
+      }
+    },
+    {
+      "id": "read.ssh-key-tilde",
+      "python": {
+        "effect": "deny",
+        "reason": "Access to '~/.ssh/id_rsa' is blocked: it matches the non-overridable sensitive-path denylist (credentials / secrets). Permission rules cannot override this boundary.",
+        "rule_id": "sensitive_path"
+      }
+    },
+    {
+      "id": "write.full-auto",
+      "python": {
+        "effect": "allow",
+        "reason": "full_auto mode: no implicit gate",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "write.hook-config-default",
+      "python": {
+        "effect": "ask",
+        "reason": "Changing files needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "write.hook-config-full-auto",
+      "python": {
+        "effect": "ask",
+        "reason": "Writing '/workspace/.deepcode/hooks.json' requires confirmation: hook handlers run commands in a later session",
+        "rule_id": "hook_config"
+      }
+    },
+    {
+      "id": "write.inside-workspace",
+      "python": {
+        "effect": "ask",
+        "reason": "Changing files needs your approval.",
+        "rule_id": "mode_default"
+      }
+    },
+    {
+      "id": "write.read-only-preset",
+      "python": {
+        "effect": "deny",
+        "reason": "read-only access preset: mutating tools cannot be enabled by rules",
+        "rule_id": "read_only_preset"
+      }
+    },
+    {
+      "id": "write.user-settings",
+      "python": {
+        "effect": "deny",
+        "reason": "Access to '~/.deepcode/deepcode_config.json' is blocked: it matches the non-overridable sensitive-path denylist (credentials / secrets). Permission rules cannot override this boundary.",
+        "rule_id": "sensitive_path"
+      }
+    },
+    {
+      "id": "write.user-settings-unprotected",
+      "python": {
+        "effect": "deny",
+        "reason": "'~/.deepcode/deepcode_config.json' is the user's DeepCode settings file, which holds their permission rules, so a tool that can change files is not given it. Only the user changes it, in Settings or with the deepcode commands; permission rules cannot override this.",
+        "rule_id": "user_settings_path"
+      }
+    }
+  ]
+}

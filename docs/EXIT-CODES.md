@@ -44,9 +44,12 @@ that a deterministic offline test cannot provide hermetically.
 
 | Path | Code | Produced at | Evidence |
 |---|---|---|---|
-| `--help` (no verb) | 0 | Launcher fast path `bin/dirgha.mjs:459-474`; direct `dist` entry `src/cli/main.ts:79-82` | executed — `exit-codes.test.ts` |
-| `--version`, `-V` | 0 | Launcher `bin/dirgha.mjs:446-449`; direct `dist` entry `src/cli/main.ts:104-107` | executed — `exit-codes.test.ts` |
-| Unknown verb near a real command (`logi`) | 1, suggestion on stderr | `src/cli/main.ts:91-101` | executed — `exit-codes.test.ts` |
+| `--help` (no verb) or `help` verb (`dirgha help [<verb>]`) | 0 | Launcher fast path `bin/dirgha.mjs`; direct `dist` entry `src/cli/main.ts` | executed — `exit-codes.test.ts`, `cli-help-drift.test.ts` |
+| `--version`, `-V` or `version` verb | 0 | Launcher fast path; direct `dist` entry `src/cli/main.ts` | executed — `exit-codes.test.ts` |
+| `gateway --help` / `proxy --help` | 0, usage on stdout (the server is not started) | `bin/dirgha.mjs` gateway branch | executed — `bin/dirgha.test.mjs` |
+| `verify --help` | 0, usage on stdout listing every option | `src/cli/subcommands/verify.ts` | executed — `exit-codes.test.ts` |
+| `policy sign` / `policy verify` without a required flag (`--key`, `--pubkey`) | 2, usage on stderr | `src/cli/subcommands/policy.ts` | executed — `exit-codes.test.ts` |
+| Unknown verb near a real command (`logi`) | 1, suggestion from canonical command names + `dirgha ask` hint on stderr | `src/cli/main.ts`; candidate pool in `src/cli/subcommands/index.ts` | executed — `exit-codes.test.ts` |
 | `--sandbox=<bad>` with a prompt | 1, hard error, nothing runs | `src/cli/main.ts:122-133` | executed — `exit-codes.test.ts` |
 | Bare `--sandbox` (no value) | 1 — the next token is consumed as the value and rejected | `src/cli/main.ts:119-133` | executed during audit (manual probe) |
 | `submit-paper` with no doi | 1, usage on stdout | `src/cli/main.ts:220-224` | executed — `exit-codes.test.ts` |
@@ -67,10 +70,13 @@ that a deterministic offline test cannot provide hermetically.
 | `redteam archive record` | 0 appended / 1 refused, invalid input or missing signing key (named reason, nothing written) / 2 usage | `src/cli/subcommands/redteam.ts`; writer `src/redteam/archive.ts` | executed — `redteam-cli.test.ts` (append, JSON/text, insufficient quorum refusal, invalid JSON, missing key, usage) |
 | `redteam archive rollback` | 0 appended / 1 refused, invalid input or missing signing key (named reason, nothing written) / 2 usage | `src/cli/subcommands/redteam.ts`; writer `src/redteam/archive.ts` | executed — `redteam-cli.test.ts` (append, effective status, unknown target refusal, usage) |
 | `demo` | 0 pass / 1 a step failed / 2 usage | `src/demo/offline-demo.mjs:857-901`; launcher passthrough `bin/dirgha.mjs:496-508`; documented in `docs/demo.md:65` | executed — `exit-codes.test.ts` (0, 2); 1 in `src/demo/__tests__/offline-demo.test.mjs:140-152` |
+| `receipt verify --in <file> --key <pem>` on a `dirgha.lokahi-trace.v1` trace | 0 verified / 1 failed or no key (`public_key_required`) / 2 usage | `src/receipts/adapters.ts` (`verifyAnyReceipt`), `src/cli/subcommands/receipt.ts` | executed — `src/cli/subcommands/__tests__/receipt.test.ts` |
+| `telemetry status` with `NO_COLOR=1` (or a pipe) | 0, no ANSI escapes | `src/cli/subcommands/telemetry.ts` (shared `style()` helper) | executed — `src/cli/subcommands/__tests__/telemetry-no-color.test.ts` |
 | `robot replay` | 0 trace and replay both reproduce the recording / 1 trace mismatch or replay drift / 2 usage or malformed dataset / 3 no stored trace (indeterminate) / 4 replay unavailable, named reason | `src/cli/subcommands/robot.ts`; worker `plugins/robotics-physical-ai/lerobot_replay.py` | executed — `robot-replay.test.ts` (in-process, 0/1/2/4) and `plugins/robotics-physical-ai/tests/test_lerobot_replay.py` (real MuJoCo, 0/1/2/3/4) |
 | `agent inbox --wait` deadline, nothing delivered | 2 (`MAILBOX-TIMEOUT`) | `src/cli/subcommands/agent.ts:54-56`, `:335-341`; `docs/agent-bus.md:76-82` and `:259` | executed — `src/__tests__/agent-mailbox.test.ts:211-222` |
 | Other `agent` verbs | 0 ok / 1 usage, refusal, or storage failure | `src/cli/subcommands/agent.ts:98-108`, `:253-280` | executed in part — `src/__tests__/agent-mailbox.test.ts`; remainder source-audited |
 | Usage errors inside most subcommands | 2 | e.g. `src/cli/subcommands/memory.ts:57`, `src/cli/subcommands/ledger.ts:66`, `src/cli/subcommands/keys.ts:173` | source-audited (representative lines) |
+| Ambiguous partial model id | 2 for `-m/--model` (main, `fleet`, `ask`, `chat`, `resume`, `verify`, `audit-codebase`) and `models default`; 1 for `models info` (`INVALID_ARGUMENT` in `--json`); 3 for `run` with a `MODEL_AMBIGUOUS` envelope; candidate list on stderr | `src/cli/model-flag.ts`, `src/cli/subcommands/models.ts`, `src/cli/subcommands/run.ts` | executed — `src/cli/__tests__/model-flag.test.ts`, `src/cli/subcommands/__tests__/models.test.ts`, dry-run transcript |
 | One-shot prompt ends `stopReason: "error"` | 2 | `src/cli/main.ts:1147-1150` | source-audited — needs a provider |
 | One-shot prompt reaches max turns | 75 (`EX_TEMPFAIL`), resume hint on stderr | `src/cli/main.ts:1151-1157` | source-audited — needs a provider |
 | One-shot prompt succeeds | 0 (implicit fall-through) | `src/cli/main.ts:1146-1158` | source-audited — needs a provider |

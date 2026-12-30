@@ -215,10 +215,21 @@ function PullRequestsSection({
   onToggleFiles,
 }: PullRequestsSectionProps) {
   const { t } = useTranslation();
+  // `source: null` is the app-server's own signal that the workspace has no
+  // GitHub origin remote, as opposed to a remote read that failed. The two
+  // deserve different words: nothing is broken in the first case.
+  const noRemote = prList !== null && !prList.available && prList.source === null;
   return (
     <section className={styles.section} aria-label={t("git.pr.label", "Pull requests")}>
       <h3 className={styles.sectionTitle}>{t("git.pr.title", "Pull requests")}</h3>
-      {prUnavailableReason ? (
+      {noRemote ? (
+        <p className={styles.prUnavailable} data-git-pr-remote="absent">
+          {t(
+            "git.pr.noRemote",
+            "This workspace has no GitHub origin remote, so there are no pull requests to list. Branches and working-tree changes above still work.",
+          )}
+        </p>
+      ) : prUnavailableReason ? (
         <p className={styles.prUnavailable}>
           {t("git.pr.unavailable", "Pull requests unavailable: {{reason}}", {
             reason: prUnavailableReason,

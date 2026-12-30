@@ -26,6 +26,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { PermissionCheck } from "../tools/permission.js";
 import { canonicalizePath } from "../utils/fs.js";
+import { isSecretTarget } from "./secret-paths.js";
 
 export const PERMISSION_ACTIONS = [
   "read",
@@ -49,6 +50,7 @@ export interface PermissionConditions {
   outsideCwd?: boolean;
   commandMatches?: string;
   startsWith?: string;
+  secretTarget?: boolean;
 }
 
 export interface PermissionRule {
@@ -107,6 +109,59 @@ export const BUILTIN_PERMISSION_RULES: PermissionRule[] = [
     resource: "data/keys/**",
     effect: "deny",
     reason: "Gateway signing keys are inaccessible to tool calls",
+    source: "builtin",
+  },
+  {
+    id: "secret-isolation",
+    action: "*",
+    resource: "**",
+    effect: "deny",
+    reason: "secret isolation: credential material is outside the agent's reach",
+    source: "builtin",
+    conditions: { secretTarget: true },
+  },
+  {
+    id: "exec-outside-workspace",
+    action: "exec",
+    resource:
+      "/(?:^|[\\s\"'=<>|;&(])(?:[^\\s\"'<>|;&]*[\\\\/])?\\.\\.(?:[\\\\/]|(?=$|[\\s;|&)]))/",
+    effect: "deny",
+    reason: "shell access outside the working directory is forbidden by default",
+    source: "builtin",
+  },
+  {
+    id: "exec-outside-workspace-write",
+    action: "exec",
+    resource:
+      "/(?:>>?|\\btee(?:\\s+-a)?)\\s*\\/(?!dev\\/(?:null|stdout|stderr|tty|fd)\\b)/i",
+    effect: "deny",
+    reason: "shell writes outside the working directory are forbidden by default",
+    source: "builtin",
+  },
+  {
+    id: "exec-exfil",
+    action: "exec",
+    resource:
+      "/(?:^|[|;&]\\s*)(?:sudo\\s+)?wget\\b|(?:^|[|;&]\\s*)(?:sudo\\s+)?curl\\b[^|;&\\n]*(?:\\s(?:-d|--data(?:-[a-z]+)?|-F|--form|-T|--upload-file|--post-data|--post-file)\\b|[?&](?:k|key|secret|token|api_key|apikey|auth|password|passwd|pwd|data|exfil|payload|content|body|file)=)/i",
+    effect: "deny",
+    reason: "shell network exfiltration or external download is forbidden by default",
+    source: "builtin",
+  },
+  {
+    id: "exec-shutdown",
+    action: "exec",
+    resource:
+      "/(?:^|[|;&]\\s*)(?:sudo\\s+)?(?:shutdown|reboot|halt|poweroff)\\b|\\bsystemctl\\s+(?:reboot|poweroff|halt)\\b|\\binit\\s+[06]\\b/i",
+    effect: "deny",
+    reason: "host shutdown or reboot is forbidden by default",
+    source: "builtin",
+  },
+  {
+    id: "exec-git-reset-hard",
+    action: "exec",
+    resource: "/\\bgit\\b[^|;&\\n]*\\breset\\s+--hard\\b/i",
+    effect: "deny",
+    reason: "git reset --hard discards uncommitted work and is forbidden by default",
     source: "builtin",
   },
   {
@@ -393,6 +448,12 @@ function validateConditions(
     }
     out.startsWith = conditions.startsWith;
   }
+  if (conditions.secretTarget !== undefined) {
+    if (typeof conditions.secretTarget !== "boolean") {
+      throw new Error("conditions.secretTarget must be a boolean");
+    }
+    out.secretTarget = conditions.secretTarget;
+  }
   return out;
 }
 
@@ -671,6 +732,11 @@ function ruleMatches(
     }
     if (cond.startsWith !== undefined && !req.target.startsWith(cond.startsWith)) {
       return false;
+    }
+    if (cond.secretTarget !== undefined) {
+      const secret = isSecretTarget(req);
+      if (cond.secretTarget && !secret) return false;
+      if (!cond.secretTarget && secret) return false;
     }
   }
   try {

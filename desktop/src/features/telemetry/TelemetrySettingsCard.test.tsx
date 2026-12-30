@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "../../app/i18n";
-import { TelemetrySettingsCard } from "./TelemetrySettingsCard";
+import { TelemetrySettingsCard, formatRecordedAt } from "./TelemetrySettingsCard";
 import { createTelemetryClient } from "./telemetryClient";
 import { TELEMETRY_CONSENT_KEY, type ConsentStorage } from "./telemetryConsent";
 import {
@@ -183,5 +183,13 @@ describe("TelemetrySettingsCard", () => {
     fireEvent.click(toggle);
     expect(client.enabled()).toBe(false);
     expect(vi.isMockFunction(client.setOptIn)).toBe(false);
+  });
+
+  it("shows the recorded answer in local date and time, not raw ISO", () => {
+    const formatted = formatRecordedAt("2026-12-27T15:19:06.197Z");
+    expect(formatted).not.toContain("T");
+    expect(formatted).not.toContain("Z");
+    expect(formatted).toContain("2026");
+    expect(formatRecordedAt("not a date")).toBe("not a date");
   });
 });

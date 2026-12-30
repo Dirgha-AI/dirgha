@@ -39,6 +39,20 @@ pub const REDTEAM_SCOPE_SCHEMA: &str = "dirgha.redteam.scope/1";
 pub const ARCHIVE_ENTRY_SCHEMA: &str = "dirgha.redteam.archive-entry/1";
 /// `src/mail/types.ts` — MAIL_RECEIPT_PAYLOAD_SCHEMA.
 pub const MAIL_RECEIPT_PAYLOAD_SCHEMA: &str = "dirgha.mail.send-receipt-payload/v1";
+/// `src/jobs/schema.ts` — JOB_EXECUTION_RECEIPT_SCHEMA.
+pub const JOB_EXECUTION_RECEIPT_SCHEMA: &str = "dirgha.job.execution-receipt/v1";
+/// `src/jobs/schema.ts` — JOB_VERIFICATION_RECEIPT_SCHEMA.
+pub const JOB_VERIFICATION_RECEIPT_SCHEMA: &str = "dirgha.job.verification-receipt/v1";
+/// `src/verify/evidence.ts` — VERIFY_EVIDENCE_SCHEMA.
+pub const VERIFY_EVIDENCE_SCHEMA: &str = "dirgha.verify-evidence/1";
+/// `crates/dirgha-run/src/receipt.rs` — INFERENCE_RECEIPT_SCHEMA.
+pub const INFERENCE_RECEIPT_SCHEMA: &str = "dirgha.inference/v1";
+/// `src/pr/receipt.ts` — PR_REVIEW_RECEIPT_SCHEMA.
+pub const PR_REVIEW_RECEIPT_SCHEMA: &str = "dirgha.pr.review-receipt/v1";
+/// `src/pr/receipt.ts` — PR_MERGE_DECISION_SCHEMA.
+pub const PR_MERGE_DECISION_SCHEMA: &str = "dirgha.pr.merge-decision/v1";
+/// `src/pr/receipt.ts` — PR_DOSSIER_SCHEMA.
+pub const PR_DOSSIER_SCHEMA: &str = "dirgha.pr.dossier/v1";
 
 /// Kind used for the signed `dirgha.guard.decision-log.head.v1` pin file.
 pub const GUARD_DECISION_LOG_HEAD_KIND: &str = "guard.decision-log.head";
@@ -140,6 +154,34 @@ fn mail_send_decision(payload: &Map<String, Value>) -> bool {
 fn mail_send_outcome(payload: &Map<String, Value>) -> bool {
     string_is(payload, "source_schema", MAIL_RECEIPT_PAYLOAD_SCHEMA)
         && payload.contains_key("outcome")
+}
+
+fn job_execution(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "schema", JOB_EXECUTION_RECEIPT_SCHEMA)
+}
+
+fn job_verification(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "schema", JOB_VERIFICATION_RECEIPT_SCHEMA)
+}
+
+fn pr_review(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "schema", PR_REVIEW_RECEIPT_SCHEMA)
+}
+
+fn pr_merge_decision(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "schema", PR_MERGE_DECISION_SCHEMA)
+}
+
+fn pr_dossier(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "schema", PR_DOSSIER_SCHEMA)
+}
+
+fn verify_attempt(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "source_schema", VERIFY_EVIDENCE_SCHEMA)
+}
+
+fn inference_generation(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "schema", INFERENCE_RECEIPT_SCHEMA)
 }
 
 /// The registry, in the same order as `KIND_SPECS` in `src/receipts/kinds.ts`.
@@ -330,6 +372,95 @@ static KIND_SPECS: &[ReceiptKindSpec] = &[
         counts: &[],
     },
     ReceiptKindSpec {
+        kind: "job.execution",
+        title: "Job execution receipt",
+        matches: Some(job_execution),
+        pick_fields: &[
+            "job_id",
+            "milestone_id",
+            "terms_digest",
+            "worker_principal_id",
+            "worker_party_type",
+            "artifact_digest",
+            "result",
+            "started_at",
+            "ended_at",
+        ],
+        counts: &[("authorized_tool_count", "authorized_tools")],
+    },
+    ReceiptKindSpec {
+        kind: "job.verification",
+        title: "Job verification receipt",
+        matches: Some(job_verification),
+        pick_fields: &[
+            "job_id",
+            "milestone_id",
+            "terms_digest",
+            "execution_receipt_digest",
+            "decision",
+            "verifier_principal_id",
+            "verified_at",
+        ],
+        counts: &[("reason_count", "reasons")],
+    },
+    ReceiptKindSpec {
+        kind: "verify.attempt",
+        title: "Verify acceptance evidence",
+        matches: Some(verify_attempt),
+        pick_fields: &["goal", "accept_command", "outcome", "verified", "reason"],
+        counts: &[("attempt_count", "attempts")],
+    },
+    ReceiptKindSpec {
+        kind: "pr.review",
+        title: "PR review receipt",
+        matches: Some(pr_review),
+        pick_fields: &[
+            "repo",
+            "base",
+            "head",
+            "head_sha",
+            "diff_sha256",
+            "artifact_sha256",
+            "cost_usd",
+        ],
+        counts: &[],
+    },
+    ReceiptKindSpec {
+        kind: "pr.merge.decision",
+        title: "PR merge decision",
+        matches: Some(pr_merge_decision),
+        pick_fields: &["repo", "pr", "head_sha", "base", "verdict", "approver"],
+        counts: &[("gates", "gates"), ("reason_count", "reasons")],
+    },
+    ReceiptKindSpec {
+        kind: "pr.dossier",
+        title: "PR dossier",
+        matches: Some(pr_dossier),
+        pick_fields: &[
+            "repo",
+            "pr",
+            "head_sha",
+            "verdict",
+            "review_receipt_sha256",
+            "merge_decision_receipt_sha256",
+            "plan_sha256",
+        ],
+        counts: &[("evidence_count", "evidence")],
+    },
+    ReceiptKindSpec {
+        kind: "inference.generation",
+        title: "Inference generation receipt",
+        matches: Some(inference_generation),
+        pick_fields: &[
+            "request_id",
+            "output_digest",
+            "determinism_hash",
+            "finish_reason",
+            "output_tokens",
+        ],
+        counts: &[],
+    },
+    ReceiptKindSpec {
         kind: GUARD_DECISION_LOG_HEAD_KIND,
         title: "Guard decision-log head pin",
         matches: None,
@@ -425,6 +556,13 @@ mod tests {
                 "redteam.archive",
                 "mail.send.decision",
                 "mail.send.outcome",
+                "job.execution",
+                "job.verification",
+                "verify.attempt",
+                "pr.review",
+                "pr.merge.decision",
+                "pr.dossier",
+                "inference.generation",
                 "guard.decision-log.head",
                 "decision",
                 "audit",
@@ -478,6 +616,25 @@ mod tests {
                 "mail.send.outcome",
                 json!({"source_schema": MAIL_RECEIPT_PAYLOAD_SCHEMA, "outcome": "sent"}),
             ),
+            (
+                "job.execution",
+                json!({"schema": JOB_EXECUTION_RECEIPT_SCHEMA}),
+            ),
+            (
+                "job.verification",
+                json!({"schema": JOB_VERIFICATION_RECEIPT_SCHEMA}),
+            ),
+            (
+                "verify.attempt",
+                json!({"source_schema": VERIFY_EVIDENCE_SCHEMA}),
+            ),
+            ("pr.review", json!({"schema": PR_REVIEW_RECEIPT_SCHEMA})),
+            ("pr.merge.decision", json!({"schema": PR_MERGE_DECISION_SCHEMA})),
+            ("pr.dossier", json!({"schema": PR_DOSSIER_SCHEMA})),
+            (
+                "inference.generation",
+                json!({"schema": INFERENCE_RECEIPT_SCHEMA}),
+            ),
         ];
         for (kind, payload) in cases {
             assert_eq!(receipt_kind_binding_error(kind, &payload), None, "{kind}");
@@ -500,6 +657,13 @@ mod tests {
             "redteam.archive",
             "mail.send.decision",
             "mail.send.outcome",
+            "job.execution",
+            "job.verification",
+            "verify.attempt",
+            "pr.review",
+            "pr.merge.decision",
+            "pr.dossier",
+            "inference.generation",
         ] {
             assert_eq!(
                 receipt_kind_binding_error(kind, &json!({"unrelated": true})),

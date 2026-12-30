@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { style, defaultTheme } from "../../tui/theme.js";
 import { emitJson, fail, isJsonFlag, ok } from "../json.js";
 import type { Subcommand } from "./index.js";
+import { scienceEngineNote } from "./science.js";
 
 export type ModuleStatus = "built-in" | "bundled" | "separate";
 
@@ -67,12 +68,16 @@ export interface DetectOptions {
   env?: Record<string, string | undefined>;
   /** Injectable platform for tests. */
   platform?: NodeJS.Platform;
+  /** Engine status line for `science`, which is launched rather than installed. */
+  scienceNote?: string;
 }
 
 export interface ModuleReport extends ModuleEntry {
   installed: boolean | null;
   detection: ModuleDetection["state"];
   detectedPath: string | null;
+  /** Where the module's runtime actually resolves to, when it is not a plain PATH hit. */
+  note?: string;
 }
 
 /** Package root: src/cli/subcommands and dist/cli/subcommands are both 3 deep. */
@@ -162,11 +167,13 @@ export function detectModule(
 
 export function reportModule(mod: ModuleEntry, opts: DetectOptions = {}): ModuleReport {
   const detection = detectModule(mod, opts);
+  const note = mod.id === "science" ? opts.scienceNote : undefined;
   return {
     ...mod,
     installed: detection.installed,
     detection: detection.state,
     detectedPath: detection.path,
+    ...(note ? { note } : {}),
   };
 }
 
@@ -196,7 +203,7 @@ function versionLabel(version: string | null): string {
 
 function runList(json: boolean): number {
   const manifest = loadModulesManifest();
-  const report = buildModulesReport(manifest);
+  const report = buildModulesReport(manifest, { scienceNote: scienceEngineNote() });
   if (json) {
     emitJson(ok(report));
     return 0;
@@ -230,6 +237,9 @@ function runList(json: boolean): number {
       state +
       `${mod.license}\n`,
     );
+    if (mod.note) {
+      stdout.write(`${style(defaultTheme.muted, `  ↳ ${mod.id}: ${mod.note}`)}\n`);
+    }
   }
   stdout.write(
     `\n${style(defaultTheme.muted, "Run `dirgha modules show <id>` for alias, version source, licence and install hint.")}\n`,
@@ -256,7 +266,7 @@ function runShow(query: string | undefined, json: boolean): number {
     stderr.write(`module "${query}" is not in the module map\n`);
     return 1;
   }
-  const report = reportModule(mod);
+  const report = reportModule(mod, { scienceNote: scienceEngineNote() });
   if (json) {
     emitJson(ok(report));
     return 0;
@@ -271,6 +281,7 @@ function runShow(query: string | undefined, json: boolean): number {
   stdout.write(`  license      ${report.license}\n`);
   stdout.write(`  installed    ${report.detection}${report.detectedPath ? ` (${report.detectedPath})` : ""}\n`);
   stdout.write(`  install      ${report.install}\n`);
+  if (report.note) stdout.write(`  engine       ${report.note}\n`);
   if (report.commands && report.commands.length > 0) {
     stdout.write(`  commands     ${report.commands.join(", ")}\n`);
   }

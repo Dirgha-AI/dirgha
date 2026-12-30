@@ -1,6 +1,8 @@
 mod agent_mailbox;
+mod browser_bridge;
 mod diagnostics;
 mod extensions;
+mod local_models;
 mod lsp;
 mod notifications;
 mod science_runs;
@@ -277,7 +279,7 @@ async fn sso_cancel(
         .map_err(|error| BridgeError::new("BRIDGE_TASK_FAILED", format!("SSO cancel task failed: {error}"), true))?
 }
 
-/// Host-side glibc tuning applied before Tauri/WebKit start on Linux.
+/// Host-side memory tuning applied before Tauri/WebKit start on Linux.
 ///
 /// `MALLOC_ARENA_MAX=2` caps glibc's per-thread malloc arenas (default: up to
 /// 8 * cores). Each arena reserves a 64 MiB address-space chunk and retains
@@ -285,12 +287,65 @@ async fn sso_cancel(
 /// threads (Tauri async runtime, sidecar bridge, LSP/SSO workers). Two arenas
 /// keep contention low while bounding that bloat.
 ///
-/// This is low-risk: it only affects glibc's allocator, not WebKit rendering
-/// (deliberately no `WEBKIT_*` overrides here). The effect is unmeasured until
-/// the memory harness runs on a rebuilt AppImage
-/// (`desktop/scripts/measure-memory.mjs`).
-fn linux_memory_env_defaults() -> &'static [(&'static str, &'static str)] {
-    &[("MALLOC_ARENA_MAX", "2")]
+/// On X11 hosts with no DRM render node (headless CI, Xvfb, software-only
+/// VMs) WebKitGTK still probes GLX/EGL at startup, which loads Mesa's
+/// llvmpipe and LLVM (~37 MB RSS) only to fall back to software rendering.
+/// `GDK_GL=disable` skips GTK's GLX probe. On WebKitGTK 2.54+ an empty glvnd
+/// vendor list (`__EGL_VENDOR_LIBRARY_FILENAMES=/dev/null`) also makes
+/// WebKit's EGL probe fail fast without loading Mesa; WebKitGTK 2.52 (Ubuntu
+/// 26.04) aborts the web process when EGL is unavailable, so it keeps EGL
+/// and disables accelerated compositing instead. Hosts with a GPU
+/// (`/dev/dri/renderD*`) and Wayland sessions keep GL.
+fn linux_memory_env_defaults(
+    software_gl_only: bool,
+    webkit_minor: u32,
+) -> Vec<(&'static str, &'static str)> {
+    let mut defaults = vec![("MALLOC_ARENA_MAX", "2")];
+    if software_gl_only {
+        defaults.push(("GDK_GL", "disable"));
+        if webkit_minor >= 54 {
+            defaults.push(("__EGL_VENDOR_LIBRARY_FILENAMES", "/dev/null"));
+        } else {
+            defaults.push(("WEBKIT_DISABLE_COMPOSITING_MODE", "1"));
+        }
+    }
+    defaults
+}
+
+/// True when GL probing can only reach a software renderer: no Wayland
+/// session and no DRM render node on the host.
+fn linux_software_gl_only(wayland_display: bool, has_render_node: bool) -> bool {
+    !wayland_display && !has_render_node
+}
+
+fn has_drm_render_node<I>(names: I) -> bool
+where
+    I: IntoIterator<Item = String>,
+{
+    names.into_iter().any(|name| name.starts_with("renderD"))
+}
+
+#[cfg(target_os = "linux")]
+fn host_has_drm_render_node() -> bool {
+    let Ok(entries) = std::fs::read_dir("/dev/dri") else {
+        return false;
+    };
+    has_drm_render_node(
+        entries
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned()),
+    )
+}
+
+fn missing_linux_memory_env_defaults(
+    defaults: &[(&'static str, &'static str)],
+    is_set: impl Fn(&str) -> bool,
+) -> Vec<(&'static str, &'static str)> {
+    defaults
+        .iter()
+        .copied()
+        .filter(|(key, _)| !is_set(key))
+        .collect()
 }
 
 /// Apply Linux memory defaults only when the user has not already set them.
@@ -300,17 +355,61 @@ fn linux_memory_env_defaults() -> &'static [(&'static str, &'static str)] {
 /// LSPs) inherit the value.
 #[cfg(target_os = "linux")]
 fn apply_linux_memory_env_defaults() {
-    for (key, value) in linux_memory_env_defaults() {
-        if std::env::var_os(key).is_none() {
-            std::env::set_var(key, value);
-        }
+    let software_gl_only = linux_software_gl_only(
+        std::env::var_os("WAYLAND_DISPLAY").is_some(),
+        host_has_drm_render_node(),
+    );
+    // SAFETY: pure version getter from the linked libwebkit2gtk; no pointers.
+    let webkit_minor = unsafe { webkit2gtk::ffi::webkit_get_minor_version() };
+    let defaults = linux_memory_env_defaults(software_gl_only, webkit_minor);
+    for (key, value) in missing_linux_memory_env_defaults(&defaults, |key| {
+        std::env::var_os(key).is_some()
+    }) {
+        std::env::set_var(key, value);
     }
+}
+
+/// wry's default WebView2 arguments, which are dropped when `additionalBrowserArgs`
+/// is set explicitly (see tauri-utils `WindowConfig::additional_browser_args`).
+#[cfg(any(target_os = "windows", test))]
+const WRY_DEFAULT_WEBVIEW2_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+
+/// Merge `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` into the window's WebView2 browser
+/// arguments. msedgedriver injects `--remote-debugging-port` through that variable,
+/// but WebView2 Runtime 150+ ignores it in elevated host processes (GitHub-hosted
+/// Windows runners); arguments passed through the WebView2 API still apply.
+#[cfg(any(target_os = "windows", test))]
+fn merge_windows_browser_args(
+    configured: Option<&str>,
+    environment: Option<&str>,
+) -> Option<String> {
+    let environment = environment?.trim();
+    if environment.is_empty() {
+        return None;
+    }
+    let configured = configured.map(str::trim).filter(|value| !value.is_empty());
+    Some(match configured {
+        Some(configured) => format!("{configured} {environment}"),
+        None => format!("{WRY_DEFAULT_WEBVIEW2_ARGS} {environment}"),
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
     apply_linux_memory_env_defaults();
+
+    let mut context = tauri::generate_context!();
+    #[cfg(target_os = "windows")]
+    if let Some(environment) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok() {
+        for window in &mut context.config_mut().app.windows {
+            window.additional_browser_args = merge_windows_browser_args(
+                window.additional_browser_args.as_deref(),
+                Some(environment.as_str()),
+            );
+        }
+    }
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -343,7 +442,18 @@ pub fn run() {
             notifications::os_notifications_request_permission,
             notifications::os_notifications_show,
             notifications::os_notifications_dismiss,
-            notifications::os_tray_apply
+            notifications::os_tray_apply,
+            browser_bridge::browser_bridge_load,
+            browser_bridge::browser_bridge_set_agent_control,
+            browser_bridge::browser_bridge_run_action,
+            browser_bridge::browser_bridge_console_entries,
+            browser_bridge::browser_bridge_screenshot,
+            browser_bridge::browser_bridge_stop,
+            local_models::local_hardware,
+            local_models::local_runtime_probe,
+            local_models::local_model_pull,
+            local_models::local_model_pull_cancel,
+            local_models::local_open_install_page
         ])
         .setup(|app| {
             let bridge = Arc::new(RpcBridge::new(app.handle().clone()));
@@ -351,6 +461,8 @@ pub fn run() {
             let lsp = Arc::new(lsp::LspHost::new(app.handle().clone()));
             app.manage(Arc::clone(&lsp));
             app.manage(Arc::new(sso::SsoBroker::new()));
+            app.manage(browser_bridge::BrowserBridgeState::default());
+            app.manage(local_models::PullRegistry::default());
             // Reap language servers when the main window closes (an app may
             // keep running with other windows open).
             if let Some(window) = app.get_webview_window("main") {
@@ -368,7 +480,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to build DeepCode desktop");
 
     app.run(|app_handle, event| {
@@ -388,12 +500,74 @@ mod tests {
     use super::*;
 
     #[test]
-    fn linux_memory_env_defaults_caps_glibc_arenas_only() {
-        let defaults = linux_memory_env_defaults();
-        assert_eq!(defaults, &[("MALLOC_ARENA_MAX", "2")]);
+    fn linux_memory_env_defaults_caps_glibc_arenas_and_skips_gl_probe_without_gpu() {
+        assert_eq!(
+            linux_memory_env_defaults(false, 54),
+            vec![("MALLOC_ARENA_MAX", "2")]
+        );
+        assert_eq!(
+            linux_memory_env_defaults(true, 54),
+            vec![
+                ("MALLOC_ARENA_MAX", "2"),
+                ("GDK_GL", "disable"),
+                ("__EGL_VENDOR_LIBRARY_FILENAMES", "/dev/null"),
+            ]
+        );
+        // WebKitGTK 2.52 aborts the web process when EGL is unavailable, so
+        // older versions keep EGL and disable accelerated compositing.
+        assert_eq!(
+            linux_memory_env_defaults(true, 52),
+            vec![
+                ("MALLOC_ARENA_MAX", "2"),
+                ("GDK_GL", "disable"),
+                ("WEBKIT_DISABLE_COMPOSITING_MODE", "1"),
+            ]
+        );
         // Guard against accidental WebKit rendering overrides creeping in.
-        for (key, _) in defaults {
+        for (key, _) in linux_memory_env_defaults(true, 54) {
             assert!(!key.starts_with("WEBKIT_"), "unexpected WebKit override: {key}");
         }
+    }
+
+    #[test]
+    fn linux_software_gl_only_requires_no_wayland_and_no_render_node() {
+        assert!(linux_software_gl_only(false, false));
+        assert!(!linux_software_gl_only(false, true));
+        assert!(!linux_software_gl_only(true, false));
+        assert!(!linux_software_gl_only(true, true));
+    }
+
+    #[test]
+    fn linux_memory_env_defaults_preserve_user_values() {
+        let defaults = linux_memory_env_defaults(true, 54);
+        let missing = missing_linux_memory_env_defaults(&defaults, |key| key == "GDK_GL");
+        assert_eq!(
+            missing,
+            vec![
+                ("MALLOC_ARENA_MAX", "2"),
+                ("__EGL_VENDOR_LIBRARY_FILENAMES", "/dev/null"),
+            ]
+        );
+    }
+
+    #[test]
+    fn drm_render_node_detection_requires_render_node() {
+        assert!(has_drm_render_node(["card0".to_string(), "renderD128".to_string()]));
+        assert!(!has_drm_render_node(["card0".to_string()]));
+        assert!(!has_drm_render_node(Vec::<String>::new()));
+    }
+
+    #[test]
+    fn windows_browser_args_forward_webview2_automation_flags() {
+        let env = "--allow-pre-commit-input --remote-debugging-port=0 --test-type=webdriver";
+        let merged = merge_windows_browser_args(None, Some(env)).expect("merged");
+        assert!(merged.starts_with(WRY_DEFAULT_WEBVIEW2_ARGS));
+        assert!(merged.ends_with(env));
+        assert_eq!(
+            merge_windows_browser_args(Some("--existing"), Some(env)).as_deref(),
+            Some(format!("--existing {env}").as_str())
+        );
+        assert_eq!(merge_windows_browser_args(None, Some("   ")), None);
+        assert_eq!(merge_windows_browser_args(Some("--existing"), None), None);
     }
 }

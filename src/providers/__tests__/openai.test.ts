@@ -194,6 +194,7 @@ describe("OpenAIProvider SSE → AgentEvent mapping", () => {
       { type: "text_delta", delta: "Hel" },
       { type: "text_delta", delta: "lo" },
       { type: "text_end" },
+      { type: "stop_reason", reason: "end_turn" },
     ]);
   });
 
@@ -213,6 +214,7 @@ describe("OpenAIProvider SSE → AgentEvent mapping", () => {
       { type: "toolcall_delta", id: "call_1", deltaJson: '{"ci' },
       { type: "toolcall_delta", id: "call_1", deltaJson: 'ty": "Paris"}' },
       { type: "toolcall_end", id: "call_1", input: { city: "Paris" } },
+      { type: "stop_reason", reason: "tool_use" },
     ]);
   });
 
@@ -229,6 +231,7 @@ describe("OpenAIProvider SSE → AgentEvent mapping", () => {
     expect(sent.events).toEqual([
       { type: "toolcall_start", id: "call_2", name: "ping" },
       { type: "toolcall_end", id: "call_2", input: {} },
+      { type: "stop_reason", reason: "tool_use" },
     ]);
   });
 
@@ -264,6 +267,7 @@ describe("OpenAIProvider SSE → AgentEvent mapping", () => {
       { type: "text_start" },
       { type: "text_delta", delta: "x" },
       { type: "text_end" },
+      { type: "stop_reason", reason: "end_turn" },
       { type: "usage", inputTokens: 12, outputTokens: 3, cachedTokens: 7 },
     ]);
   });
@@ -285,6 +289,7 @@ describe("OpenAIProvider SSE → AgentEvent mapping", () => {
       { type: "text_start" },
       { type: "text_delta", delta: "ok" },
       { type: "text_end" },
+      { type: "stop_reason", reason: "end_turn" },
     ]);
   });
 });

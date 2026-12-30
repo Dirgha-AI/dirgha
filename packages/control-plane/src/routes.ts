@@ -8,6 +8,7 @@ import type { AppContext } from "./http/context.ts";
 import { registerAuthRoutes } from "./auth/routes.ts";
 import { registerOAuthRoutes } from "./auth/oauth-routes.ts";
 import { registerOidcRoutes } from "./auth/oidc-routes.ts";
+import { registerSamlRoutes } from "./auth/saml-routes.ts";
 import { registerWorkspaceRoutes } from "./workspaces/routes.ts";
 import { registerWorkspaceFileRoutes } from "./workspaces/files.ts";
 import { registerTokenRoutes } from "./tokens/routes.ts";
@@ -50,6 +51,8 @@ import { registerObservabilityRoutes } from "./observability/routes.ts";
 import { registerPairingRoutes } from "./pairing/routes.ts";
 import { registerPushRoutes } from "./push/routes.ts";
 import { registerSharedProjectRoutes } from "./shared-projects/routes.ts";
+import { registerSiemRoutes } from "./siem/routes.ts";
+import { registerRetentionRoutes } from "./retention/routes.ts";
 
 export function registerRoutes(router: Router, ctx: AppContext): void {
   registerHealthRoutes(router, ctx);
@@ -57,6 +60,7 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
   registerAuthRoutes(router, ctx);
   registerOAuthRoutes(router, ctx);
   registerOidcRoutes(router, ctx);
+  registerSamlRoutes(router, ctx);
   registerWorkspaceRoutes(router, ctx);
   registerWorkspaceFileRoutes(router, ctx);
   registerTokenRoutes(router, ctx);
@@ -97,4 +101,6 @@ export function registerRoutes(router: Router, ctx: AppContext): void {
 registerPairingRoutes(router, ctx);
   registerPushRoutes(router, ctx);
   registerSharedProjectRoutes(router, ctx);
+  registerSiemRoutes(router, ctx);
+  registerRetentionRoutes(router, ctx);
 }

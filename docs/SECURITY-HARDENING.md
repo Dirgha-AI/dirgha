@@ -1,5 +1,7 @@
 # Mobile security hardening (M10)
 
+<!-- evidence: mobile/src/__tests__/cert-pinning.test.ts mobile/src/__tests__/privacy-screen.test.ts mobile/src/__tests__/secure-storage.test.ts mobile/src/__tests__/webview-navigation.test.ts mobile/src/__tests__/masvs.test.ts mobile/src/__tests__/ios-capability-gate.test.ts mobile/src/__tests__/crash-free.test.ts -->
+
 Scope: the mobile shell in `mobile/` (Capacitor wrapper for the Dirgha console)
 and its platform capability gate. Every control below is either backed by an
 automated check in `mobile/src/__tests__/` or explicitly marked **manual** with

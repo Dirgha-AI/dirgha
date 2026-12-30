@@ -2,10 +2,10 @@ name: Release Dirgha 2.0 (npm + Native Kernel + Lokahi WASM)
 
 # Publishes @dirgha/code via npm trusted publishing (OIDC) and builds
 # cross-platform Rust native-host binaries + lokahi_gate.wasm with SHA-256
-# checksums attached to the GitHub Release when a v2.x tag is pushed.
+# checksums attached to the GitHub Release when a v* tag is pushed.
 on:
   push:
-    tags: ["v2.*"]
+    tags: ["v*"]
 
 permissions:
   contents: read
@@ -165,9 +165,14 @@ jobs:
             sbom.cdx.json
             sbom.spdx.json
 
+  build-cli-standalone:
+    name: Build standalone CLI executables
+    uses: ./.github/workflows/cli-standalone.yml
+    secrets: inherit
+
   github-release:
     name: Create GitHub Release with Signed Checksums
-    needs: [build-native, build-wasm, build-sbom]
+    needs: [build-native, build-wasm, build-sbom, build-cli-standalone]
     runs-on: ubuntu-latest
     permissions:
       contents: write

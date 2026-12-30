@@ -14,6 +14,7 @@ import { useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Dialog } from "../../../components/Dialog";
+import { BusyButton } from "../../../components/BusyButton";
 import {
   capabilityDescription,
   capabilityLabel,
@@ -27,7 +28,7 @@ interface ExtensionPermissionPromptProps {
   extension: InstalledExtension;
   busy: boolean;
   onCancel(): void;
-  onConfirm(): void;
+  onConfirm(): void | Promise<unknown>;
 }
 
 export function ExtensionPermissionPrompt({
@@ -92,23 +93,21 @@ export function ExtensionPermissionPrompt({
         )}
       </p>
       <footer className={styles.actions}>
-        <button
+        <BusyButton
           ref={cancelRef}
-          type="button"
           className={styles.cancel}
-          onClick={onCancel}
-          disabled={busy}
+          busy={busy}
+          onAsync={onCancel}
         >
           {t("extensions.permissions.cancel", "Cancel")}
-        </button>
-        <button
-          type="button"
+        </BusyButton>
+        <BusyButton
           className={styles.confirm}
-          onClick={onConfirm}
-          disabled={busy}
+          busy={busy}
+          onAsync={onConfirm}
         >
           {t("extensions.permissions.enable", "Enable extension")}
-        </button>
+        </BusyButton>
       </footer>
     </Dialog>
   );

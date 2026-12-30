@@ -5,6 +5,7 @@ import type {
   ProviderUpsertParams,
 } from "../../generated/app-server";
 import type { ConnectionCatalogController } from "./useConnectionCatalog";
+import { BusyButton } from "../../components/BusyButton";
 import { ConnectionVerification } from "./ConnectionVerification";
 import styles from "./ConnectionSettings.module.css";
 
@@ -65,20 +66,22 @@ export function ConnectionProbe({
         )}
       </small>
       <div className={styles.actions}>
-        <button
-          type="button"
-          disabled={busy || !model.trim()}
-          onClick={() => void test("quick")}
+        <BusyButton
+          busy={busy}
+          busyLabel={t("provider.testingShort", "Verifying…")}
+          disabled={!busy && !model.trim()}
+          onAsync={() => test("quick")}
         >
           {t("provider.quick", "Quick test")}
-        </button>
-        <button
-          type="button"
-          disabled={busy || !model.trim()}
-          onClick={() => void test("agent")}
+        </BusyButton>
+        <BusyButton
+          busy={busy}
+          busyLabel={t("provider.testingShort", "Verifying…")}
+          disabled={!busy && !model.trim()}
+          onAsync={() => test("agent")}
         >
           {t("provider.agentTest", "Verify Agent compatibility")}
-        </button>
+        </BusyButton>
       </div>
       {busy ? (
         <p role="status">{t("provider.testing", "Verification running…")}</p>

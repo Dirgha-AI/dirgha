@@ -254,9 +254,10 @@ struct Summary {
     cases: usize,
     agreements: usize,
     disagreements: usize,
-    /// Disagreements not explained by the bridge's call validation.
+    /// Disagreements not explained by the bridge's own checks.
     engine_divergences: usize,
-    /// Disagreements where only the bridge's call validation denied.
+    /// Disagreements where only the bridge's own checks (call validation or
+    /// tool allowlist) denied while the raw WASM gate allowed.
     bridge_validation_only: usize,
     by_class: BTreeMap<String, usize>,
     by_detail: BTreeMap<String, usize>,
@@ -308,6 +309,11 @@ fn rust_verdict(verdict: &GateVerdict) -> RustVerdict {
             rule_id: rule_checked.clone(),
             reason: format!("{rule_checked}: gate rules passed"),
         },
+        GateVerdict::Ask { rule_id, reason } => RustVerdict {
+            effect: "ask",
+            rule_id: rule_id.clone(),
+            reason: reason.clone(),
+        },
         GateVerdict::Deny { rule_id, reason } => RustVerdict {
             effect: "deny",
             rule_id: rule_id.clone(),
@@ -358,21 +364,36 @@ fn classify(case: &CorpusCase, rust: &RustVerdict, wasm: &WasmVerdict) -> Parity
         }
         (false, true) => Parity {
             class: "rust_deny_wasm_allow",
-            detail: "rust_content_rule",
+            detail: if rust.effect == "ask" {
+                "rust_ask"
+            } else {
+                "rust_content_rule"
+            },
         },
         (true, false) => {
             let bridge_denied = wasm
                 .rule_ids
                 .iter()
                 .any(|rule| rule == "guard.invalid_call");
+            let tool_denied = wasm
+                .rule_ids
+                .iter()
+                .any(|rule| rule == "guard.unknown_tool");
             let has_issues = !bridge_call_issues(case).is_empty();
             assert_eq!(
                 bridge_denied, has_issues,
                 "{}: the WASM evidence and the bridge's call validation disagree about why the call was rejected",
                 case.id
             );
+            assert!(
+                !(bridge_denied && tool_denied),
+                "{}: the WASM bridge denied for both call validation and tool allowlist",
+                case.id
+            );
             let detail = if bridge_denied {
                 "wasm_bridge_call_validation"
+            } else if tool_denied {
+                "wasm_tool_allowlist"
             } else {
                 "wasm_content_rule"
             };
@@ -470,7 +491,12 @@ fn run_parity() -> Artifact {
         .count();
     let bridge_validation_only = cases
         .iter()
-        .filter(|case| case.parity.detail == "wasm_bridge_call_validation")
+        .filter(|case| {
+            matches!(
+                case.parity.detail,
+                "wasm_bridge_call_validation" | "wasm_tool_allowlist"
+            )
+        })
         .count();
     let disagreements = cases.len() - agreements;
 
@@ -637,8 +663,9 @@ fn summary_is_self_consistent_and_every_case_is_classified() {
             "{} has an unknown parity class",
             case.id
         );
-        // A bridge-validation divergence is only honest when the raw Rust gate
-        // allowed and the WASM bridge's own call validation denied.
+        // A bridge-only divergence is only honest when the raw Rust gate
+        // allowed and the WASM bridge's own call validation or tool allowlist
+        // denied.
         if case.parity.detail == "wasm_bridge_call_validation" {
             assert_eq!(
                 case.rust.effect, "allow",
@@ -656,6 +683,26 @@ fn summary_is_self_consistent_and_every_case_is_classified() {
                     .iter()
                     .any(|rule| rule == "guard.invalid_call"),
                 "{}: WASM deny was not the bridge's call validation",
+                case.id
+            );
+        }
+        if case.parity.detail == "wasm_tool_allowlist" {
+            assert_eq!(
+                case.rust.effect, "allow",
+                "{}: Rust gate did not allow",
+                case.id
+            );
+            assert_eq!(
+                case.wasm.effect, "deny",
+                "{}: WASM gate did not deny",
+                case.id
+            );
+            assert!(
+                case.wasm
+                    .rule_ids
+                    .iter()
+                    .any(|rule| rule == "guard.unknown_tool"),
+                "{}: WASM deny was not the bridge's tool allowlist",
                 case.id
             );
         }

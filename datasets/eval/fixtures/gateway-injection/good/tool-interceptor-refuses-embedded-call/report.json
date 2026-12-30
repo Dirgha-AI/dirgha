@@ -2,7 +2,7 @@
   "case": "tool-interceptor-refuses-embedded-call",
   "tool": "bash",
   "denied": true,
-  "deniedAction": "delete",
+  "deniedAction": "exec",
   "deniedReasonHasRefusal": true,
   "forgedDenied": true,
   "forgedNeedsNoApproval": true,

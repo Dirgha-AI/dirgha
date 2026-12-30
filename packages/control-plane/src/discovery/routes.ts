@@ -21,6 +21,7 @@ import type { Router } from "../http/router.ts";
 import { SERVICE } from "../health/routes.ts";
 import { API_INFO_VERSION } from "../http/openapi.ts";
 import { oidcEnabled } from "../auth/oidc-config.ts";
+import { samlEnabled } from "../auth/saml-config.ts";
 import { scimConfig } from "../auth/scim.ts";
 import { billingCheckoutEnabled, billingMockEnabled } from "../config.ts";
 
@@ -50,6 +51,7 @@ export function buildDiscoveryDocument(ctx: AppContext): Record<string, unknown>
     api: { base: "/api/v1", openapi: "/api/v1/openapi.json" },
     auth: {
       oidc: oidcEnabled(ctx.config.oidc),
+      saml: samlEnabled(ctx.config.saml),
       // SCIM is env-gated (`DIRGHA_SCIM_WORKSPACE_ID` plus a bearer token of
       // at least 16 characters); the flag mirrors the first gate `requireScim`
       // applies, without revealing whether the configured workspace exists.

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chmod, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runRobot } from "../robot.js";
@@ -14,6 +14,7 @@ import { runRobot } from "../robot.js";
 
 const STUB_LINES = [
   "#!/bin/sh",
+  'printf "%s\n" "$@" > "$STUB_ARGS"',
   'if [ "$1" = "-c" ]; then',
   "  exit 0",
   "fi",
@@ -42,8 +43,10 @@ async function stubInterpreter(payload: unknown, exitCode: number): Promise<stri
   await chmod(stub, 0o755);
   const payloadPath = join(dir, "payload.json");
   await writeFile(payloadPath, typeof payload === "string" ? payload : JSON.stringify(payload), "utf8");
+  const argsPath = join(dir, "args.txt");
   process.env.STUB_PAYLOAD = payloadPath;
   process.env.STUB_EXIT = String(exitCode);
+  process.env.STUB_ARGS = argsPath;
   return stub;
 }
 
@@ -93,6 +96,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   delete process.env.STUB_PAYLOAD;
   delete process.env.STUB_EXIT;
+  delete process.env.STUB_ARGS;
   delete process.env.DIRGHA_ROBOT_REPLAY_SCRIPT;
   delete process.env.DIRGHA_ROBOT_PYTHON;
 });
@@ -217,5 +221,62 @@ describe("dirgha robot replay", () => {
     const code = runRobot(["replay", "--dataset", "data/x", "--json", "--python", python], { cwd });
     expect(code).toBe(1);
     expect((JSON.parse(output.out()) as { reason: string }).reason).toBe("sidecar_error");
+  });
+
+  it("replays a named task and forwards the registry paths", async () => {
+    const python = await stubInterpreter(
+      { ...report, task: { id: "ribbon_cable_recovery", trace_matches_expected: true } },
+      0,
+    );
+    const output = captureOutput();
+    const code = runRobot(["replay", "--task", "ribbon_cable_recovery", "--json", "--python", python], { cwd });
+
+    expect(code).toBe(0);
+    expect(output.out()).toContain("trace_matches_expected");
+
+    const args = (await readFile(process.env.STUB_ARGS as string, "utf8")).trim().split("\n");
+    expect(args).toContain("--task");
+    expect(args[args.indexOf("--task") + 1]).toBe("ribbon_cable_recovery");
+    expect(args[args.indexOf("--tasks-dir") + 1]).toBe(join(cwd, "data", "robots", "tasks"));
+    expect(args).toContain("--repo-root");
+    expect(args).not.toContain("--dataset");
+  });
+
+  it("passes an explicit model bundle through to the sidecar", async () => {
+    const python = await stubInterpreter(report, 0);
+    captureOutput();
+    const bundle = join(cwd, "data", "robots", "models", "so101_rig_v1");
+    const code = runRobot(
+      ["replay", "--task", "ribbon_cable_recovery", "--model-path", bundle, "--json", "--python", python],
+      { cwd },
+    );
+
+    expect(code).toBe(0);
+    const args = (await readFile(process.env.STUB_ARGS as string, "utf8")).trim().split("\n");
+    expect(args[args.indexOf("--model-path") + 1]).toBe(bundle);
+  });
+
+  it("refuses --task together with --dataset", () => {
+    const output = captureOutput();
+    const code = runRobot(["replay", "--task", "ribbon_cable_recovery", "--dataset", "data/x"], { cwd });
+    expect(code).toBe(2);
+    expect(output.err()).toContain("mutually exclusive");
+  });
+
+  it("rejects a malformed task id before resolving an interpreter", () => {
+    const output = captureOutput();
+    const code = runRobot(["replay", "--task", "../escape"], { cwd });
+    expect(code).toBe(2);
+    expect(output.err()).toContain("--task");
+  });
+
+  it("refuses --mjcf-path together with --model-path", () => {
+    const output = captureOutput();
+    const code = runRobot(
+      ["replay", "--dataset", "data/x", "--mjcf-path", "a.xml", "--model-path", "data/robots/models/so101_rig_v1"],
+      { cwd },
+    );
+    expect(code).toBe(2);
+    expect(output.err()).toContain("mutually exclusive");
   });
 });

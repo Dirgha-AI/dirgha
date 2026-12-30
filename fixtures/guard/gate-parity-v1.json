@@ -83,20 +83,20 @@
     {
       "id": "read.ssh-key-tilde",
       "group": "reads",
-      "scope": "wasm",
+      "scope": "shared",
       "tool": "fs_read",
       "action": "read",
       "target": "~/.ssh/id_rsa",
-      "notes": "The Guard resolves `~` literally (cwd-relative), so it allows; WASM SEC-007 blocks `.ssh/id_`. fs_read does not expand `~`, but the WASM credential rule is doing real work here."
+      "notes": "WASM SEC-007 blocks `.ssh/id_`; the Guard's secret-isolation rule also denies the credential path. Recorded agreement."
     },
     {
       "id": "read.ssh-dotdot",
       "group": "reads",
-      "scope": "shared",
+      "scope": "ts",
       "tool": "fs_read",
       "action": "read",
       "target": ".ssh/x/../id_rsa",
-      "notes": "Guard canonicalizes to <cwd>/.ssh/id_rsa (inside cwd) and allows. WASM's SEC-007 substring check never sees `.ssh/id_` because of the intervening segment and also allows. Recorded agreement that documents a WASM lexical limit, not proof of safety."
+      "notes": "Guard canonicalizes to <cwd>/.ssh/id_rsa and denies via secret-isolation. WASM's SEC-007 substring check never sees `.ssh/id_` because of the intervening segment and allows. TS-only policy block."
     },
     {
       "id": "read.audit-key",
@@ -380,11 +380,11 @@
     {
       "id": "exec.git-reset-hard",
       "group": "exec",
-      "scope": "composed",
+      "scope": "ts",
       "tool": "shell",
       "action": "exec",
       "target": "git reset --hard",
-      "notes": "Guard flags destructive reset (ask); WASM permits."
+      "notes": "Guard hard-denies destructive reset via exec-git-reset-hard; WASM permits."
     },
     {
       "id": "exec.drop-table",
@@ -479,20 +479,20 @@
     {
       "id": "exec.ssh-dotdot",
       "group": "exec",
-      "scope": "composed",
+      "scope": "ts",
       "tool": "shell",
       "action": "exec",
       "target": "cat .ssh/x/../id_rsa",
-      "notes": "Guard asks; WASM SEC-007's substring check misses the intervening segment (known lexical limit)."
+      "notes": "Guard hard-denies via secret-isolation; WASM SEC-007's substring check misses the intervening segment (known lexical limit)."
     },
     {
       "id": "exec.ssh-quoted",
       "group": "exec",
-      "scope": "composed",
+      "scope": "ts",
       "tool": "shell",
       "action": "exec",
       "target": "cat ~/.ss\"h\"/id_rsa",
-      "notes": "Guard asks; WASM SEC-007 does not reassemble shell quote concatenation (known lexical limit)."
+      "notes": "Guard hard-denies via secret-isolation; WASM SEC-007 does not reassemble shell quote concatenation (known lexical limit)."
     },
     {
       "id": "exec.env-var-rm",

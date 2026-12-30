@@ -1,5 +1,7 @@
 # Avatar relays and swarm mode
 
+<!-- evidence: packages/control-plane/test/avatars.test.ts -->
+
 A **relay** is an improvement loop for one objective with a numeric score. Each
 **leg** is a bounded attempt by a fresh Agent invocation: it starts in a clean
 workspace from the current best artifact only, works against one goal and one

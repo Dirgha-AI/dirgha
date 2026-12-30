@@ -5,10 +5,10 @@
  * Sessions-search Escape handling.
  */
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { initI18n } from "../../app/i18n";
+import { initI18n, __setLocaleForTests } from "../../app/i18n";
 import { setKeybinding } from "../../app/settings/keybindings";
 import { useCommandKeybindings } from "../../app/useCommandKeybindings";
 import type { Project, Thread } from "../../generated/app-server";
@@ -66,12 +66,22 @@ function renderSidebar(
     onCreateThread?: () => void;
     drawer?: "open" | "closed";
     onRevealDrawer?: () => void;
+    destination?: "threads" | "evidence" | "marketplace";
+    marketplaceRoute?: { section: "hub" | "jobs" | "wallet" | "receipts" | "disputes" | "reputation" };
+    settingsOpen?: boolean;
+    onDestination?: (destination: "threads" | "evidence" | "marketplace") => void;
+    onMarketplaceSection?: (section: "hub" | "jobs" | "wallet" | "receipts" | "disputes" | "reputation") => void;
+    onOpenSettings?: () => void;
+    includePalette?: boolean;
   } = {},
 ) {
   const palette = options.palette ?? vi.fn();
   const onQueryChange = options.onQueryChange ?? vi.fn();
   const onCreateThread = options.onCreateThread ?? vi.fn();
   const onRevealDrawer = options.onRevealDrawer ?? vi.fn();
+  const onDestination = options.onDestination ?? vi.fn();
+  const onMarketplaceSection = options.onMarketplaceSection ?? vi.fn();
+  const onOpenSettings = options.onOpenSettings ?? vi.fn();
 
   function Harness() {
     // Mirrors App: the shell dispatcher and the sidebar are mounted together.
@@ -87,14 +97,16 @@ function renderSidebar(
         query={options.query ?? ""}
         busy={false}
         runtime={readyRuntime}
-        destination="threads"
-        settingsOpen={false}
+        destination={options.destination ?? "threads"}
+        marketplaceRoute={options.marketplaceRoute}
+        settingsOpen={options.settingsOpen ?? false}
         drawer={options.drawer}
         inert={false}
         onRevealDrawer={onRevealDrawer}
-        onOpenCommandPalette={palette}
-        onDestination={noop}
-        onOpenSettings={noop}
+        onOpenCommandPalette={options.includePalette === false ? undefined : palette}
+        onDestination={onDestination}
+        onMarketplaceSection={onMarketplaceSection}
+        onOpenSettings={onOpenSettings}
         onQueryChange={onQueryChange}
         onOpenProject={noop}
         onSelectProject={noop}
@@ -108,19 +120,111 @@ function renderSidebar(
   }
 
   render(<Harness />);
-  return { palette, onQueryChange, onCreateThread, onRevealDrawer };
+  return {
+    palette,
+    onQueryChange,
+    onCreateThread,
+    onRevealDrawer,
+    onDestination,
+    onMarketplaceSection,
+    onOpenSettings,
+  };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   window.localStorage.clear();
+  await __setLocaleForTests("en");
 });
 
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 describe("DesktopSidebar keyboard routing", () => {
+  it("groups every destination without losing labels, routes, or shortcut hints", () => {
+    const { onDestination, onOpenSettings } = renderSidebar({ destination: "evidence" });
+    const navigation = screen.getByRole("navigation", { name: "Dirgha destinations" });
+    expect(within(navigation).getAllByRole("button")).toHaveLength(18);
+    for (const label of ["Work", "Build", "Knowledge", "Workspace"]) {
+      expect(within(navigation).getByRole("region", { name: label })).toBeTruthy();
+    }
+
+    const evidence = within(
+      within(navigation).getByRole("region", { name: "Knowledge" }),
+    ).getByRole("button", { name: "Evidence" });
+    expect(evidence.getAttribute("aria-current")).toBe("page");
+    fireEvent.click(evidence);
+    expect(onDestination).toHaveBeenCalledWith("evidence");
+
+    // Settings is pinned below the scrolling destinations, not inside them.
+    expect(within(navigation).queryByRole("button", { name: "Settings" })).toBeNull();
+    const settings = screen.getByRole("button", { name: "Settings" });
+    expect(settings.getAttribute("data-destination")).toBe("settings");
+    fireEvent.click(settings);
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: /Command palette/ }).textContent)
+      .toContain(`${modKey()}K`);
+  });
+
+  it("keeps one top-level Marketplace entry and shows its sub-items only when open", () => {
+    const { onDestination, onMarketplaceSection } = renderSidebar({ destination: "evidence" });
+    const navigation = screen.getByRole("navigation", { name: "Dirgha destinations" });
+    const marketplace = within(navigation).getByRole("button", { name: "Marketplace" });
+    expect(marketplace.getAttribute("data-destination")).toBe("marketplace");
+    expect(marketplace.getAttribute("aria-expanded")).toBe("false");
+    expect(within(navigation).queryByRole("button", { name: "Jobs/Orders" })).toBeNull();
+    fireEvent.click(marketplace);
+    expect(onDestination).toHaveBeenCalledWith("marketplace");
+
+    cleanup();
+    const open = renderSidebar({
+      destination: "marketplace",
+      marketplaceRoute: { section: "wallet" },
+    });
+    const openNav = screen.getByRole("navigation", { name: "Dirgha destinations" });
+    const group = within(openNav).getByRole("group", { name: "Marketplace sections" });
+    expect(within(group).getAllByRole("button")).toHaveLength(5);
+    expect([...within(group).getAllByRole("button")].map((button) => button.textContent)).toEqual([
+      "Jobs/Orders",
+      "Wallet",
+      "Receipts",
+      "Disputes",
+      "Reputation",
+    ]);
+    const wallet = within(group).getByRole("button", { name: "Wallet" });
+    expect(wallet.getAttribute("aria-current")).toBe("page");
+    expect(
+      within(openNav).getByRole("button", { name: "Marketplace" }).getAttribute("aria-expanded"),
+    ).toBe("true");
+    fireEvent.click(within(group).getByRole("button", { name: "Disputes" }));
+    expect(open.onMarketplaceSection).toHaveBeenCalledWith("disputes");
+  });
+
+  it("reveals a deep-linked current destination without stealing focus", () => {
+    const reveal = vi.fn();
+    Element.prototype.scrollIntoView = reveal;
+    renderSidebar({ destination: "evidence" });
+    expect(reveal).toHaveBeenCalledWith({ block: "nearest" });
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("omits the command action when its owner is absent", () => {
+    renderSidebar({ includePalette: false });
+    expect(screen.queryByRole("button", { name: /Command palette/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Settings" })).toBeTruthy();
+  });
+
+  it("localizes the new navigation groups in zh-CN", async () => {
+    await __setLocaleForTests("zh-CN");
+    renderSidebar();
+    const navigation = screen.getByRole("navigation", { name: "Dirgha 导航" });
+    for (const label of ["工作", "开发", "知识", "工作区"]) {
+      expect(within(navigation).getByRole("region", { name: label })).toBeTruthy();
+    }
+  });
+
   it("lets the shell dispatcher own Ctrl+K: palette opens once, search stays unfocused", () => {
     const { palette, onRevealDrawer } = renderSidebar({ drawer: "closed" });
     const search = screen.getByRole("textbox", { name: "Search Sessions" });

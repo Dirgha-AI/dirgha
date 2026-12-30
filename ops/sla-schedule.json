@@ -1,0 +1,156 @@
+{
+  "schema": "dirgha.sla-schedule/v1",
+  "status": "draft-for-enterprise-contracting",
+  "note": "Proposed schedule for a signed enterprise agreement. It is not a public offer or commitment; current support is best-effort as stated in SUPPORT.md. 24x7 coverage applies only while a named primary and secondary on-call are staffed (docs/operations/ONCALL-ROTA.md).",
+  "service": "dirgha-control-plane",
+  "effectiveFrom": null,
+  "vulnerabilityResponse": "acknowledgement within 48 hours and a remediation status update within 14 days",
+  "tiers": [
+    {
+      "id": "community",
+      "name": "Community",
+      "availabilityTarget": null,
+      "supportHours": "best-effort",
+      "channels": ["github-issues"],
+      "firstResponse": {
+        "sev1": null,
+        "sev2": null,
+        "sev3": "2 working days",
+        "sev4": "2 working days"
+      }
+    },
+    {
+      "id": "pilot",
+      "name": "Pilot (14-day hosted pilot)",
+      "availabilityTarget": 0.99,
+      "supportHours": "business hours (09:00-18:00 IST, Mon-Fri) plus best-effort out-of-hours",
+      "channels": ["email"],
+      "firstResponse": {
+        "sev1": "4 business hours",
+        "sev2": "1 business day",
+        "sev3": "2 business days",
+        "sev4": "best-effort"
+      },
+      "updateCadence": {
+        "sev1": "every 4 hours during business hours",
+        "sev2": "daily",
+        "sev3": "as available",
+        "sev4": "as available"
+      }
+    },
+    {
+      "id": "enterprise",
+      "name": "Enterprise (signed agreement)",
+      "availabilityTarget": 0.999,
+      "supportHours": "24x7 for Sev1 and Sev2 only while a named primary and secondary on-call are staffed; 24x5 otherwise",
+      "channels": ["email", "pager", "status-page"],
+      "firstResponse": {
+        "sev1": "30 minutes",
+        "sev2": "2 hours",
+        "sev3": "1 business day",
+        "sev4": "3 business days"
+      },
+      "updateCadence": {
+        "sev1": "every 60 minutes",
+        "sev2": "every 4 hours",
+        "sev3": "daily",
+        "sev4": "weekly"
+      },
+      "restoreTarget": {
+        "sev1": "4 hours",
+        "sev2": "8 hours"
+      }
+    }
+  ],
+  "severities": [
+    {
+      "id": "sev1",
+      "name": "Sev1 - Critical",
+      "definition": "The hosted control plane is unavailable or unusable for all or most customers, or a confirmed security or data-integrity incident is in progress.",
+      "examples": [
+        "health endpoint failing or 5xx for more than 2 consecutive synthetic probes",
+        "receipts or approvals cannot be written or verified",
+        "confirmed unauthorised access to a workspace or signing key"
+      ],
+      "page": true,
+      "statusPage": "major_outage",
+      "customerNotice": "within 60 minutes of confirmation",
+      "updateCadence": "every 60 minutes"
+    },
+    {
+      "id": "sev2",
+      "name": "Sev2 - High",
+      "definition": "A core function is degraded for many customers, or a single customer is blocked with no workaround.",
+      "examples": [
+        "p95 latency above 1000 ms for more than 15 minutes",
+        "error rate above 1% sustained",
+        "one workspace cannot sign in or approve actions"
+      ],
+      "page": true,
+      "statusPage": "partial_outage",
+      "customerNotice": "within 2 hours of confirmation",
+      "updateCadence": "every 4 hours"
+    },
+    {
+      "id": "sev3",
+      "name": "Sev3 - Moderate",
+      "definition": "A non-core function is degraded or a single customer is affected with a workaround.",
+      "examples": [
+        "a non-critical endpoint returns errors",
+        "billing reconciliation mismatch flagged for a human",
+        "one integration or export path failing"
+      ],
+      "page": false,
+      "statusPage": "degraded",
+      "customerNotice": "on request or in the next status update",
+      "updateCadence": "daily"
+    },
+    {
+      "id": "sev4",
+      "name": "Sev4 - Low",
+      "definition": "A cosmetic defect, documentation error or question with no customer impact.",
+      "examples": ["typo in a status message", "question about a runbook step"],
+      "page": false,
+      "statusPage": null,
+      "customerNotice": "not required",
+      "updateCadence": "weekly"
+    }
+  ],
+  "uptime": {
+    "measurement": "synthetic checks every 60 seconds from at least one external prober; monthly calendar window in UTC; a probe counts as available when it returns an expected status inside the timeout",
+    "targets": {
+      "enterprise": 0.999,
+      "pilot": 0.99
+    },
+    "errorBudgetMinutesPer30Days": {
+      "0.999": 43.2,
+      "0.99": 432
+    },
+    "exclusions": [
+      "scheduled maintenance announced at least 48 hours ahead, up to 4 hours per calendar month",
+      "customer-side network, configuration or credentials",
+      "force majeure",
+      "third-party provider outages only where the signed agreement says so"
+    ]
+  },
+  "maintenance": {
+    "noticeHours": 48,
+    "maxHoursPerMonth": 4,
+    "preferredWindow": "02:00-06:00 UTC"
+  },
+  "credits": {
+    "status": "proposed; only enforceable when written into a signed agreement",
+    "schedule": [
+      { "monthlyUptimeBelow": 0.999, "creditPctOfMonthlyFee": 10 },
+      { "monthlyUptimeBelow": 0.99, "creditPctOfMonthlyFee": 25 },
+      { "monthlyUptimeBelow": 0.95, "creditPctOfMonthlyFee": 50 }
+    ],
+    "claimWindowDays": 30
+  },
+  "recovery": {
+    "topology": "single host, single-writer SQLite, no automatic failover",
+    "rpo": "equal to the backup interval (up to 24 hours with the daily 02:00 backup)",
+    "rto": "measured per drill; see docs/operations/RTO-RPO-DRILL.md for the latest single-host kill/restore numbers",
+    "note": "RTO and RPO are measured on the reference single-host deployment, not promised for multi-host failover that does not exist."
+  }
+}

@@ -1,5 +1,7 @@
 # Data flow — what leaves the host, what is stored, and when it is deleted
 
+<!-- evidence: scripts/__tests__/release-truth.test.mjs -->
+
 > **Scope.** This page follows the documented surfaces in
 > `docs/ARCHITECTURE.md` and the data tables in
 > `docs/privacy/DATA-RESIDENCY.md`, `docs/privacy/CLI-TELEMETRY.md`,
@@ -59,7 +61,7 @@ flowchart TB
     CP -->|"whatever a tool call sends<br/>(operator-controlled)"| MCP
     SCIM -->|"provisioning requests arrive<br/>(nothing is sent out)"| CP
     CLI -->|"query (when the tool is used)"| SEARCH
-    CLI -->|"audit records per turn<br/>(while logged in, not telemetry)"| GW
+    CLI -.->|"audit records per turn<br/>(opt-in per gateway + logged in)"| GW
     CLI -.->|"minimal counters only<br/>(enabled off by default)"| TELE
     CLI -->|"version lookup only<br/>(no identifiers)"| UPDC
 
@@ -67,13 +69,15 @@ flowchart TB
 ```
 
 *Reading the diagram.* Solid arrows are configured integrations that
-carry data when used. The dashed arrow is the only opt-in egress that
-does not require an integration key. Two solid arrows are neither
-telemetry nor a third-party integration and are easy to miss: the
-gateway audit push (on for a logged-in CLI session, stopped by
-`dirgha logout`) and the update check (not gated by the telemetry
-toggle — it is a version lookup that sends no content, and can be
-disabled with `DIRGHA_NO_UPDATE_CHECK=1`).
+carry data when used. The dashed arrows are opt-in egress that does not
+require an integration key: the usage ping (off by default) and the
+gateway audit push (off by default; runs only after
+`dirgha telemetry enable` opts the current gateway in and while the CLI
+is logged in; stopped by `dirgha telemetry disable`, `DIRGHA_TELEMETRY=0`
+or `dirgha logout`). One solid arrow is neither telemetry nor a
+third-party integration and is easy to miss: the update check (not gated
+by the telemetry toggle — it is a version lookup that sends no content,
+and can be disabled with `DIRGHA_NO_UPDATE_CHECK=1`).
 
 ## 2. Surface-by-surface text flow
 
@@ -98,8 +102,15 @@ disabled with `DIRGHA_NO_UPDATE_CHECK=1`).
     (version, OS family, Node major, command name / error class) and
     `timestamp`. Never sent: prompts, responses, file contents, keys,
     home-directory paths. (`docs/privacy/CLI-TELEMETRY.md`.)
-  - **Audit sync** — while the CLI holds an unexpired login token, each
-    agent turn pushes the turn's audit records to
+  - **Audit sync** — off by default. Runs only when telemetry is enabled
+    (`dirgha telemetry enable`, not `DIRGHA_TELEMETRY=0/false/off`), the
+    current gateway base URL is opted in under
+    `telemetry.auditSync.gateways` in `~/.dirgha/config.json`, and the CLI
+    holds an unexpired login token. `dirgha telemetry enable` records the
+    opt-in for the gateway in effect at that moment (`DIRGHA_GATEWAY_URL`,
+    default `https://api.dirgha.ai`); `dirgha telemetry disable` clears
+    every gateway opt-in. While all three hold, each agent turn pushes the
+    turn's audit records to
     `https://api.dirgha.ai/api/agent-sessions/<session-id>/logs`
     (override the base with `DIRGHA_GATEWAY_URL`) as one POST per entry,
     authenticated with the bearer token from `~/.dirgha/credentials.json`.
@@ -107,7 +118,8 @@ disabled with `DIRGHA_NO_UPDATE_CHECK=1`).
     decision the payload holds the tool name, action, resource (a path or
     URL), decision and rule ids, writable roots, and tool inputs after the
     secret masker has run. This is local audit state leaving the host, and
-    it is **not** gated by the telemetry toggle — `dirgha logout` stops it.
+    the telemetry toggle controls it: `dirgha telemetry disable`,
+    `DIRGHA_TELEMETRY=0` or `dirgha logout` stops it.
     (`docs/privacy/CLI-TELEMETRY.md` "Audit sync to the gateway".)
   - **Update check**: ≤ once per 6 hours to the npm registry for the
     latest release version; no content or identifiers; opt out with
@@ -142,7 +154,7 @@ disabled with `DIRGHA_NO_UPDATE_CHECK=1`).
   engine, same ledger). Explicit "Sync to control plane" actions upload
   checkpoints and browser proofs only; there is no automatic/background
   upload — the UI shows honest disconnected/error states otherwise.
-  (`CHANGELOG.md` 2.1.15; `docs/ARCHITECTURE.md`.)
+  (`CHANGELOG.md` 2.2.9; `docs/ARCHITECTURE.md`.)
 - **Stored locally.** Desktop workspace state, workflow artefacts and
   plugin state stay on the machine except through explicitly configured
   providers. (`docs/privacy/PRIVACY_AND_DIAGNOSTICS.md`.)
@@ -209,15 +221,16 @@ disabled with `DIRGHA_NO_UPDATE_CHECK=1`).
 |---|---|---|---|
 | CLI sessions, audit JSONL, evidence | `~/.dirgha` on the workstation | Local disk policy | `undo`/`compact`/file removal by the operator |
 | Telemetry events / crash bundles (server-side) | Telemetry endpoint | 90 days rolling (then aggregated); crash bundles 30 days | Server-side purge after window; user can `dirgha telemetry disable` at any time |
-| Audit-sync records | Gateway `api.dirgha.ai` (or `DIRGHA_GATEWAY_URL`) | Not verifiable from this tree — the receiving route is not in this repository | `dirgha logout` stops new pushes; existing rows are the gateway operator's to purge |
-| Control-plane users, sessions, tokens, memberships | SQLite `users`, `sessions`, `api_tokens`, `workspace_members` | Session TTL `DIRGHA_SESSION_TTL_HOURS` (default 168); expired rows stop authenticating but are not auto-deleted | Token revoke (row retained for audit); SCIM deprovision removes membership + revokes sessions; operator purge of expired rows |
-| Policies, traces, scans, approvals | SQLite `policies`, `traces`, `scans`, `approvals` | No automatic retention/purge; traces are append-only at the API layer (no delete route, no TTL job) | Targeted deletes for policies/run records; otherwise export-then-delete the database |
+| Audit-sync records | Gateway `api.dirgha.ai` (or `DIRGHA_GATEWAY_URL`) | Not verifiable from this tree — the receiving route is not in this repository | `dirgha telemetry disable`, `DIRGHA_TELEMETRY=0` or `dirgha logout` stops new pushes; existing rows are the gateway operator's to purge |
+| Control-plane users, sessions, tokens, memberships | SQLite `users`, `sessions`, `api_tokens`, `workspace_members` | Session TTL `DIRGHA_SESSION_TTL_HOURS` (default 168); expired sessions stop authenticating and dead rows are swept after `DIRGHA_RETENTION_ACCESS_DAYS` (default 30); users and memberships have no automatic retention | Token revoke (row retained for audit); SCIM deprovision removes membership + revokes sessions; retention sweep deletes dead sessions, expired invites and expired share tokens |
+| Policies, traces, scans, approvals | SQLite `policies`, `traces`, `scans`, `approvals` | Expired approvals are swept after a grace window (`DIRGHA_APPROVAL_RETENTION_GRACE_SECONDS`, default 24 h); policies, traces and scans have no automatic retention/purge, and traces are append-only at the API layer (no delete route, no TTL job) | Targeted deletes for policies/run records; otherwise export-then-delete the database |
 | Pilot records | SQLite pilot tables | Explicit only: admin purge after `DIRGHA_PILOT_RETENTION_DAYS` (default 365), preview + confirm, ≤500/batch, never open requests; the run itself is recorded | `POST /api/v1/pilot/retention/purge` (admin only); export via pilot audit endpoint first if needed |
 | Workspace files + history | Volume `workspaces/<id>/`, `workspace-history/<id>.json` | Operator policy | Deleting the workspace directory + database rows; full erasure = deleting the database file + volume |
 | Backups | Operator-chosen path (SQLite backup / volume tar) | Operator schedule; backup file is unencrypted, so it inherits the destination's encryption | Delete the backup file; to erase a decommissioned volume, use full-disk encryption + key destruction |
 
 *Sources:* `packages/control-plane/README.md` "Audit export and
-retention" and "Pilot OS"; `docs/privacy/DATA-RESIDENCY.md` §3;
+retention", "Persisted rate limits and automatic retention" and "Pilot OS";
+`docs/privacy/DATA-RESIDENCY.md` §3;
 `docs/privacy/CLI-TELEMETRY.md`; `deploy/compose/README.md` "Backup and
 restore"; `docs/pilot-operations.md`.
 
@@ -235,8 +248,8 @@ restore"; `docs/pilot-operations.md`.
 - **No automatic usage-telemetry upload** and no model training call in
   this repository. Usage telemetry needs opt-in and carries a minimal
   field list; model training, if any, is governed by the configured
-  provider's terms, not by this code. A logged-in CLI session does upload
-  its own audit records to the gateway (§2.1 "Audit sync") without a
-  telemetry opt-in — that is audit evidence, not usage counters, and
-  `dirgha logout` ends it. (`docs/privacy/CLI-TELEMETRY.md`;
-  `docs/AGENT-INTEGRATION.md` §7.)
+  provider's terms, not by this code. Audit sync is opt-in per gateway and
+  off by default: it runs only when the telemetry toggle is on and the
+  current gateway is opted in (§2.1 "Audit sync"), and `dirgha telemetry
+  disable`, `DIRGHA_TELEMETRY=0` or `dirgha logout` ends it.
+  (`docs/privacy/CLI-TELEMETRY.md`; `docs/AGENT-INTEGRATION.md` §7.)

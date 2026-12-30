@@ -396,6 +396,10 @@ class _EventEmittingHook(AgentHook):
                         result, hook_context_at=event.get("hook_context_at")
                     ),
                     denied=event.get("status") == "denied",
+                    gate=event.get("gate"),
+                    approval=event.get("approval"),
+                    refused=bool(event.get("refused")),
+                    detail=event.get("detail", ""),
                 )
             )
 
@@ -413,6 +417,7 @@ class AgentSession:
         max_iterations: int | None = None,
         permission_checker: Any | None = None,
         approval_callback: Any | None = None,
+        gate_checker: Any | None = None,
         injection_callback: Any | None = None,
         context_note_sink: Any | None = None,
         history_sink: Any | None = None,
@@ -440,6 +445,7 @@ class AgentSession:
         self._max_iterations = max_iterations
         self._permission_checker = permission_checker
         self._approval_callback = approval_callback
+        self._gate_checker = gate_checker
         # Drains delegated sub-agents' results into this turn (see AgentControl).
         self._injection_callback = injection_callback
         # Records mid-turn model-visible messages into canonical history
@@ -1105,6 +1111,7 @@ class AgentSession:
             hook=event_hook,
             permission_checker=self._permission_checker,
             approval_callback=self._approval_callback,
+            gate_checker=self._gate_checker,
             injection_callback=self._injection_callback,
             context_note_sink=self._context_note_sink,
             history_sink=self._keep_history,

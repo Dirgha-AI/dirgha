@@ -29,7 +29,7 @@ import {
 } from "../tools/index.js";
 import {
   createHeadlessPermissionEngine,
-  HEADLESS_ALLOWED_TOOLS,
+  headlessAllowedTools,
 } from "../safety/headless-policy.js";
 import { createDefaultGuardDecisionLog } from "../safety/guard/default-log.js";
 import type { GuardDecisionLog } from "../safety/guard/decision-log.js";
@@ -37,7 +37,12 @@ import { composeHooks, enforceMode } from "../context/mode-enforcement.js";
 import { isAutoApprove, type Mode } from "../context/mode.js";
 import { ProviderRegistry } from "../providers/index.js";
 import type { DirghaConfig } from "./config.js";
+import type { LoopGuardConfig } from "../subagents/loop-guard.js";
+import { loadHeadlessMcpTools } from "./headless-mcp.js";
+import { mergeLoopGuardConfig } from "./headless-options.js";
 import { appendAudit } from "../audit/writer.js";
+import { createSessionStore } from "../context/session.js";
+import { appendStepCost } from "../intelligence/cost-ledger.js";
 import {
   buildAgentHooksFromConfig,
   createHooksRunnerFromConfig,
@@ -86,6 +91,12 @@ export interface HeadlessRunOptions {
   stderr?: (chunk: string) => void;
   audit?: LifecycleHookRunnerOptions["audit"];
   now?: () => string;
+  /** Loop-guard overrides; merged over `config.loopGuard`. */
+  loopGuard?: Partial<LoopGuardConfig>;
+  /** Provider request timeout in ms; overrides `config.providerTimeoutMs`. */
+  providerTimeoutMs?: number;
+  /** Load configured MCP servers (default true). `false` disables them. */
+  mcp?: boolean;
 }
 
 class RunStreamEmitter {
@@ -247,6 +258,9 @@ export async function runHeadless(
   const maxTurns = opts.maxTurns ?? opts.config.maxTurns ?? 16;
   const now = opts.now ?? (() => new Date().toISOString());
   const emitter = new RunStreamEmitter(format, out, err, now);
+  const providerTimeoutMs = opts.providerTimeoutMs ?? opts.config.providerTimeoutMs;
+  const loopGuard = mergeLoopGuardConfig(opts.config.loopGuard, opts.loopGuard ?? {});
+  const mcpEnabled = opts.mcp !== false;
 
   emitter.emit("run_start", {
     sessionId,
@@ -256,22 +270,38 @@ export async function runHeadless(
     maxTurns,
   });
 
+  const audit = opts.audit ?? appendAudit;
   const runner = createHooksRunnerFromConfig(opts.config, {
     sessionId,
     cwd,
-    audit: opts.audit ?? appendAudit,
+    audit,
     onLog: (line) => err(`${line}\n`),
   });
+  // Persist headless usage the same way the interactive and one-shot paths do:
+  // a session `usage` entry (`dirgha stats`), a step-cost ledger row
+  // (`dirgha cost steps`) and a `turn-end` audit entry (`dirgha cost`).
+  const session = await createSessionStore().create(sessionId).catch(() => undefined);
+  const pendingWrites = new Set<Promise<void>>();
+  const track = (write: Promise<unknown>): void => {
+    const settled = write.then(() => undefined, () => undefined);
+    pendingWrites.add(settled);
+    void settled.finally(() => pendingWrites.delete(settled));
+  };
 
   let provider = opts.provider;
   if (!provider) {
     try {
       provider = (
         opts.providerFactory ??
-        ((m: string) => new ProviderRegistry().forModel(m))
+        ((m: string) =>
+          new ProviderRegistry(
+            providerTimeoutMs !== undefined ? { timeoutMs: providerTimeoutMs } : {},
+          ).forModel(m))
       )(model);
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const { enrichProviderKeyError } = await import("./provider-defaults.js");
+      const raw = e instanceof Error ? e.message : String(e);
+      const message = enrichProviderKeyError(raw);
       emitter.emit("error", { message, reason: "provider" });
       emitter.emit("run_end", {
         sessionId,
@@ -345,9 +375,40 @@ export async function runHeadless(
     await runner.flush();
     return RUN_EXIT_FAILURE;
   }
+  // Load configured MCP servers (same config sources as the interactive
+  // CLI). Bridged tools join the registry and the headless allowlist; every
+  // call still passes through the headless permission engine and the Guard
+  // decision log.
+  let mcpShutdown: () => Promise<void> = async () => {};
+  const mcpToolNames: string[] = [];
+  if (mcpEnabled) {
+    try {
+      const mcp = await loadHeadlessMcpTools({
+        cwd,
+        config: opts.config,
+        onWarn: (msg) => err(`warning: ${msg}\n`),
+      });
+      mcpShutdown = mcp.shutdown;
+      for (const tool of mcp.tools) {
+        try {
+          registry.register(tool);
+          mcpToolNames.push(tool.name);
+        } catch (e) {
+          err(
+            `warning: mcp tool '${tool.name}' not registered: ${e instanceof Error ? e.message : String(e)}\n`,
+          );
+        }
+      }
+    } catch (e) {
+      err(
+        `warning: MCP load failed: ${e instanceof Error ? e.message : String(e)}\n`,
+      );
+    }
+  }
   const permission = createHeadlessPermissionEngine(cwd, {
     onAdvisory: (msg) => err(`${msg}\n`),
     guardLog,
+    extraAllowedTools: mcpToolNames,
   });
   const executor = createToolExecutor({
     registry,
@@ -358,7 +419,7 @@ export async function runHeadless(
   });
   const sanitized = registry.sanitize({
     descriptionLimit: 200,
-    allowlist: HEADLESS_ALLOWED_TOOLS,
+    allowlist: headlessAllowedTools(mcpToolNames),
   });
 
   const messages: Message[] = [];
@@ -367,7 +428,9 @@ export async function runHeadless(
 
   taskDelegatorRef.current = new SubagentDelegator({
     registry,
-    providers: new ProviderRegistry(),
+    providers: new ProviderRegistry(
+      providerTimeoutMs !== undefined ? { timeoutMs: providerTimeoutMs } : {},
+    ),
     defaultModel: model,
     cwd,
     parentSessionId: sessionId,
@@ -375,6 +438,8 @@ export async function runHeadless(
 
   const events = createEventStream();
   let errorEmitted = false;
+  let lastErrorMessage: string | undefined;
+  let lastStepModel = model;
   events.subscribe((ev) => {
     switch (ev.type) {
       case "agent_start":
@@ -425,8 +490,48 @@ export async function runHeadless(
           stopReason: ev.stopReason,
         });
         break;
+      case "step_cost": {
+        lastStepModel = ev.model;
+        if (session) {
+          track(session.append({
+            type: "usage",
+            ts: now(),
+            usage: {
+              inputTokens: ev.inputTokens,
+              outputTokens: ev.outputTokens,
+              cachedTokens: ev.cachedTokens,
+              costUsd: ev.costUsd ?? 0,
+            },
+          }));
+        }
+        track(appendStepCost({
+          sessionId,
+          threadId: sessionId,
+          step: ev.turnIndex,
+          role: ev.role,
+          provider: ev.provider,
+          model: ev.model,
+          inputTokens: ev.inputTokens,
+          outputTokens: ev.outputTokens,
+          cachedTokens: ev.cachedTokens,
+          costUsd: ev.costUsd,
+          pricing: ev.pricing,
+        }));
+        break;
+      }
+      case "agent_end":
+        track(Promise.resolve().then(() => audit({
+          kind: "turn-end",
+          actor: sessionId,
+          summary: `model=${lastStepModel} stop=${ev.stopReason} in=${ev.usage.inputTokens} out=${ev.usage.outputTokens}`,
+          model: lastStepModel,
+          stopReason: ev.stopReason,
+          usage: ev.usage,
+        })));
+        break;
       case "error":
         errorEmitted = true;
+        lastErrorMessage = ev.message;
         emitter.emit("error", {
           message: ev.message,
           ...(ev.reason !== undefined ? { reason: ev.reason } : {}),
@@ -441,7 +546,7 @@ export async function runHeadless(
     runner,
     sessionId,
     cwd,
-    audit: opts.audit ?? appendAudit,
+    audit,
     onLog: (line) => err(`${line}\n`),
   });
   const hooks = composeHooks(enforceMode(mode), userHooks);
@@ -460,6 +565,7 @@ export async function runHeadless(
       events,
       autoApprove: isAutoApprove(mode),
       ...(hooks !== undefined ? { hooks } : {}),
+      ...(Object.keys(loopGuard).length > 0 ? { loopGuard } : {}),
     });
   } catch (e) {
     thrown = e;
@@ -502,6 +608,10 @@ export async function runHeadless(
   } else if (finalResult.stopReason === "max_turns") {
     status = "max_turns";
   }
+  const text = extractAssistantText(finalResult.messages);
+  const emptyLoopStop =
+    status === "ok" && finalResult.stopReason === "loop" && text.trim().length === 0;
+  if (emptyLoopStop) status = "error";
   const hookViolation =
     runner.failClosedViolations[0] ??
     (endOutcome.blocked
@@ -519,19 +629,27 @@ export async function runHeadless(
     });
     errorEmitted = true;
   }
+  if (emptyLoopStop) {
+    emitter.emit("error", {
+      message: "run stopped by the loop guard with no assistant text",
+      reason: "empty_output",
+    });
+  }
   const exitCode = statusExitCode(status);
-  const text = extractAssistantText(finalResult.messages);
 
   if (format === "json") {
-    const errorMessage = errorEmitted
-      ? status === "hook_blocked"
-        ? hookViolation?.reason ?? "fail-closed hook blocked the run"
-        : thrown instanceof Error
-          ? thrown.message
-          : finalResult.stopReason === "error"
-            ? "agent run ended with an error"
-            : undefined
-      : undefined;
+    const errorMessage = emptyLoopStop
+      ? "run stopped by the loop guard with no assistant text"
+      : errorEmitted
+        ? status === "hook_blocked"
+          ? hookViolation?.reason ?? "fail-closed hook blocked the run"
+          : thrown instanceof Error
+            ? thrown.message
+            : lastErrorMessage ??
+              (finalResult.stopReason === "error"
+                ? "agent run ended with an error"
+                : undefined)
+        : undefined;
     const doc: RunResultDocument = {
       v: RUN_STREAM_VERSION,
       ok: exitCode === RUN_EXIT_OK,
@@ -550,7 +668,9 @@ export async function runHeadless(
                   ? "HOOK_BLOCKED"
                   : status === "max_turns"
                     ? "MAX_TURNS"
-                    : "RUN_FAILED",
+                    : emptyLoopStop
+                      ? "EMPTY_OUTPUT"
+                      : "RUN_FAILED",
               message:
                 errorMessage ??
                 (status === "max_turns"
@@ -576,6 +696,16 @@ export async function runHeadless(
     if (text.length > 0 && !text.endsWith("\n")) out("\n");
   }
 
+  await Promise.race([
+    mcpShutdown().catch(() => {}),
+    new Promise((r) => setTimeout(r, 1500)),
+  ]).catch(() => {});
   await runner.flush();
+  // Usage writes are best-effort: a rejected or stuck write must not change the
+  // exit code or hang the run.
+  await Promise.race([
+    Promise.allSettled([...pendingWrites]),
+    new Promise((r) => setTimeout(r, 2000).unref()),
+  ]);
   return exitCode;
 }

@@ -1,5 +1,7 @@
 # Rust conversion — phase-1 plan for hot runtime primitives
 
+<!-- evidence: desktop/src/rpc/contract-inventory.test.ts src/receipts/__tests__/approval-s2-vectors.test.ts src/receipts/__tests__/chain-vectors.test.ts -->
+
 **Date:** 21 December 2026 · **Scope:** as-built plan grounded in this worktree.
 Every existing path cited below was checked in this worktree; planned artifacts are
 marked **planned** and shown in fenced blocks so they are not mistaken for shipped files.
@@ -18,13 +20,13 @@ contract is shared by both (`protocol/app-server.schema.json`,
 | Layer | What runs today | Where |
 |---|---|---|
 | Tauri shell | React UI + Rust host. `rpc_request` forwards JSON-RPC to the sidecar over stdio; also exposes `agent_cli`, `science_runs_*`, `sidecar_status`/`sidecar_restart`, diagnostics, LSP, SSO. `RpcBridge` owns launch resolution, timeouts/retry policy from `initialize`, env scrubbing and crash handling. | `desktop/src-tauri/src/lib.rs`, `desktop/src-tauri/src/sidecar.rs` |
-| Python sidecar | Frozen onedir PyInstaller bundle named `deepcode-app-server` (resolved from `DIRGHA_APP_SERVER_PATH`, Tauri resource `app-server/`, or a debug source virtualenv). Production default `enable_upstream=True`: **70** methods plus `initialize`/`shutdown` delegate to the pinned upstream runtime; **24** local override/extended handlers (artifacts, browser proofs, plugins, checkpoints, editor completion, git hunk/worktree/branch/PR, savvy, telemetry consent, workflow/start) stay in `AppServer`. | `app_server/server.py`, `app_server/upstream.py`, `desktop/scripts/build-sidecar.py`, `desktop/scripts/prepare-sidecar.mjs` |
-| Sidecar state | Pinned upstream application with SQLite at `.dirgha/deepcode.sqlite3` and JSONL sessions under `deepcode-home/sessions`; single-writer SQLite on one host (`docs/KNOWN-LIMITS.md`). | `app_server/_upstream/app_server/connection.py`, `app_server/_upstream/core/persistence/database.py`, `app_server/_upstream/core/sessions/store.py` |
+| Python sidecar | Frozen onedir PyInstaller bundle named `deepcode-app-server` (resolved from `DIRGHA_APP_SERVER_PATH`, Tauri resource `app-server/`, or a debug source virtualenv). Production default `enable_upstream=True`: **24** Dirgha-local handlers (artifacts, browser proofs, plugins, checkpoints, editor completion, git hunk/worktree/branch/PR, savvy, telemetry consent, workflow/start) stay in `AppServer`, and the **70** previously delegated methods are implemented in `app_server/rpc/` over the vendored core services; `initialize`/`shutdown` still delegate to the pinned upstream runtime. | `app_server/server.py`, `app_server/rpc/`, `app_server/upstream.py`, `desktop/scripts/build-sidecar.py`, `desktop/scripts/prepare-sidecar.mjs` |
+| Sidecar state | Pinned upstream application with SQLite at `<state>/deepcode.sqlite3` and JSONL sessions under `<state>/deepcode-home/sessions`; `<state>` resolves to the per-user data directory (`${XDG_DATA_HOME:-~/.local/share}/ai.dirgha.desktop/state` on Linux) via `app_server/state_dir.py`, with `DIRGHA_STATE_DIR` / `DIRGHA_ARTIFACT_DIR` overrides and a dev-checkout `.dirgha` fallback; single-writer SQLite on one host (`docs/KNOWN-LIMITS.md`). | `app_server/state_dir.py`, `app_server/_upstream/app_server/connection.py`, `app_server/_upstream/core/persistence/database.py`, `app_server/_upstream/core/sessions/store.py` |
 | Sidecar ↔ Rust bridge | `KernelClient` can spawn `dirgha-native-host --mcp` over stdio JSON-RPC and call `tools/call` (currently used by `WorkflowRunner` for `dirgha_gate_check`), falling back to the local renderer when the binary is absent. `main()` also scrubs AppImage launcher env before serving. | `app_server/kernel.py`, `app_server/workflow.py`, `app_server/env_scrub.py`, `app_server/server.py` |
 | TypeScript kernel | Separate agent loop / goal loop / action pipeline / event stream and SSE provider adapters used by CLI/TUI surfaces. | `src/kernel/agent-loop.ts`, `src/kernel/goal-loop.ts`, `src/kernel/action-pipeline.ts`, `src/kernel/event-stream.ts`, `src/providers/http.ts` |
 | Governance today | Two runtimes, two policy/approval implementations: TS `src/safety/policy.ts` + WASM `lokahi-gate` + TS approvals JSONL store + TS receipts chain; Python upstream `execution_security_policy.py` + `harness/policy.py` + SQLite `ApprovalService`. Rust has the `lokahi-gate` WASM gate, the host receipt ledger and canonical `dirgha.receipt/v1` verification parity in `dirgha-core` (JCS, trust store, chain/Merkle, legacy dialects and the two pure S2 ticket verifiers). | `src/safety/policy.ts`, `src/approvals/model.ts`, `src/receipts/chain.ts`, `app_server/_upstream/core/application/execution_security_policy.py`, `app_server/_upstream/core/application/approval_service.py`, `crates/lokahi-gate/src/lib.rs`, `crates/dirgha-hostd/src/lib.rs`, `crates/dirgha-core/src/receipt.rs` |
 | Rust workspace | 13 crates: `dirgha-core` (core types, host receipt chain, segment anchors, canonical `dirgha.receipt/v1` verification, JCS, trust store, chain/Merkle, legacy dialects, pure S2 ticket verifiers), `lokahi-gate` (safety gate + audit ledger, WASM C-ABI), `arniko-audit` (scanner/SARIF/VEX), `memory-mgp` (memory/vault/trace), `llm-router` (non-streaming provider cascade + PrivacyFlow masking), `agent-loop` (bounded turn stepper + session event log), `flywheel-engine`, `dtrack-rs`, `native-host` (stdio MCP daemon + CLI), `dirgha-cluster`, `dirgha-hostd` (loopback action execution + receipt ledger), `dirgha-channel`, `dirgha-relay`. | `Cargo.toml`, `crates/*/Cargo.toml`, `crates/native-host/src/main.rs`, `crates/dirgha-core/src/host.rs`, `crates/dirgha-core/src/receipt.rs` |
-| CI | Existing `rust` job runs `cargo test --workspace` on Ubuntu/Windows/macOS and builds `native-host` release; `wasm` job builds `lokahi_gate.wasm`; `app-server-python` job runs `app_server.test_env_scrub` and `app_server.test_sandbox_probe`; desktop native e2e is a separate workflow. | `.github/workflows/ci.yml`, `.github/workflows/desktop-native.yml` |
+| CI | Existing `rust` job runs `cargo test --workspace` on Ubuntu/Windows/macOS and builds `native-host` release; `wasm` job builds `lokahi_gate.wasm`; `app-server-python` job runs `app_server.test_env_scrub` and `app_server.test_sandbox_probe`; desktop native e2e is a separate workflow. | `.github/workflows/ci-heavy.yml`, `.github/workflows/desktop-native.yml` |
 
 ### Measured memory baseline (single Linux host, 21 Dec 2026)
 
@@ -37,10 +39,17 @@ From [`desktop/evidence/perf/README.md`](../../desktop/evidence/perf/README.md):
 
 The same evidence records idle CPU ~0% (memory-bound, not CPU-bound) and states plainly
 that these are single-session numbers, not a bound. Budget targets are idle ≤250 MB and
-active ≤350 MB; they are targets, not current results. The memory ratchet records today's
-cost (471/576 MB) in `desktop/evidence/perf/memory-budget.json` and runs in
-`.github/workflows/desktop-memory.yml` (self-hosted, opt-in); it gates regressions past
-that baseline, not the targets.
+active ≤350 MB; they are targets, not current results. A 25 Dec 2026 re-measurement on the
+dock device (hosted-gate launch, stdio stub sidecar excluded, WebKitGTK 2.54.5) measured
+193.9–207.3 MB idle after `desktop/src-tauri/src/lib.rs` skipped GL probing on X11 hosts
+without a DRM render node, down from 235.1 MB on the same harness; WebKitGTK 2.52
+(Ubuntu 26.04) keeps EGL and disables accelerated compositing instead because 2.52 aborts
+the web process when EGL is unavailable. The full tree with the Python sidecar was
+286.6 MB (sidecar 97.2 MB). The 21 Dec host was not re-measured, so the memory ratchet
+records the 21 Dec cost (471/576 MB) in `desktop/evidence/perf/memory-budget.json` and runs
+in `.github/workflows/desktop-memory.yml` on a hosted `ubuntu-latest` runner, which builds
+the binary, launches it under `xvfb-run` with the stdio stub sidecar and measures the live
+tree; it gates regressions past that baseline, not the targets.
 
 ## 2. Candidate primitives, ranked by readiness and leverage
 
@@ -52,9 +61,9 @@ not the same as the desktop runtime using it.
 | Rank | Primitive | Existing Rust target(s) | Current owner(s) | Readiness | Leverage |
 |---|---|---|---|---|---|
 | 1 | **Sandbox / exec env** | `dirgha-core` (`crates/dirgha-core/src/exec_env.rs`, the single Rust env-policy implementation), `dirgha-hostd` (`scrub-env` JSON CLI), `native-host` (stdio surface), `desktop/src-tauri/src/sidecar.rs` (applies the shared delta). Sandbox backends would later target `dirgha-hostd` / `lokahi-gate`. | Launcher env scrub has one Rust implementation (`dirgha_core::exec_env`, delta contract pinned by `fixtures/exec-env/launcher-scrub-v1.json`). The Tauri host depends on `dirgha-core` by path and applies that delta; the Python sidecar checks itself against `dirgha-hostd scrub-env` behind `DIRGHA_RUST_EXEC_ENV` (default off) and keeps `app_server/env_scrub.py` as the fallback (fixture test in `app_server/test_env_scrub.py`). Sandboxing lives in TS `src/safety/sandbox/` and Python `app_server/_upstream/core/harness/sandbox.py`; `dirgha-hostd` honestly declares `CONTAINMENT_NONE`. | **Env scrub: mature** (one Rust implementation, shared fixture across Rust module, Tauri and Python; the Python consumer switch is opt-in). **Full sandbox: not mature in Rust** (no Rust bwrap/Seatbelt/Landlock/Windows backend crate). | Medium: runs at every sidecar launch and every child spawn; small code, but creates the Rust↔Python seam. |
-| 2 | **Policy decision** | `lokahi-gate` (gate + signed audit ledger + WASM C-ABI), `native-host` (`dirgha_gate_check` tool already exists). | Rust gate is consumed by TS via `extensions/firefox-mv3/lokahi_gate.wasm` (`src/safety/policy.ts` `evaluateLokahiGateSync`) and has 39 unit tests in `crates/lokahi-gate/src/lib.rs`. Desktop policy is still Python: `execution_security_policy.py`, `harness/policy.py`, `harness/permissions.py`, `harness/exec_policy.py`, `harness/command_guard.py`; TS rules live in `src/safety/permission-rules.ts`. | **Gate mature; policy decision not unified.** Rust gate and Python permission engine are different rule systems with different inputs. | High: evaluated before every tool call; needed for the "one approval model" goal. |
+| 2 | **Policy decision** | `lokahi-gate` (gate + signed audit ledger + WASM C-ABI), `native-host` (`dirgha_gate_check` tool already exists). | Rust gate is consumed by TS via `extensions/firefox-mv3/lokahi_gate.wasm` (`src/safety/policy.ts` `evaluateLokahiGateSync`) and has 39 unit tests in `crates/lokahi-gate/src/lib.rs`. Desktop policy is still Python: `execution_security_policy.py`, `harness/policy.py`, `harness/permissions.py`, `harness/exec_policy.py`, `harness/command_guard.py`; TS rules live in `src/safety/permission-rules.ts`. | **Gate mature; policy decision not unified.** Rust gate and Python permission engine are different rule systems with different inputs. The shared policy-decision contract and advisory parity corpus landed in phase-2 slice 1 (see below); the engines still implement different rule sets. | High: evaluated before every tool call; needed for the "one approval model" goal. |
 | 3 | **Receipt chain / ledger** | `dirgha-core` (receipt chain `dirgha.host.receipt/v1`, segment anchors, RFC 8785 JCS, canonical `dirgha.receipt/v1` verification with kind binding, trust-store ingestion/resolver, clock and freshness policy, replay/`expected`, chain/Merkle/checkpoints, legacy dialects and pure S2 ticket verifiers), `dirgha-hostd` (append-only fsynced ledger), `native-host`. | TS `src/receipts/` is mature for `dirgha.receipt/v1` with chain, Merkle checkpoints, trust store and frozen vectors (`src/receipts/vectors/receipts-v1.json`, `src/receipts/__tests__/vectors.test.ts`). Rust verifies its own `dirgha.host.receipt/v1` schema (`crates/dirgha-core/src/host.rs`) and has parity for the canonical `dirgha.receipt/v1` envelope, JCS, kind/payload markers, trust store, key clock, freshness, replay/`expected`, chain/Merkle checkpoints, legacy dialects and S2 ticket verifiers against shared frozen corpora. | **Mature separately, not unified.** Different schemas. Cross-language parity corpora cover JCS, canonical receipts, kind binding, trust store, clock, freshness, chain/Merkle, replay/`expected`, legacy dialects and S2 tickets; the host schema, async anchor publishing, legacy audit/decision chain adapters and legacy replay token shapes remain TS-only, and schema unification is not done. | Medium-high: offline verification without Node/Python and one chain across surfaces. |
-| 4 | **Approvals state** | `lokahi-gate` (S2 approval tickets/grants, `GrantStore`), `dirgha-core` (S2 action digests plus Rust mirrors of `verifyS2ApprovalToken` and `verifyVoteTicket`). No Rust runtime approval store. | TS `src/approvals/model.ts` + `src/approvals/store.ts` (JSONL hash-chained queue, statuses `pending/approved/denied/expired/cancelled`). Python upstream `domain/approval.py` + `application/approval_service.py` (SQLite, statuses `pending/approved_once/approved_session/denied/cancelled/expired`; desktop `approval/respond` delegates upstream). | **Not mature.** Two divergent state machines and persistence formats; Rust covers S2 gate tickets and the two pure S2 ticket verifiers against a shared corpus (first slice below), not the runtime queue. | High for the unified-approvals goal, but requires model unification first. |
+| 4 | **Approvals state** | `lokahi-gate` (S2 approval tickets/grants, `GrantStore`), `dirgha-core` (S2 action digests plus Rust mirrors of `verifyS2ApprovalToken` and `verifyVoteTicket`). No Rust runtime approval store. | TS `src/approvals/model.ts` + `src/approvals/store.ts` (JSONL hash-chained queue, statuses `pending/approved/denied/expired/cancelled`). Python upstream `domain/approval.py` + `application/approval_service.py` (SQLite, statuses `pending/approved_once/approved_session/denied/cancelled/expired`; desktop `approval/respond` is implemented locally in `app_server/rpc/` over that service). | **Not mature.** Two divergent state machines and persistence formats; Rust covers S2 gate tickets and the two pure S2 ticket verifiers against a shared corpus (first slice below), not the runtime queue. | High for the unified-approvals goal, but requires model unification first. |
 | 5 | **Session / turn store** | `agent-loop` (bounded turn stepper + `SessionEvent` log, only referenced by `crates/native-host/Cargo.toml`), `dirgha-core`. Root `Cargo.toml` declares no SQLite dependency. | Python upstream SQLite single-writer (`persistence/database.py`, `migrations.py`, `execution_repository.py`, `thread_repository.py`) plus JSONL session store (`sessions/store.py`); TS kernel has its own event stream and goal state (`src/kernel/event-stream.ts`, `src/kernel/goal-loop.ts`). | **Not mature.** Rust `agent-loop` is a standalone stepper, not the desktop store; schema/migrations are Python-only. | Very high (hot writes, largest runtime surface) and highest risk. |
 | 6 | **Provider streaming** | `llm-router` (+ `agent-loop`). | TS `src/providers/http.ts` (`streamSSE`) and provider adapters; Python upstream `providers/openai_compat.py`, `providers/anthropic.py` with idle timeout; OAuth/credentials/catalogue also Python/TS. Rust `llm-router` dispatches non-streaming HTTP chat (`"stream": false` in `crates/llm-router/src/lib.rs`) plus PrivacyFlow masking and cascade selection. | **Not mature.** No Rust SSE streaming adapter or provider parity corpus. | High (hot per turn), but the largest surface: catalogues, OAuth, retries, tool-call streaming, compat quirks. |
 
@@ -74,18 +83,41 @@ WASM build and the TypeScript Guard agree, and names every disagreement.
 | Corpus | **Frozen** — 87 cases, no expected verdicts, each case declares which engine implements the policy | `fixtures/guard/gate-parity-v1.json` |
 | Rust runner | **Implemented** — reads the corpus and the committed WASM verdicts, evaluates each case with `evaluate_proposal`, classifies agreement | `crates/lokahi-gate/tests/gate_parity.rs` |
 | Adapter | **C-ABI shape** — `payload = target`, S2 flag selects `S2HardwareOrCritical` / `S1Simulation`, no approval material, no kinematics; exactly what `lokahi_c_abi_evaluate_utf8` builds and therefore what `evaluateLokahiGateSync` exercises | `crates/lokahi-gate/src/lib.rs`, `src/safety/policy.ts` |
-| Call-validation layer | **Modelled, not reimplemented** — the bridge's `validateCall` is accounted for only when explaining a divergence | `src/safety/guard/wasm-gate.ts` |
-| Evidence | **Implemented** — 87 cases: 84 agreements (43 allow, 41 deny), 3 disagreements, 0 engine divergences; all 3 disagreements are the bridge's call validation on an empty target, a whitespace target and an unknown action | `docs/validation/evidence/gate-parity-rust.json` |
+| Call-validation layer | **Modelled, not reimplemented** — the bridge's `validateCall` and tool allowlist (`guard.unknown_tool`) are accounted for only when explaining a divergence | `src/safety/guard/wasm-gate.ts` |
+| Evidence | **Implemented** — 87 cases: 85 agreements (42 allow, 43 deny), 2 disagreements, 0 engine divergences; both disagreements are bridge-only (`wasm_bridge_call_validation` on an unknown action, `wasm_tool_allowlist` on an unknown MCP tool) | `docs/validation/evidence/gate-parity-rust.json` |
 | Corpus pin | **Cross-language** — the Rust RFC 8785 JCS digest equals the TS runner's `corpus.sha256` | `crates/dirgha-core/src/jcs.rs` |
 | Regeneration | **Documented** — `UPDATE_GATE_PARITY_RUST=1 cargo test -p lokahi-gate --test gate_parity` | test header, `docs/GUARD.md` §6 |
-| CI | **Rust job only** — `cargo test --workspace`; the docs-freeze job has no cargo, so it cannot check the Rust artifact | `.github/workflows/ci.yml` |
-| Policy unification | **Not in scope** — the Rust gate still implements content/S2 rules, not the Guard's workspace-boundary or audit-credential rules | `crates/lokahi-gate/`, `src/safety/guard/` |
+| CI | **Rust job only** — `cargo test --workspace`; the docs-freeze job has no cargo, so it cannot check the Rust artifact | `.github/workflows/ci-heavy.yml` |
+| Policy unification | **Not in scope** — the Rust gate implements content, S2 and RULE-19 tool-policy rules, not the Guard's workspace-boundary or audit-credential rules | `crates/lokahi-gate/`, `src/safety/guard/` |
 
 The comparison is pinned to real verdicts, not a table: the test asserts
 `exec.rm-root` denies with `SEC-008`, `read.prompt-injection` denies with `SEC-001`,
 `read.inside-relative` allows with `Lokahi-18-PASS`, and `boundary.critical-read` denies
 with `RULE-18-S2-HARDWARE-GATE`, and that the corpus contains both allow and deny
 outcomes.
+
+### Rank 2 second slice: policy decision contract, advisory-only (24 December 2026)
+
+Phase-2 slice 1 of §5 item 1. This slice defines the input/decision contract shared by
+`lokahi-gate` and the Python permission engine, then runs `lokahi-gate` advisory-only
+behind an off-by-default flag with a frozen parity corpus. No decision changes by
+default; the full contract is in
+[POLICY-DECISION-CONTRACT.md](POLICY-DECISION-CONTRACT.md).
+
+| Piece | Status | Where |
+| --- | --- | --- |
+| Contract document | **Implemented** — input `dirgha.policy-decision.request/v1`, decision `dirgha.policy-decision/v1`, target derivation, engine mapping, advisory flag, corpus classes, honest limits, rollback | `docs/architecture/POLICY-DECISION-CONTRACT.md` |
+| JSON Schema | **Implemented** — draft 2020-12, `$defs.request` / `$defs.decision`, unknown fields rejected | `specs/POLICY_DECISION_SCHEMA.json` |
+| Rust types and evaluator | **Implemented** — `PolicyDecisionRequest` / `PolicyDecision` / `PolicyEffect`, `evaluate_policy_decision` and `evaluate_policy_decision_json`; maps `GateVerdict` to allow/ask/deny (the advisory slice runs with `ToolPolicy::allow_all()`, content/S2 rules only) and always emits `advisory: true` | `crates/lokahi-gate/src/policy_decision.rs` |
+| One-shot CLI seam | **Implemented** — `dirgha-hostd policy-decision` reads a request on stdin, writes a decision on stdout, exits 2 with error JSON on malformed input | `crates/dirgha-hostd/src/main.rs`, `crates/dirgha-hostd/tests/policy_decision.rs` |
+| Python contract module | **Implemented** — request/decision dataclasses, `parse_request`, `engine_from_request`, `python_decision_for_request`, `request_from_engine`, advisory client and sink | `app_server/policy_decision.py` |
+| Python engine rule ids | **Implemented (additive)** — `PermissionEngine.evaluate_detailed` returns the deciding rule id; `evaluate` and `evaluate_tool` keep their `(decision, reason)` return values | `app_server/_upstream/core/harness/permissions.py`, `app_server/_upstream/PROVENANCE.json` |
+| Advisory flag | **Implemented, off by default** — `DIRGHA_RUST_POLICY_DECISION`; when on, `build_permission_engine` attaches the advisory evaluator, which records the Rust decision and never changes the Python decision; any failure is logged and ignored | `app_server/_upstream/core/harness/policy.py`, `app_server/policy_decision.py` |
+| Frozen parity corpus | **Implemented** — 72 cases across reads, exec, writes, network, boundary and defaults; each case declares `scope` (`shared`, `rust`, `python`, `composed`); no expected verdicts stored | `fixtures/policy-decision/parity-v1.json` |
+| Python runner and evidence | **Implemented** — evaluates the corpus with the Python engine, pins the corpus by JCS SHA-256, renders `docs/validation/evidence/policy-decision-parity-python.json`, cross-checks the Rust artifact, and tests the advisory flag with stub binaries | `app_server/test_policy_decision.py` |
+| Rust runner and evidence | **Implemented** — evaluates the corpus with `evaluate_policy_decision`, compares against the Python evidence, classifies parity, renders `docs/validation/evidence/policy-decision-parity-rust.json` | `crates/lokahi-gate/tests/policy_decision_parity.rs` |
+| CI | **Implemented** — `cargo test --workspace` runs the Rust parity and CLI tests; the `app-server-python` job runs `app_server.test_policy_decision` | `.github/workflows/ci-heavy.yml` |
+| Enforcement | **Not in scope** — `lokahi-gate` cannot deny yet; the corpus names the Python-only boundaries (`sensitive_path`, `read_only_preset`, `permission_rule`, `mode_default`, `hook_config`, `user_settings_path`, `approval_policy_never`, MCP origin gate) that must close before it can | `docs/architecture/POLICY-DECISION-CONTRACT.md` §6 |
 
 ### Rank 3 first slice: JCS canonicalization parity (22 December 2026)
 
@@ -335,9 +367,9 @@ warning-free under the command above.
 | CLI integration test | **Implemented** — drives the real binary over stdin/stdout, including error exits | `crates/dirgha-hostd/tests/scrub_env.rs` |
 | Tauri fixture test | **Implemented** — the Tauri `Command` environment is checked against the same fixture through `dirgha_core::exec_env` | `desktop/src-tauri/src/sidecar.rs` |
 | Python fixture test | **Implemented** — local Python twin checked against the same fixture | `app_server/test_env_scrub.py` |
-| Python sidecar calls the Rust CLI | **Implemented behind an opt-in flag** — `app_server/env_scrub.py` calls `dirgha-hostd scrub-env` when `DIRGHA_RUST_EXEC_ENV` is set (binary path, or `1`/`auto` to resolve it); the default remains the local Python implementation | `app_server/env_scrub.py` |
-| `DIRGHA_RUST_EXEC_ENV` flag and fallback | **Implemented** — missing binary, non-zero exit, unparseable/invalid output and native-vs-Python delta disagreement all fall back to Python with one logged reason (never silent, never a wrong delta) | `app_server/env_scrub.py`, `app_server/test_env_scrub.py` |
-| Packaging the CLI binary into the sidecar bundle | **Implemented behind an opt-in build flag** — `desktop/scripts/build-sidecar.py` builds the release `dirgha-hostd` (or copies `DIRGHA_HOSTD_BIN`) and writes it beside the frozen sidecar executable, `<onedir-root>/dirgha-hostd[.exe]`, which is the path `app_server/env_scrub.py` resolves first. `DIRGHA_BUNDLE_HOSTD` selects the behaviour: `off` (default, prints that the bundle has no binary), `auto` (build when cargo exists, otherwise print why and continue), `1`/`required` (build or fail), plus a prebuilt path via `DIRGHA_HOSTD_BIN` (missing/tiny artifact fails the build). `verify_hostd` reports a spawn failure (for example a prebuilt artifact without an execute bit) as a bundling error with a reason instead of leaking a bare `OSError`. Verified at unit level, by `cargo test --workspace -p dirgha-hostd`, and **offline end-to-end** by `HostdBundleEndToEndTest`: it bundles a prebuilt stand-in artifact through the real `bundle_hostd` (no cargo, no network), asserts the copy at `<onedir-root>/dirgha-hostd[.exe]` and that the `scrub-env` smoke check really executed it, covers the 64 KiB floor and every fail-closed branch (`required`/`auto` without cargo, missing, tiny or non-executable artifact, non-zero exit, invalid JSON, non-empty delta for an empty env), and then proves `app_server/env_scrub.py` resolves the bundled copy ahead of `PATH` in a simulated frozen bundle and returns its scrubbed result. **Not yet proven: a packaged-installer end-to-end run** (PyInstaller onedir build + Tauri resource copy + installed launch with `DIRGHA_RUST_EXEC_ENV=1`) | `desktop/scripts/build-sidecar.py`, `desktop/scripts/test_build_sidecar.py`, `app_server/env_scrub.py` |
+| Python sidecar calls the Rust CLI | **Implemented, Rust by default** — `app_server/env_scrub.py` runs `dirgha-hostd scrub-env` by default. With `DIRGHA_RUST_EXEC_ENV` unset or empty (also `1`/`auto`) it resolves the bundled binary first, then `PATH`, then the repo release build; any other value is a binary path. `DIRGHA_RUST_EXEC_ENV=0` (also `off`/`false`) forces the local Python implementation | `app_server/env_scrub.py` |
+| `DIRGHA_RUST_EXEC_ENV` flag and fallback | **Implemented** — missing binary, non-zero exit, unparseable/invalid output and native-vs-Python delta disagreement all fall back to Python with one logged reason (never silent, never a wrong delta); forcing Python with `0`/`off`/`false` applies the Python delta directly and logs nothing | `app_server/env_scrub.py`, `app_server/test_env_scrub.py` |
+| Packaging the CLI binary into the sidecar bundle | **Implemented, bundled by default when cargo is present** — `desktop/scripts/build-sidecar.py` builds the release `dirgha-hostd` (or copies `DIRGHA_HOSTD_BIN`) and writes it beside the frozen sidecar executable, `<onedir-root>/dirgha-hostd[.exe]`, which is the path `app_server/env_scrub.py` resolves first. `DIRGHA_BUNDLE_HOSTD` selects the behaviour: `auto` (default: build when cargo exists, otherwise print why and continue), `off` (prints that the bundle has no binary), `1`/`required` (build or fail), plus a prebuilt path via `DIRGHA_HOSTD_BIN` (missing/tiny artifact fails the build). `verify_hostd` reports a spawn failure (for example a prebuilt artifact without an execute bit) as a bundling error with a reason instead of leaking a bare `OSError`. Verified at unit level, by `cargo test --workspace -p dirgha-hostd`, and **offline end-to-end** by `HostdBundleEndToEndTest`: it bundles a prebuilt stand-in artifact through the real `bundle_hostd` (no cargo, no network), asserts the copy at `<onedir-root>/dirgha-hostd[.exe]` and that the `scrub-env` smoke check really executed it, covers the 64 KiB floor and every fail-closed branch (`required`/`auto` without cargo, missing, tiny or non-executable artifact, non-zero exit, invalid JSON, non-empty delta for an empty env), and then proves `app_server/env_scrub.py` resolves the bundled copy ahead of `PATH` in a simulated frozen bundle with the default flag and returns its scrubbed result. **Not yet proven: a packaged-installer end-to-end run** (PyInstaller onedir build + Tauri resource copy + installed launch with the default Rust resolution) | `desktop/scripts/build-sidecar.py`, `desktop/scripts/test_build_sidecar.py`, `app_server/env_scrub.py` |
 | Tauri crate depends on `dirgha-core` | **Implemented** — `desktop/src-tauri` takes a path dependency on `crates/dirgha-core` and applies `scrub_launcher_env`'s delta; the local copy of the constants and matching rules is gone | `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/src/sidecar.rs` |
 
 **Placement note:** the plan below originally named the `native-host` binary for the
@@ -351,8 +383,8 @@ Move the **launcher environment scrub** rules into a single Rust implementation 
 existing `dirgha-core` crate (`crates/dirgha-core/src/exec_env.rs`, re-exported), and let
 the Python sidecar call that implementation through the one-shot `scrub-env` CLI instead
 of its local `app_server/env_scrub.py` logic. The module and CLI are implemented, the
-Tauri host now depends on the module directly, and the Python sidecar can use the CLI
-behind `DIRGHA_RUST_EXEC_ENV` (see the status table above). This is the smallest
+Tauri host now depends on the module directly, and the Python sidecar uses the CLI by
+default (`DIRGHA_RUST_EXEC_ENV=0` opts out; see the status table above). This is the smallest
 hot-path primitive with a ready-made test corpus and a real latent drift bug.
 
 Why this slice and not a larger one:
@@ -443,23 +475,25 @@ Status: **Tauri side implemented** (direct path dependency on `dirgha-core`);
   (Windows `;` on POSIX and vice versa). The test seam keeps a lookup closure so tests
   never mutate the process environment.
 
-- `app_server/env_scrub.py`: reads `DIRGHA_RUST_EXEC_ENV`. The value is a path to the
-  `dirgha-hostd` binary, or `1`/`auto` to resolve it from the frozen sidecar bundle
-  first (the onedir root beside the sidecar executable, where the sidecar build copies
-  it), then `PATH`, then the repo release build.
+- `app_server/env_scrub.py`: reads `DIRGHA_RUST_EXEC_ENV`. Unset or empty (also
+  `1`/`auto`) resolves the `dirgha-hostd` binary from the frozen sidecar bundle first
+  (the onedir root beside the sidecar executable, where the sidecar build copies it),
+  then `PATH`, then the repo release build; any other value is a path to the binary;
+  `0`/`off`/`false` forces the local Python implementation.
   It runs `scrub-env` once per launch with the current environment and applies the
-  returned `remove`/`set` delta only when it equals the local Python delta. On flag off,
+  returned `remove`/`set` delta only when it equals the local Python delta. On a
   missing binary, non-zero exit, invalid output or a parity disagreement it runs the
   existing local function and emits a single diagnostic line plus a returned
-  `ScrubOutcome` carrying the reason. The frozen sidecar can now carry the binary:
-  `desktop/scripts/build-sidecar.py` copies the release artifact to the onedir root
-  (`<bundle>/dirgha-hostd[.exe]`) when `DIRGHA_BUNDLE_HOSTD` asks for it, and
-  resolution prefers that bundled copy over `PATH`. Bundling is opt-in, so a
-  `DIRGHA_BUNDLE_HOSTD=off` build ships no binary and the flag can only fall back;
-  that case is printed by the build and logged once at runtime. The build-side
-  write and the runtime-side read are proven together offline by
-  `HostdBundleEndToEndTest` in `desktop/scripts/test_build_sidecar.py`; a real
-  packaged-installer run is still unproven.
+  `ScrubOutcome` carrying the reason. The frozen sidecar carries the binary by
+  default: `desktop/scripts/build-sidecar.py` copies the release artifact to the onedir
+  root (`<bundle>/dirgha-hostd[.exe]`) when `DIRGHA_BUNDLE_HOSTD` is `auto` (default;
+  builds when cargo exists, otherwise prints why and continues) or `required`, and
+  resolution prefers that bundled copy over `PATH`. A `DIRGHA_BUNDLE_HOSTD=off` build
+  ships no binary; that case is printed by the build and logged once at runtime when
+  the scrub falls back. The build-side write and the runtime-side read are proven
+  together offline by `HostdBundleEndToEndTest` in
+  `desktop/scripts/test_build_sidecar.py` (including with the default flag unset); a
+  real packaged-installer run is still unproven.
 - `desktop/src-tauri/src/sidecar.rs`: keeps its existing Rust implementation for phase 1
   (it is already Rust and runs before spawn) and already has the fixture-driven test so
   the Tauri path is proven equal to the new crate. The Tauri crate is its own workspace
@@ -482,9 +516,10 @@ app_server/test_env_scrub.py                    # reads same fixture
 `app_server/test_env_scrub.py` runs the full seven-case corpus against the Python delta
 with an explicit separator (so the Windows case also runs on POSIX), and when a
 `dirgha-hostd` binary is available it drives the same corpus through both implementations
-and asserts identical deltas. The `DIRGHA_RUST_EXEC_ENV` tests cover the default-off path,
-missing binary, non-zero exit, unparseable/malformed output and native-vs-Python
-disagreement, each asserting an honest fallback reason.
+and asserts identical deltas. The `DIRGHA_RUST_EXEC_ENV` tests cover the default Rust
+path, the explicit `0`/`off`/`false` opt-out, missing binary, non-zero exit,
+unparseable/malformed output and native-vs-Python disagreement, each asserting an
+honest fallback reason.
 
 Cases derived from the existing tests in `sidecar.rs` and `app_server/test_env_scrub.py`:
 
@@ -499,7 +534,7 @@ Cases derived from the existing tests in `sidecar.rs` and `app_server/test_env_s
 
 ### CI rust job
 
-The Rust job already exists in `.github/workflows/ci.yml` (`rust`, matrix
+The Rust job already exists in `.github/workflows/ci-heavy.yml` (`rust`, matrix
 Ubuntu/Windows/macOS) and runs `cargo test --workspace` plus
 `cargo build --release -p native-host`. The implemented tests are picked up by that
 workspace run; the targeted commands are `cargo test -p dirgha-core` (module unit tests
@@ -512,13 +547,14 @@ legibility is needed.
   runs `python -m unittest app_server.test_env_scrub app_server.test_sandbox_probe -v`.
 - **Implemented at unit level:** `desktop/scripts/test_build_sidecar.py` proves the
   bundled path is `<onedir-root>/dirgha-hostd[.exe]` (the path `env_scrub` resolves),
-  that `off` bundles nothing, that `auto` skips with a printed reason when cargo is
-  absent, that `required`/`DIRGHA_HOSTD_BIN` fail closed on a missing or truncated
-  artifact, and that a copied binary is checked with `scrub-env` first.
-  `app_server/test_env_scrub.py` proves bundle-before-PATH resolution, PATH fallback,
-  one logged reason when nothing is found, and the unchanged Python default when the
-  flag is unset. **Remains:** an end-to-end run of a packaged installer with
-  `DIRGHA_RUST_EXEC_ENV=1`; no such artifact was built in this slice.
+  that the default mode is `auto`, that `off` bundles nothing, that `auto` skips with a
+  printed reason when cargo is absent, that `required`/`DIRGHA_HOSTD_BIN` fail closed on
+  a missing or truncated artifact, and that a copied binary is checked with `scrub-env`
+  first. `app_server/test_env_scrub.py` proves bundle-before-PATH resolution by default,
+  PATH fallback, one logged reason when nothing is found, and that `0`/`off`/`false`
+  keep the Python implementation. **Remains:** an end-to-end run of a packaged
+  installer with the default Rust resolution; no such artifact was built in this
+  slice.
 - `cargo build --release -p dirgha-hostd` is added to the existing `rust` CI job so the
   release profile of the bundled binary is compiled on all three platforms.
 
@@ -530,26 +566,28 @@ No new workflow is required for the Rust gate.
 |---|---|---|
 | **Two implementations / contract drift** | Three copies exist during phase 1 (new `dirgha-core` module, existing `sidecar.rs`, Python fallback); consumers are not switched yet. The prefix-boundary divergence is fixed in Rust and Python and pinned by the fixture. | One shared fixture, schema tag `dirgha.exec-env/v1`, fail-closed on malformed input, fixture keeps the known divergence cases. Delete the Python rule logic only after one release with no fallback. |
 | **RPC parity** | No `dirgha.rpc` method is added or changed; the CLI subcommand is outside the 128-method contract. | Keep `protocol/app-server.schema.json` untouched; run the existing `protocol:check` and contract-inventory tests unchanged. If a later phase exposes this over `dirgha.rpc`, update schema, generated types and `desktop/src/rpc/contract-inventory.test.ts` together. |
-| **Packaging** | The frozen sidecar is Python plus an optional Rust `dirgha-hostd` copied into the onedir root; a default (`off`) build ships no binary, so the flag can only fall back. The sidecar runs without a system Rust toolchain. | Bundling is opt-in and loud (`DIRGHA_BUNDLE_HOSTD=off/auto/required`, `DIRGHA_HOSTD_BIN` for a prebuilt artifact; missing/truncated artifacts fail closed). Resolution prefers the bundled copy, then `PATH`, then the repo build, and the Python fallback keeps today's behaviour when it is absent. Unit tests pin placement, resolution order and the honest reasons; a packaged-installer end-to-end run remains unproven. |
+| **Packaging** | The frozen sidecar is Python plus a Rust `dirgha-hostd` copied into the onedir root (`DIRGHA_BUNDLE_HOSTD` default `auto`, so a cargo-equipped release build ships the binary while a cargo-less build prints why and falls back to the Python scrub). The sidecar runs without a system Rust toolchain. | Bundling is loud (`DIRGHA_BUNDLE_HOSTD=auto/off/required`, `DIRGHA_HOSTD_BIN` for a prebuilt artifact; missing/truncated artifacts fail closed). Resolution prefers the bundled copy, then `PATH`, then the repo build, and the Python fallback keeps today's behaviour when it is absent or fails; `off` skips bundling explicitly. Unit tests pin placement, resolution order and the honest reasons; a packaged-installer end-to-end run remains unproven. |
 | **Memory expectation** | Scrub is a startup-only, small allocation path; it will not visibly move the 86–112 MB sidecar figure. | State the win honestly: this phase removes a duplicate rule set and proves parity/flag/packaging. Memory movement is judged only when policy/provider/session paths move, against the perf README's measured baseline. |
 | **Cross-workspace build coupling** | `desktop/src-tauri` is a separate Cargo workspace; adding `dirgha-core` as a path dependency changes its build graph. | Phase 1 does not add that dependency; Tauri keeps its tested local implementation and is checked against the same fixture. |
 
 ### Rollback and flag plan
 
-- Flag (**pending**): `DIRGHA_RUST_EXEC_ENV`, read once at sidecar startup in
-  `app_server/env_scrub.py`. `0`/unset = existing Python implementation (default for the
-  first release); `1` = call `dirgha-hostd scrub-env` (or a native-host wrapper if one is
-  added) and apply the delta, falling back to Python on any failure with a diagnostic
-  line.
-- Rollout: the Rust module, `scrub-env` CLI and fixture tests have landed; still pending
-  are the Python consumer call, the flag defaulting to off, packaging, and enabling it in
-  CI/e2e. After one release cycle with green parity, flip the default to on while keeping
-  fallback; remove the Python rule logic only after a further release with no fallback
-  diagnostics.
-- Rollback: set the flag to `0` (no code revert, no data migration). The operation is
-  idempotent and mutates only the sidecar process environment before serving; both paths
-  produce identical deltas on the fixture corpus. There is no RPC, database or receipt
-  change to unwind.
+- Flag (`DIRGHA_RUST_EXEC_ENV`), read once at sidecar startup in
+  `app_server/env_scrub.py`. Unset or empty (also `1`/`auto`) resolves the bundled
+  `dirgha-hostd`, then `PATH`, then the repo release build and calls
+  `dirgha-hostd scrub-env`; any other value is an explicit binary path;
+  `0`/`off`/`false` forces the local Python implementation. Any failure of the Rust
+  path falls back to Python with one diagnostic line, never a wrong delta.
+- Rollout: the Rust module, `scrub-env` CLI, fixture tests, Python consumer and
+  packaging have landed. The defaults are now Rust for the scrub and `auto` for
+  `DIRGHA_BUNDLE_HOSTD` (build when cargo exists, otherwise print why and continue).
+  A packaged-installer end-to-end run with the default path remains to be proven. Keep
+  the Python fallback for at least one release with no fallback diagnostics before
+  removing the Python rule logic.
+- Rollback: set `DIRGHA_RUST_EXEC_ENV=0` (or build with `DIRGHA_BUNDLE_HOSTD=off`); no
+  code revert, no data migration. The operation is idempotent and mutates only the
+  sidecar process environment before serving; both paths produce identical deltas on
+  the fixture corpus. There is no RPC, database or receipt change to unwind.
 
 ## 4. Non-goals
 
@@ -577,9 +615,15 @@ No new workflow is required for the Rust gate.
 
 Only after phase 1's fixture/flag/packaging seam is green:
 
-1. **Policy decision** — first define the input/decision contract shared by
-   `lokahi-gate` and the Python permission engine, then run `lokahi-gate` advisory-only
-   behind a flag with a parity corpus before it can deny.
+1. **Policy decision** — the input/decision contract is defined
+   ([POLICY-DECISION-CONTRACT.md](POLICY-DECISION-CONTRACT.md)) and
+   `lokahi-gate` runs advisory-only behind `DIRGHA_RUST_POLICY_DECISION` with
+   a frozen 72-case parity corpus (`fixtures/policy-decision/parity-v1.json`)
+   and evidence in
+   `docs/validation/evidence/policy-decision-parity-python.json` and
+   `docs/validation/evidence/policy-decision-parity-rust.json`. Remaining:
+   close the Python-only boundaries the corpus names, expand the corpus, and
+   only then let `lokahi-gate` deny.
 2. **Receipt verification parity** — canonical `dirgha.receipt/v1` verification,
    RFC 8785 canonicalization, kind/payload marker binding,
    `dirgha.trust-store/v1` document parsing and resolver policy, key clock and

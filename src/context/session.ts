@@ -44,6 +44,10 @@ export type SessionEntry =
       tokensAfter?: number;
       toolSchemaDigest?: string;
       ledger?: ProgressLedger;
+      /** Verbatim user instructions pinned across compaction generations. */
+      pinnedAnchors?: string[];
+      /** True when the summary was salvaged from a length-truncated response. */
+      summarySalvaged?: boolean;
     }
   | { type: "branch"; ts: string; parentId: string; name: string }
   // Session label used in the terminal title (OSC 0), the future
@@ -249,7 +253,8 @@ function redactLedgerForRead(ledger: ProgressLedger): ProgressLedger {
 
 export class SessionStore {
   constructor(
-    private readonly dir: string = join(homedir(), ".dirgha", "sessions"),
+    private readonly dir: string = process.env.DIRGHA_SESSIONS_DIR ||
+      join(homedir(), ".dirgha", "sessions"),
   ) {}
 
   /** Directory backing this store (one `<id>.jsonl` per session). */

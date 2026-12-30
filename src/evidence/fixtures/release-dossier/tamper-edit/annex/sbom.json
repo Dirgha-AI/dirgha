@@ -1,0 +1,10 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "components": [
+    {
+      "name": "fixture-component",
+      "version": "0.0.0"
+    }
+  ]
+}

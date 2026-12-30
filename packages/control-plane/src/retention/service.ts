@@ -27,6 +27,7 @@
 
 import type { Repository } from "../db/repository.ts";
 import { RETENTION_DAY_MS, resolveRetentionConfig, type RetentionConfig } from "./config.ts";
+import { runScheduledWorkspacePurges } from "./purge.ts";
 
 export interface RetentionLogger {
   error?(message: string, fields?: Record<string, unknown>): void;
@@ -243,13 +244,17 @@ export interface RetentionScheduler {
 
 export interface RetentionSchedulerContext {
   repo: Repository;
-  config: { retention?: Partial<RetentionConfig> };
+  config: { retention?: Partial<RetentionConfig>; masterKey?: string | null };
 }
 
 /**
  * Start the periodic sweep. `intervalMs <= 0` disables it and returns `null`,
  * which is the documented off switch. The timer is unref'd so it never holds
  * the process open, and a failed sweep is logged rather than thrown.
+ *
+ * Each tick runs the global dead-row sweep and then the per-workspace TTL
+ * purge for every workspace with a stored retention policy (legal holds are
+ * skipped). A workspace with no policy is untouched.
  */
 export function startRetentionScheduler(
   ctx: RetentionSchedulerContext,
@@ -262,6 +267,13 @@ export function startRetentionScheduler(
       runRetention(ctx.repo, new Date(), config, logger);
     } catch {
       // runRetention already logged; the next tick retries.
+    }
+    try {
+      runScheduledWorkspacePurges(ctx.repo, { masterKey: ctx.config.masterKey ?? null }, new Date(), logger);
+    } catch (error) {
+      logger.error?.("scheduled workspace purge aborted", {
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   };
   run();

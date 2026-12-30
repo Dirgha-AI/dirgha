@@ -1,0 +1,13 @@
+{
+  "schema": "evidence.trust-store/1",
+  "keys": [
+    {
+      "keyId": "bridge-signer-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAk9ufLuD3456UL7WUQRkL8gucQ8/MigUaFSSZzzkrejc=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-01-01T00:00:00Z"
+    }
+  ]
+}

@@ -824,7 +824,7 @@ export const DEMO_NEXT_STEPS = [
   "",
   "Next steps",
   "  dirgha demo --keep                  keep the receipt and tampered copies to inspect",
-  "  dirgha receipt verify --in <file>   verify any receipt offline",
+  "  dirgha receipt verify --in receipt.json --key receipt.pub.pem   verify the receipt offline",
   "  dirgha doctor                       check this install: CLI build, WASM gate, providers",
   "  docs/demo.md                        what each step checks, line by line",
 ];

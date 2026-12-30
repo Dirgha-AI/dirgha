@@ -1,5 +1,7 @@
 # Stack taxonomy — the Dirgha stack in one page
 
+<!-- evidence: desktop/src/rpc/contract-inventory.test.ts -->
+
 **Wave S1, 21 Dec 2026.** Grounded in this repo at `7f7f975c`. Every path below was verified to
 exist in this worktree; numbers carry the command behind them (§5). Nothing here is marketing copy.
 
@@ -43,11 +45,22 @@ One lifecycle: Project → Session/Thread → Turn → Tool call → Approval �
 | Automation | `automation/list·create·update·remove·run·runs` — `packages/control-plane/src/automations/`, desktop `desktop/src/features/automations/` |
 | Runner | control plane `packages/control-plane/src/runner/`, sandbox + durability contracts `docs/architecture/RUNNER-SANDBOX.md`, `docs/architecture/DURABLE-RUNS.md` |
 | Avatar | `packages/control-plane/src/avatars/`, desktop `desktop/src/features/agents/AvatarsPage.tsx`, relay pairing `docs/architecture/AVATARS.md` + `AVATARS-RELAYS.md` |
+| Job / Order | `src/jobs/` (`schema.ts` `dirgha.job.v1`, `adapters/gpu.ts`, `projections.ts`, `evidence.ts`, `service.ts`, `client.ts`), CLI `dirgha jobs\|wallet\|market\|receipts`, doc `docs/jobs-protocol.md`; taxonomy roles in `docs/MODULES.md` § Job and marketplace routes |
 
 Wire contract: WebSocket/stdio subprotocol `dirgha.rpc` (legacy `deepcode.rpc`), version `1.0`
 (`desktop/src/rpc/browserRuntime.ts`, `desktop/src-tauri/src/sidecar.rs` `PROTOCOL_VERSION`,
 `src/cli/subcommands/desktop.ts`). **128 methods** and **25 notifications** are declared in
 `protocol/app-server.schema.json`; generated types are byte-checked (`npm run protocol:check`).
+
+**Jobs and marketplace (Phase 0–1, 26 Dec 2026).** The `jobs` module adds the
+canonical `dirgha.job.v1` work protocol under `src/jobs/` without a new peer
+registry: Jobs/Orders map to `workflow`, the worker marketplace to `control`
+(canonical `compute` provider registration stays with the GPU provider
+registry), wallet and mandates to `economics`, receipts to `evidence`,
+disputes to `workflow` + `economics`, and reputation to `discovery`. Routes and
+CLI commands are recorded in [`docs/MODULES.md`](../MODULES.md) § Job and
+marketplace routes; the schema, projections, receipt kinds and exit codes are
+in [`docs/jobs-protocol.md`](../jobs-protocol.md).
 
 ## 4. Unified-experience rules
 

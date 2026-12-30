@@ -1,7 +1,7 @@
 {
   "name": "@dirgha/desktop",
   "private": true,
-  "version": "2.2.8",
+  "version": "2.2.9",
   "description": "Dirgha 2.0 Desktop execution workbench",
   "type": "module",
   "scripts": {
@@ -14,6 +14,7 @@
     "test:memory-gate": "node --test scripts/memory-budget.check.mjs",
     "test:dom-e2e": "vitest run src/e2e/desktopJourneys.test.tsx",
     "test:widths": "node scripts/run-width-matrix.mjs",
+    "test:telemetry-consent": "node scripts/telemetry-consent-dry-run.mjs",
     "tauri": "tauri",
     "tauri:build": "tauri build",
     "screenshots": "node scripts/desktop-screenshots.mjs"

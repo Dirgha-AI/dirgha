@@ -36,12 +36,12 @@ parity there = interop + open alternative, not clone.
 - [x] Coding-agent adapter (command worker + token ledgering; opencode/mlai templates) — test_command_worker_loop_ledgers_tokens
 - [x] Ed25519 receipts (sign/verify; HMAC kept as dev fallback) — 2446c83
 - [x] Real quantum pack: H2O evidence.json committed (CCSD −75.0121 Ha, JW λ=72.0/1086 terms, walk 2090 T/query ×45,002 ≈9.4e7 T, Azure QDK 508,800 physical qubits / 902 s)
-- [x] Packaging: pyproject wheel installs in clean cloud venv (`science-kit --help` OK); Linux tests in cloud sandbox
+- [x] Packaging: pyproject wheel installs in clean cloud venv (`dirgha-science --help` OK); Linux tests in cloud sandbox
 - Gate: external-style task (Sakana circpack import) runs end-to-end; clean-clone repro; tamper suite green
 
 **M2 P2 Dirgha integration**
 - [ ] `packages/science-kit` in monorepo; `dirgha science` verb; submit-paper migration (real PR path + tests)
-- [ ] Lokahi budgets fail-closed (loop enforces steps/wallclock today) · Arniko scan gate (subset regex scanner shipped, M4) · sandbox runner (env allowlist + cwd confinement + timeouts shipped; container runner pending)
+- [ ] Lokahi budgets fail-closed (loop enforces steps/wallclock today) · Arniko scan gate (subset regex scanner shipped, M4) · sandbox runner (env allowlist + cwd confinement + timeouts shipped; container runner not yet shipped)
 - [ ] Desktop Science inspector (reuse Liquid Reader/Carbon assets) · MCP tools (run/verify/inspect/evidence)
 - Gate: tests prove overspend + unscanned + unsandboxed runs are blocked
 
@@ -54,7 +54,7 @@ parity there = interop + open alternative, not clone.
 - Gate: unmodified external task completes + verifies; paper claim links all resolve
 
 **M4 P4 Pilot-ready (v1.0)**
-- [ ] Control-plane mapping: envelope→runs/artifacts/approvals/traces/billing export shipped (science_kit/controlplane.py); RBAC/audit server side pending pilot
+- [ ] Control-plane mapping: envelope→runs/artifacts/approvals/traces/billing export shipped (dirgha_science/controlplane.py); RBAC/audit server side awaits pilot
 - [ ] Signed releases + SBOM · ops runbook · support tiers · data-retention controls
 - [ ] Pilot SOW template; NEDO S-16 consortium demo; XPrize-finalist verifier pilot
 - Gate: ≥1 paid pilot or signed LOI

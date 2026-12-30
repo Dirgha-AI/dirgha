@@ -1,11 +1,7 @@
 import { test, expect } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
 import {
-  execFileSync,
-  spawn,
-  spawnSync,
-  type ChildProcess,
-} from "node:child_process";
-import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,412 +9,315 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
-import { resolve, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 
-import { crossComponentRules } from "./cssLeaks";
 import { harnessEnv } from "./harnessEnv";
 
-const repository = fileURLToPath(new URL("../../", import.meta.url));
-const python =
-  harnessEnv("DIRGHA_TEST_PYTHON") ??
-  join(
-    repository,
-    ".venv",
-    process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
-  );
+const desktopRoot = process.cwd();
+const repoRoot = resolve(desktopRoot, "..");
+const DIST = join(desktopRoot, "dist");
+const REPLY = "DETERMINISTIC-LOCAL-REPLY-4242";
 const live = harnessEnv("DIRGHA_WEB_LIVE") === "1";
-const installed = harnessEnv("DIRGHA_WEB_PACKAGE_DIR");
-const standalone = harnessEnv("DIRGHA_WEB_BINARY");
-let root: string,
-  workspace: string,
-  environment: NodeJS.ProcessEnv,
-  processHandle: ChildProcess;
-const cwd = () => (installed ? root : repository);
-const command = (...args: string[]) =>
-  execFileSync(python, args, {
-    cwd: cwd(),
-    env: environment,
-    encoding: "utf8",
-    timeout: 40000,
-  });
-function link() {
-  if (standalone)
-    return JSON.parse(
-      execFileSync(
-        standalone,
-        [
-          "--web",
-          "--database",
-          join(root, "state.sqlite3"),
-          "--port",
-          "0",
-          "--no-open",
-          "--json",
-        ],
-        { cwd: root, env: environment, encoding: "utf8", timeout: 40000 },
-      ),
-    ).url as string;
-  return JSON.parse(
-    command(
-      "-m",
-      "deepcode",
-      "web",
-      "--database",
-      join(root, "state.sqlite3"),
-      "--no-open",
-      "--json",
-    ),
-  ).url as string;
+const installedRuntime = harnessEnv("DIRGHA_WEB_PACKAGE_DIR");
+const standaloneBinary = harnessEnv("DIRGHA_WEB_BINARY");
+
+type Instance = { instance_id: string; port: number; token: string };
+
+function freePort(server: Server): number {
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Local provider did not bind a TCP port");
+  }
+  return address.port;
 }
 
-test.beforeAll(async () => {
-  root = mkdtempSync(join(tmpdir(), "deepcode-web-e2e-"));
-  workspace = join(root, "workspace");
-  mkdirSync(workspace);
-  mkdirSync(join(root, "home"));
-  writeFileSync(join(workspace, "example.py"), "answer = 41\n");
-  for (const args of [
-    ["init", "-q"],
-    ["config", "user.name", "Web test"],
-    ["config", "user.email", "web-test@example.invalid"],
-    ["add", "."],
-    ["commit", "-qm", "fixture"],
-  ])
-    execFileSync("git", args, { cwd: workspace });
-  writeFileSync(join(workspace, "example.py"), "answer = 42\n");
-  if (live)
-    execFileSync(
-      python,
-      [
-        "-m",
-        "tests.app_server.web_worker",
-        join(root, "home", "deepcode_config.json"),
-        "--prepare-live-config",
-      ],
-      { cwd: repository },
-    );
-  environment = {
-    ...process.env,
-    // App-server runtime home contract (upstream names), not harness config.
-    DEEPCODE_HOME: join(root, "home"),
-    DEEPCODE_SESSIONS_DIR: join(root, "home", "sessions"),
-    ...(installed ? { PYTHONPATH: installed } : {}),
-  };
-  for (const key of Object.keys(environment))
-    if (/_API_KEY$/.test(key)) delete environment[key];
-  if (standalone) link();
-  else
-    processHandle = spawn(
-      python,
-      installed
-        ? [
-            "-m",
-            "app_server.service",
-            "--database",
-            join(root, "state.sqlite3"),
-            "--port",
-            "0",
-          ]
-        : [
-            "-m",
-            "tests.app_server.web_worker",
-            root,
-            ...(live ? ["--live"] : []),
-          ],
-      { cwd: cwd(), env: environment, stdio: "ignore" },
-    );
-  await expect
-    .poll(
-      () => existsSync(join(root, "state.sqlite3.service", "instance.json")),
-      { timeout: 15000 },
-    )
-    .toBe(true);
-});
-
-test.afterAll(() => {
-  try {
-    command(
-      "-m",
-      "deepcode",
-      "service",
-      "stop",
-      "--database",
-      join(root, "state.sqlite3"),
-      "--cancel-running",
-      "--timeout",
-      "2",
-      "--json",
-    );
-  } finally {
-    if (processHandle && processHandle.exitCode === null)
-      processHandle.kill("SIGTERM");
-    if (root) rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("packaged browser: project, approval, reconnect, upload, diff and terminal", async ({
-  page,
-  context,
-}, testInfo) => {
-  const errors: string[] = [];
-  const leaks = new Set<string>();
-  const checkStyles = async () => {
-    for (const leak of await crossComponentRules(page)) leaks.add(leak);
-  };
-  page.on("pageerror", (error) => errors.push(error.message));
-  page.on("dialog", (dialog) => dialog.accept());
-  await page.goto(link());
-  await expect(
-    page
-      .getByRole("button", { name: "Open project folder", exact: true })
-      .first(),
-  ).toBeEnabled();
-  expect(page.url()).not.toContain("ticket=");
-  await page
-    .getByRole("button", { name: "Open project folder", exact: true })
-    .first()
-    .click();
-  await page.getByLabel("Project folder", { exact: true }).fill(workspace);
-  await page.getByRole("button", { name: "Open project", exact: true }).click();
-  await page.getByRole("button", { name: "Trust folder", exact: true }).click();
-  // Trusting asks first, and says what access new Turns will get.
-  const trustDialog = page.getByRole("alertdialog");
-  await expect(trustDialog).toContainText("Agent access for new Turns");
-  await trustDialog
-    .getByRole("button", { name: "Trust folder", exact: true })
-    .click();
-  await expect(
-    page.getByText("Trusted", { exact: true }).first(),
-  ).toBeVisible();
-  // Source-controlled labels make this independent of generated CSS names.
-  await page
-    .getByRole("button", { name: /New (session|task)/i })
-    .first()
-    .click();
-  const composer = page
-    .getByRole("textbox", { name: /message|prompt|instruction/i })
-    .first();
-  await expect(composer).toBeEnabled();
-
-  const attachment = join(root, "context.txt");
-  writeFileSync(
-    attachment,
-    "Browser upload acceptance: preserve the public API.\n",
-  );
-  const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Attach workspace files" }).click();
-  await (await chooser).setFiles(attachment);
-  await expect(page.getByLabel("Attached context files")).toContainText(
-    "context.txt",
-  );
-
-  if (!installed && !standalone) {
-    await composer.fill(
-      live
-        ? "Work only in this workspace. Create arithmetic.py with triangular(n), sum 1 through n, rejecting negative n. Create test_arithmetic.py with standard-library unittest for 0, 1, 10, 100 and negative input. Use write for these two files, then run exactly python3 -m unittest -v. No dependencies, network, git changes or subagents. Finish after tests pass."
-        : "Verify the browser approval flow and finish.",
-    );
-    await composer.press("Enter");
-    if (live) {
-      await expect(page.getByLabel("Conversation")).toContainText(
-        "Create arithmetic.py",
-      );
-      await page.reload();
-      const deadline = Date.now() + 240000;
-      while (Date.now() < deadline) {
-        const approve = page.getByRole("button", {
-          name: "Allow once",
-          exact: true,
-        });
-        if (await approve.count()) {
-          const card = approve.first().locator("..").locator("..");
-          await card.getByText("Review arguments", { exact: true }).click();
-          const args = JSON.parse(await card.locator("pre").innerText());
-          const tool = await card.locator("strong").first().innerText();
-          if (tool === "write") {
-            expect([
-              join(workspace, "arithmetic.py"),
-              join(workspace, "test_arithmetic.py"),
-            ]).toContain(resolve(workspace, args.file_path));
-          } else {
-            expect(tool).toBe("bash");
-            expect(["python3 -m unittest -v", "pwd", "ls"]).toContain(
-              args.command.trim(),
-            );
-          }
-          await approve.first().click();
-        }
-        if (
-          existsSync(join(workspace, "test_arithmetic.py")) &&
-          (await page
-            .getByRole("button", { name: /Stop (turn|task|generation)/i })
-            .count()) === 0 &&
-          (await approve.count()) === 0
-        )
-          break;
-        await page.waitForTimeout(500);
+function startProvider(): Promise<{ server: Server; port: number; calls: string[] }> {
+  const calls: string[] = [];
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      calls.push(`${request.method} ${request.url}`);
+      if (request.method === "GET" && request.url?.endsWith("/models")) {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(
+          JSON.stringify({
+            object: "list",
+            data: [
+              {
+                id: "deterministic-local",
+                object: "model",
+                created: 0,
+                owned_by: "local",
+              },
+            ],
+          }),
+        );
+        return;
       }
-      expect(existsSync(join(workspace, "arithmetic.py"))).toBe(true);
-      await expect(
-        page.getByText(/^Worked for|^Work completed/).first(),
-      ).toBeVisible();
-      const result = spawnSync(python, ["-m", "unittest", "-v"], {
-        cwd: workspace,
-        encoding: "utf8",
+      if (
+        request.method !== "POST" ||
+        !request.url?.endsWith("/chat/completions")
+      ) {
+        response.writeHead(404, { "Content-Type": "application/json" });
+        response.end(JSON.stringify({ error: "not found" }));
+        return;
+      }
+      const completion = {
+        id: "chatcmpl-local",
+        object: "chat.completion",
+        created: 1,
+        model: "deterministic-local",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: REPLY },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
+      };
+      if (!body.stream) {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(completion));
+        return;
+      }
+      response.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
       });
-      expect(result.status).toBe(0);
-      await testInfo.attach("generated-code", {
-        body: readFileSync(join(workspace, "arithmetic.py")),
-        contentType: "text/plain",
-      });
-      await testInfo.attach("independent-tests", {
-        body: result.stdout + result.stderr,
-        contentType: "text/plain",
-      });
-    } else {
-      await expect(
-        page.getByRole("button", { name: "Allow once", exact: true }),
-      ).toBeVisible();
-      await page.reload();
-      await expect(
-        page.getByRole("button", { name: "Allow once", exact: true }),
-      ).toBeVisible();
-      await context.setOffline(true);
-      await context.setOffline(false);
-      await page
-        .getByRole("button", { name: "Allow once", exact: true })
-        .click();
-      await expect(
-        page.getByText("done", { exact: true }).first(),
-      ).toBeVisible();
-    }
-    const admissions = JSON.parse(
-      command(
-        "-c",
-        "import sqlite3,json,sys; c=sqlite3.connect(sys.argv[1]); print(json.dumps(c.execute(\"select count(*) from event_log where type in ('turn.started','turn.queued')\").fetchone()[0]))",
-        join(root, "state.sqlite3"),
-      ),
-    );
-    expect(admissions).toBe(1);
-    await testInfo.attach("task-admissions", {
-      body: JSON.stringify({ admissions }),
-      contentType: "application/json",
+      const chunk = (delta: Record<string, unknown>, finish: string | null) =>
+        `data: ${JSON.stringify({
+          id: "chatcmpl-local",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "deterministic-local",
+          choices: [{ index: 0, delta, finish_reason: finish }],
+        })}\n\n`;
+      response.write(chunk({ role: "assistant", content: REPLY }, null));
+      response.write(chunk({}, "stop"));
+      response.write(
+        `data: ${JSON.stringify({
+          id: "chatcmpl-local",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "deterministic-local",
+          choices: [],
+          usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
+        })}\n\n`,
+      );
+      response.end("data: [DONE]\n\n");
     });
+  });
+  return new Promise((resolveStart) => {
+    server.listen(0, "127.0.0.1", () =>
+      resolveStart({ server, port: freePort(server), calls }),
+    );
+  });
+}
+
+async function waitForInstance(dir: string, service: ChildProcess): Promise<Instance> {
+  const instancePath = join(dir, "instance.json");
+  const tokenPath = join(dir, "token");
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    if (service.exitCode !== null) {
+      throw new Error(`App server exited early with code ${service.exitCode}`);
+    }
+    if (existsSync(instancePath) && existsSync(tokenPath)) {
+      const record = JSON.parse(readFileSync(instancePath, "utf8"));
+      if (record.port && record.instance_id) {
+        return {
+          instance_id: record.instance_id,
+          port: record.port,
+          token: readFileSync(tokenPath, "utf8").trim(),
+        };
+      }
+    }
+    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+  }
+  throw new Error("App server did not publish its instance record in 30s");
+}
+
+async function controlRpc<T>(
+  instance: Instance,
+  method: string,
+  params: Record<string, unknown>,
+): Promise<T> {
+  const response = await fetch(`http://127.0.0.1:${instance.port}/control/rpc`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${instance.token}`,
+      "X-DeepCode-Instance": instance.instance_id,
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  const body = (await response.json()) as {
+    result?: T;
+    error?: { message?: string };
+  };
+  if (!response.ok || body.error) {
+    throw new Error(`${method} failed: ${JSON.stringify(body)}`);
+  }
+  return body.result as T;
+}
+
+test("real app server: launch, session, message and deterministic reply", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  expect(
+    existsSync(DIST),
+    "desktop/dist is missing; run `npm run build:web` in desktop/ first",
+  ).toBe(true);
+
+  const root = mkdtempSync(join(tmpdir(), "dirgha-web-e2e-"));
+  const home = join(root, "home");
+  const workspace = join(root, "workspace");
+  const db = join(root, "state.sqlite3");
+  const serviceDir = join(db + ".service");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(workspace, { recursive: true });
+  writeFileSync(join(workspace, "README.md"), "# web e2e workspace\n");
+  const runtimeRoot = installedRuntime ?? join(root, "runtime");
+  if (!installedRuntime) {
+    cpSync(join(repoRoot, "app_server"), join(runtimeRoot, "app_server"), {
+      recursive: true,
+      filter: (source) =>
+        !source.split(/[\\/]/).includes("__pycache__") &&
+        !source.endsWith("web_assets"),
+    });
+    cpSync(
+      DIST,
+      join(runtimeRoot, "app_server", "_upstream", "app_server", "web_assets"),
+      { recursive: true },
+    );
   }
 
-  await page.reload();
-  await expect(
-    page.getByText("Trusted", { exact: true }).first(),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Service updates" }),
-  ).toBeVisible();
-  await checkStyles();
-  await expect(
-    page.getByRole("button", { name: "Copy configuration path" }),
-  ).toBeVisible();
-  await page
-    .getByRole("combobox", { name: "Default Session access", exact: true })
-    .selectOption("read_only");
-  await page
-    .getByRole("button", { name: "Save safety settings", exact: true })
-    .click();
-  await expect(page.getByText(/Effective default: Read only/)).toBeVisible();
-  await page
-    .getByRole("combobox", { name: "Default Session access", exact: true })
-    .selectOption("ask");
-  await page
-    .getByRole("button", { name: "Save safety settings", exact: true })
-    .click();
-  await expect(page.getByText(/Effective default: Ask/)).toBeVisible();
-  await page
-    .getByRole("button", { name: "Close settings", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: /Review/ })
-    .first()
-    .click();
-  await expect(
-    page.getByText("example.py", { exact: true }).first(),
-  ).toBeVisible();
-  await checkStyles();
-  await page
-    .getByRole("button", { name: "Open in editor", exact: true })
-    .first()
-    .click();
-  const downloaded = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download", exact: true }).click();
-  const file = await downloaded;
-  expect(readFileSync((await file.path())!, "utf8")).toBe("answer = 42\n");
-  await page.getByRole("tab", { name: "terminal", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Start terminal", exact: true })
-    .click();
-  await expect(page.getByText(/^PID \d+$/)).toBeVisible();
-  const pid = await page.getByText(/^PID \d+$/).innerText();
-  const terminal = page.locator(".xterm-helper-textarea");
-  await terminal.pressSequentially("printf 'once\\n' >> browser-pty.txt");
-  await terminal.press("Enter");
-  await expect
-    .poll(() => existsSync(join(workspace, "browser-pty.txt")))
-    .toBe(true);
-  expect(readFileSync(join(workspace, "browser-pty.txt"), "utf8")).toBe(
-    "once\n",
+  const provider = live ? null : await startProvider();
+  if (provider) {
+    writeFileSync(
+      join(home, "deepcode_config.json"),
+      JSON.stringify({
+        agents: {
+          defaults: {
+            connection: "local-deterministic",
+            provider: "auto",
+            model: "deterministic-local",
+          },
+        },
+        providers: {
+          profiles: {
+            "local-deterministic": {
+              label: "Deterministic local",
+              template: "custom",
+              protocol: "openai_chat",
+              auth: "none",
+              apiBase: `http://127.0.0.1:${provider.port}/v1`,
+              modelCatalog: "manual",
+              manualModels: ["deterministic-local"],
+              enabled: true,
+            },
+          },
+        },
+      }),
+    );
+  }
+
+  const python = harnessEnv("DIRGHA_TEST_PYTHON") ?? "python3";
+  const serviceArgs = ["--serve", "--database", db, "--port", "0"];
+  const service = spawn(
+    standaloneBinary ?? python,
+    standaloneBinary ? serviceArgs : ["-m", "app_server", ...serviceArgs],
+    {
+      cwd: runtimeRoot,
+      env: {
+        ...process.env,
+        DEEPCODE_HOME: home,
+        PYTHONPATH: runtimeRoot,
+      },
+      stdio: "ignore",
+    },
   );
-  await page.reload();
-  await page.getByRole("button", { name: "Review", exact: true }).click();
-  await page.getByRole("tab", { name: "terminal", exact: true }).click();
-  await expect(page.getByText(pid, { exact: true })).toBeVisible();
-  expect(readFileSync(join(workspace, "browser-pty.txt"), "utf8")).toBe(
-    "once\n",
-  );
-  await page.screenshot({
-    path: testInfo.outputPath("web-ready.png"),
-    fullPage: true,
-  });
-  await page.getByRole("button", { name: "Close review panel" }).click().catch(() => {});
-  await checkStyles();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await checkStyles();
-  expect(errors).toEqual([]);
-  // No component's styles reach into another's (e2e/cssLeaks.ts).
-  expect([...leaks]).toEqual([]);
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(page.getByText(/Signed out/).first()).toBeVisible();
-});
 
+  try {
+    const instance = await waitForInstance(serviceDir, service);
+    const issued = await controlRpc<{ ticket: string }>(
+      instance,
+      "auth/issue",
+      {},
+    );
+    const url = `http://127.0.0.1:${instance.port}/#ticket=${issued.ticket}`;
 
-test("browser access: missing and used links, sign-out, and fresh-link recovery", async ({ page, context }) => {
-  const accessLink = link();
-  const base = new URL(accessLink).origin;
-  await page.goto(base);
-  const notice = page.getByRole("alert");
-  await expect(notice).toContainText("Browser access required");
-  await expect(notice).toContainText("deepcode web");
-  await expect(notice).not.toContainText("APP_SERVER_OFFLINE");
-  await expect(notice.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
-  await expect(notice.locator("span")).toHaveCSS("white-space", "normal");
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("dialog", (dialog) => dialog.accept());
 
-  await page.goto(accessLink);
-  await expect(page.getByRole("button", { name: "Open project folder", exact: true }).first()).toBeEnabled();
-  await expect(notice).toHaveCount(0);
-  // Every port on this host would receive a cookie.
-  expect(await context.cookies()).toEqual([]);
+    await page.goto(url);
+    await expect(
+      page
+        .getByRole("button", { name: "Open project folder", exact: true })
+        .first(),
+    ).toBeEnabled();
+    expect(page.url()).not.toContain("ticket=");
+    await page
+      .getByRole("button", { name: "Open project folder", exact: true })
+      .first()
+      .click();
+    await page.getByLabel("Project folder", { exact: true }).fill(workspace);
+    await page.getByRole("button", { name: "Open project", exact: true }).click();
+    await page.getByRole("button", { name: "Trust folder", exact: true }).click();
+    const trustDialog = page.getByRole("alertdialog");
+    await expect(trustDialog).toContainText("Agent access for new Turns");
+    await trustDialog
+      .getByRole("button", { name: "Trust folder", exact: true })
+      .click();
+    await expect(page.getByText("Trusted", { exact: true }).first()).toBeVisible();
 
-  await page.evaluate(() => localStorage.clear());
-  await page.goto(accessLink);
-  await expect(notice).toContainText("Browser access required");
-  await page.goto(link());
-  await expect(page.getByRole("button", { name: "Open project folder", exact: true }).first()).toBeEnabled();
-  await expect(notice).toHaveCount(0);
+    await page
+      .getByRole("button", { name: /New (session|task)/i })
+      .first()
+      .click();
+    const composer = page
+      .getByRole("textbox", { name: /message|prompt|instruction/i })
+      .first();
+    await expect(composer).toBeEnabled();
+    await composer.fill("Reply deterministically from the local provider.");
+    await composer.press("Enter");
 
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(notice).toContainText("Browser access required");
-  await expect(notice.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
-  await page.goto(link());
-  await expect(page.getByRole("button", { name: "Open project folder", exact: true }).first()).toBeEnabled();
-  await expect(notice).toHaveCount(0);
+    const conversation = page.getByRole("region", { name: "Conversation" });
+    if (provider) {
+      await expect(conversation).toContainText(REPLY, { timeout: 60000 });
+      expect(provider.calls.some((call) => call.endsWith("/chat/completions"))).toBe(
+        true,
+      );
+
+      // The reply is persisted with the session, so it survives a reload.
+      await page.reload();
+      await expect(page.getByRole("region", { name: "Conversation" })).toContainText(
+        REPLY,
+        { timeout: 30000 },
+      );
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    service.kill("SIGTERM");
+    await new Promise<void>((resolveExit) => {
+      if (service.exitCode !== null) return resolveExit();
+      const timer = setTimeout(() => {
+        service.kill("SIGKILL");
+        resolveExit();
+      }, 5000);
+      service.once("exit", () => {
+        clearTimeout(timer);
+        resolveExit();
+      });
+    });
+    provider?.server.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
 });

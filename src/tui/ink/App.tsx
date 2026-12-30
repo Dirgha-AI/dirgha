@@ -23,10 +23,16 @@ import type { EventStream } from "../../kernel/event-stream.js";
 import { TurnDiffTracker } from "../../diff/last-turn.js";
 import { appendAudit } from "../../audit/writer.js";
 import { maybeCompact } from "../../context/compaction.js";
-import { contextWindowFor, resolveModelAlias } from "../../intelligence/prices.js";
+import { compactionBudgetFor, contextWindowFor, resolveModelAlias } from "../../intelligence/prices.js";
 import { resolveRoleModel } from "../../intelligence/role-models.js";
 import { appendStepCost } from "../../intelligence/cost-ledger.js";
 import { persistModelSwitch } from "../../context/model-switch.js";
+import { buildModelCatalogue } from "../../intelligence/model-catalogue.js";
+import {
+  formatAmbiguousModelError,
+  resolveModelSelection,
+} from "../../intelligence/model-search.js";
+import { readRecentModelsSync, recordRecentModel } from "../../intelligence/recent-models.js";
 import { buildAgentHooksFromConfig } from "../../hooks/config-bridge.js";
 import { enforceMode, composeHooks } from "../../context/mode-enforcement.js";
 import {
@@ -69,7 +75,6 @@ import type { SessionStore, Session } from "../../context/session.js";
 import type { DirghaConfig } from "../../cli/config.js";
 import type { SlashRegistry, SlashContext } from "../../cli/slash.js";
 import type { Mode } from "../../context/mode.js";
-import { PRICES } from "../../intelligence/prices.js";
 import { StatusBar } from "./components/StatusBar.js";
 import { StreamingText } from "./components/StreamingText.js";
 import {
@@ -310,6 +315,7 @@ export function App(props: AppProps): React.JSX.Element {
     persistedModelRef.current = currentModel;
     const s = sessionRef.current;
     if (s) void persistModelSwitch(s, from, currentModel).catch(() => undefined);
+    void recordRecentModel(currentModel).catch(() => undefined);
   }, [currentModel]);
   // Inline key entry: set when a provider throws "X_API_KEY is required"
   // (either at model-pick time or when a turn fires). Cleared on save/cancel.
@@ -959,6 +965,7 @@ export function App(props: AppProps): React.JSX.Element {
 
       if (value === "/exit" || value === "/quit" || value === "/stop") {
         exit();
+        process.exit(0);
         return;
       }
       if (value === "/clear") {
@@ -975,49 +982,33 @@ export function App(props: AppProps): React.JSX.Element {
       if (value.startsWith("/model ")) {
         const rawId = value.slice("/model ".length).trim();
         if (rawId !== "") {
-          // Resolve aliases (e.g. "ring" → "inclusionai/ring-2.6-1t:free")
-          // before matching against the catalogue, mirroring the CLI flag path.
-          const id = resolveModelAlias(rawId);
-          // Exact match first, then suffix fallback — mirrors slash.ts /model handler.
-          const exactMatch = PRICES.find((p) => p.model === id);
-          if (exactMatch) {
-            setCurrentModel(exactMatch.model);
-            const note: TranscriptItem = {
-              kind: "notice",
-              id: randomUUID(),
-              text: `Model set to ${exactMatch.model}`,
-            };
-            setTranscript((prev) => [...prev, note]);
+          // Exact id, alias, or a unique fuzzy/partial id resolves to the
+          // catalogue entry; ambiguous queries list the candidates.
+          const res = resolveModelSelection(rawId, buildModelCatalogue());
+          let notice: string;
+          if (res.kind === "exact" || res.kind === "unique") {
+            setCurrentModel(res.id);
+            notice = `Model set to ${res.id}`;
+          } else if (res.kind === "ambiguous") {
+            notice = formatAmbiguousModelError(rawId, res.candidates, res.total);
           } else {
-            const suffixMatch = PRICES.find((p) => p.model.endsWith("/" + id));
-            if (suffixMatch) {
-              setCurrentModel(suffixMatch.model);
-              const note: TranscriptItem = {
-                kind: "notice",
-                id: randomUUID(),
-                text: `Model set to ${suffixMatch.model}`,
-              };
-              setTranscript((prev) => [...prev, note]);
-            } else if (
+            const id = resolveModelAlias(rawId);
+            if (
               (id.includes("/") || id.includes(":")) &&
               /^[A-Za-z0-9][A-Za-z0-9._:@/-]*$/.test(id)
             ) {
               setCurrentModel(id);
-              const note: TranscriptItem = {
-                kind: "notice",
-                id: randomUUID(),
-                text: `Model set to ${id}\nNote: not in the price catalogue — step costs will be reported as unknown.`,
-              };
-              setTranscript((prev) => [...prev, note]);
+              notice = `Model set to ${id}\nNote: not in the price catalogue — step costs will be reported as unknown.`;
             } else {
-              const note: TranscriptItem = {
-                kind: "notice",
-                id: randomUUID(),
-                text: `Invalid model: ${rawId}. Use /models to see the catalogue.`,
-              };
-              setTranscript((prev) => [...prev, note]);
+              notice = `Invalid model: ${rawId}. Use /models to see the catalogue.`;
             }
           }
+          const note: TranscriptItem = {
+            kind: "notice",
+            id: randomUUID(),
+            text: notice,
+          };
+          setTranscript((prev) => [...prev, note]);
         }
         return;
       }
@@ -1305,13 +1296,13 @@ export function App(props: AppProps): React.JSX.Element {
           : provider;
       const approvalBus = modeApprovalBusRef.current!;
 
-      // Context-aware compaction: trigger at 75 % of the active model's
-      // window. Same machinery as the readline + one-shot paths so the
-      // Ink TUI doesn't 400-overflow on long sessions.
+      // Context-aware compaction: trigger at the active model's window minus
+      // its output-budget reserve. Same machinery as the readline + one-shot
+      // paths so the Ink TUI doesn't 400-overflow on long sessions.
       const compactionTransform = async (msgs: Message[]): Promise<Message[]> =>
         (
           await maybeCompact(msgs, {
-            triggerTokens: Math.floor(contextWindowFor(currentModel) * 0.75),
+            ...compactionBudgetFor(currentModel),
             preserveLastTurns: props.config.compaction?.preserveLastTurns ?? 6,
             summarizer: plannerProvider,
             summaryModel: plannerResolution.model,
@@ -1387,21 +1378,28 @@ export function App(props: AppProps): React.JSX.Element {
         }
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const rawMsg = err instanceof Error ? err.message : String(err);
       // Only match provider-key errors, not errors from deep inside the agent
       // loop that happen to contain a similar pattern. The message must start
-      // with the key name and end with "is required" to qualify.
-      const keyMatch = /^([A-Z][A-Z0-9_]+_API_KEY) is required$/.exec(msg);
+      // with the key name and say "is required" (provider messages continue
+      // with setup instructions, so match the prefix rather than the end).
+      const keyMatch =
+        /^([A-Z][A-Z0-9_]+_API_KEY)(?: or [A-Z][A-Z0-9_]+_API_KEY)? is required\b/.exec(
+          rawMsg,
+        );
       if (keyMatch?.[1]) {
         setPendingKey({
           keyName: keyMatch[1],
           retryInput: lastUserPromptRef.current,
         });
       } else {
+        const { enrichProviderKeyError } = await import(
+          "../../cli/provider-defaults.js"
+        );
         projection.appendLive({
           kind: "error",
           id: randomUUID(),
-          message: msg,
+          message: enrichProviderKeyError(rawMsg),
         });
       }
     } finally {
@@ -1480,22 +1478,17 @@ export function App(props: AppProps): React.JSX.Element {
     })();
   }, [busy, promptQueue, handleSubmit]);
 
-  // Global Esc handler. Priority order:
-  //   1. If an overlay (other than @-file) is open → close it.
+  // Global Esc handler. Focused overlays own Esc themselves so one key event
+  // cannot both clear a picker filter and close its parent overlay. Their
+  // cancel callbacks also preserve model-stage navigation. With no overlay:
+  //   1. If recommendations are visible → dismiss them.
   //   2. If a turn is streaming → abort it (cancels the in-flight LLM
   //      request via the AbortController plumbed through runAgentLoop).
   //   3. If the input box has draft text → clear it.
   //   (step 3 is skipped when vimMode is on — InputBox's own handler
   //    enters NORMAL mode; clearing here would destroy the text.)
-  // Always active so Esc behaves like the user expects regardless of
-  // which surface they're looking at. The atfile overlay handles its
-  // own Esc (cancel completion) so we skip step 1 there.
   useInput((_ch, key) => {
-    if (!key.escape) return;
-    if (overlays.active !== null && overlays.active !== "atfile") {
-      overlays.closeOverlay();
-      return;
-    }
+    if (!key.escape || overlays.active !== null) return;
     // Recommendation cards are the innermost dismissible surface when idle.
     if (!busy && recommendations.length > 0) {
       setRecommendations([]);
@@ -1568,7 +1561,10 @@ export function App(props: AppProps): React.JSX.Element {
           props.providers.forModel(id);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          const m = /^([A-Z][A-Z0-9_]+_API_KEY) is required$/.exec(msg);
+          const m =
+            /^([A-Z][A-Z0-9_]+_API_KEY)(?: or [A-Z][A-Z0-9_]+_API_KEY)? is required\b/.exec(
+              msg,
+            );
           if (m?.[1]) {
             // Open inline key entry instead of a static hint — the user can
             // paste their key right here without leaving the REPL.
@@ -1855,6 +1851,10 @@ export function App(props: AppProps): React.JSX.Element {
     }),
     [models, pickerProvider, pickerOrCompany],
   );
+  const recentModels = React.useMemo(
+    () => (overlays.active === "models" ? readRecentModelsSync() : []),
+    [overlays.active],
+  );
   const onPickModel = React.useCallback(
     (id: string): void => {
       handleModelPick(id);
@@ -2019,19 +2019,22 @@ export function App(props: AppProps): React.JSX.Element {
           )}
           {overlays.active === "models" &&
             pickerStage === "provider" &&
-            (() => {
-              if (providerEntries.length === 0) {
-                // Fall through to flat ModelPicker if no providers (catalogue empty).
-                return null;
-              }
-              return (
-                <ProviderPicker
-                  providers={providerEntries}
-                  onPick={onPickProvider}
-                  onCancel={onCancelProvider}
-                />
-              );
-            })()}
+            (providerEntries.length > 0 ? (
+              <ProviderPicker
+                providers={providerEntries}
+                onPick={onPickProvider}
+                onCancel={onCancelProvider}
+              />
+            ) : (
+              <ModelPicker
+                models={modelPickerModels}
+                current={currentModel}
+                defaultModel={props.config.model}
+                recentModels={recentModels}
+                onPick={onPickModel}
+                onCancel={onCancelProvider}
+              />
+            ))}
           {overlays.active === "models" && pickerStage === "or-company" && (() => {
             // Build company entries from OpenRouter models
             const orModels = models.filter(m => m.provider === "openrouter");
@@ -2088,6 +2091,8 @@ export function App(props: AppProps): React.JSX.Element {
             <ModelPicker
               models={modelPickerModels}
               current={currentModel}
+              defaultModel={props.config.model}
+              recentModels={recentModels}
               onPick={onPickModel}
               onCancel={onCancelModel}
             />
@@ -2516,10 +2521,14 @@ function buildProviderEntries(
 }
 
 function defaultModelCatalogue(): ModelEntry[] {
-  return PRICES.map((p) => ({
-    id: p.model,
-    provider: p.provider,
-    tier: tierFromPrice(p.inputPerM),
+  return buildModelCatalogue().map((m) => ({
+    id: m.id,
+    provider: m.provider,
+    label: m.label,
+    tier: tierFromPrice(m.inputPerM),
+    inputPerM: m.inputPerM,
+    outputPerM: m.outputPerM,
+    free: m.free,
   }));
 }
 

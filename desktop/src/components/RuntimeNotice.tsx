@@ -60,7 +60,9 @@ export function RuntimeNotice({
             <RotateCw size={14} />
             {browserHost || runtime.serverInfo?.serviceInfo?.shutdownScope === "connection"
               ? t("runtime.reconnect", "Reconnect")
-              : t("runtime.restart", "Restart service")}
+              : code === "STARTUP_TIMEOUT"
+                ? t("runtime.retry", "Retry")
+                : t("runtime.restart", "Restart service")}
           </button>
         ) : null}
       </div>

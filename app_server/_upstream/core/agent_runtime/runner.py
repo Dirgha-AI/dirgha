@@ -274,6 +274,11 @@ class AgentRunSpec:
     # ``ask`` is resolved by ``approval_callback`` if provided, else denied.
     permission_checker: Any | None = None
     approval_callback: Any | None = None
+    # Application-owned gate seam. Called after PreToolUse rewrites arguments
+    # and before the permission engine: ``(tool_name, arguments, call_id=...)``
+    # returns the gate record (or an awaitable of it). ``None`` keeps the
+    # CLI/TUI behaviour with no gate verdict or receipt.
+    gate_checker: Any | None = None
     # External-command hook seams (C3). Optional async callables invoked around
     # each tool call, mirroring ``permission_checker``:
     #   ``pre_tool_hook(tool_name, arguments)`` -> outcome with ``.block`` /
@@ -1501,6 +1506,23 @@ class AgentRunner:
         tool_call: ToolCallRequest,
         external_lookup_counts: dict[str, int],
     ) -> tuple[Any, ToolEvent, BaseException | None]:
+        pre_contexts: list[str] = []
+        gate: dict[str, Any] | None = None
+        approval_status = "not_requested"
+
+        async def finish(
+            result: Any,
+            event: ToolEvent,
+            error: BaseException | None,
+        ) -> tuple[Any, ToolEvent, BaseException | None]:
+            result, event, error = await self._finish_tool(
+                spec, tool_call, result, event, error, pre_contexts
+            )
+            if gate is not None:
+                event["gate"] = gate
+                event["approval"] = approval_status
+            return result, event, error
+
         allowed = spec.allowed_tool_names()
         if allowed is not None and tool_call.name not in allowed:
             visible = [
@@ -1511,6 +1533,7 @@ class AgentRunner:
                 ToolRegistry._schema_name(schema)
                 for schema in spec.tools.get_definitions()
             }
+            gate = await self._evaluate_gate(spec, tool_call)
             if tool_call.name not in registered:
                 # A misspelled name is not a policy decision. Answer it as the
                 # registry does, but offer only the tools this turn may call.
@@ -1518,13 +1541,17 @@ class AgentRunner:
                     f"Error: {build_miss_message(tool_call.name, visible)} "
                     f"Available: {available}"
                 )
+                event: ToolEvent = {
+                    "name": tool_call.name,
+                    "status": "error",
+                    "detail": message.split(": ", 1)[-1][:120],
+                }
+                if gate is not None:
+                    event["gate"] = gate
+                    event["approval"] = "not_requested"
                 return (
                     message + ERROR_HINT,
-                    {
-                        "name": tool_call.name,
-                        "status": "error",
-                        "detail": message.split(": ", 1)[-1][:120],
-                    },
+                    event,
                     RuntimeError(message) if spec.fail_on_tool_error else None,
                 )
             # A Skill, the Goal runtime and a preset or sub-agent definition
@@ -1535,26 +1562,32 @@ class AgentRunner:
                 "an active Skill, Goal or agent definition limits its tools. "
                 f"Available: {available}"
             )
-            return (
-                message + ERROR_HINT,
-                {
-                    "name": tool_call.name,
-                    "status": "denied",
-                    "detail": "not available in this turn",
-                },
-                None,
-            )
+            event = {
+                "name": tool_call.name,
+                "status": "denied",
+                "detail": "not available in this turn",
+                "refused": True,
+            }
+            if gate is not None:
+                event["gate"] = gate
+                event["approval"] = "not_requested"
+            return message + ERROR_HINT, event, None
         lookup_error = repeated_external_lookup_error(
             tool_call.name,
             tool_call.arguments,
             external_lookup_counts,
         )
         if lookup_error:
+            gate = await self._evaluate_gate(spec, tool_call)
             event = {
                 "name": tool_call.name,
                 "status": "error",
                 "detail": "repeated external lookup blocked",
+                "refused": True,
             }
+            if gate is not None:
+                event["gate"] = gate
+                event["approval"] = "not_requested"
             if spec.fail_on_tool_error:
                 return lookup_error + ERROR_HINT, event, RuntimeError(lookup_error)
             return lookup_error + ERROR_HINT, event, None
@@ -1562,7 +1595,6 @@ class AgentRunner:
         # PreToolUse hook (C3). Fires before the permission gate — it may block
         # the call (errors-as-data, tool never runs), rewrite its arguments, or
         # attach context the model reads with the result.
-        pre_contexts: list[str] = []
         if spec.pre_tool_hook is not None:
             pre = await self._call_tool_hook(
                 spec.pre_tool_hook, tool_call.name, tool_call.arguments
@@ -1570,11 +1602,16 @@ class AgentRunner:
             if pre is not None:
                 if getattr(pre, "block", False):
                     reason = getattr(pre, "block_reason", None) or "blocked by hook"
+                    gate = await self._evaluate_gate(spec, tool_call)
                     event = {
                         "name": tool_call.name,
                         "status": "denied",
                         "detail": reason.replace("\n", " ").strip()[:120],
+                        "refused": True,
                     }
+                    if gate is not None:
+                        event["gate"] = gate
+                        event["approval"] = "not_requested"
                     return (
                         f"Error: blocked by PreToolUse hook: {reason}" + ERROR_HINT,
                         event,
@@ -1585,17 +1622,58 @@ class AgentRunner:
                     tool_call.arguments = updated
                 pre_contexts = list(getattr(pre, "additional_contexts", None) or [])
 
+        # The gate evaluates the final arguments (after any PreToolUse rewrite)
+        # and before the permission engine. A denial or an unreachable kernel
+        # refuses the call fail-closed; the gate record travels with the event
+        # so the step carries its verdict and receipt.
+        gate = await self._evaluate_gate(spec, tool_call)
+        if gate is not None and not gate.get("allowed"):
+            decision = gate.get("decision")
+            reason = str(gate.get("reason") or "gate denied")
+            if decision == "deny":
+                refusal_reason = f"gate denied: {reason}"
+            elif decision == "escalate":
+                refusal_reason = f"gate escalated: {reason}"
+            elif decision == "kernel_unavailable":
+                refusal_reason = f"gate unavailable: {reason}"
+            else:
+                refusal_reason = f"gate check failed: {reason}"
+            event = {
+                "name": tool_call.name,
+                "status": (
+                    "error"
+                    if decision in ("kernel_unavailable", "gate_check_failed")
+                    else "denied"
+                ),
+                "detail": reason.replace("\n", " ").strip()[:120],
+                "gate": gate,
+                "approval": "not_requested",
+                "refused": True,
+            }
+            result = self._compose_hook_context(
+                f"Error: permission denied: {refusal_reason}" + ERROR_HINT,
+                pre_contexts,
+                event,
+            )
+            return result, event, None
+
         # Permission gate (P1 security base). Denials and unresolved asks
         # become errors-as-data results the model can read and react to,
         # never exceptions — a blocked tool must not abort the run.
-        refusal = await self._check_permission(spec, tool_call)
+        refusal, approval_status = await self._check_permission(
+            spec, tool_call, gate=gate
+        )
         if refusal is not None:
             event = {
                 "name": tool_call.name,
                 # A check that broke is a fault to see, not a decision.
                 "status": "error" if refusal.errored else "denied",
                 "detail": refusal.reason.replace("\n", " ").strip()[:120],
+                "approval": approval_status,
+                "refused": True,
             }
+            if gate is not None:
+                event["gate"] = gate
             result = self._compose_hook_context(
                 f"Error: permission denied: {refusal.reason}" + ERROR_HINT,
                 pre_contexts,
@@ -1617,7 +1695,10 @@ class AgentRunner:
                 "name": tool_call.name,
                 "status": "error",
                 "detail": prep_error.split(": ", 1)[-1][:120],
+                "approval": approval_status,
             }
+            if gate is not None:
+                event["gate"] = gate
             # Tool never ran (bad args) — surface pre-hook context, no PostToolUse.
             return (
                 self._compose_hook_context(
@@ -1662,9 +1743,7 @@ class AgentRunner:
                         "status": "timeout",
                         "detail": f"exceeded declared budget of {timeout_s:g}s",
                     }
-                    return await self._finish_tool(
-                        spec,
-                        tool_call,
+                    return await finish(
                         ToolResult(
                             message + ERROR_HINT,
                             is_error=True,
@@ -1675,7 +1754,6 @@ class AgentRunner:
                         ),
                         event,
                         None,
-                        pre_contexts,
                     )
             elif tool is not None:
                 result = await tool.execute(**params)
@@ -1690,13 +1768,10 @@ class AgentRunner:
                 "detail": str(exc),
             }
             message = f"Error: {type(exc).__name__}: {exc}"
-            return await self._finish_tool(
-                spec,
-                tool_call,
+            return await finish(
                 message,
                 event,
                 exc if spec.fail_on_tool_error else None,
-                pre_contexts,
             )
 
         if isinstance(result, str) and result.startswith("Error"):
@@ -1705,13 +1780,10 @@ class AgentRunner:
                 "status": "error",
                 "detail": result.replace("\n", " ").strip()[:120],
             }
-            return await self._finish_tool(
-                spec,
-                tool_call,
+            return await finish(
                 result + ERROR_HINT,
                 event,
                 RuntimeError(result) if spec.fail_on_tool_error else None,
-                pre_contexts,
             )
 
         if isinstance(result, ToolResult) and result.is_error:
@@ -1721,13 +1793,10 @@ class AgentRunner:
                 "status": "error",
                 "detail": detail,
             }
-            return await self._finish_tool(
-                spec,
-                tool_call,
+            return await finish(
                 result,
                 event,
                 RuntimeError(str(result)) if spec.fail_on_tool_error else None,
-                pre_contexts,
             )
 
         detail = "" if result is None else str(result)
@@ -1737,9 +1806,7 @@ class AgentRunner:
         elif len(detail) > 120:
             detail = detail[:120] + "..."
         event = {"name": tool_call.name, "status": "ok", "detail": detail}
-        return await self._finish_tool(
-            spec, tool_call, result, event, None, pre_contexts
-        )
+        return await finish(result, event, None)
 
     async def _finish_tool(
         self,
@@ -1831,21 +1898,89 @@ class AgentRunner:
     def _decision_value(decision: Any) -> str:
         return getattr(decision, "value", decision)
 
+    @staticmethod
+    def _gate_failure(reason: str) -> dict[str, Any]:
+        return {
+            "allowed": False,
+            "decision": "gate_check_failed",
+            "label": "UNMEASURABLE",
+            "reason": reason,
+            "ruleId": None,
+            "verdict": None,
+            "actionDigest": None,
+            "gateActionDigest": None,
+            "receipt": None,
+            "receiptHash": None,
+            "auditEntry": None,
+            "chainValid": False,
+            "kernel": "dirgha-native-host",
+            "safetyClass": None,
+            "error": {"code": "gate_check_failed", "message": reason},
+        }
+
+    async def _evaluate_gate(
+        self,
+        spec: AgentRunSpec,
+        tool_call: ToolCallRequest,
+    ) -> dict[str, Any] | None:
+        """Run the application gate for one call; fail closed on any fault."""
+        checker = spec.gate_checker
+        if checker is None:
+            return None
+        try:
+            outcome = checker(
+                tool_call.name, tool_call.arguments, call_id=tool_call.id
+            )
+            if inspect.isawaitable(outcome):
+                outcome = await outcome
+        except Exception as exc:  # noqa: BLE001 - gate boundary fails closed
+            logger.exception("gate_checker failed for {}; denying by default", tool_call.name)
+            return self._gate_failure(
+                f"gate check failed: {type(exc).__name__}: {exc}"
+            )
+        if not isinstance(outcome, dict) or "allowed" not in outcome:
+            return self._gate_failure("gate returned a malformed result")
+        if outcome.get("allowed") is True and (
+            outcome.get("decision") != "allow"
+            or not isinstance(outcome.get("receipt"), dict)
+        ):
+            return self._gate_failure("gate returned an incomplete allow result")
+        return outcome
+
+    @staticmethod
+    def _approval_accepts_gate(approver: Any) -> bool:
+        try:
+            signature = inspect.signature(approver)
+        except (TypeError, ValueError):
+            return False
+        for parameter in signature.parameters.values():
+            if parameter.kind is inspect.Parameter.VAR_KEYWORD:
+                return True
+            if parameter.name == "gate" and parameter.kind in (
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.KEYWORD_ONLY,
+            ):
+                return True
+        return False
+
     async def _check_permission(
         self,
         spec: AgentRunSpec,
         tool_call: ToolCallRequest,
-    ) -> _Refusal | None:
-        """Return why the call may not run, or ``None`` if it is permitted.
+        *,
+        gate: dict[str, Any] | None = None,
+    ) -> tuple[_Refusal | None, str]:
+        """Return why the call may not run and what the approval layer said.
 
-        ``allow`` → ``None``. ``deny`` → its reason. ``ask`` → resolved via
-        ``approval_callback`` (approved → ``None``, rejected → reason);
-        with no approval callback (headless runs) an ``ask`` is denied with
-        an explanatory reason, so autonomy never silently escalates.
+        ``allow`` → ``(None, "not_requested")``. ``deny`` → its reason. ``ask``
+        → resolved via ``approval_callback`` (approved → ``(None, "approved")``,
+        rejected → reason); with no approval callback (headless runs) an
+        ``ask`` is denied with an explanatory reason, so autonomy never
+        silently escalates.
         """
         checker = spec.permission_checker
         if checker is None:
-            return None
+            return None, "not_requested"
         try:
             outcome = checker(tool_call.name, tool_call.arguments)
             if inspect.isawaitable(outcome):
@@ -1856,13 +1991,16 @@ class AgentRunner:
                 "permission_checker failed for {}; denying by default",
                 tool_call.name,
             )
-            return _Refusal("permission check errored (fail-closed)", errored=True)
+            return (
+                _Refusal("permission check errored (fail-closed)", errored=True),
+                "refused",
+            )
 
         value = self._decision_value(decision)
         if value == "allow":
-            return None
+            return None, "not_requested"
         if value == "deny":
-            return _Refusal(reason or "denied by policy")
+            return _Refusal(reason or "denied by policy"), "not_requested"
 
         # ask — a PermissionRequest hook may resolve it before the human is
         # prompted: a hook "deny" blocks, "allow" permits, no verdict falls
@@ -1873,30 +2011,49 @@ class AgentRunner:
             )
             if verdict is not None:
                 if getattr(verdict, "decision", None) == "deny":
-                    return _Refusal(
-                        getattr(verdict, "message", None) or reason or "denied by hook"
+                    return (
+                        _Refusal(
+                            getattr(verdict, "message", None)
+                            or reason
+                            or "denied by hook"
+                        ),
+                        "refused",
                     )
                 if getattr(verdict, "decision", None) == "allow":
-                    return None
+                    return None, "approved"
 
         approver = spec.approval_callback
         if approver is None:
-            return _Refusal(
-                (reason or "requires confirmation")
-                + " — no approver attached (non-interactive run), so this "
-                "action is blocked. Choose a path/command inside the allowed "
-                "workspace, or ask the user to approve it."
+            return (
+                _Refusal(
+                    (reason or "requires confirmation")
+                    + " — no approver attached (non-interactive run), so this "
+                    "action is blocked. Choose a path/command inside the allowed "
+                    "workspace, or ask the user to approve it."
+                ),
+                "refused",
             )
         try:
-            approved = approver(tool_call.name, tool_call.arguments, reason)
+            if gate is not None and self._approval_accepts_gate(approver):
+                approved = approver(
+                    tool_call.name, tool_call.arguments, reason, gate=gate
+                )
+            else:
+                approved = approver(tool_call.name, tool_call.arguments, reason)
             if inspect.isawaitable(approved):
                 approved = await approved
         except Exception:
             logger.exception("approval_callback failed for {}", tool_call.name)
-            return _Refusal("approval request errored (fail-closed)", errored=True)
+            return (
+                _Refusal("approval request errored (fail-closed)", errored=True),
+                "refused",
+            )
         if approved:
-            return None
-        return _Refusal(f"user rejected: {reason or 'action not approved'}")
+            return None, "approved"
+        return (
+            _Refusal(f"user rejected: {reason or 'action not approved'}"),
+            "refused",
+        )
 
     async def _emit_checkpoint(
         self,

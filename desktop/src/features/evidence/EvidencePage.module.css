@@ -15,7 +15,7 @@
   align-items: center;
   gap: 7px;
   padding: 0 12px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-xs);
   background: var(--surface-raised);
   color: var(--text-secondary);
@@ -73,7 +73,7 @@
   min-height: 88px;
   padding: 11px 12px;
   resize: vertical;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-sm);
   outline: none;
   background: var(--surface-code);

@@ -1,5 +1,7 @@
 # Dirgha Lab developer guide
 
+<!-- evidence: scripts/__tests__/lab-sdk-surface.test.mjs -->
+
 This guide is the entry point for working on the Dirgha Lab foundation: the
 offline contracts, compiler, simulator, drivers, operations stores, evidence,
 SDK and CLI that live under `packages/lab-*`.

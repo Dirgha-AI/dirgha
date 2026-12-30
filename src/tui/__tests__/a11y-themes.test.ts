@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import * as React from "react";
+import { renderToString } from "ink";
 import {
   PALETTES,
   effectiveThemeName,
@@ -21,6 +23,8 @@ import { parseFlags } from "../../cli/flags.js";
 import { loadConfig } from "../../cli/config.js";
 import { CLI_HELP } from "../../cli/help-text.js";
 import type { AgentEvent } from "../../kernel/types.js";
+import { ThemeProvider } from "../ink/theme-context.js";
+import { ProviderPicker } from "../ink/components/ProviderPicker.js";
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const NEW_THEMES = [
@@ -89,6 +93,58 @@ describe("accessibility themes", () => {
       for (const [label, colour] of semanticColours(name)) {
         expect(contrastRatio(colour, bg), `${name} ${label}`).toBeGreaterThanOrEqual(7);
       }
+    }
+  });
+
+  it("keeps secondary text aliases at WCAG AA on every selectable primary surface", () => {
+    const selectable = Object.entries(PALETTES);
+    expect(selectable).toHaveLength(29);
+
+    // Declared-color geometry only. Terminal background calibration and Ink's
+    // dimColor rendering are deliberately outside this test's claim.
+    for (const [name, palette] of selectable) {
+      const background = palette.background.primary;
+      for (const [role, foreground] of [
+        ["text.secondary", palette.text.secondary],
+        ["textMuted alias", palette.textMuted],
+      ] as const) {
+        expect(
+          contrastRatio(foreground, background),
+          `${name} ${role} on background.primary`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("renders provider control help with every selectable theme", () => {
+    const entries = Object.keys(PALETTES);
+    expect(entries).toHaveLength(29);
+
+    for (const name of entries) {
+      const frame = stripAnsi(renderToString(
+        React.createElement(
+          ThemeProvider,
+          { activeTheme: name },
+          React.createElement(ProviderPicker, {
+            providers: [{
+              id: "mock",
+              label: "Mock provider",
+              modelCount: 2,
+              hasKey: true,
+              blurb: "Secondary description",
+            }],
+            onPick: () => {},
+            onCancel: () => {},
+          }),
+        ),
+      ));
+      expect(frame, `${name} provider content`).toContain("Mock provider");
+      expect(frame, `${name} secondary description`).toContain("Secondary description");
+      expect(frame, `${name} model count`).toContain("2 models");
+      expect(frame, `${name} navigation help`).toContain("nav");
+      expect(frame, `${name} model-stage help`).toContain("models");
+      expect(frame, `${name} filter help`).toContain("filter");
+      expect(frame, `${name} escape help`).toContain("cancel");
     }
   });
 

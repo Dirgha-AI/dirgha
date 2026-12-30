@@ -1,0 +1,32 @@
+# Dirgha Science workflow metadata export (deterministic)
+# dirgha-metadata: {"container":{"digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","image":"quay.io/dirgha/variant-call"},"environment":{"fingerprint":"sha256:eb4547fcea3d1e6117582279cc18403fb163e6431b3ca509ada5db8f4ccd47ea","lockfile":{"path":"requirements.lock","sha256":"5555555555555555555555555555555555555555555555555555555555555555"},"node_version":"18.19.0","python_version":"3.12.2"},"format":"snakemake","git":{"commit":"9c8b7a6d5e4f30211203f4e5d6c7b8a9f0e1d2c3"},"inputs":[{"path":"samples/S1.fastq.gz","sha256":"6666666666666666666666666666666666666666666666666666666666666666"}],"label":"recorded","outputs":[{"path":"results/variants.vcf","sha256":"7777777777777777777777777777777777777777777777777777777777777777"}],"parameters":{"caller":"deepvariant-lite","min_depth":20},"reexecution":null,"schema":"dirgha.science.workflow-metadata.v1","workflow":{"name":"variant-call","steps":["qc","align","call"],"version":"0.9.2"}}
+rule all:
+    input:
+        "results/variants.vcf"
+
+rule qc:
+    container: "docker://quay.io/dirgha/variant-call@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    input:
+        "samples/S1.fastq.gz"
+    output:
+        "outputs/qc.done"
+    shell:
+        "true"
+
+rule align:
+    container: "docker://quay.io/dirgha/variant-call@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    input:
+        "samples/S1.fastq.gz"
+    output:
+        "outputs/align.done"
+    shell:
+        "true"
+
+rule call:
+    container: "docker://quay.io/dirgha/variant-call@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    input:
+        "samples/S1.fastq.gz"
+    output:
+        "outputs/call.done"
+    shell:
+        "true"

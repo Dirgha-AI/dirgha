@@ -82,7 +82,7 @@
 }
 
 .tabs button[data-active="true"] {
-  border-color: var(--border-subtle);
+  border-color: var(--border-emphasis);
   background: var(--surface-raised);
   color: var(--text-primary);
   font-weight: var(--weight-medium);
@@ -261,7 +261,7 @@
   justify-content: center;
   gap: 6px;
   padding: 0 11px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-xs);
   background: var(--surface-raised);
   color: var(--text-secondary);
@@ -296,7 +296,7 @@
 .search input {
   min-height: 32px;
   padding: 0 10px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-emphasis);
   border-radius: var(--radius-xs);
   background: var(--surface-raised);
   color: var(--text-primary);

@@ -1,7 +1,13 @@
-# Stacked pull requests, guided review, and bounded autofix
+# Stacked pull requests, guided review, bounded autofix and ship
 
-The `dirgha pr` command and `src/pr/` module add three related primitives on
-top of the injectable git/forge helpers in `src/git/`.
+<!-- evidence: src/pr/__tests__/review.test.ts -->
+
+The `dirgha pr` command and `src/pr/` module add the pull-request loop on top
+of the injectable git/forge helpers in `src/git/`: stacked pull requests,
+guided review, a bounded autofix loop, a one-command ship flow and a
+deterministic review comment. Every command that changes a remote or the
+working tree is **dry-run by default**: it prints the exact argv and writes
+nothing until `--apply` (or `--post`) is passed.
 
 ## Stacked pull requests
 
@@ -33,6 +39,8 @@ dirgha pr stack restack --apply    # perform rebases
 dirgha pr review --base=main --step
 dirgha pr review --diff=change.diff --annotations=findings.json \
   --out=review.json --md=review.md
+dirgha pr review --base=main --annotations=findings.json --post --pr=42
+dirgha pr review --base=main --annotations=findings.json --post --pr=42 --dry-run
 ```
 
 `pr review` collects the three-dot diff (`base...head`) or reads `--diff`,
@@ -48,26 +56,206 @@ is printed to stdout with `--json` / default text output. Invalid categories,
 severities, confidence outside `[0, 1]`, missing files, or non-positive lines
 fail closed with an explicit error.
 
-## Bounded autofix (library surface)
+`--post` posts the rendered Markdown as a pull-request comment through
+`gh pr comment <n> --body-file <file>`. The PR number comes from `--pr=<n>` or,
+when omitted, from `gh pr view --json number` on the current branch. Add
+`--dry-run` to print the command without posting. With `--json`, the output is
+`{ "artifact": ..., "post": ... }` so the artifact keeps its own shape.
 
-`src/pr/autofix.ts` exports `runAutofixLoop`:
+## Model-backed bug finder
 
-- `FixProposer` is the injectable model adapter. It receives a finding and
-  returns a `{ findingId, patch }` proposal (or `null`). Tests use a fake.
-- Every proposal is rendered as a diff (`formatProposalDiff`) and passed to
-  the injected `approve` gate. Nothing is written unless `approve` returns
-  true.
-- Accepted patches are applied with `git apply --check` then `git apply` via
-  the injected `CommandRunner` (or a custom `PatchApplier`). The loop never
-  commits, pushes, or runs network operations.
-- Attempts are bounded per finding (`maxAttempts`, default 3). Each outcome
-  records its status (`fixed`, `bounded`, `rejected`, `no-proposal`,
-  `failed`), attempts, and proposals. A re-review runs after every accepted
-  write and decides whether the finding disappeared.
+`--model=<m>` on `pr review` is the separate model review adapter
+(`src/pr/review-adapter.ts`), which requires `DIRGHA_REVIEW_BASE_URL` (or
+`OPENAI_BASE_URL`) and `DIRGHA_REVIEW_MODEL`. The provider-registry bug
+finder below uses `--bug-finder=<provider/model>`.
 
-### Not wired yet
+```bash
+dirgha pr review --base=main --bug-finder=<provider/model> --json
+dirgha pr review --diff=change.diff --bug-finder=<provider/model> --max-findings=10 \
+  --out=review.json --md=review.md
+dirgha pr review --diff=change.diff --bug-finder=<provider/model> --dry-run
+```
 
-There is no CLI subcommand for autofix and no built-in model adapter: the
-loop is a library surface whose proposer must be supplied by the caller. The
-guided-review CLI accepts annotations from a file or interactive `--step`
-prompts rather than hosting an LLM review session.
+`--bug-finder=<provider/model>` sends the diff to a model through the same
+provider registry `pr autofix` uses and adds its findings to the review
+artifact with `source: "model"`. The model is asked for a JSON array of
+`{file, line, category, severity, confidence, message}` objects; fenced or
+bare JSON and an object with a `findings` array are accepted. A finding that
+names a file outside the diff, a non-positive line, an unknown category or
+severity, or a duplicate is dropped with a reason instead of being coerced; a
+missing confidence defaults to 0.5 and out-of-range values are clamped to
+`[0, 1]`. `--max-findings=<n>` caps how many model findings are kept
+(default 20), and diffs longer than 60 000 characters are truncated with a
+note in the prompt and `truncated: true` in the summary.
+
+Model findings are never applied, committed or posted on their own: they join
+hand-written annotations in the same artifact, keep their `source` in the
+Markdown (`· source: model`), and go through the same validation. With
+`--json` the output is `{ "artifact": ..., "modelReview": { "model",
+"findings", "dropped", "truncated" } }` (plus `post` when `--post` is
+used). `--bug-finder --dry-run` prints the system and user prompt without calling
+the model; `--dry-run --json` returns the same prompt as JSON. With
+`--post` as well, the prompt goes to stderr and the post dry run still
+prints its placeholder command. A bare `--bug-finder` or `--max-findings` flag
+(no value) and an empty `--bug-finder=` exit 1 with an explicit error. A model
+call that fails exits 1 with the provider error and writes no artifact.
+
+## Security review
+
+```bash
+dirgha pr review --base=main --security --json
+dirgha pr review --diff=change.diff --security --out=review.json --md=review.md
+dirgha pr review --diff=change.diff --security-external --json
+```
+
+`--security` runs the built-in secret scanner over every added line in the
+diff and maps each hit to its new-file line number. Findings join the review
+artifact with `category: "security"`, `source: "security"` and the scanner's
+redacted match. Every patch line in the artifact (added, context and deleted)
+is passed through the same redaction, and `--step` prints the redacted patch,
+so the raw secret is never written to the artifact, Markdown, JSON or step
+output. Deleted lines, context lines, deleted files and binary files are not
+scanned for findings. Error-level rules become `high` severity and warnings become
+`medium`, with confidence 0.9.
+
+`--security-external` (alone or with `--security`) also runs the local
+external scanners (gitleaks, semgrep, trivy — the built-in directory scanner
+is left out because the diff pass already covers it) over the working
+directory and keeps only findings whose file is in the diff: a finding on an
+added line keeps its line, one on another line of a changed file is attached
+to the first added line with a warning, and findings outside the diff are
+dropped and summarized in one warning. A scanner that is not installed is reported as skipped, and a
+scanner that fails is reported as failed — neither fails the review. External
+findings use confidence 0.8 and carry `[scanner:ruleId]` in the message.
+
+With `--json` the output adds `securityReview: { "builtin": { "findings",
+"scannedFiles", "scannedLines" }, "external"?: { "requested", "completed",
+"skipped", "failed", "findings", "warnings" } }`. Without `--json` a
+one-line summary goes to stderr (including failed scanners and the warning
+count) followed by each external warning, and the Markdown review goes to
+stdout. `--security` and `--security-external` are switches: `--security=true`
+is accepted, any other `=` value exits 1.
+
+## Issue to PR
+
+```bash
+dirgha pr from-issue 42
+dirgha pr from-issue 42 --base=develop --branch=feat/issue-42 --json
+dirgha pr from-issue 42 --apply
+dirgha pr from-issue --issue-file=issue.json --json
+```
+
+`pr from-issue <n>` reads the issue with
+`gh issue view <n> --json number,title,body,labels,url,author,state` (or from
+a saved JSON file with `--issue-file=<file>`) and drafts a branch name
+(`issue/<n>-<slug>`, lowercase letters, digits and single dashes, slug capped
+at 40 characters), a PR title (the issue title, capped at 120 characters) and
+a PR body with a summary, the issue context (capped at 4,000 characters),
+labels, the issue URL and a final `Closes #<n>` line. `--base` sets the base
+branch (default `main`); `--branch` overrides the drafted branch name and is
+validated (letters, digits, `.`, `_`, `/`, no leading dash, no `..`, no
+trailing slash).
+
+Dry run is the default: nothing is created and the plan prints the branch,
+title, body and the commands that would run. `--apply` creates the branch
+with `git switch -c` after checking that it does not already exist, then
+prints the next steps (`git commit`, `dirgha pr open --base=<base> --apply`,
+`dirgha pr review --base=<base> --security --post`). `--dry-run` wins over
+`--apply`; `--apply=true` is accepted and any other `=` value exits 1. A
+valueless `--branch`, `--base` or `--issue-file`, or passing both an issue
+number and `--issue-file`, exits 1. With `--json` the output is `{ issue, draft, applied,
+branchCreated? }` where `draft` carries `branch`, `base`, `title`, `body`,
+`commitMessage` and `nextSteps`. A missing or non-positive issue number, a
+`gh` failure, invalid issue JSON, an invalid branch name or an existing
+branch exits 1 with an explicit error.
+## Open a pull request
+
+```bash
+dirgha pr open --base=main
+dirgha pr open --base=main --title="feat: add the thing" --summary="- one
+- two" --json
+dirgha pr open --base=main --apply
+```
+
+`pr open` reads the branch's commits ahead of `--base` and its diffstat,
+renders a reviewable title and body (`draftPullRequest`), and prints the
+`gh pr create` argv. Dry run is the default; `--apply` runs `gh pr create`
+through the injectable forge runner and prints the new URL. A detached HEAD,
+a branch equal to the base, or a branch with no commits ahead fails closed.
+
+## Bounded autofix
+
+```bash
+dirgha pr autofix --from=review.json                 # preview proposals
+dirgha pr autofix --base=main --annotations=findings.json --model=deepseek/deepseek-v4.1-flash-1214
+dirgha pr autofix --from=review.json --apply --yes   # apply approved patches
+dirgha pr autofix --from=review.json --apply         # interactive y/N per proposal
+```
+
+`pr autofix` wires `runAutofixLoop` (`src/pr/autofix.ts`) to the CLI with a
+model-backed proposer and re-review (`src/pr/autofix-model.ts`):
+
+- The proposer sends the finding and the current file content to the model
+  and accepts only a parseable unified diff (fenced ```diff block or a raw
+  diff). A reply with no diff is `no-proposal`, never a guessed patch.
+- Every proposal is shown (`formatProposalDiff`) and must be approved before
+  anything is written: `--yes` pre-approves, an interactive terminal prompts
+  `y/N` per proposal, and a non-interactive run without `--yes` writes
+  nothing.
+- An approved patch is applied with `git apply --check` then `git apply`. The
+  loop never commits, never pushes and never touches the network.
+- After every accepted patch the model re-reviews the finding against the
+  updated file. The finding is dropped only on an explicit resolved verdict
+  (`{"resolved": true}`, or a bare `RESOLVED`); an unresolved or unparseable
+  reply keeps it.
+- Attempts are bounded per finding (`--max-attempts`, default 3). The report
+  (`--json` or `--out=<file>`) records each outcome as `fixed`, `bounded`,
+  `rejected`, `no-proposal` or `failed`.
+- Preview is the default: proposals are generated and printed and no patch
+  is applied. `--apply` is required to apply a patch; `--dry-run` always wins
+  over `--apply` (in `pr open`, `pr autofix` and `pr ship`). The JSON report
+  is still written when `--out=<file>` is given.
+
+## Ship: push -> open -> review -> post
+
+```bash
+dirgha pr ship --base=main                 # dry-run plan
+dirgha pr ship --base=main --apply         # perform the steps
+dirgha pr ship --base=main --no-post       # skip the review comment
+```
+
+`pr ship` (`src/pr/ship.ts`) runs the pull-request loop in order:
+
+1. **push** — `git push -u origin <branch>` (never force-pushes).
+2. **open** — `gh pr create` unless an open PR already exists for the branch
+   (looked up with `gh pr list --head <branch> --state open`).
+3. **review** — collects the three-dot diff and builds the deterministic
+   review artifact (annotations from `--annotations=<file>`).
+4. **post** — posts the rendered review as a PR comment.
+
+Dry run is the default: the plan lists every step with its status and exact
+argv, and nothing is pushed, opened or posted. `--apply` performs the steps
+and stops on the first failure. The loop never commits and never merges.
+In dry run a failed `gh` lookup (for example on a machine without `gh`) is
+reported in the step detail instead of aborting the plan.
+
+## Verification
+
+```bash
+npx vitest run --config vitest.offline.config.ts \
+  src/pr/__tests__/autofix.test.ts \
+  src/pr/__tests__/autofix-model.test.ts \
+  src/pr/__tests__/forge.test.ts \
+  src/pr/__tests__/ship.test.ts \
+  src/pr/__tests__/stack.test.ts \
+  src/pr/__tests__/review.test.ts \
+  src/pr/__tests__/model-review.test.ts \
+  src/pr/__tests__/issue.test.ts \
+  src/pr/__tests__/security-review.test.ts \
+  src/cli/subcommands/__tests__/pr.test.ts \
+  src/cli/subcommands/__tests__/pr-model.test.ts \
+  src/cli/subcommands/__tests__/pr-issue.test.ts \
+  src/cli/subcommands/__tests__/pr-security.test.ts
+npx tsc --noEmit -p tsconfig.json
+npm run lint
+```

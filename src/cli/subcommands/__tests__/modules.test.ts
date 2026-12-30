@@ -73,7 +73,7 @@ describe("dirgha modules subcommand", () => {
   it("manifest has unique ids, Dirgha names and honest version/source pairs", () => {
     const manifest = loadModulesManifest();
     expect(manifest.schema).toBe("dirgha.modules.v1");
-    expect(manifest.modules.length).toBe(12);
+    expect(manifest.modules.length).toBe(13);
     const ids = manifest.modules.map((m) => m.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const mod of manifest.modules) {
@@ -87,7 +87,9 @@ describe("dirgha modules subcommand", () => {
       }
     }
     expect(manifest.modules.find((m) => m.id === "dirgha")?.version).toBe(PACKAGE_VERSION);
-    expect(manifest.modules.find((m) => m.id === "witness")?.version).toBeNull();
+    expect(manifest.modules.find((m) => m.id === "jobs")?.version).toBe(PACKAGE_VERSION);
+    expect(manifest.modules.find((m) => m.id === "witness")?.version).toBe("0.1.0");
+    expect(manifest.modules.find((m) => m.id === "witness")?.source).toContain("Hetu");
   });
 
   it("help exits 0 and names the manifest command", async () => {
@@ -110,7 +112,9 @@ describe("dirgha modules subcommand", () => {
     expect(text).toContain("Dirgha Guard (Lokahi)");
     expect(text).toContain("Dirgha Computer Use (Savvy)");
     expect(text).toContain(PACKAGE_VERSION);
-    expect(text).toContain("unknown");
+    expect(text).toContain("1.3.3");
+    expect(text).toContain("0.3.0");
+    expect(text).toContain("not checked");
     expect(text).toContain("built-in");
     expect(text).toContain("separate");
   });
@@ -126,7 +130,7 @@ describe("dirgha modules subcommand", () => {
     };
     expect(parsed.ok).toBe(true);
     expect(parsed.data.schema).toBe("dirgha.modules.v1");
-    expect(parsed.data.modules).toHaveLength(12);
+    expect(parsed.data.modules).toHaveLength(13);
     const byId = new Map(parsed.data.modules.map((m) => [m.id, m]));
     expect(byId.get("dirgha")?.installed).toBe(true);
     expect(byId.get("dirgha")?.version).toBe(PACKAGE_VERSION);

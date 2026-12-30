@@ -14,26 +14,57 @@ from .checkpoints import (
     read_checkpoint,
     restore_checkpoint,
 )
-from . import savvy, telemetry_consent, worktree_list
+from . import marketplace, savvy, telemetry_consent, worktree_list
 from .browser_proof import list_proofs, read_proof
 from .errors import UNSUPPORTED_METHOD_CODE, RpcError
 from .git_hunk import apply_hunk
 from . import git_panel
-from .kernel import KernelClient
+from .kernel import KernelClient, KernelToolError, KernelUnavailable, run_gate_check
 from .plugins import PluginCatalog
 from .store import ArtifactStore
+from .state_dir import resolve_state_paths
 from .workflow import Notifier, WorkflowRunner
+
+
+def _gate_decision(verdict: Any, allowed: Any) -> tuple[str, str | None]:
+    if isinstance(verdict, dict):
+        if isinstance(verdict.get("Allow"), dict):
+            return "allow", verdict["Allow"].get("rule_checked")
+        if isinstance(verdict.get("Deny"), dict):
+            body = verdict["Deny"]
+            return "deny", body.get("reason") or body.get("rule_id")
+        if isinstance(verdict.get("DenyTimeout"), dict):
+            body = verdict["DenyTimeout"]
+            waited = body.get("waited_ms")
+            reason = (
+                f"timed out waiting for approval after {waited} ms"
+                if waited is not None
+                else "timed out waiting for approval"
+            )
+            return "escalate", reason
+        if isinstance(verdict.get("DissentFreeze"), dict):
+            body = verdict["DissentFreeze"]
+            count = body.get("dissenting_verifiers")
+            reason = (
+                f"{count} verifier(s) dissented"
+                if count is not None
+                else "verifier dissent"
+            )
+            return "escalate", reason
+    return ("allow" if allowed is True else "deny"), None
 
 MAX_FRAME_BYTES = 4 * 1024 * 1024
 
 PROTOCOL_NAME = "dirgha.rpc"
 SERVER_INFO = {"name": "dirgha-app-server", "version": "2.0.4"}
 
-# Methods dispatched to the pinned upstream runtime (see provenance in
-# app_server/_upstream/PROVENANCE.json). With enable_upstream=False they
-# return the legacy typed unsupported error instead; with upstream enabled
-# they run the real pinned implementation.
-UPSTREAM_METHODS: frozenset[str] = frozenset(
+# Methods the desktop app-server implements locally in app_server/rpc/ over the
+# vendored core services (see provenance in app_server/_upstream/PROVENANCE.json).
+# They are the 70 methods the desktop app calls that were previously delegated
+# to the pinned upstream app-server dispatcher. With enable_upstream=False they
+# return the legacy typed unsupported error instead; with upstream enabled they
+# run the local handlers.
+RUNTIME_METHODS: frozenset[str] = frozenset(
     {
         "approval/respond",
         "automation/create",
@@ -108,8 +139,12 @@ UPSTREAM_METHODS: frozenset[str] = frozenset(
     }
 )
 
-# Explicit fallback for genuinely unsupported methods (currently none: the
-# 70 called-but-locally-unimplemented methods are all delegated upstream).
+# No called desktop method is delegated to the pinned upstream app-server
+# dispatcher any more. Kept as an empty frozen set so the inventory guard and
+# the legacy enable_upstream=False fallback keep one disposition shape.
+UPSTREAM_METHODS: frozenset[str] = frozenset()
+
+# Explicit fallback for genuinely unsupported methods (currently none).
 # Unknown methods not in either set return -32601.
 UNSUPPORTED_METHODS: frozenset[str] = frozenset()
 
@@ -134,12 +169,10 @@ class AppServer:
         *,
         enable_upstream: bool = True,
         state_dir: Path | None = None,
+        marketplace_bridge: marketplace.MarketplaceBridge | None = None,
     ) -> None:
         self._store = store
         self._sink = sink or sys.stdout
-        self._plugins = plugins or PluginCatalog(Path("plugins"))
-        self._runner = WorkflowRunner(store, plugins=self._plugins, kernel=kernel)
-        self._enable_upstream = bool(enable_upstream)
         self._state_dir = (
             Path(state_dir)
             if state_dir is not None
@@ -147,14 +180,36 @@ class AppServer:
             if store is not None
             else Path(".dirgha")
         )
+        if plugins is None:
+            plugin_state = os.environ.get("DIRGHA_PLUGIN_STATE")
+            plugins = PluginCatalog(
+                Path("plugins"),
+                state_path=Path(plugin_state)
+                if plugin_state
+                else self._state_dir / "plugins-state.json",
+            )
+        self._plugins = plugins
+        self._enable_upstream = bool(enable_upstream)
+        self._owns_kernel = kernel is None
+        self._kernel = kernel or KernelClient(workspace=self._state_dir / "kernel")
+        self._runner = WorkflowRunner(store, plugins=self._plugins, kernel=self._kernel)
+        self._marketplace_bridge = marketplace_bridge
         self._upstream: Any = None
+
+    def _marketplace_service(self) -> marketplace.MarketplaceBridge:
+        if self._marketplace_bridge is None:
+            self._marketplace_bridge = marketplace.MarketplaceBridge.from_env()
+        return self._marketplace_bridge
 
     def _runtime(self) -> Any:
         if self._upstream is None:
+            from .gate import make_gate_checker
             from .upstream import UpstreamRuntime
 
             self._upstream = UpstreamRuntime(
-                self._state_dir, max_message_bytes=MAX_FRAME_BYTES
+                self._state_dir,
+                max_message_bytes=MAX_FRAME_BYTES,
+                gate_checker=make_gate_checker(lambda: self._kernel),
             )
         return self._upstream
 
@@ -164,6 +219,8 @@ class AppServer:
                 self._upstream.close()
             finally:
                 self._upstream = None
+        if self._owns_kernel:
+            self._kernel.close()
 
     def _notify(self) -> Notifier:
         def send(method: str, payload: dict[str, Any]) -> None:
@@ -186,6 +243,74 @@ class AppServer:
             message,
             {"code": code, "retryable": False},
         )
+
+    _GATE_PARAMS = frozenset(
+        {
+            "tool_name",
+            "payload",
+            "safety_class",
+            "human_signature_verified",
+            "approval_wait_ms",
+        }
+    )
+    _SAFETY_CLASSES = frozenset(
+        {"S0ReadOnly", "S1Simulation", "S2HardwareOrCritical"}
+    )
+
+    def _gate_check(self, params: dict[str, Any]) -> dict[str, Any]:
+        unknown = sorted(set(params) - self._GATE_PARAMS)
+        if unknown:
+            raise RpcError(-32602, f"gate/check unknown parameter: {unknown[0]}")
+        tool_name = params.get("tool_name")
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            raise RpcError(-32602, "gate/check requires tool_name")
+        raw_payload = params.get("payload", {})
+        if isinstance(raw_payload, str):
+            payload = raw_payload
+        elif isinstance(raw_payload, (dict, list, bool, int, float)) or raw_payload is None:
+            payload = json.dumps(raw_payload, separators=(",", ":"), sort_keys=True)
+        else:
+            raise RpcError(-32602, "gate/check payload must be a JSON value or string")
+        safety_class = params.get("safety_class", "S0ReadOnly")
+        if safety_class not in self._SAFETY_CLASSES:
+            raise RpcError(-32602, "gate/check safety_class is invalid")
+        verified = params.get("human_signature_verified", False)
+        if not isinstance(verified, bool):
+            raise RpcError(-32602, "gate/check human_signature_verified must be a boolean")
+        wait_ms = params.get("approval_wait_ms", 0)
+        if not isinstance(wait_ms, int) or isinstance(wait_ms, bool) or wait_ms < 0:
+            raise RpcError(-32602, "gate/check approval_wait_ms must be a non-negative integer")
+        proposal = {
+            "tool_name": tool_name.strip(),
+            "payload": payload,
+            "safety_class": safety_class,
+            "human_signature_verified": verified,
+            "approval_wait_ms": wait_ms,
+        }
+        try:
+            result = run_gate_check(self._kernel, proposal)
+        except KernelUnavailable as error:
+            raise self._typed_error(
+                "kernel_unavailable",
+                f"kernel unavailable for gate/check: {error}",
+                -32005,
+            ) from error
+        except KernelToolError as error:
+            raise self._typed_error(
+                "gate_check_failed", f"gate/check failed: {error}", -32005
+            ) from error
+        if not isinstance(result, dict):
+            result = {"verdict": result}
+        verdict = result.get("verdict")
+        decision, reason = _gate_decision(verdict, result.get("allowed"))
+        return {
+            "allowed": decision == "allow" if result.get("allowed") is None else bool(result.get("allowed")),
+            "decision": decision,
+            "reason": reason,
+            "verdict": verdict,
+            "auditEntry": result.get("audit_entry"),
+            "kernel": "dirgha-native-host",
+        }
 
     def _apply_hunk(self, params: dict[str, Any]) -> dict[str, Any]:
         thread_id = params.get("threadId")
@@ -585,8 +710,41 @@ class AppServer:
                     -32602, "savvy/set-enabled requires a boolean enabled"
                 )
             return savvy.set_savvy_enabled(enabled)
+        if method == "savvy/setup":
+            return savvy.run_savvy_setup(params)
+        if method == "marketplace/status":
+            return self._marketplace_service().status(params)
+        if method == "marketplace/wallet":
+            return self._marketplace_service().wallet(params)
+        if method == "marketplace/jobs":
+            return self._marketplace_service().jobs(params)
+        if method == "marketplace/job":
+            return self._marketplace_service().job(params)
+        if method == "marketplace/workers":
+            return self._marketplace_service().workers(params)
+        if method == "marketplace/receipts":
+            return self._marketplace_service().receipts(params)
+        if method == "marketplace/disputes":
+            return self._marketplace_service().disputes(params)
+        if method == "marketplace/reputation":
+            return self._marketplace_service().reputation(params)
+        if method == "marketplace/command":
+            return self._marketplace_service().command(params)
+        if method == "gate/check":
+            return self._gate_check(params)
         if method == "workflow/start":
-            return self._workflow(params)
+            snapshot = self._workflow(params)
+            workflow = snapshot.get("workflow") if isinstance(snapshot, dict) else None
+            if (
+                isinstance(workflow, dict)
+                and workflow.get("errorCode") == "kernel_unavailable"
+            ):
+                raise self._typed_error(
+                    "kernel_unavailable",
+                    workflow.get("errorMessage") or "kernel_unavailable",
+                    -32005,
+                )
+            return snapshot
         if method == "artifact/list":
             return {"artifacts": self._store.list(
                 params.get("threadId"), params.get("workflowRunId")
@@ -650,6 +808,149 @@ class AppServer:
             return self._git_panel(params, method)
         if method == "git/pull-request/files":
             return self._git_panel(params, method)
+        # Desktop RPC parity: the 70 methods that used to delegate to the
+        # pinned upstream app-server dispatcher are implemented locally in
+        # app_server/rpc/ over the vendored core services.
+        if method == "approval/respond":
+            return self._runtime_rpc(method, params)
+        if method == "automation/create":
+            return self._runtime_rpc(method, params)
+        if method == "automation/list":
+            return self._runtime_rpc(method, params)
+        if method == "automation/remove":
+            return self._runtime_rpc(method, params)
+        if method == "automation/run":
+            return self._runtime_rpc(method, params)
+        if method == "automation/runs":
+            return self._runtime_rpc(method, params)
+        if method == "automation/update":
+            return self._runtime_rpc(method, params)
+        if method == "diagnostics/read":
+            return self._runtime_rpc(method, params)
+        if method == "dictation/status":
+            return self._runtime_rpc(method, params)
+        if method == "dictation/transcribe":
+            return self._runtime_rpc(method, params)
+        if method == "directory/list":
+            return self._runtime_rpc(method, params)
+        if method == "event/replay":
+            return self._runtime_rpc(method, params)
+        if method == "file/list":
+            return self._runtime_rpc(method, params)
+        if method == "file/read":
+            return self._runtime_rpc(method, params)
+        if method == "file/write":
+            return self._runtime_rpc(method, params)
+        if method == "git/diff":
+            return self._runtime_rpc(method, params)
+        if method == "git/discard":
+            return self._runtime_rpc(method, params)
+        if method == "git/status":
+            return self._runtime_rpc(method, params)
+        if method == "hooks/list":
+            return self._runtime_rpc(method, params)
+        if method == "mcp/list":
+            return self._runtime_rpc(method, params)
+        if method == "mcp/presets":
+            return self._runtime_rpc(method, params)
+        if method == "mcp/probe":
+            return self._runtime_rpc(method, params)
+        if method == "mcp/remove":
+            return self._runtime_rpc(method, params)
+        if method == "mcp/set-enabled":
+            return self._runtime_rpc(method, params)
+        if method == "mcp/upsert":
+            return self._runtime_rpc(method, params)
+        if method == "model/list":
+            return self._runtime_rpc(method, params)
+        if method == "preset/current":
+            return self._runtime_rpc(method, params)
+        if method == "preset/list":
+            return self._runtime_rpc(method, params)
+        if method == "preset/select":
+            return self._runtime_rpc(method, params)
+        if method == "project/add":
+            return self._runtime_rpc(method, params)
+        if method == "project/list":
+            return self._runtime_rpc(method, params)
+        if method == "project/update":
+            return self._runtime_rpc(method, params)
+        if method == "provider/discover":
+            return self._runtime_rpc(method, params)
+        if method == "provider/list":
+            return self._runtime_rpc(method, params)
+        if method == "provider/logout":
+            return self._runtime_rpc(method, params)
+        if method == "provider/remove":
+            return self._runtime_rpc(method, params)
+        if method == "provider/test":
+            return self._runtime_rpc(method, params)
+        if method == "provider/upsert":
+            return self._runtime_rpc(method, params)
+        if method == "settings/read":
+            return self._runtime_rpc(method, params)
+        if method == "settings/update":
+            return self._runtime_rpc(method, params)
+        if method == "skill/read":
+            return self._runtime_rpc(method, params)
+        if method == "skills/delete":
+            return self._runtime_rpc(method, params)
+        if method == "skills/import":
+            return self._runtime_rpc(method, params)
+        if method == "skills/list":
+            return self._runtime_rpc(method, params)
+        if method == "skills/set-enabled":
+            return self._runtime_rpc(method, params)
+        if method == "terminal/close":
+            return self._runtime_rpc(method, params)
+        if method == "terminal/create":
+            return self._runtime_rpc(method, params)
+        if method == "terminal/list":
+            return self._runtime_rpc(method, params)
+        if method == "terminal/read":
+            return self._runtime_rpc(method, params)
+        if method == "terminal/resize":
+            return self._runtime_rpc(method, params)
+        if method == "terminal/write":
+            return self._runtime_rpc(method, params)
+        if method == "test/discover":
+            return self._runtime_rpc(method, params)
+        if method == "test/run":
+            return self._runtime_rpc(method, params)
+        if method == "thread/archive":
+            return self._runtime_rpc(method, params)
+        if method == "thread/delete":
+            return self._runtime_rpc(method, params)
+        if method == "thread/fork":
+            return self._runtime_rpc(method, params)
+        if method == "thread/list":
+            return self._runtime_rpc(method, params)
+        if method == "thread/model":
+            return self._runtime_rpc(method, params)
+        if method == "thread/rename":
+            return self._runtime_rpc(method, params)
+        if method == "thread/resume":
+            return self._runtime_rpc(method, params)
+        if method == "thread/start":
+            return self._runtime_rpc(method, params)
+        if method == "turn/enqueue":
+            return self._runtime_rpc(method, params)
+        if method == "turn/interrupt":
+            return self._runtime_rpc(method, params)
+        if method == "turn/read":
+            return self._runtime_rpc(method, params)
+        if method == "turn/retry":
+            return self._runtime_rpc(method, params)
+        if method == "turn/start":
+            return self._runtime_rpc(method, params)
+        if method == "turn/steer":
+            return self._runtime_rpc(method, params)
+        if method == "workflow/interrupt":
+            return self._runtime_rpc(method, params)
+        if method == "workflow/respond":
+            return self._runtime_rpc(method, params)
+        if method == "workflow/retry":
+            return self._runtime_rpc(method, params)
         if isinstance(method, str) and (
             method in UPSTREAM_METHODS or method in UNSUPPORTED_METHODS
         ):
@@ -658,6 +959,39 @@ class AppServer:
                 f"UNSUPPORTED_METHOD: {method} — not implemented by the desktop app-server",
             )
         raise RpcError(-32601, f"method not found: {method}")
+
+    def _runtime_rpc(self, method: str, params: Any) -> Any:
+        """Run one locally implemented RPC method over the vendored core services."""
+        if not self._enable_upstream:
+            raise RpcError(
+                UNSUPPORTED_METHOD_CODE,
+                f"UNSUPPORTED_METHOD: {method} — not implemented by the desktop app-server",
+            )
+        if not isinstance(params, dict):
+            raise RpcError(
+                -32602,
+                "params must be an object",
+                {"code": "INVALID_REQUEST", "retryable": False},
+            )
+        runtime = self._runtime()
+        runtime._load()
+        connection = (
+            runtime._peer.connection
+            if runtime._peer is not None
+            else runtime._connection
+        )
+        if connection is not None and not connection.initialized:
+            raise RpcError(
+                -32002,
+                "initialize must be called first",
+                {"code": "NOT_INITIALIZED", "retryable": False},
+            )
+        from .rpc import RpcHandlers
+
+        handlers = RpcHandlers(
+            runtime._application, client_surface=runtime.client_surface()
+        )
+        return handlers.dispatch(method, params)
 
     # -- stdio loop -------------------------------------------------------
 
@@ -730,12 +1064,24 @@ def main() -> int:
     # pointing into the mounted bundle; scrub them before any tool command can
     # inherit them (the frozen sidecar does not need them).
     from .env_scrub import scrub_launcher_env
+    from .startup_locks import (
+        clear_stale_locks,
+        install_shutdown_signals,
+        remove_pid_file,
+        write_pid_file,
+    )
 
     scrub_launcher_env()
-    root = Path(os.environ.get("DIRGHA_ARTIFACT_DIR", ".dirgha/artifacts"))
-    server = AppServer(ArtifactStore(root))
+    paths = resolve_state_paths()
+    # A previous process that died without cleanup leaves lock files behind;
+    # its PID record proves the owner is gone before they are removed.
+    clear_stale_locks(paths.state_dir)
+    pid_file = write_pid_file(paths.state_dir)
+    install_shutdown_signals()
+    server = AppServer(ArtifactStore(paths.artifact_dir), state_dir=paths.state_dir)
     try:
         server.serve()
     finally:
         server.close()
+        remove_pid_file(pid_file)
     return 0

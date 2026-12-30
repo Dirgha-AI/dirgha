@@ -176,6 +176,17 @@ export function scanTextForSecrets(
   return findings;
 }
 
+/** Replace every secret match in `text` with its redacted form. */
+export function redactSecretsInText(text: string): string {
+  if (!text) return text;
+  let out = text;
+  for (const rule of SECRET_RULES) {
+    rule.pattern.lastIndex = 0;
+    out = out.replace(rule.pattern, (match) => redactSecret(match));
+  }
+  return out;
+}
+
 export interface DirectoryScanOptions {
   maxFiles?: number;
   excludeTests?: boolean;

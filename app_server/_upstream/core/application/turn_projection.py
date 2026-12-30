@@ -247,13 +247,16 @@ class TurnEventProjector:
                     status = ItemStatus.FAILED
                 else:
                     status = ItemStatus.COMPLETED
+                payload_update = {
+                    "isError": message.is_error,
+                    "resultPreview": message.result_preview,
+                }
+                if isinstance(message.gate, dict):
+                    payload_update.update(self._governance_payload(message))
                 self._update_item(
                     item_id,
                     status=status,
-                    payload_update={
-                        "isError": message.is_error,
-                        "resultPreview": message.result_preview,
-                    },
+                    payload_update=payload_update,
                 )
         elif isinstance(message, ErrorEvent):
             if message.warning:
@@ -829,6 +832,42 @@ class TurnEventProjector:
     def _publish(self, events: list[DomainEvent]) -> None:
         for event in events:
             self.broker.publish(event)
+
+    @staticmethod
+    def _governance_payload(message: ToolCompleted) -> dict:
+        """The verdict, receipt and gate record a tool step carries."""
+        gate = message.gate or {}
+        gate_allowed = gate.get("allowed") is True
+        gate_label = gate.get("label")
+        gate_reason = gate.get("reason")
+        approval = message.approval or "not_requested"
+        if not gate_allowed:
+            verdict = gate_label or "UNMEASURABLE"
+            decision = {
+                "ALLOW": "ALLOW",
+                "FORBIDDEN": "DENY",
+                "ESCALATE": "ESCALATE",
+            }.get(verdict, "INDETERMINATE")
+            reason = gate_reason
+        elif message.refused or message.denied:
+            verdict = "FORBIDDEN"
+            decision = "DENY"
+            reason = message.detail or "refused"
+        else:
+            verdict = "ALLOW"
+            decision = "ALLOW"
+            reason = gate_reason
+        return {
+            "verdict": verdict,
+            "decision": decision,
+            "reason": reason,
+            "actionDigest": gate.get("actionDigest"),
+            "receipt": gate.get("receipt"),
+            "receiptHash": gate.get("receiptHash"),
+            "gate": gate,
+            "approval": approval,
+            "approvalStatus": approval,
+        }
 
     @staticmethod
     def _kind_for_tool(tool_name: str) -> ItemKind:

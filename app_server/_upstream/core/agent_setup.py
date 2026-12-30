@@ -388,6 +388,7 @@ def _completion_verifier(
     execution_profile: ExecutionProfile,
     security_profile: ExecutionSecurityProfile | None,
     runtime: DeepCodeRuntime,
+    gate_checker: Any | None = None,
 ) -> Any:
     """The Goal completion gate for ``goal.completion_verifier``.
 
@@ -426,6 +427,7 @@ def _completion_verifier(
                         security_profile
                     ),
                     "runtime": runtime,
+                    "gate_checker": gate_checker,
                 },
             )
         ),
@@ -481,6 +483,9 @@ def build_agent_session(
     # core.agent_runtime.prompt_cue). The service passes the user's switch;
     # sub-agents, the Goal reviewer and the direct memory pass never ask for it.
     prompt_cue: bool = False,
+    # Application-owned gate evaluated before every tool call. ``None`` keeps
+    # the CLI/TUI behaviour (no gate verdict or receipt attached).
+    gate_checker: Any | None = None,
 ) -> tuple[AgentSession, str, Any]:
     """Build an :class:`AgentSession` over ``workspace``.
 
@@ -607,6 +612,7 @@ def build_agent_session(
             transcript_sink=subagent_transcript_sink,
             project_trusted=project_trusted,
             project_hook_approval=project_hook_approval,
+            gate_checker=gate_checker,
         )
 
     # External-command hooks (C3): discover Claude-Code-compatible hooks.json in
@@ -724,6 +730,7 @@ def build_agent_session(
         max_iterations=max_iterations,
         permission_checker=_permission_checker,
         approval_callback=approval_callback,
+        gate_checker=gate_checker,
         # Application-backed sessions send sub-agent results directly into the
         # same atomic Turn mailbox as user steering. Direct CLI sessions retain
         # the local drain adapter because they do not own application Turn IDs.
@@ -776,6 +783,7 @@ def build_agent_session(
                 execution_profile=resolved_execution,
                 security_profile=resolved_security_profile,
                 runtime=active_runtime,
+                gate_checker=gate_checker,
             ),
             max_rejections=goal_cfg.max_rejections if goal_cfg is not None else 3,
             settle=session.settle_events,

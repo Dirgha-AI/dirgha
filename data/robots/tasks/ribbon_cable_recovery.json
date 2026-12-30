@@ -1,0 +1,22 @@
+{
+  "schema": "dirgha.robot_task/v1",
+  "id": "ribbon_cable_recovery",
+  "description": "Replay the recorded SO-101 ribbon-cable recovery and check that the recording reproduces its BLAKE3 trace on the builtin so101_6dof_arm model.",
+  "dataset": "data/lerobot/dirgha-ai_so101-ribbon-cable-recoveries",
+  "episode": 0,
+  "robot": {
+    "model": "so101_6dof_arm",
+    "model_path": null
+  },
+  "expected_trace": {
+    "algorithm": "blake3",
+    "encoding": "frame = float32le(observation.state || action); rolling digest over frames 0..i",
+    "frames": 140,
+    "hash": "0f75bb6b6cf181a98d5ff9af6ee0ed6f962070894783bc09e81b49da87420ece"
+  },
+  "acceptance": {
+    "trace_match": true,
+    "state_match": true,
+    "max_abs_state_error_max": 0.0001
+  }
+}

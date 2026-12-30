@@ -1,5 +1,7 @@
 # Voice spike: provider-agnostic realtime session state machine
 
+<!-- evidence: src/voice/__tests__/realtime.test.ts -->
+
 **Status: spike — not shipped.** This document specifies a state machine
 over a provider seam. It does not ship a provider integration, captures
 no audio, and claims no realtime latency. There is no network call, no
@@ -13,6 +15,11 @@ The existing voice paths are unrelated and unchanged:
 
 - `desktop/src/features/execution/useDictation.ts` — push-to-talk: record
   locally, upload the clip on stop, transcribe, insert at the caret.
+  Configured from Settings → General → Voice input (dictation)
+  (`desktop/src/features/settings/DictationSettingsCard.tsx`), which writes
+  the user-level `dictation` block through `settings/update` and can test the
+  saved endpoint; the composer re-reads `dictation/status` when that block
+  changes.
 - `src/cli/slash/voice.ts` — `/voice`: record for N seconds, transcribe,
   submit as prompt.
 

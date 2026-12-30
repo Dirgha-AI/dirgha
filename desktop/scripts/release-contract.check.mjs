@@ -66,6 +66,14 @@ describe("desktop-release.yml contract", () => {
     indexOf('[ -n "$TAG_INPUT" ]');
   });
 
+  it("wires the unsigned preview release with a signed updater manifest", () => {
+    indexOf("desktop-preview-v*");
+    indexOf("unsigned-preview");
+    indexOf("--preview");
+    indexOf("TAURI_SIGNING_PRIVATE_KEY_PASSWORD");
+    indexOf("attest-build-provenance");
+  });
+
   it("keeps releases as drafts and documents manual promotion", () => {
     indexOf("releaseDraft: true");
     assert.ok(!workflow.includes("releaseDraft: false"));

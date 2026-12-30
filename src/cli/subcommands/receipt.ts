@@ -35,14 +35,16 @@ const HELP = `Usage: dirgha receipt <command> [options]
 Commands:
   verify --in <file|-> [options]
       Offline-verify a canonical receipt, a hash-chained receipt ledger
-      (JSONL chain entries), a Guard decision-log head pin, or legacy
-      evidence/audit records. Output is JSON with an honest state:
-      verified | legacy-unchecked | failed.
+      (JSONL chain entries), a Guard decision-log head pin, legacy
+      evidence/audit records, or a dirgha.lokahi-trace.v1 trace (the
+      format dirgha demo --out writes). Output is JSON with an honest
+      state: verified | legacy-unchecked | failed.
 
       Known canonical kinds: guard.decision, guard.rule-approved,
       guard.rule-applied, pay.spend.decision, pay.spend.outcome,
       heal.proposed, heal.applied, redteam.campaign, redteam.scope,
-      decision, audit, run-record (plus guard.decision-log.head pins).
+      job.execution, job.verification, inference.generation, decision,
+      audit, run-record (plus guard.decision-log.head pins).
       A registered kind whose payload does not carry that kind's marker
       fails closed with kind_payload_mismatch.
 
@@ -51,6 +53,7 @@ Options:
                          verify. \`-\` reads stdin.
   --format <fmt>         Input format: json | jsonl (default: auto-detect).
   --key <path>           Pinned Ed25519 public key (PEM) for verification.
+                         Required for a dirgha.lokahi-trace.v1 trace.
   --trust-store <path>   Offline trust store JSON (dirgha.trust-store/v1).
   --checkpoint <path>    Signed receipt-ledger checkpoint JSON.
   --now <rfc3339>        Verification clock for key validity and receipt age

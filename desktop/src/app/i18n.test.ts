@@ -19,6 +19,8 @@ const SRC_ROOT = path.resolve(
 );
 
 const SCOPED_PREFIXES = [
+  "app.start.",
+  "onboarding.",
   "scope.",
   "identity.",
   "sso.",
@@ -27,8 +29,10 @@ const SCOPED_PREFIXES = [
   "automations.",
   "wiki.",
   "settings.telemetry.",
+  "management.",
   "notifications.",
   "settings.notifications.",
+  "marketplace.errors.",
   "handoff.",
   "sidebar.",
   "session.",
@@ -78,7 +82,7 @@ function literalAt(text: string): string | null {
     .join("");
 }
 
-/** Extract `t("key", "English")` and `t("key", { defaultValue: "English" })`. */
+// Extract `t("key", "English")` and `t("key", { defaultValue: "English" })`.
 function sourceEnglish(): Record<string, string> {
   const dictionary: Record<string, string> = {};
   for (const file of walk(SRC_ROOT).sort()) {
@@ -107,9 +111,36 @@ function sourceEnglish(): Record<string, string> {
 /**
  * English defaults for keys whose copy is table-driven (SSO error codes,
  * automation intervals, session status tokens), stale UI keys still present in
- * the dictionary, and the handoff surface whose branch is not merged yet.
+ * the dictionary, and the shared recovery surface. Navigation's existing
+ * literal t() keys are checked in DesktopSidebar.test.tsx.
  */
 const EXTRA_EN: Record<string, string> = {
+  "sidebar.agents": "Agent inbox",
+  "sidebar.automations": "Automations",
+  "sidebar.controlPlane": "Control plane",
+  "sidebar.enterprise": "Enterprise",
+  "sidebar.evidence": "Evidence",
+  "sidebar.extensions": "Extensions",
+  "sidebar.issues": "Issues",
+  "sidebar.lanes": "Worktree lanes",
+  "sidebar.mcp": "MCP",
+  "sidebar.notifications": "Notifications",
+  "sidebar.plugins": "Plugins",
+  "sidebar.science": "Science runs",
+  "sidebar.skills": "Skills",
+  "sidebar.tasks": "Task manager",
+  "sidebar.threads": "Sessions",
+  "sidebar.wiki": "Repo wiki",
+  "sidebar.marketplace": "Marketplace",
+  "sidebar.marketplace.jobs": "Jobs/Orders",
+  "sidebar.marketplace.wallet": "Wallet",
+  "sidebar.marketplace.receipts": "Receipts",
+  "sidebar.marketplace.disputes": "Disputes",
+  "sidebar.marketplace.reputation": "Reputation",
+  "sidebar.groups.work": "Work",
+  "sidebar.groups.build": "Build",
+  "sidebar.groups.knowledge": "Knowledge",
+  "sidebar.groups.workspace": "Workspace",
   "sidebar.showMore": "Show {{count}} more",
   "session.status.idle": "idle",
   "session.status.running": "running",
@@ -194,6 +225,13 @@ const EXTRA_EN: Record<string, string> = {
 const IDENTICAL_TO_EN_ALLOWLIST = new Set<string>([
   // Protocol proper nouns used verbatim.
   "sidebar.mcp",
+  // Control plane remains the branded English destination in every locale.
+  "sidebar.controlPlane",
+  // Marketplace is the branded destination name in every locale.
+  "sidebar.marketplace",
+  "marketplace.title",
+  "marketplace.eyebrow",
+  "marketplace.subnavHeading",
   "mcp.category.api",
   "mcp.transport.http",
   "mcp.transport.sse",
@@ -234,8 +272,8 @@ describe("desktop i18n zh-CN dictionary", () => {
     for (const key of Object.keys(EN_SCOPED).sort()) {
       const zh = ZH_SCOPED[key];
       if (typeof zh !== "string") continue;
-      const enPlaceholders = placeholders(EN_SCOPED[key]);
-      const zhPlaceholders = placeholders(zh);
+      const enPlaceholders = [...placeholders(EN_SCOPED[key])].sort();
+      const zhPlaceholders = [...placeholders(zh)].sort();
       if (JSON.stringify(enPlaceholders) !== JSON.stringify(zhPlaceholders)) {
         mismatches.push({
           key,
@@ -274,12 +312,12 @@ describe("desktop i18n zh-CN dictionary", () => {
  * without translations raises the count and fails here, which is the point.
  *
  * Backlog on 21 Dec 2026, by surface: avatars 277, controlPlane 148,
- * enterprise 110, science 70, agents 58, tasks 48, settings 46, inspector 41,
+ * enterprise 107, science 70, agents 58, tasks 48, settings 46, inspector 41,
  * browser 35, windows 35, git 32, verify 27, evidence 26, computer 23, plan 22,
- * inlineChat 18, issues 18, governance 15, marketplace 15, app 10, approval 8,
+ * inlineChat 18, issues 18, governance 15, approval 8,
  * commandPalette 7 (palette chrome; the footer's `↑↓ navigate` / `↵ select` /
  * `esc close` are still hard-coded in CommandPalette.tsx, not in a catalog),
- * onboarding 7, recommendations 4, turn 3, confirm 2, thread 2.
+ * recommendations 4, turn 3, confirm 2, thread 2.
  */
 const KNOWN_UNTRANSLATED_KEYS = 1100;
 
@@ -346,5 +384,8 @@ describe("desktop i18n catalog contract (partial by design)", () => {
     expect(i18n.t("scope.trigger", "Scope: {{scope}}", { scope: "Acme" })).toBe(
       "范围：Acme",
     );
+    expect(document.documentElement.lang).toBe("zh-CN");
+    await __setLocaleForTests("en");
+    expect(document.documentElement.lang).toBe("en");
   });
 });

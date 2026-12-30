@@ -1,11 +1,102 @@
 {
-  "maxOrphans": 126,
-  "note": "Raised 125 -> 126 (S15) for docs/security/BENCHMARK-EVALUATION-PLAN.md. Raised 124 -> 125 (S14) for docs/architecture/SECURITY-ARCHITECTURE.md, a design doc citing paths as inline code spans. Raised 111 -> 124 (S7-S11). Those waves added ~14 feature docs (docs/experience/*, docs/product/*, docs/architecture/DIAGRAMS.md, docs/architecture/STACK-TAXONOMY.md, docs/architecture/RUST-CONVERSION.md, docs/operations/BACKUP-RESTORE-DRILL.md, docs/security/SECURITY-QUESTIONNAIRE.md) that cite their backing tests as inline code spans instead of `<!-- evidence: path -->` markers, so the index cannot resolve them. The value is the measured count at regeneration: it may fall but must not grow. Prefer adding an evidence marker or a test over raising it again.",
+  "maxOrphans": 0,
+  "note": "Orphan budget is 0: every indexed doc has a backing test or an explicit evidence marker. Docs that are records, policies, guides, design notes or directory instructions are excluded below with a reason; feature docs carry `<!-- evidence: path -->` markers pointing at the tests that back them. The index scans JS/TS test files, Rust integration tests under `tests/` and Python `test_*.py` files. Prefer adding an evidence marker or a test over raising the budget.",
   "exclude": [
-    { "glob": "docs/adr/**", "reason": "architecture decision records, not feature docs" },
-    { "glob": "docs/release/**", "reason": "release records and one-off diagnosis notes" },
-    { "glob": "docs/privacy/**", "reason": "policies, not shipped features" },
-    { "glob": "docs/community/**", "reason": "community process docs" },
-    { "glob": "docs/tutorials/**", "reason": "tutorials; the features they describe own the tests" }
+    {
+      "glob": "docs/adr/**",
+      "reason": "architecture decision records, not feature docs"
+    },
+    {
+      "glob": "docs/release/**",
+      "reason": "release records and one-off diagnosis notes"
+    },
+    {
+      "glob": "docs/privacy/**",
+      "reason": "policies, not shipped features"
+    },
+    {
+      "glob": "docs/community/**",
+      "reason": "community process docs"
+    },
+    {
+      "glob": "docs/tutorials/**",
+      "reason": "tutorials; the features they describe own the tests"
+    },
+    {
+      "glob": "docs/architecture/0*.md",
+      "reason": "architecture decision records, not feature docs"
+    },
+    {
+      "glob": "docs/**/AGENTS.md",
+      "reason": "directory instructions for agents, not feature docs"
+    },
+    {
+      "glob": "docs/lab/TUTORIAL-*.md",
+      "reason": "tutorials; the features they describe own the tests"
+    },
+    {
+      "glob": "docs/lab/ERROR-CATALOG.md",
+      "reason": "error catalog reference"
+    },
+    {
+      "glob": "docs/lab/EXTRACTION.md",
+      "reason": "package extraction process record"
+    },
+    {
+      "glob": "docs/lab/MIGRATION.md",
+      "reason": "migration notes"
+    },
+    {
+      "glob": "docs/lab/OPERATIONS-RUNBOOK.md",
+      "reason": "operator runbook"
+    },
+    {
+      "glob": "docs/ENTERPRISE_STACK.md",
+      "reason": "commercial and sovereign deployment guide"
+    },
+    {
+      "glob": "docs/PQC-KEM-ASSESSMENT.md",
+      "reason": "assessment; quoted upstream wording"
+    },
+    {
+      "glob": "docs/PUBLIC-PRIVATE-POLICY.md",
+      "reason": "documentation policy"
+    },
+    {
+      "glob": "docs/RELEASE-CAPTAIN.md",
+      "reason": "release process guide"
+    },
+    {
+      "glob": "docs/SUPPLY-CHAIN.md",
+      "reason": "supply-chain baseline record"
+    },
+    {
+      "glob": "docs/deploy/env.md",
+      "reason": "environment variable reference"
+    },
+    {
+      "glob": "docs/getting-started.md",
+      "reason": "getting-started guide"
+    },
+    {
+      "glob": "docs/robotics.md",
+      "reason": "scope statement for robotics"
+    },
+    {
+      "glob": "docs/product/AGENT-GUIDE.md",
+      "reason": "product guide"
+    },
+    {
+      "glob": "docs/product/README.md",
+      "reason": "product narrative"
+    },
+    {
+      "glob": "docs/gateway/ARCHITECTURE.md",
+      "reason": "gateway architecture design note"
+    },
+    {
+      "glob": "docs/AGENT-INTEGRATION.md",
+      "reason": "integrator quickstart guide"
+    }
   ]
 }

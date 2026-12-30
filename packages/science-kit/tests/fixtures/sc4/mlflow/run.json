@@ -1,0 +1,54 @@
+{
+  "data": {
+    "metrics": {},
+    "params": {
+      "horizon": 24,
+      "seed": 7
+    },
+    "tags": {
+      "dirgha.container.digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "dirgha.container.image": "registry.local/dirgha/sweep-forecast",
+      "dirgha.env.fingerprint": "sha256:39008fed2f9fed0a37946c9f1d1d2c2b949af60ba935927aa3193cc3e25476a2",
+      "dirgha.env.lockfile_path": "uv.lock",
+      "dirgha.env.lockfile_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "dirgha.env.node_version": "20.11.0",
+      "dirgha.env.python_version": "3.11.8",
+      "dirgha.inputs": "[{\"path\":\"data/series.parquet\",\"sha256\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"}]",
+      "dirgha.label": "recorded",
+      "dirgha.outputs": "[{\"path\":\"artifacts/model.pkl\",\"sha256\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},{\"path\":\"metrics.json\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}]",
+      "dirgha.workflow.name": "sweep-forecast",
+      "dirgha.workflow.steps": "[\"train\",\"evaluate\"]",
+      "dirgha.workflow.version": "0.4.1",
+      "mlflow.source.git.commit": "abcdef0123456789abcdef0123456789abcdef01"
+    }
+  },
+  "info": {
+    "artifact_uri": "runs:/run-4865fee3e86343ac/artifacts",
+    "lifecycle_stage": "active",
+    "run_id": "run-4865fee3e86343ac",
+    "run_name": "sweep-forecast",
+    "status": "FINISHED"
+  },
+  "inputs": {
+    "dataset_inputs": [
+      {
+        "dataset": {
+          "digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "name": "data/series.parquet"
+        }
+      }
+    ]
+  },
+  "outputs": {
+    "model_outputs": [
+      {
+        "digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "name": "artifacts/model.pkl"
+      },
+      {
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "name": "metrics.json"
+      }
+    ]
+  }
+}

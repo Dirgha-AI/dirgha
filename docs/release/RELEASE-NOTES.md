@@ -68,6 +68,14 @@ the printed command.
 - **Savvy opt-in bridge to CLI config over local RPC (`#119`)**, replacing a
   disconnected localStorage value with the CLI's real `savvy.enabled`
   preference and explicit fallback messaging.
+- **Linux AppImage first-run and state path:** the AppImage needs FUSE 2
+  (`fusermount` from `libfuse2`; on Debian 13 trixie the package is
+  `libfuse2t64`). Without it, run the AppImage with
+  `--appimage-extract-and-run`. The app-server state directory resolves to the
+  per-user data directory
+  (`${XDG_DATA_HOME:-~/.local/share}/ai.dirgha.desktop/state`) instead of the
+  process working directory, so the sidecar starts from the read-only AppImage
+  mount and state persists across launches.
 
 **Remains:** OIDC is verified against a local fake IdP, not a live provider;
 the control plane still has no organization or project entity, which the scope

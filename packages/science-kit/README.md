@@ -10,20 +10,20 @@ Design: `docs/SPEC.md` · Roadmap: `../FINAL-SPEC-ROADMAP.md` · License: Apache
 
 ```bash
 # from this directory
-python -m science_kit.cli conformance examples/circpack-mini
-python -m science_kit.cli run examples/circpack-mini --out runs --key-file key.bin
-python -m science_kit.cli verify runs/circpack-mini/<run_id> --key-file key.bin
-python -m science_kit.cli pack examples/quantum-pack/evidence-input.json --into runs/circpack-mini/<run_id>
-python -m science_kit.cli paper runs/circpack-mini/<run_id>
+python -m dirgha_science.cli conformance examples/circpack-mini
+python -m dirgha_science.cli run examples/circpack-mini --out runs --key-file key.bin
+python -m dirgha_science.cli verify runs/circpack-mini/<run_id> --key-file key.bin
+python -m dirgha_science.cli pack examples/quantum-pack/evidence-input.json --into runs/circpack-mini/<run_id>
+python -m dirgha_science.cli paper runs/circpack-mini/<run_id>
 python -m unittest discover -s tests -v
 ```
 
 ## Layout
 
-- `science_kit/task.py` — task contract, evaluator seal (hash), conformance (baseline passes, broken fails)
-- `science_kit/envelope.py` — run envelope, hash-chained events, signed receipt, offline verify
-- `science_kit/evidence.py` — VeriQ evidence-pack schema + validation
-- `science_kit/cli.py` — `init / conformance / run / verify / pack / paper`
+- `dirgha_science/task.py` — task contract, evaluator seal (hash), conformance (baseline passes, broken fails)
+- `dirgha_science/envelope.py` — run envelope, hash-chained events, signed receipt, offline verify
+- `dirgha_science/evidence.py` — VeriQ evidence-pack schema + validation
+- `dirgha_science/cli.py` — `init / conformance / run / verify / pack / paper`
 - `examples/` — `circpack-mini` (deterministic CPU task), `quantum-pack` (fixture evidence pack)
 
 ## Integration path

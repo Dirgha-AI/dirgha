@@ -5,34 +5,45 @@ listed here as covered by a proof-backed claim (checked by
 `dirgha demo --check`) should be read as out of scope until a proof ID says
 otherwise. [proof:G16.C7]
 
-Last reviewed against the repository: 21 December 2026.
+Last reviewed against the repository: 26 December 2026.
 
 ## Desktop RPC surface
 
-The desktop contract is larger than the local Python app-server. Production
-now delegates the missing desktop domains to a pinned upstream runtime. The
+All 95 methods the desktop calls are implemented by the app server. The
 executable inventory (`python app_server/inventory_methods.py`, see
-[`docs/PROTOCOL.md`](PROTOCOL.md)) measured on 2026-12-17:
+[`docs/PROTOCOL.md`](PROTOCOL.md)) measured on 2026-12-27:
 
-- 115 quoted declared methods (plus the unquoted `initialize` / `shutdown`
+- 137 quoted declared methods (plus the unquoted `initialize` / `shutdown`
   lifecycle methods),
-- 80 detected call sites in non-test desktop sources,
-- 15 local app-server methods,
-- 70 detected called methods delegated to the pinned upstream runtime,
+- 95 detected called methods in non-test desktop sources,
+- 107 implemented app-server methods,
+- 0 detected called methods delegated to the pinned upstream app-server
+  dispatcher,
 - 0 detected called methods explicitly unsupported,
 - 0 detected called methods missing a disposition,
 - 0 undeclared dispositions and 0 overlapping dispositions.
 
-The local methods are artifact storage, browser proofs, plugins, checkpoints,
-and `workflow/start`. Production `serve()` uses upstream `ServiceHost` and
-`RpcPeer`, so notifications, retry policy, timeouts, and stable error data come
-from the same runtime that implements the delegated methods. Each AppServer
-owns a distinct upstream database and explicit session store.
+The 37 Dirgha-local methods (including the 9 `marketplace/*` methods bridged by
+`app_server/marketplace.py`) are artifact storage, browser proofs, plugins,
+checkpoints, editor completion, `workflow/start`, the git panel/worktree reads,
+Savvy, telemetry consent and the marketplace bridge. The 70 methods that used to delegate to the pinned upstream
+app-server dispatcher are implemented in `app_server/rpc/` over the vendored
+core services (`app_server/_upstream/core`), with local parameter validation,
+error mapping and view rendering; `app_server/test_rpc_parity.py` checks them
+against the pinned upstream dispatcher. Production `serve()` still uses the
+upstream `ServiceHost` and `RpcPeer` for transport (notifications, retry policy,
+timeouts, stable error data). Each AppServer owns a distinct upstream database
+and explicit session store.
 
-`enable_upstream=False` preserves the legacy local fallback: delegated methods
-return `UNSUPPORTED_METHOD: <method> — not implemented by the desktop
-app-server` with no result and no subsystem side effects. Unknown methods return
-`-32601`.
+The vendored core services remain the state/execution engine for the
+runtime-backed domains (projects, threads, turns, providers, skills, MCP,
+automations, terminals, workflows). Moving those services into Dirgha-owned
+code is the next parity step; the RPC surface itself is no longer delegated.
+
+`enable_upstream=False` preserves the legacy local fallback: the 70
+runtime-backed methods return `UNSUPPORTED_METHOD: <method> — not implemented by
+the desktop app-server` with no result and no subsystem side effects. Unknown
+methods return `-32601`.
 
 The scan is deliberately conservative: it counts double-quoted two-segment
 `ns/method` literals only, so three-segment calls such as `browser/proof/list`
@@ -77,7 +88,7 @@ namespaces it needs (`app_server/_upstream/core/harness/sandbox.py`,
 when the binary is installed. If the probe fails, commands run approval-first
 without the command sandbox instead of every command failing, and the
 degradation is logged. `app_server/test_sandbox_probe.py` pins the probe with
-mocks and runs in CI (`.github/workflows/ci.yml`).
+mocks and runs in CI (`.github/workflows/ci-heavy.yml`).
 
 The probe is a heuristic with a five-second timeout, cached for the process
 lifetime, and no test exercises a real `bwrap`. When namespaces are denied,
@@ -141,23 +152,25 @@ durable runner's lease-expiry path deterministically: a `DurableRunner`
 against the durable-run store with an injected fake clock (no sleeps),
 covering an abandoned lease, inline reclaim, checkpoint reuse and a completed
 step that runs exactly once. `packages/control-plane/package.json` exposes it
-as `test:runner`, and the `.github/workflows/ci.yml` `control-plane-runner-tests`
+as `test:runner`, and the `.github/workflows/ci-heavy.yml` `control-plane-runner-tests`
 job runs `npm run test:runner` plus `test/slo.test.ts` and
 `test/observability.test.ts` (commits `a56b6fcd`, `6d69af8d`).
 
 `packages/control-plane/package.json` also exposes `test:security`, and the
-`.github/workflows/ci.yml` `control-plane-security-tests` job runs it: approval
+`.github/workflows/ci-heavy.yml` `control-plane-security-tests` job runs it: approval
 quorum and approver tickets (`approval-quorum.test.ts`,
 `approval-quorum-ticket.test.ts`), session step-up and the injected step-up
 verifier (`approval-step-up.test.ts`, `approval-stepup-verifier.test.ts`),
 failed-login lockout (`auth-lockout.test.ts`), persisted rate limits
-(`rate-limit-retention.test.ts`) and retention coverage
-(`retention-coverage.test.ts`). Between the two jobs ten security-critical
-files are gated, and `scripts/__tests__/ci-control-plane-security-gate.test.mjs`
-fails if any of them stops being run by a workflow.
+(`rate-limit-retention.test.ts`), retention coverage
+(`retention-coverage.test.ts`), SIEM export (`siem-export.test.ts`) and
+workspace TTL purge (`retention-purge.test.ts`). Between the two jobs fourteen
+security-critical files are gated, and
+`scripts/__tests__/ci-control-plane-security-gate.test.mjs` fails if any of
+them stops being run by a workflow.
 
 The full `npm run test:control-plane` glob (112 `*.test.ts` files at the time
-of writing) now runs in CI: the `.github/workflows/ci.yml`
+of writing) now runs in CI: the `.github/workflows/ci-heavy.yml`
 `control-plane-full-suite` job is an 8-shard matrix driven by
 `packages/control-plane/scripts/run-test-shards.mjs`, which enumerates
 `test/**/*.test.ts`, sorts it stably and deals it round-robin, and
@@ -168,6 +181,43 @@ demo and e2e slices skip with the machine-readable `needs_built_cli` reason,
 which `test/skip-allowlist.test.ts` permits; and there is no chaos or
 fault-injection test against a real process kill, and no multi-host failover:
 recovery is lease expiry on one host with one SQLite writer.
+
+## Enterprise integrations (ENT-INTEGRATIONS)
+
+Implemented in the control plane and tested offline: SIEM export (webhook and
+RFC 5424 syslog over TCP/UDP/TLS, JSON and CEF, HMAC-signed webhook, replay-safe
+checkpoint, dead-letter queue and replay, and an SSRF destination allowlist) and
+per-workspace TTL retention/purge with legal hold, journaled batches, signed
+deletion receipts chained by `previousReceiptDigest` (including a
+restored-backup purge), optional post-commit `VACUUM` and WAL truncation.
+
+Limits that remain: SIEM delivery is at-least-once (receivers deduplicate on
+`id`/`sequence`), redaction is key-pattern based rather than content
+classification, and TLS syslog is implemented but not exercised by a CI
+integration test (TCP, UDP and HTTP are). The export checkpoint is a monotonic
+per-workspace `seq` (not a rowid), so a purge cannot stall it; events an enabled
+sink has not exported yet are skipped by the event retention sweep, so the
+`events` table can grow during an outage longer than `DIRGHA_RETENTION_EVENT_DAYS`
+until the sink catches up. Dead letters are capped at 500 rows per workspace
+(oldest dropped); `POST …/siem/test` events are out-of-band (`sequence: 0`,
+`prevDigest: null`). SIEM destinations are loopback/private/link-local/reserved
+blocked by default and public destinations require HTTPS or TLS; hostnames are
+resolved and checked before every delivery, so a DNS answer that changes to an
+internal address is refused and the checkpoint is held. The TTL purge covers
+`traces`, `evidence_bundles`, `run_records` (with cascaded
+`run_shares`/`run_comments` counted and journaled), `scans` and
+`desktop_evidence`; append-only audit chains, billing, pilot records, users and
+policies are not removed by it, and there is still no
+`DELETE /api/v1/workspaces/:id`. Default retention values are display-only
+until a policy is stored — the scheduler only purges workspaces with a stored
+policy — and the purge's `source` field is caller-supplied and signed as
+claimed. Deletion receipts verify against the workspace's current signing key;
+key rotation with retired-key verification and KMS/HSM custody are not part of
+this change. `VACUUM` runs after the purge transaction commits (SQLite refuses
+it inside a transaction) and is opt-in per purge; every purge truncates the WAL
+with `PRAGMA wal_checkpoint(TRUNCATE)`. Not in this change: outbound SCIM,
+RFC 3161 TSA timestamps, ticketing/ITSM connectors, signed desktop installers
+and the Rust SBOM.
 
 ## Observability and the SLO window
 
@@ -185,8 +235,13 @@ process-wide (and `status` evaluates them); the workspace-scoped response adds
 series are bounded (LRU cap and per-workspace latency cap) and absent for
 unauthenticated or unattributed requests, and they are not exposed on `/metrics`;
 latency quantiles cover the bounded retained window, which can be shorter than
-`windowSeconds`; and no live SLO deployment, dashboard or alerting record is in
-this repository. The endpoint is a snapshot, not a tenant SLA report.
+`windowSeconds`. The repository ships a synthetic probe and burn-rate alert
+script (`scripts/slo-synthetic.mjs`), a static status-page generator
+(`scripts/status-page.mjs`) and a 30-day burn simulator
+(`scripts/slo-burn-simulate.mjs`), but no hosted probe deployment, hosted
+status page or live alerting record is in this repository; the scheduled
+workflow skips until `DIRGHA_SYNTHETIC_ENABLED` is set. The endpoint is a
+snapshot, not a tenant SLA report.
 
 ## Runtime conversion to Rust
 
@@ -268,15 +323,26 @@ is timed on the host it runs on (see the pilot transcript); there is no
 universal SLA behind these numbers.
 
 Memory is a known miss, not a met budget: `desktop/evidence/perf/README.md`
-records roughly 471 MB idle and 520–576 MB active against targets of 250 MB
-idle / 350 MB active. `scripts/soak-memory.mjs` can sample the desktop process
-tree for drift, but CI runs only its `--self-test`
-(`.github/workflows/ci.yml` `smoke-scripts`) and no soak report is committed.
-The memory ratchet (`desktop/scripts/check-memory-budget.mjs`) runs only on a
-self-hosted Linux host with the desktop already running
-(`.github/workflows/desktop-memory.yml`, opt-in via `DESKTOP_MEMORY_GATE=1`), and
-it fails regressions past the measured baseline (471/576 MB +10%), not the
-250/350 MB targets. The targets themselves stay ungated.
+records roughly 471 MB idle and 520–576 MB active on the 21 Dec host against
+targets of 250 MB idle / 350 MB active. A 25 Dec re-measurement on the dock
+device (hosted-gate launch, stdio stub sidecar excluded, WebKitGTK 2.54.5)
+measured 193.9–207.3 MB idle after skipping GL probing on X11 hosts without a
+DRM render node (`desktop/src-tauri/src/lib.rs`), down from 235.1 MB on the same
+harness; WebKitGTK 2.52 (Ubuntu 26.04) keeps EGL and disables accelerated
+compositing instead because 2.52 aborts the web process when EGL is
+unavailable. The full tree with the Python sidecar was 286.6 MB there, so the
+full-session idle target is still unmet and the active state was not
+re-measured.
+`scripts/soak-memory.mjs` can sample the desktop process tree for drift, but CI
+runs only its `--self-test` (`.github/workflows/ci-heavy.yml` `smoke-scripts`) and no
+soak report is committed. The memory ratchet
+(`desktop/scripts/check-memory-budget.mjs`) runs on hosted `ubuntu-latest` in
+`.github/workflows/desktop-memory.yml`, which builds the binary, launches it
+under `xvfb-run` with the stdio stub sidecar and measures the live tree; it
+fails regressions past the recorded baseline (471/576 MB +10%), not the
+250/350 MB targets. The targets themselves stay ungated, and a hosted
+measurement (stub sidecar, software rendering) is a floor on the recorded
+baseline rather than the same tree.
 
 ## Evaluation and benchmarks
 
@@ -362,9 +428,19 @@ before building, always builds the Python app-server sidecar, and verifies the
 finished installers — including the packaged sidecar, signatures and (on macOS)
 notarization — with `desktop/scripts/verify-release-bundle.py` before
 `SHA256SUMS.txt` is attached. Releases stay drafts; promotion is manual
-(`gh release edit <tag> --draft=false`). The only unsigned path is an explicit
-manual dispatch with `allow_unsigned_draft: true`, whose artifacts are unsigned
-and not for distribution. Full details: `desktop/README.md`.
+(`gh release edit <tag> --draft=false`).
+
+No paid certificates are required for the **unsigned preview release**:
+`desktop-preview-v*` tags run `validate-release-environment.py --preview`,
+which requires only the Tauri updater signing key and skips the platform
+certificate credentials. The installers are unsigned (Windows SmartScreen →
+More info → Run anyway; macOS right-click → Open or
+`xattr -d com.apple.quarantine`), while `release-manifest.json`,
+`latest.json`, `SHA256SUMS.txt` and GitHub build provenance attestations let
+users verify every download. An explicit manual dispatch with
+`allow_unsigned_draft: true` remains the smoke-only unsigned draft path whose
+artifacts are not for distribution. Full details: `desktop/README.md` and
+`docs/desktop/RELEASE.md`.
 
 **Signed desktop installers are not yet proven.** No credentialed tag run has
 succeeded end-to-end, so no signed/notarized installer has been produced.
@@ -385,6 +461,14 @@ sidecar (`desktop/src-tauri/src/sidecar.rs`, `scrub_launcher_env`), mirroring
 `app_server/env_scrub.py`; `app_server/test_env_scrub.py` runs in CI. That
 fixes environment leakage, not signing: the AppImage signing path is still
 unproven.
+
+The Linux AppImage needs FUSE 2 (`fusermount` from `libfuse2`; on Debian 13
+trixie the package is `libfuse2t64`) to mount itself; without it, run the
+AppImage with `--appimage-extract-and-run`. The app-server state directory
+resolves to the per-user data directory
+(`${XDG_DATA_HOME:-~/.local/share}/ai.dirgha.desktop/state`) rather than the
+process cwd (`app_server/state_dir.py`), so the sidecar starts from the
+read-only AppImage mount and state persists across launches.
 
 The release SBOM covers the locked desktop npm dependency graph only. Rust
 crate SBOMs are not generated (no `cargo-cyclonedx` on the runner), so the

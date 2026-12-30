@@ -1,5 +1,7 @@
 # Subagent Isolation, Steer/Cancel, and Worktree Arena (MO3)
 
+<!-- evidence: src/subagents/__tests__/arena.test.ts src/subagents/__tests__/isolation.test.ts -->
+
 This slice adds an isolated execution layer for sub-agents in `src/subagents/`.
 It covers four capabilities:
 

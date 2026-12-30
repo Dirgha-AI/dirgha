@@ -1,0 +1,39 @@
+{
+  "schema": "evidence.security-advisory/1",
+  "advisoryId": "ADV-2026-002",
+  "reportId": "VR-2026-12-27-001",
+  "createdAt": "2026-12-27T09:35:00Z",
+  "title": "Security advisory: Remote command execution through crafted workspace policy file",
+  "product": {
+    "name": "dirgha-fixture",
+    "version": "2.2.8"
+  },
+  "release": {
+    "releaseId": "rel-fixture-2026-12-26",
+    "releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254"
+  },
+  "status": "NOT_AFFECTED",
+  "affectedVersions": [
+    ">=2.0.0 <2.2.9"
+  ],
+  "fixedVersion": "2.2.9",
+  "workaround": "Disable the workspace policy auto-load flag until 2.2.9 is installed.",
+  "severity": "HIGH",
+  "exploitation": "ACTIVELY_EXPLOITED",
+  "publicationState": "DRAFT",
+  "publishedAt": null,
+  "notAffected": {
+    "statement": "The vulnerable code path is not reachable in the fixture build; scan and test report evidence are attached.",
+    "evidenceRefs": [
+      "ev-scan",
+      "ev-test-report"
+    ]
+  },
+  "advisoryText": "SECURITY ADVISORY — NOT_AFFECTED — DRAFT\nAdvisory: ADV-2026-002\nReport: VR-2026-12-27-001\nTitle: Security advisory: Remote command execution through crafted workspace policy file\nProduct: dirgha-fixture 2.2.8\nRelease: rel-fixture-2026-12-26 (sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254)\nStatus: NOT_AFFECTED\nSeverity: HIGH\nExploitation: ACTIVELY_EXPLOITED\nAffected versions: &gt;=2.0.0 &lt;2.2.9\nFixed version: 2.2.9\nWorkaround: Disable the workspace policy auto-load flag until 2.2.9 is installed.\nPublication state: DRAFT (published at: not published)\nCreated at: 2026-12-27T09:35:00Z\nNot affected statement: The vulnerable code path is not reachable in the fixture build; scan and test report evidence are attached.\nNot affected evidence: ev-scan, ev-test-report\n\nLimitations:\n  - Draft content only; no automatic public disclosure or authority filing.\n  - No legal conformance or certification claim; legal_conformance is NOT_ASSESSED.\n  - A not-affected statement is only present when explicitly justified with evidence.\n",
+  "advisoryHtml": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Security advisory — Security advisory: Remote command execution through crafted workspace policy file</title>\n</head>\n<body>\n<h1>Security advisory — Security advisory: Remote command execution through crafted workspace policy file</h1>\n<p><strong>Advisory:</strong> ADV-2026-002 · <strong>Report:</strong> VR-2026-12-27-001 · <strong>Status:</strong> NOT_AFFECTED · <strong>Publication state:</strong> DRAFT</p>\n<p><strong>Product:</strong> dirgha-fixture 2.2.8 · <strong>Release:</strong> rel-fixture-2026-12-26 (sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254)</p>\n<p><strong>Severity:</strong> HIGH · <strong>Exploitation:</strong> ACTIVELY_EXPLOITED</p>\n<h2>Affected versions</h2>\n<ul>\n<li>&gt;=2.0.0 &lt;2.2.9</li>\n</ul>\n<p><strong>Fixed version:</strong> 2.2.9</p>\n<p><strong>Workaround:</strong> Disable the workspace policy auto-load flag until 2.2.9 is installed.</p>\n<h2>Not affected statement</h2>\n<p>The vulnerable code path is not reachable in the fixture build; scan and test report evidence are attached.</p>\n<p><strong>Evidence:</strong> ev-scan, ev-test-report</p>\n<p><strong>Published at:</strong> not published</p>\n<p>Generated from a signed vulnerability report; no automatic public disclosure or authority filing. This advisory is not a legal conformance or certification claim.</p>\n</body>\n</html>\n",
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "security-advisory-2026",
+    "value": "RPQxYg4VQKXLlfZDTL8NSSoUXj5X9Choqw1HblhZ2vw_V6LScsJPM6fQ8w0Z-fQSS5ubDNfkvWYGzktQwsrqDA"
+  }
+}

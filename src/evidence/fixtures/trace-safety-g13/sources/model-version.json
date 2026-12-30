@@ -1,0 +1,16 @@
+{
+  "schema": "evidence.ai-model-version/1",
+  "modelId": "dirgha-fixture-model",
+  "version": "1.0.0",
+  "digest": "sha256:e6954ed9cce48114b2875996c433c4ada96795c4f7b5401b3ed7578086bbe242",
+  "releasedAt": "2026-12-26T18:00:00Z",
+  "releasedBy": "model-release@example.test",
+  "release": {
+    "releaseId": "rel-fixture-2026-12-26",
+    "releaseDigest": "sha256:261e9190e89c5d709a056bd56194c5fbbcc4fc1f00f96f597c5c8aba35ab2254",
+    "deploymentId": "deploy-fixture-2026-12-26",
+    "environment": "fixture-prod",
+    "instanceId": "inst-fixture-prod-01",
+    "region": "eu-central-1"
+  }
+}

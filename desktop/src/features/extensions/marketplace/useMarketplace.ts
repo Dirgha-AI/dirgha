@@ -56,14 +56,14 @@ export function useMarketplace(
     }
     const request = ++listGeneration.current;
     setLoading(true);
-    setError(null);
     try {
       const catalog = await client.list();
       if (listGeneration.current !== request) return;
       setEntries(catalog);
+      setError(null);
     } catch (cause: unknown) {
       if (listGeneration.current !== request) return;
-      setEntries([]);
+      // A failed refresh never discards an already authoritative snapshot.
       setError(`Could not read the marketplace catalog: ${message(cause)}`);
     } finally {
       if (listGeneration.current === request) setLoading(false);
@@ -80,10 +80,13 @@ export function useMarketplace(
 
   const select = useCallback(
     async (id: string) => {
+      const changed = selectedId !== id;
       setSelectedId(id);
-      setDetail(null);
-      setDetailError(null);
-      setInstallMessage(null);
+      if (changed) {
+        setDetail(null);
+        setDetailError(null);
+        setInstallMessage(null);
+      }
       // Bump even when unavailable so a late answer for the previous
       // selection cannot land on the new one.
       const request = ++detailGeneration.current;
@@ -96,6 +99,7 @@ export function useMarketplace(
         const loaded = await client.detail(id);
         if (detailGeneration.current !== request) return;
         setDetail(loaded);
+        setDetailError(null);
       } catch (cause: unknown) {
         if (detailGeneration.current !== request) return;
         setDetailError(`Could not open “${id}”: ${message(cause)}`);
@@ -103,19 +107,22 @@ export function useMarketplace(
         if (detailGeneration.current === request) setDetailLoading(false);
       }
     },
-    [client, unavailableReason],
+    [client, selectedId, unavailableReason],
   );
 
   const install = useCallback(async () => {
     if (!detail || installing) return;
+    const entry = detail;
+    const request = detailGeneration.current;
     setInstalling(true);
-    setInstallMessage(null);
-    const result = await installCatalogEntry(registry, detail);
+    const result = await installCatalogEntry(registry, entry);
     setInstalling(false);
+    // An old outcome must not describe or retry the newly selected extension.
+    if (detailGeneration.current !== request) return;
     if (result.status === "installed") {
       setInstallMessage({
         tone: "ok",
-        text: `${detail.name} ${result.manifest.version} was installed disabled. Review its capabilities and enable it from Extensions.`,
+        text: `${entry.name} ${result.manifest.version} was installed disabled. Review its capabilities and enable it from Extensions.`,
       });
     } else if (result.status === "unavailable") {
       setInstallMessage({ tone: "info", text: result.reason });

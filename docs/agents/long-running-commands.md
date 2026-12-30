@@ -1,8 +1,23 @@
 # Long-running shell commands
 
-The `shell` tool has a `timeoutMs` parameter (default 120s).
-Commands that exceed the timeout are killed (SIGTERM → SIGKILL).
+<!-- evidence: src/agents/__tests__/commands.test.ts -->
+
+The `shell` tool has a `timeoutMs` parameter (default 600s, ten minutes).
+An explicit `timeoutMs` is honoured as given — it is not clamped down to the
+default. Commands that exceed the timeout are killed (SIGTERM → SIGKILL) and
+the result names the timeout (`(timeout after Nms)`). The agent loop's own
+tool timeout defaults to 600s and adds a 10s grace over an explicit tool
+`timeoutMs`.
 There is no built-in background-job queue or resume mechanism.
+
+## Exit codes
+
+Non-zero exits are errors except for the POSIX search/diff/test utilities
+whose exit 1 means "no match" or "differences found": `grep`, `rg`, `find`,
+`diff`, `test` and `[`. For those, exit 1 is a normal result and exit 2 or
+higher is an error, evaluated on the final pipeline segment. Package and test
+runner exits always fail on non-zero, so a failing `npm test` or `vitest`
+run stays loud.
 
 ## Pattern: background + poll
 

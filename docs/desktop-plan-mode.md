@@ -1,5 +1,7 @@
 # Desktop plan mode and plan review
 
+<!-- evidence: desktop/src/features/plan/PlanReview.test.tsx desktop/src/features/plan/usePlanReview.test.tsx -->
+
 Desktop plan mode turns a Turn's structured plan into a review artifact: the
 agent proposes the steps, the reader comments on them, and nothing that writes
 or executes runs until the plan is approved.

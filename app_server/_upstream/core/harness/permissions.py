@@ -42,6 +42,7 @@ Evaluation precedence (first decisive wins):
 from __future__ import annotations
 
 import fnmatch
+import logging
 import os
 import re
 import shlex
@@ -60,6 +61,8 @@ from app_server._upstream.core.domain.execution_security import (
 )
 from app_server._upstream.core.harness.exec_policy import FORBID, PROMPT
 from app_server._upstream.core.harness.risk_evaluator import RiskEvaluator
+
+_LOGGER = logging.getLogger(__name__)
 
 
 # What a site command policy decides for the argv words of one simple
@@ -87,7 +90,11 @@ class PermissionMode(str, Enum):
 # ``*/.ssh/*`` should catch any depth). Kept deliberately small and auditable.
 # A credential directory is listed by itself too, since a search given the
 # directory reads everything in it.
-SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
+#
+# Location patterns protect a directory or fixed store; name patterns protect
+# files by their name. The split matters for the allowlist below: a public
+# file name does not make a file inside ~/.aws or ~/.gnupg safe to read.
+_SENSITIVE_LOCATION_PATTERNS: tuple[str, ...] = (
     "*/.ssh",
     "*/.ssh/*",
     "*/.aws",
@@ -107,12 +114,38 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     "*/.deepcode/credentials*",
     "*/deepcode_config.json",
     "*/secrets.json",
+)
+_SENSITIVE_NAME_PATTERNS: tuple[str, ...] = (
     "*/.env",
     "*/.env.*",
     "*.pem",
     "*.key",
     "*id_rsa*",
     "*id_ed25519*",
+)
+SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
+    _SENSITIVE_LOCATION_PATTERNS + _SENSITIVE_NAME_PATTERNS
+)
+
+# Public keys, CA bundles and env templates that match a broad name pattern
+# above but carry no secret. Checked per candidate path before the name
+# patterns only (a protected location still wins), so a symlink with an
+# allowlisted name still resolves to its target and is judged there. Kept
+# explicit: adding a name here is a deliberate policy change, not a wildcard.
+_SENSITIVE_PATH_ALLOWLIST: tuple[str, ...] = (
+    ".env.example",
+    ".env.sample",
+    ".env.template",
+    ".env.dist",
+    ".env.defaults",
+    ".env.*.example",
+    ".env.*.sample",
+    ".env.*.template",
+    ".env.*.dist",
+    "cacert.pem",
+    "ca-bundle.pem",
+    "ca-certificates.pem",
+    "*.pub",
 )
 
 # The stores above that sit at fixed places in the home directory. The OS
@@ -311,13 +344,37 @@ def _names_sensitive_path(path: str) -> bool:
     """Whether the absolute ``path``, as given, matches a protected pattern.
 
     Case is ignored, and a variant with trailing dots and spaces stripped from
-    each component is tried too (see :func:`is_sensitive_path`).
+    each component is tried too (see :func:`is_sensitive_path`). Public keys,
+    CA bundles and env templates on ``_SENSITIVE_PATH_ALLOWLIST`` are not
+    secrets and are exempt from the name patterns; a protected location
+    (``~/.aws``, ``~/.gnupg`` ...) still wins, except for public keys inside
+    ``~/.ssh`` (``*.pub``), which ssh itself treats as non-secret.
     """
     probe = path.replace(os.sep, "/").casefold()
     # Keep "." and ".." components intact (rstrip would blank them).
-    for variant in {probe, "/".join(p.rstrip(" .") or p for p in probe.split("/"))}:
+    variants = {probe, "/".join(p.rstrip(" .") or p for p in probe.split("/"))}
+    if any(
+        fnmatch.fnmatchcase(variant, "*/.ssh/*")
+        and fnmatch.fnmatchcase(variant.rsplit("/", 1)[-1], "*.pub")
+        for variant in variants
+    ):
+        return False
+    for variant in variants:
         name = variant.rsplit("/", 1)[-1]
-        for pattern in SENSITIVE_PATH_PATTERNS:
+        for pattern in _SENSITIVE_LOCATION_PATTERNS:
+            if fnmatch.fnmatchcase(variant, pattern) or fnmatch.fnmatchcase(
+                name, pattern
+            ):
+                return True
+    if any(
+        fnmatch.fnmatchcase(variant.rsplit("/", 1)[-1], pattern)
+        for variant in variants
+        for pattern in _SENSITIVE_PATH_ALLOWLIST
+    ):
+        return False
+    for variant in variants:
+        name = variant.rsplit("/", 1)[-1]
+        for pattern in _SENSITIVE_NAME_PATTERNS:
             if fnmatch.fnmatchcase(variant, pattern) or fnmatch.fnmatchcase(
                 name, pattern
             ):
@@ -499,8 +556,9 @@ _SHELL_TOOL_NAMES = ("bash", "exec", "execute_bash", "execute_commands")
 
 
 def _is_shell_tool(tool_name: str) -> bool:
-    return tool_name in _SHELL_TOOL_NAMES or any(
-        tool_name.endswith(f"_{name}") for name in _SHELL_TOOL_NAMES
+    name = tool_name.casefold()
+    return name in _SHELL_TOOL_NAMES or any(
+        name.endswith(f"_{shell}") for shell in _SHELL_TOOL_NAMES
     )
 
 
@@ -1031,6 +1089,17 @@ class PermissionEngine:
         built-in evaluator when ``DEEPCODE_RISK_EVALUATOR`` is enabled, except
         under Full Access. A raising / misbehaving evaluator is contained and
         fails closed to ``ask``.
+    advisory_evaluator:
+        Optional, advisory-only second opinion (phase-2 policy-decision
+        contract). When set, it runs after the engine's own decision is final
+        and its result is handed to ``advisory_sink``; it can never change the
+        decision, the reason or the rule id. Off by default (``None``); the
+        policy layer attaches the Rust ``lokahi-gate`` evaluator only when
+        ``DIRGHA_RUST_POLICY_DECISION`` is set. A raising evaluator is
+        contained and logged.
+    advisory_sink:
+        Optional callback receiving ``(advisory, decision, reason, rule_id)``
+        for each advisory result. A raising sink is contained and logged.
     """
 
     mode: PermissionMode = PermissionMode.DEFAULT
@@ -1044,6 +1113,8 @@ class PermissionEngine:
     protect_hook_configs: bool = True
     command_policy: CommandPolicy | None = None
     risk_evaluator: RiskEvaluator | None = None
+    advisory_evaluator: Callable[..., object | None] | None = None
+    advisory_sink: Callable[[object, PermissionDecision, str, str], None] | None = None
 
     def is_read_only(self, tool_name: str) -> bool:
         known = _READ_ONLY_TOOLS | self.read_only_tools
@@ -1166,7 +1237,10 @@ class PermissionEngine:
     def evaluate(
         self, tool_name: str, arguments: Mapping[str, object] | None = None
     ) -> tuple[PermissionDecision, str]:
-        return self._evaluate(tool_name, arguments, read_only_override=None)
+        decision, reason, _rule_id = self._evaluate_with_advisory(
+            tool_name, arguments, read_only_override=None, approval_mode=None
+        )
+        return decision, reason
 
     def evaluate_tool(
         self,
@@ -1184,31 +1258,115 @@ class PermissionEngine:
         profile instead of creating a second permission engine.
         """
 
-        decision, reason = self._evaluate(
+        decision, reason, _rule_id = self._evaluate_with_advisory(
             tool_name,
             arguments,
             read_only_override=read_only,
+            approval_mode=approval_mode,
         )
-        if decision is not PermissionDecision.ALLOW or approval_mode is None:
-            return decision, reason
-        if self.bypass_origin_approval:
-            return decision, reason
-        mode = str(getattr(approval_mode, "value", approval_mode)).casefold()
-        if mode in {"auto", "approve"}:
-            return decision, reason
-        if mode == "prompt":
-            return self._apply_approval_policy(
-                PermissionDecision.ASK,
-                "MCP tool policy requires confirmation",
+        return decision, reason
+
+    def evaluate_detailed(
+        self,
+        tool_name: str,
+        arguments: Mapping[str, object] | None = None,
+        *,
+        read_only: bool | None = None,
+        approval_mode: str | None = None,
+    ) -> tuple[PermissionDecision, str, str]:
+        """Same decision as :meth:`evaluate_tool`, plus the deciding rule id.
+
+        The rule id is the stable identifier of the boundary or rule that
+        decided the call (see ``docs/architecture/POLICY-DECISION-CONTRACT.md``).
+        """
+
+        return self._evaluate_with_advisory(
+            tool_name,
+            arguments,
+            read_only_override=read_only,
+            approval_mode=approval_mode,
+        )
+
+    def _evaluate_with_advisory(
+        self,
+        tool_name: str,
+        arguments: Mapping[str, object] | None,
+        *,
+        read_only_override: bool | None,
+        approval_mode: str | None,
+    ) -> tuple[PermissionDecision, str, str]:
+        decision, reason, rule_id = self._evaluate(
+            tool_name,
+            arguments,
+            read_only_override=read_only_override,
+        )
+        if (
+            decision is PermissionDecision.ALLOW
+            and approval_mode is not None
+            and not self.bypass_origin_approval
+        ):
+            mode = str(getattr(approval_mode, "value", approval_mode)).casefold()
+            if mode == "prompt":
+                decision, reason, rule_id = self._apply_approval_policy(
+                    PermissionDecision.ASK,
+                    "MCP tool policy requires confirmation",
+                    "mcp_approval_policy",
+                )
+            elif mode == "writes":
+                if read_only_override is not True:
+                    decision, reason, rule_id = self._apply_approval_policy(
+                        PermissionDecision.ASK,
+                        "MCP tool is not declared read-only and requires confirmation",
+                        "mcp_approval_policy",
+                    )
+            elif mode not in {"auto", "approve"}:
+                decision, reason, rule_id = (
+                    PermissionDecision.DENY,
+                    "unknown MCP approval policy (fail-closed)",
+                    "mcp_approval_unknown",
+                )
+        self._run_advisory(
+            tool_name,
+            arguments,
+            decision,
+            reason,
+            rule_id,
+            read_only_override=read_only_override,
+            approval_mode=approval_mode,
+        )
+        return decision, reason, rule_id
+
+    def _run_advisory(
+        self,
+        tool_name: str,
+        arguments: Mapping[str, object] | None,
+        decision: PermissionDecision,
+        reason: str,
+        rule_id: str,
+        *,
+        read_only_override: bool | None,
+        approval_mode: str | None,
+    ) -> None:
+        """Offer the final call to the advisory evaluator; never change it."""
+
+        if self.advisory_evaluator is None:
+            return
+        try:
+            advisory = self.advisory_evaluator(
+                tool_name,
+                arguments,
+                read_only=read_only_override,
+                approval_mode=approval_mode,
             )
-        if mode == "writes":
-            if read_only is True:
-                return decision, reason
-            return self._apply_approval_policy(
-                PermissionDecision.ASK,
-                "MCP tool is not declared read-only and requires confirmation",
-            )
-        return PermissionDecision.DENY, "unknown MCP approval policy (fail-closed)"
+        except Exception as error:  # noqa: BLE001 - advisory must never break the gate
+            _LOGGER.warning("policy decision advisory evaluator failed: %s", error)
+            return
+        if advisory is None or self.advisory_sink is None:
+            return
+        try:
+            self.advisory_sink(advisory, decision, reason, rule_id)
+        except Exception as error:  # noqa: BLE001 - advisory must never break the gate
+            _LOGGER.warning("policy decision advisory sink failed: %s", error)
 
     def _evaluate(
         self,
@@ -1216,8 +1374,8 @@ class PermissionEngine:
         arguments: Mapping[str, object] | None,
         *,
         read_only_override: bool | None,
-    ) -> tuple[PermissionDecision, str]:
-        """Return ``(decision, reason)`` for a tool call.
+    ) -> tuple[PermissionDecision, str, str]:
+        """Return ``(decision, reason, rule_id)`` for a tool call.
 
         ``reason`` is a short human/model-readable string; when a call is
         denied the kernel surfaces it back to the model as the tool result
@@ -1238,6 +1396,7 @@ class PermissionEngine:
                     "non-overridable sensitive-path denylist (credentials / "
                     "secrets). Permission rules cannot override this boundary."
                 ),
+                "sensitive_path",
             )
 
         # A shell word that is a link to a secret hides its target from the
@@ -1259,6 +1418,7 @@ class PermissionEngine:
             return (
                 PermissionDecision.DENY,
                 "read-only access preset: mutating tools cannot be enabled by rules",
+                "read_only_preset",
             )
 
         # The user's settings file holds the permission rules themselves. A
@@ -1275,6 +1435,7 @@ class PermissionEngine:
                     "in Settings or with the deepcode commands; permission "
                     "rules cannot override this."
                 ),
+                "user_settings_path",
             )
 
         # A write to a file hooks are discovered from installs handlers that
@@ -1380,26 +1541,35 @@ class PermissionEngine:
                 decision, reason, decided_by_rule = action, item_reason, by_rule
 
         if decision is PermissionDecision.DENY:
-            return self._apply_approval_policy(decision, reason)
+            return self._apply_approval_policy(
+                decision,
+                reason,
+                "permission_rule" if decided_by_rule else "mode_default",
+            )
         policy_ask: str | None = None
         if self.command_policy is not None and _is_shell_tool(tool_name):
             opinion = self._command_policy_opinion(probes)
             if opinion is not None and opinion[0] is PermissionDecision.DENY:
-                return opinion
+                return opinion[0], opinion[1], "command_policy"
             policy_ask = opinion[1] if opinion is not None else None
         if symlink_alias is not None:
             return self._apply_approval_policy(
                 PermissionDecision.ASK,
                 self._alias_reason(symlink_alias),
+                "symlink_alias",
             )
         if decision is PermissionDecision.ASK:
             # The access mode would ask anyway; the policy's reason says more
             # than "a command needs approval". A rule's own reason is kept.
+            rule_id = "permission_rule" if decided_by_rule else "mode_default"
             if policy_ask is not None and not decided_by_rule:
                 reason = policy_ask
-            return self._apply_approval_policy(decision, reason)
+                rule_id = "command_policy"
+            return self._apply_approval_policy(decision, reason, rule_id)
         if policy_ask is not None:
-            return self._apply_approval_policy(PermissionDecision.ASK, policy_ask)
+            return self._apply_approval_policy(
+                PermissionDecision.ASK, policy_ask, "command_policy"
+            )
         if hook_config is not None:
             return self._apply_approval_policy(
                 PermissionDecision.ASK,
@@ -1407,10 +1577,15 @@ class PermissionEngine:
                     f"Writing '{hook_config}' requires confirmation: hook "
                     "handlers run commands in a later session"
                 ),
+                "hook_config",
             )
         if used_default:
             return self._mode_default_allow(tool_name, arguments, reason)
-        return self._apply_approval_policy(decision, reason)
+        return self._apply_approval_policy(
+            decision,
+            reason,
+            "permission_rule" if decided_by_rule else "mode_default",
+        )
 
     def _command_policy_opinion(
         self, probes: list[tuple[set[str], bool]]
@@ -1437,7 +1612,7 @@ class PermissionEngine:
         reason: str,
         *,
         symlink_alias: tuple[str, str] | None = None,
-    ) -> tuple[PermissionDecision, str]:
+    ) -> tuple[PermissionDecision, str, str]:
         """Return the mode-default ``allow``, after an optional risk second look.
 
         This is the single place the strictness-only risk evaluator plugs in:
@@ -1457,17 +1632,19 @@ class PermissionEngine:
             return self._apply_approval_policy(
                 PermissionDecision.ASK,
                 self._alias_reason(symlink_alias),
+                "symlink_alias",
             )
 
         if self.risk_evaluator is None:
-            return PermissionDecision.ALLOW, reason
+            return PermissionDecision.ALLOW, reason, "mode_default"
 
         risk_reason = self._risk_opinion(tool_name, arguments)
         if risk_reason is None:
-            return PermissionDecision.ALLOW, reason
+            return PermissionDecision.ALLOW, reason, "mode_default"
         return self._apply_approval_policy(
             PermissionDecision.ASK,
             f"risk evaluator flagged this call: {risk_reason}",
+            "risk_evaluator",
         )
 
     @staticmethod
@@ -1508,7 +1685,8 @@ class PermissionEngine:
         self,
         decision: PermissionDecision,
         reason: str,
-    ) -> tuple[PermissionDecision, str]:
+        rule_id: str,
+    ) -> tuple[PermissionDecision, str, str]:
         """Make ``never`` fail closed instead of silently auto-approving ASK.
 
         Full Access uses ``FULL_AUTO`` so ordinary calls do not ask.  An
@@ -1523,8 +1701,9 @@ class PermissionEngine:
             return (
                 PermissionDecision.DENY,
                 f"{reason}; approval policy is never, so the request is denied",
+                "approval_policy_never",
             )
-        return decision, reason
+        return decision, reason, rule_id
 
 
 def rules_from_config(

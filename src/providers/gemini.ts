@@ -11,6 +11,7 @@ import type { Provider, StreamRequest, ProviderConfig } from './iface.js';
 import { ProviderError } from './iface.js';
 import { streamSSE } from './http.js';
 import { GEMINI_BY_ID } from './gemini-catalogue.js';
+import { mapGeminiFinishReason } from './stop-reason.js';
 
 const DEFAULT_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const DEFAULT_STALL_TIMEOUT_MS = 30_000;
@@ -53,6 +54,7 @@ export class GeminiProvider implements Provider {
     // protocol promises it appears only once. openai-compat.ts has the same guard
     // (usageEmitted); without it a mid-stream report would be summed twice.
     let usageEmitted = false;
+    let stopReasonEmitted = false;
 
     // Route through the canonical streamSSE helper rather than a bespoke read
     // loop. That is what gives this adapter the stall detector (no bytes for
@@ -97,6 +99,13 @@ export class GeminiProvider implements Provider {
           outputTokens: chunk.usageMetadata.candidatesTokenCount ?? 0,
           cachedTokens: chunk.usageMetadata.cachedContentTokenCount ?? 0,
         };
+      }
+      if (candidate?.finishReason && !stopReasonEmitted) {
+        const mapped = mapGeminiFinishReason(candidate.finishReason);
+        if (mapped) {
+          stopReasonEmitted = true;
+          yield { type: 'stop_reason', reason: mapped };
+        }
       }
     }
     if (textOpen) yield { type: 'text_end' };

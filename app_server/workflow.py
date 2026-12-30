@@ -16,7 +16,7 @@ import re
 import time
 from typing import Any, Callable
 
-from .kernel import KernelClient
+from .kernel import KernelClient, KernelUnavailable, run_gate_check
 from .plugins import PluginCatalog
 from .store import ArtifactStore, _now
 
@@ -108,14 +108,24 @@ class WorkflowRunner:
             )
 
             # Each stage runs a kernel gate check; the verdict lands in the
-            # checkpoint. Without the kernel binary the stage still passes
-            # and the run stays useful offline.
-            gate = self._kernel.call(
-                "dirgha_gate_check",
-                {"workspace_id": run_id, "profile": stage},
-            )
-            if gate is not None:
-                workflow["checkpoint"][f"gate:{stage}"] = gate
+            # checkpoint. An unreachable kernel is recorded loudly as
+            # kernel_unavailable instead of being treated as a silent pass.
+            try:
+                gate = run_gate_check(
+                    self._kernel,
+                    {"workspace_id": run_id, "profile": stage},
+                    tool="dirgha_gate_check",
+                )
+            except KernelUnavailable as error:
+                gate = {
+                    "kernel_unavailable": True,
+                    "code": "kernel_unavailable",
+                    "message": str(error),
+                }
+                if workflow["errorCode"] is None:
+                    workflow["errorCode"] = "kernel_unavailable"
+                    workflow["errorMessage"] = f"kernel_unavailable: {error}"
+            workflow["checkpoint"][f"gate:{stage}"] = gate
             if stage == "implement":
                 # Codegen half: turn the parsed requirement into runnable
                 # code. `generate` produces a deterministic implementation
@@ -155,7 +165,7 @@ class WorkflowRunner:
             + (
                 f"<ul>{gate_rows}</ul>"
                 if gate_rows
-                else "<p>Kernel unavailable; stages ran locally.</p>"
+                else "<p>Kernel gate check unavailable: kernel_unavailable.</p>"
             )
         ).encode("utf-8")
         artifact = self._store.write(
@@ -208,8 +218,7 @@ class WorkflowRunner:
             "from generated_solution import solve\n"
             "\n"
             "\n"
-            "def test_tokenize_words():\n"
-            f"    assert solve({source!r})\n"
+            f"assert solve({source!r})\n"
         )
         return {"generated_solution.py": module, "test_generated_solution.py": tests}
 
@@ -226,7 +235,7 @@ class WorkflowRunner:
             for name, body in codegen.get("files", {}).items():
                 (Path(tmp) / name).write_text(body, "utf-8")
             result = subprocess.run(
-                [sys.executable, "-m", "pytest", "-q", "test_generated_solution.py"],
+                [sys.executable, "test_generated_solution.py"],
                 cwd=tmp,
                 capture_output=True,
                 text=True,

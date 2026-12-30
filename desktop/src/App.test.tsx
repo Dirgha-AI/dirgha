@@ -14,6 +14,7 @@ import type {
   Approval,
   Automation,
   AutomationRun,
+  ConnectionInfo,
   DiagnosticsSnapshot,
   Event,
   ExecutionSecurityProfile,
@@ -150,6 +151,101 @@ const desktopSettings: SettingsSnapshot = {
   ],
 };
 
+const defaultProviderConnections: ConnectionInfo[] = [
+  {
+    id: "openai",
+    label: "OpenAI",
+    providerName: "openai",
+    adapter: "openai_compat",
+    apiBase: "https://api.openai.com/v1",
+    apiKeyEnv: "OPENAI_API_KEY",
+    modelCatalog: "openai",
+    manualModels: [],
+    manualModelEntries: [],
+    configured: true,
+    credentialSource: "environment",
+    local: false,
+    enabled: true,
+    explicit: false,
+  },
+  {
+    id: "anthropic",
+    label: "Anthropic",
+    providerName: "anthropic",
+    adapter: "anthropic",
+    apiBase: "https://api.anthropic.com",
+    apiKeyEnv: "ANTHROPIC_API_KEY",
+    modelCatalog: "anthropic",
+    manualModels: [],
+    manualModelEntries: [],
+    configured: false,
+    credentialSource: "missing",
+    local: false,
+    enabled: true,
+    explicit: false,
+  },
+];
+
+const freshProviderConnections: ConnectionInfo[] = [
+  {
+    id: "openai",
+    label: "OpenAI",
+    providerName: "openai",
+    adapter: "openai_compat",
+    apiBase: "https://api.openai.com/v1",
+    apiKeyEnv: "OPENAI_API_KEY",
+    modelCatalog: "openai",
+    manualModels: [],
+    manualModelEntries: [],
+    configured: false,
+    credentialSource: "missing",
+    local: false,
+    enabled: true,
+    explicit: false,
+  },
+  {
+    id: "ollama",
+    label: "Ollama",
+    providerName: "ollama",
+    adapter: "openai_compat",
+    apiBase: "http://localhost:11434/v1",
+    apiKeyEnv: "OLLAMA_API_KEY",
+    modelCatalog: "auto",
+    manualModels: [],
+    manualModelEntries: [],
+    configured: true,
+    credentialSource: "not_required",
+    local: true,
+    enabled: true,
+    explicit: false,
+  },
+];
+
+const freshSettingsState: SettingsSnapshot = {
+  ...desktopSettings,
+  providers: [
+    {
+      id: "openai",
+      name: "openai",
+      label: "OpenAI",
+      configured: false,
+      credentialSource: "missing",
+      apiBase: null,
+      local: false,
+    },
+    {
+      id: "ollama",
+      name: "ollama",
+      label: "Ollama",
+      configured: true,
+      credentialSource: "not_required",
+      apiBase: "http://localhost:11434/v1",
+      local: true,
+    },
+  ],
+  models: desktopSettings.models.map((model) => ({ ...model })),
+};
+
 const SKILL_ID = "sk_0123456789abcdef01234567";
 const VERIFY_SKILL_ID = "sk_89abcdef0123456701234567";
 const CREATOR_SKILL_ID = "sk_111111111111111111111111";
@@ -264,6 +360,9 @@ class TestRuntime implements ClientRuntime {
     providers: desktopSettings.providers.map((provider) => ({ ...provider })),
     models: desktopSettings.models.map((model) => ({ ...model })),
   };
+  providerConnections: ConnectionInfo[] = defaultProviderConnections.map(
+    (connection) => ({ ...connection }),
+  );
   private automationStatus: Automation["status"] = "enabled";
   private goalState: Goal | null;
   private goalOutcomeState: GoalOutcome | null;
@@ -302,40 +401,7 @@ class TestRuntime implements ClientRuntime {
     switch (method) {
       case "provider/list":
         return {
-          connections: [
-            {
-              id: "openai",
-              label: "OpenAI",
-              providerName: "openai",
-              adapter: "openai_compat",
-              apiBase: "https://api.openai.com/v1",
-              apiKeyEnv: "OPENAI_API_KEY",
-              modelCatalog: "openai",
-              manualModels: [],
-              manualModelEntries: [],
-              configured: true,
-              credentialSource: "environment",
-              local: false,
-              enabled: true,
-              explicit: false,
-            },
-            {
-              id: "anthropic",
-              label: "Anthropic",
-              providerName: "anthropic",
-              adapter: "anthropic",
-              apiBase: "https://api.anthropic.com",
-              apiKeyEnv: "ANTHROPIC_API_KEY",
-              modelCatalog: "anthropic",
-              manualModels: [],
-              manualModelEntries: [],
-              configured: false,
-              credentialSource: "missing",
-              local: false,
-              enabled: true,
-              explicit: false,
-            },
-          ],
+          connections: this.providerConnections,
           templates: [
             {
               name: "openai",
@@ -407,46 +473,41 @@ class TestRuntime implements ClientRuntime {
       case "provider/upsert": {
         const request = params as MethodParams["provider/upsert"];
         const connection = request.connection;
+        const saved: ConnectionInfo = {
+          id: connection.id,
+          label: connection.label ?? connection.id,
+          providerName: connection.template ?? "custom",
+          adapter: connection.adapter ?? "openai_compat",
+          apiBase: connection.apiBase ?? null,
+          apiKeyEnv: connection.apiKeyEnv ?? null,
+          modelCatalog:
+            connection.modelCatalog === "auto" ||
+            connection.modelCatalog === undefined
+              ? "openrouter"
+              : connection.modelCatalog,
+          manualModels: (connection.manualModels ?? []).map((entry) =>
+            typeof entry === "string" ? entry : entry.id,
+          ),
+          manualModelEntries: [],
+          configured: Boolean(connection.apiKey || connection.apiKeyEnv),
+          credentialSource: connection.apiKey
+            ? "credential_store"
+            : "environment",
+          local: false,
+          enabled: connection.enabled ?? true,
+          explicit: true,
+        };
+        const index = this.providerConnections.findIndex(
+          (candidate) => candidate.id === saved.id,
+        );
+        this.providerConnections =
+          index === -1
+            ? [...this.providerConnections, saved]
+            : this.providerConnections.map((candidate, position) =>
+                position === index ? saved : candidate,
+              );
         return {
-          connections: [
-            {
-              id: "openai",
-              label: "OpenAI",
-              providerName: "openai",
-              adapter: "openai_compat",
-              apiBase: "https://api.openai.com/v1",
-              apiKeyEnv: "OPENAI_API_KEY",
-              modelCatalog: "openai",
-              manualModels: [],
-              manualModelEntries: [],
-              configured: true,
-              credentialSource: "environment",
-              local: false,
-              enabled: true,
-              explicit: false,
-            },
-            {
-              id: connection.id,
-              label: connection.label ?? connection.id,
-              providerName: connection.template ?? "custom",
-              adapter: connection.adapter ?? "openai_compat",
-              apiBase: connection.apiBase ?? null,
-              apiKeyEnv: connection.apiKeyEnv ?? null,
-              modelCatalog:
-                connection.modelCatalog === "auto" ||
-                connection.modelCatalog === undefined
-                  ? "openrouter"
-                  : connection.modelCatalog,
-              manualModels: connection.manualModels ?? [],
-              configured: Boolean(connection.apiKey || connection.apiKeyEnv),
-              credentialSource: connection.apiKey
-                ? "credential_store"
-                : "environment",
-              local: false,
-              enabled: connection.enabled ?? true,
-              explicit: true,
-            },
-          ],
+          connections: this.providerConnections,
           templates: [],
           configPath: "/tmp/deepcode_config.json",
           credentialPath: "/tmp/credentials.json",
@@ -516,6 +577,16 @@ class TestRuntime implements ClientRuntime {
         };
         return { project: this.projects[index] } as MethodResults[M];
       }
+      case "marketplace/status":
+        return {
+          configured: false,
+          baseUrl: null,
+          reachable: false,
+          simulation: false,
+          checkedAt: "2026-12-26T00:00:00Z",
+          serviceVersion: null,
+          message: "The marketplace service is not configured in this test runtime.",
+        } as MethodResults[M];
       case "settings/read":
         return { settings: this.settingsState } as MethodResults[M];
       case "settings/update": {
@@ -992,17 +1063,36 @@ class TestRuntime implements ClientRuntime {
       }
       case "turn/retry": {
         const request = params as MethodParams["turn/retry"];
+        const original =
+          this.events
+            .map((event) => event.payload.turn as unknown as Turn | undefined)
+            .find((candidate) => candidate?.id === request.turnId) ??
+          failedTurn;
+        const currentThread = this.threadState.find(
+          (candidate) => candidate.id === original.threadId,
+        );
+        const frozen = original.executionProfile;
+        const resolved =
+          request.useCurrentSelection && currentThread && frozen
+            ? {
+                ...frozen,
+                connectionId:
+                  currentThread.connectionId ?? frozen.connectionId,
+                modelId: currentThread.model ?? frozen.modelId,
+              }
+            : frozen;
         return {
           turn: {
-            ...failedTurn,
+            ...original,
             id: "turn-retry",
-            ordinal: failedTurn.ordinal + 1,
+            ordinal: original.ordinal + 1,
             status: "queued",
             stopReason: null,
             errorCode: null,
             errorMessage: null,
             startedAt: null,
             completedAt: null,
+            ...(resolved ? { executionProfile: resolved } : {}),
           },
           items: [],
           approvals: [],
@@ -1685,6 +1775,40 @@ const failedRecoveryEvents: Event[] = [
   },
 ];
 
+const failedProviderTurn: Turn = {
+  ...failedTurn,
+  id: "turn-failed-provider",
+  status: "failed",
+  stopReason: "error",
+  errorCode: "AGENT_EXECUTION_ERROR",
+  errorMessage: "LLM connection 'openai' is disabled or has no credential",
+  executionProfile: {
+    connectionId: "openai",
+    providerName: "openai",
+    adapter: "openai_compat",
+    modelId: "openai/gpt-4o-mini",
+    contextWindow: 128000,
+    maxOutputTokens: 16384,
+    maxTokens: 8192,
+    temperature: 0.1,
+    reasoningEffort: null,
+    configRevision: "rev-test-1",
+  },
+};
+
+const failedProviderEvents: Event[] = [
+  {
+    eventId: "event-failed-provider",
+    sequence: 1,
+    type: "turn.recovered",
+    threadId: thread.id,
+    turnId: failedProviderTurn.id,
+    itemId: null,
+    timestamp: failedProviderTurn.completedAt ?? "2026-07-16T00:00:04Z",
+    payload: { turn: failedProviderTurn as unknown as JsonValue },
+  },
+];
+
 const runningEvents: Event[] = [
   {
     eventId: "event-running-turn",
@@ -1836,6 +1960,39 @@ describe("desktop command center", () => {
     );
   });
 
+  it("opens Marketplace from a deep link and keeps the hash in sync", async () => {
+    window.history.replaceState(null, "", "#/marketplace/wallet/caps");
+    render(<App runtime={new TestRuntime()} />);
+    expect(
+      await screen.findByTestId("marketplace-workspace", undefined, { timeout: 5000 }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByTestId("marketplace-blocked", undefined, { timeout: 5000 }),
+    ).toBeTruthy();
+    expect(window.location.hash).toBe("#/marketplace/wallet/caps");
+    const navigation = screen.getByRole("navigation", { name: "Dirgha destinations" });
+    const marketplace = within(navigation).getByRole("button", { name: "Marketplace" });
+    expect(marketplace.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      within(navigation).getByRole("button", { name: "Wallet" }).getAttribute("aria-current"),
+    ).toBe("page");
+    window.history.replaceState(null, "", window.location.pathname);
+  });
+
+  it("resolves the six top-level aliases into the single Marketplace entry", async () => {
+    window.history.replaceState(null, "", "#/wallet");
+    render(<App runtime={new TestRuntime()} />);
+    expect(
+      await screen.findByTestId("marketplace-workspace", undefined, { timeout: 5000 }),
+    ).toBeTruthy();
+    await waitFor(() => expect(window.location.hash).toBe("#/marketplace/wallet"));
+    const navigation = screen.getByRole("navigation", { name: "Dirgha destinations" });
+    expect(
+      within(navigation).getByRole("button", { name: "Wallet" }).getAttribute("aria-current"),
+    ).toBe("page");
+    window.history.replaceState(null, "", window.location.pathname);
+  });
+
   it("migrates legacy deepcode project and thread selections", async () => {
     localStorage.setItem("deepcode.desktop.selectedProject", project.id);
     localStorage.setItem("deepcode.desktop.selectedThread", thread.id);
@@ -1879,13 +2036,15 @@ describe("desktop command center", () => {
   it("mounts the first-run checklist with persisted skip and keeps the main UI usable", async () => {
     const runtime = new TestRuntime();
     runtime.settingsState = {
-      ...runtime.settingsState,
-      providers: runtime.settingsState.providers.map((provider) => ({
+      ...freshSettingsState,
+      providers: freshSettingsState.providers.map((provider) => ({
         ...provider,
-        configured: false,
       })),
-      models: [],
+      models: freshSettingsState.models.map((model) => ({ ...model })),
     };
+    runtime.providerConnections = freshProviderConnections.map((connection) => ({
+      ...connection,
+    }));
     const { unmount } = render(<App runtime={runtime} />);
 
     expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
@@ -1956,13 +2115,90 @@ describe("desktop command center", () => {
         ).completed,
       ).toEqual(["provider-key", "workspace", "first-message"]),
     );
-    expect(screen.queryByText("Get to your first Turn")).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByText("Get to your first Turn")).toBeNull(),
+    );
     unmount();
 
     render(<App runtime={runtime} />);
     await waitFor(() =>
       expect(screen.queryByText("Get to your first Turn")).toBeNull(),
     );
+  });
+
+  it("does not mark the provider step done on a fresh profile with no usable provider", async () => {
+    const runtime = new TestRuntime();
+    runtime.settingsState = {
+      ...freshSettingsState,
+      providers: freshSettingsState.providers.map((provider) => ({
+        ...provider,
+      })),
+      models: freshSettingsState.models.map((model) => ({ ...model })),
+    };
+    runtime.providerConnections = freshProviderConnections.map((connection) => ({
+      ...connection,
+    }));
+    render(<App runtime={runtime} />);
+
+    expect(await screen.findByText("Get to your first Turn")).toBeTruthy();
+    expect(screen.getByText("0 of 3")).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", {
+        name: "Connect a model or Ollama to begin.",
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Done")).toBeNull();
+  });
+
+  it("marks the provider step done once a credential is configured", async () => {
+    const runtime = new TestRuntime();
+    runtime.settingsState = {
+      ...freshSettingsState,
+      providers: freshSettingsState.providers.map((provider) => ({
+        ...provider,
+      })),
+      models: freshSettingsState.models.map((model) => ({ ...model })),
+    };
+    runtime.providerConnections = freshProviderConnections.map((connection) => ({
+      ...connection,
+    }));
+    render(<App runtime={runtime} />);
+    expect(await screen.findByText("0 of 3")).toBeTruthy();
+    await waitFor(() => expect(runtime.calls).toContain("provider/list"));
+    expect(screen.getByText("0 of 3")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole(
+      "dialog",
+      { name: "Settings" },
+      { timeout: 15_000 },
+    );
+    runtime.providerConnections = freshProviderConnections.map((connection) =>
+      connection.id === "openai"
+        ? {
+            ...connection,
+            configured: true,
+            credentialSource: "credential_store",
+            explicit: true,
+          }
+        : { ...connection },
+    );
+    runtime.settingsState = {
+      ...runtime.settingsState,
+      configRevision: "rev-test-2",
+    };
+    act(() =>
+      runtime.notifications.forEach((receive) =>
+        receive({
+          jsonrpc: "2.0",
+          method: "settings.changed",
+          params: { configRevision: "rev-test-2" },
+        }),
+      ),
+    );
+
+    await waitFor(() => expect(screen.getByText("1 of 3")).toBeTruthy());
+    expect(screen.getByText("Done")).toBeTruthy();
   });
 
   it("reaches the updates card from the App shell settings dialog", async () => {
@@ -1998,12 +2234,28 @@ describe("desktop command center", () => {
     await waitFor(() => expect(runtime.updateInstallCount).toBe(1));
   });
 
+  it("offers a skip link that moves focus to the main workspace", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+
+    const skip = await screen.findByRole("link", {
+      name: "Skip to main content",
+    });
+    fireEvent.click(skip);
+    expect(document.activeElement?.id).toBe("main-workspace");
+  });
+
   it("lets an untrusted project be trusted from the inline callout", async () => {
     const untrusted = { ...project, trustState: "untrusted" as const };
     const runtime = new TestRuntime([untrusted], [thread], []);
     render(<App runtime={runtime} />);
 
     expect(await screen.findByText("Agent execution is paused until this folder is trusted.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Trusted folders can run agent tools and shell commands in this workspace.",
+      ),
+    ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Trust folder now" }));
     await waitFor(() => expect(runtime.calls).toContain("project/update"));
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -2435,6 +2687,59 @@ describe("desktop command center", () => {
     ).toMatchObject({ expectedGoalId: "goal-completed" });
   });
 
+  it("labels the startup workspace, then restores its thread heading", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    let markReady: () => void = () => {};
+    const ready = new Promise<void>((resolve) => {
+      markReady = resolve;
+    });
+    runtime.status = async () => {
+      await ready;
+      return readyStatus;
+    };
+    render(<App runtime={runtime} />);
+
+    await screen.findByText("Connecting to the local App Server…");
+    const workspace = document.querySelector("main > section");
+    expect(workspace?.getAttribute("aria-label")).toBe("Workspace");
+    expect(workspace?.hasAttribute("aria-labelledby")).toBe(false);
+    expect(document.getElementById("thread-title")).toBeNull();
+    expect(screen.getByText("Connecting to the local App Server…")).toBeTruthy();
+
+    await act(async () => {
+      markReady();
+      await ready;
+    });
+    const heading = await screen.findByRole("heading", { name: "Recovered task" });
+    expect(heading.id).toBe("thread-title");
+    expect(
+      screen.getByRole("region", { name: "Recovered task" }).getAttribute(
+        "aria-labelledby",
+      ),
+    ).toBe("thread-title");
+  });
+
+  it("keeps the workspace region labelled on thread and management destinations", async () => {
+    const runtime = new TestRuntime([project], [thread], []);
+    render(<App runtime={runtime} />);
+
+    await screen.findByRole("heading", { name: "Recovered task" });
+    expect(
+      screen.getByRole("region", { name: "Recovered task" }).getAttribute(
+        "aria-labelledby",
+      ),
+    ).toBe("thread-title");
+
+    for (const destination of ["Control plane", "Evidence"]) {
+      fireEvent.click(screen.getByRole("button", { name: destination }));
+      const heading = await screen.findByRole("heading", { name: destination });
+      const workspace = heading.closest("main > section");
+      expect(workspace?.getAttribute("aria-label")).toBe("Workspace");
+      expect(workspace?.hasAttribute("aria-labelledby")).toBe(false);
+      expect(document.getElementById("thread-title")).toBeNull();
+    }
+  });
+
   it("opens MCP management without reviving the dormant Hooks surface", async () => {
     const runtime = new TestRuntime([project], [thread], []);
     render(<App runtime={runtime} />);
@@ -2442,7 +2747,7 @@ describe("desktop command center", () => {
     await screen.findByRole("heading", { name: "Recovered task" });
     fireEvent.click(screen.getByRole("button", { name: "MCP" }));
     await screen.findByRole("heading", { name: "MCP Servers" });
-    expect(runtime.calls).toContain("mcp/list");
+    await waitFor(() => expect(runtime.calls).toContain("mcp/list"));
 
     fireEvent.click(screen.getByRole("button", { name: "Skills" }));
     await screen.findByRole("heading", { name: "Skills" });
@@ -3845,8 +4150,56 @@ describe("desktop command center", () => {
         ?.params,
     ).toEqual({
       turnId: failedTurn.id,
-      useCurrentSelection: false,
+      useCurrentSelection: true,
     });
+  });
+
+  it("retries a failed provider turn with the Session's current model", async () => {
+    const runtime = new TestRuntime([project], [thread], failedProviderEvents);
+    runtime.providerConnections = [
+      ...defaultProviderConnections.map((connection) => ({ ...connection })),
+      { ...freshProviderConnections[1] },
+    ];
+    render(<App runtime={runtime} />);
+
+    expect(
+      await screen.findByText(
+        "OpenAI isn't connected yet — add an API key or choose a local model.",
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Session model/ }),
+    );
+    fireEvent.change(await screen.findByLabelText("Connection"), {
+      target: { value: "ollama" },
+    });
+    fireEvent.click(
+      await screen.findByRole("option", { name: /gpt-5-mini/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => {
+      expect(
+        runtime.requests.find(
+          (request) => request.method === "thread/execution/update",
+        )?.params,
+      ).toMatchObject({
+        threadId: thread.id,
+        connectionId: "ollama",
+        model: "gpt-5-mini",
+      });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(runtime.calls).toContain("turn/retry"));
+    expect(
+      runtime.requests.find((request) => request.method === "turn/retry")
+        ?.params,
+    ).toEqual({
+      turnId: failedProviderTurn.id,
+      useCurrentSelection: true,
+    });
+    expect(await screen.findByText("ollama")).toBeTruthy();
   });
 
   it("presents legacy Turn items in their durable ordinal order", async () => {

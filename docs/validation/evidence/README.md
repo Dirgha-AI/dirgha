@@ -1,5 +1,7 @@
 # Eval gate evidence
 
+<!-- evidence: scripts/__tests__/redteam-selfaudit.test.mjs src/gateway/__tests__/injection-corpus.test.ts -->
+
 `eval-gate.json` is the latest committed run of the offline eval gate:
 
 ```bash
@@ -50,7 +52,7 @@ node scripts/redteam-selfaudit.mjs
 
 It scores eleven fixed corpora against the floors in
 `docs/validation/redteam-selfaudit-baseline.json`, and records per-corpus
-counts, the git commit, the probed host capability, the offline limits, and a
+counts, the git commit, the probed host capabilities, the offline limits, and a
 `runHash` over the verdicts only. The corpora are:
 
 - DI9 sandbox red-team (`sandbox-redteam`)
@@ -78,5 +80,23 @@ corpus change that produced it.
 
 The committed baseline is checked by
 `scripts/__tests__/redteam-selfaudit.test.mjs`, which also covers the planted
-regression, missing-corpus, lost-test, capability-fallback and malformed-
-baseline paths.
+regression, missing-corpus, lost-test, capability-fallback tiers and
+malformed-baseline paths.
+
+## Policy decision parity
+
+`policy-decision-parity-python.json` and `policy-decision-parity-rust.json`
+are the two engines' decisions on the frozen 72-case corpus
+`fixtures/policy-decision/parity-v1.json` for the shared policy-decision
+contract (`docs/architecture/POLICY-DECISION-CONTRACT.md`). The Python file is
+rendered by `app_server/test_policy_decision.py`; the Rust file is rendered by
+`crates/lokahi-gate/tests/policy_decision_parity.rs` and pins the Python
+evidence by SHA-256. Both pin the corpus by its RFC 8785 JCS SHA-256, and both
+tests fail when their artifact is stale or a classification or scope
+expectation drifts. Regenerate after an intentional corpus, gate or Python
+engine change:
+
+```bash
+UPDATE_POLICY_DECISION_PARITY_PYTHON=1 python -m unittest app_server.test_policy_decision -v
+UPDATE_POLICY_DECISION_PARITY_RUST=1 cargo test -p lokahi-gate --test policy_decision_parity
+```

@@ -83,6 +83,7 @@ fn c_abi_proposal(vector: &ParityVector) -> ActionProposal {
 fn decision(verdict: &GateVerdict) -> (bool, &str) {
     match verdict {
         GateVerdict::Allow { rule_checked } => (true, rule_checked.as_str()),
+        GateVerdict::Ask { rule_id, .. } => (false, rule_id.as_str()),
         GateVerdict::Deny { rule_id, .. } => (false, rule_id.as_str()),
         GateVerdict::DenyTimeout { rule_id, .. } => (false, rule_id.as_str()),
         GateVerdict::DissentFreeze { .. } => (false, "DissentFreeze"),

@@ -22,6 +22,11 @@ import type { DecisionAuditResolution } from "../decision-audit.js";
 import { buildMaskedCallInputs } from "./call-inputs.js";
 import type { GuardDecisionLog, GuardDecisionLogRecord } from "./decision-log.js";
 import { buildGuardTrace } from "./explain.js";
+import {
+  DEFAULT_GUARD_TOOL_ALLOWLIST,
+  GUARD_UNKNOWN_TOOL_RULE,
+  isAllowedGuardTool,
+} from "./tool-allowlist.js";
 import type { GuardMaskOptions } from "./masking.js";
 import {
   GUARD_ACTIONS,
@@ -61,6 +66,8 @@ export interface WasmGateDecisionInput {
   maskKeys?: Array<string | RegExp>;
   /** SHA-256 of the gate module bytes; pins the gate build. */
   wasmDigest?: string;
+  /** Tool allowlist; defaults to `DEFAULT_GUARD_TOOL_ALLOWLIST` (default-deny). */
+  allowedTools?: readonly string[];
   /** Snapshot token override. Default derives from evaluator + digest. */
   policyVersion?: string;
 }
@@ -211,6 +218,19 @@ export function buildWasmGateGuardDecision(input: WasmGateDecisionInput): GuardD
       ruleId: "guard.invalid_call",
       effect: "deny",
       reason,
+      explain,
+      maskOptions,
+      policyVersion,
+    });
+  }
+
+  if (!isAllowedGuardTool(input.call.tool, input.allowedTools ?? DEFAULT_GUARD_TOOL_ALLOWLIST)) {
+    const toolName = input.call.tool.trim();
+    return syntheticDecision({
+      call: input.call,
+      ruleId: GUARD_UNKNOWN_TOOL_RULE,
+      effect: "deny",
+      reason: `${GUARD_UNKNOWN_TOOL_RULE}: tool "${toolName}" is not in the allowlist`,
       explain,
       maskOptions,
       policyVersion,

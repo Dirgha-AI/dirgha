@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from science_kit.problems import load_registry, render_board, update_status
+from dirgha_science.problems import load_registry, render_board, update_status
 
 
 class ProblemsTests(unittest.TestCase):
@@ -26,6 +26,28 @@ class ProblemsTests(unittest.TestCase):
         board = render_board(records)
         self.assertIn("circpack5", board)
         self.assertIn("quantum-grover", board)
+
+    def test_require_signed_board_filter(self):
+        import importlib.util
+
+        if importlib.util.find_spec("cryptography") is None:
+            self.skipTest("cryptography not installed")
+        from dirgha_science import signing
+        from dirgha_science.problems import ProblemRecord, sign_record, verify_record
+
+        priv_pem, pub_pem = signing.generate_keypair()
+        pub = signing.load_public(pub_pem)
+        signed = sign_record(ProblemRecord(id="signed-one", title="S", domain="d",
+                                           task_dir="examples/x", metric="score",
+                                           direction="maximize"),
+                             signing.load_private(priv_pem))
+        unsigned = ProblemRecord(id="unsigned-one", title="U", domain="d",
+                                 task_dir="examples/y", metric="score",
+                                 direction="maximize")
+        board = render_board([signed, unsigned], require_signed=True, public_key=pub)
+        self.assertIn("signed-one", board)
+        self.assertNotIn("unsigned-one", board)
+        self.assertTrue(verify_record(signed, pub))
 
     def test_status_update_roundtrip(self):
         dest = self.tmp / "problems.json"

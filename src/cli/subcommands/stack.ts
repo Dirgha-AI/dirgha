@@ -44,7 +44,7 @@ import {
   shippedModulesFile,
   shippedProfileFile,
   SHIPPED_PROFILES_DIR,
-  SHIPPED_RELEASE_PUBLIC_KEY,
+  SHIPPED_ARTIFACT_KEYRING,
   writeLockfile,
 } from "../../stack/io.js";
 import type { ResolvedStackModule, StackManifest, StackModuleManifest } from "../../stack/types.js";
@@ -249,10 +249,10 @@ async function verificationKeys(
 }
 
 /**
- * Trusted keyring from the shipped release public key, used when the
+ * Trusted keyring from the shipped artifact keyring, used when the
  * registry in use is the shipped package registry and the caller supplied
- * no --key/--keys. Only applies when active signed modules share exactly
- * one signer reference.
+ * no --key/--keys. Every active signed module's signer reference must be
+ * covered by the shipped keyring; otherwise no keys are returned.
  */
 async function shippedKeyring(
   modulesPathAbsolute: string,
@@ -264,10 +264,16 @@ async function shippedKeyring(
       .map((module) => (module.artifact?.signature ? module.artifact.signatureRef : undefined))
       .filter((ref): ref is string => typeof ref === "string"),
   );
-  if (refs.size !== 1) return {};
+  if (refs.size === 0) return {};
   try {
-    const key = await loadArtifactKey(SHIPPED_RELEASE_PUBLIC_KEY);
-    return { [refs.values().next().value as string]: key };
+    const keyring = await loadArtifactKeyring(SHIPPED_ARTIFACT_KEYRING);
+    const keys: Record<string, string> = {};
+    for (const ref of refs) {
+      const key = keyring[ref];
+      if (!key) return {};
+      keys[ref] = key;
+    }
+    return keys;
   } catch {
     return {};
   }

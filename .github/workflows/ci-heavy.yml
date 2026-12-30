@@ -1,0 +1,511 @@
+name: ci-heavy
+
+# Post-merge heavy verification (Tier 2): runs on main after merge, nightly
+# and on demand. The blocking PR gate is ci-fast.yml.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust kernel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Tests
+        run: cargo test --workspace
+      - name: Release build
+        run: cargo build --release -p native-host -p dirgha-hostd
+
+  wasm:
+    name: Lokahi gate WASM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: 1.100.1
+          targets: wasm32-unknown-unknown
+      - name: Build lokahi_gate.wasm (reproducible)
+        run: bash scripts/build-wasm-reproducible.sh
+
+  typescript:
+    name: TypeScript CLI (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Use npm 11 (the lock file is written by npm 11)
+        run: npm install -g npm@11
+      - run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+      - name: SOC 2 evidence bundle self-test (clean tree, before build)
+        if: runner.os == 'Linux'
+        run: |
+          node --test scripts/__tests__/soc2-evidence-bundle.test.mjs
+          node scripts/soc2-evidence-bundle.mjs --repo . --out "$RUNNER_TEMP/soc2-evidence-bundle.zip"
+      - name: Build
+        run: npm run build
+      - name: Crypto-review harness self-test (built receipts module)
+        if: runner.os == 'Linux'
+        run: |
+          node --test scripts/__tests__/crypto-review-harness.test.mjs
+          node scripts/crypto-review-harness.mjs --repo . --out "$RUNNER_TEMP/audit-out" --skip-rust
+      - name: CLI smoke (help and module map)
+        if: runner.os == 'Linux'
+        env:
+          # No network side effects on CI: skip the startup update check and
+          # hard-disable opt-in telemetry.
+          DIRGHA_NO_UPDATE_CHECK: '1'
+          DIRGHA_TELEMETRY: '0'
+        run: |
+          node bin/dirgha.mjs --help > /dev/null
+          node bin/dirgha.mjs modules --json
+      - name: Cross-surface parity smoke
+        if: runner.os == 'Linux'
+        run: node scripts/parity-smoke.mjs --json
+      - name: Safety and receipts micro-benchmark
+        if: runner.os == 'Linux'
+        run: node scripts/bench-safety.mjs --json --out bench-safety.json
+      - name: Safety benchmark regression gate
+        if: runner.os == 'Linux'
+        run: node scripts/check-bench-regression.mjs --candidate bench-safety.json
+      - name: Upload safety benchmark report
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bench-safety
+          path: bench-safety.json
+          if-no-files-found: warn
+      - name: Offline eval regression gate
+        if: runner.os == 'Linux'
+        run: node scripts/run-eval-ci.mjs
+      # Second committed offline suite: receipt verification, governed config
+      # edits, local check scripts and artifact hygiene. Same fixture executor,
+      # no provider or model call; needs dist/ from Build.
+      - name: Governed-workflows offline eval
+        if: runner.os == 'Linux'
+        run: node scripts/run-eval-ci.mjs --suite governed-workflows
+      - name: Offline unit, gateway and launcher tests
+        run: npm test
+      - name: Upload test artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-heavy-test-artifacts
+          path: |
+            bench-safety.json
+            coverage/
+          if-no-files-found: ignore
+      - name: Coverage gate (safety, auth, providers)
+        run: npm run test:coverage
+      - name: Public package hygiene
+        run: npm run test:pack-hygiene
+      - name: Packaged-install smoke test
+        run: npm run test:pack
+
+  smoke-scripts:
+    name: Script smoke (backup drill, soak self-test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # The drill now starts the restored control plane, so it needs the
+      # workspace dependencies (marked) installed; the soak self-test still
+      # uses Node builtins only. parity-smoke needs dist/ from `npm run build`,
+      # so it runs in the typescript job's Linux leg after Build instead.
+      - name: Install dependencies
+        run: npm ci
+      - name: Backup and restore drill
+        run: node scripts/backup-restore-drill.mjs --json
+      - name: Ops script tests (SLO, status page, kill/restore drill, vuln window)
+        run: npm run test:ops
+      - name: 30-day synthetic SLO burn simulation
+        run: node scripts/slo-burn-simulate.mjs
+      - name: Soak memory self-test
+        run: node scripts/soak-memory.mjs --self-test
+
+  docs-freeze:
+    name: Docs truth and freeze gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # docs-truth checks "Latest tag vX" claims against real tags
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # No npm ci: the gate scripts use node builtins only.
+      - name: Design conformance (tokens, contrast, raw colours)
+        run: node scripts/design-conformance.mjs --check
+      - name: Docs truth
+        run: node scripts/docs-truth.mjs
+      - name: Release truth (version, manifest, naming, security pack)
+        run: node scripts/release-truth.mjs
+      - name: Store claims (SQLite single-writer truth)
+        run: node scripts/check-store-claims.mjs
+      - name: Doc paths exist
+        run: node scripts/check-doc-paths.mjs
+      - name: Public docs clean
+        run: node scripts/check-public-docs.mjs
+      - name: Vulnerability response window
+        run: node scripts/check-vuln-window.mjs
+      - name: Docs truth and freeze gate (banned words, em dash, category, one-liner, inline metrics)
+        run: node scripts/docs-freeze-gate.mjs --repo . --name dirgha
+      - name: Docs freeze gate tests
+        run: node --test scripts/__tests__/docs-freeze-gate.test.mjs
+      - name: Benchmark release tests
+        run: node --test scripts/__tests__/benchmark-release.test.mjs
+      - name: Docs and freeze gates
+        run: npm run docs:gates
+
+  receipt-conformance:
+    name: Receipt conformance (617 vectors, draft-gruszka-12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v7
+        with:
+          # verifier/BUILD.txt records go1.24.7 output; pin it so the
+          # byte-equality gate (checker exit 6) is reproducible.
+          go-version: '1.24.7'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Receipt conformance (617 vectors)
+        run: npm run test:conformance
+
+  desktop:
+    name: Desktop (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Use npm 11 (the lock file is written by npm 11)
+        run: npm install -g npm@11
+      - name: Install dependencies
+        run: npm ci
+      - name: Protocol drift check
+        run: npm --prefix "${{ github.workspace }}" run protocol:check
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Memory budget gate logic
+        run: npm run test:memory-gate
+      - name: Build (web)
+        run: npm run build:web
+      - name: Bundle budget gate
+        run: node scripts/check-bundle-budget.mjs check
+
+  # desktop/src-tauri is its own Cargo workspace, so the `rust` job's
+  # `cargo test --workspace` never reaches it. Enforce the sidecar tests (incl.
+  # the shared launcher-scrub parity fixture) on Linux, where the Tauri system
+  # deps are apt-installable. The web build is required because
+  # `tauri::generate_context!` reads tauri.conf.json's frontendDist (../dist).
+  desktop-rust-tests:
+    name: Desktop Rust tests (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install Tauri system dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - name: Use npm 11 (the lock file is written by npm 11)
+        run: npm install -g npm@11
+      - name: Install dependencies
+        run: npm ci
+      - name: Build (web)
+        run: npm run build:web
+      # tauri::generate_context! checks that the bundled sidecar resource path
+      # exists at compile time; this lib-only test never executes it.
+      - name: Stub sidecar resource for compile-time context
+        run: |
+          mkdir -p build/sidecar/dist
+          printf '#!/bin/sh\nexit 0\n' > build/sidecar/dist/deepcode-app-server
+          chmod +x build/sidecar/dist/deepcode-app-server
+      # Targeted: the fixture-parity test added with the shared exec-env scrub
+      # fixture. Paths are relative to desktop/ (job working directory).
+      - name: Sidecar launcher-scrub parity test
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib scrub_matches_shared_parity_fixture
+      # The bundled `dirgha` CLI resolution order for the agent panel and the
+      # science inspector: explicit override, then the packaged copy beside the
+      # app-server resource, then PATH.
+      - name: Agent CLI resolution tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib agent_mailbox
+      # Linux memory env defaults: glibc arena cap and the GL-probe skip on
+      # X11 hosts without a DRM render node.
+      - name: Linux memory env default tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib linux_
+      # The 15 s startup handshake timeout and its actionable error code.
+      - name: Sidecar startup timeout test
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib startup_timeout
+      # Stdlib-only: the sidecar bundle rules, including the Rust kernel copy.
+      - name: Sidecar build script tests
+        run: python3 -m unittest scripts/test_build_sidecar.py -v
+
+  # The release manifest is generated in CI from SHA256SUMS.txt and the minisign
+  # `.sig` files, so its contract is gated on every pull request: the workflow
+  # wiring, the generator's fail-closed paths, the updater key/channel wiring
+  # and the update-policy tests that consume the manifest.
+  desktop-release-contract:
+    name: Desktop release manifest contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          npm install -g npm@11
+          npm ci
+          python -m pip install --disable-pip-version-check pyyaml
+      - name: Offline release dry-run (config, manifest, workflow)
+        run: node ../scripts/desktop-release-dry-run.mjs
+      - name: Release workflow and manifest contract tests
+        run: python scripts/test_release_workflow.py -v
+      - name: Update policy tests
+        run: npx vitest run src/features/settings/updates/
+
+  app-server-python:
+    name: App server stdlib Python tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: App Server stale-lock cleanup and SIGTERM handling
+        run: python -m unittest app_server.test_startup_locks -v
+      # The two modules are stdlib-only themselves, but importing them walks the
+      # pinned upstream harness chain, which needs these runtime deps:
+      # harness.sandbox -> loguru; core.config -> pydantic, pydantic-settings,
+      # yaml; agent_runtime.tools.mcp -> httpx; network.safe_http -> aiohttp;
+      # mcp.oauth -> mcp. Verified on Linux/Python 3.12: 10 tests pass.
+      - name: Install upstream runtime dependencies
+        run: python -m pip install --disable-pip-version-check loguru pydantic pydantic-settings pyyaml httpx aiohttp mcp pytest
+      - name: Env scrub, state dir, kernel, sandbox probe, policy decision, sensitive paths, inventory, RPC parity and gate receipts
+        run: python -m unittest app_server.test_env_scrub app_server.test_state_dir app_server.test_kernel app_server.test_sandbox_probe app_server.test_policy_decision app_server.test_sensitive_paths app_server.test_inventory app_server.test_rpc_parity app_server.test_gate -v
+      - name: Dictation settings round-trip and user-scope guard
+        run: python -m pytest app_server/test_upstream.py -k "dictation or editor_inline" -q
+
+  control-plane-runner-tests:
+    name: Control-plane crash recovery and SLO tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/control-plane
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # lockfileVersion 3; Node 24 bundles npm 11, so no npm upgrade step needed.
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Runner crash recovery
+        run: npm run test:runner
+      - name: SLO and observability
+        run: node --test --test-reporter=spec test/slo.test.ts test/observability.test.ts
+
+  control-plane-security-tests:
+    name: Control-plane security tests (approvals, lockout, retention)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/control-plane
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # lockfileVersion 3; Node 24 bundles npm 11, so no npm upgrade step needed.
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Security-critical suites (approvals, lockout, retention)
+        run: npm run test:security
+
+  # The full control-plane glob (~100 files) used to be committed but ungated.
+  # It is sharded deterministically by
+  # packages/control-plane/scripts/run-test-shards.mjs: the matrix list below is
+  # the shard count, and scripts/__tests__/ci-control-plane-full-suite.test.mjs
+  # fails if any test file is not covered by exactly one shard, a shard is
+  # empty, or a matrix entry/step is dropped. No test is skipped or excluded.
+  control-plane-full-suite:
+    name: Control-plane full suite (shard ${{ matrix.shard }}/8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    defaults:
+      run:
+        working-directory: packages/control-plane
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      # lockfileVersion 3; Node 24 bundles npm 11, so no npm upgrade step needed.
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Verify the shard partition
+        run: npm run test:shard -- --verify --shard=${{ matrix.shard }}/8
+      - name: Run shard ${{ matrix.shard }}/8
+        run: npm run test:shard -- --shard=${{ matrix.shard }}/8
+
+  # The ACP slice runs the CLI's real built policy engine from dist/. The
+  # sharded full-suite job installs only the control-plane package, so those
+  # tests skip with needs_built_cli there. This job builds the CLI first and
+  # fails if the ACP slice skips or loses a test, so the gate is covered in CI.
+  control-plane-acp-built-cli:
+    name: Control-plane ACP slice (built CLI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Install root dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build the CLI
+        run: npm run build
+      - name: Install control-plane dependencies
+        working-directory: packages/control-plane
+        run: npm ci --no-audit --no-fund
+      - name: Run the ACP slice against the built CLI
+        working-directory: packages/control-plane
+        run: |
+          node --test --test-reporter=tap test/acp.test.ts test/skip-allowlist.test.ts > "$RUNNER_TEMP/acp.tap"
+          node -e '
+            const fs = require("node:fs");
+            const tap = fs.readFileSync(process.env.RUNNER_TEMP + "/acp.tap", "utf8");
+            const count = (label) => {
+              const match = new RegExp("^# " + label + " (\\d+)$", "m").exec(tap);
+              return match ? Number(match[1]) : null;
+            };
+            const pass = count("pass");
+            const fail = count("fail");
+            const skipped = count("skipped");
+            console.log(JSON.stringify({ pass, fail, skipped }));
+            if (pass === null || pass < 14 || fail !== 0 || skipped !== 0) {
+              console.error("ACP slice must run every test without skips (needs_built_cli is not a pass)");
+              process.exit(1);
+            }
+          '
+
+  # Tier 2: a failed heavy run on main becomes a P0 regression issue with the
+  # failing commit SHA and the failed log tail. `dirgha loop postmerge --apply`
+  # ingests it into the native tracker / board.jsonl and dispatches a fix or
+  # revert worker.
+  open-regression-issue:
+    name: Open P0 regression issue
+    needs:
+      - rust
+      - wasm
+      - typescript
+      - smoke-scripts
+      - docs-freeze
+      - receipt-conformance
+      - desktop
+      - desktop-rust-tests
+      - desktop-release-contract
+      - app-server-python
+      - control-plane-runner-tests
+      - control-plane-security-tests
+      - control-plane-full-suite
+      - control-plane-acp-built-cli
+    if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Open or update the P0 regression issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="P0 post-merge regression: ci-heavy failed on ${SHA:0:8}"
+          LOG=$(gh run view "${{ github.run_id }}" --log-failed 2>/dev/null | tail -c 2000 || true)
+          BODY=$(printf 'Post-merge heavy verification failed on main.\n\n- Commit: `%s`\n- Run: %s\n\n## Log tail\n\n```text\n%s\n```\n\n## Scope\n- **\n\n## Revert\nRevert commit: %s\n' "$SHA" "$RUN_URL" "$LOG" "$SHA")
+          EXISTING=$(gh issue list --label post-merge-regression --state open --search "$SHA" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY" --label post-merge-regression --label p0
+          fi

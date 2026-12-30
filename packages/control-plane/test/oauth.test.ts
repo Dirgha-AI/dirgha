@@ -201,23 +201,23 @@ function callbackUrl(server: TestServer, provider: string, state: string, code =
 describe("oauth: provider availability", () => {
   it("reports only the providers that have credentials", async () => {
     const server = await startTestServer({ oauth: unconfiguredOAuth() });
-    const off = await api<{ github: boolean; google: boolean; password: boolean }>(
+    const off = await api<{ github: boolean; google: boolean; oidc: boolean; saml: boolean; password: boolean }>(
       server.baseUrl,
       "GET",
       "/api/v1/auth/providers",
     );
     assert.equal(off.status, 200);
-    assert.deepEqual(off.body, { github: false, google: false, oidc: false, password: true });
+    assert.deepEqual(off.body, { github: false, google: false, oidc: false, saml: false, password: true });
 
     const configured = await startTestServer({
       oauth: configuredOAuth("http://127.0.0.1:9"),
     });
-    const on = await api<{ github: boolean; google: boolean; password: boolean }>(
+    const on = await api<{ github: boolean; google: boolean; oidc: boolean; saml: boolean; password: boolean }>(
       configured.baseUrl,
       "GET",
       "/api/v1/auth/providers",
     );
-    assert.deepEqual(on.body, { github: true, google: true, oidc: false, password: true });
+    assert.deepEqual(on.body, { github: true, google: true, oidc: false, saml: false, password: true });
     await configured.close();
     await server.close();
   });

@@ -1,0 +1,254 @@
+{
+  "schema": "evidence.incident-report-pack/1",
+  "incidentId": "INC-2026-12-27-001",
+  "stage": "initial",
+  "generatedAt": "2026-12-27T10:00:00Z",
+  "status": "DRAFT",
+  "externalFiling": true,
+  "legal_conformance": "NOT_ASSESSED",
+  "reportContext": {
+    "submittingEntityName": "Fixture Bank AG",
+    "submittingEntityCode": "LEI-FIXTURE-000000000001",
+    "entityName": "Fixture Bank AG",
+    "entityLei": "LEI-FIXTURE-000000000001",
+    "entityType": "credit institution",
+    "primaryContact": {
+      "name": "Fixture Primary Contact",
+      "email": "primary.contact@example.test",
+      "phone": "+49 30 0000001"
+    },
+    "secondaryContact": {
+      "name": "Fixture Secondary Contact",
+      "email": "secondary.contact@example.test",
+      "phone": "+49 30 0000002"
+    },
+    "parentUndertaking": {
+      "name": "Fixture Group AG",
+      "lei": "LEI-FIXTURE-GROUP-0000001"
+    },
+    "reportingCurrency": "EUR",
+    "authorityIncidentReference": null,
+    "competentAuthority": "BaFin (fixture)"
+  },
+  "doraExtension": null,
+  "deadline": {
+    "id": "DORA:initial",
+    "regime": "DORA",
+    "stage": "initial",
+    "label": "DORA initial notification",
+    "citation": "RTS (EU) 2025/301 Art. 5(1)(a), Art. 5(2)",
+    "rule": "As early as possible; no later than 4h after classification as major and no later than 24h after awareness; if classified later than 24h after awareness, within 4h of classification.",
+    "anchor": "awareness/classification",
+    "anchorAt": "2026-12-27T06:10:00Z",
+    "dueAt": "2026-12-27T11:00:00Z",
+    "extendedDueAt": null,
+    "warningAt": "2026-12-27T09:47:30Z",
+    "submittedAt": "2026-12-27T09:30:00Z",
+    "status": "MET",
+    "remainingMs": 3600000
+  },
+  "fields": [
+    {
+      "id": "1.1",
+      "label": "Type of submission",
+      "path": "stage",
+      "value": "Initial notification",
+      "required": true
+    },
+    {
+      "id": "1.2",
+      "label": "Name of the entity submitting the report",
+      "path": "reportContext.submittingEntityName",
+      "value": "Fixture Bank AG",
+      "required": true
+    },
+    {
+      "id": "1.3",
+      "label": "Identification code of the entity submitting the report",
+      "path": "reportContext.submittingEntityCode",
+      "value": "LEI-FIXTURE-000000000001",
+      "required": true
+    },
+    {
+      "id": "1.4",
+      "label": "Type of the affected financial entity",
+      "path": "reportContext.entityType",
+      "value": "credit institution",
+      "required": true
+    },
+    {
+      "id": "1.5",
+      "label": "Name of the financial entity affected (if different from submitting entity)",
+      "path": "reportContext.entityName",
+      "value": "Fixture Bank AG",
+      "required": false
+    },
+    {
+      "id": "1.6",
+      "label": "LEI code of the financial entity affected (if different from submitting entity)",
+      "path": "reportContext.entityLei",
+      "value": "LEI-FIXTURE-000000000001",
+      "required": false
+    },
+    {
+      "id": "1.7",
+      "label": "Primary contact person name",
+      "path": "reportContext.primaryContact.name",
+      "value": "Fixture Primary Contact",
+      "required": true
+    },
+    {
+      "id": "1.8",
+      "label": "Primary contact person email",
+      "path": "reportContext.primaryContact.email",
+      "value": "primary.contact@example.test",
+      "required": true
+    },
+    {
+      "id": "1.9",
+      "label": "Primary contact person telephone",
+      "path": "reportContext.primaryContact.phone",
+      "value": "+49 30 0000001",
+      "required": true
+    },
+    {
+      "id": "1.10",
+      "label": "Second contact person name",
+      "path": "reportContext.secondaryContact.name",
+      "value": "Fixture Secondary Contact",
+      "required": true
+    },
+    {
+      "id": "1.11",
+      "label": "Second contact person email",
+      "path": "reportContext.secondaryContact.email",
+      "value": "secondary.contact@example.test",
+      "required": true
+    },
+    {
+      "id": "1.12",
+      "label": "Second contact person telephone",
+      "path": "reportContext.secondaryContact.phone",
+      "value": "+49 30 0000002",
+      "required": true
+    },
+    {
+      "id": "1.13",
+      "label": "Name of the ultimate parent undertaking (where applicable)",
+      "path": "reportContext.parentUndertaking.name",
+      "value": "Fixture Group AG",
+      "required": false
+    },
+    {
+      "id": "1.14",
+      "label": "LEI code of the ultimate parent undertaking (where applicable)",
+      "path": "reportContext.parentUndertaking.lei",
+      "value": "LEI-FIXTURE-GROUP-0000001",
+      "required": false
+    },
+    {
+      "id": "1.15",
+      "label": "Reporting currency",
+      "path": "reportContext.reportingCurrency",
+      "value": "EUR",
+      "required": true
+    },
+    {
+      "id": "2.1",
+      "label": "Incident reference code assigned by the financial entity",
+      "path": "incidentId",
+      "value": "INC-2026-12-27-001",
+      "required": true
+    },
+    {
+      "id": "2.2",
+      "label": "Date and time of detection of the major ICT-related incident",
+      "path": "trigger.detectedAt",
+      "value": "2026-12-27T06:05:00Z",
+      "required": true
+    },
+    {
+      "id": "2.3",
+      "label": "Date and time of classification of the incident as major",
+      "path": "classification.regimes.DORA.classifiedAt",
+      "value": "2026-12-27T07:00:00Z",
+      "required": true
+    },
+    {
+      "id": "2.4",
+      "label": "Description of the major ICT-related incident",
+      "path": "summary",
+      "value": "Synthetic anomaly linked a tool trace to a release pipeline change; classified as a major ICT incident under DORA Art. 18 and 2024/1772 criteria.",
+      "required": true
+    },
+    {
+      "id": "2.5",
+      "label": "Classification criteria that triggered the incident report",
+      "path": "classification.regimes.DORA.criteria",
+      "value": [
+        "critical_services_affected",
+        "duration_service_downtime"
+      ],
+      "required": true
+    },
+    {
+      "id": "2.5.rationale",
+      "label": "Classification rationale",
+      "path": "classification.regimes.DORA.rationale",
+      "value": "Critical or important function affected with service downtime above the 2024/1772 Art. 9(3)(b) threshold",
+      "required": true
+    },
+    {
+      "id": "2.6",
+      "label": "Materiality thresholds for the classification criterion 'Geographical spread'",
+      "path": "impact.geographicalSpreadDescription",
+      "value": "Impact confined to Germany; no cross-border impact identified",
+      "required": true
+    },
+    {
+      "id": "2.7",
+      "label": "Discovery of the major ICT-related incident",
+      "path": "trigger.source",
+      "value": "Anomaly detected in tool trace during release pipeline execution",
+      "required": true
+    },
+    {
+      "id": "2.8",
+      "label": "Indication whether the incident originates from a third-party provider or another financial entity",
+      "path": "origin",
+      "value": "third-party provider: no; other financial entity: no — Internal release pipeline",
+      "required": true
+    },
+    {
+      "id": "2.9",
+      "label": "Activation of business continuity plan",
+      "path": "continuity.planActivated",
+      "value": true,
+      "required": true
+    },
+    {
+      "id": "2.9.description",
+      "label": "Description of business continuity plan activation",
+      "path": "continuity.description",
+      "value": "Business continuity plan activated for the affected service",
+      "required": false
+    },
+    {
+      "id": "2.10",
+      "label": "Other relevant information",
+      "path": "summary",
+      "value": "Synthetic anomaly linked a tool trace to a release pipeline change; classified as a major ICT incident under DORA Art. 18 and 2024/1772 criteria.",
+      "required": false
+    }
+  ],
+  "unknowns": [],
+  "missingFields": [],
+  "complete": true,
+  "draftText": "DRAFT — NOT FILED — legal_conformance: NOT_ASSESSED\nDORA major ICT incident report pack — Initial notification\nIncident: INC-2026-12-27-001\nStage: initial\nStatus: DRAFT\nExternal filing: false (no automatic filing; the accountable owner files manually through the competent authority's channel)\nGenerated at: 2026-12-27T10:00:00Z\nDeadline: DORA initial notification — due 2026-12-27T11:00:00Z (MET; RTS (EU) 2025/301 Art. 5(1)(a), Art. 5(2))\nComplete: true\nMissing required fields: (none)\n\nFields:\n  [1.1] Type of submission: Initial notification\n  [1.2] Name of the entity submitting the report: Fixture Bank AG\n  [1.3] Identification code of the entity submitting the report: LEI-FIXTURE-000000000001\n  [1.4] Type of the affected financial entity: credit institution\n  [1.5] Name of the financial entity affected (if different from submitting entity): Fixture Bank AG\n  [1.6] LEI code of the financial entity affected (if different from submitting entity): LEI-FIXTURE-000000000001\n  [1.7] Primary contact person name: Fixture Primary Contact\n  [1.8] Primary contact person email: primary.contact@example.test\n  [1.9] Primary contact person telephone: +49 30 0000001\n  [1.10] Second contact person name: Fixture Secondary Contact\n  [1.11] Second contact person email: secondary.contact@example.test\n  [1.12] Second contact person telephone: +49 30 0000002\n  [1.13] Name of the ultimate parent undertaking (where applicable): Fixture Group AG\n  [1.14] LEI code of the ultimate parent undertaking (where applicable): LEI-FIXTURE-GROUP-0000001\n  [1.15] Reporting currency: EUR\n  [2.1] Incident reference code assigned by the financial entity: INC-2026-12-27-001\n  [2.2] Date and time of detection of the major ICT-related incident: 2026-12-27T06:05:00Z\n  [2.3] Date and time of classification of the incident as major: 2026-12-27T07:00:00Z\n  [2.4] Description of the major ICT-related incident: Synthetic anomaly linked a tool trace to a release pipeline change; classified as a major ICT incident under DORA Art. 18 and 2024/1772 criteria.\n  [2.5] Classification criteria that triggered the incident report: critical_services_affected, duration_service_downtime\n  [2.5.rationale] Classification rationale: Critical or important function affected with service downtime above the 2024/1772 Art. 9(3)(b) threshold\n  [2.6] Materiality thresholds for the classification criterion &#39;Geographical spread&#39;: Impact confined to Germany; no cross-border impact identified\n  [2.7] Discovery of the major ICT-related incident: Anomaly detected in tool trace during release pipeline execution\n  [2.8] Indication whether the incident originates from a third-party provider or another financial entity: third-party provider: no; other financial entity: no — Internal release pipeline\n  [2.9] Activation of business continuity plan: true\n  [2.9.description] Description of business continuity plan activation: Business continuity plan activated for the affected service\n  [2.10] Other relevant information: Synthetic anomaly linked a tool trace to a release pipeline change; classified as a major ICT incident under DORA Art. 18 and 2024/1772 criteria.\n\nUnknowns:\n  (none)\n\nLimitations:\n  - Draft content only; no external filing, no legal conformance or certification claim.\n  - Unknown fields are preserved and prevent complete=true until supplied.\n  - Field numbering follows Commission Implementing Regulation (EU) 2025/302 Annex I where applicable; this pack is not a claim of full ITS schema validation.\n",
+  "draftHtml": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>DRAFT — DORA major ICT incident report pack — Initial notification</title>\n</head>\n<body>\n<h1>DRAFT — DORA major ICT incident report pack — Initial notification</h1>\n<p><strong>Status:</strong> DRAFT — not filed. External filing: false. Legal conformance: NOT_ASSESSED.</p>\n<p><strong>Incident:</strong> INC-2026-12-27-001 · <strong>Stage:</strong> initial · <strong>Generated at:</strong> 2026-12-27T10:00:00Z</p>\n<p><strong>Deadline:</strong> DORA initial notification — due 2026-12-27T11:00:00Z (MET; RTS (EU) 2025/301 Art. 5(1)(a), Art. 5(2))</p>\n<p><strong>Complete:</strong> true · <strong>Missing required fields:</strong> (none)</p>\n<table>\n<thead><tr><th>Field</th><th>Label</th><th>Value</th><th>Requirement</th></tr></thead>\n<tbody>\n<tr><td>1.1</td><td>Type of submission</td><td>Initial notification</td><td>required</td></tr>\n<tr><td>1.2</td><td>Name of the entity submitting the report</td><td>Fixture Bank AG</td><td>required</td></tr>\n<tr><td>1.3</td><td>Identification code of the entity submitting the report</td><td>LEI-FIXTURE-000000000001</td><td>required</td></tr>\n<tr><td>1.4</td><td>Type of the affected financial entity</td><td>credit institution</td><td>required</td></tr>\n<tr><td>1.5</td><td>Name of the financial entity affected (if different from submitting entity)</td><td>Fixture Bank AG</td><td>optional</td></tr>\n<tr><td>1.6</td><td>LEI code of the financial entity affected (if different from submitting entity)</td><td>LEI-FIXTURE-000000000001</td><td>optional</td></tr>\n<tr><td>1.7</td><td>Primary contact person name</td><td>Fixture Primary Contact</td><td>required</td></tr>\n<tr><td>1.8</td><td>Primary contact person email</td><td>primary.contact@example.test</td><td>required</td></tr>\n<tr><td>1.9</td><td>Primary contact person telephone</td><td>+49 30 0000001</td><td>required</td></tr>\n<tr><td>1.10</td><td>Second contact person name</td><td>Fixture Secondary Contact</td><td>required</td></tr>\n<tr><td>1.11</td><td>Second contact person email</td><td>secondary.contact@example.test</td><td>required</td></tr>\n<tr><td>1.12</td><td>Second contact person telephone</td><td>+49 30 0000002</td><td>required</td></tr>\n<tr><td>1.13</td><td>Name of the ultimate parent undertaking (where applicable)</td><td>Fixture Group AG</td><td>optional</td></tr>\n<tr><td>1.14</td><td>LEI code of the ultimate parent undertaking (where applicable)</td><td>LEI-FIXTURE-GROUP-0000001</td><td>optional</td></tr>\n<tr><td>1.15</td><td>Reporting currency</td><td>EUR</td><td>required</td></tr>\n<tr><td>2.1</td><td>Incident reference code assigned by the financial entity</td><td>INC-2026-12-27-001</td><td>required</td></tr>\n<tr><td>2.2</td><td>Date and time of detection of the major ICT-related incident</td><td>2026-12-27T06:05:00Z</td><td>required</td></tr>\n<tr><td>2.3</td><td>Date and time of classification of the incident as major</td><td>2026-12-27T07:00:00Z</td><td>required</td></tr>\n<tr><td>2.4</td><td>Description of the major ICT-related incident</td><td>Synthetic anomaly linked a tool trace to a release pipeline change; classified as a major ICT incident under DORA Art. 18 and 2024/1772 criteria.</td><td>required</td></tr>\n<tr><td>2.5</td><td>Classification criteria that triggered the incident report</td><td>critical_services_affected, duration_service_downtime</td><td>required</td></tr>\n<tr><td>2.5.rationale</td><td>Classification rationale</td><td>Critical or important function affected with service downtime above the 2024/1772 Art. 9(3)(b) threshold</td><td>required</td></tr>\n<tr><td>2.6</td><td>Materiality thresholds for the classification criterion &#39;Geographical spread&#39;</td><td>Impact confined to Germany; no cross-border impact identified</td><td>required</td></tr>\n<tr><td>2.7</td><td>Discovery of the major ICT-related incident</td><td>Anomaly detected in tool trace during release pipeline execution</td><td>required</td></tr>\n<tr><td>2.8</td><td>Indication whether the incident originates from a third-party provider or another financial entity</td><td>third-party provider: no; other financial entity: no — Internal release pipeline</td><td>required</td></tr>\n<tr><td>2.9</td><td>Activation of business continuity plan</td><td>true</td><td>required</td></tr>\n<tr><td>2.9.description</td><td>Description of business continuity plan activation</td><td>Business continuity plan activated for the affected service</td><td>optional</td></tr>\n<tr><td>2.10</td><td>Other relevant information</td><td>Synthetic anomaly linked a tool trace to a release pipeline change; classified as a major ICT incident under DORA Art. 18 and 2024/1772 criteria.</td><td>optional</td></tr>\n</tbody>\n</table>\n<h2>Unknowns</h2>\n<ul>\n<li>(none)</li>\n</ul>\n<p>Draft content only; no external filing, no legal conformance or certification claim.</p>\n</body>\n</html>\n",
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "incident-report-2026",
+    "value": "66f6FDvlL-opsebWmWgziPt7toTV4nG8JYShcXI5MbUjlUIcCp0UwCQynUGb2sJpucKSy2R8CMsT3k5Lkj1bDQ"
+  }
+}

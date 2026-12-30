@@ -154,6 +154,97 @@ export function buildKindBindingCorpus(): KindBindingCorpus {
     subject: "Release notice",
     outcome: "sent",
   });
+  add("job_execution", "job.execution", {
+    schema: "dirgha.job.execution-receipt/v1",
+    job_id: "job_9f2a7c1e4b6d8f0a2c4e6b8d",
+    milestone_id: "ms_1",
+    terms_digest: `sha256:${"a".repeat(64)}`,
+    worker_principal_id: "principal_worker_01",
+    worker_party_type: "agent",
+    authorized_tools: ["artifact.hash"],
+    limits: {
+      max_tokens: 0,
+      max_cost_minor: "70000",
+      currency: "usd_cents",
+      max_time_seconds: 3600,
+    },
+    artifact_digest: `sha256:${"b".repeat(64)}`,
+    artifact_bytes: 10,
+    artifact_files: 1,
+    result: "completed",
+    started_at: "2026-12-27T10:00:00Z",
+    ended_at: "2026-12-27T10:05:00Z",
+  });
+  add("job_verification", "job.verification", {
+    schema: "dirgha.job.verification-receipt/v1",
+    job_id: "job_9f2a7c1e4b6d8f0a2c4e6b8d",
+    milestone_id: "ms_1",
+    terms_digest: `sha256:${"a".repeat(64)}`,
+    execution_receipt_digest: `sha256:${"c".repeat(64)}`,
+    decision: "accepted",
+    verifier_principal_id: "principal_verifier_01",
+    reasons: ["artifact_digest_matches"],
+    evidence_refs: [`sha256:${"d".repeat(64)}`],
+    verified_at: "2026-12-27T10:06:00Z",
+  });
+  add("verify_attempt", "verify.attempt", {
+    source_schema: "dirgha.verify-evidence/1",
+    goal: "Fix the bug in math.mjs",
+    accept_command: "node math.test.mjs",
+    cwd: "/workspace",
+    outcome: "passed",
+    verified: true,
+    attempts: [
+      {
+        schema: "dirgha.verify-attempt/1",
+        attempt: 1,
+        accept_exit: 0,
+        ran: true,
+        timed_out: false,
+        passed: true,
+        verdict: "passed",
+      },
+    ],
+  });
+  add("pr_review", "pr.review", {
+    schema: "dirgha.pr.review-receipt/v1",
+    repo: "Dirgha-AI/dirgha",
+    base: "main",
+    head: "feat/x",
+    head_sha: "b".repeat(40),
+    diff_sha256: "a".repeat(64),
+    artifact_sha256: "c".repeat(64),
+    findings: { total: 1, open_high: 0 },
+    reviewer: { kind: "model", name: "reviewer", model: "m" },
+  });
+  add("pr_merge_decision", "pr.merge.decision", {
+    schema: "dirgha.pr.merge-decision/v1",
+    repo: "Dirgha-AI/dirgha",
+    pr: 500,
+    head_sha: "b".repeat(40),
+    base: "main",
+    verdict: "allow",
+    gates: [{ id: "head_sha", status: "pass", detail: "ok" }],
+    reasons: [],
+  });
+  add("pr_dossier", "pr.dossier", {
+    schema: "dirgha.pr.dossier/v1",
+    repo: "Dirgha-AI/dirgha",
+    pr: 500,
+    head_sha: "b".repeat(40),
+    verdict: "allow",
+    review_receipt_sha256: "a".repeat(64),
+    merge_decision_receipt_sha256: "b".repeat(64),
+    evidence: [],
+  });
+  add("inference_generation", "inference.generation", {
+    schema: "dirgha.inference/v1",
+    request_id: "req-1",
+    output_digest: `sha256:${"a".repeat(64)}`,
+    determinism_hash: `sha256:${"b".repeat(64)}`,
+    finish_reason: "stop",
+    output_tokens: 3,
+  });
   add("guard_decision_log_head", "guard.decision-log.head", {
     count: 3,
     head: "a".repeat(64),

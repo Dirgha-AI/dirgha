@@ -1,0 +1,37 @@
+{
+  "schema": "evidence.trust-store/1",
+  "keys": [
+    {
+      "keyId": "incident-owner-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/RUD8Z9ZcxwW8d/O6R0npBb/Aks8rErjGTYtXj3328o=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-01-01T00:00:00Z"
+    },
+    {
+      "keyId": "incident-timeline-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEARtybn1aE4FtiDepRIOdBZb4UmxATOHnFVm475/tTaJQ=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-01-01T00:00:00Z"
+    },
+    {
+      "keyId": "incident-report-2026",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/L44YyQXu1uHXUmjwCJwYzkXxgk/0B67Wf9kFuN6/gw=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2026-01-01T00:00:00Z",
+      "notAfter": "2027-01-01T00:00:00Z"
+    },
+    {
+      "keyId": "incident-expired-2025",
+      "algorithm": "Ed25519",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAjD2oeb0JyCG2NW2VJN5zhuQiQWrsdBOaRvAwEZfRsts=\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "notBefore": "2025-01-01T00:00:00Z",
+      "notAfter": "2026-01-01T00:00:00Z"
+    }
+  ]
+}

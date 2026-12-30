@@ -1,0 +1,15 @@
+{
+  "schema": "evidence.authority-attestation/1",
+  "attestationId": "att-unknown-key",
+  "subject": "alice@example.test",
+  "role": "approver",
+  "workloadIdentity": "spiffe://acme/release/approver",
+  "customerRole": "release_manager",
+  "subjectDigest": "sha256:fdd95f2cb7cbcb1d576dc8e6fffa1d87911038003ba2892117da53df3999d595",
+  "issuedAt": "2026-12-26T20:45:00Z",
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "untrusted-key",
+    "value": "vtPKnecyZhOYBtlOgM6mzhqJkaPv2CWETx3o6YGTk4aw8I392r0dTiPRsY1sNhG1GgrbdDKkiIT-h6VlrXJhCQ"
+  }
+}

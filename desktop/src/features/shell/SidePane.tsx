@@ -99,6 +99,8 @@ interface SidePaneProps {
   onOpenInNewWindow?(path: string): void | Promise<unknown>;
   /** Stated reason the host cannot open a second window (web build). */
   openInNewWindowReason?: string | null;
+  /** Opens Settings so a panel can link to the card that fixes its state. */
+  onOpenSettings?: () => void;
 }
 
 const TABS: DesktopSidePaneTab[] = ["overview", "issues", "file"];
@@ -135,6 +137,7 @@ export function SidePane({
   onActiveFileChange,
   onOpenInNewWindow,
   openInNewWindowReason = null,
+  onOpenSettings,
 }: SidePaneProps) {
   const { t } = useTranslation();
   const workbench = useCodeWorkbench(runtime, thread, {
@@ -268,6 +271,7 @@ export function SidePane({
             onClose={onClose}
             onOpenInNewWindow={onOpenInNewWindow}
             openInNewWindowReason={openInNewWindowReason}
+            onOpenSettings={onOpenSettings}
             workbench={workbench}
             showClose={false}
           />

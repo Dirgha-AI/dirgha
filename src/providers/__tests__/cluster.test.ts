@@ -282,6 +282,7 @@ describe("ClusterProvider streaming", () => {
       { type: "text_delta", delta: "Hel" },
       { type: "text_delta", delta: "lo" },
       { type: "text_end" },
+      { type: "stop_reason", reason: "end_turn" },
       { type: "usage", inputTokens: 3, outputTokens: 2, cachedTokens: 1 },
     ]);
   });

@@ -1,0 +1,19 @@
+{
+  "schema": "evidence.ai-role-classification/1",
+  "systemId": "sys-hiring-screener-01",
+  "systemName": "Hiring Screener (fixture)",
+  "intendedPurpose": "Internal HR screening assistance used by a bank to rank applicants for its own vacancies",
+  "role": "DEPLOYER",
+  "highRisk": true,
+  "highRiskBasis": "ANNEX_III",
+  "annexIIIArea": "employment",
+  "applicabilityDate": "2027-12-02",
+  "rationale": "Deployer uses the same high-risk Annex III employment system under its own authority for its own hiring",
+  "assertedBy": "dpo@example.test",
+  "assertedAt": "2026-12-20T09:05:00Z",
+  "signature": {
+    "alg": "Ed25519",
+    "kid": "ai-role-2026",
+    "value": "WIu-GQ6EabFr27uaX_3GfrGjg6iMFO2DaZDPlQYMH_oVi8nIhZGbIW9LUm0vjeo2ZV1dZFjCP32SkMZe4EZ1Dg"
+  }
+}

@@ -1408,6 +1408,7 @@ class TurnService:
                 tool_name: str,
                 arguments: dict,
                 reason: str | None,
+                gate: dict | None = None,
             ) -> bool:
                 return await self.approvals.request(
                     thread_id=turn.thread_id,
@@ -1415,6 +1416,7 @@ class TurnService:
                     tool_name=tool_name,
                     arguments=arguments,
                     reason=reason,
+                    gate=gate,
                 )
 
             skill_invocations: dict[str, SkillInvocation] = {}

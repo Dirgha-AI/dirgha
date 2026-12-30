@@ -55,9 +55,21 @@ export const HEADLESS_ALLOWED_TOOLS = new Set([
   "task",
 ]);
 
+/**
+ * The headless allowlist plus any tools a caller explicitly bridged in
+ * (e.g. MCP tools loaded from the configured servers). The extra names are
+ * exact tool names from the registry, never a wildcard prefix, so an
+ * unconfigured tool stays denied.
+ */
+export function headlessAllowedTools(
+  extra: Iterable<string> = [],
+): Set<string> {
+  return new Set([...HEADLESS_ALLOWED_TOOLS, ...extra]);
+}
+
 /** Deterministic refusals, independent of model output or WASM availability. */
 export const HEADLESS_DESTRUCTIVE_COMMAND_RE =
-  /\b(?:rm\s+-[a-z]*r[a-z]*|rmdir\s+\/|mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|shutdown|reboot|format\s+[a-z]:|git\s+push\s+--force|kubectl\s+delete|:\(\)\s*\{)/i;
+  /\b(?:rm\s+-[a-z]*r[a-z]*|rmdir\s+\/|mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|shutdown|reboot|halt|poweroff|format\s+[a-z]:|git\s+push\s+--force|git\b[^|;&\n]*\breset\s+--hard|kubectl\s+delete|:\(\)\s*\{)/i;
 
 export interface HeadlessPolicyOptions {
   /** Injectable WASM gate for deterministic offline tests. */
@@ -75,6 +87,12 @@ export interface HeadlessPolicyOptions {
   guardExplain?: ExplainLevel;
   /** Extra masking keys applied to receipted decisions. */
   guardMaskKeys?: Array<string | RegExp>;
+  /**
+   * Extra tool names permitted in addition to `HEADLESS_ALLOWED_TOOLS`
+   * (for example MCP tools bridged from the configured servers). Exact
+   * names only; everything else stays denied.
+   */
+  extraAllowedTools?: Iterable<string>;
 }
 
 export interface HeadlessPermissionEngine extends PermissionEngine {
@@ -103,6 +121,7 @@ export function createHeadlessPermissionEngine(
 ): HeadlessPermissionEngine {
   const root = canonicalizePath(resolve(cwd));
   const rootPrefix = root.endsWith(sep) ? root : root + sep;
+  const allowedTools = headlessAllowedTools(opts.extraAllowedTools);
 
   const deny = (reason: string): PermissionDecision => ({
     allowed: false,
@@ -189,7 +208,7 @@ export function createHeadlessPermissionEngine(
     decision: PermissionDecision;
     intent: ReturnType<typeof extractToolIntent> | undefined;
   } => {
-    if (!HEADLESS_ALLOWED_TOOLS.has(call.name)) {
+    if (!allowedTools.has(call.name)) {
       return {
         decision: deny(
           `headless-lokahi: tool '${call.name}' is not permitted in headless mode`,

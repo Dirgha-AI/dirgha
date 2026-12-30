@@ -130,7 +130,12 @@ export function completeOnboardingStep(
   step: OnboardingStepId,
 ): OnboardingState {
   if (state.completed.includes(step)) return state;
-  return { ...state, completed: [...state.completed, step] };
+  return {
+    ...state,
+    completed: ONBOARDING_STEPS.map((definition) => definition.id).filter(
+      (id) => id === step || state.completed.includes(id),
+    ),
+  };
 }
 
 /** Apply live app signals (a provider is configured, a folder is open…). */

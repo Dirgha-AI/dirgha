@@ -1,0 +1,19 @@
+{
+  "schema": "dirgha.robot_policy/v1",
+  "id": "dex_arm_01_act",
+  "description": "DEX ARM 01 ACT policy contract: 27-DoF joint positions (7-axis arm plus 20-DoF tendon hand), 100-step action chunks at 30 Hz, loaded from a LeRobot checkpoint by the optional LeRobot backend.",
+  "backend": "lerobot",
+  "observation": {
+    "keys": ["observation.state", "observation.environment_state"],
+    "shapes": {
+      "observation.state": [27],
+      "observation.environment_state": [7]
+    }
+  },
+  "action": {"kind": "joint_position", "shape": [27], "min": -180.0, "max": 180.0},
+  "chunk_horizon": 100,
+  "control_hz": 30,
+  "normalisation": "mean_std",
+  "checkpoint": "checkpoints/act",
+  "dof": 27
+}

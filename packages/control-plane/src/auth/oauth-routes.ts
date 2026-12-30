@@ -16,6 +16,7 @@ import { encryptSecret, newId, sha256Hex } from "../lib/crypto.ts";
 import type { UserRow } from "../types.ts";
 import { oauthProvider } from "../config.ts";
 import { oidcEnabled } from "./oidc-config.ts";
+import { samlEnabled } from "./saml-config.ts";
 import { csrfCookie, issueSession, sessionCookie, userAgentOf } from "./sessions.ts";
 import { NO_PASSWORD_HASH } from "./passwords.ts";
 import {
@@ -25,7 +26,6 @@ import {
   buildAuthorizeUrl,
   exchangeCode,
   fetchProfile,
-  isProviderId,
   mintPkce,
   mintState,
   providerEnabled,
@@ -138,6 +138,7 @@ export function registerOAuthRoutes(router: Router, ctx: AppContext): void {
       github: providerEnabled(ctx.config, "github"),
       google: providerEnabled(ctx.config, "google"),
       oidc: oidcEnabled(ctx.config.oidc),
+      saml: samlEnabled(ctx.config.saml),
       password: true,
     },
   }));

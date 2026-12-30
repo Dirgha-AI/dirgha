@@ -19,8 +19,9 @@ import { stat, access, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stdout } from "node:process";
-import { constants } from "node:fs";
+import { constants, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { fail, isJsonFlag, emitJson, ok } from "../json.js";
 import type { Subcommand } from "./index.js";
 import { getDbTelemetry } from "../../state/db-telemetry.js";
@@ -32,10 +33,10 @@ import {
   shippedModulesFile,
   shippedProfileFile,
   SHIPPED_PROFILES_DIR,
-  SHIPPED_RELEASE_PUBLIC_KEY,
+  SHIPPED_ARTIFACT_KEYRING,
 } from "../../stack/io.js";
 import { doctorStackStrict } from "../../stack/doctor.js";
-import { loadArtifactKey, loadArtifactKeyring } from "../../stack/artifacts.js";
+import { loadArtifactKeyring } from "../../stack/artifacts.js";
 import type { StackLockfile, StackManifest, StackModuleManifest } from "../../stack/types.js";
 
 const DIRGHA_DIR = join(homedir(), ".dirgha");
@@ -366,6 +367,9 @@ async function checkMemoryStore(): Promise<CheckResult> {
     const store = createMemoryStore({
       directory: join(DIRGHA_DIR, "memory"),
       useFtsIndex: false,
+      // Probe writability, not the user's opt-in: memory writes are off by
+      // default, so the default policy would fail this check on a healthy install.
+      policy: { writes: true, redact: true },
     });
     // One-shot legacy cleanup: prior versions wrote doctor-probe-<ts> on
     // every doctor run, accumulating in the memory store. Remove any such
@@ -374,7 +378,7 @@ async function checkMemoryStore(): Promise<CheckResult> {
     try {
       const all = await store.listTrusted();
       for (const m of all) {
-        if (/^doctor-probe-\d+/.test(m.id)) {
+        if (/^doctor-probe(-\d+)?$/.test(m.id)) {
           await store.remove(m.id).catch(() => {});
         }
       }
@@ -619,11 +623,20 @@ async function checkStackStrict(cwd: string): Promise<CheckResult[]> {
   }
   if (!keys && dirname(modulesPath) === SHIPPED_PROFILES_DIR) {
     const refs = new Set(
-      modules.map((m) => (m.artifact.signature ? m.artifact.signatureRef : undefined)).filter(Boolean),
+      modules
+        .map((m) => (m.artifact.signature ? m.artifact.signatureRef : undefined))
+        .filter((ref): ref is string => typeof ref === "string"),
     );
-    if (refs.size === 1) {
+    if (refs.size > 0) {
       try {
-        keys = { [refs.values().next().value as string]: await loadArtifactKey(SHIPPED_RELEASE_PUBLIC_KEY) };
+        const keyring = await loadArtifactKeyring(SHIPPED_ARTIFACT_KEYRING);
+        const shipped: Record<string, string> = {};
+        for (const ref of refs) {
+          const key = keyring[ref];
+          if (!key) throw new Error(`missing shipped key for ${ref}`);
+          shipped[ref] = key;
+        }
+        keys = shipped;
       } catch {
         keys = undefined;
       }
@@ -642,8 +655,10 @@ async function checkStackStrict(cwd: string): Promise<CheckResult[]> {
 }
 
 // ---------------------------------------------------------------------------
-// Human-readable summary (same contract as `bin/dirgha.mjs`: STATUS,
-// DIAGNOSIS, CHECKS with `fix:` lines, NEXT STEPS).
+// Human-readable summary (same contract as `bin/dirgha.mjs`: one plain
+// verdict, then model provider, policy gate, tools and workspace with the
+// exact one-line fix for anything missing or broken; raw checks behind
+// `--verbose`).
 //
 // This path is reached with `--v1` and with `--strict` in a stack directory,
 // i.e. exactly the invocations where the launcher hands off to the TypeScript
@@ -675,6 +690,318 @@ function humanStatusColor(token: string): DoctorColor {
   if (token === "PASS") return "green";
   if (token === "FAIL") return "red";
   return "yellow";
+}
+
+/** Provider probe label → the env var `dirgha keys set` expects. */
+const PROVIDER_ENV_BY_LABEL: Record<string, string> = {
+  "NVIDIA NIM": "NVIDIA_API_KEY",
+  OpenRouter: "OPENROUTER_API_KEY",
+  Anthropic: "ANTHROPIC_API_KEY",
+  OpenAI: "OPENAI_API_KEY",
+  "Google AI": "GEMINI_API_KEY",
+};
+
+/** Display names for provider ids found in keys.json, keypool.json or env. */
+const PROVIDER_DISPLAY: Record<string, string> = {
+  openrouter: "OpenRouter",
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  gemini: "Google Gemini",
+  google: "Google Gemini",
+  "nvidia-nim": "NVIDIA NIM",
+  nvidia: "NVIDIA NIM",
+  deepseek: "DeepSeek",
+  groq: "Groq",
+  mistral: "Mistral",
+  fireworks: "Fireworks AI",
+  together: "Together AI",
+  xai: "xAI",
+  cerebras: "Cerebras",
+  deepinfra: "DeepInfra",
+  perplexity: "Perplexity",
+  cohere: "Cohere",
+  kimi: "Kimi (Moonshot)",
+  zai: "Z.AI / GLM",
+  glm: "Z.AI / GLM",
+};
+
+const PROVIDER_ENV_ORDER: ReadonlyArray<readonly [string, string]> = [
+  ["OPENROUTER_API_KEY", "openrouter"],
+  ["ANTHROPIC_API_KEY", "anthropic"],
+  ["OPENAI_API_KEY", "openai"],
+  ["GEMINI_API_KEY", "gemini"],
+  ["GOOGLE_API_KEY", "gemini"],
+  ["NVIDIA_API_KEY", "nvidia-nim"],
+  ["DEEPSEEK_API_KEY", "deepseek"],
+  ["GROQ_API_KEY", "groq"],
+  ["MISTRAL_API_KEY", "mistral"],
+  ["FIREWORKS_API_KEY", "fireworks"],
+  ["TOGETHER_API_KEY", "together"],
+  ["XAI_API_KEY", "xai"],
+  ["CEREBRAS_API_KEY", "cerebras"],
+  ["DEEPINFRA_API_KEY", "deepinfra"],
+  ["PERPLEXITY_API_KEY", "perplexity"],
+  ["COHERE_API_KEY", "cohere"],
+  ["KIMI_API_KEY", "kimi"],
+  ["ZAI_API_KEY", "zai"],
+  ["GLM_API_KEY", "zai"],
+];
+
+function providerDisplayName(id: string): string {
+  const key = id.toLowerCase().replace(/_api_key$/, "");
+  return PROVIDER_DISPLAY[key] ?? key;
+}
+
+/**
+ * Providers configured in env, keys.json or keypool.json. The extended
+ * doctor probes five hosted providers; this keeps the summary honest for
+ * every provider `dirgha keys set` accepts.
+ */
+function detectConfiguredProviders(): string[] {
+  const ids = new Set<string>();
+  const readStore = (name: string, pool: boolean): void => {
+    try {
+      const parsed = JSON.parse(
+        readFileSync(join(homedir(), ".dirgha", name), "utf8"),
+      ) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== "object") return;
+      for (const [key, val] of Object.entries(parsed)) {
+        const present = pool
+          ? Array.isArray(val) &&
+            val.some(
+              (entry) =>
+                entry !== null &&
+                typeof entry === "object" &&
+                typeof (entry as { value?: unknown }).value === "string" &&
+                (entry as { value: string }).value.trim().length > 0,
+            )
+          : typeof val === "string" && val.trim().length > 0;
+        if (present) ids.add(key.toLowerCase().replace(/_api_key$/, ""));
+      }
+    } catch {
+      // no store yet
+    }
+  };
+  readStore("keys.json", false);
+  readStore("keypool.json", true);
+  for (const [envName, id] of PROVIDER_ENV_ORDER) {
+    if (process.env[envName] && process.env[envName]!.trim().length > 0) ids.add(id);
+  }
+  const names = new Set<string>();
+  for (const id of ids) names.add(providerDisplayName(id));
+  return Array.from(names).sort((a, b) => a.localeCompare(b));
+}
+
+const LOCAL_MODEL_LABELS = new Set(["Ollama", "llama.cpp"]);
+
+const TOOL_CHECK_NAMES = new Set([
+  "node",
+  "terminal",
+  "playwright",
+  "lsp",
+  "cron",
+  "sqlite-vec",
+  "kb_chunks",
+  "session-store",
+  "memory-store",
+  "db-errors",
+]);
+
+const WORKSPACE_CHECK_NAMES = new Set(["git", "dirgha-home", "disk-space"]);
+
+interface HumanIssue {
+  text: string;
+  fix?: string;
+  blocking: boolean;
+}
+
+interface HumanGroup {
+  value: string;
+  issue: boolean;
+  blocking: boolean;
+  fix?: string;
+}
+
+function formatNameList(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+function modelProviderGroup(
+  results: CheckResult[],
+  strict: boolean,
+  configuredProviders: string[],
+): HumanGroup {
+  const connected: string[] = [];
+  const issues: HumanIssue[] = [];
+  for (const result of results) {
+    const env = PROVIDER_ENV_BY_LABEL[result.name];
+    if (env) {
+      if (result.status === "pass") {
+        connected.push(result.name);
+      } else if (result.status === "fail") {
+        const fix = `dirgha keys set ${env} <key>`;
+        issues.push({
+          text: `${result.name} key rejected — run: ${fix}`,
+          fix,
+          blocking: isGatingFailure(result, strict),
+        });
+      } else if (result.status === "warn" && !/unset/i.test(result.detail)) {
+        issues.push({
+          text: `${result.name} unavailable — check your network or key, then run: dirgha doctor`,
+          fix: "dirgha doctor",
+          blocking: false,
+        });
+      }
+      continue;
+    }
+    if (LOCAL_MODEL_LABELS.has(result.name) && result.status === "pass") {
+      connected.push(`${result.name} (local)`);
+    }
+  }
+  if (issues.length > 0) {
+    const first = issues[0]!;
+    const prefix = connected.length > 0 ? `${formatNameList(connected)} connected; ` : "";
+    return {
+      value: `${prefix}${first.text}`,
+      issue: true,
+      blocking: issues.some((issue) => issue.blocking),
+      ...(first.fix ? { fix: first.fix } : {}),
+    };
+  }
+  if (connected.length > 0) {
+    return { value: `${formatNameList(connected)} connected`, issue: false, blocking: false };
+  }
+  if (configuredProviders.length > 0) {
+    return { value: `${formatNameList(configuredProviders)} connected`, issue: false, blocking: false };
+  }
+  const fix = "dirgha keys set OPENROUTER_API_KEY <key>";
+  return {
+    value: `No model provider connected — run: ${fix}`,
+    issue: true,
+    blocking: false,
+    fix,
+  };
+}
+
+function policyGateGroup(results: CheckResult[], strict: boolean, gatePresent: boolean): HumanGroup {
+  const stackChecks = results.filter((r) => r.name === "stack" || r.name.startsWith("stack."));
+  if (stackChecks.length > 0) {
+    const failed = stackChecks.filter((r) => r.status === "fail");
+    if (failed.length > 0) {
+      const fix = "dirgha doctor --strict --verbose";
+      return {
+        value: `Not working — run: ${fix}`,
+        issue: true,
+        blocking: failed.some((r) => isGatingFailure(r, strict)),
+        fix,
+      };
+    }
+    return { value: "On", issue: false, blocking: false };
+  }
+  if (!gatePresent) {
+    const fix = "npm install -g @dirgha/code";
+    return { value: `Not working — run: ${fix}`, issue: true, blocking: true, fix };
+  }
+  return { value: "On", issue: false, blocking: false };
+}
+
+function toolsGroup(results: CheckResult[], strict: boolean): HumanGroup {
+  const blockingIssues: HumanIssue[] = [];
+  const otherIssues: HumanIssue[] = [];
+  for (const result of results) {
+    if (!TOOL_CHECK_NAMES.has(result.name) || result.status === "pass") continue;
+    const blocking = isGatingFailure(result, strict);
+    let text: string | undefined;
+    let fix: string | undefined;
+    switch (result.name) {
+      case "node":
+        text = "Not working — Node 20 or later is required (install from nodejs.org)";
+        break;
+      case "session-store":
+        text = "Not working — cannot save sessions; check write access to ~/.dirgha/sessions";
+        fix = "dirgha setup --features";
+        break;
+      case "memory-store":
+        text = "Not working — cannot save memory; check write access to ~/.dirgha/memory";
+        fix = "dirgha setup --features";
+        break;
+      case "db-errors":
+        text =
+          result.status === "fail"
+            ? "Not working — cannot save data; run: dirgha setup --features"
+            : "Some saves failed — run: dirgha setup --features";
+        fix = "dirgha setup --features";
+        break;
+      case "terminal":
+        text = "Legacy console — use Windows Terminal or set DIRGHA_NO_INK=1";
+        fix = "set DIRGHA_NO_INK=1";
+        break;
+      case "cron":
+        text = "Cron file unreadable — check ~/.dirgha/cron/jobs.json";
+        break;
+      default:
+        // playwright, lsp, sqlite-vec and kb_chunks are optional extras: verbose only.
+        continue;
+    }
+    if (!text) continue;
+    const issue: HumanIssue = { text, blocking, ...(fix ? { fix } : {}) };
+    if (blocking) blockingIssues.push(issue);
+    else otherIssues.push(issue);
+  }
+  const first = blockingIssues[0] ?? otherIssues[0];
+  if (first) {
+    return {
+      value: first.text,
+      issue: true,
+      blocking: blockingIssues.length > 0,
+      ...(first.fix ? { fix: first.fix } : {}),
+    };
+  }
+  return { value: "Available", issue: false, blocking: false };
+}
+
+function workspaceGroup(results: CheckResult[], strict: boolean): HumanGroup {
+  const blockingIssues: HumanIssue[] = [];
+  const otherIssues: HumanIssue[] = [];
+  for (const result of results) {
+    if (!WORKSPACE_CHECK_NAMES.has(result.name) || result.status === "pass") continue;
+    const blocking = isGatingFailure(result, strict);
+    let text: string | undefined;
+    let fix: string | undefined;
+    switch (result.name) {
+      case "dirgha-home":
+        text = "Not working — cannot write to ~/.dirgha; check permissions on ~/.dirgha";
+        break;
+      case "disk-space":
+        text =
+          result.status === "fail"
+            ? "Not working — low disk space; free at least 100 MB under ~/.dirgha"
+            : "Cannot check disk space — check ~/.dirgha";
+        break;
+      case "git":
+        text = "No git repository in this folder — run: git init";
+        fix = "git init";
+        break;
+      default:
+        continue;
+    }
+    if (!text) continue;
+    const issue: HumanIssue = { text, blocking, ...(fix ? { fix } : {}) };
+    if (blocking) blockingIssues.push(issue);
+    else otherIssues.push(issue);
+  }
+  const first = blockingIssues[0] ?? otherIssues[0];
+  if (first) {
+    return {
+      value: first.text,
+      issue: true,
+      blocking: blockingIssues.length > 0,
+      ...(first.fix ? { fix: first.fix } : {}),
+    };
+  }
+  return { value: "Ready", issue: false, blocking: false };
 }
 
 /**
@@ -777,82 +1104,125 @@ export function doctorVerdict(
 
 /**
  * Render the diagnostic for a person reading a terminal, in the same shape
- * the launcher uses: verdict, diagnosis, one line per check with a `fix:`
- * line when something needs doing, then the next commands.
+ * the launcher uses: one plain verdict, then model provider, policy gate,
+ * tools and workspace with the exact one-line fix for anything missing or
+ * broken. Raw checks and their details are shown only with `--verbose`.
  *
  * Deterministic: no timing, no host name, no colour unless `color` is true.
  */
 export function renderDoctorHumanReport(
   results: CheckResult[],
-  options: { color?: boolean; strict?: boolean } = {},
+  options: {
+    color?: boolean;
+    strict?: boolean;
+    verbose?: boolean;
+    gatePresent?: boolean;
+    configuredProviders?: string[];
+  } = {},
 ): string {
   const color = options.color === true;
-  const verdict = doctorVerdict(results, { strict: options.strict === true });
-  const nameWidth = results.reduce((w, r) => Math.max(w, r.name.length), 0);
-  const tokenWidth = results.reduce((w, r) => Math.max(w, humanStatus(r.status).length), 0);
+  const strict = options.strict === true;
+  const verbose = options.verbose === true;
+  const gatePresent = options.gatePresent !== false;
+  const configuredProviders = options.configuredProviders ?? detectConfiguredProviders();
+  const verdict = doctorVerdict(results, { strict });
 
+  const groups = [
+    { label: "Model provider", group: modelProviderGroup(results, strict, configuredProviders) },
+    { label: "Policy gate", group: policyGateGroup(results, strict, gatePresent) },
+    { label: "Tools", group: toolsGroup(results, strict) },
+    { label: "Workspace", group: workspaceGroup(results, strict) },
+  ];
+  const blocking = verdict.exitCode === 1 || groups.some((entry) => entry.group.blocking);
+  const issueCount = groups.filter((entry) => entry.group.issue).length;
+
+  let verdictLabel: string;
+  let verdictColor: DoctorColor;
+  let sentence: string;
+  if (blocking) {
+    verdictLabel = "Not ready";
+    verdictColor = "red";
+    sentence = `Dirgha cannot run until the ${issueCount === 1 ? "problem" : "problems"} below ${issueCount === 1 ? "is" : "are"} fixed.`;
+  } else if (issueCount > 0) {
+    verdictLabel = `Ready, with ${issueCount} ${issueCount === 1 ? "thing" : "things"} to fix`;
+    verdictColor = "yellow";
+    sentence = `Dirgha is installed, but ${issueCount} setup ${issueCount === 1 ? "step" : "steps"} still ${issueCount === 1 ? "needs" : "need"} fixing.`;
+  } else {
+    verdictLabel = "Ready";
+    verdictColor = "green";
+    sentence = "Dirgha is set up and you can start working.";
+  }
+
+  const firstBlocking = groups.find((entry) => entry.group.blocking);
+  const firstIssue = groups.find((entry) => entry.group.issue);
+  const nextCommand = blocking
+    ? firstBlocking?.group.fix ?? "dirgha doctor"
+    : issueCount > 0
+      ? firstIssue?.group.fix ?? "dirgha doctor"
+      : "dirgha";
+
+  const labelWidth = "Model provider".length;
   const lines: string[] = [];
-  lines.push("Dirgha doctor");
+  lines.push(`${paint(color, verdictColor, verdictLabel)} — ${sentence}`);
   lines.push("");
-  lines.push(`  STATUS     ${paint(color, humanStatusColor(verdict.status === "DEGRADED" ? "FAIL" : "PASS"), verdict.status)}`);
-  lines.push(`  DIAGNOSIS  ${verdict.diagnosis}`);
-  lines.push("");
-  lines.push("  CHECKS");
-  for (const result of results) {
-    const token = humanStatus(result.status);
-    lines.push(
-      `    ${paint(color, humanStatusColor(token), token.padEnd(tokenWidth))}  ${result.name.padEnd(nameWidth)}  ${result.detail}`,
-    );
-    const remediation = checkRemediation(result);
-    if (remediation) {
-      lines.push(
-        `    ${" ".repeat(tokenWidth)}  ${" ".repeat(nameWidth)}  fix: ${remediation}`,
-      );
-    }
+  for (const entry of groups) {
+    lines.push(`  ${entry.label.padEnd(labelWidth)}  ${entry.group.value}`);
   }
   lines.push("");
-  lines.push("  NEXT STEPS");
-  const nextSteps =
-    verdict.status === "DEGRADED"
-      ? [
-          `Fix the FAIL check above, then re-run: dirgha doctor${options.strict === true ? " --strict" : ""}`,
-          "Run the offline proof with no build step: dirgha demo",
-        ]
-      : verdict.status === "READY"
-        ? [
-            "Run the offline proof with no build step: dirgha demo",
-            options.strict === true
-              ? "Start a session: dirgha"
-              : "Re-run with the strict gate: dirgha doctor --strict",
-          ]
-        : [
-            "Run the offline proof with no build step: dirgha demo",
-            "Add a provider key, then start a session: dirgha keys set OPENROUTER_API_KEY <key> && dirgha",
-          ];
-  nextSteps.forEach((step, index) => {
-    lines.push(`    ${index + 1}. ${step}`);
-  });
-  lines.push("");
-  lines.push("  Machine-readable report: dirgha doctor --json");
+  lines.push(`Next: ${nextCommand}`);
+
+  if (verbose) {
+    const nameWidth = results.reduce((w, r) => Math.max(w, r.name.length), 0);
+    const tokenWidth = results.reduce((w, r) => Math.max(w, humanStatus(r.status).length), 0);
+    lines.push("");
+    lines.push("Details");
+    for (const result of results) {
+      const token = humanStatus(result.status);
+      lines.push(
+        `  ${paint(color, humanStatusColor(token), token.padEnd(tokenWidth))}  ${result.name.padEnd(nameWidth)}  ${result.detail}`,
+      );
+      const remediation = checkRemediation(result);
+      if (remediation) {
+        lines.push(`  ${" ".repeat(tokenWidth)}  ${" ".repeat(nameWidth)}  fix: ${remediation}`);
+      }
+    }
+    lines.push("");
+    lines.push("Machine-readable report: dirgha doctor --json");
+  }
+
   return lines.join("\n") + "\n";
 }
 
 
 
+/** True when the bundled policy gate module is present in this install. */
+function checkGatePresent(): boolean {
+  try {
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+    const wasm = join(root, "extensions", "firefox-mv3", "lokahi_gate.wasm");
+    return statSync(wasm).size > 0;
+  } catch {
+    return false;
+  }
+}
+
 export const doctorSubcommand: Subcommand = {
   name: "doctor",
   description:
-    "Environment diagnostics (node, git, providers). Pass --strict to gate on remote auth.",
+    "Check that Dirgha is ready: model provider, policy gate, tools and workspace.",
   async run(argv, ctx): Promise<number> {
     if (argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
       stdout.write(
-        "usage: dirgha doctor [--json] [--strict] [--send-crash-report]\n" +
-          "  Environment diagnostics (node, git, providers, probes). --json emits one JSON envelope line;\n" +
-          "  --strict also gates the exit code on remote-auth checks (the git-repo\n" +
-          "  check is informational and never gates --strict). When a stack\n" +
-          "  manifest (dirgha.stack.json|yaml) is present, stack checks are added:\n" +
-          "  resolution, artifact content digests, refuseUnsigned, lock drift,\n" +
-          "  stale policy and control-plane reachability (keys via DIRGHA_STACK_KEYRING).\n",
+        "usage: dirgha doctor [--json] [--strict] [--verbose] [--send-crash-report]\n" +
+          "  Checks that Dirgha is ready to use: model provider, policy gate, tools and workspace.\n" +
+          "  --json     Emit one JSON envelope line (machine-readable, unchanged).\n" +
+          "  --verbose  Show every environment check and its detail.\n" +
+          "  --strict   Gate the exit code on remote-auth checks (the git-repo check is\n" +
+          "             informational and never gates --strict). With a stack manifest\n" +
+          "             (dirgha.stack.json|yaml) present, stack checks are added: resolution,\n" +
+          "             artifact content digests, refuseUnsigned, lock drift, stale policy\n" +
+          "             and control-plane reachability (keys via DIRGHA_STACK_KEYRING).\n" +
+          "  --send-crash-report  Build a sanitised crash bundle for review.\n",
       );
       return 0;
     }
@@ -921,17 +1291,23 @@ export const doctorSubcommand: Subcommand = {
     }
 
     const strict = argv.includes("--strict");
-    // One verdict drives both the printed STATUS and the exit code, so a
-    // reader never sees `STATUS DEGRADED` next to exit 0.
+    const verbose = argv.includes("--verbose") || argv.includes("--v1");
+    const gatePresent = checkGatePresent();
+    // One verdict drives both the printed verdict and the exit code, so a
+    // reader never sees "Not ready" next to exit 0 (or the reverse).
     const verdict = doctorVerdict(results, { strict });
+    const exitCode = verdict.exitCode === 1 || !gatePresent ? 1 : 0;
     if (json) emitJson(ok({ checks: results }));
     else
       stdout.write(
         renderDoctorHumanReport(results, {
           strict,
+          verbose,
+          gatePresent,
+          configuredProviders: detectConfiguredProviders(),
           color: process.stdout.isTTY === true && !process.env.NO_COLOR,
         }),
       );
-    return verdict.exitCode;
+    return exitCode;
   },
 };

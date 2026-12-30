@@ -210,3 +210,61 @@ describe("applySavvyMcpInjection", () => {
     expect(result.warning).toContain("pip install dirgha-savvy");
   });
 });
+
+describe("savvy.bin recorded in config", () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "dirgha-savvy-config-bin-"));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("uses savvy.bin when it points at an executable and PATH has nothing", async () => {
+    const bin = await makeExecutable(dir, process.platform === "win32" ? "savvy.exe" : "savvy");
+    const configPath = join(dir, "config.json");
+    await writeFile(configPath, JSON.stringify({ savvy: { bin } }), "utf8");
+    const detected = detectSavvy({
+      env: { PATH: join(dir, "empty") },
+      platform: process.platform,
+      configPath,
+    });
+    expect(detected).toEqual({ installed: true, command: bin, source: "config" });
+  });
+
+  it("falls through to PATH when savvy.bin is stale", async () => {
+    const binDir = join(dir, "bin");
+    await mkdir(binDir, { recursive: true });
+    const expected = await makeExecutable(
+      binDir,
+      process.platform === "win32" ? "savvy.exe" : "savvy",
+    );
+    const configPath = join(dir, "config.json");
+    await writeFile(
+      configPath,
+      JSON.stringify({ savvy: { bin: join(dir, "gone", "savvy") } }),
+      "utf8",
+    );
+    const detected = detectSavvy({
+      env: { PATH: binDir },
+      platform: process.platform,
+      configPath,
+    });
+    expect(detected).toEqual({ installed: true, command: expected, source: "path" });
+  });
+
+  it("keeps SAVVY_BIN authoritative over savvy.bin", async () => {
+    const recorded = await makeExecutable(dir, "recorded-savvy");
+    const override = await makeExecutable(dir, "override-savvy");
+    const configPath = join(dir, "config.json");
+    await writeFile(configPath, JSON.stringify({ savvy: { bin: recorded } }), "utf8");
+    const detected = detectSavvy({
+      env: { SAVVY_BIN: override, PATH: "" },
+      platform: process.platform,
+      configPath,
+    });
+    expect(detected).toEqual({ installed: true, command: override, source: "env" });
+  });
+});

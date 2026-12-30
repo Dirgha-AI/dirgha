@@ -26,7 +26,7 @@ One-command install, then two verifications:
 # bash
 npm install -g @dirgha/code
 dirgha demo     # zero-key offline proof — no account or API key needed
-dirgha doctor   # exits 0 when the CLI and gate are healthy
+dirgha doctor   # exits 0 when ready; add --json for the machine report
 ```
 
 ```powershell
@@ -244,24 +244,27 @@ dirgha ask "hello"
 dirgha verify "summarise the auth flow" --accept "npm test"
 ```
 
-### 3.3 Identity: OIDC and SCIM
+### 3.3 Identity: OIDC, SAML and SCIM
 
 Point the deployment at your identity provider. The control plane is an OpenID
-Connect relying party, not a single-vendor integration: the same code runs
-against Keycloak, Microsoft Entra ID, and Okta. Group claims map to roles
-(`admin`, `approver`, `viewer`) and membership is rewritten at each sign-in;
-no role can escalate to `owner` from a claim. SAML is not implemented in this
-tree.
+Connect relying party and a SAML 2.0 service provider, not a single-vendor
+integration: the same code runs against Keycloak, Microsoft Entra ID, and Okta.
+Group claims or SAML group attributes map to roles (`admin`, `approver`,
+`viewer`) and membership is rewritten at each sign-in; no role can escalate to
+`owner` from a claim. SAML 2.0 supports SP-initiated Web Browser SSO
+(HTTP-Redirect AuthnRequest, HTTP-POST ACS, signed Response/Assertion
+validation, single-use assertion IDs); setup and limits are in
+[`security/SAML-SSO.md`](security/SAML-SSO.md).
 
 Inbound SCIM provisioning (`/scim/v2/...`) exists separately and is scoped to
 one configured workspace. It stays disabled with a `503` until
 `DIRGHA_SCIM_WORKSPACE_ID` and `DIRGHA_SCIM_BEARER_TOKEN` are set, supports
 Users and Groups, and can never grant `owner`.
 
-Environment variables for both paths, the Entra ID and Okta claim notes, and
-the Keycloak proof deployment are listed in
+Environment variables for all three paths, the Entra ID and Okta claim notes,
+and the Keycloak proof deployment are listed in
 [`../packages/control-plane/README.md`](../packages/control-plane/README.md)
-(Enterprise SSO) and in
+(Enterprise SSO), [`security/SAML-SSO.md`](security/SAML-SSO.md), and in
 [privacy/DATA-RESIDENCY.md](privacy/DATA-RESIDENCY.md). Do not put the
 client secret or the SCIM bearer token on a command line; supply them through
 the environment or the container's `environment` block, as shown in
@@ -529,9 +532,12 @@ logs and tickets.
 
 Telemetry is off by default. Nothing is sent until you explicitly opt in, and
 the telemetry ping never carries prompts, file contents, keys, or file paths.
-Two flows are not telemetry and stay on until you stop them: a logged-in
-session pushes its audit records to the gateway dashboard (`dirgha logout`
-stops it), and the update check asks the npm registry for the latest version.
+Audit sync to a gateway is opt-in per gateway and off by default too:
+`dirgha telemetry enable` opts the current gateway (`DIRGHA_GATEWAY_URL`,
+default `https://api.dirgha.ai`) in, and while you are logged in each turn's
+audit records go to that gateway; `dirgha telemetry disable`,
+`DIRGHA_TELEMETRY=0` or `dirgha logout` stops it. The update check is not
+telemetry and stays on until you stop it (`DIRGHA_NO_UPDATE_CHECK=1`).
 Status and control:
 
 ```bash

@@ -44,6 +44,12 @@ import {
   scanPersistedMemoryForRead,
 } from "./memory-content-guard.js";
 import { redactMemoryText } from "./memory-policy.js";
+import {
+  applyPinnedAnchorsToSummary,
+  findPreviousCompactionSummary,
+  formatPinnedAnchors,
+} from "./compaction-anchors.js";
+import { resolveSummarization } from "./compaction-salvage.js";
 
 const COMPRESSION_SYSTEM_PROMPT = `You are a specialized system component responsible for distilling chat history into a structured XML <state_snapshot>.
 
@@ -62,6 +68,12 @@ The structure MUST be:
     <active_constraints>
         <!-- Explicit constraints, preferences, or rules established by the user or discovered. -->
     </active_constraints>
+    <all_user_messages>
+        <!-- List ALL user messages that are not tool results, verbatim. These are critical for understanding the user's feedback and changing intent. Preserve any security-relevant instructions or constraints verbatim so they remain in effect after compaction. If the transcript includes a previous compacted summary, preserve its list and append new user messages. -->
+    </all_user_messages>
+    <files_and_code_sections>
+        <!-- Enumerate specific files and code sections examined, modified, or created. Mark each entry as READ or MODIFIED; for MODIFIED, state how it was changed (fs_edit, fs_write, shell command such as sed or a heredoc redirect, new file). This is the only record of which files were touched, so a modified file that is missing here is lost. Preserve still-relevant entries from a previous summary and add new ones. -->
+    </files_and_code_sections>
     <key_knowledge>
         <!-- Crucial facts and technical discoveries: build commands, ports, config details. -->
     </key_knowledge>
@@ -81,12 +93,22 @@ The structure MUST be:
          3. [TODO] Add unit tests.
         -->
     </task_state>
+    <next_steps>
+        <!-- Ordered list of what should happen next. Include a direct verbatim quote from the most recent conversation showing exactly what task you were working on and where you left off, so there is no drift in task interpretation. -->
+    </next_steps>
 </state_snapshot>`;
 
 export type CompactionTrigger = "threshold" | "overflow" | "manual";
 
 export interface CompactionConfig {
-  triggerTokens: number;
+  /** Explicit trigger threshold. When omitted, derived from contextWindow + output budget. */
+  triggerTokens?: number;
+  /** Model context window in tokens (drives the reserve-derived threshold). */
+  contextWindow?: number;
+  /** Model output budget in tokens (drives the reserve-derived threshold). */
+  maxOutputTokens?: number;
+  /** Explicit reserve override; clamped to 50% of the context window. */
+  reserveTokens?: number;
   preserveLastTurns: number;
   summarizer: Provider;
   summaryModel: string;
@@ -113,6 +135,106 @@ export interface CompactionResult {
   trigger: CompactionTrigger;
   ledger?: ProgressLedger;
   toolSchemaDigest?: string;
+  /** Verbatim task anchors pinned into the summary (carried across generations). */
+  pinnedAnchors?: string[];
+  /** True when a length-truncated summary was salvaged instead of rejected. */
+  summarySalvaged?: boolean;
+  /** Reserve derived from the model output budget (when a window was supplied). */
+  reserveTokens?: number;
+  /** Threshold used for the trigger decision (when known). */
+  triggerTokens?: number;
+}
+
+// ── Tool-result serialization boundary ──────────────────────────────────────
+//
+// Tool output carries actionable information at both ends: status lines and
+// persisted-output paths at the head, test summaries, compiler errors and
+// closing tags at the tail. Head-only truncation creates false verification
+// after compaction. Keep head 2000 + tail 500 with a single marker between;
+// align the tail to a line boundary with a bounded backward expansion; pass
+// results of 2500 characters or fewer through untouched.
+
+export const TOOL_RESULT_HEAD_CHARS = 2000;
+export const TOOL_RESULT_TAIL_CHARS = 500;
+const TAIL_ALIGN_MAX_BACKWARD = 200;
+
+/** Serialize one tool result for compaction input, keeping both ends. */
+export function serializeToolResult(content: string): string {
+  if (content.length <= TOOL_RESULT_HEAD_CHARS + TOOL_RESULT_TAIL_CHARS) {
+    return content;
+  }
+  const rawTailStart = content.length - TOOL_RESULT_TAIL_CHARS;
+  let tailStart = rawTailStart;
+  const newline = content.lastIndexOf("\n", rawTailStart);
+  if (newline >= TOOL_RESULT_HEAD_CHARS && newline >= rawTailStart - TAIL_ALIGN_MAX_BACKWARD) {
+    tailStart = newline + 1;
+  }
+  const truncatedChars = tailStart - TOOL_RESULT_HEAD_CHARS;
+  const head = content.slice(0, TOOL_RESULT_HEAD_CHARS);
+  const tail = content.slice(tailStart);
+  return `${head}\n\n[...truncated ${truncatedChars} chars...]\n\n${tail}`;
+}
+
+// ── Output-budget-derived reserve ───────────────────────────────────────────
+//
+// The reserve is the room the next answer needs. A fixed reserve is only
+// correct for one output budget; derive it from the model's output budget plus
+// a safety margin, capped at 25% of the window, and clamp any reserve to 50%
+// of the window so the threshold stays reachable. Summary output is bounded
+// separately by a fixed ceiling, the reserve share and the model's own cap.
+
+export const OUTPUT_RESERVE_SAFETY_TOKENS = 2048;
+export const MAX_OUTPUT_RESERVE_WINDOW_RATIO = 0.25;
+export const MAX_COMPACTION_RESERVE_WINDOW_RATIO = 0.5;
+export const MAX_SUMMARY_OUTPUT_TOKENS = 16_384;
+
+export function deriveReserveTokens(model: {
+  contextWindow: number;
+  maxTokens?: number;
+}): number | undefined {
+  if (!Number.isFinite(model.contextWindow) || model.contextWindow <= 0) return undefined;
+  const windowCap = Math.floor(model.contextWindow * MAX_OUTPUT_RESERVE_WINDOW_RATIO);
+  if (windowCap < 1) return undefined;
+  const outputBudget =
+    typeof model.maxTokens === "number" && Number.isFinite(model.maxTokens)
+      ? Math.max(0, model.maxTokens)
+      : 0;
+  return Math.max(1, Math.min(outputBudget + OUTPUT_RESERVE_SAFETY_TOKENS, windowCap));
+}
+
+export function clampReserveTokensToWindow(reserveTokens: number, contextWindow: number): number {
+  if (!Number.isFinite(contextWindow) || contextWindow <= 0) return reserveTokens;
+  const cap = Math.max(1, Math.floor(contextWindow * MAX_COMPACTION_RESERVE_WINDOW_RATIO));
+  return Math.min(reserveTokens, cap);
+}
+
+export function summarizationMaxOutputTokens(
+  reserveTokens: number,
+  modelMaxTokens: number,
+  reserveShare = 0.8,
+): number {
+  const reserveShareTokens = Math.floor(reserveShare * Math.max(0, reserveTokens));
+  const modelCap =
+    Number.isFinite(modelMaxTokens) && modelMaxTokens > 0
+      ? modelMaxTokens
+      : Number.POSITIVE_INFINITY;
+  return Math.max(1, Math.min(MAX_SUMMARY_OUTPUT_TOKENS, reserveShareTokens, modelCap));
+}
+
+/** Resolve the compaction threshold and reserve for a model window. */
+export function resolveCompactionThreshold(input: {
+  contextWindow: number;
+  maxOutputTokens?: number;
+  reserveTokens?: number;
+}): { thresholdTokens: number; reserveTokens: number } {
+  const window = input.contextWindow;
+  const derived =
+    input.reserveTokens ??
+    deriveReserveTokens({ contextWindow: window, maxTokens: input.maxOutputTokens ?? 0 }) ??
+    Math.floor(window * 0.25);
+  const reserveTokens = clampReserveTokensToWindow(derived, window);
+  const thresholdTokens = Math.max(1, Math.floor(window - reserveTokens));
+  return { thresholdTokens, reserveTokens };
 }
 
 const LEDGER_EPOCH = "1970-01-01T00:00:00.000Z";
@@ -217,11 +339,31 @@ export async function maybeCompact(
     ? (cfg.mode ?? "manual")
     : (cfg.mode ?? "threshold");
   const toolSchemaDigest = digestToolSchema(cfg.tools);
+  const thresholdInfo =
+    cfg.contextWindow !== undefined
+      ? resolveCompactionThreshold({
+          contextWindow: cfg.contextWindow,
+          maxOutputTokens: cfg.maxOutputTokens,
+          reserveTokens: cfg.reserveTokens,
+        })
+      : undefined;
+  const triggerTokens =
+    cfg.triggerTokens ?? thresholdInfo?.thresholdTokens ?? Number.POSITIVE_INFINITY;
+  const reserveTokens = thresholdInfo?.reserveTokens ?? cfg.reserveTokens;
+  const summaryMaxTokens =
+    cfg.maxSummaryTokens ??
+    (reserveTokens !== undefined
+      ? summarizationMaxOutputTokens(reserveTokens, cfg.maxOutputTokens ?? 0)
+      : 1200);
+  const thresholdFields = {
+    ...(reserveTokens !== undefined ? { reserveTokens } : {}),
+    ...(Number.isFinite(triggerTokens) ? { triggerTokens } : {}),
+  };
   const tokensBefore = messages.reduce(
     (acc, m) => acc + estimateTokens(flatten(m)),
     0,
   );
-  if (!cfg.force && tokensBefore < cfg.triggerTokens) {
+  if (!cfg.force && tokensBefore < triggerTokens) {
     return {
       messages,
       compacted: false,
@@ -229,6 +371,7 @@ export async function maybeCompact(
       tokensAfter: tokensBefore,
       tokensSaved: 0,
       trigger,
+      ...thresholdFields,
       ...(toolSchemaDigest ? { toolSchemaDigest } : {}),
     };
   }
@@ -295,21 +438,27 @@ export async function maybeCompact(
   }
 
   const ledger = cfg.ledger ?? deriveLedgerFromMessages(messages);
-  const finalSummary = gateCompactionSummary(
-    await summarise(cfg, historical, ledger),
-  );
+  const previousSummary = findPreviousCompactionSummary(messages);
+  const summarised = await summarise(cfg, historical, ledger, summaryMaxTokens);
+  const gated = gateCompactionSummary(summarised.text);
+  const anchored = applyPinnedAnchorsToSummary(gated, historical, previousSummary);
+  const finalSummary = gated ? anchored.summary : "";
+  const pinnedAnchors = anchored.anchors;
+  const summarySalvaged = summarised.salvaged;
 
   let trimmed: Message[];
   if (!finalSummary) {
     // Fallback: truncate large tool outputs in historical portion, keep
     // preserved intact, and inject the anchored ledger so the context is
-    // never a prose-only or unstructured state.
+    // never a prose-only or unstructured state. Pinned task anchors survive
+    // even when the summariser fails.
     const truncated = truncateLargeToolOutputs(historical);
+    const pinnedBlock = formatPinnedAnchors(pinnedAnchors);
     trimmed = [
       ...systems,
       {
         role: "user" as const,
-        content: `[Compaction summary unavailable — anchored progress ledger]\n${renderProgressLedger(ledger)}`,
+        content: `${pinnedBlock}[Compaction summary unavailable — anchored progress ledger]\n${renderProgressLedger(ledger)}`,
       },
       ...truncated,
       ...cleanPreserved,
@@ -326,6 +475,8 @@ export async function maybeCompact(
           tokensBefore,
           tokensAfter: tokensAfterFallback,
           reason: "summarizer_empty",
+          pinnedAnchors,
+          ...thresholdFields,
         });
       } catch {
         /* hook failure should not crash compaction */
@@ -339,7 +490,12 @@ export async function maybeCompact(
           type: "system",
           ts: new Date().toISOString(),
           event: "compaction_failed",
-          data: { reason: "summarizer_empty", ledgerRevision: ledger.revision },
+          data: {
+            reason: "summarizer_empty",
+            ledgerRevision: ledger.revision,
+            pinnedAnchors,
+            ...thresholdFields,
+          },
         });
       } catch {
         /* session append failure should not crash compaction */
@@ -355,6 +511,9 @@ export async function maybeCompact(
       tokensSaved: Math.max(0, tokensBefore - tokensAfterFallback),
       trigger,
       ledger,
+      pinnedAnchors,
+      summarySalvaged,
+      ...thresholdFields,
       ...(toolSchemaDigest ? { toolSchemaDigest } : {}),
     };
   }
@@ -387,6 +546,9 @@ export async function maybeCompact(
       trigger,
       tokensBefore,
       tokensAfter,
+      pinnedAnchors,
+      summarySalvaged,
+      ...thresholdFields,
       ...(toolSchemaDigest ? { toolSchemaDigest } : {}),
       ledger,
     });
@@ -401,6 +563,9 @@ export async function maybeCompact(
         trigger,
         summary,
         ledger,
+        pinnedAnchors,
+        summarySalvaged,
+        ...thresholdFields,
       });
     } catch {
       /* hook failure should not block post-compaction steps */
@@ -416,6 +581,9 @@ export async function maybeCompact(
     tokensSaved,
     trigger,
     ledger,
+    pinnedAnchors,
+    summarySalvaged,
+    ...thresholdFields,
     ...(toolSchemaDigest ? { toolSchemaDigest } : {}),
   };
 }
@@ -503,16 +671,14 @@ function gateCompactionSummary(summary: string): string {
 
 /** Truncate large tool_result content parts to prevent giant fallback histories. */
 function truncateLargeToolOutputs(messages: Message[]): Message[] {
-  const MAX_TOOL_RESULT_CHARS = 2000;
-  const HEAD_CHARS = 500;
-  const TAIL_CHARS = 200;
+  const LIMIT = TOOL_RESULT_HEAD_CHARS + TOOL_RESULT_TAIL_CHARS;
   return messages.map((msg): Message => {
     if (msg.role !== "user" || !Array.isArray(msg.content)) return msg;
     const anyLarge = msg.content.some(
       (p) =>
         (p as { type: string }).type === "tool_result" &&
         typeof (p as { type: string; content?: unknown }).content === "string" &&
-        ((p as { type: string; content: string }).content.length > MAX_TOOL_RESULT_CHARS),
+        (p as { type: string; content: string }).content.length > LIMIT,
     );
     if (!anyLarge) return msg;
     return {
@@ -525,20 +691,54 @@ function truncateLargeToolOutputs(messages: Message[]): Message[] {
           return p;
         }
         const part = p as { type: "tool_result"; toolUseId: string; content: string; isError?: boolean };
-        if (part.content.length <= MAX_TOOL_RESULT_CHARS) return p;
-        const head = part.content.slice(0, HEAD_CHARS);
-        const tail = part.content.slice(part.content.length - TAIL_CHARS);
-        return { ...part, content: `${head}\n[...truncated...]\n${tail}` };
+        if (part.content.length <= LIMIT) return p;
+        return { ...part, content: serializeToolResult(part.content) };
       }),
     };
   });
+}
+
+interface SummariseResult {
+  text: string;
+  salvaged: boolean;
+}
+
+interface SummaryStreamResult {
+  text: string;
+  stopReason?: string;
+  hasToolCalls: boolean;
+}
+
+async function streamSummary(
+  cfg: CompactionConfig,
+  messages: Message[],
+  maxTokens: number,
+): Promise<SummaryStreamResult> {
+  let text = "";
+  let stopReason: string | undefined;
+  let hasToolCalls = false;
+  try {
+    for await (const ev of cfg.summarizer.stream({
+      model: resolveModelForDispatch(cfg.summaryModel),
+      messages,
+      maxTokens,
+    })) {
+      if (ev.type === "text_delta") text += ev.delta;
+      else if (ev.type === "stop_reason") stopReason = ev.reason;
+      else if (ev.type === "toolcall_start" || ev.type === "toolcall_end") hasToolCalls = true;
+    }
+  } catch {
+    return { text: "", stopReason: "error", hasToolCalls };
+  }
+  return { text, stopReason, hasToolCalls };
 }
 
 async function summarise(
   cfg: CompactionConfig,
   historical: Message[],
   ledger: ProgressLedger,
-): Promise<string> {
+  maxSummaryTokens: number,
+): Promise<SummariseResult> {
   const transcript = historical
     .map((m) => renderForSummary(m, 1000))
     .join("\n\n");
@@ -552,26 +752,22 @@ async function summarise(
     systemMsg,
     {
       role: "user",
-      content: `Distill the following transcript into a structured <state_snapshot> XML. Produce the snapshot under ${cfg.maxSummaryTokens ?? 1200} tokens. Preserve the anchored progress ledger state below (goal, constraints, decisions, artifacts, next step, open questions).\n\n${ledgerBlock}\n\nTranscript:\n${transcript}`,
+      content: `Distill the following transcript into a structured <state_snapshot> XML. Produce the snapshot under ${maxSummaryTokens} tokens. Preserve the anchored progress ledger state below (goal, constraints, decisions, artifacts, next step, open questions). If the transcript contains a previous compacted summary, preserve its All User Messages and Files and Code Sections lists and append new entries.\n\n${ledgerBlock}\n\nTranscript:\n${transcript}`,
     },
   ];
 
-  let summary = "";
-  try {
-    for await (const ev of cfg.summarizer.stream({
-      model: resolveModelForDispatch(cfg.summaryModel),
-      messages,
-      maxTokens: cfg.maxSummaryTokens ?? 1200,
-    })) {
-      if (ev.type === "text_delta") summary += ev.delta;
-    }
-  } catch {
-    // Summarizer call failed — return empty to trigger truncation fallback
-    return "";
+  const first = await streamSummary(cfg, messages, maxSummaryTokens);
+  if (first.stopReason === "error" || first.stopReason === "aborted") {
+    return { text: "", salvaged: false };
   }
-
-  summary = summary.trim();
-  if (!summary) return "";
+  const firstResolved = resolveSummarization(
+    { text: first.text, stopReason: first.stopReason, hasToolCalls: first.hasToolCalls },
+    "summary",
+  );
+  if (firstResolved?.failure) return { text: "", salvaged: false };
+  if (firstResolved?.text) return { text: firstResolved.text, salvaged: true };
+  const summary = first.text.trim();
+  if (!summary) return { text: "", salvaged: false };
 
   // Pass 2: Self-critique verification
   const verifyMessages: Message[] = [
@@ -585,22 +781,18 @@ async function summarise(
     },
   ];
 
-  let finalSummary = summary;
-  try {
-    let verified = "";
-    for await (const ev of cfg.summarizer.stream({
-      model: resolveModelForDispatch(cfg.summaryModel),
-      messages: verifyMessages,
-      maxTokens: cfg.maxSummaryTokens ?? 1200,
-    })) {
-      if (ev.type === "text_delta") verified += ev.delta;
-    }
-    if (verified.trim()) finalSummary = verified.trim();
-  } catch {
-    // Verification failed — use first-pass summary
+  const second = await streamSummary(cfg, verifyMessages, maxSummaryTokens);
+  if (second.stopReason === "error" || second.stopReason === "aborted") {
+    return { text: summary, salvaged: false };
   }
-
-  return finalSummary;
+  const secondResolved = resolveSummarization(
+    { text: second.text, stopReason: second.stopReason, hasToolCalls: second.hasToolCalls },
+    "summary verification",
+  );
+  if (secondResolved?.failure) return { text: summary, salvaged: false };
+  if (secondResolved?.text) return { text: secondResolved.text, salvaged: true };
+  const verified = second.text.trim();
+  return { text: verified || summary, salvaged: false };
 }
 
 function renderForSummary(msg: Message, thinkingChars: number): string {
@@ -615,7 +807,7 @@ function renderForSummary(msg: Message, thinkingChars: number): string {
         case "tool_use":
           return `(tool_use ${p.name}: ${truncate(JSON.stringify(p.input), 240)})`;
         case "tool_result":
-          return `(tool_result ${p.toolUseId}${p.isError ? " ERROR" : ""}: ${truncate(p.content, 360)})`;
+          return `(tool_result ${p.toolUseId}${p.isError ? " ERROR" : ""}: ${serializeToolResult(p.content)})`;
       }
     })
     .join("\n");
@@ -672,15 +864,22 @@ function truncate(s: string, max: number): string {
 /**
  * Build a `contextTransform` callback suitable for `runAgentLoop`'s
  * config. Each turn, the transform measures the running history and —
- * when its token estimate crosses 75% of the model's context window —
- * runs maybeCompact to summarise older turns and replace them with a
- * structured summary + anchored progress ledger. The compacted history
- * is persisted back into the caller's `history` mutable ref and reported
- * to the loop as a `compacted` outcome, so subsequent turns of the same
- * run build on the trimmed view, not the original.
+ * when its token estimate crosses the output-budget-derived threshold
+ * (context window minus the reserve for the next answer) — runs
+ * maybeCompact to summarise older turns and replace them with a structured
+ * summary + anchored progress ledger. The compacted history is persisted
+ * back into the caller's `history` mutable ref and reported to the loop as
+ * a `compacted` outcome, so subsequent turns of the same run build on the
+ * trimmed view, not the original.
  */
 export function createCompactionTransform(opts: {
   contextWindow: number;
+  /** Model output budget in tokens; drives the reserve and summary cap. */
+  maxOutputTokens?: number;
+  /** Explicit reserve override; clamped to 50% of the window. */
+  reserveTokens?: number;
+  /** Explicit summary output cap; defaults to the reserve-derived cap. */
+  maxSummaryTokens?: number;
   preserveLastTurns?: number;
   summarizer: Provider;
   summaryModel: string;
@@ -698,7 +897,14 @@ export function createCompactionTransform(opts: {
   messages: Message[],
   callOpts?: ContextTransformOptions,
 ) => Promise<ContextTransformResult> {
-  const triggerTokens = Math.floor(opts.contextWindow * 0.75);
+  const { thresholdTokens, reserveTokens } = resolveCompactionThreshold({
+    contextWindow: opts.contextWindow,
+    maxOutputTokens: opts.maxOutputTokens,
+    reserveTokens: opts.reserveTokens,
+  });
+  const summaryMaxTokens =
+    opts.maxSummaryTokens ??
+    summarizationMaxOutputTokens(reserveTokens, opts.maxOutputTokens ?? 0);
   return async (
     messages: Message[],
     callOpts?: ContextTransformOptions,
@@ -707,7 +913,13 @@ export function createCompactionTransform(opts: {
     const result = await maybeCompact(
       messages,
       {
-        triggerTokens,
+        triggerTokens: thresholdTokens,
+        contextWindow: opts.contextWindow,
+        ...(opts.maxOutputTokens !== undefined
+          ? { maxOutputTokens: opts.maxOutputTokens }
+          : {}),
+        reserveTokens,
+        maxSummaryTokens: summaryMaxTokens,
         preserveLastTurns: opts.preserveLastTurns ?? 4,
         summarizer: opts.summarizer,
         summaryModel: opts.summaryModel,

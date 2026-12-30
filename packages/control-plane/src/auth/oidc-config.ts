@@ -74,7 +74,10 @@ function positiveInt(value: string | undefined, fallback: number): number {
  * `OIDC_ROLE_MAP` is a flat JSON object of group name to role. Unusable entries
  * are dropped rather than guessed at, and a bad value never widens access.
  */
-export function parseRoleMap(raw: string | undefined): {
+export function parseRoleMap(
+  raw: string | undefined,
+  envName = "OIDC_ROLE_MAP",
+): {
   roleMap: Record<string, Role>;
   warning: string | null;
 } {
@@ -85,10 +88,10 @@ export function parseRoleMap(raw: string | undefined): {
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { roleMap: {}, warning: "OIDC_ROLE_MAP is not valid JSON; every user gets the default role" };
+    return { roleMap: {}, warning: `${envName} is not valid JSON; every user gets the default role` };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { roleMap: {}, warning: "OIDC_ROLE_MAP must be a JSON object of group name to role" };
+    return { roleMap: {}, warning: `${envName} must be a JSON object of group name to role` };
   }
 
   const roleMap: Record<string, Role> = {};
@@ -109,7 +112,7 @@ export function parseRoleMap(raw: string | undefined): {
     roleMap,
     warning:
       dropped.length > 0
-        ? `OIDC_ROLE_MAP entries ignored (role must be one of ${OIDC_MAPPABLE_ROLES.join(", ")}): ${dropped.join(", ")}`
+        ? `${envName} entries ignored (role must be one of ${OIDC_MAPPABLE_ROLES.join(", ")}): ${dropped.join(", ")}`
         : null,
   };
 }

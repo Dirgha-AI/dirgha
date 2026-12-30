@@ -32,6 +32,10 @@ function loadZhCn(): Promise<void> {
   return zhCnBundle;
 }
 
+function syncDocumentLanguage(locale: string): void {
+  if (typeof document !== "undefined") document.documentElement.lang = locale;
+}
+
 async function applyLocale(locale: Locale): Promise<void> {
   if (locale === "zh-CN") await loadZhCn();
   await i18n.changeLanguage(locale);
@@ -78,6 +82,10 @@ export function initI18n(): typeof i18n {
     });
     // English renders while the zh-CN table loads; the language change then
     // re-renders every translated surface.
+    // Translations load asynchronously; listen to actual language changes so
+    // the document remains correct even when the zh-CN table is preloaded.
+    i18n.on("languageChanged", syncDocumentLanguage);
+    syncDocumentLanguage(locale);
     if (locale === "zh-CN") void applyLocale(locale);
   }
   return i18n;

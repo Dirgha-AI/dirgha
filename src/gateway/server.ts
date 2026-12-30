@@ -5,6 +5,7 @@
  */
 
 import * as http from "node:http";
+import { readFileSync } from "node:fs";
 import {
   authenticateGatewayToken,
   DEFAULT_HEADERS_TIMEOUT_MS,
@@ -116,6 +117,17 @@ export interface GatewayServerOptions {
 
 /** Environment variable enabling outbound `stream_options.include_usage` requests. */
 export const REQUEST_STREAM_USAGE_ENV = "DIRGHA_GATEWAY_REQUEST_STREAM_USAGE";
+
+/** Package version reported by `/health`, read once from package.json. */
+export const GATEWAY_VERSION: string = (() => {
+  try {
+    const raw = readFileSync(new URL("../../package.json", import.meta.url), "utf8");
+    const parsed = JSON.parse(raw) as { version?: unknown };
+    return typeof parsed.version === "string" ? parsed.version : "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+})();
 
 function parseStreamUsageRequest(raw: string | undefined): boolean {
   if (!raw) return false;
@@ -355,7 +367,7 @@ export function startGatewayServer(options: GatewayServerOptions = {}): http.Ser
           JSON.stringify({
             status: "ok",
             service: "Dirgha Agent Gateway",
-            version: "2.1.2",
+            version: GATEWAY_VERSION,
             gate: "LOKAHI_WASM",
             auth_required: Boolean(authToken),
             tenant: healthTenant,

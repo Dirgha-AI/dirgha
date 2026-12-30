@@ -1488,7 +1488,8 @@ export const MIGRATIONS: string[] = [
   -- expires_at; a pending row carries a lease so a crashed worker's claim can
   -- be taken over after lease_expires_at. The statements use portable SQL
   -- (composite PRIMARY KEY, UNIQUE, ON CONFLICT DO NOTHING, ISO-8601 TEXT
-  -- timestamps) so a Postgres adapter can reuse the same shape with $n binds.
+  -- timestamps) so a future Postgres adapter (not implemented) can reuse the
+  -- same shape with $n binds.
   CREATE TABLE IF NOT EXISTS idempotency_keys (
     workspace_id     TEXT NOT NULL,
     scope            TEXT NOT NULL,
@@ -2167,6 +2168,125 @@ export const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS webauthn_challenges_expires_idx ON webauthn_challenges(expires_at);
+  `,
+  `
+  -- SAML 2.0 single-use assertion IDs. The primary key makes the claim atomic:
+  -- a replayed assertion (same ID, even inside a fresh Response) inserts zero
+  -- rows and is refused. Expired rows are pruned when the next assertion is
+  -- claimed. Additive and forward-only.
+  CREATE TABLE IF NOT EXISTS saml_assertions (
+    assertion_id TEXT PRIMARY KEY,
+    issuer       TEXT NOT NULL,
+    subject      TEXT,
+    expires_at   TEXT NOT NULL,
+    consumed_at  TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS saml_assertions_expiry_idx ON saml_assertions(expires_at);
+  `,
+  `
+  -- ENT-INTEGRATIONS: SIEM export state and per-workspace retention/purge.
+  -- Additive and forward-only.
+
+  -- Monotonic per-workspace event sequence for the SIEM export checkpoint.
+  -- SQLite rowids are reused after deletes (and restart at 1 when the table
+  -- empties), so the checkpoint must never key on rowid. Every event gets a
+  -- per-workspace \`seq\` allocated from \`event_sequences\`, which only ever
+  -- increases; existing rows are backfilled in rowid order.
+  ALTER TABLE events ADD COLUMN seq INTEGER;
+  UPDATE events SET seq = (
+    SELECT numbered.rn FROM (
+      SELECT rowid AS rid, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY rowid) AS rn FROM events
+    ) AS numbered WHERE numbered.rid = events.rowid
+  );
+  CREATE TABLE IF NOT EXISTS event_sequences (
+    workspace_id TEXT PRIMARY KEY,
+    last_seq     INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT OR IGNORE INTO event_sequences (workspace_id, last_seq)
+    SELECT workspace_id, MAX(seq) FROM events GROUP BY workspace_id;
+  CREATE INDEX IF NOT EXISTS events_workspace_seq_idx ON events(workspace_id, seq);
+
+  -- SIEM export: one sink configuration per workspace, a replay-safe
+  -- checkpoint (monotonic \`seq\` of the last acknowledged event), and a
+  -- dead-letter queue for batches the destination permanently refused.
+  CREATE TABLE IF NOT EXISTS siem_configs (
+    workspace_id      TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+    enabled           INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+    sink_type         TEXT NOT NULL CHECK (sink_type IN ('webhook','syslog')),
+    format            TEXT NOT NULL DEFAULT 'json' CHECK (format IN ('json','cef')),
+    url               TEXT,
+    host              TEXT,
+    port              INTEGER,
+    transport         TEXT CHECK (transport IS NULL OR transport IN ('tcp','udp','tls')),
+    secret_ciphertext TEXT,
+    batch_size        INTEGER NOT NULL DEFAULT 100,
+    updated_by        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS siem_checkpoints (
+    workspace_id         TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+    last_seq             INTEGER NOT NULL DEFAULT 0,
+    last_sequence        INTEGER NOT NULL DEFAULT 0,
+    last_event_id        TEXT,
+    last_digest          TEXT,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    last_error           TEXT,
+    last_delivery_at     TEXT,
+    updated_at           TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS siem_dead_letters (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    sink_type      TEXT NOT NULL,
+    format         TEXT NOT NULL,
+    event_ids_json TEXT NOT NULL,
+    payload_json   TEXT NOT NULL,
+    error          TEXT NOT NULL,
+    attempts       INTEGER NOT NULL,
+    created_at     TEXT NOT NULL,
+    replayed_at    TEXT,
+    replay_count   INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS siem_dead_letters_workspace_idx
+    ON siem_dead_letters(workspace_id, created_at DESC);
+
+  -- Per-workspace TTL retention policy, legal hold and signed deletion
+  -- receipts. A purge deletes only rows older than the policy cutoff, never
+  -- while a legal hold is active, and records what it removed.
+  CREATE TABLE IF NOT EXISTS workspace_retention_policies (
+    workspace_id            TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+    trace_retention_days    INTEGER NOT NULL,
+    evidence_retention_days INTEGER NOT NULL,
+    run_retention_days      INTEGER NOT NULL,
+    scan_retention_days     INTEGER NOT NULL,
+    desktop_retention_days  INTEGER NOT NULL,
+    backup_retention_days   INTEGER NOT NULL,
+    legal_hold              INTEGER NOT NULL DEFAULT 0 CHECK (legal_hold IN (0,1)),
+    legal_hold_reason       TEXT,
+    legal_hold_set_by       TEXT,
+    legal_hold_set_at       TEXT,
+    updated_by              TEXT NOT NULL,
+    updated_at              TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS deletion_receipts (
+    id                  TEXT PRIMARY KEY,
+    workspace_id        TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    policy_json         TEXT NOT NULL,
+    cutoffs_json        TEXT NOT NULL,
+    deleted_json        TEXT NOT NULL,
+    total_deleted       INTEGER NOT NULL,
+    digest              TEXT NOT NULL,
+    signature           TEXT,
+    signer_fingerprint  TEXT,
+    previous_digest     TEXT,
+    restore_expiry_at   TEXT NOT NULL,
+    purged_at           TEXT NOT NULL,
+    purged_by           TEXT NOT NULL,
+    source              TEXT NOT NULL DEFAULT 'primary' CHECK (source IN ('primary','restored_backup')),
+    created_at          TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS deletion_receipts_workspace_idx
+    ON deletion_receipts(workspace_id, created_at DESC);
   `,
   `
   -- Per-plan request meter. One row per workspace per UTC day, so the daily

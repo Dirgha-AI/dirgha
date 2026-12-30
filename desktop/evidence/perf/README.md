@@ -31,9 +31,61 @@ unavailable), so shared pages are not double-counted, but no single number here
 is a guaranteed upper or lower bound across machines, WebKit versions or model
 sizes.
 
+## Re-measurement (25 Dec 2026, dock device)
+
+The hosted-gate launch (release binary under `xvfb-run`, stdio stub sidecar,
+`LIBGL_ALWAYS_SOFTWARE=1`, `WEBKIT_DISABLE_DMABUF_RENDERER=1`) was re-measured
+on the dock device (Debian 13, webkit2gtk 2.54.5, 4 vCPU, no `/dev/dri`):
+
+| Run | Total | dirgha-desktop | WebKitWebProcess | WebKitNetworkProcess |
+|---|---|---|---|---|
+| Before (same harness, no GL change) | 235.1 MB | 92.5 MB | 119.7 MB | 22.9 MB |
+| After, run 1 | 202.5 MB | 62.6 MB | 116.9 MB | 23.1 MB |
+| After, run 2 | 194.2 MB | 63.6 MB | 107.3 MB | 23.3 MB |
+| After, run 3 | 193.9 MB | 63.6 MB | 107.1 MB | 23.2 MB |
+| After, run 4 | 197.2 MB | 63.7 MB | 110.3 MB | 23.2 MB |
+| After, run 5 (version-gated build) | 207.3 MB | 63.6 MB | 120.3 MB | 23.5 MB |
+
+After range: **193.9–207.3 MB** (median 197.2 MB), a 27.8–41.2 MB reduction on
+the same harness. The change is in `desktop/src-tauri/src/lib.rs`: on Linux X11
+hosts with no DRM render node (`/dev/dri/renderD*`) and no Wayland session,
+`apply_linux_memory_env_defaults()` sets `GDK_GL=disable` (unless the user
+already set it) and then, by WebKitGTK version:
+
+- **WebKitGTK 2.54+** (the dock device runs 2.54.5): also sets
+  `__EGL_VENDOR_LIBRARY_FILENAMES=/dev/null`, so GTK's GLX probe and WebKit's
+  EGL probe fail fast and the UI process takes the software path without
+  loading Mesa's llvmpipe and LLVM (~37 MB RSS in `dirgha-desktop`).
+- **WebKitGTK 2.52** (Ubuntu 26.04, the hosted runner): keeps EGL available
+  and sets `WEBKIT_DISABLE_COMPOSITING_MODE=1` instead, because 2.52 aborts the
+  web process when EGL is unavailable (`Could not create default EGL display`).
+
+Hosts with a GPU render node and Wayland sessions keep GL.
+
+Full tree with the Python app server (source virtualenv, `python -m app_server`,
+same launch, empty stub workspace): **286.6 MB** — dirgha-desktop 61.6 MB,
+WebKitWebProcess 105.0 MB, WebKitNetworkProcess 22.8 MB, sidecar 97.2 MB. The
+sidecar is the largest single process; it loads the vendored upstream runtime
+at startup. The full-session idle target (≤250 MB) is therefore **not met** on
+this device, and the active model session (520–576 MB baseline) was not
+re-measured here (no model session in the sandbox). The hosted-gate number
+(stub sidecar excluded, software rendering) is below 250 MB on this device;
+the 21 Dec host baseline (471 MB idle / 520–576 MB active) was not
+re-measured, so the recorded ceilings stay at 471/576 MB.
+
 ## How to run
 
-On a Linux host with the desktop running:
+Headless, straight from a built checkout (this is what CI runs — it launches
+the release binary under `xvfb-run` with the stdio stub sidecar, waits for the
+window, then applies the ratchet):
+
+```sh
+cd desktop
+node scripts/run-memory-gate.mjs --state idle --json
+node scripts/run-memory-gate.mjs --self-test   # wiring only, no display needed
+```
+
+On a Linux host with the desktop already running:
 
 ```sh
 node desktop/scripts/measure-memory.mjs
@@ -74,6 +126,11 @@ and fails above 10% (the same bands as the bundle-size gate). The ceiling is a
 ratchet, not a goal: it must be lowered in a reviewed change when memory
 improves, and never raised without fresh evidence committed beside it.
 
+The 25 Dec re-measurement moved the hosted-gate idle number below 250 MB on the
+dock device (193.9–207.3 MB) while the full tree with the Python sidecar is
+286.6 MB; the full-session target stays unmet and the ceilings stay the 21 Dec
+desktop-session measurements until that host is re-measured.
+
 ```sh
 # Measure now (desktop must be running) and compare against the budget:
 node desktop/scripts/check-memory-budget.mjs check --state idle
@@ -96,32 +153,70 @@ so CI cannot silently prove nothing.
 - **Idle: ≤ 250 MB** total
 - **Active model session: ≤ 350 MB** total
 
-Both are well below today's measurements (~471 MB idle, ~520–576 MB active), so
-they are targets for the lean-desktop effort, not a pass/fail claim about the
-current build. The ratchet above deliberately does **not** enforce them: it only
-stops regressions past the current baseline.
+Both are well below the 21 Dec full-session measurements (~471 MB idle,
+~520–576 MB active), so they are targets for the lean-desktop effort, not a
+pass/fail claim about the current build. The 25 Dec hosted-gate measurement
+(stub sidecar excluded, software rendering) is below the idle target on the
+dock device (193.9–207.3 MB), but the full tree with the Python sidecar is
+286.6 MB there. The ratchet above deliberately does **not** enforce the
+targets: it only stops regressions past the current baseline.
 
 ## CI wiring
 
-`.github/workflows/desktop-memory.yml` runs the ratchet (manual dispatch, or
-nightly when enabled):
+`.github/workflows/desktop-memory.yml` runs the ratchet on a hosted
+`ubuntu-latest` runner (pull requests touching `desktop/**`, pushes to `main`,
+the nightly schedule at 03:15 UTC, and manual dispatch):
 
-- It targets a **self-hosted** Linux runner with the labels
-  `self-hosted, linux, dirgha-desktop`; hosted runners cannot launch the
-  desktop, so they never run this job.
-- The nightly schedule is opt-in through the repository variable
-  `DESKTOP_MEMORY_GATE=1`. Manual dispatch always attempts the run.
-- The runner host must have the desktop (and sidecar) already running; the job
-  does not launch or build it. It runs
-  `node desktop/scripts/check-memory-budget.mjs check --state idle --json
-  --require-measurement --out memory-report.json` and uploads the JSON report
-  as an artifact.
-- `--state active` is manual-dispatch only: the gate cannot tell whether a
-  model is loaded, so the caller asserts the state.
-- The pure evaluation logic is also tested on hosted runners in the `desktop`
-  job of `.github/workflows/ci.yml` (`npm run test:memory-gate`).
+1. Build the release binary the way the Linux native smoke does — Node 24,
+   Rust stable, the Tauri Linux system packages, `npm run build:web`,
+   `node scripts/prepare-sidecar.mjs`, `npm run tauri -- build --no-bundle`.
+   No installer is bundled.
+2. Launch it under `xvfb-run` with the deterministic stdio stub as the
+   app-server sidecar (`DIRGHA_APP_SERVER_PATH` → a wrapper around
+   `e2e/nativeHarness.ts --stub`), the same launch
+   `desktop/scripts/run-native-e2e.mjs` uses for the Linux launch-to-receipt
+   smoke. `desktop/scripts/run-memory-gate.mjs` waits until the window
+   (`dirgha-desktop` + `WebKitWebProcess`) and the stub sidecar are both up,
+   settles for a few seconds, and samples the tree until the process count is
+   stable.
+3. Run the ratchet against that live tree:
 
-A SKIP means nothing was measured and proves nothing; with
-`--require-measurement` it fails instead. Until a self-hosted runner is
-registered and the variable is set, this directory is evidence plus a ratchet
-that only runs where it can measure, not an enforced target gate.
+   ```sh
+   node scripts/check-memory-budget.mjs check --state idle --json \
+     --require-measurement --out memory-report.json
+   ```
+
+   `--require-measurement` stays: a launch that produced nothing measurable
+   exits 2 instead of passing as SKIP.
+4. Write the report into the job summary and upload
+   `desktop/test-results/memory/**` (launch report, memory report, per-sample
+   log, desktop log) as `desktop-memory-report`.
+
+`--state active` is manual-dispatch only: the gate cannot tell whether a model
+is loaded, so the caller asserts the state. The pure evaluation logic is also
+tested on hosted runners in the `desktop` job of `.github/workflows/ci-heavy.yml`
+(`npm run test:memory-gate`), and the launch glue self-tests with
+`node desktop/scripts/run-memory-gate.mjs --self-test` (no display needed).
+
+### What the hosted measurement is, and is not
+
+The recorded ceilings (471 MB idle, 576 MB active) are from a full desktop
+session on a Linux host with the Python app server. The hosted job measures a
+different tree, so its number is a **floor on top of that baseline**, not a
+replay of it:
+
+- The app-server is the Node stdio stub, not the Python sidecar.
+  `desktop/scripts/measure-memory.mjs` classifies `dirgha-desktop`,
+  `WebKitWebProcess` and `WebKitNetworkProcess`; the stub (a `node` process)
+  is not in the total, so a Python-sidecar session reports roughly 60–90 MB
+  more than the same tree would on the runner.
+- `xvfb-run` with `LIBGL_ALWAYS_SOFTWARE=1` is not a GPU-backed session:
+  compositor and buffer costs move, in either direction.
+- A hosted runner is not the machine the baseline was recorded on.
+
+The gate therefore stops regressions in the desktop and WebKit processes it
+can see, on a fixed runner image. It does not certify the lean targets, and a
+hosted number is not evidence that a desktop session on a user machine fits the
+ceiling. When the hosted number moves outside the recorded band, record it
+beside the baseline (`measured_range_mb`, `ceiling_basis`, and this file)
+rather than raising the ceiling on its own.

@@ -1,5 +1,9 @@
 # Dirgha modules
 
+> Every agent action gets a rule, an owner, and a receipt.
+
+security, control and payment infrastructure for enterprise agents and robots.
+
 **Dirgha** is the single product name. Every other product is a module of
 Dirgha; its repository name remains as the implementation alias for provenance
 and community continuity.
@@ -15,39 +19,63 @@ cross-checks recorded versions against this repository.
 
 | ID | Module | Repo alias | Status | Version | Licence | Install hint |
 |---|---|---|---|---|---|---|
-| `dirgha` | Dirgha | `dirgha` | built-in | 2.2.8 | Apache-2.0 | `npm install -g @dirgha/code` |
-| `avatars` | Dirgha Avatars | `dirgha` | built-in | 2.2.8 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha avatar --help`, `dirgha team --help`) |
-| `guard` | Dirgha Guard (Lokahi) | `lokahi` | bundled | 1.3.3 | Apache-2.0 | Pinned gate WASM in `@dirgha/code`; standalone source `github.com/Dirgha-AI/lokahi` |
-| `witness` | Dirgha Witness (Hetu) | `hetu` | separate | unknown | Apache-2.0 | Source install from `github.com/Dirgha-AI/Hetu` |
-| `receipts` | Dirgha Receipts | `dirgha` | built-in | 2.2.8 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha evidence verify`) |
-| `pay` | Dirgha Pay (Abundance) | `abundance` | separate | 0.1.1 | Apache-2.0 | Source install from `github.com/Dirgha-AI/abundance` (`abundance` CLI) |
-| `mail` | Dirgha Mail (Machine Mail / MIMP) | `machine-mail` | separate | unknown | MIT OR Apache-2.0 | Source install from `github.com/Dirgha-AI/machine-mail` (`postboxd`) |
-| `scan` | Dirgha Scan (Arniko) | `arniko` | separate | 0.2.3 | Apache-2.0 OR MPL-2.0 | Build from `github.com/Dirgha-AI/arniko` (`pnpm link --global`) |
-| `computer-use` | Dirgha Computer Use (Savvy) | `savvy` | separate | unknown | Apache-2.0 | `pip install dirgha-savvy` then `dirgha savvy enable` |
-| `health` | Dirgha Health (Sancho) | `sancho` | separate | unknown | Apache-2.0 | Source install from `github.com/Dirgha-AI/sancho` (vertical showcase) |
-| `science` | Dirgha Science | `science` | separate | unknown | Apache-2.0 | Source install from `github.com/Dirgha-AI/science` (`science-kit` CLI, `python -m science_kit.cli`) |
-| `lab` | Dirgha Lab | `dirgha` | built-in | 0.1.0 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha lab --help`, `@dirgha/lab-sdk`) |
+| `dirgha` | Dirgha | `dirgha` | built-in | 2.2.9 | Apache-2.0 | `npm install -g @dirgha/code` |
+| `avatars` | Dirgha Avatars | `dirgha` | built-in | 2.2.9 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha avatar --help`, `dirgha team --help`) |
+| `guard` | Dirgha Guard (Lokahi) | `lokahi` | bundled | 1.3.3 | Apache-2.0 | Pinned gate WASM in `@dirgha/code`; standalone source `github.com/Dirgha-AI/lokahi` (PyPI `lokahi` 1.3.3) |
+| `witness` | Dirgha Witness (Hetu) | `hetu` | separate | 0.1.0 | Apache-2.0 | Source install from `github.com/Dirgha-AI/Hetu` (`dirgha-witness` CLI; no package index install published; PyPI `hetu` is unrelated) |
+| `receipts` | Dirgha Receipts | `dirgha` | built-in | 2.2.9 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha evidence verify`) |
+| `jobs` | Dirgha Jobs | `dirgha` | built-in | 2.2.9 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha jobs --help`, `dirgha wallet --help`, `dirgha market --help`, `dirgha receipts --help`) |
+| `pay` | Dirgha Pay (Abundance) | `abundance` | separate | 0.1.1 | Apache-2.0 | Source install from `github.com/Dirgha-AI/abundance` (`abundance` CLI; `@dirgha/abundance` not yet published) |
+| `mail` | Dirgha Mail (Machine Mail / MIMP) | `machine-mail` | separate | 0.1.1 | MIT OR Apache-2.0 | Source install from `github.com/Dirgha-AI/machine-mail` (`postboxd`; no public package) |
+| `scan` | Dirgha Scan (Arniko) | `arniko` | separate | 0.3.0 | Apache-2.0 OR MPL-2.0 | Source install from `github.com/Dirgha-AI/arniko` (`pnpm link --global`); `@dirgha/arniko` 0.3.0 npm package prepared, publish pending |
+| `computer-use` | Dirgha Computer Use (Savvy) | `savvy` | separate | 0.2.0 | Apache-2.0 | `dirgha computer setup` (installs `dirgha-savvy` 0.2.0, records the model, enables, smoke tests) |
+| `health` | Dirgha Health (Sancho) | `sancho` | separate | 0.2.2 | Apache-2.0 | Source install from `github.com/Dirgha-AI/sancho` (vertical showcase; package private) |
+| `science` | Dirgha Science | `science` | separate | 0.1.0-snapshot.f4d7a9a0 | Apache-2.0 | Source install from `github.com/Dirgha-AI/science` (`dirgha-science` CLI, `python -m dirgha_science.cli`); `dirgha science` prefers the installed engine and falls back to the vendored `packages/science-kit` snapshot with a warning |
+| `lab` | Dirgha Lab | `dirgha` | built-in | 0.1.0 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha lab --help`; `@dirgha/lab-sdk` is bundled, not separately published) |
 
 Status values:
 
-- **built-in** — implemented and shipped inside `@dirgha/code`.
-- **bundled** — an upstream module artifact is pinned and shipped inside
+- **built-in**: implemented and shipped inside `@dirgha/code`.
+- **bundled**: an upstream module artifact is pinned and shipped inside
   `@dirgha/code` while the standalone repository continues separately.
-- **separate** — installed independently from its repository or package; Dirgha
+- **separate**: installed independently from its repository or package; Dirgha
   does not auto-install or start it.
 
 `unknown` means no version is verified in this repository; the manifest records
 `version: null` and `source: null` rather than guessing. A recorded version
-always carries its `source` and `verifiedAt` date. Known drift is kept visible:
-Dirgha Guard's package (1.3.3) is ahead of its latest tag (v1.3.2), and Dirgha
-Scan's package (0.2.3), Cargo workspace (0.2.0) and latest tag (v0.3.0-pilot.1)
-do not agree. The tested combination lives in
+always carries its `source` and `verifiedAt` date. No module version drift is
+recorded as of 27 December 2026: Dirgha Guard 1.3.3 is tagged v1.3.3, and
+Dirgha Scan 0.3.0 agrees across `package.json`, `Cargo.toml` and the
+compatibility manifest. PyPI names `hetu`, `abundance` and `savvy` belong to
+unrelated packages; Dirgha publishes under its own names (`dirgha-*`, `lokahi`) or
+scoped npm names. The tested combination lives in
 [`docs/compatibility/README.md`](compatibility/README.md).
 
 How these modules compose is a separate question from what is installed:
 [`architecture/SECURITY-ARCHITECTURE.md`](architecture/SECURITY-ARCHITECTURE.md)
 records the one security plane they plug into as adapters (design goal, with
 the implemented-vs-planned gaps listed honestly).
+
+## Job and marketplace routes
+
+The `jobs` module is the Dirgha side of the zero-rake agentic marketplace
+(`docs/jobs-protocol.md`). It adds no peer registry: canonical `compute`
+provider registration stays with the GPU provider registry, and evidence
+ownership stays with `receipts`. The taxonomy roles and routes:
+
+| Surface | Taxonomy role | CLI | Service routes |
+|---|---|---|---|
+| Jobs/Orders | `workflow` for ordered work, invoking `compute`/`service` executors | `dirgha jobs post\|list\|show\|bid\|accept\|fund\|deliver\|verify\|pay\|dispute`; adapter for `dirgha gpu` | `/api/v1/jobs`, `/api/v1/jobs/{job}`, `/api/v1/jobs/{job}/publish`, `/api/v1/jobs/{job}/bids`, `/api/v1/jobs/{job}/bids/{bid}/accept`, `/api/v1/jobs/{job}/fund`, `/api/v1/jobs/{job}/deliveries`, `/api/v1/jobs/{job}/milestones/{ms}/verify`, `/api/v1/jobs/{job}/milestones/{ms}/release`, `/api/v1/jobs/{job}/milestones/{ms}/dispute`, `/api/v1/jobs/{job}/milestones/{ms}/refund` |
+| Worker marketplace | `control` for admission and worker catalog; `compute` remains provider registration | `dirgha market workers\|providers\|worker show\|reputation` | `/api/v1/workers`, `/api/v1/workers/{worker}`, `/api/v1/workers/{worker}/reputation` |
+| Wallet and job mandates | `economics`, with derived `control` budget views | `dirgha wallet balance\|caps\|approvals` | `/api/v1/wallet/balance`, `/api/v1/wallet/caps`, `/api/v1/wallet/approvals`, `/api/v1/wallet/approvals/{id}/approve`, `/api/v1/wallet/approvals/{id}/deny` |
+| Receipts | `evidence`, correlated with `economics` events and `compute` execution | `dirgha receipts list\|verify\|export`; `dirgha receipt verify` stays canonical | `/api/v1/jobs/{job}/receipts` |
+| Disputes | `workflow` state plus `economics` fund operations; `control` authorization | `dirgha jobs dispute` | `/api/v1/jobs/{job}/milestones/{ms}/dispute`, `/api/v1/jobs/{job}/milestones/{ms}/refund` |
+| Reputation | `discovery` credential/attestation projection, never a payment proof | `dirgha market reputation` | `/api/v1/workers/{worker}/reputation` |
+| Public discovery | `discovery` allowlist projection | `dirgha jobs list --public` | `/api/v1/public/jobs` |
+
+With no service URL configured, the CLI runs a local simulated adapter and
+marks every response `simulated: true`; see `docs/jobs-protocol.md` for the
+schema, projections, receipt kinds and exit codes.
 
 ## Naming and alias policy
 
@@ -63,6 +91,9 @@ the implemented-vs-planned gaps listed honestly).
   repository aliases require a naming-map decision before they are added.
 - CLI aliases that predate the naming decision (`dirgha arniko` for
   `dirgha scan`, `dirgha lokahi` for `dirgha policy`) continue to work.
+- Never publish under `hetu`, `abundance` or `savvy` on PyPI: those names belong
+  to unrelated packages. Use `dirgha-witness`, `dirgha-savvy` and scoped npm
+  names such as `@dirgha/abundance`.
 
 ## Deprecation policy for old repository and brand names
 

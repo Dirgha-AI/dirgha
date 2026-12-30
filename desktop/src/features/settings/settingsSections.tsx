@@ -192,24 +192,9 @@ const SECTION_RENDERERS = {
   }
 >;
 
-/**
- * Availability overrides for sections whose backing is live app state rather
- * than a statically present feature. Git & PRs renders the real Git panel when
- * a Session is open and an honest no-Session state otherwise, so the dialog
- * and search treat it as backed. `settingsSectionMeta.ts` stays conservative
- * for the command palette, which registers its settings commands without a
- * Session-aware context.
- */
-const AVAILABILITY_OVERRIDES: Partial<
-  Record<SettingsSectionId, SettingsSectionMeta["availability"]>
-> = {
-  "git-prs": "available",
-};
-
 export const SETTINGS_SECTIONS: readonly SettingsSection[] =
   SETTINGS_SECTION_META.map((meta) => ({
     ...meta,
-    availability: AVAILABILITY_OVERRIDES[meta.id] ?? meta.availability,
     icon: SECTION_RENDERERS[meta.id].icon,
     component: SECTION_RENDERERS[meta.id].component,
   }));

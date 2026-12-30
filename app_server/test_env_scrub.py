@@ -195,7 +195,7 @@ class LauncherScrubParityTest(unittest.TestCase):
 
 
 class RustExecEnvFlagTest(unittest.TestCase):
-    """The DIRGHA_RUST_EXEC_ENV opt-in and its honest fallbacks."""
+    """The DIRGHA_RUST_EXEC_ENV switch (Rust default) and its honest fallbacks."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -214,13 +214,61 @@ class RustExecEnvFlagTest(unittest.TestCase):
             self.skipTest("dirgha-hostd is not built or on PATH (set DIRGHA_HOSTD_BIN)")
         return self.binary
 
-    def test_default_flag_off_keeps_python_path(self) -> None:
-        env = {"PYTHONHOME": "/opt/python", "PATH": "/usr/bin:/bin"}
-        outcome = scrub_launcher_env(env)
-        self.assertEqual(outcome, ScrubOutcome(source="python"))
+    def test_explicit_off_keeps_python_path(self) -> None:
+        for value in ("0", "off", "false", "OFF", "False"):
+            with self.subTest(value=value), mock.patch.dict(
+                os.environ, {RUST_EXEC_ENV_FLAG: value}
+            ), mock.patch.object(env_scrub, "_native_delta") as native:
+                env = {"PYTHONHOME": "/opt/python", "PATH": "/usr/bin:/bin"}
+                outcome = scrub_launcher_env(env)
+                self.assertEqual(outcome, ScrubOutcome(source="python"))
+                self.assertIsNone(outcome.fallback_reason)
+                self.assertNotIn("PYTHONHOME", env)
+                self.assertEqual(env["PATH"], "/usr/bin:/bin")
+                native.assert_not_called()
+
+    def test_default_uses_rust_when_binary_is_available(self) -> None:
+        binary = self._require_binary()
+        binary_dir = str(Path(binary).resolve().parent)
+        path = binary_dir + os.pathsep + os.environ.get("PATH", "")
+        env = {"PYTHONHOME": "/opt/python", "PATH": "/usr/bin"}
+        with mock.patch.dict(os.environ, {"PATH": path}, clear=False):
+            os.environ.pop(RUST_EXEC_ENV_FLAG, None)
+            outcome = scrub_launcher_env(env)
+        self.assertEqual(outcome.source, "rust")
         self.assertIsNone(outcome.fallback_reason)
         self.assertNotIn("PYTHONHOME", env)
-        self.assertEqual(env["PATH"], "/usr/bin:/bin")
+
+    def test_empty_flag_behaves_like_auto(self) -> None:
+        binary = self._require_binary()
+        binary_dir = str(Path(binary).resolve().parent)
+        path = binary_dir + os.pathsep + os.environ.get("PATH", "")
+        env = {"PYTHONHOME": "/opt/python"}
+        with mock.patch.dict(
+            os.environ, {RUST_EXEC_ENV_FLAG: "", "PATH": path}, clear=False
+        ):
+            outcome = scrub_launcher_env(env)
+        self.assertEqual(outcome.source, "rust")
+        self.assertIsNone(outcome.fallback_reason)
+
+    def test_default_missing_binary_falls_back_with_honest_reason(self) -> None:
+        env = {"PYTHONHOME": "/opt/python", "PATH": "/usr/bin:/bin"}
+        with mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(
+            env_scrub.shutil, "which", return_value=None
+        ), mock.patch.object(
+            env_scrub,
+            "_repo_release_hostd_path",
+            return_value=Path(tempfile.gettempdir()) / "dirgha-hostd-absent-default",
+        ):
+            os.environ.pop(RUST_EXEC_ENV_FLAG, None)
+            with self.assertLogs("app_server.env_scrub", level="WARNING") as logs:
+                outcome = scrub_launcher_env(env)
+        self.assertEqual(outcome.source, "python")
+        self.assertEqual(len(logs.output), 1, "a fallback logs exactly one reason")
+        reason = outcome.fallback_reason or ""
+        self.assertIn("not found", reason)
+        self.assertIn("default auto", reason)
+        self.assertNotIn("PYTHONHOME", env)
 
     def test_python_delta_matches_every_fixture_case(self) -> None:
         # The full corpus, including the ';' case, runs everywhere because the
@@ -374,6 +422,21 @@ class BundledHostdResolutionTest(unittest.TestCase):
         self.assertEqual(outcome.source, "rust")
         self.assertIsNone(outcome.fallback_reason)
 
+    def test_default_resolves_bundled_binary_before_path(self) -> None:
+        _write_executable(self.bundle_hostd, _VALID_DELTA_SCRIPT)
+        path_dir = self.root / "path-bin"
+        path_dir.mkdir()
+        _write_executable(path_dir / "dirgha-hostd", "#!/bin/sh\necho 'not json'")
+        with self._frozen(), mock.patch.dict(
+            os.environ,
+            {"PATH": str(path_dir) + os.pathsep + os.environ.get("PATH", "")},
+            clear=False,
+        ):
+            os.environ.pop(RUST_EXEC_ENV_FLAG, None)
+            outcome = scrub_launcher_env({})
+        self.assertEqual(outcome.source, "rust")
+        self.assertIsNone(outcome.fallback_reason)
+
     def test_bundled_path_is_what_the_build_script_writes(self) -> None:
         with self._frozen():
             self.assertEqual(
@@ -387,40 +450,62 @@ class BundledHostdResolutionTest(unittest.TestCase):
         path_dir = self.root / "path-bin"
         path_dir.mkdir()
         _write_executable(path_dir / "dirgha-hostd", _VALID_DELTA_SCRIPT)
-        with self._frozen(), mock.patch.dict(
-            os.environ,
-            {RUST_EXEC_ENV_FLAG: "auto", "PATH": str(path_dir) + os.pathsep + os.environ.get("PATH", "")},
-        ):
-            outcome = scrub_launcher_env({})
-        self.assertEqual(outcome.source, "rust")
-        self.assertIsNone(outcome.fallback_reason)
+        for value in (None, "", "auto"):
+            label = "unset" if value is None else repr(value)
+            with self.subTest(flag=label):
+                with self._frozen(), mock.patch.dict(
+                    os.environ,
+                    {"PATH": str(path_dir) + os.pathsep + os.environ.get("PATH", "")},
+                    clear=False,
+                ):
+                    if value is None:
+                        os.environ.pop(RUST_EXEC_ENV_FLAG, None)
+                    else:
+                        os.environ[RUST_EXEC_ENV_FLAG] = value
+                    outcome = scrub_launcher_env({})
+                self.assertEqual(outcome.source, "rust")
+                self.assertIsNone(outcome.fallback_reason)
 
     def test_missing_bundled_binary_falls_back_with_one_precise_reason(self) -> None:
-        env = {"PYTHONHOME": "/opt/python"}
-        with self._frozen(), mock.patch.dict(
-            os.environ, {RUST_EXEC_ENV_FLAG: "1", "PATH": "/usr/bin:/bin"}
-        ):
-            with mock.patch.object(env_scrub.shutil, "which", return_value=None):
-                with self.assertLogs("app_server.env_scrub", level="WARNING") as logs:
-                    outcome = scrub_launcher_env(env)
-        self.assertEqual(outcome.source, "python")
-        self.assertEqual(len(logs.output), 1, "a fallback logs exactly one reason")
-        reason = outcome.fallback_reason or ""
-        self.assertIn("not found", reason)
-        # The reason names what was searched, including the bundle location.
-        self.assertIn("frozen sidecar bundle", reason)
-        self.assertIn("PATH", reason)
-        self.assertNotIn("PYTHONHOME", env)
+        for value in (None, "", "1", "auto"):
+            label = "unset" if value is None else repr(value)
+            with self.subTest(flag=label):
+                env = {"PYTHONHOME": "/opt/python"}
+                with self._frozen(), mock.patch.dict(
+                    os.environ, {"PATH": "/usr/bin:/bin"}, clear=False
+                ), mock.patch.object(
+                    env_scrub.shutil, "which", return_value=None
+                ), mock.patch.object(
+                    env_scrub,
+                    "_repo_release_hostd_path",
+                    return_value=self.root / "absent-dirgha-hostd",
+                ):
+                    if value is None:
+                        os.environ.pop(RUST_EXEC_ENV_FLAG, None)
+                    else:
+                        os.environ[RUST_EXEC_ENV_FLAG] = value
+                    with self.assertLogs("app_server.env_scrub", level="WARNING") as logs:
+                        outcome = scrub_launcher_env(env)
+                self.assertEqual(outcome.source, "python")
+                self.assertEqual(len(logs.output), 1, "a fallback logs exactly one reason")
+                reason = outcome.fallback_reason or ""
+                self.assertIn("not found", reason)
+                # The reason names what was searched, including the bundle location.
+                self.assertIn("frozen sidecar bundle", reason)
+                self.assertIn("PATH", reason)
+                self.assertNotIn("PYTHONHOME", env)
 
-    def test_flag_unset_keeps_python_even_with_a_bundled_binary(self) -> None:
+    def test_explicit_off_keeps_python_even_with_a_bundled_binary(self) -> None:
         _write_executable(self.bundle_hostd, _VALID_DELTA_SCRIPT)
-        with self._frozen(), mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop(RUST_EXEC_ENV_FLAG, None)
-            with mock.patch.object(env_scrub, "_native_delta") as native:
-                outcome = scrub_launcher_env({"PYTHONHOME": "/opt/python"})
-        self.assertEqual(outcome, ScrubOutcome(source="python"))
-        self.assertIsNone(outcome.fallback_reason)
-        native.assert_not_called()
+        for value in ("0", "off", "false", "OFF", "False"):
+            with self.subTest(value=value):
+                with self._frozen(), mock.patch.dict(
+                    os.environ, {RUST_EXEC_ENV_FLAG: value}, clear=False
+                ), mock.patch.object(env_scrub, "_native_delta") as native:
+                    outcome = scrub_launcher_env({"PYTHONHOME": "/opt/python"})
+                self.assertEqual(outcome, ScrubOutcome(source="python"))
+                self.assertIsNone(outcome.fallback_reason)
+                native.assert_not_called()
 
     def test_windows_bundled_candidate_uses_exe_suffix(self) -> None:
         with mock.patch.object(env_scrub.os, "name", "nt"):
