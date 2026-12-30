@@ -123,3 +123,12 @@ def test_lease_release_to_failed_is_terminal(state, tmp_path):
     released = ok(state, "lease", "release", "--lease", lease["lease_id"], "--fence-token", str(lease["fence_token"]), "--state", "failed")
     assert released["node_state"] == "failed" and ok(state, "node", "show", "lease.node")["node"]["state"] == "failed"
     assert err(state, "claim", "--owner-kind", "crew", "--worker", "w2", "--node", "lease.node")["code"] == "node_not_queued"
+
+def test_remote_preflight_records_the_box_path_without_local_stat(state):
+    remote = ok(state, "host", "preflight", "--box", "remote-box", "--path", "/mnt/remote-only/data", "--free-bytes", str(16 * 1024 ** 3))
+    assert remote["participating"] is True and remote["source"] == "statvfs" and remote["filesystem"] == "/mnt/remote-only/data"
+    assert remote["device"] == "remote"
+    row = rows(state, "SELECT filesystem, free_bytes, source FROM host_preflights WHERE preflight_id=?", (remote["preflight_id"],))[0]
+    assert row == {"filesystem": "/mnt/remote-only/data", "free_bytes": 16 * 1024 ** 3, "source": "statvfs"}
+    below = ok(state, "host", "preflight", "--box", "remote-box", "--path", "/mnt/remote-only/data", "--free-bytes", str(1024))
+    assert below["participating"] is False
