@@ -259,10 +259,65 @@ describe("witness and authority guards", () => {
     expect(issues.map((issue) => issue.code)).toContain("authority_in_changeset");
   });
 
+  it("normalises authority paths before comparing them with the change set", () => {
+    const report = validReport();
+    report.findings[0]!.authority = "src/../src/config.ts";
+    const issues = validateAuditReport(report, { request: REQUEST, changeSet: ["src/config.ts"] });
+    expect(issues.map((issue) => issue.code)).toContain("authority_in_changeset");
+  });
+
   it("accepts a git-show authority outside the change set", () => {
     const report = validReport();
     report.findings[0]!.authority = "git show main:docs/architecture.md";
     const issues = validateAuditReport(report, { request: REQUEST, changeSet: ["src/config.ts"] });
     expect(issues).toEqual([]);
+  });
+});
+
+describe("witness expectations", () => {
+  it("requires both the exit code and the output to match when both are claimed", async () => {
+    const cwd = tempDir();
+    const auditsDir = tempDir();
+    const provider = toolProvider(() => {
+      const report = validReport();
+      report.findings[0]!.witness = {
+        command: "echo hello-audit",
+        expectedExitCode: 0,
+        expectedOutput: "something-else",
+      };
+      return { name: "submit_report", input: report as unknown as Record<string, unknown> };
+    });
+    const { report } = await runIndependentAudit({
+      request: REQUEST,
+      cwd,
+      provider,
+      model: "fake/model",
+      auditsDir,
+      maxTurns: 4,
+    });
+    expect(report.witnesses[0]).toMatchObject({ matched: false, tier: "none" });
+  });
+
+  it("does not run witnesses for an invalid report", async () => {
+    const cwd = tempDir();
+    const auditsDir = tempDir();
+    let calls = 0;
+    const provider = toolProvider(() => {
+      calls += 1;
+      const report = validReport();
+      report.findings[0]!.quote = "not in the request";
+      return { name: "submit_report", input: report as unknown as Record<string, unknown> };
+    });
+    const { report } = await runIndependentAudit({
+      request: REQUEST,
+      cwd,
+      provider,
+      model: "fake/model",
+      auditsDir,
+      maxTurns: 4,
+    });
+    expect(report.error).toBe("INVALID_REPORT");
+    expect(report.witnesses).toEqual([]);
+    expect(calls).toBeGreaterThan(0);
   });
 });

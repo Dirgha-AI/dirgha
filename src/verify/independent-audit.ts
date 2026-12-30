@@ -20,7 +20,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import { runAgentLoop } from "../kernel/agent-loop.js";
 import { createEventStream } from "../kernel/event-stream.js";
 import { createErrorClassifier } from "../intelligence/error-classifier.js";
@@ -156,10 +156,14 @@ export function matchWitnessOutput(
   return { matched: false, tier: "none" };
 }
 
+function normalisePath(path: string): string {
+  return normalize(path.replace(/\\/g, "/")).replace(/^\.\//, "");
+}
+
 /** Path portion of a `git show <ref>:<path>` authority, or null when absent. */
 function gitShowTargetPath(authority: string): string | null {
   const match = /^git show\s+[^\s:]+:(.+)$/.exec(authority);
-  return match ? match[1]!.replace(/^\.\//, "") : null;
+  return match ? normalisePath(match[1]!) : null;
 }
 
 /** Mechanical report validation: verbatim quotes and authority outside the change set. */
@@ -181,7 +185,7 @@ export function validateAuditReport(
     issues.push({ code: "missing_findings", message: "findings must be an array" });
     return issues;
   }
-  const changeSet = new Set((opts.changeSet ?? []).map((path) => path.replace(/^\.\//, "")));
+  const changeSet = new Set((opts.changeSet ?? []).map(normalisePath));
   submission.findings.forEach((finding, index) => {
     if (typeof finding?.title !== "string" || finding.title.trim().length === 0) {
       issues.push({ code: "missing_title", message: `finding ${index}: title is required` });
@@ -195,9 +199,9 @@ export function validateAuditReport(
       });
     }
     if (typeof finding?.authority === "string" && finding.authority.length > 0) {
-      const authority = finding.authority.trim().replace(/^\.\//, "");
+      const authority = finding.authority.trim();
       const targetPath = gitShowTargetPath(authority);
-      if (targetPath !== null ? changeSet.has(targetPath) : changeSet.has(authority)) {
+      if (targetPath !== null ? changeSet.has(targetPath) : changeSet.has(normalisePath(authority))) {
         issues.push({
           code: "authority_in_changeset",
           message: `finding ${index}: authority ${finding.authority} is inside the change set`,
@@ -274,24 +278,36 @@ async function runWitnessCommand(
             cwd,
             stdio: ["ignore", "pipe", "pipe"],
             windowsHide: true,
+            detached: false,
           })
         : spawn("/bin/sh", ["-c", command], {
             cwd,
             stdio: ["ignore", "pipe", "pipe"],
+            detached: true,
           });
+    const killTree = () => {
+      if (child.pid === undefined) return;
+      try {
+        if (process.platform === "win32") {
+          spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
+        } else {
+          process.kill(-child.pid, "SIGKILL");
+        }
+      } catch {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          /* already gone */
+        }
+      }
+    };
     let output = "";
     const append = (chunk: Buffer) => {
       if (output.length < 64_000) output += chunk.toString("utf8");
     };
     child.stdout.on("data", append);
     child.stderr.on("data", append);
-    const timer = setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        /* already gone */
-      }
-    }, timeoutMs);
+    const timer = setTimeout(killTree, timeoutMs);
     child.on("error", () => {
       clearTimeout(timer);
       resolve({ exitCode: 127, output });
@@ -458,7 +474,7 @@ export async function runIndependentAudit(
     });
   }
 
-  const afterDigest = await workspaceDigest(opts.cwd).catch(() => "");
+  let afterDigest = await workspaceDigest(opts.cwd).catch(() => "");
   const submission = captured.submission as AuditSubmission | null;
   if (beforeDigest && afterDigest && beforeDigest !== afterDigest) {
     error = "AUDIT_MUTATION";
@@ -470,7 +486,9 @@ export async function runIndependentAudit(
 
   const witnesses: WitnessResult[] = [];
   const findings = Array.isArray(submission?.findings) ? submission.findings : [];
-  for (const finding of findings) {
+  // Witnesses only run for a report that already passed mechanical validation;
+  // their effect on the workspace is covered by the digest below.
+  for (const finding of error ? [] : findings) {
     if (witnesses.length >= maxWitnessCommands) break;
     const witness = finding?.witness;
     if (!witness || typeof witness.command !== "string" || witness.command.trim().length === 0) {
@@ -482,23 +500,26 @@ export async function runIndependentAudit(
       opts.cwd,
       witnessTimeoutMs,
     );
-    let matched = false;
+    let matched = true;
     let tier: WitnessResult["tier"] = "none";
     if (typeof witness.expectedExitCode === "number") {
       if (exitCode === witness.expectedExitCode) {
-        matched = true;
         tier = "exit-code";
+      } else {
+        matched = false;
       }
     }
     if (typeof witness.expectedOutput === "string" && witness.expectedOutput.length > 0) {
       const outputMatch = matchWitnessOutput(output, witness.expectedOutput);
       if (outputMatch.matched) {
-        matched = true;
-        tier = outputMatch.tier;
-      } else if (typeof witness.expectedExitCode !== "number") {
+        if (tier === "none") tier = outputMatch.tier;
+      } else {
         matched = false;
         tier = "none";
       }
+    }
+    if (typeof witness.expectedExitCode !== "number" && typeof witness.expectedOutput !== "string") {
+      matched = false;
     }
     witnesses.push({
       command: witness.command,
@@ -510,6 +531,12 @@ export async function runIndependentAudit(
       tier,
       output: output.slice(0, 4_000),
     });
+  }
+
+  const postWitnessDigest = await workspaceDigest(opts.cwd).catch(() => "");
+  if (beforeDigest && postWitnessDigest && beforeDigest !== postWitnessDigest) {
+    afterDigest = postWitnessDigest;
+    error = "AUDIT_MUTATION";
   }
 
   const report: AuditReport = {
@@ -533,9 +560,9 @@ export async function runIndependentAudit(
     opts.auditsDir ||
     process.env.DIRGHA_AUDITS_DIR ||
     join(homedir(), ".dirgha", "audits");
-  await mkdir(auditsDir, { recursive: true }).catch(() => {});
+  await mkdir(auditsDir, { recursive: true });
   const savedPath = join(auditsDir, `${id}.json`);
-  await writeFile(savedPath, JSON.stringify(report, null, 2), "utf8").catch(() => {});
+  await writeFile(savedPath, JSON.stringify(report, null, 2), "utf8");
 
   return { report, savedPath };
 }
@@ -587,6 +614,7 @@ export function createAuditSessionTool(deps: {
         ...(typeof input.max_turns === "number" && Number.isFinite(input.max_turns)
           ? { maxTurns: Math.max(1, Math.min(20, Math.floor(input.max_turns))) }
           : {}),
+        ...(ctx.signal ? { signal: ctx.signal } : {}),
         ...(deps.auditsDir ? { auditsDir: deps.auditsDir } : {}),
       });
       return {
