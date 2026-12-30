@@ -107,6 +107,21 @@
 
 ### Added
 
+- **`dirgha fleet launch` is scheduled by the Task DAG; `fleet status` reads DAG state.**
+  Passing `--dag-state-dir <dir>` (or `DIRGHA_DAG_STATE_DIR`) makes a fleet
+  launch import one DAG node per subtask after preflighting the box's disk
+  floor, claim a path lease per worker under its did:key before the agent
+  runs, renew the lease on a heartbeat while the worker runs (a failed
+  renewal fails the worker), seal a signed evidence bundle for the worker's
+  output, release the lease under the same fence token — to `review` when
+  complete, `failed` when the host was lost, `queued` on a transient failure —
+  and verify the receipt chain at the end (an empty chain does not count as
+  verified). A refused claim fails the worker closed instead of running
+  unleased. The result carries the DAG root, node map, evidence ids and
+  receipt verification. `dirgha fleet status --dag-state-dir <dir> [--root <id>]`
+  prints each fleet node's state and active lease and verifies the root's
+  receipt chain.
+
 - **Fleet Task DAG plane.** `src/fleet/dag-plane.ts` is the fleet's single
   front end to the `dag_ctl` control plane: it imports a node per subtask,
   claims a path lease under a per-worker Ed25519 did:key, seals a signed

@@ -88,6 +88,8 @@ export interface FleetAgent {
    * 0 = agent never invoked a tool — usually means it hallucinated
    * completion via text rather than doing the work. */
   toolExecCount?: number;
+  /** DAG lease, did:key and evidence recorded for this worker (when DAG-scheduled). */
+  dag?: FleetAgentDag;
 }
 
 /** Handle to a git worktree created by the fleet. */
@@ -154,6 +156,38 @@ export interface FleetConfig {
   template?: string;
   /** Print the dispatch plan without worktrees, model calls or writes. */
   dryRun?: boolean;
+  /** When set, the run is scheduled by the Task DAG: one node + lease per worker. */
+  dag?: FleetDagConfig;
+}
+
+/** Front-end settings for the Task DAG control plane (`dag_ctl`). */
+export interface FleetDagConfig {
+  /** Directory holding the DAG control plane SQLite state. */
+  stateDir: string;
+  /** Target host box for local workers (default: this hostname). */
+  box?: string;
+  /** Root DAG id (default: fleet-<goalSlug>-<runId>). */
+  rootId?: string;
+  /** Stable UUID for lease scopes (default: derived from the repo root). */
+  repoId?: string;
+  /** Lease TTL in seconds (default 300). */
+  ttlSeconds?: number;
+  /** Filesystem path preflighted for the 10 GiB disk floor (default: repo root). */
+  preflightPath?: string;
+  /** Test seam / custom transport for the `dag_ctl` invocation. */
+  exec?: (argv: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
+}
+
+/** The DAG-side identity and result of one fleet worker. */
+export interface FleetAgentDag {
+  rootId: string;
+  nodeId: string;
+  workerId: string;
+  did: string;
+  leaseId?: string;
+  fenceToken?: number;
+  evidenceId?: string;
+  leaseReleased?: boolean;
 }
 
 /** Result of a fleet run. */
@@ -170,6 +204,13 @@ export interface FleetResult {
   dryRun?: true;
   /** The plan a dry-run produced. */
   plan?: DryRunPlan;
+  /** DAG run summary: root, nodes, evidence and receipt-chain verification. */
+  dag?: {
+    rootId: string;
+    nodes: Record<string, string>;
+    evidenceIds: string[];
+    receiptsVerified: boolean;
+  };
 }
 
 /** Apply-back strategy. */
