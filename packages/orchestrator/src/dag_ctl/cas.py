@@ -1,0 +1,253 @@
+import hashlib
+import json
+import os
+import re
+import tempfile
+from pathlib import Path
+
+from .db import LOCAL_ACTOR, fail, now_ms, write_tx
+
+MAX_CHUNK_BYTES = 1024 * 1024
+DEFAULT_CONTENT_TYPE = "application/octet-stream"
+DEFAULT_RETENTION = "mission-evidence"
+DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def digest_bytes(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def _hex_digest(digest):
+    if not isinstance(digest, str) or not DIGEST_RE.match(digest):
+        fail("invalid_digest", f"digest must match sha256:<64 lowercase hex>: {digest!r}")
+    return digest[7:]
+
+
+def _chunk_path(state_dir, chunk_digest):
+    value = _hex_digest(chunk_digest)
+    return Path(state_dir) / "cas" / "chunks" / value[:2] / value
+
+
+def _atomic_write(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _check_chunk_size(chunk_size):
+    if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size < 1 or chunk_size > MAX_CHUNK_BYTES:
+        fail("invalid_chunk_size", f"chunk_size must be an integer in 1..{MAX_CHUNK_BYTES}", chunk_size=chunk_size)
+
+
+def iter_chunks(stream, chunk_size=MAX_CHUNK_BYTES):
+    _check_chunk_size(chunk_size)
+    if not hasattr(stream, "read"):
+        fail("invalid_stream", "stream must provide read(size)")
+    while True:
+        data = stream.read(chunk_size)
+        if data is None:
+            fail("invalid_stream", "stream returned None")
+        if isinstance(data, str) or not isinstance(data, (bytes, bytearray, memoryview)):
+            fail("invalid_stream", "stream must yield bytes")
+        if not data:
+            return
+        data = bytes(data)
+        if len(data) > chunk_size:
+            fail("chunk_oversize", "stream returned more than chunk_size bytes", bytes=len(data), chunk_size=chunk_size)
+        yield data
+
+
+def _put_chunk(state_dir, data):
+    chunk_digest = digest_bytes(data)
+    path = _chunk_path(state_dir, chunk_digest)
+    if path.is_file() and path.stat().st_size == len(data):
+        return chunk_digest
+    _atomic_write(path, data)
+    return chunk_digest
+
+
+def _object_dict(conn, row):
+    chunks = conn.execute(
+        "SELECT ordinal, chunk_sha256, byte_length FROM artifact_chunks WHERE sha256=? ORDER BY ordinal",
+        (row["sha256"],),
+    ).fetchall()
+    return {
+        "sha256": row["sha256"], "byte_length": row["byte_length"], "chunk_size": row["chunk_size"],
+        "chunk_count": row["chunk_count"], "content_type": row["content_type"],
+        "retention_class": row["retention_class"], "uploader_did": row["uploader_did"],
+        "created_at_ms": row["created_at_ms"],
+        "chunks": [{"ordinal": c["ordinal"], "sha256": c["chunk_sha256"], "byte_length": c["byte_length"]} for c in chunks],
+    }
+
+
+def _object_row(conn, sha256):
+    _hex_digest(sha256)
+    row = conn.execute("SELECT * FROM artifact_objects WHERE sha256=?", (sha256,)).fetchone()
+    if row is None:
+        fail("artifact_not_found", f"artifact {sha256} does not exist", sha256=sha256)
+    return row
+
+
+def object_manifest(conn, sha256):
+    return _object_dict(conn, _object_row(conn, sha256))
+
+
+def put_stream(conn, state_dir, stream, *, expected_sha256=None, expected_size=None, content_type=DEFAULT_CONTENT_TYPE,
+               retention_class=DEFAULT_RETENTION, uploader_did=LOCAL_ACTOR, chunk_size=MAX_CHUNK_BYTES):
+    if expected_sha256 is not None:
+        _hex_digest(expected_sha256)
+    if expected_size is not None and (isinstance(expected_size, bool) or not isinstance(expected_size, int) or expected_size < 0):
+        fail("invalid_size", "expected_size must be a non-negative integer", expected_size=expected_size)
+    _check_chunk_size(chunk_size)
+    for label, value in (("content_type", content_type), ("retention_class", retention_class), ("uploader_did", uploader_did)):
+        if not isinstance(value, str) or not value:
+            fail("validation_error", f"{label} must be a non-empty string", field=label)
+    whole, total, chunks = hashlib.sha256(), 0, []
+    for ordinal, data in enumerate(iter_chunks(stream, chunk_size)):
+        chunk_digest = _put_chunk(state_dir, data)
+        whole.update(data)
+        total += len(data)
+        chunks.append((ordinal, chunk_digest, len(data)))
+    if expected_size is not None and total != expected_size:
+        code = "truncated_content" if total < expected_size else "content_size_mismatch"
+        fail(code, f"stream length {total} does not match expected {expected_size}", expected_size=expected_size, actual_size=total)
+    content_sha256 = "sha256:" + whole.hexdigest()
+    if expected_sha256 is not None and content_sha256 != expected_sha256:
+        fail("digest_mismatch", "stream digest does not match expected_sha256", expected_sha256=expected_sha256, actual_sha256=content_sha256)
+    with write_tx(conn):
+        existing = conn.execute("SELECT * FROM artifact_objects WHERE sha256=?", (content_sha256,)).fetchone()
+        if existing is not None:
+            return _object_dict(conn, existing)
+        now = now_ms(conn)
+        conn.execute(
+            "INSERT INTO artifact_objects(sha256,byte_length,chunk_size,chunk_count,content_type,retention_class,uploader_did,created_at_ms) VALUES (?,?,?,?,?,?,?,?)",
+            (content_sha256, total, chunk_size, len(chunks), content_type, retention_class, uploader_did, now),
+        )
+        for ordinal, chunk_digest, size in chunks:
+            conn.execute(
+                "INSERT INTO artifact_chunks(sha256,ordinal,chunk_sha256,byte_length) VALUES (?,?,?,?)",
+                (content_sha256, ordinal, chunk_digest, size),
+            )
+        row = conn.execute("SELECT * FROM artifact_objects WHERE sha256=?", (content_sha256,)).fetchone()
+        return _object_dict(conn, row)
+
+
+def put_file(conn, state_dir, path, **kwargs):
+    path = Path(path)
+    if not path.is_file():
+        fail("file_not_found", f"artifact source not found: {path}")
+    expected_size = kwargs.pop("expected_size", None)
+    if expected_size is None:
+        expected_size = path.stat().st_size
+    with path.open("rb") as handle:
+        return put_stream(conn, state_dir, handle, expected_size=expected_size, **kwargs)
+
+
+def _read_chunk(state_dir, chunk_digest, size):
+    path = _chunk_path(state_dir, chunk_digest)
+    if not path.is_file():
+        fail("artifact_missing", "artifact chunk is missing from the store", chunk_sha256=chunk_digest)
+    data = path.read_bytes()
+    if len(data) != size or digest_bytes(data) != chunk_digest:
+        fail("artifact_corrupt", "artifact chunk failed length/digest verification", chunk_sha256=chunk_digest)
+    return data
+
+
+def iter_artifact(conn, state_dir, sha256):
+    manifest = object_manifest(conn, sha256)
+    whole, total = hashlib.sha256(), 0
+    for index, chunk in enumerate(manifest["chunks"]):
+        if chunk["ordinal"] != index:
+            fail("artifact_corrupt", "artifact chunk ordinals are not contiguous", sha256=sha256)
+        data = _read_chunk(state_dir, chunk["sha256"], chunk["byte_length"])
+        whole.update(data)
+        total += len(data)
+        yield data
+    if total != manifest["byte_length"] or "sha256:" + whole.hexdigest() != sha256:
+        fail("artifact_corrupt", "artifact content does not match its content address", sha256=sha256)
+
+
+def read_page(conn, state_dir, sha256, *, offset=0, length=MAX_CHUNK_BYTES):
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        fail("invalid_page", "offset must be a non-negative integer", offset=offset)
+    if isinstance(length, bool) or not isinstance(length, int) or length < 1 or length > MAX_CHUNK_BYTES:
+        fail("invalid_page", f"length must be an integer in 1..{MAX_CHUNK_BYTES}", length=length)
+    end, pos, out = offset + length, 0, bytearray()
+    for data in iter_artifact(conn, state_dir, sha256):
+        if pos >= end:
+            break
+        if pos + len(data) > offset:
+            out.extend(data[max(0, offset - pos):min(len(data), end - pos)])
+        pos += len(data)
+    return bytes(out)
+
+
+def extract_to(conn, state_dir, sha256, dest):
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(dest.parent))
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            for data in iter_artifact(conn, state_dir, sha256):
+                handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, dest)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return {"sha256": sha256, "path": str(dest)}
+
+
+def verify_artifact(conn, state_dir, sha256):
+    total = 0
+    for data in iter_artifact(conn, state_dir, sha256):
+        total += len(data)
+    return {"sha256": sha256, "verified": True, "byte_length": total}
+
+
+def freeze_output(conn, state_dir, node_id, name, sha256):
+    _hex_digest(sha256)
+    if not isinstance(name, str) or not name or name != name.strip():
+        fail("validation_error", "output name must be a non-empty trimmed string", name=name)
+    with write_tx(conn):
+        now = now_ms(conn)
+        node = conn.execute("SELECT outputs_json FROM nodes WHERE id=?", (node_id,)).fetchone()
+        if node is None:
+            fail("node_not_found", f"node {node_id} does not exist", node_id=node_id)
+        if conn.execute("SELECT 1 FROM artifact_objects WHERE sha256=?", (sha256,)).fetchone() is None:
+            fail("artifact_not_found", f"artifact {sha256} does not exist", sha256=sha256)
+        frozen = conn.execute("SELECT sha256 FROM frozen_outputs WHERE node_id=? AND name=?", (node_id, name)).fetchone()
+        if frozen is not None:
+            if frozen["sha256"] != sha256:
+                fail("output_frozen", f"output {name} on {node_id} is frozen at {frozen['sha256']}", node_id=node_id, name=name, frozen_sha256=frozen["sha256"])
+            return {"node_id": node_id, "name": name, "sha256": sha256, "already_frozen": True}
+        outputs = json.loads(node["outputs_json"])
+        conn.execute("INSERT INTO frozen_outputs(node_id,name,sha256,frozen_at_ms) VALUES (?,?,?,?)", (node_id, name, sha256, now))
+        outputs[name] = sha256
+        conn.execute("UPDATE nodes SET outputs_json=?, updated_at_ms=? WHERE id=?", (json.dumps(outputs), now, node_id))
+        conn.execute(
+            "INSERT INTO node_events(node_id,event_type,actor,from_state,to_state,fence_token,detail_json,created_at_ms) VALUES (?,?,?,?,?,?,?,?)",
+            (node_id, "output_frozen", LOCAL_ACTOR, None, None, None, json.dumps({"name": name, "sha256": sha256}), now),
+        )
+        return {"node_id": node_id, "name": name, "sha256": sha256, "already_frozen": False}
+
+
+def list_outputs(conn, node_id):
+    rows = conn.execute("SELECT name, sha256, frozen_at_ms FROM frozen_outputs WHERE node_id=? ORDER BY name", (node_id,)).fetchall()
+    return [dict(r) for r in rows]
