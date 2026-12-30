@@ -286,10 +286,12 @@ describe("durable background jobs", () => {
       now: 1000,
     });
     let rival: ReturnType<typeof claimJob> | undefined;
+    let peer: ReturnType<typeof claimJob> | undefined;
     const runner = fakeRunner(async (_request, hooks) => {
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      rival = claimJob(store, job.id, { owner: "supervisor-b", now: Date.now(), ttlMs: 40 });
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      peer = claimJob(store, job.id, { owner: "supervisor-c", now: Date.now(), ttlMs: 120 });
+      rival = claimJob(store, job.id, { owner: "supervisor-b", now: Date.now(), ttlMs: 120 });
+      await new Promise((resolve) => setTimeout(resolve, 120));
       hooks.update({ lastLine: "late progress from the surviving owner" });
       return { output: "done after a quiet stretch\n", usage: { inputTokens: 3, outputTokens: 2 } };
     });
@@ -298,10 +300,11 @@ describe("durable background jobs", () => {
       jobId: job.id,
       owner: "supervisor-a",
       runner,
-      leaseTtlMs: 40,
-      heartbeatMs: 10,
+      leaseTtlMs: 120,
+      heartbeatMs: 25,
       now: () => Date.now(),
     });
+    expect(peer?.ok).toBe(false);
     expect(rival?.ok).toBe(false);
     if (rival && !rival.ok) expect(rival.reason).toBe("lease-held");
     expect(outcome.ok).toBe(true);
@@ -414,5 +417,13 @@ describe("durable background jobs", () => {
 
     // The lock is re-entrant within one store instance.
     expect(store.withJobLock(job.id, () => store.withJobLock(job.id, () => 42))).toBe(42);
+
+    // Invalid ids report unknown instead of throwing from the lock/path guard.
+    expect(attachWatcher(store, "../escape", { watcherId: "wat_x" })).toEqual({
+      ok: false,
+      reason: "unknown",
+    });
+    expect(detachWatcher(store, "../escape", "wat_x")).toEqual({ ok: false, reason: "unknown" });
+    expect(getJobSnapshot(store, "../escape")).toBeUndefined();
   });
 });

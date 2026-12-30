@@ -243,15 +243,27 @@ export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number
       }
       const fromFlag = parsed.flags.from;
       const from =
-        typeof fromFlag === "string"
-          ? /^\d+$/.test(fromFlag)
+        fromFlag === undefined
+          ? 0
+          : typeof fromFlag === "string" && /^\d+$/.test(fromFlag)
             ? Number(fromFlag)
-            : Number.NaN
-          : 0;
+            : Number.NaN;
       if (!Number.isInteger(from) || from < 0) {
         stdout.write(`invalid --from value "${String(fromFlag)}"\n`);
         return EXIT_FAILED;
       }
+      const intervalFlag = parsed.flags.interval;
+      const rawInterval =
+        intervalFlag === undefined
+          ? 1000
+          : typeof intervalFlag === "string" && /^\d+$/.test(intervalFlag)
+            ? Number(intervalFlag)
+            : Number.NaN;
+      if (!Number.isFinite(rawInterval)) {
+        stdout.write(`invalid --interval value "${String(intervalFlag)}"\n`);
+        return EXIT_FAILED;
+      }
+      const interval = Math.min(60_000, Math.max(10, rawInterval));
       const store = jobStoreFor(ctx);
       const snapshot = getJobSnapshot(store, id, from);
       if (!snapshot) {
@@ -275,13 +287,6 @@ export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number
       }
       if (!follow) return EXIT_OK;
       let after = snapshot.events.length > 0 ? snapshot.events[snapshot.events.length - 1]!.seq : from;
-      const intervalFlag = parsed.flags.interval;
-      if (typeof intervalFlag === "string" && !/^\d+$/.test(intervalFlag)) {
-        stdout.write(`invalid --interval value "${intervalFlag}"\n`);
-        return EXIT_FAILED;
-      }
-      const rawInterval = typeof intervalFlag === "string" ? Number(intervalFlag) : 1000;
-      const interval = Number.isFinite(rawInterval) ? Math.min(60_000, Math.max(10, rawInterval)) : 1000;
       const sleep = ctx?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
       for (;;) {
         const fresh = store.readEvents(id, after);

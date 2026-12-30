@@ -129,10 +129,15 @@ describe("remote background job federation", () => {
     expect(listed.jobs).toHaveLength(1);
     expect(listed.jobs[0]).toMatchObject({ id: "job_1", name: "Nightly scan", state: "running", checkpointSeq: 4 });
     expect(calls[0]!.url.toString()).toBe("http://127.0.0.1:3010/api/arniko/jobs");
+    expect(calls[0]!.method).toBe("GET");
+    expect(calls[0]!.headers.Authorization).toBe("Bearer tok");
+    expect(calls[0]!.address.address).toBe("127.0.0.1");
 
     const got = await client.getJob("job_1");
     expect(got).toMatchObject({ ok: true, job: { id: "job_1", state: "completed", lastLine: "clean" } });
     expect(calls[1]!.url.toString()).toBe("http://127.0.0.1:3010/api/arniko/jobs/job_1");
+    expect(calls[1]!.method).toBe("GET");
+    expect(calls[1]!.headers.Authorization).toBe("Bearer tok");
     expect(await client.listJobs()).toMatchObject({ ok: false, reason: "invalid-response" });
   });
 });

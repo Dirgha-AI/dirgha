@@ -16,9 +16,8 @@
 
 import {
   appendFileSync,
-  closeSync,
+  linkSync,
   mkdirSync,
-  openSync,
   readFileSync,
   readdirSync,
   renameSync,
@@ -138,8 +137,12 @@ export function isTerminalDurableState(state: DurableJobState): boolean {
   return TERMINAL_STATES.has(state);
 }
 
+function isValidJobId(id: string): boolean {
+  return /^[A-Za-z0-9._-]+$/.test(id) && id !== "." && id !== "..";
+}
+
 function safeId(id: string): string {
-  if (!/^[A-Za-z0-9._-]+$/.test(id) || id === "." || id === "..") {
+  if (!isValidJobId(id)) {
     throw new Error(`invalid background job id ${JSON.stringify(id)}`);
   }
   return id;
@@ -289,53 +292,73 @@ export class FileBackgroundJobStore implements BackgroundJobStore {
   }
 
   /**
-   * Interprocess lock file per job. Re-entrant within this instance so
-   * functions that already hold the lock can call each other.
+   * Token-owned interprocess lock file per job. Acquired with an atomic hard
+   * link, stale locks are stolen through an atomic rename (only one waiter
+   * wins), and release deletes the file only while it still carries this
+   * owner's token. Re-entrant within this instance.
    */
   withJobLock<T>(id: string, fn: () => T): T {
     const key = safeId(id);
     if (this.heldLocks.has(key)) return fn();
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const lockPath = join(this.dir, `${key}.lock`);
+    const token = `${process.pid}-${randomUUID()}`;
+    const tmpPath = `${lockPath}.${token}.tmp`;
     const deadline = Date.now() + this.lockTimeoutMs;
-    let fd: number | undefined;
-    for (;;) {
-      try {
-        fd = openSync(lockPath, "wx");
-        writeFileSync(fd, `${process.pid}\n${Date.now()}\n`);
-        break;
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== "EEXIST") throw error;
-        try {
-          const stat = statSync(lockPath);
-          if (Date.now() - stat.mtimeMs > this.lockStaleMs) {
-            unlinkSync(lockPath);
-            continue;
-          }
-        } catch {
-          // Lock vanished between open and stat; retry immediately.
-        }
-        if (Date.now() >= deadline) {
-          throw new Error(`timed out waiting for background job lock ${key}`);
-        }
-        sleepSync(5 + Math.floor(Math.random() * 10));
-      }
-    }
-    this.heldLocks.add(key);
+    writeFileSync(tmpPath, `${token}\n${Date.now()}\n`, { encoding: "utf8", flag: "wx" });
+    let acquired = false;
     try {
+      for (;;) {
+        try {
+          linkSync(tmpPath, lockPath);
+          acquired = true;
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code !== "EEXIST") throw error;
+          try {
+            const stat = statSync(lockPath);
+            if (Date.now() - stat.mtimeMs > this.lockStaleMs) {
+              const stolen = `${lockPath}.stale.${token}`;
+              try {
+                renameSync(lockPath, stolen);
+                unlinkSync(stolen);
+              } catch {
+                // Another waiter reclaimed it first; retry the acquire.
+              }
+              continue;
+            }
+          } catch {
+            // Lock vanished between link and stat; retry immediately.
+          }
+          if (Date.now() >= deadline) {
+            throw new Error(`timed out waiting for background job lock ${key}`);
+          }
+          sleepSync(5 + Math.floor(Math.random() * 10));
+        }
+      }
+      this.heldLocks.add(key);
       return fn();
     } finally {
-      this.heldLocks.delete(key);
-      try {
-        closeSync(fd);
-      } catch {
-        // Already closed.
+      if (acquired) {
+        this.heldLocks.delete(key);
+        try {
+          const current = readFileSync(lockPath, "utf8").split("\n")[0];
+          if (current === token) {
+            const released = `${lockPath}.released.${token}`;
+            renameSync(lockPath, released);
+            const moved = readFileSync(released, "utf8").split("\n")[0];
+            if (moved === token) unlinkSync(released);
+            else renameSync(released, lockPath);
+          }
+        } catch {
+          // Lock already removed or reclaimed by another process.
+        }
       }
       try {
-        unlinkSync(lockPath);
+        unlinkSync(tmpPath);
       } catch {
-        // Lock already removed as stale.
+        // Already cleaned up.
       }
     }
   }
@@ -552,6 +575,7 @@ export function appendJobEvent(
   input: NewBackgroundJobEvent,
   opts: AppendEventOptions = {},
 ): AppendEventResult {
+  if (!isValidJobId(id)) return { ok: false, reason: "unknown" };
   return withJobLock(store, id, () => appendJobEventUnlocked(store, id, input, opts));
 }
 
@@ -588,6 +612,7 @@ export const DEFAULT_LEASE_TTL_MS = 30_000;
  * A resumed claim records `resumed` with the exact checkpoint it continues from.
  */
 export function claimJob(store: BackgroundJobStore, id: string, opts: ClaimJobOptions): ClaimResult {
+  if (!isValidJobId(id)) return { ok: false, reason: "unknown" };
   return withJobLock(store, id, () => {
     const manifest = store.loadManifest(id);
     if (!manifest) return { ok: false, reason: "unknown" };
@@ -645,6 +670,7 @@ export function renewLease(
   owner: string,
   opts: { now?: number; ttlMs?: number } = {},
 ): boolean {
+  if (!isValidJobId(id)) return false;
   return withJobLock(store, id, () => {
     const manifest = store.loadManifest(id);
     if (!manifest || !manifest.lease || manifest.lease.owner !== owner) return false;
@@ -659,6 +685,7 @@ export function renewLease(
 
 /** Release the lease when this owner still holds it. */
 export function releaseLease(store: BackgroundJobStore, id: string, owner: string, now = Date.now()): boolean {
+  if (!isValidJobId(id)) return false;
   return withJobLock(store, id, () => {
     const manifest = store.loadManifest(id);
     if (!manifest || manifest.lease?.owner !== owner) return false;
@@ -686,6 +713,7 @@ export type FinishJobResult =
 
 /** Record a terminal outcome and clear the lease; only the lease holder may finish. */
 export function finishJob(store: BackgroundJobStore, id: string, input: FinishJobInput): FinishJobResult {
+  if (!isValidJobId(id)) return { ok: false, reason: "unknown" };
   return withJobLock(store, id, () => {
     const manifest = store.loadManifest(id);
     if (!manifest) return { ok: false, reason: "unknown" };
@@ -726,6 +754,7 @@ export interface JobSnapshot {
 
 /** Read a job's manifest, checkpoint and events after `afterSeq`. */
 export function getJobSnapshot(store: BackgroundJobStore, id: string, afterSeq = 0): JobSnapshot | undefined {
+  if (!isValidJobId(id)) return undefined;
   const manifest = store.loadManifest(id);
   if (!manifest) return undefined;
   return {
@@ -950,6 +979,7 @@ export function attachWatcher(
   id: string,
   opts: { watcherId?: string; label?: string; now?: number } = {},
 ): AttachResult {
+  if (!isValidJobId(id)) return { ok: false, reason: "unknown" };
   return withJobLock(store, id, () => {
     const manifest = store.loadManifest(id);
     if (!manifest) return { ok: false, reason: "unknown" };
@@ -984,6 +1014,7 @@ export function detachWatcher(
   watcherId: string,
   opts: { now?: number } = {},
 ): DetachResult {
+  if (!isValidJobId(id)) return { ok: false, reason: "unknown" };
   return withJobLock(store, id, () => {
     const manifest = store.loadManifest(id);
     if (!manifest) return { ok: false, reason: "unknown" };
