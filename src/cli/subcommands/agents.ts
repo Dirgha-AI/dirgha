@@ -6,6 +6,8 @@
  *   dirgha agents list [--json]      Markdown-defined agents (project + user)
  *   dirgha agents commands [--json]  Markdown/TOML-defined slash commands
  *   dirgha agents stop <id>          Request a run to stop
+ *   dirgha agents wait <id>          Wait for durable terminal state
+ *   dirgha agents resume <id>        Replay a completed run (read-only)
  *   dirgha agents validate [--json]  Validate every definition file
  *   dirgha agents watch <id> [--from=<seq>] [--follow] [--interval=<ms>] [--json]
  *                                     Durable job checkpoint and event log
@@ -32,8 +34,12 @@ import {
 import { loadCustomCommands } from "../../agents/commands.js";
 import {
   FileDashboardStore,
+  lookupBackgroundAgent,
   renderAgentDashboard,
+  waitForDurableBackgroundAgent,
+  type BackgroundAgentRecord,
 } from "../../agents/background.js";
+import { extractText } from "../../kernel/message.js";
 import {
   attachWatcher,
   detachWatcher,
@@ -57,6 +63,9 @@ import {
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
+const EXIT_TIMEOUT = 2;
+const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
+const MAX_WAIT_TIMEOUT_SECONDS = 24 * 60 * 60;
 
 function printHelp(): void {
   stdout.write(
@@ -68,6 +77,9 @@ Usage:
   dirgha agents list [--json]       Custom agents from .dirgha/agents
   dirgha agents commands [--json]   Custom commands from .dirgha/commands
   dirgha agents stop <id>           Request a background run to stop
+  dirgha agents wait <id> [options] Wait for a durable terminal state
+  dirgha agents resume <id> [--json]
+                                    Replay a completed run's saved session
   dirgha agents validate [--json]   Validate all definition files
   dirgha agents watch <id> [--from=<seq>] [--follow] [--interval=<ms>] [--json]
                                     Durable job checkpoint and event log
@@ -76,6 +88,13 @@ Usage:
   dirgha agents detach <id> <watcherId> [--json]
                                     Remove a watcher registration
   dirgha agents federation [--json] Local durable jobs plus the remote view
+
+Wait options:
+  --timeout <seconds>  Deadline from 0 to 86400 (default: 30)
+  --json               Machine-readable result
+
+resume only replays existing session history; it never starts a new turn.
+Exit codes: 0 ok, 1 refused/failed, 2 wait timeout.
 
 Agent files are Markdown with frontmatter:
   .dirgha/agents/<name>.md   project agents
@@ -125,7 +144,90 @@ function renderCheckpoint(checkpoint: JobCheckpoint, name: string): string {
   return `job ${checkpoint.jobId} [${checkpoint.state}] checkpoint #${checkpoint.seq} · ${name} — ${checkpoint.lastLine || "-"}`;
 }
 
+function commandError(code: string, message: string, json: boolean): number {
+  if (json) {
+    stdout.write(`${JSON.stringify({ ok: false, error: { code, message } }, null, 2)}\n`);
+  } else {
+    stdout.write(`${message}\n`);
+  }
+  return EXIT_FAILED;
+}
+
+interface WaitArgs {
+  id?: string;
+  json: boolean;
+  help: boolean;
+  timeoutMs: number;
+  error?: string;
+}
+
+function parseWaitArgs(argv: readonly string[]): WaitArgs {
+  const positionals: string[] = [];
+  const json = argv.includes("--json");
+  const help = argv.includes("--help") || argv.includes("-h");
+  let timeoutMs = DEFAULT_WAIT_TIMEOUT_MS;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--json") {
+      continue;
+    }
+    if (arg === "--help" || arg === "-h") {
+      continue;
+    }
+    if (arg === "--timeout" || arg.startsWith("--timeout=")) {
+      let raw: string | undefined;
+      if (arg === "--timeout") {
+        raw = argv[i + 1];
+        if (raw !== undefined) i++;
+      } else {
+        raw = arg.slice("--timeout=".length);
+      }
+      const seconds = raw === undefined || raw.trim() === "" ? Number.NaN : Number(raw);
+      if (
+        !Number.isFinite(seconds) ||
+        seconds < 0 ||
+        seconds > MAX_WAIT_TIMEOUT_SECONDS
+      ) {
+        return {
+          json,
+          help,
+          timeoutMs,
+          error: `--timeout must be a number from 0 to ${MAX_WAIT_TIMEOUT_SECONDS} seconds`,
+        };
+      }
+      timeoutMs = Math.round(seconds * 1000);
+      continue;
+    }
+    if (arg.startsWith("-")) {
+      return { json, help, timeoutMs, error: `unknown wait option ${arg}` };
+    }
+    positionals.push(arg);
+  }
+  if (positionals.length > 1) {
+    return { json, help, timeoutMs, error: "wait accepts exactly one agent run id" };
+  }
+  return { id: positionals[0], json, help, timeoutMs };
+}
+
+function writeReplayText(record: BackgroundAgentRecord, replay: {
+  sessionId: string;
+  messages: Array<Parameters<typeof extractText>[0]>;
+  filtered: { dropped: number; rules: string[] };
+}): void {
+  stdout.write(`Agent run ${record.id} (${record.name}) — completed\n`);
+  stdout.write(`  session : ${replay.sessionId}\n`);
+  stdout.write(`  replayed: ${replay.messages.length} message(s), read-only; no new turn\n`);
+  if (replay.filtered.dropped > 0) {
+    stdout.write(
+      `  filtered: ${replay.filtered.dropped} poisoned entr${replay.filtered.dropped === 1 ? "y" : "ies"} (${replay.filtered.rules.join(", ")})\n`,
+    );
+  }
+  const lastAssistant = [...replay.messages].reverse().find((message) => message.role === "assistant");
+  if (lastAssistant) stdout.write(`\nLast assistant:\n${extractText(lastAssistant)}\n`);
+}
+
 export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number> {
+
   const [action, ...rest] = argv;
   const cwd = ctx?.cwd ?? process.cwd();
   if (!action || action === "help" || action === "--help" || action === "-h") {
@@ -207,6 +309,118 @@ export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number
           : `No queued or running agent matches "${id}".\n`,
       );
       return requested ? EXIT_OK : EXIT_FAILED;
+    }
+    case "wait": {
+      const args = parseWaitArgs(rest);
+      if (args.help) {
+        stdout.write("usage: dirgha agents wait <id> [--timeout <seconds>] [--json]\n");
+        return EXIT_OK;
+      }
+      if (args.error) {
+        const code = args.error.includes("unknown") ? "unknown-option" : "invalid-timeout";
+        return commandError(code, args.error, args.json);
+      }
+      if (!args.id) {
+        stdout.write("usage: dirgha agents wait <id> [--timeout <seconds>] [--json]\n");
+        return EXIT_FAILED;
+      }
+      try {
+        const outcome = await waitForDurableBackgroundAgent(new FileDashboardStore(), args.id, {
+          timeoutMs: args.timeoutMs,
+        });
+        if (outcome.status === "not-found") {
+          return commandError("not-found", `No agent run matches "${args.id}".`, args.json);
+        }
+        if (outcome.status === "ambiguous") {
+          return commandError(
+            "ambiguous-id",
+            `Agent run id "${args.id}" is ambiguous: ${outcome.matches.join(", ")}`,
+            args.json,
+          );
+        }
+        if (outcome.status === "timeout") {
+          if (args.json) {
+            stdout.write(
+              `${JSON.stringify({ outcome: "timeout", timedOut: true, waitedMs: outcome.waitedMs, agent: outcome.record }, null, 2)}\n`,
+            );
+          } else {
+            stdout.write(
+              `Timed out after ${(outcome.waitedMs / 1000).toFixed(1)}s waiting for ${args.id}; latest state: ${outcome.record?.state ?? "unknown"}.\n`,
+            );
+          }
+          return EXIT_TIMEOUT;
+        }
+        const { record } = outcome;
+        if (args.json) {
+          stdout.write(
+            `${JSON.stringify({ outcome: record.state, timedOut: false, waitedMs: outcome.waitedMs, agent: record }, null, 2)}\n`,
+          );
+        } else {
+          stdout.write(
+            `${record.id} reached ${record.state} after ${(outcome.waitedMs / 1000).toFixed(1)}s.\n${record.lastLine}\n`,
+          );
+        }
+        return record.state === "completed" ? EXIT_OK : EXIT_FAILED;
+      } catch (error) {
+        return commandError(
+          "wait-failed",
+          `Could not wait for agent run ${args.id}: ${error instanceof Error ? error.message : String(error)}`,
+          args.json,
+        );
+      }
+    }
+    case "resume": {
+      const resumeRest = rest.filter((arg) => !arg.startsWith("-"));
+      if (rest.includes("--help") || rest.includes("-h")) {
+        stdout.write(
+          "usage: dirgha agents resume <id> [--json]\n" +
+            "  Replay a completed agent run's saved session; read-only, no new turn.\n",
+        );
+        return EXIT_OK;
+      }
+      const unknownResumeFlag = rest.find((arg) => arg.startsWith("-") && arg !== "--json");
+      if (unknownResumeFlag) {
+        return commandError("unknown-option", `unknown resume option ${unknownResumeFlag}`, json);
+      }
+      const id = resumeRest[0];
+      if (!id || resumeRest.length > 1) {
+        return commandError(
+          "usage",
+          "usage: dirgha agents resume <id> [--json] (read-only replay; no new prompt or turn)",
+          json,
+        );
+      }
+      const lookup = lookupBackgroundAgent(new FileDashboardStore().load(), id);
+      if (lookup.kind === "not-found") {
+        return commandError("not-found", `No agent run matches "${id}".`, json);
+      }
+      if (lookup.kind === "ambiguous") {
+        return commandError(
+          "ambiguous-id",
+          `Agent run id "${id}" is ambiguous: ${lookup.matches.join(", ")}`,
+          json,
+        );
+      }
+      try {
+        const { replayBackgroundAgent } = await import("../../agents/replay.js");
+        const replay = await replayBackgroundAgent(lookup.record);
+        if (json) {
+          stdout.write(`${JSON.stringify({ ok: true, run: lookup.record, replay }, null, 2)}\n`);
+        } else {
+          writeReplayText(lookup.record, replay);
+        }
+        return EXIT_OK;
+      } catch (error) {
+        const { BackgroundReplayError } = await import("../../agents/replay.js");
+        if (error instanceof BackgroundReplayError) {
+          return commandError(error.code, error.message, json);
+        }
+        return commandError(
+          "replay-failed",
+          `Could not replay agent run ${id}: ${error instanceof Error ? error.message : String(error)}`,
+          json,
+        );
+      }
     }
     case "validate": {
       const agents = await loadAgentDefinitions({ cwd, knownTools: knownToolNames() });

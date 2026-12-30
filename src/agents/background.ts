@@ -149,6 +149,85 @@ export function isTerminalAgentState(state: BackgroundAgentState): boolean {
   return TERMINAL.has(state);
 }
 
+export type BackgroundAgentLookup =
+  | { kind: "found"; record: BackgroundAgentRecord }
+  | { kind: "not-found" }
+  | { kind: "ambiguous"; matches: string[] };
+
+/** Resolve an exact id or one unambiguous id prefix from a durable snapshot. */
+export function lookupBackgroundAgent(
+  records: readonly BackgroundAgentRecord[],
+  id: string,
+): BackgroundAgentLookup {
+  if (id.length === 0) return { kind: "not-found" };
+  const exact = records.find((record) => record.id === id);
+  if (exact) return { kind: "found", record: cloneRecord(exact) };
+  const matches = records.filter((record) => record.id.startsWith(id));
+  if (matches.length === 1) return { kind: "found", record: cloneRecord(matches[0]!) };
+  if (matches.length > 1) {
+    return { kind: "ambiguous", matches: matches.map((record) => record.id) };
+  }
+  return { kind: "not-found" };
+}
+
+export type BackgroundAgentWaitOutcome =
+  | { status: "terminal"; record: BackgroundAgentRecord; waitedMs: number }
+  | { status: "timeout"; record: BackgroundAgentRecord | null; waitedMs: number }
+  | { status: "not-found"; waitedMs: number }
+  | { status: "ambiguous"; matches: string[]; waitedMs: number };
+
+export interface DurableBackgroundWaitOptions {
+  timeoutMs?: number;
+  pollIntervalMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Wait for a terminal state written by the owning BackgroundAgentManager.
+ * The durable lifecycle record is completion evidence: queued/running records
+ * and their timestamps never count as completion. Unknown ids fail promptly.
+ */
+export async function waitForDurableBackgroundAgent(
+  store: Pick<DashboardStore, "load">,
+  id: string,
+  opts: DurableBackgroundWaitOptions = {},
+): Promise<BackgroundAgentWaitOutcome> {
+  const now = opts.now ?? Date.now;
+  const sleep = opts.sleep ?? delay;
+  const timeoutMs = opts.timeoutMs ?? 30_000;
+  const pollIntervalMs = Math.max(1, opts.pollIntervalMs ?? 100);
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
+    throw new BackgroundAgentError("wait timeout must be a non-negative finite number");
+  }
+  const started = now();
+  const deadline = started + timeoutMs;
+  let latest: BackgroundAgentRecord | null = null;
+
+  while (true) {
+    const lookup = lookupBackgroundAgent(store.load(), id);
+    const waitedMs = Math.max(0, now() - started);
+    if (lookup.kind === "not-found") return { status: "not-found", waitedMs };
+    if (lookup.kind === "ambiguous") {
+      return { status: "ambiguous", matches: lookup.matches, waitedMs };
+    }
+    latest = lookup.record;
+    if (isTerminalAgentState(latest.state)) {
+      return { status: "terminal", record: latest, waitedMs };
+    }
+
+    const remaining = deadline - now();
+    if (remaining <= 0) {
+      return { status: "timeout", record: latest, waitedMs: Math.max(0, now() - started) };
+    }
+    await sleep(Math.min(pollIntervalMs, remaining));
+  }
+}
+
 interface Waiter {
   resolve(record: BackgroundAgentRecord): void;
 }
