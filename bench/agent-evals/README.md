@@ -17,8 +17,11 @@ Methodology (adapted from moskito's evals):
   trials reported tokens next to the median;
 - `n` trials per cell, reported per arm as pass rate and median tokens.
 
-Build the CLI once (`npm run build`) so `DIRGHA_CLI` (`node bin/dirgha.mjs`)
-works. Run the grader validation (no agent, no network):
+Prerequisites: a checkout that includes the verbs (`dirgha#688` for `db`,
+`dirgha#700`/`#710` for the control plane and `call`/`review`), `npm run build`
+for the launcher, and `cargo build --release -p native-host` for `dirgha db
+plan`. The harness runs a preflight (`dirgha call --help`) and refuses to start
+when the verbs are missing. Run the grader validation (no agent, no network):
 
 ```bash
 python3 bench/agent-evals/harness.py --validate-graders

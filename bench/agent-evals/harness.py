@@ -141,6 +141,18 @@ def seed_trial(task: dict, cwd: Path) -> None:
             target.write_text(MIGRATION_FIXTURE, encoding="utf-8")
 
 
+def check_cli(cli: str) -> str | None:
+    """Refuse to run when the CLI on this checkout does not provide the verbs."""
+    try:
+        proc = subprocess.run(shlex.split(cli) + ["call", "--help"], capture_output=True, text=True, timeout=60)
+    except Exception as error:  # noqa: BLE001
+        return f"cannot run the CLI ({cli}): {error}"
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["no output"]
+        return f"the CLI at {cli} does not provide `call` (exit {proc.returncode}: {detail[0][:200]})"
+    return None
+
+
 def build_prompt(task: dict, arm: str) -> str:
     if arm == "verbs":
         return f"{task['goal']}\n\nThe repo CLI provides: {task['verbs_hint']}"
@@ -218,6 +230,11 @@ def main() -> int:
         if not args.validate_graders:
             print("no --agent-cmd given; grader validation only")
         return 0
+
+    cli_problem = check_cli(args.cli)
+    if cli_problem:
+        print(f"CLI PREFLIGHT FAILED: {cli_problem}")
+        return 2
 
     trials = []
     for task in TASKS:
