@@ -32,10 +32,10 @@ afterEach(async () => {
 });
 
 async function verifyFiles(
+  fixture: ReturnType<typeof buildReleaseFixturePackage>,
   files: Record<string, string>,
   options: { mutate?: (files: Record<string, string>) => void } = {},
 ) {
-  const fixture = buildReleaseFixturePackage();
   const directory = await mkdtemp(join(tmpdir(), "dirgha-release-verify-"));
   directories.push(directory);
   const copy = { ...files };
@@ -57,7 +57,7 @@ function failedCheckIds(report: { checks: Array<{ id: string; result: string }> 
 describe("verifyReleaseDossier", () => {
   it("verifies and completes the valid release fixture package", async () => {
     const fixture = buildReleaseFixturePackage();
-    const report = await verifyFiles(fixture.packages["valid"]!);
+    const report = await verifyFiles(fixture, fixture.packages["valid"]!);
     expect(report.schema).toBe(RELEASE_VERIFICATION_SCHEMA);
     expect(report.verified).toBe(true);
     expect(report.complete).toBe(true);
@@ -71,7 +71,7 @@ describe("verifyReleaseDossier", () => {
     const fixture = buildReleaseFixturePackage();
     const files = { ...fixture.packages["valid"]! };
     const annexKey = Object.keys(files).find((name) => name !== "dossier.json")!;
-    const report = await verifyFiles(files, {
+    const report = await verifyFiles(fixture, files, {
       mutate: (mutated) => {
         mutated[annexKey] = `${mutated[annexKey] ?? ""}\n`;
       },
@@ -82,7 +82,7 @@ describe("verifyReleaseDossier", () => {
 
   it("fails verification for the tampered-annex fixture package", async () => {
     const fixture = buildReleaseFixturePackage();
-    const report = await verifyFiles(fixture.packages["tamper-annex"]!);
+    const report = await verifyFiles(fixture, fixture.packages["tamper-annex"]!);
     expect(report.verified).toBe(false);
     expect(failedCheckIds(report).length).toBeGreaterThan(0);
   });
@@ -109,7 +109,7 @@ describe("release report rendering", () => {
 
   it("renders the verification report with trust caveats", async () => {
     const fixture = buildReleaseFixturePackage();
-    const report = await verifyFiles(fixture.packages["valid"]!);
+    const report = await verifyFiles(fixture, fixture.packages["valid"]!);
     const text = renderReleaseReportText(report);
     expect(text).toContain("trustedTime: false");
     expect(text).toContain(report.dossier.releaseId);

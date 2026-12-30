@@ -128,7 +128,7 @@ describe("verifyAiLogExport", () => {
 
   it("flags a tampered record in the export chain", () => {
     const tampered = structuredClone(FIXTURE.logExport);
-    tampered.records[0] = { ...tampered.records[0], logicalId: "tampered-logical-id" };
+    tampered.records[0] = { ...tampered.records[0]!, logicalId: "tampered-logical-id" };
     const report = verifyAiLogExport(tampered, {
       now: G13_FIXTURE_NOW,
       trustStore: FIXTURE.trustStore,
