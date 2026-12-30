@@ -5,6 +5,11 @@
  * apply) is built from these statements, so the diff a reviewer reads is
  * exactly the SQL that runs.
  *
+ * Foreign keys are emitted as `ALTER TABLE ... ADD CONSTRAINT` statements after
+ * every table exists, and marked `DEFERRABLE INITIALLY IMMEDIATE`: that makes
+ * mutually referencing tables (and self-references whose rows arrive out of
+ * order) valid inside the one migration transaction.
+ *
  * Licensed under the Apache License, Version 2.0.
  */
 
@@ -30,9 +35,9 @@ export function postgresType(declared: string): string {
   }
 }
 
-/** True when the column is SQLite's rowid alias (`INTEGER PRIMARY KEY`). */
+/** True for a column declared exactly `INTEGER` (SQLite's rowid alias). */
 export function isRowidAlias(column: SqliteColumn): boolean {
-  return column.primaryKey && sqliteAffinity(column.type) === 'integer';
+  return column.primaryKey && column.type.trim().toUpperCase() === 'INTEGER';
 }
 
 function translateDefault(raw: string | null): string | null {
@@ -65,15 +70,6 @@ export function tableDdl(table: SqliteTable): string {
   if (table.primaryKey.length > 0 && !rowidAlias) {
     lines.push(`  PRIMARY KEY (${table.primaryKey.map(quoteIdent).join(', ')})`);
   }
-  for (const fk of table.foreignKeys) {
-    const name = `fk_${table.name}_${fk.columns.join('_')}`.replace(/[^a-zA-Z0-9_]/g, '_');
-    const clauses = [
-      `  CONSTRAINT ${quoteIdent(name)} FOREIGN KEY (${fk.columns.map(quoteIdent).join(', ')}) REFERENCES ${quoteIdent(fk.referencedTable)} (${fk.referencedColumns.map(quoteIdent).join(', ')})`,
-    ];
-    if (fk.onDelete && fk.onDelete !== 'NO ACTION') clauses.push(`ON DELETE ${fk.onDelete}`);
-    if (fk.onUpdate && fk.onUpdate !== 'NO ACTION') clauses.push(`ON UPDATE ${fk.onUpdate}`);
-    lines.push(clauses.join(' '));
-  }
   return `CREATE TABLE IF NOT EXISTS ${quoteIdent(table.name)} (\n${lines.join(',\n')}\n);`;
 }
 
@@ -84,6 +80,20 @@ export function indexDdl(table: SqliteTable): string[] {
       (index) =>
         `CREATE ${index.unique ? 'UNIQUE ' : ''}INDEX IF NOT EXISTS ${quoteIdent(index.name)} ON ${quoteIdent(table.name)} (${index.columns.map(quoteIdent).join(', ')});`,
     );
+}
+
+export function foreignKeyDdl(table: SqliteTable): string[] {
+  return table.foreignKeys.map((fk, position) => {
+    const name = `fk_${table.name}_${position}_${fk.columns.join('_')}`.replace(/[^a-zA-Z0-9_]/g, '_');
+    const parts = [
+      `ALTER TABLE ${quoteIdent(table.name)} ADD CONSTRAINT ${quoteIdent(name)}`,
+      `FOREIGN KEY (${fk.columns.map(quoteIdent).join(', ')}) REFERENCES ${quoteIdent(fk.referencedTable)} (${fk.referencedColumns.map(quoteIdent).join(', ')})`,
+    ];
+    if (fk.onDelete && fk.onDelete !== 'NO ACTION') parts.push(`ON DELETE ${fk.onDelete}`);
+    if (fk.onUpdate && fk.onUpdate !== 'NO ACTION') parts.push(`ON UPDATE ${fk.onUpdate}`);
+    parts.push('DEFERRABLE INITIALLY IMMEDIATE');
+    return `${parts.join(' ')};`;
+  });
 }
 
 /** Order tables so every referenced table comes before the tables that use it. */
@@ -111,10 +121,9 @@ export function orderTables(tables: SqliteTable[]): SqliteTable[] {
 export function schemaStatements(tables: SqliteTable[]): string[] {
   const ordered = orderTables(tables);
   const statements: string[] = [];
-  for (const table of ordered) {
-    statements.push(tableDdl(table));
-    statements.push(...indexDdl(table));
-  }
+  for (const table of ordered) statements.push(tableDdl(table));
+  for (const table of ordered) statements.push(...indexDdl(table));
+  for (const table of ordered) statements.push(...foreignKeyDdl(table));
   return statements;
 }
 

@@ -21,6 +21,7 @@ export {
   type SqliteTable,
 } from './sqlite-schema.js';
 export {
+  foreignKeyDdl,
   identityColumns,
   indexDdl,
   isRowidAlias,
