@@ -23,6 +23,13 @@
   Contract declarations now cover the public probes, auth bootstrap/OAuth/SAML
   flows, billing and automation webhooks, public artifact view, pilot intake
   and share links.
+- **Swarm increment 1 acceptance suite (`packages/orchestrator/tests/dag/test_swarm_acceptance.py`).**
+  Covers the six roadmap acceptance items end to end: a 20-node DAG completed on one host with
+  20 attempt receipts and a verified export bundle, two workers refused an overlapping lease
+  (`path_conflict`), an over-budget send rejected with no log row (`send_budget_exceeded`),
+  a kill -9 mid-run where the reaper reassigns a node to a surviving worker or orphans it at
+  `max_attempts`, a tampered export failing verification (`export_verify_failed`), and `plan`
+  refusing a budget overrun through the API and the CLI (`budget_exceeded`, exit code 1).
 
 - **Swarm shared-host runtime and `dag swarm run` (`packages/orchestrator/src/dag_ctl/swarm_runtime.py`).**
   `run_swarm` prepares a worktree per worker, spawns `dag swarm worker` subprocesses, supervises them
