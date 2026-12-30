@@ -283,7 +283,11 @@ function normalizeMlDsaPublicKey(input: RawPublicKeyInput, alg: MlDsaAlgorithm):
   const { length } = mlDsaParams(alg);
   let raw: Buffer;
   if (typeof input === "string") {
-    raw = Buffer.from(input.trim().replace(/^0x/i, ""), "hex");
+    const text = input.trim().replace(/^0x/i, "");
+    if (!/^[0-9a-fA-F]+$/.test(text) || text.length % 2 !== 0) {
+      throw new DidKeyError("invalid_public_key", "ML-DSA public key hex must be an even number of hex characters");
+    }
+    raw = Buffer.from(text, "hex");
   } else if (input instanceof Uint8Array) {
     raw = Buffer.from(input);
   } else {
