@@ -319,42 +319,50 @@ fn exchange_auth<S: Read + Write>(
         Ok(plain)
     };
 
-    let peer_message = if is_initiator {
-        send(io, transport)?;
-        receive(io, transport)?
-    } else {
-        let message = receive(io, transport)?;
-        send(io, transport)?;
-        message
+    let verify_peer = |peer_message: Vec<u8>| -> Result<Vec<u8>, ChannelError> {
+        if peer_message.len() != CHANNEL_PQ_PUBLIC_KEY_LEN + CHANNEL_PQ_SIGNATURE_LEN {
+            return Err(ChannelError::Authentication(format!(
+                "authentication message is {} bytes, expected {} (ML-DSA-65 key + signature)",
+                peer_message.len(),
+                CHANNEL_PQ_PUBLIC_KEY_LEN + CHANNEL_PQ_SIGNATURE_LEN
+            )));
+        }
+        let (peer_pq_public, peer_signature) = peer_message.split_at(CHANNEL_PQ_PUBLIC_KEY_LEN);
+        let peer_transcript = auth_transcript(
+            peer_role,
+            handshake_hash,
+            initiator_static,
+            responder_static,
+            peer_pq_public,
+        );
+        if !dirgha_core::verify_ml_dsa_signature(
+            CHANNEL_PQ_ALG,
+            peer_pq_public,
+            &peer_transcript,
+            peer_signature,
+            b"",
+        ) {
+            return Err(ChannelError::Authentication(
+                "peer ML-DSA-65 signature over the handshake transcript did not verify".to_string(),
+            ));
+        }
+        Ok(peer_pq_public.to_vec())
     };
 
-    if peer_message.len() != CHANNEL_PQ_PUBLIC_KEY_LEN + CHANNEL_PQ_SIGNATURE_LEN {
-        return Err(ChannelError::Authentication(format!(
-            "authentication message is {} bytes, expected {} (ML-DSA-65 key + signature)",
-            peer_message.len(),
-            CHANNEL_PQ_PUBLIC_KEY_LEN + CHANNEL_PQ_SIGNATURE_LEN
-        )));
+    // The responder verifies the initiator's proof before answering. A forged initiator
+    // therefore gets no reply at all, and the responder never writes an authentication
+    // message into a channel whose owner is not reading one (on Windows, an anonymous pipe
+    // holds only 4 KiB, so an unread 5 KiB reply deadlocks the handshake).
+    if is_initiator {
+        send(io, transport)?;
+        let reply = receive(io, transport)?;
+        verify_peer(reply)
+    } else {
+        let request = receive(io, transport)?;
+        let peer_pq_public = verify_peer(request)?;
+        send(io, transport)?;
+        Ok(peer_pq_public)
     }
-    let (peer_pq_public, peer_signature) = peer_message.split_at(CHANNEL_PQ_PUBLIC_KEY_LEN);
-    let peer_transcript = auth_transcript(
-        peer_role,
-        handshake_hash,
-        initiator_static,
-        responder_static,
-        peer_pq_public,
-    );
-    if !dirgha_core::verify_ml_dsa_signature(
-        CHANNEL_PQ_ALG,
-        peer_pq_public,
-        &peer_transcript,
-        peer_signature,
-        b"",
-    ) {
-        return Err(ChannelError::Authentication(
-            "peer ML-DSA-65 signature over the handshake transcript did not verify".to_string(),
-        ));
-    }
-    Ok(peer_pq_public.to_vec())
 }
 
 fn auth_transcript(

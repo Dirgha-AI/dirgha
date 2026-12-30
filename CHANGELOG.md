@@ -28,6 +28,13 @@
   minimatch 11.0.31 (npm) / 11.0.27 (pnpm).
 
 ### Fixed
+- **Hybrid channel authentication no longer deadlocks on Windows.** The
+  responder verifies the initiator's ML-DSA-65 proof before sending its own
+  authentication message, so a forged initiator gets no reply and the
+  `cargo test --workspace` run no longer hangs in
+  `noise::tests::exchange_auth_rejects_a_forged_ml_dsa_signature` on the
+  4 KiB Windows pipe. Release workflows run the macOS legs and the Windows
+  test suite again (`publish.yml`, `cli-standalone.yml`).
 
 - **Desktop bridge frame limit negotiated with the App Server, plus automatic
   sidecar restart (SANC-640 D3).** The Tauri sidecar and the browser runtime
