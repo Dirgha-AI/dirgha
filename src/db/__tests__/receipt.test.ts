@@ -94,6 +94,47 @@ describe('db.migration receipt', () => {
     expect(verified.reason).toBe('db_migration_unverified');
   });
 
+  it('rejects a non-dry-run receipt when digests or foreign keys are not ok', () => {
+    const [first] = verification.tables;
+    const digestMismatch = buildDbMigrationReceiptPayload({
+      plan,
+      verification: {
+        ...verification,
+        tables: [{ ...first, targetDigest: 'b'.repeat(64), equal: false }],
+      },
+      dryRun: false,
+    });
+    expect(digestMismatch.verification.ok).toBe(true);
+    expect(digestMismatch.verification.digests_equal).toBe(false);
+    const digestReceipt = signDbMigrationReceipt(digestMismatch, privateKey, { keyId: KEY_ID });
+    expect(verifyDbMigrationReceipt(digestReceipt, { publicKey, keyId: KEY_ID })).toMatchObject({
+      ok: false,
+      reason: 'db_migration_unverified',
+    });
+
+    const fkMissing = buildDbMigrationReceiptPayload({
+      plan,
+      verification: {
+        ...verification,
+        foreignKeys: {
+          ok: false,
+          source: 1,
+          target: 0,
+          missing: ['messages(session_id)->sessions(id)'],
+        },
+      },
+      dryRun: false,
+    });
+    expect(fkMissing.verification.ok).toBe(true);
+    expect(fkMissing.verification.digests_equal).toBe(true);
+    expect(fkMissing.verification.foreign_keys.ok).toBe(false);
+    const fkReceipt = signDbMigrationReceipt(fkMissing, privateKey, { keyId: KEY_ID });
+    expect(verifyDbMigrationReceipt(fkReceipt, { publicKey, keyId: KEY_ID })).toMatchObject({
+      ok: false,
+      reason: 'db_migration_unverified',
+    });
+  });
+
   it('rejects a tampered payload and a wrong schema marker', () => {
     const payload = buildDbMigrationReceiptPayload({ plan, verification, dryRun: false });
     const receipt = signDbMigrationReceipt(payload, privateKey, { keyId: KEY_ID });

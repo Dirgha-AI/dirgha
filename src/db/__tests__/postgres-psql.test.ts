@@ -12,8 +12,8 @@ import {
   describePostgresUrl,
   insertStatements,
   sequenceStatement,
-  type CommandRunner,
 } from '../index.js';
+import type { CommandRunner } from '../../git/runner.js';
 
 describe('psql SQL builders', () => {
   it('quotes literals by affinity and batches inserts', () => {
