@@ -175,6 +175,9 @@ export function useComposerQueue(options: ComposerQueueOptions): ComposerQueue {
   // A delivery attempt is never doubled up with another one.
   const dispatching = useRef(false);
   const drainRequested = useRef(false);
+  // Messages added live in this window. Restored ones stay out so the drain
+  // never sends a reopened Session's old text on its own.
+  const liveIds = useRef(new Set<string>());
   const previousRunning = useRef<string | null>(runningTurnId);
   const previousThread = useRef(threadId);
 
@@ -208,6 +211,10 @@ export function useComposerQueue(options: ComposerQueueOptions): ComposerQueue {
     // A failed or in-flight head waits for the user; the queue never skips
     // over a message it could not deliver.
     if (head.status !== "queued") return;
+    if (!liveIds.current.has(head.id)) {
+      drainRequested.current = false;
+      return;
+    }
     drainRequested.current = false;
     dispatching.current = true;
     void deliverRef.current(head, "queue").finally(() => {
@@ -230,7 +237,10 @@ export function useComposerQueue(options: ComposerQueueOptions): ComposerQueue {
         });
         return false;
       }
-      update(enqueueMessage(current, { text, skillIds }));
+      const next = enqueueMessage(current, { text, skillIds });
+      const added = next[next.length - 1];
+      if (added && next.length > current.length) liveIds.current.add(added.id);
+      update(next);
       // A message queued while no Turn is running is waiting only on this
       // window (busy, a finishing Turn in another Session, or a fresh
       // Session). Ask for a drain so it is delivered as soon as the composer
