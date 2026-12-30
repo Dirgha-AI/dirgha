@@ -26,6 +26,14 @@
   indexes, and foreign keys as `ALTER TABLE ... ADD CONSTRAINT ... DEFERRABLE
   INITIALLY IMMEDIATE` after every table exists so reference cycles and
   self-references are valid. Tests: `src/db/__tests__/schema-plan.test.ts`.
+- **Two-arm eval harness for the CLI verbs (`bench/agent-evals/`).** A short
+  offline harness following the moskito methodology: `verbs` vs `baseline`
+  arms over three tasks (`call --fresh`, `review <patch>`, `db plan`), hidden
+  graders validated against known-good and known-bad answers before scoring,
+  and token accounting from each trial's `transcript.json`. Grader validation
+  runs with no agent and no network: `python3 bench/agent-evals/harness.py
+  --validate-graders`.
+
 - **CLI verbs `dirgha call` and `dirgha review`.** `call <METHOD> <path>` calls
   the control-plane HTTP API using the `dirgha login` server/token (or
   `--url`/`--token`); `--fresh` boots a throwaway control plane on a new
