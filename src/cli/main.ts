@@ -9,7 +9,6 @@
  */
 
 import { argv, cwd, exit, stdin, stdout } from "node:process";
-import { drainBackgroundShellNotifications } from "../tools/shell-bg.js";
 import { randomUUID } from "node:crypto";
 import { statSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -553,6 +552,8 @@ if (flags.otel === true) {
   const { createSessionStore } = await import("../context/session.js");
   const { builtInTools, createToolExecutor, createToolRegistry } =
     await import("../tools/index.js");
+  const { drainBackgroundShellNotifications } =
+    await import("../tools/shell-bg.js");
   const { createCliModuleHost } = await import("../modules/runtime.js");
   const { receiptIdForToolCall, receiptInputsFromMetadata } =
     await import("../evidence/index.js");
