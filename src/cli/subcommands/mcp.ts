@@ -19,6 +19,10 @@ import {
   type McpServerResource,
   type StdioServerTransport,
 } from "../../mcp/server.js";
+import {
+  createWorkflowMcpTools,
+  type WorkflowMcpToolOptions,
+} from "../../mcp/workflow-tools.js";
 
 function usage(): string {
   return [
@@ -38,6 +42,8 @@ export interface ServeDirghaMcpOptions {
   toolContext?: Partial<ToolContext>;
   /** Override the advertised resources (tests). */
   resources?: McpServerResource[];
+  /** Override the workflow-tool options (tests). */
+  workflowToolOptions?: WorkflowMcpToolOptions;
 }
 
 export interface DirghaMcpHandle {
@@ -70,7 +76,10 @@ export function serveDirghaMcp(
       return "0.0.0-dev";
     }
   })();
-  const tools = mcpToolsFromRegistry(registry, ctx);
+  const tools = [
+    ...mcpToolsFromRegistry(registry, ctx),
+    ...createWorkflowMcpTools({ cwd, ...opts.workflowToolOptions }),
+  ];
   const resources: McpServerResource[] = opts.resources ?? [
     {
       uri: "dirgha://workspace",

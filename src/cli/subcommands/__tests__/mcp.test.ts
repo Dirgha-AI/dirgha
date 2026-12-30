@@ -63,12 +63,24 @@ describe("dirgha mcp serve", () => {
       capabilities: { tools: {}, resources: {} },
     });
 
+    const expectedTools = [
+      "echo_tool",
+      "dirgha_work_list",
+      "dirgha_work_show",
+      "dirgha_work_new",
+      "dirgha_work_update",
+      "dirgha_work_comment",
+      "dirgha_work_decide",
+      "dirgha_receipt_verify",
+      "dirgha_merge_check",
+    ];
+
     const tools = await rpc(input, output, [
       JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
     ]);
     expect(
       (tools[0]!.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name),
-    ).toEqual(["echo_tool"]);
+    ).toEqual(expectedTools);
 
     const called = await rpc(input, output, [
       JSON.stringify({
@@ -100,7 +112,7 @@ describe("dirgha mcp serve", () => {
     expect(workspace).toMatchObject({
       cwd: "/tmp/dirgha-mcp-test",
       sessionId: "test-session",
-      tools: ["echo_tool"],
+      tools: expectedTools,
     });
 
     const closed = new Promise<void>((resolve) => {

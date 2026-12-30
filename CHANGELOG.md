@@ -13,6 +13,29 @@
 
 ## [Unreleased]
 
+### Added
+- **Typed control-plane API contract (`packages/control-plane/src/http/contract.ts`).**
+  `extractContract` merges the live router table with per-route declarations
+  (auth mode, request/response fields, error codes, effects); undeclared routes
+  default to `session-or-token`, never public. From the same contract,
+  `explainRoute` answers one route, `contractToOpenApi` emits OpenAPI 3.1 with
+  per-operation schemas and security, and `diffContracts` reports breaking and
+  compatible changes (`route_removed`, `auth_tightened`, `response_field_removed`,
+  `required_request_field_added`, ...). `contract-cli` exposes `routes`,
+  `explain`, `openapi` and `diff` as one JSON envelope with stable codes and
+  exit 0/1/2.
+
+
+- **SQLite migration planner (`dirgha-dbplan`, `dirgha db plan`).** New
+  `crates/dirgha-dbplan` crate runs every migration on an in-memory scratch
+  database, diffs the result against the live schema, and classifies pending
+  statements as `safe`, `caution`, `unknown` or `destructive`. The plan is
+  hashed (target, history, SQL, risks, diff) and `dirgha db plan --approve
+  <hash>` applies pending migrations in one transaction only on a matching
+  hash. `ensure_current` is the startup guard and refuses while a migration is
+  pending, a file was edited after apply, or the schema drifted; `dirgha db
+  check` exposes it with stable JSON codes.
+
 ### Security
 
 - **Patched dependency floors for the open Dependabot alerts.** The pnpm
@@ -29,6 +52,11 @@
 
 ### Fixed
 
+- **Headless and resume runs pass the error classifier into the agent
+  loop.** `dirgha run` and `dirgha resume` called `runAgentLoop` without an
+  `errorClassifier`, so after timeouts were reclassified as retryable
+  (SANC-640 D4) those two paths could not retry them. Both now wire
+  `createErrorClassifier()`, matching the interactive CLI and TUI.
 - **Desktop bridge frame limit negotiated with the App Server, plus automatic
   sidecar restart (SANC-640 D3).** The Tauri sidecar and the browser runtime
   rejected any frame over 1 MiB while the App Server accepts 4 MiB, so reading
@@ -97,6 +125,82 @@
   per-worker Ed25519 key, `dag evidence verify` recomputes the stored content
   digest and signature, and `dag evidence list` reads the envelopes for a root.
   Stale fence tokens, expired leases and tampered evidence are refused.
+
+- **Agent-bench hardening suite and fleet runner.** `tools/agent-bench/` adds
+  a zero-cost contract suite (cold start, 60-turn long-horizon, resume,
+  provider timeout/stall retry, session append order), two real long-horizon
+  tasks, per-run receipts with token/cost accounting, fleet shard planning
+  and scoreboard merging, and a public benchmark catalogue with versions and
+  licences.
+- **SwarmSpec v1 YAML schema with `dag swarm validate` and `dag swarm plan`.**
+  `packages/orchestrator/src/dag_ctl/swarm_spec.py` validates a SwarmSpec v1
+  document against `schemas/swarm-spec-v1.schema.json` plus semantic checks
+  (role/route/model allowlist, scope globs, action shapes, acyclic node graph,
+  stop-rule ranges), fills the contract defaults, and returns the normalised
+  spec with a canonical `spec_sha256`. `plan_spec` computes longest-path waves,
+  per-route caps, concurrency, comms ceilings and the cost ceiling, and refuses
+  overruns with `budget_exceeded` per metric. `cmd_swarm.py` adds
+  `dag swarm validate SPEC` and `dag swarm plan SPEC` and discovers optional
+  `swarm_cmd_*.py` sibling subcommands. Example spec:
+  `fixtures/swarm-spec-v1.example.yaml`.
+- **Swarm pre-write edit gate and red/green check.**
+  `packages/orchestrator/src/dag_ctl/swarm_gate.py` adds `validate_edit`
+  (path normalisation, symlink-escape detection under a worktree root, scope
+  globs, deny-list, byte cap and secret scan, first failure wins),
+  `apply_edit` (atomic temp-file + `os.replace` write only on allow, raises
+  `edit_denied` on deny) and `red_green` (runs a command in the base and head
+  directories and passes only when base exits non-zero and head exits 0).
+  Every gate decision lands in `swarm_gate_decisions` and the receipt log;
+  every check lands in `swarm_checks` and the receipt log
+  (`migrations/0008_swarm_gates.sql`, `swarm_cmd_gate.py` exposing
+  `dag swarm gate edit` and `dag swarm check red-green`).
+- **Swarm attempt receipts with offline-verifiable export bundles (swarm increment 1, item E).**
+  `packages/orchestrator/src/dag_ctl/swarm_receipts.py` adds `mint_attempt_receipt`
+  (writes a `dirgha.receipt/v1` receipt bound to a message log digest),
+  `export_bundle` (writes `receipts.jsonl`, `messages.jsonl` without raw bodies, and
+  `manifest.json`) and `verify_export` (offline chain, file-digest, message-log and
+  per-attempt prefix-digest checks that fail closed with `export_verify_failed`).
+  `swarm_cmd_receipt.py` registers `dag swarm export` and `dag swarm verify`.
+
+- **Swarm message log with atomic send budgets and bounded reads.** The
+  `dag swarm msg` subcommands (`init`, `send`, `read`, `digest`) back a new
+  append-only `swarm_messages` table with per-root send and read budgets in
+  `swarm_send_budgets`, so an over-budget send rolls back without writing a
+  message or receipt, and reads clamp to a bounded page size with an explicit
+  read budget. `swarm_messages.message_log_digest` defines the shared message
+  log digest used by the swarm export verifier.
+- **Swarm run store with path-leased claims, renewal and reaper (DAG control plane).**
+  `dag_ctl.swarm_store` adds `create_run`, `claim_node`, `renew_lease`, `release_lease`,
+  `complete_node`, `reap_expired`, `run_status` and `run_complete` over new SQLite tables
+  (`swarm_runs`, `swarm_nodes`, `swarm_leases`, `swarm_lease_paths`, `swarm_attempts`,
+  migration `0010_swarm_runs.sql`). Claims hand out only nodes whose dependencies are done,
+  reduce scope globs to literal path prefixes, refuse overlapping active leases, fence every
+  lease with a monotonic token, expire overdue leases into reassignment or orphaned nodes,
+  and mint an `swarm_attempt_completed` receipt on completion. CLI subcommands:
+  `dag swarm store init|claim|renew|reap|status`.
+- **Swarm per-route in-flight caps and stable replica assignment.**
+  `packages/orchestrator` gains `swarm_routes` (migration
+  `0009_swarm_routes.sql`) and `dag swarm route init|acquire|release|status`.
+  Each route registers its model, provider, cost ceiling, `max_in_flight` and
+  `replicas`; `acquire_slot` expires stale slots, refuses the next concurrent
+  slot with `route_cap_exceeded`, and assigns a replica with
+  `sha256("<route>:<attempt_id>") % replicas`; `release_slot` frees the slot
+  idempotently. `select_route` walks a role's route list in order, enforces the
+  role's model allowlist (`model_not_allowed`), and `route_status` reports
+  active and available slots per route.
+
+- **Workflow tools on `dirgha mcp serve` (closes C12).** The MCP stdio server
+  now exposes eight Linear-parity workflow tools alongside the built-in coding
+  tools: `dirgha_work_list`, `dirgha_work_show`, `dirgha_work_new`,
+  `dirgha_work_update`, `dirgha_work_comment`, `dirgha_work_decide`,
+  `dirgha_receipt_verify` and `dirgha_merge_check`. The work tools read and
+  write the local provider (`.dirgha/work/items.json`), `dirgha_work_decide`
+  records a signed decision receipt in the workspace evidence ledger with the
+  workspace audit key, `dirgha_receipt_verify` verifies receipt JSON/JSONL
+  files offline with the same verifiers as `dirgha receipt verify`, and
+  `dirgha_merge_check` evaluates the deterministic merge gate read-only (it
+  never merges and refuses `apply`). Every tool validates its arguments,
+  returns JSON text content and fails closed with `isError: true`.
 
 - **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to
