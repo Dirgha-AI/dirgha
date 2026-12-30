@@ -1,6 +1,5 @@
 """DAG-F03: focused tests do not assert production authentication or capacity."""
-import os
-import sys
+import os, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,22 +19,14 @@ BUDGET = {"tokens": 1000, "cost_micros": 100, "storage_bytes": 4096, "effects": 
 MIGRATION = _HERE.parents[3] / "control-plane/migrations/pg/0101_tenant_partitions.sql"
 DOMAIN_COLUMNS = "org_id,tenant_id,repo_id,root_dag_id,domain_id,parent_domain_id,parent_version,depth,manifest_sha256,tokens_limit,cost_micros_limit,storage_bytes_limit,effects_limit,tokens_available,cost_micros_available,storage_bytes_available,effects_available"
 
-
 def card(**changes):
-    value = dict(parent_domain_id="root-a", expected_parent_version=1,
-                 budget=Budget(tokens=70, cost_micros=30, storage_bytes=64, effects=1),
+    value = dict(parent_domain_id="root-a", expected_parent_version=1, budget=Budget(tokens=70, cost_micros=30, storage_bytes=64, effects=1),
                  read_paths=(PathGrant("repo-a", "src/"),), write_paths=())
-    value.update(changes)
-    return ChildCard(**value)
+    return ChildCard(**{**value, **changes})
 
+def registry(conn, scope=ROOT): return DomainRegistry(conn, Scope(**scope))
 
-def registry(conn, scope=ROOT):
-    return DomainRegistry(conn, Scope(**scope))
-
-
-def _scope(conn, scope):
-    conn.execute("SELECT " + ",".join(f"set_config('app.{key}',%s,false)" for key in scope), tuple(scope.values()))
-
+def _scope(conn, scope): conn.execute("SELECT " + ",".join(f"set_config('app.{key}',%s,false)" for key in scope), tuple(scope.values()))
 
 def test_compile_normalizes_paths_and_binds_manifest():
     req = child_request(card(read_paths=(PathGrant("repo-a", "./src/"),)))
@@ -52,7 +43,6 @@ def test_compile_normalizes_paths_and_binds_manifest():
     with pytest.raises(DagError) as error:
         child_request(card(read_paths=duplicate, write_paths=()))
     assert error.value.code == "duplicate_path"
-
 
 def test_budget_paths_nested_children_and_replay(pg_env):
     conn, reg = pg_env.conn, registry(pg_env.conn)
@@ -71,9 +61,10 @@ def test_budget_paths_nested_children_and_replay(pg_env):
     conn.commit()
     for requested, error in [
         (card(budget=Budget(tokens=1001)), "blocked_budget"),
+        (card(parent_domain_id=first.domain_id, budget=Budget(tokens=71)), "blocked_budget"),
         (card(read_paths=(PathGrant("repo-a", "src-secret/"),), write_paths=()), "read_path_expansion"),
         (card(read_paths=(PathGrant("repo-b", "src/"),), write_paths=()), "read_path_expansion"),
-        (card(write_paths=(PathGrant("repo-a", "src/other/"),)), "write_path_expansion"),
+        (card(write_paths=(PathGrant("repo-a", "elsewhere/"),)), "write_path_expansion"),
         (card(parent_domain_id=first.domain_id, write_paths=(PathGrant("repo-a", "src/feature/file.py"),)), "write_path_expansion"),
         (card(expected_parent_version=2), "stale_parent_version"),
         (card(parent_domain_id="missing"), "parent_not_found"),
@@ -82,12 +73,19 @@ def test_budget_paths_nested_children_and_replay(pg_env):
             reg.create_child(requested)
         conn.rollback()
     assert reg.domain("root-a").available["tokens"] == 861
-    nested = card(parent_domain_id=first.domain_id, budget=Budget(tokens=20),
-                  read_paths=(PathGrant("repo-a", "src/feature/"),),
-                  write_paths=())
+    nested = card(parent_domain_id=first.domain_id, budget=Budget(tokens=70), read_paths=(PathGrant("repo-a", "src/feature/"),), write_paths=())
     assert reg.create_child(nested).depth == 2
-    assert reg.domain("root-a").available["tokens"] == 841
+    conn.commit()
+    with pytest.raises(DagError, match="blocked_budget"): reg.create_child(card(parent_domain_id=first.domain_id, budget=Budget(tokens=1)))
+    conn.rollback()
+    assert (reg.domain("root-a").available["tokens"], reg.domain(first.domain_id).available["tokens"]) == (791, 0)
 
+def test_sql_and_typed_paths_match(pg_env):
+    reg = registry(pg_env.conn)
+    for value in (".", "./", "src/./feature/"): assert pg_env.conn.execute("SELECT dag_tenant.path(%s)", (value,)).fetchone()[0] == PathGrant("repo-a", value).path
+    reg.install_root(BUDGET, (PathGrant("repo-a", "./"),))
+    paths = (PathGrant("repo-a", "./src/"), PathGrant("repo-a", "src/feature/"))
+    assert reg.create_child(card(read_paths=paths[:1], write_paths=paths[1:])).paths == paths
 
 def test_direct_writes_cannot_expand_contracts(pg_env):
     conn, reg = pg_env.conn, registry(pg_env.conn)
@@ -130,20 +128,22 @@ def test_direct_writes_cannot_expand_contracts(pg_env):
             conn.commit()
         conn.rollback()
 
-
 def test_forced_rls_rejects_cross_tenant_reads_and_writes(pg_env):
     registry(pg_env.conn).install_root(BUDGET, (PathGrant("repo-a", "src/"),))
     expected = registry(pg_env.conn).create_child(card())
     _scope(pg_env.conn, OTHER)
-    registry(pg_env.conn, OTHER).install_root(BUDGET, (PathGrant("repo-a", "src/"),))
+    registry(pg_env.conn, OTHER).install_root(BUDGET, (PathGrant("repo-a", "."),))
+    # Bypassing RLS must not expose a duplicate local ID or paths from another scope.
+    other = registry(pg_env.conn, OTHER).create_child(card())
+    assert other.domain_id == expected.domain_id and other.scope == Scope(**OTHER) and other.paths == expected.paths
     pg_env.conn.commit()
     conn = pg_env.tenant
     assert conn.execute("SELECT current_user='postgres',session_user='postgres',NOT (SELECT rolbypassrls FROM pg_roles WHERE rolname=current_user)").fetchone() == (False, False, True)
     assert conn.execute("SELECT COUNT(*) FROM dag_tenant.domains").fetchone()[0] == 2
     _scope(conn, OTHER)
-    assert conn.execute("SELECT COUNT(*) FROM dag_tenant.domains").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM dag_tenant.domains").fetchone()[0] == 2
     # Same logical domain/root ID is permitted only under a distinct full scope.
-    assert registry(conn, OTHER).create_child(card()).domain_id == expected.domain_id
+    assert registry(conn, OTHER).create_child(card()) == other
     conn.commit()
     _scope(conn, ROOT)
     sql = ("INSERT INTO dag_tenant.roots VALUES ('org-b','tenant-b','repo-a','rogue',256,16,%s,%s)", ('sha256:' + '0' * 64, '0' * 64))
@@ -168,7 +168,6 @@ def test_forced_rls_rejects_cross_tenant_reads_and_writes(pg_env):
         registry(conn, OTHER).create_child(card())
     assert error.value.code == "tenant_context_mismatch"
     conn.rollback()
-
 
 def test_concurrent_carvings_are_atomic_root_debits(pg_env):
     registry(pg_env.conn).install_root(BUDGET, (PathGrant("repo-a", "src/"),))
@@ -196,6 +195,15 @@ def test_concurrent_carvings_are_atomic_root_debits(pg_env):
         replays = list(pool.map(attempt, (repeated, repeated)))
     assert len(set(replays)) == 1 and replays[0].startswith("child-")
     assert registry(pg_env.conn).domain("root-a").available["tokens"] == available - repeated.budget.tokens
+    before = registry(pg_env.conn).domain("root-a").available["tokens"]
+    parents = [registry(pg_env.conn).create_child(card(budget=Budget(tokens=50), read_paths=(PathGrant("repo-a", f"src/{name}/"),))).domain_id for name in "ab"]
+    pg_env.conn.commit()
+    requests = [card(parent_domain_id=parent, budget=Budget(tokens=50), read_paths=(PathGrant("repo-a", f"src/{name}/child/"),)) for parent, name in zip(parents, "ab")]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        nested = list(pool.map(attempt, requests))
+    assert all(value.startswith("child-") and registry(pg_env.conn).domain(value).depth == 2 for value in nested)
+    assert registry(pg_env.conn).domain("root-a").available["tokens"] == before - 200
+    assert all(registry(pg_env.conn).domain(parent).available["tokens"] == 0 for parent in parents)
 
 def test_migration_shape_rollback_and_replay_preserve_history(pg_env):
     reg = registry(pg_env.conn)
@@ -203,21 +211,18 @@ def test_migration_shape_rollback_and_replay_preserve_history(pg_env):
     original = reg.create_child(card())
     pg_env.conn.commit()
     before = pg_env.conn.execute("SELECT domain_id,parent_domain_id,depth,manifest_sha256 FROM dag_tenant.domains ORDER BY domain_id").fetchall()
-    shape = pg_env.conn.execute("""SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity,
-      (SELECT count(*) FROM pg_inherits WHERE inhparent=c.oid),
+    shape = pg_env.conn.execute("""SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity,(SELECT count(*) FROM pg_inherits WHERE inhparent=c.oid),
       (SELECT array_agg(a.attname ORDER BY k.n) FROM pg_constraint pk JOIN LATERAL unnest(pk.conkey) WITH ORDINALITY k(attnum,n) ON true
        JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=k.attnum WHERE pk.conrelid=c.oid AND pk.contype='p')
       FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='dag_tenant' AND c.relkind='p' ORDER BY c.relname""").fetchall()
     assert len(shape) == 4
     assert pg_env.conn.execute("SELECT count(*)=16,bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE nspname='dag_tenant' AND relkind='r'").fetchone() == (True, True)
-    for row in shape:
-        assert row[1:4] == (True, True, 4) and row[4][:4] == ["org_id", "tenant_id", "repo_id", "root_dag_id"]
+    for row in shape: assert row[1:4] == (True, True, 4) and row[4][:4] == ["org_id", "tenant_id", "repo_id", "root_dag_id"]
     with pytest.raises(Exception, match="already exists"):
         pg_env.conn.execute(MIGRATION.read_text())
     pg_env.conn.rollback()
     assert pg_env.conn.execute("SELECT domain_id,parent_domain_id,depth,manifest_sha256 FROM dag_tenant.domains ORDER BY domain_id").fetchall() == before
     assert reg.domain(original.domain_id).depth == 1
-
 
 @pytest.fixture()
 def pg_env():
@@ -238,10 +243,8 @@ def pg_env():
         conn.execute(MIGRATION.read_text())
         conn.execute(sql.SQL("CREATE ROLE {} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS").format(sql.Identifier(role)))
         conn.execute(sql.SQL("GRANT USAGE ON SCHEMA dag_tenant TO {}").format(sql.Identifier(role)))
-        for table in ("roots", "domains", "domain_paths", "child_edges"):
-            conn.execute(sql.SQL("GRANT SELECT ON TABLE dag_tenant.{} TO {}").format(sql.Identifier(table), sql.Identifier(role)))
-        for function in ("register_root", "register_child"):
-            conn.execute(sql.SQL("GRANT EXECUTE ON FUNCTION dag_tenant.{}(jsonb) TO {}").format(sql.Identifier(function), sql.Identifier(role)))
+        for table in ("roots", "domains", "domain_paths", "child_edges"): conn.execute(sql.SQL("GRANT SELECT ON TABLE dag_tenant.{} TO {}").format(sql.Identifier(table), sql.Identifier(role)))
+        for function in ("register_root", "register_child"): conn.execute(sql.SQL("GRANT EXECUTE ON FUNCTION dag_tenant.{}(jsonb) TO {}").format(sql.Identifier(function), sql.Identifier(role)))
         conn.commit()  # Make the cluster role visible to the separate restricted connection.
         tenant = psycopg.connect(test_dsn, user=role)
         def set_role(connection):
@@ -251,9 +254,7 @@ def pg_env():
         _scope(tenant, ROOT)
         yield SimpleNamespace(conn=conn, tenant=tenant, dsn=test_dsn, role=role, set_role=set_role)
     finally:
-        for connection in (tenant, conn):
-            if connection is not None:
-                connection.close()
+        for connection in filter(None, (tenant, conn)): connection.close()
         admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
         admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
         admin.close()

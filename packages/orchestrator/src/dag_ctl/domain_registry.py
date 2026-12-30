@@ -88,14 +88,17 @@ class DomainRegistry:
 
     def domain(self, domain_id):
         self._check_scope()
-        row = self.conn.execute("""SELECT org_id,tenant_id,repo_id,root_dag_id,domain_id,parent_domain_id,parent_version,depth,
+        values = (*self.scope.__dict__.values(), domain_id)
+        predicate = "(org_id,tenant_id,repo_id,root_dag_id,domain_id)=(%s,%s,%s,%s,%s)"
+        row = self.conn.execute(f"""SELECT org_id,tenant_id,repo_id,root_dag_id,domain_id,parent_domain_id,parent_version,depth,
           tokens_limit,cost_micros_limit,storage_bytes_limit,effects_limit,
           tokens_available,cost_micros_available,storage_bytes_available,effects_available
-          FROM dag_tenant.domains WHERE domain_id=%s""", (domain_id,)).fetchone()
+          FROM dag_tenant.domains WHERE {predicate}""", values).fetchone()
         if not row:
             raise DagError("domain_not_found", "domain is outside the authorized scope")
-        budget = Budget(*row[8:12])
+        actual_scope = Scope(*row[:4])
+        if actual_scope != self.scope: raise DagError("scope_readback_mismatch", "database returned a domain outside the authorized scope")
         paths = tuple(PathGrant(r[0], r[1]) for r in self.conn.execute(
-            "SELECT path_repo_id,path FROM dag_tenant.domain_paths WHERE domain_id=%s ORDER BY kind,ordinal", (domain_id,)))
-        return Domain(Scope(*row[:4]), row[4], row[5], row[6], row[7], budget,
+            f"SELECT path_repo_id,path FROM dag_tenant.domain_paths WHERE {predicate} ORDER BY kind,ordinal", values))
+        return Domain(actual_scope, row[4], row[5], row[6], row[7], Budget(*row[8:12]),
                       MappingProxyType(dict(zip(BUDGET_KEYS, row[12:16]))), paths)

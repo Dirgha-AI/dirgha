@@ -28,7 +28,7 @@ DECLARE p text; r text:=''; dir boolean; BEGIN
   FOREACH p IN ARRAY string_to_array(v,'/') LOOP
     IF p='..' THEN RAISE EXCEPTION 'invalid_path'; END IF;
     IF p IS DISTINCT FROM '' AND p IS DISTINCT FROM '.' THEN r:=r||(CASE WHEN r='' THEN '' ELSE '/' END)||p; END IF;
-  END LOOP; IF dir AND r<>'' THEN r:=r||'/'; END IF; RETURN r;
+  END LOOP; IF r='' THEN RETURN '.'; END IF; IF dir THEN r:=r||'/'; END IF; RETURN r;
 END $$;
 CREATE FUNCTION dag_tenant.paths(v jsonb) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE AS $$
 DECLARE e jsonb; r jsonb:='[]'; p text; n text; BEGIN
@@ -68,8 +68,7 @@ CREATE TABLE dag_tenant.domains (
   PRIMARY KEY(org_id,tenant_id,repo_id,root_dag_id,domain_id),
   UNIQUE(org_id,tenant_id,repo_id,root_dag_id,domain_id,parent_version),
   FOREIGN KEY(org_id,tenant_id,repo_id,root_dag_id) REFERENCES dag_tenant.roots,
-  FOREIGN KEY(org_id,tenant_id,repo_id,root_dag_id,parent_domain_id,parent_version) REFERENCES dag_tenant.domains(org_id,tenant_id,repo_id,root_dag_id,domain_id,parent_version),
-  CHECK(tokens_available<=tokens_limit AND cost_micros_available<=cost_micros_limit AND storage_bytes_available<=storage_bytes_limit AND effects_available<=effects_limit)
+  FOREIGN KEY(org_id,tenant_id,repo_id,root_dag_id,parent_domain_id,parent_version) REFERENCES dag_tenant.domains(org_id,tenant_id,repo_id,root_dag_id,domain_id,parent_version)
 ) PARTITION BY HASH(org_id,tenant_id,repo_id,root_dag_id);
 CREATE TABLE dag_tenant.domain_paths (
   org_id text NOT NULL,tenant_id text NOT NULL,repo_id text NOT NULL,root_dag_id text NOT NULL,domain_id text NOT NULL,
@@ -138,8 +137,6 @@ DECLARE p dag_tenant.domains%ROWTYPE; r dag_tenant.roots%ROWTYPE; s dag_tenant.d
   SELECT * INTO r FROM dag_tenant.roots x WHERE (x.org_id,x.tenant_id,x.repo_id,x.root_dag_id)=(NEW.org_id,NEW.tenant_id,NEW.repo_id,NEW.root_dag_id) FOR UPDATE;
   IF NEW.depth>r.max_depth OR (SELECT count(*) FROM dag_tenant.domains d WHERE (d.org_id,d.tenant_id,d.repo_id,d.root_dag_id,d.parent_domain_id)=(NEW.org_id,NEW.tenant_id,NEW.repo_id,NEW.root_dag_id,NEW.parent_domain_id))>=r.max_children THEN RAISE EXCEPTION 'child_bound_exceeded'; END IF;
   SELECT * INTO s FROM dag_tenant.domains d WHERE (d.org_id,d.tenant_id,d.repo_id,d.root_dag_id,d.domain_id)=(NEW.org_id,NEW.tenant_id,NEW.repo_id,NEW.root_dag_id,NEW.root_dag_id);
-  IF p.domain_id<>NEW.root_dag_id AND (p.tokens_limit-NEW.tokens_limit<NEW.tokens_available OR p.cost_micros_limit-NEW.cost_micros_limit<NEW.cost_micros_available
-    OR p.storage_bytes_limit-NEW.storage_bytes_limit<NEW.storage_bytes_available OR p.effects_limit-NEW.effects_limit<NEW.effects_available) THEN RAISE EXCEPTION 'budget_without_parent_debit'; END IF;
   IF (SELECT coalesce(sum(d.tokens_limit),0)+NEW.tokens_limit FROM dag_tenant.domains d WHERE (d.org_id,d.tenant_id,d.repo_id,d.root_dag_id)=(NEW.org_id,NEW.tenant_id,NEW.repo_id,NEW.root_dag_id) AND d.depth>0)>s.tokens_limit
     OR (SELECT coalesce(sum(d.cost_micros_limit),0)+NEW.cost_micros_limit FROM dag_tenant.domains d WHERE (d.org_id,d.tenant_id,d.repo_id,d.root_dag_id)=(NEW.org_id,NEW.tenant_id,NEW.repo_id,NEW.root_dag_id) AND d.depth>0)>s.cost_micros_limit
     OR (SELECT coalesce(sum(d.storage_bytes_limit),0)+NEW.storage_bytes_limit FROM dag_tenant.domains d WHERE (d.org_id,d.tenant_id,d.repo_id,d.root_dag_id)=(NEW.org_id,NEW.tenant_id,NEW.repo_id,NEW.root_dag_id) AND d.depth>0)>s.storage_bytes_limit
@@ -175,7 +172,7 @@ CREATE FUNCTION dag_tenant.path_guard() RETURNS trigger LANGUAGE plpgsql AS $$DE
     UNION ALL SELECT d.org_id,d.tenant_id,d.repo_id,d.root_dag_id,d.domain_id,d.parent_domain_id FROM dag_tenant.domains d JOIN chain l
       ON (d.org_id,d.tenant_id,d.repo_id,d.root_dag_id,d.domain_id)=(l.org_id,l.tenant_id,l.repo_id,l.root_dag_id,l.parent_domain_id))
   SELECT INTO authorized EXISTS(SELECT 1 FROM chain c JOIN dag_tenant.domain_paths p
-    ON (p.org_id,p.tenant_id,p.repo_id,p.root_dag_id,p.domain_id,p.kind)=(c.org_id,c.tenant_id,c.repo_id,c.root_dag_id,c.domain_id,NEW.kind)
+    ON (p.org_id,p.tenant_id,p.repo_id,p.root_dag_id,p.domain_id,p.kind)=(c.org_id,c.tenant_id,c.repo_id,c.root_dag_id,c.domain_id,CASE WHEN c.parent_domain_id IS NULL THEN 'read' ELSE NEW.kind END)
     WHERE c.domain_id<>NEW.domain_id AND p.path_repo_id=NEW.path_repo_id AND dag_tenant.in_scope(NEW.path,p.path));
   IF NOT authorized THEN RAISE EXCEPTION '%',NEW.kind||'_path_expansion'; END IF;
   IF NEW.kind='write' AND NOT EXISTS(SELECT 1 FROM dag_tenant.domain_paths r
@@ -260,10 +257,10 @@ DECLARE s record; p dag_tenant.domains%ROWTYPE; edge dag_tenant.child_edges%ROWT
   IF EXISTS(SELECT 1 FROM jsonb_array_elements(m->'read_paths') e WHERE NOT EXISTS(SELECT 1 FROM dag_tenant.domain_paths q
     WHERE (q.org_id,q.tenant_id,q.repo_id,q.root_dag_id,q.domain_id,q.kind,q.path_repo_id)=(s.org_id,s.tenant_id,s.repo_id,s.root_dag_id,p.domain_id,'read',e->>'repo_id') AND dag_tenant.in_scope(e->>'path',q.path))) THEN RAISE EXCEPTION 'read_path_expansion'; END IF;
   IF EXISTS(SELECT 1 FROM jsonb_array_elements(m->'write_paths') e WHERE NOT EXISTS(SELECT 1 FROM dag_tenant.domain_paths q
-    WHERE (q.org_id,q.tenant_id,q.repo_id,q.root_dag_id,q.domain_id,q.kind,q.path_repo_id)=(s.org_id,s.tenant_id,s.repo_id,s.root_dag_id,p.domain_id,'write',e->>'repo_id') AND dag_tenant.in_scope(e->>'path',q.path))) THEN RAISE EXCEPTION 'write_path_expansion'; END IF;
+    WHERE (q.org_id,q.tenant_id,q.repo_id,q.root_dag_id,q.domain_id,q.kind,q.path_repo_id)=(s.org_id,s.tenant_id,s.repo_id,s.root_dag_id,p.domain_id,CASE WHEN p.parent_domain_id IS NULL THEN 'read' ELSE 'write' END,e->>'repo_id') AND dag_tenant.in_scope(e->>'path',q.path))) THEN RAISE EXCEPTION 'write_path_expansion'; END IF;
   IF EXISTS(SELECT 1 FROM jsonb_array_elements(m->'write_paths') e WHERE NOT EXISTS(SELECT 1 FROM jsonb_array_elements(m->'read_paths') r
     WHERE r->>'repo_id'=e->>'repo_id' AND dag_tenant.in_scope(e->>'path',r->>'path'))) THEN RAISE EXCEPTION 'write_not_readable'; END IF;
-  IF p.tokens_limit<b.tokens OR p.cost_micros_limit<b.cost_micros OR p.storage_bytes_limit<b.storage_bytes OR p.effects_limit<b.effects THEN RAISE EXCEPTION 'blocked_budget'; END IF;
+  IF p.tokens_available<b.tokens OR p.cost_micros_available<b.cost_micros OR p.storage_bytes_available<b.storage_bytes OR p.effects_available<b.effects THEN RAISE EXCEPTION 'blocked_budget'; END IF;
   UPDATE dag_tenant.domains d SET tokens_available=d.tokens_available-b.tokens,cost_micros_available=d.cost_micros_available-b.cost_micros,
     storage_bytes_available=d.storage_bytes_available-b.storage_bytes,effects_available=d.effects_available-b.effects
     WHERE (d.org_id,d.tenant_id,d.repo_id,d.root_dag_id,d.domain_id)=(s.org_id,s.tenant_id,s.repo_id,s.root_dag_id,s.root_dag_id)
