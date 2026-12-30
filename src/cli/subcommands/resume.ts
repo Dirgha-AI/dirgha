@@ -222,10 +222,6 @@ export const resumeSubcommand: Subcommand = {
       },
     });
 
-    // Persist the new turn's outputs (everything past the prior history).
-    for (const msg of result.messages.slice(history.length)) {
-      try { await session.append({ type: 'message', ts: new Date().toISOString(), message: msg }); } catch { /* swallow */ }
-    }
     if (!json) stdout.write('\n');
     return result.stopReason === 'error' ? 2 : 0;
   },

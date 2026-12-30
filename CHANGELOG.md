@@ -15,6 +15,13 @@
 
 ### Fixed
 
+- **Duplicate turn persistence on runs, resumes, the readline REPL and the Ink
+  TUI (SANC-640 D1).** The kernel loop already appends each assistant message
+  and tool result to the session log, and the four entry points appended
+  `result.messages` again afterwards, so every turn landed on disk twice and a
+  resumed session replayed — and paid for — a doubled transcript. The loop is
+  now the single writer (it also flushes its pending appends before returning),
+  and headless `run` persists the user prompt once before the turn.
 - **Token accounting on OpenAI-compatible endpoints that report usage on every
   streamed chunk** (StepFun, for one). The first chunk's partial counters
   (`completion_tokens: 0`) used to win, so every turn recorded zero output

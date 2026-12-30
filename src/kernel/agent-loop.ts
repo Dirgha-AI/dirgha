@@ -46,7 +46,7 @@ import {
   type OutputGuardDecision,
 } from "./output-guard.js";
 import type { EventStream } from "./event-stream.js";
-import type { Session } from "../context/session.js";
+import type { Session, SessionEntry } from "../context/session.js";
 import {
   normaliseContextTransformResult,
   replaceHistory,
@@ -542,6 +542,26 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
   const adoptCompactedHistory = async (next: Message[]): Promise<void> => {
     replaceHistory(history, next);
     await snapshotHistory();
+  };
+  // The loop is the single writer of assistant and tool-result messages.
+  // Keep every in-flight append so a short run cannot return (or exit) before
+  // its final message has reached the session log.
+  const pendingSessionWrites = new Set<Promise<void>>();
+  const persistMessage = (entry: SessionEntry): void => {
+    if (!cfg.session) return;
+    const pending = cfg.session
+      .append(entry)
+      .catch(() => {
+        /* session persistence is best-effort */
+      })
+      .finally(() => {
+        pendingSessionWrites.delete(pending);
+      });
+    pendingSessionWrites.add(pending);
+  };
+  const flushSessionWrites = async (): Promise<void> => {
+    if (pendingSessionWrites.size === 0) return;
+    await Promise.allSettled([...pendingSessionWrites]);
   };
   const totals: UsageTotal = {
     inputTokens: 0,
@@ -1621,9 +1641,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       if (parts.length > 0 || toolUses.length > 0) {
         history.push(acceptedMessage);
         _localLoopGuard.observeMessage(acceptedMessage);
-        if (cfg.session) {
-          void cfg.session.append({ type: "message", ts: runtime.iso(), message: acceptedMessage });
-        }
+        persistMessage({ type: "message", ts: runtime.iso(), message: acceptedMessage });
       }
       // Hard cap check right after usage is recorded: crossing a token/cost
       // cap kills the run before any tool call or follow-up provider request.
@@ -1778,11 +1796,8 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         );
         history.length = 0;
         history.push(...appendedBudget);
-        if (cfg.session) {
-          const toolResultMessages = appendedBudget.slice(historyLenBeforeBudget);
-          for (const toolResultMsg of toolResultMessages) {
-            void cfg.session.append({ type: "message", ts: runtime.iso(), message: toolResultMsg });
-          }
+        for (const toolResultMsg of appendedBudget.slice(historyLenBeforeBudget)) {
+          persistMessage({ type: "message", ts: runtime.iso(), message: toolResultMsg });
         }
         events.emit({
           type: "error",
@@ -1839,11 +1854,8 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       );
       history.length = 0;
       history.push(...appended);
-      if (cfg.session) {
-        const toolResultMessages = appended.slice(historyLenBeforeResults);
-        for (const toolResultMsg of toolResultMessages) {
-          void cfg.session.append({ type: "message", ts: runtime.iso(), message: toolResultMsg });
-        }
+      for (const toolResultMsg of appended.slice(historyLenBeforeResults)) {
+        persistMessage({ type: "message", ts: runtime.iso(), message: toolResultMsg });
       }
 
       // Defensive: ensure history ends with a valid sequence for the next
@@ -1931,6 +1943,8 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       usage: totals,
     });
   }
+
+  await flushSessionWrites();
 
   return {
     messages: history,
