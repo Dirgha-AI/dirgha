@@ -185,8 +185,16 @@ describe("shared-projects store module", () => {
         listSharedSteers(server.repo, workspace.id, run.id, "delivered").map((row) => row.id),
         ["spstr-1"],
       );
-      // A delivered steer is not delivered a second time.
-      assert.equal(markSharedSteerDelivered(server.repo, workspace.id, "spstr-1", user.id, T1)?.deliveredAt, T1);
+      // A delivered steer is not delivered a second time by a later caller.
+      const redelivered = markSharedSteerDelivered(
+        server.repo,
+        workspace.id,
+        "spstr-1",
+        "usr-second",
+        "2026-12-30T00:00:05.000Z",
+      );
+      assert.equal(redelivered?.deliveredAt, T1);
+      assert.equal(redelivered?.deliveredBy, user.id);
       assert.equal(markSharedSteerDelivered(server.repo, workspace.id, "spstr-missing", user.id, T1), undefined);
 
       const dto = sharedSteerDto(server.repo, delivered!);
@@ -264,7 +272,7 @@ describe("shared-projects store module", () => {
         targetKind: "run",
         targetId: run.id,
         lastSeenAt: after,
-        expiresAt: after,
+        expiresAt: "2031-01-01T00:00:00.000Z",
       });
       assert.equal(dto.targetId, run.id);
       assert.equal(dto.online, true);

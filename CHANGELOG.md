@@ -6,8 +6,7 @@
 
 - **Parity ledger: direct tests for the Identity trust store and control-plane shared-projects modules (D-IDN-006, D-CP-038).**
   `src/identity/__tests__/trust-store.test.ts` covers add/lookup/find-by-DID,
-  rotation and revocation chains, verification resolution windows, atomic
-  0600 save/load, v1-compatible export and validation error codes.
+  rotation and revocation chains, verification resolution windows, 0600 save/load, v1-compatible export and validation error codes.
   `packages/control-plane/test/shared-projects-modules.test.ts` imports the
   store, event journal and route registration directly and covers comments,
   steer queue/delivery, presence expiry, audit listing, run snapshots and the
