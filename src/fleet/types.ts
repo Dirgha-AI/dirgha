@@ -111,7 +111,10 @@ export interface HostDispatchClient {
     grant: HostGrant,
     command: string,
     timeoutMs?: number,
+    signal?: AbortSignal,
   ): Promise<{ stdout: string; stderr: string; exitCode: number | null }>;
+  /** Optional: measure the host's free bytes so the DAG preflight can admit it. */
+  measureFreeBytes?(hostId: string): Promise<number>;
 }
 
 /** Configuration for a fleet launch. */
@@ -158,6 +161,8 @@ export interface FleetConfig {
   dryRun?: boolean;
   /** When set, the run is scheduled by the Task DAG: one node + lease per worker. */
   dag?: FleetDagConfig;
+  /** Host boxes (InstaBox names) to spread subtasks across round-robin. */
+  hosts?: string[];
 }
 
 /** Front-end settings for the Task DAG control plane (`dag_ctl`). */
