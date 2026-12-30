@@ -220,3 +220,20 @@ describe("shell_bg linger bound", () => {
     expect(notice).toContain("stopped");
   });
 });
+
+describe("shell_bg stop on a lingering task", () => {
+  it("keeps a stopped lingering task stopped once its group exits", async () => {
+    const m = manager();
+    const started = m.start({
+      sessionId: "bg-linger-stop",
+      command: "sleep 5 & echo started",
+      cwd: process.cwd(),
+    });
+    await waitFor(() => m.peek("bg-linger-stop", started.id).state === "lingering", "linger", 5_000);
+    m.stop("bg-linger-stop", started.id);
+    await waitFor(() => m.activeCount() === 0, "stopped task to settle", 5_000);
+    expect(m.peek("bg-linger-stop", started.id).state).toBe("stopped");
+    const notice = m.drainNotifications("bg-linger-stop").join("");
+    expect(notice).toContain("was stopped");
+  });
+});

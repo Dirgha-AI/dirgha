@@ -269,7 +269,9 @@ export class BgShellManager {
           if (task.pid === undefined || !processGroupAlive(task.pid)) {
             if (task.lingerTimer) clearInterval(task.lingerTimer);
             task.lingerTimer = undefined;
-            task.state = task.exitCode === 0 ? "done" : "failed";
+            if (task.state !== "stopped") {
+              task.state = task.exitCode === 0 ? "done" : "failed";
+            }
             this.finalize(task);
           } else if (Date.now() - started > this.lingerMaxWaitMs) {
             // Stop waiting on a runaway grandchild: kill the group so the
@@ -401,7 +403,10 @@ export class BgShellManager {
     for (const task of this.tasks.values()) {
       if (task.timer) clearTimeout(task.timer);
       if (task.lingerTimer) clearInterval(task.lingerTimer);
-      if (task.state === "running" && task.pid !== undefined) {
+      if (
+        (task.state === "running" || task.state === "lingering") &&
+        task.pid !== undefined
+      ) {
         killGroup(task.pid, "SIGKILL");
       }
     }
