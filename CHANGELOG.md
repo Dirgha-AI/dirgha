@@ -4,6 +4,17 @@
 
 ### Added
 
+- **Provider model catalogues: offline contract tests for the 12 untested catalogue rows (D-PROV-001, 004, 005, 007, 017, 019, 025, 030, 034, 036, 037, 038).**
+  Each provider catalogue test pins the model list, default, deprecations,
+  token windows, pricing and thinking configuration, and runs shared invariants
+  (unique ids, by-id index resolves every entry, output ceiling within the
+  context window, deprecated entries point at a live replacement). Tests:
+  `src/providers/__tests__/*-catalogue.test.ts`, `catalogues.test.ts` (aggregate
+  provider list and `isProviderConfigured`: unknown ids are not configured,
+  keyless providers, whitespace keys, the `GLM_API_KEY` fallback) and
+  `stop-reason.test.ts` (OpenAI, Anthropic and Gemini finish-reason mapping,
+  including unknown and missing inputs).
+
 - **Control plane: per-plan request, run, concurrency and storage quotas (G-08).**
   A single per-plan limit map (`community`, `pilot`, `team`, `enterprise`;
   unknown plans fall back to community, no tier unlimited) is enforced with
