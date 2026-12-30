@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { HostDeniedError, HostUnreachableError } from "../host-client.js";
 import { InstaboxHostClient, leaseBoundCommand, type InstaboxExec } from "../instabox-host.js";
 import { DagPlane, type DagExec } from "../dag-plane.js";
-import { dispatchHostTask } from "../runner.js";
+import { dispatchHostTask, prepareFleetDag } from "../runner.js";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { FleetAgent } from "../types.js";
 
 function ok(result: unknown): { code: number; stdout: string; stderr: string } {
@@ -120,6 +123,68 @@ describe("instabox host transport", () => {
     const exec: InstaboxExec = async () => ({ code: 0, stdout: "17179869184\n", stderr: "" });
     const client = new InstaboxHostClient({ hosts: ["box-a"], exec });
     expect(await client.measureFreeBytes("box-a")).toBe(17179869184);
+  });
+
+  it("fails the measurement when df itself fails instead of returning zero bytes", async () => {
+    const exec: InstaboxExec = async () => ({ code: 1, stdout: "", stderr: "df: /data: No such file or directory" });
+    const client = new InstaboxHostClient({ hosts: ["box-a"], exec });
+    await expect(client.measureFreeBytes("box-a")).rejects.toBeInstanceOf(HostUnreachableError);
+  });
+
+  it("keeps launching when one host box is stopped: that worker goes lost without a claim", async () => {
+    const exec: DagExec = async (argv) => {
+      const command = argv.slice(3).join(" ");
+      if (command.startsWith("db init")) return ok({ schema_version: 6, applied: [] });
+      if (command.startsWith("host preflight")) return ok({ preflight_id: "pf-1", participating: true, free_bytes: 16 * 1024 ** 3 });
+      if (command.startsWith("node add")) return ok({ node: { id: "x" }, spec_sha256: "sha256:" + "1".repeat(64) });
+      if (command.startsWith("claim")) return fail("unexpected_claim", "a lost box must not be claimed");
+      return fail("unknown_command", command);
+    };
+    const client = new InstaboxHostClient({
+      hosts: ["box-a", "box-stopped"],
+      exec: async (argv) => {
+        if (argv[1] === "box-stopped") return { code: 1, stdout: "", stderr: "instabox: sandbox box-stopped is stopped" };
+        return { code: 0, stdout: "17179869184\n", stderr: "" };
+      },
+    });
+    const stateDir = mkdtempSync(join(tmpdir(), "fleet-dag-state-"));
+    const runtime = await prepareFleetDag({
+      dag: { stateDir, rootId: "fleet-root", exec },
+      runId: "run1",
+      goalSlug: "ship-it",
+      subtasks: [
+        { id: "a", title: "A", task: "do a", type: "code", host: "box-a" },
+        { id: "b", title: "B", task: "do b", type: "code", host: "box-stopped" },
+      ],
+      repoRoot: "/work/repo",
+      hostClient: client,
+    });
+    expect([...(runtime.unreachableBoxes ?? [])]).toEqual(["box-stopped"]);
+    const stopped = agentFor("b", "box-stopped", "do b");
+    await dispatchHostTask(stopped, client, 5000, { runtime, goalSlug: "ship-it" });
+    expect(stopped.status).toBe("lost");
+    expect(stopped.dag).toBeUndefined();
+  });
+
+  it("refuses a remote host whose transport cannot measure the disk floor", async () => {
+    const exec: DagExec = async (argv) => {
+      const command = argv.slice(3).join(" ");
+      if (command.startsWith("db init")) return ok({ schema_version: 6, applied: [] });
+      if (command.startsWith("host preflight")) return ok({ preflight_id: "pf-1", participating: true, free_bytes: 16 * 1024 ** 3 });
+      return fail("unknown_command", command);
+    };
+    const stateDir = mkdtempSync(join(tmpdir(), "fleet-dag-state-"));
+    const unmeasurable = { grant: async (hostId: string) => ({ hostId, ruleId: "r", manifestPath: "" }), dispatch: async () => ({ stdout: "", stderr: "", exitCode: 0 }) };
+    await expect(
+      prepareFleetDag({
+        dag: { stateDir, rootId: "fleet-root", exec },
+        runId: "run1",
+        goalSlug: "ship-it",
+        subtasks: [{ id: "a", title: "A", task: "do a", type: "code", host: "box-a" }],
+        repoRoot: "/work/repo",
+        hostClient: unmeasurable,
+      }),
+    ).rejects.toThrow(/no transport that can measure its free disk/);
   });
 
   it("binds a remote command to a lease, fence token and did:key", () => {

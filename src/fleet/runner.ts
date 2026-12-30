@@ -351,6 +351,8 @@ export interface FleetDagRuntime {
   heartbeatErrors?: Map<string, string>;
   /** subtask id → abort hook for the running worker, invoked when lease renewal fails. */
   aborters?: Map<string, () => void>;
+  /** remote boxes that could not be measured at preflight (stopped/suspended): their workers go `lost`. */
+  unreachableBoxes?: Set<string>;
 }
 
 /** The path measured on a remote InstaBox box by `measureFreeBytes`. */
@@ -381,12 +383,30 @@ export async function prepareFleetDag(args: {
   const box = args.dag.box ?? localBoxId();
   const preflightPath = args.dag.preflightPath ?? args.repoRoot;
   const boxes = new Set<string>([box, ...args.subtasks.map((sub) => sub.host).filter((h): h is string => Boolean(h))]);
+  const unreachableBoxes = new Set<string>();
   for (const target of boxes) {
-    if (target === box || !args.hostClient?.measureFreeBytes) {
+    if (target === box) {
       await plane.preflight(target, preflightPath);
-    } else {
+      continue;
+    }
+    // A remote box must be measured over the transport; never admit it on this
+    // host's local disk stats.
+    if (!args.hostClient?.measureFreeBytes) {
+      throw new Error(
+        `fleet: remote host ${target} has no transport that can measure its free disk for the 10 GiB preflight`,
+      );
+    }
+    try {
       const free = await args.hostClient.measureFreeBytes(target);
       await plane.preflightMeasured(target, REMOTE_PREFLIGHT_PATH, free);
+    } catch (error) {
+      if (error instanceof HostUnreachableError) {
+        // One stopped box must not abort the whole launch: its workers go `lost`
+        // at dispatch and are never relocated to another box.
+        unreachableBoxes.add(target);
+        continue;
+      }
+      throw error;
     }
   }
   const policyPath = await ensurePolicyFile(args.dag.stateDir);
@@ -419,6 +439,7 @@ export async function prepareFleetDag(args: {
     heartbeats: new Map(),
     heartbeatErrors: new Map(),
     aborters: new Map(),
+    unreachableBoxes,
   };
 }
 
@@ -514,7 +535,7 @@ export async function settleWorkerLease(dag: FleetDagRuntime, agent: FleetAgent)
       await dag.plane.release(record.leaseId, record.fenceToken, state);
       record.leaseReleased = true;
     } catch (error) {
-      agent.status = agent.status === "completed" ? "failed" : agent.status;
+      if (agent.status !== "lost") agent.status = "failed";
       agent.error = `${agent.error ? `${agent.error}; ` : ""}${
         error instanceof Error ? error.message : String(error)
       }`;
@@ -553,6 +574,14 @@ export async function dispatchHostTask(
   agent.hostId = hostId;
   agent.status = "running";
   agent.startedAt = Date.now();
+
+  if (dag?.runtime?.unreachableBoxes?.has(hostId)) {
+    agent.status = "lost";
+    agent.completedAt = Date.now();
+    agent.lossReason = `HOST-UNREACHABLE: host '${hostId}' could not be measured at preflight`;
+    agent.error = agent.lossReason;
+    return;
+  }
 
   if (dag?.runtime) {
     try {

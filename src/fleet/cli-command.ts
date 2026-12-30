@@ -474,13 +474,23 @@ async function doMerge(
       const idx = a.indexOf("=");
       flag.set(a.slice(2, idx), a.slice(idx + 1));
     } else if (a.startsWith("--")) {
-      flag.set(a.slice(2), argv[++i] ?? "");
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith("-")) {
+        flag.set(a.slice(2), next);
+        i++;
+      } else {
+        flag.set(a.slice(2), "");
+      }
     } else {
       positional.push(a);
     }
   }
   const dagStateDir = flag.get("dag-state-dir") ?? process.env.DIRGHA_DAG_STATE_DIR;
-  if (dagStateDir || flag.has("root")) {
+  // An empty `--dag-state-dir` (or a bare `--root`) is still a DAG merge request:
+  // fail closed rather than falling back to a direct apply.
+  const dagMergeRequested =
+    flag.has("dag-state-dir") || Boolean(process.env.DIRGHA_DAG_STATE_DIR) || flag.has("root");
+  if (dagMergeRequested) {
     if (!dagStateDir || !flag.get("root")) {
       process.stderr.write(
         "fleet merge: a DAG-scheduled merge needs --dag-state-dir <dir> and --root <id>; refusing to fall back to a direct apply\n",

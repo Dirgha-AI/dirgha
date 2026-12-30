@@ -102,9 +102,10 @@ export class InstaboxHostClient implements HostDispatchClient {
     const grant = await this.grant(hostId);
     const result = await this.dispatch(
       grant,
-      `df -B1 --output=avail ${shellQuote(path)} | tail -1`,
+      `df -B1 --output=avail ${shellQuote(path)}`,
     );
-    const free = Number(result.stdout.trim());
+    const lines = result.stdout.trim().split("\n").filter((line) => line.trim() !== "");
+    const free = Number(lines[lines.length - 1]?.trim());
     if (result.exitCode !== 0 || !Number.isFinite(free) || free < 0) {
       throw new HostUnreachableError(hostId, `could not measure free space on ${path}: ${result.stderr.trim().slice(0, 120)}`);
     }
