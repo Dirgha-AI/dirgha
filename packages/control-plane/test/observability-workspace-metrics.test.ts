@@ -364,7 +364,7 @@ describe("workspace-scoped HTTP metrics endpoint", () => {
         definitions: unknown[];
         evaluations: unknown[];
         snapshot: Record<string, unknown>;
-      }>(server.baseUrl, "GET", "/api/v1/observability/slo");
+      }>(server.baseUrl, "GET", "/api/v1/observability/slo", { cookie: ownerA.cookie });
       assert.equal(aggregate.status, 200);
       assert.equal(aggregate.body.schemaVersion, 1);
       assert.equal(aggregate.body.definitions.length, 5);

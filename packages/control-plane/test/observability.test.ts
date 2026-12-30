@@ -374,6 +374,7 @@ describe("observability endpoints", () => {
   it("serves Prometheus text at /metrics and /api/v1/metrics after real traffic, without leaking config", async () => {
     const server = await startTestServer({ masterKey: "master-key-that-must-not-leak" });
     try {
+      const { cookie } = await seed(server);
       assert.equal((await api(server.baseUrl, "GET", "/api/health")).status, 200);
       assert.equal((await api(server.baseUrl, "GET", "/definitely-not-here")).status, 404);
 
@@ -393,7 +394,7 @@ describe("observability endpoints", () => {
       assert.equal(alias.status, 200);
       assert.ok(String(alias.body).includes('dirgha_http_requests_total{method="GET",route="/metrics",status="200"} 1'));
 
-      const slo = await api<SloBody>(server.baseUrl, "GET", "/api/v1/observability/slo");
+      const slo = await api<SloBody>(server.baseUrl, "GET", "/api/v1/observability/slo", { cookie });
       assert.equal(slo.status, 200, JSON.stringify(slo.body));
       assert.equal(slo.body.definitions.length, 5);
       assert.equal(slo.body.alerts.length, 5);
@@ -405,7 +406,7 @@ describe("observability endpoints", () => {
       assert.equal(audit?.status, "insufficient_data");
       assert.equal(slo.body.alerts.find((entry) => entry.sloId === "audit_continuity_max_age")?.state, "warn");
 
-      const alerts = await api<SloBody>(server.baseUrl, "GET", "/api/v1/observability/alerts");
+      const alerts = await api<SloBody>(server.baseUrl, "GET", "/api/v1/observability/alerts", { cookie });
       assert.equal(alerts.status, 200);
       assert.equal(alerts.body.alerts.length, 5);
       assert.equal(alerts.body.alerts.find((entry) => entry.sloId === "availability")?.state, "ok");
@@ -445,7 +446,7 @@ describe("observability endpoints", () => {
       assert.ok(text.includes('dirgha_receipt_verifications_total{kind="trace",result="valid"} 1'));
       assert.ok(text.includes('dirgha_receipt_verifications_total{kind="trace",result="invalid"} 1'));
 
-      const slo = await api<SloBody>(server.baseUrl, "GET", "/api/v1/observability/slo");
+      const slo = await api<SloBody>(server.baseUrl, "GET", "/api/v1/observability/slo", { cookie });
       assert.deepEqual(
         { valid: slo.body.snapshot.receipts.valid, invalid: slo.body.snapshot.receipts.invalid },
         { valid: 1, invalid: 1 },
@@ -467,7 +468,7 @@ describe("observability endpoints", () => {
   it("detects a stale audit ledger from the trace ledger on scrape", async () => {
     const server = await startTestServer();
     try {
-      const { workspaceId } = await seed(server);
+      const { workspaceId, cookie } = await seed(server);
       server.repo.createTrace({
         id: newId("trc"),
         workspaceId,
@@ -487,7 +488,7 @@ describe("observability endpoints", () => {
       assert.ok(text.includes("dirgha_audit_ledger_entries 1"));
       assert.match(text, /^dirgha_audit_last_entry_age_seconds \d{4,}$/m);
 
-      const slo = await api<SloBody>(server.baseUrl, "GET", "/api/v1/observability/slo");
+      const slo = await api<SloBody>(server.baseUrl, "GET", "/api/v1/observability/slo", { cookie });
       assert.equal(slo.body.snapshot.audit.lastEntryHash, "c0ffee-chain-head");
       assert.ok((slo.body.snapshot.audit.lastEntryAgeSeconds ?? 0) >= 7200);
       assert.equal(

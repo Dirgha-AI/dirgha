@@ -14,6 +14,16 @@
 ## [Unreleased]
 
 ### Added
+- **Default-deny auth middleware in the control plane (`http/auth-policy.ts`).**
+  Every routed request passes through `enforceDefaultDeny` before its handler.
+  Only routes declared `public` or HMAC `webhook` in the typed contract (plus
+  the self-authenticated `/scim/v2/` prefix) are reachable without a
+  credential; every other route, including any undeclared one, requires a
+  resolved session or API-token identity and answers `401 unauthenticated`.
+  Contract declarations now cover the public probes, auth bootstrap/OAuth/SAML
+  flows, billing and automation webhooks, public artifact view and pilot
+  intake. Observability aggregate tests authenticate as a seeded member.
+
 - **Typed control-plane API contract (`packages/control-plane/src/http/contract.ts`).**
   `extractContract` merges the live router table with per-route declarations
   (auth mode, request/response fields, error codes, effects); undeclared routes
