@@ -14,6 +14,17 @@
 ## [Unreleased]
 
 ### Added
+- **Typed control-plane API contract (`packages/control-plane/src/http/contract.ts`).**
+  `extractContract` merges the live router table with per-route declarations
+  (auth mode, request/response fields, error codes, effects); undeclared routes
+  default to `session-or-token`, never public. From the same contract,
+  `explainRoute` answers one route, `contractToOpenApi` emits OpenAPI 3.1 with
+  per-operation schemas and security, and `diffContracts` reports breaking and
+  compatible changes (`route_removed`, `auth_tightened`, `response_field_removed`,
+  `required_request_field_added`, ...). `contract-cli` exposes `routes`,
+  `explain`, `openapi` and `diff` as one JSON envelope with stable codes and
+  exit 0/1/2.
+
 
 - **SQLite migration planner (`dirgha-dbplan`, `dirgha db plan`).** New
   `crates/dirgha-dbplan` crate runs every migration on an in-memory scratch
