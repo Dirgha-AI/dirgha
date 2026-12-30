@@ -27,8 +27,8 @@ export function expectCatalogueInvariants(
   }
 
   const marked = catalogue.filter((m) => m.defaultModel === true);
-  expect(marked.length, "exactly one model is marked default").toBeLessThanOrEqual(1);
-  expect(marked[0]?.id ?? catalogue[0].id).toBe(options.defaultId);
+  expect(marked.length, "exactly one model is marked default").toBe(1);
+  expect(marked[0]!.id).toBe(options.defaultId);
   expect(options.byId.get(options.defaultId)?.deprecated).not.toBe(true);
 
   for (const entry of catalogue) {
