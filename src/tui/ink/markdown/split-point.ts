@@ -16,32 +16,60 @@
 // Beyond this, we force a split to keep the live block small.
 export const MAX_LIVE_CHUNK_CHARS = 5000;
 
-export function findLastSafeSplitPoint(content: string): number {
+/**
+ * Characters of live (uncommitted) streaming text that fit inside the
+ * current terminal without overflowing the viewport.
+ *
+ * Ink repaints a full-screen clear whenever the frame is taller than the
+ * terminal, which is what produces the double-layer flash during fast
+ * streams. Keeping the live tail below the viewport height keeps every
+ * frame in the incremental (diff-only) path. Reserve rows for the input
+ * box, spinner, status bar and dividers around the live block.
+ */
+export function liveChunkLimit(
+  cols = process.stdout.columns ?? 80,
+  rows = process.stdout.rows ?? 24,
+): number {
+  const usableRows = Math.max(2, rows - 16);
+  const charsPerLine = Math.max(20, cols - 4);
+  // 0.6 leaves headroom for markdown bullets, wrapping and soft breaks.
+  return Math.max(
+    120,
+    Math.min(MAX_LIVE_CHUNK_CHARS, Math.floor(usableRows * charsPerLine * 0.6)),
+  );
+}
+
+export function findLastSafeSplitPoint(
+  content: string,
+  limit: number = MAX_LIVE_CHUNK_CHARS,
+): number {
   // Rule 1: if the cursor is inside a fenced code block, split before it.
   const enclosingBlockStart = findEnclosingCodeBlockStart(
     content,
-    content.length,
+    Math.min(content.length, limit),
   );
-  if (enclosingBlockStart !== -1) {
+  if (enclosingBlockStart !== -1 && enclosingBlockStart <= limit) {
     return enclosingBlockStart;
   }
 
-  // Rule 2: prefer the last \n\n (paragraph break) not inside a code block.
-  let searchFrom = content.length;
+  // Rule 2: prefer the last \n\n (paragraph break) not inside a code block,
+  // searching only inside the allowed window so the split actually bounds
+  // the live chunk.
+  let searchFrom = Math.min(content.length, limit);
   while (searchFrom >= 0) {
     const dnlIndex = content.lastIndexOf("\n\n", searchFrom);
     if (dnlIndex === -1) break;
     const candidate = dnlIndex + 2; // after the double newline
-    if (!isIndexInsideCodeBlock(content, candidate)) {
+    if (candidate <= limit && !isIndexInsideCodeBlock(content, candidate)) {
       return candidate;
     }
     searchFrom = dnlIndex - 1;
   }
 
   // Rule 3: no safe split point found within code blocks — force split
-  // at MAX_LIVE_CHUNK_CHARS so the live block doesn't grow unbounded
+  // at the limit so the live block doesn't grow unbounded
   // and starve the event queue.
-  return Math.min(MAX_LIVE_CHUNK_CHARS, content.length);
+  return Math.min(limit, content.length);
 }
 
 /**

@@ -436,6 +436,22 @@
 
 ### Fixed
 
+- **Interactive CLI TUI paints only changed lines and never full-clears
+  mid-stream (double-layer / flicker regression).** During fast output Ink
+  repainted the whole live block with erase-lines plus a full redraw on every
+  frame, and any frame taller than the terminal fell into Ink's
+  `clearTerminal` path (`ESC[2J ESC[3J ESC[H` followed by a complete repaint
+  of the accumulated transcript), which terminals that drop synchronized
+  output painted as stale lines over new ones. The TUI render now enables
+  Ink's incremental diff renderer with a ~16 ms frame budget, the live
+  streaming chunk is capped to what fits inside the terminal (splitting the
+  overflow into committed history in a loop, including on `text_end`), the
+  alternate screen buffer is the default for the Ink TUI, the resize debounce
+  and static replay are unchanged, and the final throttled frame is flushed
+  before the terminal is restored. Tests:
+  `src/__tests__/ink-frame-diff.test.ts` (fail on the old renderer, pass on
+  the new one).
+
 - **`dirgha models --json` stays one machine-readable envelope.** `models
   refresh --json` printed the human `fetching N providers…` line on stdout
   before its JSON and returned a raw cache object; `models cache --json` also
