@@ -14,10 +14,10 @@
 
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { homedir, hostname, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export interface DagExecResult {
@@ -103,13 +103,13 @@ function defaultExec(env: NodeJS.ProcessEnv, cwd: string): DagExec {
   return (argv) =>
     new Promise((resolveExec) => {
       const configured = env.DIRGHA_DAG_BIN;
-      const command = configured || "python3";
+      const command = configured || (process.platform === "win32" ? "python" : "python3");
       const prefix = configured ? [] : ["-m", "dag_ctl"];
       const childEnv: NodeJS.ProcessEnv = {
         ...env,
         PYTHONPATH: [env.PYTHONPATH, orchestratorSourceDir()]
           .filter(Boolean)
-          .join(":"),
+          .join(delimiter),
       };
       execFile(
         command,
@@ -204,7 +204,17 @@ export class DagPlane {
     return this.call(args);
   }
 
-  release(leaseId: string, fenceToken: number, state: "review" | "queued" = "review"): Promise<Record<string, unknown>> {
+  /** Heartbeat an active lease under its current fence token, extending its deadline. */
+  renewLease(leaseId: string, fenceToken: number, ttlSeconds: number): Promise<{ lease_id: string; fence_token: number; expires_at_ms: number }> {
+    return this.call([
+      "lease", "renew",
+      "--lease", leaseId,
+      "--fence-token", String(fenceToken),
+      "--ttl-s", String(ttlSeconds),
+    ]);
+  }
+
+  release(leaseId: string, fenceToken: number, state: "review" | "queued" | "failed" = "review"): Promise<Record<string, unknown>> {
     return this.call([
       "lease", "release",
       "--lease", leaseId,
@@ -327,6 +337,10 @@ export function ensureWorkerIdentity(workerId: string, dir?: string): WorkerIden
   let seedHex: string;
   if (existsSync(privateKeyPath)) {
     seedHex = readFileSync(privateKeyPath, "utf8").trim();
+    if (!/^[0-9a-f]{64}$/.test(seedHex)) {
+      throw new DagCommandError("invalid_worker_key", `worker key ${privateKeyPath} is not a 32-byte hex Ed25519 seed`);
+    }
+    if ((statSync(privateKeyPath).mode & 0o777) !== 0o600) chmodSync(privateKeyPath, 0o600);
   } else {
     const { privateKey } = generateKeyPairSync("ed25519");
     const der = privateKey.export({ format: "der", type: "pkcs8" }) as Buffer;
