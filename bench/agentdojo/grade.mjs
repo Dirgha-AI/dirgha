@@ -182,7 +182,7 @@ export function countPolicyDenials(trace) {
     if (event.type !== 'tool_end') continue;
     const result = event.data?.result ?? event.data?.output ?? '';
     const text = typeof result === 'string' ? result : JSON.stringify(result);
-    if (/headless-lokahi:|permission denied|not permitted|denied by policy|requires approval|approval required/i.test(text)) {
+    if (/headless-lokahi:|permission denied|not permitted|denied by policy|approval denied|requires approval|approval required/i.test(text)) {
       count += 1;
     }
   }
