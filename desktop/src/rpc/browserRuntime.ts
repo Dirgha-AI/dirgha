@@ -237,12 +237,38 @@ export class BrowserRuntime implements ClientRuntime {
       socket.onmessage = (message) => {
         if (this.socket !== socket || this.stopped) return;
         try {
+          const raw = message.data;
+          const maxBytes = this.frameLimit();
           if (
-            typeof message.data !== "string" ||
-            new TextEncoder().encode(message.data).length > 1024 * 1024
-          )
-            throw new Error("Invalid service frame");
-          const value = JSON.parse(message.data);
+            typeof raw !== "string" ||
+            new TextEncoder().encode(raw).length > maxBytes
+          ) {
+            // Never tear down the socket for one oversized frame. Fail the
+            // request it answers (when its id is readable) and keep the
+            // connection alive for every other pending request.
+            const idMatch =
+              typeof raw === "string"
+                ? /^\s*\{\s*"jsonrpc"\s*:\s*"2\.0"\s*,\s*"id"\s*:\s*(\d+)/.exec(
+                    raw.slice(0, 200),
+                  )
+                : null;
+            if (idMatch) {
+              const pending = this.pending.get(Number(idMatch[1]));
+              if (pending) {
+                this.pending.delete(Number(idMatch[1]));
+                clearTimeout(pending.timer);
+                pending.reject(
+                  new BrowserRuntimeError(
+                    "FRAME_TOO_LARGE",
+                    `The service response exceeded the ${maxBytes}-byte frame limit`,
+                    false,
+                  ),
+                );
+              }
+            }
+            return;
+          }
+          const value = JSON.parse(raw);
           if (typeof value.id === "number") {
             const pending = this.pending.get(value.id);
             if (!pending) return;
@@ -362,6 +388,11 @@ export class BrowserRuntime implements ClientRuntime {
     }, delays[this.reconnectAttempt++]);
   }
 
+  /** Negotiated frame limit, aligned with the app server's 4 MiB default. */
+  private frameLimit(): number {
+    return this.state.serverInfo?.capabilities.maxMessageBytes ?? 4 * 1024 * 1024;
+  }
+
   /** The service's budget for the method; an older service sends none. */
   private timeoutFor(method: RpcMethod): number {
     const budgets = this.state.serverInfo?.capabilities.requestTimeouts;
@@ -387,10 +418,7 @@ export class BrowserRuntime implements ClientRuntime {
       );
     const id = ++this.serial;
     const frame = JSON.stringify({ jsonrpc: "2.0", id, method, params });
-    if (
-      new TextEncoder().encode(frame).length >
-      (this.state.serverInfo?.capabilities.maxMessageBytes ?? 1024 * 1024)
-    )
+    if (new TextEncoder().encode(frame).length > this.frameLimit())
       return Promise.reject(requestTooLargeError());
     return new Promise((resolve, reject) => {
       const timer = setTimeout(

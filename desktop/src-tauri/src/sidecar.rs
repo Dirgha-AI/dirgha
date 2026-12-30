@@ -26,7 +26,7 @@ const RESPONSE_MARGIN: Duration = Duration::from_secs(5);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
 const SHUTDOWN_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const SHUTDOWN_EXIT_GRACE: Duration = Duration::from_secs(35);
-const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 
 type PendingResult = Result<Value, BridgeError>;
 
@@ -453,10 +453,15 @@ impl RpcBridge {
                     match reader.read_until(b'\n', &mut line) {
                         Ok(0) => break,
                         Ok(_) if line.len() > MAX_MESSAGE_BYTES => {
-                            bridge.mark_crashed(
-                                "App Server emitted a message above the size limit".into(),
+                            // One oversized notification must not brick the
+                            // whole bridge: drop the line and keep reading.
+                            let _ = bridge.app.emit(
+                                "deepcode://sidecar-log",
+                                format!(
+                                    "ignored App Server message above the {} byte limit",
+                                    MAX_MESSAGE_BYTES
+                                ),
                             );
-                            break;
                         }
                         Ok(_) if bridge.is_current_generation(generation) => {
                             bridge.handle_stdout_message(&line)

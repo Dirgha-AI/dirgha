@@ -15,7 +15,13 @@
 
 ### Fixed
 
-- **Token accounting on OpenAI-compatible endpoints that report usage on every
+- **Desktop bridge no longer crashes on a frame above 1 MiB.** The Tauri
+  sidecar reader marked any RPC line over 1 MiB as a crash and the browser
+  runtime closed the socket, so a long thread with a large tool result
+  bricked the session. Both sides now align on the negotiated 4 MiB
+  `maxMessageBytes`; an oversized frame fails only that request
+  (`FRAME_TOO_LARGE`) and the connection stays usable.
+- - **Token accounting on OpenAI-compatible endpoints that report usage on every
   streamed chunk** (StepFun, for one). The first chunk's partial counters
   (`completion_tokens: 0`) used to win, so every turn recorded zero output
   tokens. Usage is now merged across the stream and emitted once at the end.

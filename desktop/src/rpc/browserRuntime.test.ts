@@ -392,4 +392,57 @@ describe("BrowserRuntime connection and retry contract", () => {
       requests.filter((frame) => frame.method === "terminal/create"),
     ).toHaveLength(1);
   });
+  it("accepts a response above 1 MiB when the service negotiates 4 MiB", async () => {
+    const big = "x".repeat(1_500_000);
+    handle = (socket, frame) => {
+      if (frame.method === "initialize") {
+        socket.result(frame, {
+          ...handshake,
+          capabilities: {
+            ...handshake.capabilities,
+            maxMessageBytes: 4 * 1024 * 1024,
+          },
+        });
+      } else {
+        socket.result(frame, { blob: big });
+      }
+    };
+    await runtime.status();
+    const result = (await runtime.request("project/list", {})) as { blob: string };
+    expect(result.blob.length).toBe(big.length);
+  });
+
+  it("fails only the oversized request and keeps the socket alive", async () => {
+    const smallHandshake = {
+      ...handshake,
+      capabilities: { ...handshake.capabilities, maxMessageBytes: 1024 },
+    };
+    let listCalls = 0;
+    handle = (socket, frame) => {
+      if (frame.method === "initialize") {
+        socket.result(frame, smallHandshake);
+        return;
+      }
+      listCalls += 1;
+      if (listCalls === 1) {
+        const id = frame.id;
+        queueMicrotask(() =>
+          socket.onmessage?.({
+            data: JSON.stringify({ jsonrpc: "2.0", id, result: { blob: "x".repeat(5000) } }),
+          }),
+        );
+        return;
+      }
+      socket.result(frame, { projects: [] });
+    };
+    await runtime.status();
+    const first = runtime.request("project/list", {});
+    const rejected = expect(first).rejects.toMatchObject({ code: "FRAME_TOO_LARGE" });
+    await vi.advanceTimersByTimeAsync(1);
+    await rejected;
+    const second = runtime.request("project/list", {});
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(second).resolves.toEqual({ projects: [] });
+    expect(sockets).toHaveLength(1);
+  });
 });
