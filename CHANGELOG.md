@@ -4,6 +4,18 @@
 
 ### Added
 
+- **CI verifies every `dirgha.receipt/v1` produced by the test suite.**
+  When `DIRGHA_RECEIPT_RECORD_DIR` is set, `signReceipt` appends each emitted
+  canonical receipt to a per-process hash-chained JSONL log
+  (`dirgha.receipt-record/v1`: a `dirgha.receipt-chain-entry/v1` entry plus the
+  signer's raw Ed25519 public key). The `unit` job in `ci-fast.yml` and the
+  Linux leg of the `typescript` job in `ci-heavy.yml` run
+  `scripts/verify-test-receipts.mjs` right after the tests; it validates every
+  recorded receipt against `src/receipts/schema/dirgha.receipt.v1.schema.json`,
+  recomputes `payload_sha256`, verifies the Ed25519 signature under the
+  recorded key and replays the hash chain (`seq`, `prev_hash`, `entry_hash`).
+  Zero recorded receipts fails the gate. Tests:
+  `src/receipts/__tests__/record.test.ts`; docs: `docs/receipts.md`.
 - **Robotics: ROS 2 export checks, 27-DoF ACT policy contract and 100-step LeRobot chunks (SANC-491).** `dirgha robotics ros2-check --package <dir> [--expect-dof 27] [--json]` checks an exported ROS 2 / MoveIt 2 package: `package.xml` metadata and an `ament_` build tool dependency, `project()` and `ament_package()`, URDF joint limits with `lower < upper` and positive effort and velocity, duplicate joints, links and mimic targets, SRDF references against the URDF, controller joints, and enabled `joint_limits` bounds with no disabled velocity or effort limit; a missing URDF, SRDF, controller YAML or `joint_limits` block is a finding. `dirgha robotics policy-check --policy <id-or-path> [--expect-dof <n>] [--expect-horizon <n>] [--json]` validates a `dirgha.robot_policy/v1` contract without importing a backend and reports the SHA-256 of `policy.py` and `policy.json`. `data/robots/policies/dex_arm_01_act/policy.json` holds the DEX ARM 01 ACT contract (27-DoF joint positions, `observation.state` `[27]`, `observation.environment_state` `[7]`, 100-step chunks at 30 Hz, backend `lerobot`, checkpoint `checkpoints/act`). The sidecar raises the `chunk_horizon` cap from 64 to 128, the LeRobot adapter returns the full `[horizon, dof]` chunk via `predict_action_chunk` or a `select_action` loop, and the native receipt accepts `chunk_horizon` up to 128. `dirgha robotics` is registered in the subcommand manifest and `--help`; `docs/CLI-REFERENCE.md` is regenerated. `src/cli/subcommands/__tests__/robotics.test.ts` and `plugins/robotics-physical-ai/tests/test_dex_arm_01_policy.py` cover both checks, the cap and the refusal reasons; `docs/robotics.md` documents both commands.
 
 - **Integrations: InstaBox compute sandbox provider for heavy processing.**

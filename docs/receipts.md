@@ -449,6 +449,36 @@ still verified by `crates/dirgha-core/src/receipt.rs`; the legacy entry point
 reports `unsupported_format` for it rather than keeping a second
 implementation.
 
+## CI verification of test-emitted receipts
+
+CI verifies every `dirgha.receipt/v1` the Node test runs emit, in the same run
+that produced it. Setting `DIRGHA_RECEIPT_RECORD_DIR` makes `signReceipt`
+append each emitted receipt to a per-process JSONL log
+(`dirgha.receipt-record/v1`): a `dirgha.receipt-chain-entry/v1` entry chained
+to the previous receipt, plus the signer's raw Ed25519 public key. The `unit`
+job in `ci-fast.yml` and the Linux leg of the `typescript` job in
+`ci-heavy.yml` run `scripts/verify-test-receipts.mjs` right after the tests.
+It checks every recorded receipt:
+
+* against the published JSON Schema
+  (`src/receipts/schema/dirgha.receipt.v1.schema.json`);
+* by recomputing `payload_sha256` over JCS(payload);
+* by verifying the Ed25519 signature under the recorded public key;
+* by replaying the hash chain (`seq`, `prev_hash`, `entry_hash`).
+
+Zero recorded receipts fails the gate. Kind/payload binding is left to the
+verifier tests because several suites emit mislabelled receipts on purpose to
+prove the verifier rejects them. The recorder is a no-op when the variable is
+unset.
+
+Run the same check locally after `npm run build`:
+
+```bash
+DIRGHA_RECEIPT_RECORD_DIR=/tmp/dirgha-receipts \
+  npx vitest run --dir src --config vitest.offline.config.ts
+node scripts/verify-test-receipts.mjs --dir /tmp/dirgha-receipts --json
+```
+
 ## Conformance vectors
 
 `src/receipts/vectors/receipts-v1.json` contains frozen cross-format vectors:

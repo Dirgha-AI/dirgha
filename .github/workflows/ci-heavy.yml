@@ -111,7 +111,14 @@ jobs:
         if: runner.os == 'Linux'
         run: node scripts/run-eval-ci.mjs --suite governed-workflows
       - name: Offline unit, gateway and launcher tests
+        env:
+          # Record every emitted dirgha.receipt/v1 on Linux so the next step
+          # verifies the whole test run in this same job.
+          DIRGHA_RECEIPT_RECORD_DIR: ${{ runner.os == 'Linux' && format('{0}/dirgha-receipts', runner.temp) || '' }}
         run: npm test
+      - name: Verify recorded dirgha.receipt/v1 receipts (schema, Ed25519, chain)
+        if: runner.os == 'Linux'
+        run: node scripts/verify-test-receipts.mjs --dir "$RUNNER_TEMP/dirgha-receipts" --json
       - name: Upload test artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
