@@ -87,6 +87,13 @@ recipe pins `Qwen/Qwen2.5-0.5B-Instruct` (Apache-2.0) for a 24 GB card; any
 model with an allowlisted licence works by editing the recipe and the
 licence record.
 
+Verified on CPU (30 Dec 2026) against `hf-internal-testing/tiny-random-LlamaForCausalLM`
+with `torch 2.16.0+cpu`, `transformers 5.27.1`, `trl 1.21.0`, `peft 0.22.0`:
+the run completed with stamp `kiln-trl-1.21.0`, wrote a real PEFT adapter and
+evaluation metrics, and the receipt verified offline (`valid: true`). A GPU
+1–3B run on an approved GPU box has not been executed by the author of this
+change; that is the next verification step.
+
 ## What a kiln receipt proves — and what it does not
 
 A completed live run binds, offline-verifiably: recipe digest, derived GPU
