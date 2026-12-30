@@ -474,6 +474,13 @@
 
 ### Fixed
 
+- **Desktop command palette asks before trusting a folder.** Choosing
+  "Trust this folder" from the command palette called `project/update`
+  immediately, skipping the confirmation that names the access preset, the
+  project hooks the trust approves and the extensions it loads. It now opens the
+  same Trust folder dialog as the header action, so cancelling trusts nothing.
+  Tests: `desktop/src/App.test.tsx`.
+
 - **Desktop web host reports an unreachable local service as a typed
   connection error.** `BrowserRuntime.http` let a browser `fetch` rejection
   (`TypeError: Failed to fetch`, timeout) escape untyped, so a read request
