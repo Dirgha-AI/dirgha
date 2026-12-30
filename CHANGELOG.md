@@ -4,6 +4,19 @@
 
 ### Added
 
+- **PQC identity keys: ML-DSA did:key multicodecs behind a flag (fail-closed).**
+  `src/identity/did-key.ts` gains the FIPS 204 multicodecs ML-DSA-44 (`0x1211`)
+  and ML-DSA-65 (`0x1212`) with `encodeMlDsaDidKey`, `mlDsaPublicKeyMultibase`
+  and `decodeDidKey`, gated behind `DIRGHA_IDENTITY_PQC=1` or
+  `{ allowPqc: true }`. With the flag off an ML-DSA DID fails closed with
+  `pqc_disabled`; the Ed25519-only `decodeEd25519DidKey` and unknown
+  multicodecs (e.g. `0x1213`) keep failing closed with `unsupported_multicodec`
+  exactly as before. `resolveDidKeyDocument` resolves ML-DSA DIDs when the flag
+  is on. Docs: `docs/identity.md`. Tests:
+  `src/identity/__tests__/identity.test.ts` ("ML-DSA did:key multicodecs behind
+  the PQC flag").
+
+
 - **PQC: hybrid receipts — Ed25519 + ML-DSA signatures, both must verify.**
   `Receipt::seal_hybrid(body, ed_key, ml_key)` seals a receipt under
   `hybrid-ed25519-ml-dsa-44` or `hybrid-ed25519-ml-dsa-65`: `alg` names the pair
