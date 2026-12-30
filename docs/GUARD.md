@@ -856,3 +856,47 @@ surface yet (callers construct the broker in-process); the direct-spawn path
 only inside the sandbox or the durable runner; the Python sidecar
 (`app_server/_upstream/core/harness/sandbox.py`) has its own env handling and is
 not wired to this broker.
+
+## Auto-review classifier (observe by default)
+
+`src/safety/classifier.ts` classifies a proposed tool action, path or diff
+against the same Guard policy the gate enforces (`createGuard({ cwd })`).
+
+- `classifyAction(engine, { tool, target, action?, inputs?, diff?, mode? })`
+  returns `dirgha.classifier.result.v1`: `verdict` / `effect`
+  (`allow` | `ask` | `deny`), `rationale`, `ruleIds`, `policyVersion`,
+  `traceId`, `failClosed` and `errors`. Default mode is `observe`: the
+  verdict is advisory and this module never enforces it. `mode: "enforce"`
+  is reported on the result for callers that enforce.
+- Malformed input, an unknown tool, a non-allowlist tool, an unknown effect
+  or an engine error fail closed to `deny` with `failClosed: true`.
+- A diff classifies every changed path as a write and keeps the strictest
+  verdict across the set.
+- `combineWithModelAdvisory(result, { verdict, rationale })` lets a model
+  advisory escalate (allow -> ask/deny, ask -> deny) but never lower a
+  verdict. `unknown` and `error` advisories are treated as `deny`.
+- `importFindings(raw, { source, maxBytes?, maxFindings? })` imports
+  attributed SARIF 2.1.0 or JSON findings (`[]` or `{ findings: [] }`).
+  Input over `maxBytes` (default 2 MiB) is refused; malformed entries are
+  rejected individually and reported; every finding records the SHA-256 of
+  the imported bytes (`sourceDigest`) and a stable fingerprint id.
+- `applyFindingTransition(findings, { id, to, actor, reason, now? })`
+  moves a finding between `open`, `acknowledged`, `dismissed` and
+  `resolved`. Every transition needs an actor and a reason and is appended
+  to the finding history; the original array and the source fields are never
+  mutated.
+
+CLI:
+
+- `dirgha policy classify --tool=<name> --target=<path|command|url>
+  [--action=<a>] [--input=<json>] [--diff=<file|json>]
+  [--mode=observe|enforce] [--json]`
+- `dirgha policy findings import <file> --source=<id> [--json]`
+- `dirgha policy findings list [--state=<state>] [--source=<id>] [--json]`
+- `dirgha policy findings triage <id> --to=<state> --actor=<who>
+  --reason=<why> [--json]`
+
+The triage store lives at `.dirgha/findings/triage.json` in the project.
+Honest limits: the classifier is deterministic and observe-only in this
+slice; it does not call a model, does not auto-approve anything and does not
+post findings to a remote reviewer.

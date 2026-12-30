@@ -381,7 +381,9 @@ describe("dirgha run headless contract", () => {
     }
 
     const maxed = await runAndCapture({
-      provider: new MockProvider([{ type: "text", content: "one turn" }]),
+      provider: new MockProvider([
+        { type: "tool_use", name: "fs_ls", input: { path: "." } },
+      ]),
       outputFormat: "json",
       maxTurns: 1,
     });
@@ -393,6 +395,19 @@ describe("dirgha run headless contract", () => {
       error: { code: "MAX_TURNS" },
     });
     expect(validateRunResultDocument(maxDoc).ok).toBe(true);
+
+    // A final answer on the last allowed turn is a completed run.
+    const answered = await runAndCapture({
+      provider: new MockProvider([{ type: "text", content: "final answer" }]),
+      outputFormat: "json",
+      maxTurns: 1,
+    });
+    expect(answered.code).toBe(RUN_EXIT_OK);
+    expect(JSON.parse(answered.out)).toMatchObject({
+      ok: true,
+      status: "ok",
+      text: "final answer",
+    });
   });
 
   it("fails closed on session_start hook failure (exit 4) and emits valid stream", async () => {

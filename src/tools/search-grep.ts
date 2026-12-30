@@ -6,7 +6,7 @@
 
 import { spawn } from "node:child_process";
 import { readFile, readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Tool } from "./registry.js";
 import type { ToolResult } from "../kernel/types.js";
 import { isValidCwdPath } from "../utils/fs.js";
@@ -55,11 +55,13 @@ export const searchGrepTool: Tool = {
     if (!check.valid) return { content: check.error, isError: true };
     const root = check.resolved;
     const limit = input.resultLimit ?? DEFAULT_LIMIT;
+    const info = await stat(root).catch(() => undefined);
+    const isFile = info?.isFile() === true;
 
-    const rg = await runRipgrep(input, root, limit);
+    const rg = await runRipgrep(input, root, limit, isFile);
     if (rg) return rg;
 
-    return nodeScan(input, root, limit);
+    return nodeScan(input, root, limit, isFile);
   },
 };
 
@@ -67,6 +69,7 @@ async function runRipgrep(
   input: Input,
   root: string,
   limit: number,
+  isFile: boolean,
 ): Promise<
   | ToolResult<{
       matches: number;
@@ -86,17 +89,24 @@ async function runRipgrep(
   if (input.filePattern) args.push("--glob", input.filePattern);
   args.push("--", input.pattern, root);
 
-  const child = spawn("rg", args, {
-    cwd: root,
-    env: safeEnvironment(),
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  let child: ReturnType<typeof spawn>;
+  try {
+    // `rg` needs a directory as its working directory; a file path in
+    // `root` must be searched from its parent directory.
+    child = spawn("rg", args, {
+      cwd: isFile ? dirname(root) : root,
+      env: safeEnvironment(),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch {
+    return undefined;
+  }
   const out: string[] = [];
   const errChunks: Buffer[] = [];
-  child.stdout.on("data", (buf: Buffer) => {
+  child.stdout?.on("data", (buf: Buffer) => {
     out.push(buf.toString("utf8"));
   });
-  child.stderr.on("data", (buf: Buffer) => {
+  child.stderr?.on("data", (buf: Buffer) => {
     errChunks.push(buf);
   });
 
@@ -127,6 +137,7 @@ async function nodeScan(
   input: Input,
   root: string,
   limit: number,
+  isFile: boolean,
 ): Promise<
   ToolResult<{
     matches: number;
@@ -145,6 +156,21 @@ async function nodeScan(
   const matches: string[] = [];
   let truncated = false;
 
+  async function scanFile(abs: string): Promise<void> {
+    const text = await readFile(abs, "utf8").catch(() => "");
+    const lines = text.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      regex.lastIndex = 0; // reset state between tests — global-flag RegExp retains lastIndex
+      if (regex.test(lines[i])) {
+        matches.push(`${abs}:${i + 1}:${lines[i]}`);
+        if (matches.length >= limit) {
+          truncated = true;
+          return;
+        }
+      }
+    }
+  }
+
   async function walk(dir: string): Promise<void> {
     if (matches.length >= limit) {
       truncated = true;
@@ -159,23 +185,17 @@ async function nodeScan(
       if (!info) continue;
       if (info.isDirectory()) await walk(abs);
       else if (info.isFile() && info.size < 512 * 1024) {
-        const text = await readFile(abs, "utf8").catch(() => "");
-        const lines = text.split("\n");
-        for (let i = 0; i < lines.length; i++) {
-          regex.lastIndex = 0; // reset state between tests — global-flag RegExp retains lastIndex
-          if (regex.test(lines[i])) {
-            matches.push(`${abs}:${i + 1}:${lines[i]}`);
-            if (matches.length >= limit) {
-              truncated = true;
-              return;
-            }
-          }
+        await scanFile(abs);
+        if (matches.length >= limit) {
+          truncated = true;
+          return;
         }
       }
     }
   }
 
-  await walk(root);
+  if (isFile) await scanFile(root);
+  else await walk(root);
   return {
     content: matches.length > 0 ? matches.join("\n") : "(no matches)",
     data: { matches: matches.length, truncated, engine: "node" },

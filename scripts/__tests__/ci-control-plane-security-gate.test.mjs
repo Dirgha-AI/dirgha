@@ -31,6 +31,8 @@ const TEST_SECURITY_SUITES = [
   "siem-export.test.ts",
   "retention-purge.test.ts",
   "loopback-enforcement.test.ts",
+  "kms-rotation.test.ts",
+  "passkey-login.test.ts",
 ];
 
 /** Every security-critical suite that must stay gated, across all jobs. */

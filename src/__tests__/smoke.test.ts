@@ -67,7 +67,7 @@ describe("v2 integration smoke", () => {
 
     await mock.close();
 
-    expect(result.stopReason).toBe("max_turns");
+    expect(result.stopReason).toBe("end_turn");
     expect(result.usage.inputTokens).toBe(3);
     expect(result.usage.outputTokens).toBe(2);
     const last = result.messages[result.messages.length - 1];

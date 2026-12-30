@@ -229,6 +229,24 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+      - name: Resolve the tested base for offline source verification
+        # The PR checkout is a depth-one merge ref and has no origin/main.
+        # Do not invent a base override: fetch real history, derive ancestry
+        # with Git, and keep the existing source/digest checks fail-closed.
+        working-directory: ${{ github.workspace }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            test "$BASE_REF" = "main"
+          else
+            test "$EVENT_NAME" = "push"
+          fi
+          test "$(git rev-parse --is-shallow-repository)" = "true"
+          git fetch --no-tags --unshallow origin +refs/heads/main:refs/remotes/origin/main
+          test "$(git rev-parse --is-shallow-repository)" = "false"
+          git cat-file -e "$(git merge-base HEAD origin/main)^{commit}"
       - name: Use npm 11 (the lock file is written by npm 11)
         run: npm install -g npm@11
       - name: Install dependencies
@@ -237,12 +255,12 @@ jobs:
         run: npm --prefix "${{ github.workspace }}" run protocol:check
       - name: Typecheck
         run: npm run typecheck
+      - name: Build the ordinary web bundle before the offline tests
+        run: npm run build:web
       - name: Test
         run: npm test
       - name: Memory budget gate logic
         run: npm run test:memory-gate
-      - name: Build (web)
-        run: npm run build:web
       - name: Bundle budget gate
         run: node scripts/check-bundle-budget.mjs check
 

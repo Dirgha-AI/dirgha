@@ -628,6 +628,7 @@ export async function runHeadless(
       toolExecutor: executor,
       events,
       autoApprove: isAutoApprove(mode),
+      ...(session !== undefined ? { session } : {}),
       ...(hooks !== undefined ? { hooks } : {}),
       ...(Object.keys(loopGuard).length > 0 ? { loopGuard } : {}),
     });
