@@ -64,8 +64,8 @@ Enforcement points, all of them existing paths rather than new endpoints:
 - `GET /api/v1/billing/status`, `GET /api/v1/chat/quota` and the health routes
   are exempt: a customer being refused must be able to read why, and an operator
   probe must not spend the allowance it measures.
-- Automation run admission: the manual trigger and the webhook hook refuse with
-  `429` before queueing anything. The scheduler skips a due occurrence whose
+- Automation run admission: the manual trigger, the webhook hook and connector
+  event triggers refuse with `429` before queueing anything. The scheduler skips a due occurrence whose
   workspace is over its allowance, advances the schedule so it does not retry
   the same occurrence every tick, and counts the skip. Relay legs and timers are
   continuations of already-admitted work and are not refused mid-flight.
