@@ -15,6 +15,15 @@
 
 ### Added
 
+- **Parity ledger: direct tests for the receipts trust store, Identity did:key and package release/deploy assets (D-RCPT-010, D-IDN-003, D-PKG-007, D-PKG-014).**
+  `src/receipts/__tests__/trust-store.test.ts` covers strict RFC 3339 clock
+  parsing, key validity/revocation precedence, resolver helpers, document
+  validation codes and add/revoke round-trips.
+  `src/identity/__tests__/did-key.test.ts` covers the Ed25519 did:key vector,
+  multibase normalization, DID-document resolution and every rejection path.
+  `src/__tests__/package-release-assets.test.ts` verifies the desktop release
+  workflow (three OS targets, signing/notarization, draft release, updater
+  manifest) and the Docker/Compose/Helm/cloud deploy assets.
 - **Parity ledger: direct tests for the Identity trust store and control-plane shared-projects modules (D-IDN-006, D-CP-038).**
   `src/identity/__tests__/trust-store.test.ts` covers add/lookup/find-by-DID,
   rotation and revocation chains, verification resolution windows, 0600 save/load, v1-compatible export and validation error codes.
