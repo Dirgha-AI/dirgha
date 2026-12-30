@@ -12,8 +12,8 @@ credentialed macOS/Windows/Linux runner.
 | --- | --- |
 | Product name | `Dirgha` |
 | Identifier | `ai.dirgha.desktop` |
-| Version | `2.2.9` (aligned in `desktop/package.json`, `desktop/package-lock.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/Cargo.lock`) |
-| Release tag | `desktop-v2.2.9` (production signed), `desktop-preview-v2.2.9` (unsigned preview with signed manifest) |
+| Version | `2.2.10` (aligned in `desktop/package.json`, `desktop/package-lock.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/Cargo.lock`) |
+| Release tag | `desktop-v2.2.10` (production signed), `desktop-preview-v2.2.10` (unsigned preview with signed manifest) |
 | Bundle targets | macOS `dmg` + `app`, Linux `appimage`, Windows `nsis` |
 | Icons | `desktop/src-tauri/icons/` (`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.icns`, `icon.ico`, `icon.png`) |
 
@@ -36,7 +36,7 @@ node scripts/desktop-release-dry-run.mjs --require-secrets
 
 # 3. Packaging config + version checks individually.
 node desktop/scripts/check-version.mjs
-node desktop/scripts/check-version.mjs --tag desktop-v2.2.9
+node desktop/scripts/check-version.mjs --tag desktop-v2.2.10
 node desktop/scripts/check-tauri-config.mjs
 # With a generated release overlay (pubkey + endpoint):
 node desktop/scripts/check-tauri-config.mjs --config /path/to/updater.json --require-updater
@@ -121,9 +121,9 @@ prints which signing secrets are absent so the gap is explicit.
 
 ## Unsigned preview release (`desktop-preview-v*`)
 
-Preview builds are a separate, explicit tag prefix: `desktop-preview-v2.2.9`
+Preview builds are a separate, explicit tag prefix: `desktop-preview-v2.2.10`
 (or a manual `workflow_dispatch` with `preview: true` and
-`tag: desktop-preview-v2.2.9`). The production `desktop-v*` path is unchanged
+`tag: desktop-preview-v2.2.10`). The production `desktop-v*` path is unchanged
 and still fails closed without every platform certificate.
 
 `desktop/scripts/validate-release-environment.py --platform <macos|windows|linux> --preview`
@@ -159,7 +159,7 @@ prints what stays unsigned:
   `No suitable fusermount binary found on the $PATH` or
   `Cannot mount AppImage, please check your FUSE setup.` Install the FUSE 2
   package, or run the AppImage without mounting it:
-  `./Dirgha_2.2.9_amd64.AppImage --appimage-extract-and-run`. The app-server
+  `./Dirgha_2.2.10_amd64.AppImage --appimage-extract-and-run`. The app-server
   state lives in the per-user data directory
   (`${XDG_DATA_HOME:-~/.local/share}/ai.dirgha.desktop/state`), so it persists
   across launches in both modes.
@@ -214,7 +214,7 @@ expected to fail or warn on preview builds.
 
 Proven on the 2-core Linux host (offline, no Rust/Tauri build):
 
-- Version metadata alignment at `2.2.9` across package, Tauri, Cargo and lock
+- Version metadata alignment at `2.2.10` across package, Tauri, Cargo and lock
   files.
 - `check-tauri-config.mjs` accepts the checked-in config, rejects a missing
   release updater overlay, and rejects an insecure `http://` endpoint.

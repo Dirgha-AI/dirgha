@@ -8,7 +8,7 @@
 > audit opinion, or compliance claim of any kind.
 >
 > **Scope note.** This pack describes the repository at the current release
-> (`CHANGELOG.md`: `2.2.9`, 2026-12-27) and the documented surfaces in
+> (`CHANGELOG.md`: `2.2.10`, 2026-12-30) and the documented surfaces in
 > `docs/ARCHITECTURE.md`. Deployment-specific facts (region, sub-processors
 > enabled, retention choices) are chosen by the operator and are covered in
 > `docs/privacy/DATA-RESIDENCY.md` and `docs/deploy/env.md`.
@@ -47,7 +47,7 @@ Boundaries that are explicitly **not** provided (stated, not implied away):
 - **Desktop contract (contained).** The desktop contract is
   `protocol/app-server.schema.json` in-tree, and
   `desktop/src/generated/app-server.ts` is generated from it. At the measured
-  inventory (2026-12-27), 137 methods are declared, 95 are called by the
+  inventory (2026-12-30), 137 methods are declared, 95 are called by the
   desktop, 107 are implemented in the app-server, and 0 are delegated to the
   upstream dispatcher; unimplemented panels must fail honestly, not fabricate
   data. (`docs/ARCHITECTURE.md` "Desktop contract"; `docs/PROTOCOL.md`;

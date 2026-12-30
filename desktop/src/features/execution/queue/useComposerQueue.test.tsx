@@ -216,6 +216,51 @@ describe("composer queue", () => {
     await waitFor(() => expect(queue.result.current.items).toHaveLength(0));
   });
 
+  it("delivers a message queued while the Session is idle as soon as it can send", async () => {
+    const send = vi.fn<Send>(async () => "started");
+    const queue = renderQueue(props({ runningTurnId: null, busy: true, send }));
+
+    act(() => {
+      expect(queue.result.current.enqueue("queued while the last Turn finished")).toBe(true);
+    });
+    expect(send).not.toHaveBeenCalled();
+
+    queue.set(props({ runningTurnId: null, busy: false, send }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledWith(
+      "queued while the last Turn finished",
+      [],
+      expect.stringMatching(/^desktop-/),
+    );
+    await waitFor(() => expect(queue.result.current.items).toHaveLength(0));
+  });
+
+  it("does not auto-send a restored message when a newer one is queued", async () => {
+    writeQueued("thread-a", [
+      {
+        id: "q-restored",
+        text: "restored later",
+        skillIds: [],
+        messageId: "desktop-restored",
+        status: "queued",
+        error: null,
+        createdAt: "2026-12-20T00:00:00Z",
+      },
+    ]);
+    const send = vi.fn<Send>(async () => "started");
+    const queue = renderQueue(props({ runningTurnId: null, send }));
+
+    act(() => {
+      queue.result.current.enqueue("a new message");
+    });
+    await Promise.resolve();
+    expect(send).not.toHaveBeenCalled();
+    expect(queue.result.current.items.map((item) => item.text)).toEqual([
+      "restored later",
+      "a new message",
+    ]);
+  });
+
   it("keeps each Session's queue separate", () => {
     const queue = renderQueue(
       props({ threadId: "thread-a", runningTurnId: "turn-1" }),

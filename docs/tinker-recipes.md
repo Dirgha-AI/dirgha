@@ -3,10 +3,11 @@
 <!-- evidence: src/tinker/__tests__/tinker-recipe-runner.test.ts -->
 
 Tinker Lab (`src/tinker/`) is the recipe + routing + receipt layer for
-fine-tuning runs. It does not train anything itself, it does not ship a
-trainer, and in this milestone it cannot spend money: the only training
-provider is an offline fake whose artifacts are stamped
-`synthetic-fake-provider`.
+fine-tuning runs. Two training providers sit behind the same port: the
+offline `FakeTrainingProvider` (artifacts stamped `synthetic-fake-provider`)
+for tests and dry runs, and the live `KilnTrainingProvider`
+(`kiln-provider.ts`, documented in [kiln.md](kiln.md)) which drives TRL
+`SFTTrainer` on one box and stamps artifacts `kiln-trl-<trl-version>`.
 
 ## What a recipe is
 
@@ -49,14 +50,17 @@ and the Ed25519 signature checked against the signer's public key. A
 tampered body fails by hash; a body re-hashed without the signing key
 fails by signature.
 
-What a receipt does **not** prove in this milestone:
+What a receipt does **not** prove:
 
-- **No quality claim.** The eval metrics and step losses come from the
-  fake provider. They demonstrate the receipt shape, not model quality.
-  A fake run's receipt says so in the stamp, and verification refuses any
-  artifact without the `synthetic-fake-provider` stamp (or naming a
-  provider other than the fake one), even if re-hashed and re-signed.
-- **No training happened.** No trainer ships or is installed here.
+- **No quality claim.** Eval metrics and step losses demonstrate the
+  receipt shape, not model quality; sealed evaluation is a separate gate.
+  A fake run's receipt says so in the stamp (`synthetic-fake-provider`), a
+  live kiln run's stamp names the trainer (`kiln-trl-<trl-version>`), and
+  verification refuses a mismatched stamp/provider pair (fake stamp with a
+  non-fake provider, live stamp with a non-kiln provider, or any other
+  stamp), even if re-hashed and re-signed.
+- **A fake run trained nothing.** `FakeTrainingProvider` is deterministic
+  and offline; only `KilnTrainingProvider` runs a trainer.
 
 ## How a recipe becomes a job
 
@@ -75,7 +79,7 @@ shown as a range and labelled an estimate — never a measurement. If the
 high estimate exceeds the recipe's max spend, the run refuses with
 `spend_cap` before any provider call.
 
-## The provider port (RunPod / Modal / HF later)
+## The provider port
 
 Training capacity sits behind one port, `TrainingProvider` in
 `src/tinker/fake-provider.ts`:
@@ -88,20 +92,28 @@ interface TrainingProvider {
 }
 ```
 
-A live implementation for a GPU provider (RunPod, Modal, Hugging Face, …)
-would run a maintained training framework — Unsloth, Axolotl or TRL —
-behind this port and return a training log, eval results and an artifact
-digest in the same shape. That wiring is a later milestone gated on a
-live-spend decision; nothing in M1 constructs a live provider, and the
-runner fails closed on any result that is not stamped by the fake
-provider.
+Two implementations exist:
+
+- `FakeTrainingProvider` (`fake-provider.ts`) — deterministic, offline; the
+  default for tests and dry runs.
+- `KilnTrainingProvider` (`kiln-provider.ts`) — the live adapter. It
+  requires a licence record (`dirgha.kiln-licences.v1`), checks the dataset
+  file's sha256 against the recipe's `datasetDigest`, spawns the vendored
+  TRL SFTTrainer (`kiln/train_sft.py`) as a child process, and returns a
+  live-stamped (`kiln-trl-<trl-version>`) result whose artifact digest binds
+  every output file. See [kiln.md](kiln.md) for the CLI and the smoke.
+
+The runner refuses a fake stamp from a live provider and a live stamp from
+the fake provider, and applies the licence gate before admission whenever
+the provider is live.
 
 ## Build vs integrate note
 
-Per `POLICY.md`: no trainer is built (Unsloth/Axolotl/TRL exist and stay
-provider-side), no validation library is added (the dependency set is
-curated and no install was approved; the closed-allowlist validators
-follow the existing `src/gpu/job-spec.ts` pattern), and the receipt reuses
-the existing JCS/SHA-256/Ed25519 primitives in `src/safety/lokahi-crypto.ts`
-plus the GPU admission gate and cost rounding in `src/gpu/`. No new
-dependency, so no new NOTICE entry.
+Per `POLICY.md`: no trainer is built (TRL, Unsloth and Axolotl exist and
+stay provider-side — the Python trainer script is a thin caller of TRL),
+no validation library is added (the closed-allowlist validators follow the
+existing `src/gpu/job-spec.ts` pattern), and the receipt reuses the existing
+JCS/SHA-256/Ed25519 primitives in `src/safety/lokahi-crypto.ts` plus the GPU
+admission gate and cost rounding in `src/gpu/`. The Node dependency set is
+unchanged; the trainer's Python dependencies are optional and only needed
+for a live GPU run.

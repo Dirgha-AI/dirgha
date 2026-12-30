@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentEvent } from "../kernel/types.js";
 import type { Provider, StreamRequest } from "./iface.js";
+import { ProviderError } from "./iface.js";
 import { streamChatCompletions } from "./openai-compat.js";
 
 /** Configuration entry loaded from ~/.dirgha/providers.json */
@@ -11,6 +12,7 @@ export interface CustomProviderEntry {
   label: string;
   baseUrl: string;
   apiKey?: string;
+  defaultModel?: string;
   models?: string[];
   supportsTools?: boolean;
   supportsThinking?: boolean;
@@ -39,7 +41,17 @@ export class CustomProvider implements Provider {
   async *stream(req: StreamRequest): AsyncIterable<AgentEvent> {
     // Escape regex metacharacters in the provider id to avoid injection
     const escapedId = this.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const model = req.model.replace(new RegExp(`^${escapedId}/`), "");
+    const stripped = req.model.replace(new RegExp(`^${escapedId}/`), "");
+    const model =
+      stripped === this.id || stripped.length === 0
+        ? (this.entry.defaultModel ?? "")
+        : stripped;
+    if (!model) {
+      throw new ProviderError(
+        `no model for custom provider "${this.id}": use ${this.id}/<model> or set CUSTOM_MODEL`,
+        this.id,
+      );
+    }
 
     // Build a safe environment variable name (replace non-alphanumeric with underscore)
     const safeId = this.entry.id.toUpperCase().replace(/[^A-Z0-9]/g, '_');

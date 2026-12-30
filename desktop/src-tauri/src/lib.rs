@@ -395,8 +395,19 @@ fn merge_windows_browser_args(
     })
 }
 
+/// Installs the process-wide rustls crypto provider once.
+///
+/// tauri-plugin-updater enables reqwest's `rustls-no-provider` feature, so
+/// reqwest 0.13 panics in `Client::builder().build()` unless a default provider
+/// is already installed. Every reqwest client here (local-model probes and the
+/// updater) runs after this call.
+fn install_rustls_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    install_rustls_crypto_provider();
     #[cfg(target_os = "linux")]
     apply_linux_memory_env_defaults();
 
@@ -527,6 +538,13 @@ mod tests {
         for (key, _) in linux_memory_env_defaults(true, 54) {
             assert!(!key.starts_with("WEBKIT_"), "unexpected WebKit override: {key}");
         }
+    }
+
+    #[test]
+    fn reqwest_client_builds_after_the_rustls_provider_is_installed() {
+        install_rustls_crypto_provider();
+        let client = reqwest::Client::builder().build();
+        assert!(client.is_ok(), "reqwest client must build: {client:?}");
     }
 
     #[test]

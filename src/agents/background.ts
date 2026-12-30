@@ -61,6 +61,27 @@ export interface BackgroundRunInput {
   knownTools: Iterable<string>;
 }
 
+export interface BackgroundRunResumeEvent {
+  seq: number;
+  type: string;
+  at: number;
+  state?: string;
+  lastLine?: string;
+  usage?: AgentTokenUsage;
+  sessionId?: string;
+}
+
+/** Prior checkpoint handed to a runner when a durable job resumes. */
+export interface BackgroundRunResume {
+  attempt: number;
+  fromSeq: number;
+  previousLastLine: string;
+  previousUsage: AgentTokenUsage;
+  events: BackgroundRunResumeEvent[];
+  sessionId?: string;
+  outputTail?: string;
+}
+
 export interface BackgroundRunRequest {
   definition: CustomAgentDefinition;
   task: string;
@@ -68,6 +89,7 @@ export interface BackgroundRunRequest {
   toolAllowlist: string[];
   cwd: string;
   model?: string;
+  resume?: BackgroundRunResume;
 }
 
 export interface BackgroundRunUpdate {

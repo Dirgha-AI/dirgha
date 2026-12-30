@@ -12,9 +12,9 @@
  * so the same document always derives the same digest and the same rerun
  * targets the same artifact digest.
  *
- * No trainer ships in this milestone. Unsloth, Axolotl and TRL are the
- * maintained training frameworks a live provider would run behind the
- * `TrainingProvider` port; the recipe only names parameters as data.
+ * The recipe only names parameters as data. The live provider
+ * (`kiln-provider.ts`) runs TRL behind the `TrainingProvider` port; Unsloth
+ * and Axolotl remain other maintained frameworks the same port can carry.
  *
  * Licensed under the Apache License, Version 2.0.
  */

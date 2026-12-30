@@ -108,6 +108,15 @@ const VALUE_FLAGS = new Set<string>([
   "overlap",
   "missed",
   "max-retries",
+
+  // dirgha pr route/train: changed files, author, owner map, rules and plan.
+  "files",
+  "author",
+  "owners",
+  "rules",
+
+  // dirgha work submit: optional explicit PR URL evidence.
+  "pr-url",
   // dirgha robot: dataset/episode input, the sidecar interpreter, a named task
   // and the licence-checked model registry.
   "dataset",
@@ -360,6 +369,21 @@ const VALUE_FLAGS = new Set<string>([
   "board",
   "worker",
   "workflow",
+  // dirgha kiln: recipe/offer/harness inputs, licence record and live trainer.
+  "recipe",
+  "offer",
+  "partner-id",
+  "partner-public-key",
+  "harness-run",
+  "price-ceiling",
+  "licences",
+  "output-dir",
+  "trainer-script",
+  "receipt-out",
+  "provider-id",
+  "price",
+  "terms-url",
+  "region",
 ]);
 /**
  * Single-letter flags callers read as strings (-m model, -t temperature,
