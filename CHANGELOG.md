@@ -6,6 +6,11 @@
   `--dry-run` (without writing), `--include-tests`, secret-path skipping and
   the fail-closed error path.
 
+- **Parity ledger: direct tests for the Spend Authority key file (D-SPND-002).**
+  `src/spend/__tests__/keyfile.test.ts` imports the key-file module directly
+  and covers key creation, 0600 load-or-create, public-key derivation,
+  malformed key files and offline public-key reading.
+
 ## [Unreleased]
 
 ### Added
