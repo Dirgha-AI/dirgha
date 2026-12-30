@@ -1,5 +1,11 @@
 # Changelog
 
+- **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
+  `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
+  directly and covers help, JSON and human summaries, `--out` writing,
+  `--dry-run` (without writing), `--include-tests`, secret-path skipping and
+  the fail-closed error path.
+
 - **Parity ledger: direct tests for the Spend Authority key file (D-SPND-002).**
   `src/spend/__tests__/keyfile.test.ts` imports the key-file module directly
   and covers key creation, 0600 load-or-create, public-key derivation,
