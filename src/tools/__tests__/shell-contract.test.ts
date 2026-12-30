@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -116,4 +116,41 @@ describe("shell semantic exit codes", () => {
       }
     },
   );
+});
+
+describe("shell cwd resolution", () => {
+  it.skipIf(process.platform === "win32")(
+    "resolves a relative cwd against the workspace instead of rejecting it",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "dirgha-shell-cwd-"));
+      try {
+        writeFileSync(join(dir, "hello.txt"), "hello-relative\n", "utf8");
+        mkdirSync(join(dir, "sub"));
+        writeFileSync(join(dir, "sub", "hello.txt"), "hello-relative\n", "utf8");
+        const dot = await shellTool.execute(
+          { command: "cat hello.txt", cwd: "." },
+          ctx(dir),
+        );
+        expect(dot.isError).toBe(false);
+        expect(dot.content).toContain("hello-relative");
+        const nested = await shellTool.execute(
+          { command: "cat hello.txt", cwd: "sub" },
+          ctx(dir),
+        );
+        expect(nested.isError).toBe(false);
+        expect(nested.content).toContain("hello-relative");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("still rejects a cwd that leaves the workspace", async () => {
+    const result = await shellTool.execute(
+      { command: "echo nope", cwd: ".." },
+      ctx(process.cwd()),
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("cwd escapes workspace");
+  });
 });

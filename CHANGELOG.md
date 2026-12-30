@@ -32,6 +32,16 @@
   fork unit tests (21 passed, incl. ACVP FIPS 203 ML-KEM-768 keyGen KAT).
 
 
+
+- **Parity ledger: direct tests for the receipts trust store, Identity did:key and package release/deploy assets (D-RCPT-010, D-IDN-003, D-PKG-007, D-PKG-014).**
+  `src/receipts/__tests__/trust-store.test.ts` covers strict RFC 3339 clock
+  parsing, key validity/revocation precedence, resolver helpers, document
+  validation codes and add/revoke round-trips.
+  `src/identity/__tests__/did-key.test.ts` covers the Ed25519 did:key vector,
+  multibase normalization, DID-document resolution and every rejection path.
+  `src/__tests__/package-release-assets.test.ts` verifies the desktop release
+  workflow (three OS targets, signing/notarization, draft release, updater
+  manifest) and the Docker/Compose/Helm/cloud deploy assets.
 - **Parity ledger: direct tests for the Identity trust store and control-plane shared-projects modules (D-IDN-006, D-CP-038).**
   `src/identity/__tests__/trust-store.test.ts` covers add/lookup/find-by-DID,
   rotation and revocation chains, verification resolution windows, 0600 save/load, v1-compatible export and validation error codes.
@@ -653,6 +663,14 @@
   `app_server/test_savvy.py`, `desktop/src/features/computer/ComputerUseSetup.test.tsx`.
 
 ### Fixed
+
+- **TUI prompt placeholder stays readable under the block cursor (SANC-607
+  C2).** `ink-text-input` painted the inverse cursor over the placeholder's
+  first glyph, rendering "Ask dirgha anything…" as "sk dirgha anything…". The
+  build patch now renders the cursor block before the full placeholder. The
+  strict `ask`/`run` flag validation (SANC-607 C1) already landed on main in
+  #592; no further CLI flag change was needed. Tests:
+  `src/tui/ink/__tests__/patch-ink-text-input.test.ts`.
 
 - **Desktop command palette asks before trusting a folder.** Choosing
   "Trust this folder" from the command palette called `project/update`
