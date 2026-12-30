@@ -1,6 +1,6 @@
 # Native work items (`dirgha work`)
 
-<!-- evidence: src/work/__tests__/linear-like.test.ts src/cli/subcommands/__tests__/work-linear.test.ts -->
+<!-- evidence: src/work/__tests__/linear-like.test.ts src/work/__tests__/jira-provider.test.ts src/cli/subcommands/__tests__/work-linear.test.ts src/cli/subcommands/__tests__/work-jira.test.ts -->
 
 Dirgha's work layer is a local-first, Linear-like tracker that lives in the
 repository under `.dirgha/work/`. It needs no external service and adds no
@@ -61,6 +61,52 @@ dirgha work close local-1 --message "shipped"
 ```
 
 `start`, `link` and `agent` are dry-run by default; pass `--apply` to write.
+
+## Jira issue provider
+
+The `jira` provider synchronizes work items through Jira Cloud REST v3 using
+Basic authentication (account email + API token). It implements the neutral
+`WorkItemProvider` contract: list, get, create, update, status transition and
+comment. Jira issue keys remain stable externally and are represented as
+`jira:<KEY>` inside Dirgha, for example `jira:ENG-42`.
+
+```bash
+export DIRGHA_JIRA_BASE_URL="https://example.atlassian.net"
+export DIRGHA_JIRA_EMAIL="agent@example.com"
+export DIRGHA_JIRA_API_TOKEN="<api-token>"
+export DIRGHA_JIRA_PROJECT="ENG"  # optional default project key
+
+dirgha work list --provider jira --project ENG --label integration
+dirgha work list --provider jira --dry-run --json  # no credentials or request needed
+dirgha work show jira:ENG-42
+dirgha work new --provider jira --project ENG --title "Fix issue sync" \
+  --description "Acceptance criteria:\n- [ ] REST tests pass" --priority 2
+dirgha work update jira:ENG-42 --status in_review --message "PR opened"
+dirgha work comment jira:ENG-42 --message "Verification complete"
+```
+
+`JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN` are accepted as aliases.
+`--base-url` and `--email` override the URL and account for one invocation;
+the API token is read only from the environment and is never printed by
+`work providers`. Jira connections use Dirgha's SSRF-protected `safeFetch`
+path when not using an injected test transport.
+
+Jira descriptions are converted between Atlassian Document Format and plain
+text; text is retained but rich-text styling is not round-tripped. Jira status
+categories map to the neutral workflow, with recognizable triage, backlog,
+review and canceled names preserved. Status changes use the issue's available
+workflow transitions and fail with the available names if no transition fits.
+Projects are Jira project keys (numeric project ids are also accepted).
+Assignees are Jira account ids. New issues use the `Task` issue type; parent/subtask
+creation is not silently approximated. Raw JQL is available on the provider's `list`
+method. The CLI caps Jira list requests at 500 issues; use a smaller `--limit`
+or a more selective filter when needed. Jira base URLs must use HTTPS.
+
+Cycle, estimate, repository, project/team move and parent assignment
+mutations are currently rejected explicitly rather than silently ignored.
+Local projects, cycles and saved views do not become Jira objects. Other
+provider-neutral issue → PR commands, including `start`, `link`, `submit` and
+`close`, use the same Jira update/comment adapter.
 
 ## Agent loop and the Linear Agent bridge
 

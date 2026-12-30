@@ -211,7 +211,7 @@ describe('dirgha work CLI', () => {
       const cmd = createWorkSubcommand();
       expect(await cmd.run(['providers', '--json'], { cwd: directory })).toBe(0);
       const parsed = JSON.parse(cap.stdout) as { providers: Array<{ source: string; configured: boolean }> };
-      expect(parsed.providers.map((entry) => entry.source)).toEqual(['local', 'linear', 'github']);
+      expect(parsed.providers.map((entry) => entry.source)).toEqual(['local', 'linear', 'github', 'jira']);
       expect(parsed.providers[0]!.configured).toBe(true);
     } finally {
       cap.restore();

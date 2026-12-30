@@ -2,7 +2,7 @@
  * `dirgha work` — the native, local-first work tracker for the issue → PR loop.
  *
  * Subcommands:
- *   dirgha work list [--provider local|linear|github] [--repo owner/name]
+ *   dirgha work list [--provider local|linear|github|jira] [--repo owner/name]
  *                    [--status <s>] [--query <text>] [--label <a,b>]
  *                    [--assignee <who>] [--priority <n>] [--project <name>]
  *                    [--cycle <id|name>] [--team <key>] [--sort <field>]
@@ -97,11 +97,12 @@ const HELP = `Usage: dirgha work <command> [options]
 Native, local-first work items for the issue -> PR loop. The local provider
 stores everything under .dirgha/work/ (items, cycles, projects, views,
 activity) with no external service. Optional providers: linear (GraphQL;
-LINEAR_API_KEY), github (gh CLI; --repo owner/name).
+LINEAR_API_KEY), github (gh CLI; --repo owner/name), jira (REST v3;
+DIRGHA_JIRA_BASE_URL + DIRGHA_JIRA_EMAIL + DIRGHA_JIRA_API_TOKEN).
 
 Commands:
   list [filters] [--sort <field>] [--order asc|desc] [--limit N] [--view <name>]
-       [--provider local|linear|github] [--repo owner/name] [--json]
+       [--provider local|linear|github|jira] [--repo owner/name] [--json]
       Filters: --status <s[,s]> --query <text> --label <a,b> --assignee <who>
                --priority <n> --project <name> --cycle <id|name> --team <key>
                --parent <id>
@@ -172,9 +173,13 @@ Commands:
   providers [--json]
 
 Options:
-  --provider <source>   local | linear | github (default: inferred from the id
+  --provider <source>   local | linear | github | jira (default: inferred from the id
                         prefix, else local)
   --repo <owner/name>   GitHub repository (github provider)
+  --base-url <url>      Jira site URL (jira provider)
+  --email <email>       Jira account email; API token comes from the environment
+  --dry-run             With 'work list --provider jira', print the plan without
+                        constructing the provider or contacting Jira.
   --status <status>     ${WORK_ITEM_STATUSES.join(' | ')}
   --sort <field>        ${WORK_SORT_FIELDS.join(' | ')}
   --order <order>       asc | desc
@@ -182,13 +187,13 @@ Options:
   --help, -h            Show this help.
 `;
 
-const SOURCES: readonly WorkItemSource[] = ['local', 'linear', 'github'];
+const SOURCES: readonly WorkItemSource[] = ['local', 'linear', 'github', 'jira'];
 const RELATION_TYPES: readonly WorkRelationType[] = ['blocks', 'blocked_by', 'related', 'duplicate'];
 
 function asSource(value: string | boolean | undefined): WorkItemSource | undefined {
   if (typeof value !== 'string') return undefined;
   if (!SOURCES.includes(value as WorkItemSource)) {
-    throw new Error(`Unknown provider '${value}'. Use local, linear or github.`);
+    throw new Error(`Unknown provider '${value}'. Use local, linear, github or jira.`);
   }
   return value as WorkItemSource;
 }
@@ -305,6 +310,11 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       cwd,
       repo: typeof flags.repo === 'string' ? flags.repo : undefined,
       runner,
+      jira: {
+        ...(typeof flags['base-url'] === 'string' ? { baseUrl: flags['base-url'] } : {}),
+        ...(typeof flags.email === 'string' ? { email: flags.email } : {}),
+        ...(typeof flags.project === 'string' ? { projectKey: flags.project } : {}),
+      },
     };
   }
 
@@ -322,9 +332,12 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         ...(limit !== undefined ? { limit } : {}),
       });
     }
-    // Linear and GitHub only apply status/limit server-side; filter, sort and
-    // limit locally so the new flags never silently return unfiltered items.
-    const items = await provider.list({ status: filter.status });
+    // External providers apply what their APIs support; filter, sort and limit
+    // locally so the remaining flags never silently return unfiltered items.
+    const items =
+      source === 'jira'
+        ? await provider.list({ ...filter, limit: Math.min(limit ?? 100, 500) })
+        : await provider.list({ status: filter.status });
     return queryWorkItems(items, {
       ...filter,
       ...(sort ? { sort: sort.field, order: sort.order } : {}),
@@ -334,13 +347,19 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
 
   async function runList(flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const source = asSource(flags.provider) ?? 'local';
-    const provider = makeProvider({ source, ...providerOptions(flags, cwd) });
     const limit = parseIntegerFlag('limit', flags.limit);
     if (limit !== undefined && limit < 1) {
       throw new Error('--limit must be a positive integer.');
     }
     const filter = buildFilter(flags);
     const sort = buildSort(flags);
+    if (source === 'jira' && flags['dry-run'] === true) {
+      const plan = { dry_run: true, provider: source, operation: 'list', filter, limit, view: flags.view };
+      if (flags.json) stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
+      else stdout.write('Would list Jira work items (dry run; no credentials or network request used).\n');
+      return 0;
+    }
+    const provider = makeProvider({ source, ...providerOptions(flags, cwd) });
     let items: WorkItem[];
     const viewName = typeof flags.view === 'string' ? flags.view : undefined;
     if (viewName) {
@@ -362,7 +381,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function runShow(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const ref = positionals[0];
     if (!ref) throw new Error('work show requires a work item id.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     const item = await provider.get(id);
     const activity = provider.listActivity ? await provider.listActivity({ item: item.id }) : [];
     const children = provider.source === 'local' ? await provider.list({ parent: item.id }) : [];
@@ -398,7 +417,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function runUpdate(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const ref = positionals[0];
     if (!ref) throw new Error('work update requires a work item id.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     const current = await provider.get(id);
     const input: WorkItemUpdateInput = {};
     if (typeof flags.title === 'string') input.title = flags.title;
@@ -449,7 +468,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function runStart(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const ref = positionals[0];
     if (!ref) throw new Error('work start requires a work item id.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     const item = await provider.get(id);
     const base = typeof flags.base === 'string' ? flags.base : 'main';
     const branch = branchNameForWorkItem(item);
@@ -515,7 +534,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (!ref) throw new Error('work link requires a work item id.');
     const pr = typeof flags.pr === 'string' ? flags.pr : '';
     if (!/^\d+$/.test(pr)) throw new Error('work link requires --pr <number>.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     const item = await provider.get(id);
     const body = `PR #${pr} linked to ${item.id}.`;
     const apply = flags.apply === true;
@@ -531,7 +550,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
   async function runSubmit(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const ref = positionals[0];
     if (!ref) throw new Error('work submit requires a work item id.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     const item = await provider.get(id);
     let headSha = typeof flags['head-sha'] === 'string' ? flags['head-sha'] : '';
     if (!headSha) {
@@ -603,7 +622,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (!ref) throw new Error('work comment requires a work item id.');
     const message = typeof flags.message === 'string' ? flags.message : '';
     if (!message.trim()) throw new Error('work comment requires --message <text>.');
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     await provider.comment(id, message);
     if (flags.json) stdout.write(`${JSON.stringify({ work_item: id, commented: true }, null, 2)}\n`);
     else stdout.write(`Commented on ${id}.\n`);
@@ -614,7 +633,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     const ref = positionals[0];
     if (!ref) throw new Error('work close requires a work item id.');
     const message = typeof flags.message === 'string' ? flags.message : undefined;
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     const updated = provider.close
       ? await provider.close(id, { comment: message })
       : await provider.update(id, { status: 'done', comment: message });
@@ -631,7 +650,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (!typeRaw) throw new Error('work relate requires a relation type (blocks, blocked_by, related, duplicate).');
     if (!otherRaw) throw new Error('work relate requires another work item id.');
     const type = asRelationType(typeRaw);
-    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
     const remove = flags.remove === true;
     let updated: WorkItem;
     if (remove) {
@@ -700,7 +719,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         const cycleRef = typeof flags.cycle === 'string' ? flags.cycle : rest[1];
         if (!itemRef) throw new Error('work cycle add requires a work item id.');
         if (!cycleRef) throw new Error('work cycle add requires --cycle <id|name>.');
-        const { provider: itemProvider, id } = providerForRef(itemRef, asSource(flags.provider), providerOptions(flags, cwd));
+        const { provider: itemProvider, id } = providerForRef(itemRef, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
         const updated = await itemProvider.update(id, { cycle: cycleRef });
         if (flags.json) stdout.write(`${JSON.stringify(updated, null, 2)}\n`);
         else stdout.write(`Added ${updated.id} to ${updated.cycle}.\n`);
@@ -938,7 +957,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     let provider: WorkItemProvider;
     let itemId: string | undefined;
     if (ref) {
-      const resolved = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+      const resolved = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd), makeProvider);
       provider = resolved.provider;
       itemId = resolved.id;
     } else {
@@ -988,7 +1007,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
       cwd,
       repo: typeof flags.repo === 'string' ? flags.repo : undefined,
       runner,
-    });
+    }, makeProvider);
     const item = await provider.get(id);
     const actionId =
       typeof flags['action-id'] === 'string' && flags['action-id'].trim()
@@ -1098,6 +1117,15 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         source: 'github',
         configured: Boolean(process.env.DIRGHA_WORK_REPO ?? process.env.GITHUB_REPO),
         detail: '--repo owner/name or DIRGHA_WORK_REPO',
+      },
+      {
+        source: 'jira',
+        configured: Boolean(
+          (process.env.DIRGHA_JIRA_BASE_URL ?? process.env.JIRA_BASE_URL) &&
+          (process.env.DIRGHA_JIRA_EMAIL ?? process.env.JIRA_EMAIL) &&
+          (process.env.DIRGHA_JIRA_API_TOKEN ?? process.env.JIRA_API_TOKEN),
+        ),
+        detail: 'DIRGHA_JIRA_BASE_URL + DIRGHA_JIRA_EMAIL + DIRGHA_JIRA_API_TOKEN; optional DIRGHA_JIRA_PROJECT',
       },
     ];
     if (flags.json) stdout.write(`${JSON.stringify({ providers }, null, 2)}\n`);

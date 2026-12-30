@@ -79,6 +79,14 @@
 
 ### Added
 
+- **Jira work-item provider (D7 / G12).** `dirgha work --provider jira`
+  connects the tracker-neutral issue → PR workflow to Jira Cloud REST v3 with
+  an email + API token. It supports JQL-backed list with pagination, get,
+  create with Atlassian Document Format descriptions, field updates, workflow
+  transitions and comments. `jira:<KEY>` references, common CLI filters and
+  `work list --provider jira --dry-run` are supported; tests exercise exact
+  REST payloads and error handling through offline fake transports.
+
 - **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to
   read tools plus `submit_report` (writes, edits and shell calls are denied by

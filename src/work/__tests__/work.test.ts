@@ -9,6 +9,7 @@ import {
   createLocalProvider,
   extractAcceptance,
   parseWorkItemRef,
+  queryWorkItems,
   workItemToMarkdown,
   type WorkItem,
 } from '../index.js';
@@ -34,8 +35,14 @@ describe('work item helpers', () => {
     expect(parseWorkItemRef('github:acme/app#42')).toEqual({ source: 'github', id: 'acme/app#42' });
     expect(parseWorkItemRef('local:local-3')).toEqual({ source: 'local', id: 'local-3' });
     expect(parseWorkItemRef('ENG-123')).toEqual({ source: 'linear', id: 'ENG-123' });
+    expect(parseWorkItemRef('jira:ENG-123')).toEqual({ source: 'jira', id: 'ENG-123' });
     expect(parseWorkItemRef('acme/app#42')).toEqual({ source: 'github', id: 'acme/app#42' });
     expect(parseWorkItemRef('local-3')).toEqual({ id: 'local-3' });
+    const jira: WorkItem = {
+      id: 'jira:ENG-2', externalId: 'ENG-2', source: 'jira', title: 'Jira child',
+      status: 'planned', labels: [], acceptance: [], parent: 'jira:ENG-1',
+    };
+    expect(queryWorkItems([jira], { parent: 'ENG-1' }).map((item) => item.id)).toEqual(['jira:ENG-2']);
   });
 
   it('extracts acceptance criteria from a heading and checkboxes', () => {

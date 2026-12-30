@@ -2,7 +2,7 @@
  * work/types.ts — the tracker-neutral work item Dirgha's issue → PR loop runs on.
  *
  * A work item is the smallest unit of intent a team tracks: a Linear issue, a
- * GitHub issue, or a local item in `.dirgha/work/items.json`. The runtime
+ * Jira issue, a GitHub issue, or a local item in `.dirgha/work/items.json`. The runtime
  * never owns the tracker; it reads a work item, plans against it, and writes
  * status/comments back through a provider.
  *
@@ -13,7 +13,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-export type WorkItemSource = 'local' | 'linear' | 'github';
+export type WorkItemSource = 'local' | 'linear' | 'github' | 'jira';
 
 export type WorkItemStatus =
   | 'triage'
@@ -40,9 +40,9 @@ export interface WorkComment {
 
 export interface WorkItem {
   source: WorkItemSource;
-  /** Canonical id: `local:<id>`, `linear:<identifier>`, `github:<owner/repo>#<n>`. */
+  /** Canonical id: `local:<id>`, `linear:<identifier>`, `github:<owner/repo>#<n>`, `jira:<issue-key>`. */
   id: string;
-  /** Provider-native id: local id, Linear identifier (ENG-123), or GitHub issue number. */
+  /** Provider-native id: local id, Linear/Jira key, or GitHub issue number. */
   externalId: string;
   title: string;
   description: string;
@@ -233,10 +233,10 @@ export class WorkItemError extends Error {
   }
 }
 
-/** Parse `linear:ENG-123`, `github:owner/repo#42`, `local:local-1`, or a bare id. */
+/** Parse `linear:ENG-123`, `jira:ENG-123`, `github:owner/repo#42`, `local:local-1`, or a bare id. */
 export function parseWorkItemRef(ref: string): { source?: WorkItemSource; id: string } {
   const trimmed = ref.trim();
-  const prefixed = /^(local|linear|github):(.+)$/i.exec(trimmed);
+  const prefixed = /^(local|linear|github|jira):(.+)$/i.exec(trimmed);
   if (prefixed) {
     return { source: prefixed[1]!.toLowerCase() as WorkItemSource, id: prefixed[2]!.trim() };
   }
