@@ -400,12 +400,12 @@
     {
       "file": "src/cli/subcommands/work.ts",
       "category": "mutation",
-      "entryPoint": "dirgha work agent/start/link (dry-run by default; --apply executes)",
+      "entryPoint": "dirgha work agent/start/link/submit/sync (dry-run by default; --apply executes)",
       "dryRun": {
         "mode": "supported",
         "flag": "apply",
         "guard": "runWorkItemAgentSession",
-        "test": "src/work/__tests__/linear-like.test.ts"
+        "test": "src/cli/subcommands/__tests__/work-sync.test.ts"
       }
     }
   ],
