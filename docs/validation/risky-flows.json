@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 261,
-    "riskyFlows": 143,
+    "scannedFiles": 263,
+    "riskyFlows": 144,
     "dryRunCovered": 12,
-    "acceptedRisk": 131,
-    "acceptedRiskFromDefaults": 108,
+    "acceptedRisk": 132,
+    "acceptedRiskFromDefaults": 109,
     "unclassified": 0
   },
   "flows": [
@@ -97,6 +97,19 @@
         "mutation"
       ],
       "entryPoint": "browser-qa.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:call",
+      "file": "src/cli/subcommands/call.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "call.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."

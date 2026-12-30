@@ -2,7 +2,7 @@ import argparse, json
 from pathlib import Path
 
 from .db import DagError, session
-from .imports import import_node, list_nodes, show_node
+from .imports import fail_node, import_node, list_nodes, show_node
 
 def _cmd_add(args):
     path = Path(args.file)
@@ -22,6 +22,10 @@ def _cmd_show(args):
     with session(args.state_dir) as conn:
         return show_node(conn, args.node_id)
 
+def _cmd_fail(args):
+    with session(args.state_dir) as conn:
+        return fail_node(conn, args.node_id, reason=args.reason, actor=args.actor)
+
 def register(subparsers):
     parser = subparsers.add_parser("node", help="import and inspect DAG nodes")
     sub = parser.add_subparsers(dest="node_command", required=True)
@@ -36,3 +40,8 @@ def register(subparsers):
     show = sub.add_parser("show", help="show one node with active lease and events")
     show.add_argument("node_id")
     show.set_defaults(handler=_cmd_show)
+    failed = sub.add_parser("fail", help="move a queued node to the terminal failed state without a lease")
+    failed.add_argument("node_id")
+    failed.add_argument("--reason", default="host_unreachable")
+    failed.add_argument("--actor", default="fleet:dispatch")
+    failed.set_defaults(handler=_cmd_fail)

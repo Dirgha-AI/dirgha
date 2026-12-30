@@ -192,6 +192,11 @@ export class DagPlane {
     return this.call(["node", "show", nodeId]);
   }
 
+  /** Move a queued node to the terminal failed state (e.g. its box is stopped). */
+  failNode(nodeId: string, reason: string): Promise<{ node_id: string; state: string; reason: string }> {
+    return this.call(["node", "fail", nodeId, "--reason", reason]);
+  }
+
   claim(input: {
     workerId: string;
     nodeId: string;

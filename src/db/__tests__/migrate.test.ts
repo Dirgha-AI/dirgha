@@ -132,6 +132,8 @@ describe('migrateSqliteToPostgres', () => {
       CREATE TABLE tree (id TEXT PRIMARY KEY, parent_id TEXT REFERENCES tree(id));
     `);
     db.exec('PRAGMA foreign_keys = OFF');
+    db.prepare('INSERT INTO a (id, b_id) VALUES (?, ?)').run('a1', 'b1');
+    db.prepare('INSERT INTO b (id, a_id) VALUES (?, ?)').run('b1', 'a1');
     db.prepare('INSERT INTO tree (id, parent_id) VALUES (?, ?)').run('child', 'root');
     db.prepare('INSERT INTO tree (id, parent_id) VALUES (?, ?)').run('root', null);
     const target = new MemoryPostgres();
@@ -141,6 +143,29 @@ describe('migrateSqliteToPostgres', () => {
     expect(result.verification?.foreignKeys.source).toBe(3);
     expect(result.verification?.foreignKeys.target).toBe(3);
     expect(result.plan.statements.filter((s) => s.startsWith('ALTER TABLE'))).toHaveLength(3);
+    expect(target.tables.get('a')?.rows).toEqual([{ id: 'a1', b_id: 'b1' }]);
+    expect(target.tables.get('b')?.rows).toEqual([{ id: 'b1', a_id: 'a1' }]);
+    expect(target.tables.get('tree')?.rows).toHaveLength(2);
+  });
+
+  it('rejects a dangling foreign key at commit and leaves the target unchanged', async () => {
+    const target = new MemoryPostgres();
+    const statements = [
+      'CREATE TABLE IF NOT EXISTS "parent" (\n  "id" TEXT NOT NULL,\n  PRIMARY KEY ("id")\n);',
+      'CREATE TABLE IF NOT EXISTS "child" (\n  "id" TEXT NOT NULL,\n  "parent_id" TEXT,\n  PRIMARY KEY ("id")\n);',
+      'ALTER TABLE "child" ADD CONSTRAINT "fk_child_0_parent_id" FOREIGN KEY ("parent_id") REFERENCES "parent" ("id") DEFERRABLE INITIALLY IMMEDIATE;',
+    ];
+    await expect(
+      target.apply(
+        statements,
+        [
+          { table: 'parent', columns: ['id'], affinities: ['text'], rows: [] },
+          { table: 'child', columns: ['id', 'parent_id'], affinities: ['text', 'text'], rows: [['c1', 'missing']] },
+        ],
+        [],
+      ),
+    ).rejects.toThrow(/foreign key violation: child\(parent_id\) -> parent\(id\)/);
+    expect(target.tables.get('child')?.rows).toEqual([]);
   });
 
   it('reports a failure when a target row is missing and names the table', async () => {

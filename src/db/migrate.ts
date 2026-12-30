@@ -59,7 +59,12 @@ export interface PostgresTarget {
   /** Safe label for output (never includes credentials). */
   describe(): string;
   inspect(): Promise<PostgresTargetInfo>;
-  /** Apply schema + copy every row in one transaction. */
+  /**
+   * Apply the schema statements, copy every row and reset identity sequences
+   * in one transaction with foreign-key checks deferred to commit
+   * (`SET CONSTRAINTS ALL DEFERRED` after the DDL), so cyclic and
+   * self-referencing rows load after the deferrable constraints exist.
+   */
   apply(
     statements: string[],
     copies: PostgresCopy[],
