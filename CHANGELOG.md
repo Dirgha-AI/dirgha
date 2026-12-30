@@ -436,6 +436,16 @@
 
 ### Fixed
 
+- **Desktop: model setup no longer aborts the app on a missing rustls provider.**
+  On the 2.2.9 preview, clicking **Configure provider** (first-run) or opening
+  Settings → Agent config killed the whole process: `tauri-plugin-updater`
+  enables reqwest's `rustls-no-provider` feature, and reqwest 0.13 panics in
+  `Client::builder().build()` unless a rustls crypto provider is already
+  installed (`No rustls crypto provider is configured`). The desktop now
+  installs the ring provider once at start-up and a unit test builds a reqwest
+  client after the install. Files: `desktop/src-tauri/src/lib.rs`,
+  `desktop/src-tauri/Cargo.toml`.
+
 - **`dirgha models --json` stays one machine-readable envelope.** `models
   refresh --json` printed the human `fetching N providers…` line on stdout
   before its JSON and returned a raw cache object; `models cache --json` also
