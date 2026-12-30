@@ -1462,10 +1462,20 @@ async function traverse(
     return after;
   };
   if (!trap) {
-    await nativeEndpoint(
+    const boundaryEnd = await nativeEndpoint(
       "Tab",
       "Tab from the last shell control reaches the native document endpoint",
+      [null, expected[0].token],
     );
+    if (boundaryEnd.token === expected[0].token) {
+      // Headless Chromium can wrap directly to the first stop when there is no
+      // browser chrome to enter. That is not a keyboard trap: descend to the
+      // native document endpoint and continue the reverse boundary probe.
+      await nativeEndpoint(
+        "Shift+Tab",
+        "Shift+Tab from the wrapped first shell control reaches the native document endpoint",
+      );
+    }
     await nativeEndpoint(
       "Shift+Tab",
       "Shift+Tab from the native document endpoint re-enters the observed last shell control",
