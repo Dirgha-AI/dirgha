@@ -273,6 +273,16 @@ describe("witness and authority guards", () => {
     expect(issues.map((issue) => issue.code)).toContain("authority_in_changeset");
   });
 
+  it("rejects a witness command that is not on the read-only allowlist", () => {
+    const report = validReport();
+    report.findings[0]!.witness = { command: "rm -rf tmp", expectedExitCode: 0 };
+    const issues = validateAuditReport(report, {
+      request: `${REQUEST}; also rm -rf tmp`,
+      changeSet: ["src/config.ts"],
+    });
+    expect(issues.map((issue) => issue.code)).toContain("unsafe_witness_command");
+  });
+
   it("rejects a finding without a valid severity", () => {
     const report = validReport();
     report.findings[0]!.severity = "P9" as never;

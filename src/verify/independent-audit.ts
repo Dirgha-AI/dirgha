@@ -156,6 +156,38 @@ export function matchWitnessOutput(
   return { matched: false, tier: "none" };
 }
 
+const WITNESS_BINARIES = new Set([
+  "echo",
+  "printf",
+  "cat",
+  "ls",
+  "grep",
+  "rg",
+  "wc",
+  "head",
+  "tail",
+  "test",
+  "node",
+  "git",
+  "npm",
+  "npx",
+]);
+const WITNESS_READ_ONLY_GIT = new Set(["status", "log", "show", "diff", "rev-parse", "blame"]);
+
+/**
+ * Witness commands run on the host, so only a narrow read-only allowlist is
+ * accepted: a known binary, no shell metacharacters (no chaining, pipes,
+ * redirects, substitutions or backgrounding), and read-only git subcommands.
+ */
+export function isSafeWitnessCommand(command: string): boolean {
+  if (/[|;&`$<>\n\r]/.test(command)) return false;
+  const tokens = command.trim().split(/\s+/);
+  const binary = tokens[0] ?? "";
+  if (!WITNESS_BINARIES.has(binary)) return false;
+  if (binary === "git" && !WITNESS_READ_ONLY_GIT.has(tokens[1] ?? "")) return false;
+  return true;
+}
+
 function normalisePath(path: string): string {
   return normalize(path.replace(/\\/g, "/")).replace(/^\.\//, "");
 }
@@ -239,6 +271,11 @@ export function validateAuditReport(
           code: "witness_not_in_request",
           message: `finding ${index}: witness command must appear verbatim in the audit request`,
         });
+      } else if (!isSafeWitnessCommand(witness.command)) {
+        issues.push({
+          code: "unsafe_witness_command",
+          message: `finding ${index}: witness command is not on the read-only allowlist`,
+        });
       }
     }
   });
@@ -299,16 +336,29 @@ async function runWitnessCommand(
   timeoutMs: number,
 ): Promise<{ exitCode: number | null; output: string }> {
   return new Promise((resolve) => {
+    // A minimal environment: no credentials or provider keys leak to a witness.
+    const witnessEnv: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH ?? "",
+      ...(process.platform === "win32"
+        ? {
+            SystemRoot: process.env.SystemRoot ?? "",
+            ComSpec: process.env.ComSpec ?? "cmd.exe",
+            PATHEXT: process.env.PATHEXT ?? ".EXE;.CMD;.BAT",
+          }
+        : {}),
+    };
     const child =
       process.platform === "win32"
         ? spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", command], {
             cwd,
+            env: witnessEnv,
             stdio: ["ignore", "pipe", "pipe"],
             windowsHide: true,
             detached: false,
           })
         : spawn("/bin/sh", ["-c", command], {
             cwd,
+            env: witnessEnv,
             stdio: ["ignore", "pipe", "pipe"],
             detached: true,
           });
@@ -522,6 +572,7 @@ export async function runIndependentAudit(
       continue;
     }
     if (!opts.request.includes(witness.command)) continue;
+    if (!isSafeWitnessCommand(witness.command)) continue;
     const { exitCode, output } = await runWitnessCommand(
       witness.command,
       opts.cwd,
