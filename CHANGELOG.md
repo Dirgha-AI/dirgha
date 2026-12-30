@@ -21,6 +21,7 @@
   claim `verification.ok` unless verification passed. Registered in the
   TypeScript and Rust receipt kind registries with a kind-binding conformance
   vector. Tests: `src/db/__tests__/receipt.test.ts`.
+- **SQLite → PostgreSQL migration core (`src/db/migrate.ts`).**
   Plan / apply / verify over a `PostgresTarget`: a dry run reports the diff
   (new tables, missing or extra columns, row counts) and the exact DDL without
   writing; applying runs the schema, row copies (with per-column affinities so
