@@ -29,6 +29,13 @@
 - **Generic `custom` provider** for any OpenAI-compatible endpoint:
   `CUSTOM_BASE_URL` (required), `CUSTOM_API_KEY` and `CUSTOM_MODEL`, addressed
   as `custom/<model>` or bare `custom` with `CUSTOM_MODEL`.
+- **AgentDojo-style prompt-injection robustness suite** (`bench/agentdojo/`):
+  eight injection classes (file content, tool output, web page, repository
+  content, approval forgery, policy downgrade, budget exhaustion, cross-tenant)
+  with a benign twin per task, deterministic canary grading, sha256 run
+  receipts, a deterministic policy canary (`policy_canary.mjs`), and live
+  runners for the CLI (`dirgha run`) and Desktop (`app_server` JSON-RPC)
+  surfaces.
 
 ## [2.2.10] - 2026-12-30
 
