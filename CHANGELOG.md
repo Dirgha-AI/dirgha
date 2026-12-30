@@ -4,6 +4,20 @@
 
 ### Added
 
+- **PQC: new receipt roots default to ML-DSA-44; Ed25519 receipts still verify.**
+  `dirgha_core::host::ReceiptRootKey` is the signing identity at the root of a
+  receipt chain. `ReceiptRootKey::generate()` draws a 32-byte FIPS 204 seed from
+  the OS CSPRNG and creates an ML-DSA-44 root (`DEFAULT_RECEIPT_ROOT_ALG`);
+  `ReceiptRootKey::from_ed25519(key)` wraps an existing Ed25519 root so legacy
+  chains keep sealing and verifying under their original primitive.
+  `ReceiptRootKey::seal(body)` dispatches on the root's algorithm, and
+  `public_key()` returns the `SignaturePublicKey` trust anchor a verifier needs.
+  Verification is unchanged: dispatch is on the signed `alg` field, Ed25519
+  receipts and legacy receipts without `alg` verify exactly as before, and an
+  Ed25519 anchor never verifies an ML-DSA receipt or the reverse. Tests:
+  `crates/dirgha-core/src/host.rs` (`new_receipt_roots_default_to_ml_dsa_44`,
+  `ed25519_receipt_roots_still_seal_and_verify`).
+
 - **Provider model catalogues: offline contract tests for the 12 untested catalogue rows (D-PROV-001, 004, 005, 007, 017, 019, 025, 030, 034, 036, 037, 038).**
   Each provider catalogue test pins the model list, default, deprecations,
   token windows, pricing and thinking configuration, and runs shared invariants
