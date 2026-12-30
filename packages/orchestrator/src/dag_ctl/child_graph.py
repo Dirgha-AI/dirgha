@@ -31,7 +31,7 @@ def _digest(value):
 
 
 def _path(value):
-    if not isinstance(value, str) or "\\" in value or value.startswith("/") or not value:
+    if not isinstance(value, str) or "\\" in value or value.startswith("/") or not value or ".." in value.split("/"):
         raise DagError("invalid_path", "path must be nonempty, relative POSIX text")
     if any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise DagError("invalid_path", "control characters are not paths")

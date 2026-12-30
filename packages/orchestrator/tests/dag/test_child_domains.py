@@ -32,7 +32,7 @@ def test_compile_normalizes_paths_and_binds_manifest():
     req = child_request(card(read_paths=(PathGrant("repo-a", "./src/"),)))
     assert req.domain_id.startswith("child-") and req.idempotency_key.startswith("sha256:")
     assert child_request(card()) == req and req.body["read_paths"][0]["path"] == "src/"
-    for value in ("../etc/", "/etc/", "a\\..\\b"):
+    for value in ("../etc/", "/etc/", "a\\..\\b", "src/../outside/"):
         with pytest.raises(DagError) as error:
             PathGrant("repo-a", value)
         assert error.value.code == "invalid_path"
@@ -54,10 +54,8 @@ def test_budget_paths_nested_children_and_replay(pg_env):
     conn.rollback()
     first = reg.create_child(card())
     conn.commit()
-    assert first.depth == 1 and first.version == 1 and first.paths == (PathGrant("repo-a", "src/"),)
-    assert reg.create_child(card()).domain_id == first.domain_id and first.budget.tokens == 70
-    different = reg.create_child(card(budget=Budget(tokens=69), read_paths=(), write_paths=()))
-    assert different.domain_id != first.domain_id
+    assert first.depth == 1 and first.version == 1 and first.paths == (PathGrant("repo-a", "src/"),); conn.commit()
+    assert reg.create_child(card()).domain_id == first.domain_id and first.budget.tokens == 70 and reg.create_child(card(budget=Budget(tokens=69), read_paths=(), write_paths=())).domain_id != first.domain_id
     conn.commit()
     for requested, error in [
         (card(budget=Budget(tokens=1001)), "blocked_budget"),
@@ -77,12 +75,16 @@ def test_budget_paths_nested_children_and_replay(pg_env):
     assert reg.create_child(nested).depth == 2
     conn.commit()
     with pytest.raises(DagError, match="blocked_budget"): reg.create_child(card(parent_domain_id=first.domain_id, budget=Budget(tokens=1)))
-    conn.rollback()
-    assert (reg.domain("root-a").available["tokens"], reg.domain(first.domain_id).available["tokens"]) == (791, 0)
+    conn.rollback(); assert (reg.domain("root-a").available["tokens"], reg.domain(first.domain_id).available["tokens"]) == (791, 0)
 
 def test_sql_and_typed_paths_match(pg_env):
     reg = registry(pg_env.conn)
     for value in (".", "./", "src/./feature/"): assert pg_env.conn.execute("SELECT dag_tenant.path(%s)", (value,)).fetchone()[0] == PathGrant("repo-a", value).path
+    for value in ("src/../outside/", "src/.."):
+        assert pytest.raises(DagError, PathGrant, "repo-a", value).value.code == "invalid_path"
+        with pytest.raises(Exception, match="invalid_path"):
+            pg_env.conn.execute("SELECT dag_tenant.path(%s)", (value,))
+        pg_env.conn.rollback(); _scope(pg_env.conn, ROOT)
     reg.install_root(BUDGET, (PathGrant("repo-a", "./"),))
     paths = (PathGrant("repo-a", "./src/"), PathGrant("repo-a", "src/feature/"))
     assert reg.create_child(card(read_paths=paths[:1], write_paths=paths[1:])).paths == paths
@@ -186,8 +188,7 @@ def test_concurrent_carvings_are_atomic_root_debits(pg_env):
                 return exc.code
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(attempt, (card(budget=Budget(tokens=600)), card(budget=Budget(tokens=500)))))
-    assert sum(value == "blocked_budget" for value in results) == 1
-    assert sum(value.startswith("child-") for value in results) == 1, results
+    assert sum(value == "blocked_budget" for value in results) == 1 and sum(value.startswith("child-") for value in results) == 1, results
     available = registry(pg_env.conn).domain("root-a").available["tokens"]
     assert available in (400, 500), (results, available)
     repeated = card()
@@ -199,8 +200,7 @@ def test_concurrent_carvings_are_atomic_root_debits(pg_env):
     parents = [registry(pg_env.conn).create_child(card(budget=Budget(tokens=50), read_paths=(PathGrant("repo-a", f"src/{name}/"),))).domain_id for name in "ab"]
     pg_env.conn.commit()
     requests = [card(parent_domain_id=parent, budget=Budget(tokens=50), read_paths=(PathGrant("repo-a", f"src/{name}/child/"),)) for parent, name in zip(parents, "ab")]
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        nested = list(pool.map(attempt, requests))
+    with ThreadPoolExecutor(max_workers=2) as pool: nested = list(pool.map(attempt, requests))
     assert all(value.startswith("child-") and registry(pg_env.conn).domain(value).depth == 2 for value in nested)
     assert registry(pg_env.conn).domain("root-a").available["tokens"] == before - 200
     assert all(registry(pg_env.conn).domain(parent).available["tokens"] == 0 for parent in parents)
