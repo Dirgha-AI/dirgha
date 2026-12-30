@@ -13,6 +13,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **SQLite migration planner (`dirgha-dbplan`, `dirgha db plan`).** New
+  `crates/dirgha-dbplan` crate runs every migration on an in-memory scratch
+  database, diffs the result against the live schema, and classifies pending
+  statements as `safe`, `caution`, `unknown` or `destructive`. The plan is
+  hashed (target, history, SQL, risks, diff) and `dirgha db plan --approve
+  <hash>` applies pending migrations in one transaction only on a matching
+  hash. `ensure_current` is the startup guard and refuses while a migration is
+  pending, a file was edited after apply, or the schema drifted; `dirgha db
+  check` exposes it with stable JSON codes.
+
 ### Security
 
 - **Patched dependency floors for the open Dependabot alerts.** The pnpm

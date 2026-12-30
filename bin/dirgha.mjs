@@ -82,6 +82,7 @@ const V2_KERNEL_VERBS = new Set([
   "live-llm",
   "providers",
   "evidence",
+  "db",
 ]);
 
 /**
