@@ -34,11 +34,16 @@
   background: var(--surface-raised);
   color: var(--text-primary);
   font-size: var(--text-xs);
-  transform: translateY(-200%);
+  opacity: 0;
 }
 
 .skipLink:focus {
-  transform: translateY(0);
+  opacity: 1;
+}
+
+.skipLink:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
 }
 
 .workspace {

@@ -9,11 +9,15 @@
    is documented in conversationWidthResize.ts. */
 .splitter {
   position: absolute;
-  top: 0;
+  /* Keep the resize target beside the conversation, below both the 51px
+     tab/pane controls and the 58px thread header. */
+  top: 109px;
   bottom: 0;
   left: calc(50% + var(--conversation-width) * 0.5);
-  width: 12px;
-  margin-left: -6px;
+  /* Keep the visible 1px line, but give the separator a real 24px hit area.
+     It stays centred on the same mathematical conversation edge. */
+  width: 24px;
+  margin-left: -12px;
   border-radius: var(--radius-pill);
   cursor: col-resize;
   touch-action: none;

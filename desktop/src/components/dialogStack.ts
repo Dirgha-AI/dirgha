@@ -18,6 +18,15 @@ export function focusableWithin(root: HTMLElement): HTMLElement[] {
     (element) => {
       if (element.tabIndex < 0) return false;
       if (element.closest("[hidden], [inert]")) return false;
+      const closedDetails = element.closest("details:not([open])");
+      if (
+        closedDetails &&
+        !(
+          element.tagName === "SUMMARY" &&
+          element.parentElement === closedDetails
+        )
+      )
+        return false;
       const style = getComputedStyle(element);
       return style.display !== "none" && style.visibility !== "hidden";
     },

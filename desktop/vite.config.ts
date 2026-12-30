@@ -93,7 +93,8 @@ export default defineConfig(({ mode }) => {
     },
     test: {
       environment: "jsdom",
-      exclude: ["node_modules/**", "e2e/**"],
+      // Node-test browser evidence is run by test:ux:round4:keyboard.
+      exclude: ["node_modules/**", "e2e/**", "scripts/**/*.test.mjs"],
       setupFiles: ["./src/app/i18n-test-setup.ts"],
     },
   } as any;

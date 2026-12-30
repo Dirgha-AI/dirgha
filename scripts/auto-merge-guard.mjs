@@ -332,6 +332,7 @@ function gh(args, options = {}) {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       env: process.env,
+      maxBuffer: 64 * 1024 * 1024,
       ...options,
     });
   } catch (error) {

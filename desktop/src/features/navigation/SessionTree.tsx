@@ -258,7 +258,14 @@ export function SessionTree({
                 if (element) rowRefs.current.set(row.thread.id, element);
                 else rowRefs.current.delete(row.thread.id);
               }}
-              onFocus={() => setFocusId(row.thread.id)}
+              onFocus={(event) => {
+                // Session buttons are intentional descendant Tab stops. Their
+                // bubbled focus must not move the tree's roving entry stop
+                // before native forward navigation can reach the row itself.
+                if (event.target === event.currentTarget) {
+                  setFocusId(row.thread.id);
+                }
+              }}
             >
               {row.hasChildren ? (
                 <button
