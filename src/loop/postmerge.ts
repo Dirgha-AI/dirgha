@@ -13,7 +13,7 @@ import { DEFAULT_LABELS, type LoopTicket } from './types.js';
 export interface HeavyRun {
   databaseId: number;
   headSha: string;
-  conclusion: string;
+  conclusion: string | null;
   createdAt: string;
   updatedAt: string;
   displayTitle?: string;
@@ -72,7 +72,7 @@ export async function collectRegressions(
   for (const run of incomplete) {
     const log = await gh(['run', 'view', String(run.databaseId), '--log-failed'], { cwd });
     const text = (log.stdout || log.stderr || '').trim();
-    const noFailedLogs = run.conclusion.toLowerCase() === 'cancelled'
+    const noFailedLogs = isCancelled(run)
       && /\bno failed jobs (?:were )?found\b/i.test(text);
     if (log.exitCode !== 0 && !noFailedLogs) {
       throw new Error(
@@ -84,9 +84,13 @@ export async function collectRegressions(
   return out;
 }
 
+function isCancelled(run: HeavyRun): boolean {
+  return (run.conclusion ?? '').toLowerCase() === 'cancelled';
+}
+
 export function regressionTicketTitle(run: HeavyRun): string {
   const workflow = run.workflowName ?? 'ci-heavy';
-  const cancelled = run.conclusion.toLowerCase() === 'cancelled';
+  const cancelled = isCancelled(run);
   return cancelled
     ? `P0 post-merge verification incomplete: ${workflow} on ${run.headSha.slice(0, 8)}`
     : `P0 post-merge regression: ${workflow} failed on ${run.headSha.slice(0, 8)}`;
@@ -94,7 +98,7 @@ export function regressionTicketTitle(run: HeavyRun): string {
 
 export function regressionTicketDescription(regression: PostMergeRegression): string {
   const { run, logTail } = regression;
-  const cancelled = run.conclusion.toLowerCase() === 'cancelled';
+  const cancelled = isCancelled(run);
   return [
     cancelled
       ? 'Post-merge heavy verification did not complete for `main`.'
@@ -155,8 +159,12 @@ export async function fileRegressionTickets(options: FileRegressionsOptions): Pr
       description: regressionTicketDescription(regression),
       labels: [
         DEFAULT_LABELS.p0,
-        ...(regression.run.conclusion.toLowerCase() === 'cancelled'
-          ? ['post-merge-verification-incomplete', 'exact-sha-rerun', DEFAULT_LABELS.needsHuman]
+        ...(isCancelled(regression.run)
+          ? [
+              DEFAULT_LABELS.postMergeVerificationIncomplete,
+              DEFAULT_LABELS.exactShaRerun,
+              DEFAULT_LABELS.needsHuman,
+            ]
           : [DEFAULT_LABELS.postMergeRegression, 'revert', DEFAULT_LABELS.autoMerge]),
       ],
       priority: 1,

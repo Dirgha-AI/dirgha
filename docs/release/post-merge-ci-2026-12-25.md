@@ -1,4 +1,4 @@
-# Post-merge main CI verification: eight December 2025 merges
+# Post-merge main CI verification: eight main merges, observed 2026-12-30
 
 Audit requested by Ralph C1.15, inspected on 2026-12-30 against the GitHub Actions
 records for the exact merge commits. The merges occurred on 2026-12-25.

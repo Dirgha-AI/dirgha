@@ -170,6 +170,8 @@ export const DEFAULT_LABELS = {
   riskPrefix: 'risk:',
   scopePrefix: 'scope:',
   postMergeRegression: 'post-merge-regression',
+  postMergeVerificationIncomplete: 'post-merge-verification-incomplete',
+  exactShaRerun: 'exact-sha-rerun',
   p0: 'p0',
 } as const;
 

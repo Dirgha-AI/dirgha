@@ -33,7 +33,8 @@ or `scope:<glob>` labels:
 
 Labels: `auto-merge`, `founder-gate`, `needs-human`, `risk:low|medium|high`,
 `review:approved`, `post-merge-regression`,
-`post-merge-verification-incomplete`, `p0`, `revert`.
+`post-merge-verification-incomplete`, `exact-sha-rerun`, `p0`, `revert`.
+Repository setup provisions these labels; see `scripts/setup-auto-merge.sh`.
 
 Two tickets whose scope globs overlap cannot run at the same time: the
 dispatcher holds a scope lock in `.dirgha/loop/locks.json` from claim until the

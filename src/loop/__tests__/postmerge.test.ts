@@ -1,10 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createLocalTicketSource } from '../board.js';
 import type { CommandResult } from '../../git/runner.js';
 import type { GhRunner } from '../merge.js';
+import { DEFAULT_LABELS } from '../types.js';
 import {
   collectRegressions,
   fileRegressionTickets,
@@ -94,6 +95,20 @@ describe('loop post-merge regression intake', () => {
       'p0', 'post-merge-verification-incomplete', 'exact-sha-rerun', 'needs-human',
     ]);
     expect(result.created[0]!.priority).toBe(1);
+  });
+
+  it('does not throw when a published run has no conclusion', async () => {
+    const regression = (await collectRegressions(fakeGh(), dir))[0]!;
+    regression.run.conclusion = null;
+    expect(regressionTicketTitle(regression.run)).toContain('post-merge regression');
+    expect(regressionTicketDescription(regression)).toContain(`Revert commit: ${SHA}`);
+  });
+
+  it('declares cancellation labels in code and repository setup', async () => {
+    const setup = await readFile(join(process.cwd(), 'scripts/setup-auto-merge.sh'), 'utf8');
+    for (const label of [DEFAULT_LABELS.postMergeVerificationIncomplete, DEFAULT_LABELS.exactShaRerun]) {
+      expect(setup).toContain(`ensure_label "${label}"`);
+    }
   });
 
   it.each(['cancelled', 'failure'])('surfaces log-query errors for %s runs', async (conclusion) => {
