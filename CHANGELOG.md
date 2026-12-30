@@ -91,6 +91,13 @@
   `swarm_cmd_*.py` sibling subcommands. Example spec:
   `fixtures/swarm-spec-v1.example.yaml`.
 
+- **Swarm message log with atomic send budgets and bounded reads.** The
+  `dag swarm msg` subcommands (`init`, `send`, `read`, `digest`) back a new
+  append-only `swarm_messages` table with per-root send and read budgets in
+  `swarm_send_budgets`, so an over-budget send rolls back without writing a
+  message or receipt, and reads clamp to a bounded page size with an explicit
+  read budget. `swarm_messages.message_log_digest` defines the shared message
+  log digest used by the swarm export verifier.
 - **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to
   read tools plus `submit_report` (writes, edits and shell calls are denied by
