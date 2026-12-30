@@ -1727,7 +1727,8 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
           assistantText: messageText(acceptedMessage),
           toolCalls: [],
         });
-        if (turnIndex >= maxTurns - 1) stopReason = "max_turns";
+        // A final answer on the last allowed turn is a completed run, not a
+        // max-turns stop: the model stopped on its own.
         events.emit({ type: "turn_end", turnId, stopReason: "end_turn" });
         try {
           await cfg.hooks?.afterTurn?.(turnIndex, totals);
@@ -1886,6 +1887,9 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       }
 
       events.emit({ type: "turn_end", turnId, stopReason: "tool_use" });
+      // The model still wants tools but there is no turn budget left: the
+      // run was cut off, so report it as a max-turns stop rather than ok.
+      if (turnIndex >= maxTurns - 1) stopReason = "max_turns";
       try {
         await cfg.hooks?.afterTurn?.(turnIndex, totals);
       } catch {}

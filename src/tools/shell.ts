@@ -305,7 +305,7 @@ export const shellTool: Tool = {
   requiresApproval: () => true,
   async execute(rawInput: unknown, ctx): Promise<ToolResult<Output>> {
     const input = rawInput as Input;
-    const cwd = input.cwd ?? ctx.cwd;
+    const cwd = input.cwd !== undefined ? resolve(ctx.cwd, input.cwd) : ctx.cwd;
     const resolvedTimeout = resolveShellTimeoutMs(input.timeoutMs);
     if ("error" in resolvedTimeout) {
       return { content: resolvedTimeout.error, isError: true };
@@ -324,7 +324,7 @@ export const shellTool: Tool = {
     }
 
     {
-      const resolvedCwd = canonicalizePath(resolve(cwd));
+      const resolvedCwd = canonicalizePath(cwd);
       const resolvedCtx = canonicalizePath(resolve(ctx.cwd));
       const baseSep = resolvedCtx.endsWith(sep) ? resolvedCtx : resolvedCtx + sep;
       if (resolvedCwd !== resolvedCtx && !resolvedCwd.startsWith(baseSep)) {
