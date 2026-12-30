@@ -277,11 +277,23 @@ export function migratePostgres(db: PostgresStoreDatabase): void {
   if (current >= MIGRATIONS.length) return;
   for (let version = current; version < MIGRATIONS.length; version += 1) {
     const script = MIGRATIONS[version] as string;
-    const suspended =
-      /DROP\s+TABLE|RENAME\s+TO/i.test(script) ? suspendForeignKeysForDrops(db, script) : [];
     db.exec("BEGIN");
     try {
+      // Serialise concurrent starters and never let a session statement timeout
+      // kill a data migration halfway through.
+      db.exec("SET LOCAL statement_timeout = 0");
+      db.exec("SELECT pg_advisory_xact_lock(786431, 1)");
+      const already = db
+        .prepare("SELECT 1 AS applied FROM dirgha_schema_migrations WHERE version = ?")
+        .get(version + 1);
+      if (already) {
+        db.exec("COMMIT");
+        continue;
+      }
+      const suspended =
+        /DROP\s+TABLE|RENAME\s+TO/i.test(script) ? suspendForeignKeysForDrops(db, script) : [];
       db.exec(script);
+      if (suspended.length > 0) restoreForeignKeys(db, suspended);
       db.prepare("INSERT INTO dirgha_schema_migrations (version) VALUES (?)").run(version + 1);
       db.exec("COMMIT");
     } catch (error) {
@@ -293,6 +305,5 @@ export function migratePostgres(db: PostgresStoreDatabase): void {
       const detail = error instanceof Error ? error.message : String(error);
       throw new PostgresStoreError(`Postgres migration ${version + 1} failed: ${detail}`);
     }
-    if (suspended.length > 0) restoreForeignKeys(db, suspended);
   }
 }

@@ -51,6 +51,8 @@ function finish(payload: Record<string, unknown>): void {
 
 let client: pg.Client | null = null;
 let connecting: Promise<pg.Client> | null = null;
+let txActive = false;
+let txBroken = false;
 
 async function connect(): Promise<pg.Client> {
   let lastError: unknown;
@@ -101,12 +103,33 @@ parentPort?.on("message", async (message: WorkerRequest) => {
       finish({ ok: true });
       return;
     }
+    const sql = message.sql as string;
+    if (txBroken) {
+      if (/^\s*(ROLLBACK|BEGIN)\b/i.test(sql)) {
+        txBroken = false;
+        txActive = false;
+        if (/^\s*ROLLBACK\b/i.test(sql)) {
+          finish({ ok: true, rows: [], rowCount: 0 });
+          return;
+        }
+      } else {
+        finish({
+          ok: false,
+          code: "08006",
+          message:
+            "Postgres connection was lost inside a transaction; the transaction was rolled back. " +
+            "Refusing the statement until the transaction is rolled back or restarted.",
+        });
+        return;
+      }
+    }
     const active = await activeClient();
     const params = (message.params ?? []).map((value) =>
       typeof value === "boolean" ? (value ? 1 : 0) : value === undefined ? null : value,
     );
-    const sql = message.sql as string;
     const result = params.length > 0 ? await active.query(sql, params) : await active.query(sql);
+    if (/^\s*BEGIN\b/i.test(sql)) txActive = true;
+    else if (/^\s*(COMMIT|ROLLBACK)\b/i.test(sql)) txActive = false;
     if (Array.isArray(result)) {
       finish({ ok: true, rows: [], rowCount: 0 });
     } else {
@@ -123,6 +146,11 @@ parentPort?.on("message", async (message: WorkerRequest) => {
     }
     if (code === "ECONNRESET" || code === "57P01" || code === "EPIPE" || code === "ECONNREFUSED") {
       client = null;
+      if (txActive) {
+        txActive = false;
+        txBroken = true;
+        message = "Postgres connection lost inside an open transaction; refusing to continue";
+      }
     }
     finish({ ok: false, code, message });
   }

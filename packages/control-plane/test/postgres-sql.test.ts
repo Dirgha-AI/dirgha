@@ -21,6 +21,27 @@ test("placeholders are numbered while quoted question marks stay intact", () => 
     "SELECT * FROM t WHERE a = $1 AND b = $2 AND note = 'why?'",
   );
   assert.equal(translatePlaceholders("SELECT '?' WHERE id = ?"), "SELECT '?' WHERE id = $1");
+  assert.equal(
+    translatePlaceholders("SELECT ?1, ?2, ?1"),
+    "SELECT $1, $2, $1",
+    "numbered SQLite placeholders keep their explicit index",
+  );
+  assert.equal(
+    translatePlaceholders("SELECT ?1, ?, ?1"),
+    "SELECT $1, $2, $1",
+    "a bare placeholder after ?N advances past the explicit index",
+  );
+});
+
+test("CAST AS BLOB and rejected constructs", () => {
+  assert.equal(
+    translateStatement("SELECT LENGTH(CAST(COALESCE(transcript, '') AS BLOB)) FROM run_records"),
+    "SELECT LENGTH(CAST(COALESCE(transcript, '') AS bytea)) FROM run_records",
+  );
+  assert.throws(
+    () => translateStatement("INSERT OR REPLACE INTO t (a) VALUES (?)"),
+    /INSERT OR REPLACE has no safe Postgres translation/,
+  );
 });
 
 test("INSERT OR IGNORE becomes ON CONFLICT DO NOTHING", () => {
