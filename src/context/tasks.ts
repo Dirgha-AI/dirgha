@@ -30,9 +30,18 @@ export interface Task {
   updated: string;
 }
 
+/** Persisted reminder bookkeeping so a restart does not re-fire nudges. */
+interface TaskReminderRecord {
+  seenDone: string[];
+  completedSinceReset: number;
+  verifySeen: boolean;
+  verifyNudged: boolean;
+}
+
 interface TaskFile {
   version: 1;
   tasks: Task[];
+  reminders?: TaskReminderRecord;
 }
 
 const DEFAULT: TaskFile = { version: 1, tasks: [] };
@@ -164,10 +173,11 @@ export function blockedByTask(tasks: Task[], id: string): string[] {
   return tasks.filter((t) => t.dependsOn?.includes(id)).map((t) => t.id);
 }
 
-export async function updateTask(
-  id: string,
-  changes: Partial<Pick<Task, "status" | "progress" | "title" | "description" | "priority" | "project" | "tags" | "dependsOn">>,
-): Promise<Task | null> {
+export type TaskChanges = Partial<
+  Pick<Task, "status" | "progress" | "title" | "description" | "priority" | "project" | "tags" | "dependsOn">
+>;
+
+export async function updateTask(id: string, changes: TaskChanges): Promise<Task | null> {
   let updated: Task | null = null;
   await writeTasks((data) => {
     const task = data.tasks.find((t) => t.id === id);
@@ -185,107 +195,139 @@ export async function updateTask(
   return updated;
 }
 
+/**
+ * Apply several task edits in one read-modify-write. All edits are validated
+ * against the projected graph first, so either every change lands or none.
+ */
+export async function updateTasksBatch(
+  updates: Array<{ id: string; changes: TaskChanges }>,
+): Promise<Task[]> {
+  const result: Task[] = [];
+  await writeTasks((data) => {
+    const next = data.tasks.map((t) => ({ ...t }));
+    const now = new Date().toISOString();
+    for (const update of updates) {
+      const task = next.find((t) => t.id === update.id);
+      if (!task) throw new Error(`unknown task id: ${update.id}`);
+      const changes: TaskChanges = { ...update.changes };
+      if (changes.dependsOn !== undefined) {
+        const deps = normaliseDependsOn(changes.dependsOn);
+        const error = dependencyError(next, update.id, deps);
+        if (error) throw new Error(error);
+        changes.dependsOn = deps;
+      }
+      Object.assign(task, changes, { updated: now });
+      if (task.progress !== undefined) task.progress = Math.max(0, Math.min(100, task.progress));
+      result.push(task);
+    }
+    data.tasks = next;
+  });
+  return result;
+}
+
 // ── Task reminders (throttled) ──────────────────────────────────────────────
 
 export const TASK_REMINDER_INTERVAL_TURNS = 10;
 const VERIFY_TASK_RE = /verify|verification|test|audit|check/i;
 
-interface ReminderState {
+interface ReminderClock {
   currentTurn: number;
   lastTaskToolTurn: number;
   lastReminderTurn: number;
-  seenDone: Set<string>;
-  completedSinceReset: number;
-  verifySeen: boolean;
-  verifyNudged: boolean;
 }
 
-const reminderState: ReminderState = {
+const reminderClock: ReminderClock = {
   currentTurn: 0,
   lastTaskToolTurn: Number.NEGATIVE_INFINITY,
   lastReminderTurn: Number.NEGATIVE_INFINITY,
-  seenDone: new Set(),
-  completedSinceReset: 0,
-  verifySeen: false,
-  verifyNudged: false,
 };
+
+function emptyReminders(): TaskReminderRecord {
+  return { seenDone: [], completedSinceReset: 0, verifySeen: false, verifyNudged: false };
+}
 
 /** Record that the agent just used a task tool, resetting the reminder clock. */
 export function noteTaskToolActivity(): void {
-  reminderState.lastTaskToolTurn = reminderState.currentTurn;
+  reminderClock.lastTaskToolTurn = reminderClock.currentTurn;
 }
 
-export function resetTaskReminderState(): void {
-  reminderState.currentTurn = 0;
-  reminderState.lastTaskToolTurn = Number.NEGATIVE_INFINITY;
-  reminderState.lastReminderTurn = Number.NEGATIVE_INFINITY;
-  reminderState.seenDone.clear();
-  reminderState.completedSinceReset = 0;
-  reminderState.verifySeen = false;
-  reminderState.verifyNudged = false;
+export async function resetTaskReminderState(): Promise<void> {
+  reminderClock.currentTurn = 0;
+  reminderClock.lastTaskToolTurn = Number.NEGATIVE_INFINITY;
+  reminderClock.lastReminderTurn = Number.NEGATIVE_INFINITY;
+  await writeTasks((data) => {
+    delete data.reminders;
+  });
 }
 
 /**
  * Per-turn task notices: a throttled reminder when open tasks have gone
  * untouched for 10 turns, a verification nudge when >= 3 tasks completed in a
  * round without a verification task, and an all-done round reset.
+ *
+ * The round bookkeeping lives in tasks.json so a restarted session keeps its
+ * reminder state instead of re-counting every done task.
  */
 export async function taskTurnNotices(turnIndex: number): Promise<string[]> {
-  reminderState.currentTurn = turnIndex;
-  let tasks: Task[];
+  reminderClock.currentTurn = turnIndex;
+  const notices: string[] = [];
   try {
-    tasks = await listTasks();
+    await writeTasks((data) => {
+      const reminders = data.reminders ?? emptyReminders();
+      data.reminders = reminders;
+      const seenDone = new Set(reminders.seenDone);
+      for (const task of data.tasks) {
+        if (task.status === "done" && !seenDone.has(task.id)) {
+          seenDone.add(task.id);
+          reminders.seenDone.push(task.id);
+          reminders.completedSinceReset += 1;
+          if (VERIFY_TASK_RE.test(`${task.title} ${(task.tags ?? []).join(" ")}`)) {
+            reminders.verifySeen = true;
+          }
+        }
+      }
+      const open = data.tasks.filter(
+        (t) => t.status === "pending" || t.status === "in_progress" || t.status === "blocked",
+      );
+      if (data.tasks.length > 0 && open.length === 0) {
+        if (
+          reminders.completedSinceReset >= 3 &&
+          !reminders.verifySeen &&
+          !reminders.verifyNudged
+        ) {
+          notices.push(
+            "[tasks] All tracked tasks are done, but none of them was a verification task. " +
+              "Run the tests or add a verify task before reporting completion.",
+          );
+          reminders.verifyNudged = true;
+        }
+        // All-done round reset: the next batch of tasks starts a fresh round.
+        // Keep seenDone so already-done tasks are not recounted in the new round.
+        reminders.completedSinceReset = 0;
+        reminders.verifySeen = false;
+        reminders.verifyNudged = false;
+        reminderClock.lastReminderTurn = Number.NEGATIVE_INFINITY;
+        return;
+      }
+      const idle = reminderClock.currentTurn - reminderClock.lastTaskToolTurn;
+      if (
+        open.length > 0 &&
+        idle >= TASK_REMINDER_INTERVAL_TURNS &&
+        reminderClock.currentTurn - reminderClock.lastReminderTurn >= TASK_REMINDER_INTERVAL_TURNS
+      ) {
+        const summary = open
+          .slice(0, 5)
+          .map((t) => `${t.id} ${t.title} (${t.status})`)
+          .join("; ");
+        notices.push(
+          `[tasks] ${open.length} open task(s) untouched for ${idle} turns: ${summary}. ` +
+            "Update task status with task_update so the plan stays current.",
+        );
+        reminderClock.lastReminderTurn = reminderClock.currentTurn;
+      }
+    });
   } catch {
     return [];
-  }
-  const notices: string[] = [];
-  for (const task of tasks) {
-    if (task.status === "done" && !reminderState.seenDone.has(task.id)) {
-      reminderState.seenDone.add(task.id);
-      reminderState.completedSinceReset += 1;
-      if (VERIFY_TASK_RE.test(`${task.title} ${(task.tags ?? []).join(" ")}`)) {
-        reminderState.verifySeen = true;
-      }
-    }
-  }
-  const open = tasks.filter(
-    (t) => t.status === "pending" || t.status === "in_progress" || t.status === "blocked",
-  );
-  if (tasks.length > 0 && open.length === 0) {
-    if (
-      reminderState.completedSinceReset >= 3 &&
-      !reminderState.verifySeen &&
-      !reminderState.verifyNudged
-    ) {
-      notices.push(
-        "[tasks] All tracked tasks are done, but none of them was a verification task. " +
-          "Run the tests or add a verify task before reporting completion.",
-      );
-      reminderState.verifyNudged = true;
-    }
-    // All-done round reset: the next batch of tasks starts a fresh round.
-    // Keep seenDone so already-done tasks are not recounted in the new round.
-    reminderState.completedSinceReset = 0;
-    reminderState.verifySeen = false;
-    reminderState.verifyNudged = false;
-    reminderState.lastReminderTurn = Number.NEGATIVE_INFINITY;
-    return notices;
-  }
-  const idle = reminderState.currentTurn - reminderState.lastTaskToolTurn;
-  if (
-    open.length > 0 &&
-    idle >= TASK_REMINDER_INTERVAL_TURNS &&
-    reminderState.currentTurn - reminderState.lastReminderTurn >= TASK_REMINDER_INTERVAL_TURNS
-  ) {
-    const summary = open
-      .slice(0, 5)
-      .map((t) => `${t.id} ${t.title} (${t.status})`)
-      .join("; ");
-    notices.push(
-      `[tasks] ${open.length} open task(s) untouched for ${idle} turns: ${summary}. ` +
-        "Update task status with task_update so the plan stays current.",
-    );
-    reminderState.lastReminderTurn = reminderState.currentTurn;
   }
   return notices;
 }

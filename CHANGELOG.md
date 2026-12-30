@@ -65,7 +65,7 @@
 
 ### Added
 
-- **Task dependencies and throttled reminders (Ling-Harness port, P1).**
+- **Task dependencies and throttled reminders.**
   `task_create` accepts `depends_on`; `task_update` accepts `depends_on` and
   `blocks`; dependency references are validated (unknown ids, self-dependencies
   and DFS cycle rejection), `task_update` with identical fields is an explicit
@@ -73,7 +73,6 @@
   `blocks`. The agent loop injects a throttled reminder after 10 idle turns
   with open tasks, a verification nudge after 3 completed tasks with no
   verification task, and an all-done round reset. Clean-room port
-  (inclusionAI/Ling-Harness@de6a149, MIT).
 
 - **Background shell tools.** `shell_bg` starts a
   detached process-group command and returns a task id and output file;

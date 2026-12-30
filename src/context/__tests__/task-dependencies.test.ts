@@ -1,8 +1,8 @@
 /**
- * Task dependencies and throttled reminders (Ling-Harness port, P1).
+ * Task dependencies and throttled reminders.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createTask,
   updateTask,
@@ -18,12 +18,12 @@ import type { ToolContext } from "../../tools/registry.js";
 
 beforeEach(async () => {
   for (const task of await listTasks()) await deleteTask(task.id);
-  resetTaskReminderState();
+  await resetTaskReminderState();
 });
 
 afterEach(async () => {
   for (const task of await listTasks()) await deleteTask(task.id);
-  resetTaskReminderState();
+  await resetTaskReminderState();
 });
 
 function ctx(): ToolContext {
@@ -93,6 +93,19 @@ describe("task dependencies", () => {
     const listed = await taskListTool.execute({}, ctx());
     expect(listed.content).toContain(`depends_on=${aId}`);
   });
+
+  it("applies blocks edits atomically when a later target would create a cycle", async () => {
+    const a = await createTask({ title: "a" });
+    const b = await createTask({ title: "b" });
+    const c = await createTask({ title: "c" });
+    await updateTask(a.id, { dependsOn: [b.id] });
+    const result = await taskUpdateTool.execute({ id: a.id, blocks: [c.id, b.id] }, ctx());
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("cycle");
+    const tasks = await listTasks();
+    expect(tasks.find((t) => t.id === c.id)?.dependsOn).toBeUndefined();
+    expect(tasks.find((t) => t.id === b.id)?.dependsOn).toBeUndefined();
+  });
 });
 
 describe("task reminders", () => {
@@ -138,5 +151,18 @@ describe("task reminders", () => {
     const c = await createTask({ title: "verify build" });
     for (const task of [a, b, c]) await updateTask(task.id, { status: "done" });
     expect(await taskTurnNotices(1)).toEqual([]);
+  });
+
+  it("keeps reminder bookkeeping across a process restart", async () => {
+    const a = await createTask({ title: "implement" });
+    const b = await createTask({ title: "build" });
+    const c = await createTask({ title: "ship" });
+    for (const task of [a, b, c]) await updateTask(task.id, { status: "done" });
+    expect((await taskTurnNotices(1)).join("")).toMatch(/verification task/);
+
+    vi.resetModules();
+    const fresh = await import("../tasks.js");
+    expect(await fresh.taskTurnNotices(2)).toEqual([]);
+    expect(await fresh.taskTurnNotices(12)).toEqual([]);
   });
 });

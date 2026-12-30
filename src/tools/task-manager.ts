@@ -13,6 +13,7 @@ import type { ToolResult } from "../kernel/types.js";
 import {
   createTask,
   updateTask,
+  updateTasksBatch,
   listTasks,
   deleteTask,
   getTask,
@@ -165,13 +166,12 @@ export const taskUpdateTool: Tool = {
     }
 
     try {
-      if (Object.keys(changes).length > 0) {
-        const updated = await updateTask(input.id, changes as any);
-        if (!updated) return { content: `❌ Task "${input.id}" not found.`, isError: true };
-      }
+      const batch: Array<{ id: string; changes: Record<string, unknown> }> = [];
+      if (Object.keys(changes).length > 0) batch.push({ id: input.id, changes });
       for (const block of blockChanges) {
-        await updateTask(block.id, { dependsOn: block.dependsOn });
+        batch.push({ id: block.id, changes: { dependsOn: block.dependsOn } });
       }
+      await updateTasksBatch(batch as Parameters<typeof updateTasksBatch>[0]);
     } catch (error) {
       return {
         isError: true,
