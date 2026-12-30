@@ -81,10 +81,10 @@ def test_each_deny_reason_and_ordering(state, tmp_path):
             ("too_large", "out/big.txt", {"content": "123456", "max_bytes": 5}),
             ("too_large", "out/big2.txt", {"content": None, "new_bytes": 2_000_000}),
             ("secret_detected", "out/key.txt", {"content": "token ghp_" + "a" * 36}),
-            ("secret_detected", "out/pem.txt", {"content": "-----BEGIN OPENSSH PRIVATE KEY-----\nabc"}),
+            ("secret_detected", "out/pem.txt", {"content": "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nabc"}),
             ("secret_detected", "out/aws.txt", {"content": "AKIA" + "ABCDEFGHIJKLMNOP"}),
             ("secret_detected", "out/sk.txt", {"content": "sk-" + "x" * 24}),
-            ("secret_detected", "out/slack.txt", {"content": "xoxb-1234567890-abc"}),
+            ("secret_detected", "out/slack.txt", {"content": "xox" + "b-1234567890-abc"}),
             ("secret_detected", "out/pat.txt", {"content": "github_pat_" + "b" * 24}),
         ]
         for expected, path, kw in cases:
