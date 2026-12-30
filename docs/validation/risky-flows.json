@@ -1344,6 +1344,19 @@
       "classificationSource": "root-default"
     },
     {
+      "id": "integration:linear-oauth",
+      "file": "src/integrations/linear-oauth.ts",
+      "riskCategories": [
+        "network"
+      ],
+      "entryPoint": "linear-oauth.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
       "id": "module:index",
       "file": "src/modules/abundance/index.ts",
       "riskCategories": [

@@ -126,6 +126,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `integration:http` | http.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `integration:index` | index.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `integration:linear-agent` | linear-agent.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
+| `integration:linear-oauth` | linear-oauth.ts module | network | Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded. | root-default |
 | `module:index` | Abundance spend evaluation | spend | This module evaluates mandates through an injected backend; it never signs, holds funds or executes a payment. The backend is authoritative for caps and approvals. | registry-entry |
 | `module:types` | types.ts module | spend | Exempt: Type declarations only. | exemption |
 | `module:index` | index.ts module | mutation | In-process module host; no transport of its own. | root-default |

@@ -117,6 +117,8 @@ const VALUE_FLAGS = new Set<string>([
 
   // dirgha work submit: optional explicit PR URL evidence.
   "pr-url",
+  // dirgha work metrics: reporting window start (ISO date).
+  "since",
   // dirgha robot: dataset/episode input, the sidecar interpreter, a named task
   // and the licence-checked model registry.
   "dataset",
@@ -383,6 +385,15 @@ const VALUE_FLAGS = new Set<string>([
   "provider-id",
   "price",
   "terms-url",
+  // dirgha linear-agent: OAuth actor=app and proactive session creation.
+  "client-id",
+  "redirect-uri",
+  "scopes",
+  "state",
+  "client-secret-env",
+  "code",
+  "expected-state",
+  "issue",
   "region",
 ]);
 /**
