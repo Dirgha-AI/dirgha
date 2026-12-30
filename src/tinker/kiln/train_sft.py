@@ -182,6 +182,8 @@ def main() -> None:
             config_kwargs["dataset_text_field"] = "text"
         if "packing" in config_fields and bool(params.get("packing", False)):
             config_kwargs["packing"] = True
+        if not cuda and "use_cpu" in config_fields:
+            config_kwargs["use_cpu"] = True
         config_kwargs = {
             k: v
             for k, v in config_kwargs.items()
