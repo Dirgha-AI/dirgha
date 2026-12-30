@@ -1889,7 +1889,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
 
       const aborted = cfg.signal?.aborted === true || toolResults.some((r) =>
         r.result.isError === true &&
-        (r.result.metadata?.aborted === true || r.result.error?.kind === "aborted"));
+        (r.result.metadata?.fatal_to_loop === true || r.result.error?.fatal_to_loop === true));
       if (aborted) {
         stopReason = "aborted";
         events.emit({ type: "turn_end", turnId, stopReason });
@@ -2238,6 +2238,32 @@ async function executeToolCalls(
     } finally {
       clearTimeout(toolTimer);
       cancelToolRace();
+    }
+
+    // Both deadlines join one AbortSignal for the tool, but only run-signal
+    // cancellation is fatal. Convert the loop's own deadline back to a
+    // recoverable tool error after the executor has settled cooperative
+    // cancellation. An external run abort always takes precedence.
+    if (
+      toolTimeoutCtrl.signal.aborted &&
+      cfg.signal?.aborted !== true &&
+      result.isError &&
+      (result.metadata?.aborted === true || result.error?.kind === "aborted")
+    ) {
+      const message = `[TIMEOUT] Tool exceeded ${toolTimeoutLabel}`;
+      result = {
+        ...result,
+        content: message,
+        error: {
+          ...result.error,
+          kind: "timeout",
+          message,
+          retryable: false,
+          fatal_to_loop: false,
+        },
+        metadata: { ...result.metadata, aborted: false, fatal_to_loop: false },
+      };
+      toolTimedOut = true;
     }
 
     // Tool timeout is final — never auto-retry.

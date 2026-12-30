@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createRunStopController } from "../../cli/run-stop.js";
 import { createEventStream } from "../event-stream.js";
 import { runAgentLoop } from "../agent-loop.js";
-import type { AgentEvent, Provider } from "../types.js";
+import type { AgentEvent, Provider, ToolResult } from "../types.js";
 import { MockProvider } from "../../__tests__/fixtures/mock-provider.js";
 
 function provider(): Provider {
@@ -98,6 +98,56 @@ describe("agent-tool cancellation contract", () => {
     expect(result).toMatchObject({ stopReason: "end_turn", turnCount: 2 });
     expect(JSON.stringify(result.messages)).toContain("recovered after the tool timeout");
     expect(JSON.stringify(result.messages)).toContain("[DeadlineGuard] tool deadline expired");
+  });
+
+  it("keeps the loop-level tool deadline recoverable with the real executor", async () => {
+    const { createToolRegistry } = await import("../../tools/registry.js");
+    const { createToolExecutor } = await import("../../tools/exec.js");
+    let observedSignal: AbortSignal | undefined;
+    const observed: AgentEvent[] = [];
+    const events = createEventStream();
+    events.subscribe((event) => { observed.push(event); });
+    const registry = createToolRegistry([{
+      name: "fake",
+      description: "fixture",
+      inputSchema: { type: "object" },
+      execute: (_input, ctx) => {
+        observedSignal = ctx.signal;
+        return new Promise<ToolResult>((resolve) => {
+          ctx.signal.addEventListener("abort", () => {
+            resolve({ content: "cancelled on forwarded signal", isError: true });
+          }, { once: true });
+        });
+      },
+    }]);
+    const result = await runAgentLoop({
+      sessionId: "loop-level-tool-timeout",
+      model: "offline",
+      messages: [{ role: "user", content: "continue after the loop's own deadline" }],
+      tools: [{ name: "fake", description: "fixture", inputSchema: { type: "object" } }],
+      maxTurns: 4,
+      toolTimeoutMs: 30,
+      provider: new MockProvider([
+        { type: "tool_use", name: "fake", input: {} },
+        { type: "text", content: "recovered after the loop deadline" },
+      ]),
+      toolExecutor: createToolExecutor({
+        registry,
+        cwd: process.cwd(),
+        sessionId: "loop-level-tool-timeout",
+      }),
+      events,
+    });
+    expect(observedSignal?.aborted).toBe(true);
+    expect(observed).toContainEqual(expect.objectContaining({
+      type: "tool_exec_end",
+      isError: true,
+      output: expect.stringContaining("[TIMEOUT]"),
+      metadata: expect.objectContaining({ aborted: false, fatal_to_loop: false }),
+    }));
+    expect(JSON.stringify(result.messages)).toContain("[TIMEOUT]");
+    expect(JSON.stringify(result.messages)).toContain("recovered after the loop deadline");
+    expect(result).toMatchObject({ stopReason: "end_turn", turnCount: 2 });
   });
 
   it("cancels a real tool invocation directly under the run's wall-clock signal", async () => {
