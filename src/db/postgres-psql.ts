@@ -2,7 +2,8 @@
  * db/postgres-psql.ts — the PostgreSQL target backed by the `psql` CLI.
  *
  * No new dependency: live writes go through one `--single-transaction` file
- * so a failure leaves nothing half-applied; the runner is injectable.
+ * (with `SET CONSTRAINTS ALL DEFERRED` so deferrable foreign keys are checked
+ * at commit, after every row is in); the runner is injectable for tests.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -11,12 +12,12 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execCommandRunner, type CommandRunner } from '../git/runner.js';
-import { quoteIdent } from './sqlite-schema.js';
+import { quoteIdent, type PgAffinity } from './sqlite-schema.js';
 import type {
-  PostgresTarget,
   PostgresCopy,
   PostgresForeignKey,
   PostgresSequence,
+  PostgresTarget,
   PostgresTargetInfo,
 } from './migrate.js';
 
@@ -39,15 +40,27 @@ export function describePostgresUrl(url: string): string {
   }
 }
 
-function sqlLiteral(value: unknown): string {
+function sqlLiteral(value: unknown, affinity?: PgAffinity): string {
   if (value === null || value === undefined) return 'NULL';
+  if (affinity === 'blob' || (!affinity && (Buffer.isBuffer(value) || value instanceof Uint8Array))) {
+    if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+      return `'\\x${Buffer.from(value).toString('hex')}'::bytea`;
+    }
+    if (typeof value === 'string') {
+      const bytes = value.startsWith('\\x')
+        ? Buffer.from(value.slice(2), 'hex')
+        : Buffer.from(value, 'utf8');
+      return `'\\x${bytes.toString('hex')}'::bytea`;
+    }
+    return `'\\x${Buffer.from(String(value), 'utf8').toString('hex')}'::bytea`;
+  }
+  if (affinity === 'text') return `'${String(value).replace(/'/g, "''")}'`;
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : 'NULL';
   if (typeof value === 'bigint') return value.toString();
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
-  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
-    return `'\\x${Buffer.from(value).toString('hex')}'::bytea`;
-  }
-  return `'${String(value).replace(/'/g, "''")}'`;
+  const text = String(value);
+  if (affinity && /^-?\d+(\.\d+)?$/.test(text.trim())) return text.trim();
+  return `'${text.replace(/'/g, "''")}'`;
 }
 
 export function insertStatements(copy: PostgresCopy, batchSize = 250): string[] {
@@ -56,17 +69,30 @@ export function insertStatements(copy: PostgresCopy, batchSize = 250): string[] 
   for (let offset = 0; offset < copy.rows.length; offset += batchSize) {
     const batch = copy.rows.slice(offset, offset + batchSize);
     const values = batch
-      .map((row) => `(${row.map((value) => sqlLiteral(value)).join(', ')})`)
+      .map((row) => `(${row.map((value, index) => sqlLiteral(value, copy.affinities?.[index])).join(', ')})`)
       .join(',\n  ');
     statements.push(`INSERT INTO ${quoteIdent(copy.table)} (${columns}) VALUES\n  ${values};`);
   }
   return statements;
 }
 
+/** Reset an identity sequence; an empty table restarts at 1, not 2. */
 export function sequenceStatement(sequence: PostgresSequence): string {
   const table = quoteIdent(sequence.table);
   const column = quoteIdent(sequence.column);
-  return `SELECT setval(pg_get_serial_sequence('${table.replace(/'/g, "''")}', '${sequence.column.replace(/'/g, "''")}'), COALESCE((SELECT MAX(${column}) FROM ${table}), 1), true);`;
+  return `SELECT setval(pg_get_serial_sequence('${table.replace(/'/g, "''")}', '${sequence.column.replace(/'/g, "''")}'), COALESCE((SELECT MAX(${column}) FROM ${table}), 1), EXISTS (SELECT 1 FROM ${table}));`;
+}
+
+export function applyScript(
+  statements: string[],
+  copies: PostgresCopy[],
+  sequences: PostgresSequence[],
+  batchSize = 250,
+): string {
+  const lines: string[] = [...statements, 'SET CONSTRAINTS ALL DEFERRED;'];
+  for (const copy of copies) lines.push(...insertStatements(copy, batchSize));
+  for (const sequence of sequences) lines.push(sequenceStatement(sequence));
+  return `${lines.join('\n')}\n`;
 }
 
 export function createPsqlTarget(url: string, options: PsqlTargetOptions = {}): PostgresTarget {
@@ -121,15 +147,17 @@ export function createPsqlTarget(url: string, options: PsqlTargetOptions = {}): 
         tables[name].rowCount = Number(countRows[0]?.n ?? 0);
       }
       const fkRows = (await queryJson(
-        `SELECT tc.constraint_name AS cname, tc.table_name AS table_name, kcu.column_name AS column_name,
-                ccu.table_name AS ref_table, ccu.column_name AS ref_column, kcu.ordinal_position AS pos
-           FROM information_schema.table_constraints tc
-           JOIN information_schema.key_column_usage kcu
-             ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
-           JOIN information_schema.constraint_column_usage ccu
-             ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
-          WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'
-          ORDER BY tc.table_name, tc.constraint_name, kcu.ordinal_position`,
+        `SELECT con.conname AS cname, rel.relname AS table_name, att.attname AS column_name,
+                frel.relname AS ref_table, fatt.attname AS ref_column, k.ord AS pos
+           FROM pg_constraint con
+           JOIN pg_class rel ON rel.oid = con.conrelid
+           JOIN pg_class frel ON frel.oid = con.confrelid
+           JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord) ON true
+           JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = k.attnum
+           JOIN LATERAL unnest(con.confkey) WITH ORDINALITY AS fk(attnum, ord) ON fk.ord = k.ord
+           JOIN pg_attribute fatt ON fatt.attrelid = con.confrelid AND fatt.attnum = fk.attnum
+          WHERE con.contype = 'f' AND rel.relnamespace = 'public'::regnamespace
+          ORDER BY rel.relname, con.conname, k.ord`,
       )) as Array<{
         cname: string;
         table_name: string;
@@ -159,13 +187,13 @@ export function createPsqlTarget(url: string, options: PsqlTargetOptions = {}): 
       copies: PostgresCopy[],
       sequences: PostgresSequence[],
     ): Promise<void> {
-      const lines: string[] = [...statements];
-      for (const copy of copies) lines.push(...insertStatements(copy, batchSize));
-      for (const sequence of sequences) lines.push(sequenceStatement(sequence));
       const dir = await mkdtemp(join(tmpdir(), 'dirgha-pg-migrate-'));
       const file = join(dir, 'migrate.sql');
       try {
-        await writeFile(file, `${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+        await writeFile(file, applyScript(statements, copies, sequences, batchSize), {
+          encoding: 'utf8',
+          mode: 0o600,
+        });
         await run([
           '--dbname',
           url,

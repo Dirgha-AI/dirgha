@@ -411,11 +411,7 @@ const KIND_SPECS: readonly ReceiptKindSpec[] = [
     kind: "db.migration",
     title: "Store migration (sqlite→postgres)",
     matches: (payload) => payload.schema === DB_MIGRATION_SCHEMA,
-    summarize: (payload) => ({
-      ...pick(payload, ["migration", "dry_run", "diff", "verification"]),
-      ...(isRecord(payload.source) ? { source_digest: payload.source.digest } : {}),
-      ...(isRecord(payload.target) ? { target_label: payload.target.label } : {}),
-    }),
+    summarize: (payload) => pick(payload, ["migration", "dry_run", "diff", "verification"]),
   },
   {
     kind: "inference.generation",

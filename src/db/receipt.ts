@@ -4,7 +4,7 @@
  * One canonical `dirgha.receipt/v1` kind, `db.migration`
  * (`dirgha.db.migration/v1`): the source store fingerprint, the target label
  * (never credentials), whether this was a dry run, the diff summary and the
- * verification verdict. Identical inputs produce identical payload digests.
+ * verification verdict. The payload is deterministic apart from `issued_at`.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -78,7 +78,9 @@ export function buildDbMigrationReceiptPayload(
       rows: verification?.tables.reduce((sum, table) => sum + table.targetRows, 0) ?? 0,
       digests_equal: verification?.tables.every((table) => table.sourceDigest === table.targetDigest) ?? false,
       foreign_keys: {
-        source: verification?.foreignKeys.source ?? plan.statements.filter((s) => s.includes('FOREIGN KEY')).length,
+        source:
+          verification?.foreignKeys.source ??
+          plan.statements.filter((s) => s.startsWith('ALTER TABLE') && s.includes('FOREIGN KEY')).length,
         target: verification?.foreignKeys.target ?? 0,
         ok: verification?.foreignKeys.ok ?? false,
       },
@@ -110,7 +112,12 @@ export function verifyDbMigrationReceipt(
   if (!payload || payload.schema !== DB_MIGRATION_SCHEMA) {
     return { ...result, ok: false, state: 'failed', reason: 'db_migration_schema_mismatch' };
   }
-  if (!payload.dry_run && payload.verification?.ok !== true) {
+  if (
+    !payload.dry_run &&
+    (payload.verification?.ok !== true ||
+      payload.verification?.digests_equal !== true ||
+      payload.verification?.foreign_keys?.ok !== true)
+  ) {
     return { ...result, ok: false, state: 'failed', reason: 'db_migration_unverified' };
   }
   return result;
