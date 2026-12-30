@@ -226,8 +226,10 @@ def test_kill9_mid_run_reaper_reassigns_then_survivor_finishes_and_orphan_case(t
         assert lease is not None, "wA never leased the slow node"
         os.kill(proc_a.pid, signal.SIGKILL)
         proc_a.wait(timeout=10)
+        final_lease = active_lease(state, root, "n01")
+        assert final_lease is not None and final_lease["expires_at_ms"] >= lease["expires_at_ms"]
         with session(state) as conn:
-            reaped = swarm_store.reap_expired(conn, root, at_ms=lease["expires_at_ms"] + 1)
+            reaped = swarm_store.reap_expired(conn, root, at_ms=final_lease["expires_at_ms"] + 1)
         assert "n01" in reaped["reassigned"] and "n01" not in reaped["orphans"]
         assert node_row(state, root, "n01")["state"] == "queued"
         proc_b = spawn_worker(state, root, "wB", tmp_path / "dirB", ttl_s=5, idle_exit_s=15)
@@ -254,11 +256,14 @@ def test_kill9_mid_run_reaper_reassigns_then_survivor_finishes_and_orphan_case(t
         assert lease is not None, "wA never leased the slow node"
         os.kill(proc_c.pid, signal.SIGKILL)
         proc_c.wait(timeout=10)
+        final_lease = active_lease(orphan_state, orphan_root, "n01")
+        assert final_lease is not None and final_lease["expires_at_ms"] >= lease["expires_at_ms"]
         with session(orphan_state) as conn:
-            reaped = swarm_store.reap_expired(conn, orphan_root, at_ms=lease["expires_at_ms"] + 1)
+            reaped = swarm_store.reap_expired(conn, orphan_root, at_ms=final_lease["expires_at_ms"] + 1)
         assert "n01" in reaped["orphans"] and "n01" not in reaped["reassigned"]
         row = node_row(orphan_state, orphan_root, "n01")
         assert row["state"] == "failed"
+        assert row["attempts"] == 1
         assert json.loads(row["result_json"]) == {"failure_reason": "orphaned"}
     finally:
         stop_worker(proc_c)
