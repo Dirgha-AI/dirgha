@@ -14,6 +14,11 @@
 ## [Unreleased]
 
 ### Added
+- **Swarm shared-host runtime and `dag swarm run` (`packages/orchestrator/src/dag_ctl/swarm_runtime.py`).**
+  `run_swarm` prepares a worktree per worker, spawns `dag swarm worker` subprocesses, supervises them
+  with lease reaping, and records the final run state; `worker_loop` claims nodes, selects a route
+  slot, executes `write`/`exec`/`sleep` actions through the edit gate, sends notifies through the
+  message router, and completes nodes with attempt receipts carrying route and replica.
 - **SQLite → PostgreSQL store migration (`dirgha db migrate sqlite→postgres`).**
   Dry-run by default: reads the SQLite schema and rows (`src/db/sqlite-schema.ts`),
   translates them to PostgreSQL DDL (`src/db/postgres-plan.ts` — type affinity
@@ -66,6 +71,13 @@
   minimatch 11.0.31 (npm) / 11.0.27 (pnpm).
 
 ### Fixed
+
+- **Helm workflow step name no longer trips the store-claims gate.**
+  `.github/workflows/helm.yml` labelled the chart-guard step "multi-replica
+  values", which `scripts/check-store-claims.mjs` reads as an HA claim once a
+  Postgres driver exists. The step asserts the opposite (replica counts above
+  one are refused as not HA); it is now named "single-writer replica guards"
+  and the gate passes with 0 claims.
 
 - **Headless and resume runs pass the error classifier into the agent
   loop.** `dirgha run` and `dirgha resume` called `runAgentLoop` without an
@@ -121,6 +133,28 @@
   parked until a Turn transition that may never arrive.
 
 ### Added
+
+- **`dirgha fleet launch` is scheduled by the Task DAG; `fleet status` reads DAG state.**
+  Passing `--dag-state-dir <dir>` (or `DIRGHA_DAG_STATE_DIR`) makes a fleet
+  launch import one DAG node per subtask after preflighting the box's disk
+  floor, claim a path lease per worker under its did:key before the agent
+  runs, renew the lease on a heartbeat while the worker runs (a failed
+  renewal fails the worker), seal a signed evidence bundle for the worker's
+  output, release the lease under the same fence token — to `review` when
+  complete, `failed` when the host was lost, `queued` on a transient failure —
+  and verify the receipt chain at the end (an empty chain does not count as
+  verified). A refused claim fails the worker closed instead of running
+  unleased. The result carries the DAG root, node map, evidence ids and
+  receipt verification. `dirgha fleet status --dag-state-dir <dir> [--root <id>]`
+  prints each fleet node's state and active lease and verifies the root's
+  receipt chain.
+
+- **Fleet Task DAG plane.** `src/fleet/dag-plane.ts` is the fleet's single
+  front end to the `dag_ctl` control plane: it imports a node per subtask,
+  claims a path lease under a per-worker Ed25519 did:key, seals a signed
+  evidence bundle, releases leases, verifies receipt chains and reads DAG node
+  state. Calls run `dag_ctl --state-dir <dir> --json` and fail closed with the
+  DAG's own error code (`DagCommandError`).
 
 - **DAG worker CLI: lease renew/release, receipt verification and signed evidence.**
   `packages/orchestrator` gains the worker-facing commands a fleet run needs to

@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **260**
-- Risky flows: **142**
+- Scanned files: **261**
+- Risky flows: **143**
 - Dry-run covered: **12**
-- Accepted risk: **130** (108 from documented root defaults)
+- Accepted risk: **131** (109 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -101,6 +101,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:verify` | verify.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:voice` | voice.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `fleet:cli-command` | dirgha fleet CLI front-end | dispatch | Front-end for runFleet and the mailbox; both adapters guard themselves, so the CLI cannot dispatch under DRY_RUN. | registry-entry |
+| `fleet:dag-plane` | dag-plane.ts module | dispatch | Fleet internals; dispatch and apply-back are guarded at their adapters. | root-default |
 | `fleet:dag` | fleet DAG step notifications | send | Notifications go through Mailbox.send, which refuses under DRY_RUN; no external transport. | registry-entry |
 | `fleet:host-session` | authenticated host session | dispatch, send | The session enforces replay guards, bounded queues and channel pinning; there is no spend/send/deploy transport to plan. | registry-entry |
 | `fleet:scratchpad` | scratchpad.ts module | dispatch | Fleet internals; dispatch and apply-back are guarded at their adapters. | root-default |
