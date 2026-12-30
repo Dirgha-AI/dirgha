@@ -595,6 +595,7 @@ impl Receipt {
             .map_err(|_| crate::jcs::JcsError::NonFiniteNumber("receipt"))?;
         if let Some(object) = value.as_object_mut() {
             object.remove("ed25519_sig_hex");
+            object.remove("pq_sig_hex");
         }
         crate::jcs::canonical_sha256_hex(&value)
     }

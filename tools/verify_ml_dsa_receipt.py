@@ -233,6 +233,10 @@ def _check_hybrid(
     if len(pq_signature) != pq_sig_len:
         return "invalid", notes + [f"{pq_alg} signature must be {pq_sig_len} bytes, got {len(pq_signature)}"]
 
+    try:
+        import blake3  # noqa: F401
+    except Exception:
+        notes.append("SKIP: python blake3 module unavailable, entry_hash not recomputed")
     hash_error = check_chain_hash(record, kind, entry_hash)
     if hash_error is not None:
         return "invalid", notes + [hash_error]
