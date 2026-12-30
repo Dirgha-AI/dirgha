@@ -3,7 +3,9 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { skillsSubcommand } from "../skills.js";
-import { capture } from "./capture-stdio.js";
+import { assertHermeticHome, capture } from "./capture-stdio.js";
+
+assertHermeticHome();
 
 const userSkills = () => join(homedir(), ".dirgha", "skills");
 const dirs: string[] = [];

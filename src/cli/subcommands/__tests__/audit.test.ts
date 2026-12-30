@@ -3,7 +3,9 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { auditSubcommand } from "../audit.js";
-import { capture } from "./capture-stdio.js";
+import { assertHermeticHome, capture } from "./capture-stdio.js";
+
+assertHermeticHome();
 
 const dirs: string[] = [];
 

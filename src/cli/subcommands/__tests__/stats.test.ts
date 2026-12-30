@@ -3,7 +3,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { statsSubcommand } from "../stats.js";
-import { capture } from "./capture-stdio.js";
+import { assertHermeticHome, capture } from "./capture-stdio.js";
+
+assertHermeticHome();
 
 const sessionsDir = () => join(homedir(), ".dirgha", "sessions");
 

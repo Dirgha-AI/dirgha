@@ -1,4 +1,20 @@
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, relative } from "node:path";
 import { vi } from "vitest";
+
+/**
+ * The vitest setup file src/__tests__/setup/hermetic-home.ts redirects HOME
+ * (and USERPROFILE) to a per-file temp directory before any test module loads,
+ * so these CLI fixtures never read or delete a developer's real ~/.dirgha.
+ * This guard fails loudly if that redirect is ever missing.
+ */
+export function assertHermeticHome(): void {
+  const home = homedir();
+  const rel = relative(tmpdir(), home);
+  if (!home || isAbsolute(rel) || rel === ".." || rel.startsWith("../") || rel === "") {
+    throw new Error(`Expected a hermetic HOME inside ${tmpdir()}, got ${home}`);
+  }
+}
 
 /** Capture process.stdout / process.stderr writes for one subcommand run. */
 export async function capture(

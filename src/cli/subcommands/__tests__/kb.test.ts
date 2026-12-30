@@ -12,7 +12,9 @@ vi.mock("node:child_process", () => ({
 }));
 
 import { kbSubcommand } from "../kb.js";
-import { capture } from "./capture-stdio.js";
+import { assertHermeticHome, capture } from "./capture-stdio.js";
+
+assertHermeticHome();
 
 const dirs: string[] = [];
 
