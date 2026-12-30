@@ -68,8 +68,8 @@ export interface LinearAppToken {
 }
 
 export class LinearOAuthError extends Error {
-  constructor(message: string, readonly status?: number) {
-    super(message);
+  constructor(message: string, readonly status?: number, options?: ErrorOptions) {
+    super(message, options);
     this.name = 'LinearOAuthError';
   }
 }
@@ -426,6 +426,9 @@ export async function exchangeLinearAppAuthorization(
   }
   let scopes: string[] = transaction.scopes;
   if (token.scope !== undefined) {
+    if (typeof token.scope !== 'string') {
+      throw new LinearOAuthError('Linear token response contains an invalid scope.');
+    }
     scopes = parseLinearAppScopes(token.scope);
     if (scopes.some((scope) => !transaction.scopes.includes(scope))) {
       throw new LinearOAuthError('Linear token response granted an unrequested scope.');
@@ -475,7 +478,7 @@ export async function readLinearAppOAuthTransaction(path: string): Promise<Linea
     input = JSON.parse(await readFile(path, 'utf8'));
   } catch (error) {
     // Node's SyntaxError can quote input; do not expose the code verifier.
-    throw new LinearOAuthError(`Cannot read Linear OAuth transaction file ${path}. Start a new flow and use its exact state file.`, { cause: error });
+    throw new LinearOAuthError(`Cannot read Linear OAuth transaction file ${path}. Start a new flow and use its exact state file.`, undefined, { cause: error });
   }
   return parseLinearAppOAuthTransaction(input);
 }
@@ -500,7 +503,7 @@ export async function readLinearAppAccessToken(path: string, now = new Date()): 
     input = JSON.parse(await readFile(path, 'utf8'));
   } catch (error) {
     // Never pass malformed credential-file text through a JSON parse error.
-    throw new LinearOAuthError(`Cannot read Linear OAuth token file ${path}. Request a new app token; no credentials were loaded.`, { cause: error });
+    throw new LinearOAuthError(`Cannot read Linear OAuth token file ${path}. Request a new app token; no credentials were loaded.`, undefined, { cause: error });
   }
   if (process.platform !== 'win32' && (await stat(path)).mode & 0o077) {
     throw new LinearOAuthError(`Linear OAuth token file ${path} must not be accessible by group or other users.`);

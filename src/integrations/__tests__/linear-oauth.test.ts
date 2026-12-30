@@ -213,6 +213,7 @@ describe('app-actor token exchange', () => {
     { name: 'wrong token type', response: new Response(JSON.stringify({ access_token: 'secret', token_type: 'MAC' }), { status: 200 }), error: /Bearer/ },
     { name: 'missing access token', response: new Response(JSON.stringify({ token_type: 'Bearer' }), { status: 200 }), error: /access_token/ },
     { name: 'wrong actor', response: new Response(JSON.stringify({ access_token: 'secret', token_type: 'Bearer', actor: 'user' }), { status: 200 }), error: /actor=app/ },
+    { name: 'non-string scope', response: new Response(JSON.stringify({ access_token: 'secret', token_type: 'Bearer', scope: null }), { status: 200 }), error: /invalid scope/ },
     { name: 'scope escalation', response: new Response(JSON.stringify({ access_token: 'secret', token_type: 'Bearer', scope: 'admin' }), { status: 200 }), error: /unrequested scope/ },
     { name: 'invalid expiry', response: new Response(JSON.stringify({ access_token: 'secret', token_type: 'Bearer', expires_in: -1 }), { status: 200 }), error: /expires_in/ },
   ])('fails closed on $name', async ({ response, error }) => {
