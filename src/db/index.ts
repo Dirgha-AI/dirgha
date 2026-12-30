@@ -29,3 +29,27 @@ export {
   schemaStatements,
   tableDdl,
 } from './postgres-plan.js';
+export {
+  buildMigrationPlan,
+  foreignKeyKey,
+  migrateSqliteToPostgres,
+  type ForeignKeyVerification,
+  type MigrationPlan,
+  type MigrationResult,
+  type MigrationVerification,
+  type PostgresCopy,
+  type PostgresForeignKey,
+  type PostgresSequence,
+  type PostgresTableInfo,
+  type PostgresTarget,
+  type PostgresTargetInfo,
+  type TableDiff,
+  type TableVerification,
+} from './migrate.js';
+export {
+  createPsqlTarget,
+  describePostgresUrl,
+  insertStatements,
+  sequenceStatement,
+  type PsqlTargetOptions,
+} from './postgres-psql.js';
