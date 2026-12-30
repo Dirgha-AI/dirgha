@@ -14,6 +14,15 @@
 ## [Unreleased]
 
 ### Added
+- **CLI verbs `dirgha call` and `dirgha review`.** `call <METHOD> <path>` calls
+  the control-plane HTTP API using the `dirgha login` server/token (or
+  `--url`/`--token`); `--fresh` boots a throwaway control plane on a new
+  database and `--copy` boots it on a copy of the configured database so
+  mutations are discarded. `review <patch>` runs `git apply --check`
+  (read-only), lists touched files by area and flags the gate each area needs
+  (migrations → `dirgha db plan`, contract → contract diff, safety → human
+  review). Both take `--json` and exit 0/1/2.
+
 - **Swarm shared-host runtime and `dag swarm run` (`packages/orchestrator/src/dag_ctl/swarm_runtime.py`).**
   `run_swarm` prepares a worktree per worker, spawns `dag swarm worker` subprocesses, supervises them
   with lease reaping, and records the final run state; `worker_loop` claims nodes, selects a route
