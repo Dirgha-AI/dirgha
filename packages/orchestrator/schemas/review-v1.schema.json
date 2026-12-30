@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dirgha/review-v1.schema.json",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema", "review_id", "root_dag_id", "node_id", "node_version", "candidate_attempt_id", "checker_attempt_id", "maker_id", "reviewer_id", "maker_did", "reviewer_did", "head_git_commit", "diff_evidence_id", "ci_evidence_id", "sast_evidence_id", "domain_receipts", "verdict", "findings", "abstain_reason", "signature"],
+  "properties": {
+    "schema": {"const": "dirgha.review/v1"}, "review_id": {"type": "string", "pattern": "^review-[0-9a-f-]{8,64}$"},
+    "root_dag_id": {"type": "string", "minLength": 1, "maxLength": 128}, "node_id": {"type": "string", "minLength": 1, "maxLength": 128}, "node_version": {"type": "integer", "minimum": 1},
+    "candidate_attempt_id": {"type": "string", "minLength": 1, "maxLength": 128}, "checker_attempt_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "maker_id": {"type": "string", "minLength": 1, "maxLength": 128}, "reviewer_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "maker_did": {"type": "string", "pattern": "^did:key:[A-Za-z0-9._-]+$"}, "reviewer_did": {"type": "string", "pattern": "^did:key:[A-Za-z0-9._-]+$"},
+    "head_git_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "diff_evidence_id": {"type": "string", "pattern": "^evidence-[0-9a-f-]{8,64}$"}, "ci_evidence_id": {"type": "string", "pattern": "^evidence-[0-9a-f-]{8,64}$"}, "sast_evidence_id": {"type": "string", "pattern": "^evidence-[0-9a-f-]{8,64}$"},
+    "domain_receipts": {"type": "array", "items": {"type": "string", "minLength": 1}}, "verdict": {"enum": ["approve", "reject", "abstain"]},
+    "findings": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["id", "severity", "path", "evidence_digest", "summary"], "properties": {"id": {"type": "string", "minLength": 1}, "severity": {"enum": ["blocker", "major", "minor", "note"]}, "path": {"type": "string", "minLength": 1}, "evidence_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, "summary": {"type": "string", "minLength": 1, "maxLength": 500}}}},
+    "abstain_reason": {"type": ["string", "null"], "maxLength": 500}, "signature": {"type": "string", "pattern": "^[0-9a-f]{128}$"}
+  }
+}

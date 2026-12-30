@@ -11,7 +11,8 @@ import { vi } from "vitest";
 export function assertHermeticHome(): void {
   const home = homedir();
   const rel = relative(tmpdir(), home);
-  if (!home || isAbsolute(rel) || rel === ".." || rel.startsWith("../") || rel === "") {
+  const segments = rel.split(/[\\/]/);
+  if (!home || rel === "" || isAbsolute(rel) || segments[0] === "..") {
     throw new Error(`Expected a hermetic HOME inside ${tmpdir()}, got ${home}`);
   }
 }
