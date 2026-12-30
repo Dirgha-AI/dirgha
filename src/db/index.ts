@@ -56,3 +56,11 @@ export {
   type DbMigrationReceiptInput,
   type DbMigrationReceiptPayload,
 } from './receipt.js';
+export {
+  applyScript,
+  createPsqlTarget,
+  describePostgresUrl,
+  insertStatements,
+  sequenceStatement,
+  type PsqlTargetOptions,
+} from './postgres-psql.js';
