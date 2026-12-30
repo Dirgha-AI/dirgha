@@ -19,13 +19,71 @@ export interface HeavyRun {
   displayTitle?: string;
   workflowName?: string;
   url?: string;
+  /** Set when completed job metadata contains no failed job, or when the
+   * metadata query fails. Unverifiable failures never produce revert tickets. */
+  verificationReason?: string;
 }
 
 export interface PostMergeRegression {
   run: HeavyRun;
   logTail: string;
-  /** A per-run diagnostic; log-query failures must not abort other intake. */
+  /** Per-run diagnostics; a query failure must not abort other intake. */
   logError?: string;
+  jobError?: string;
+}
+
+interface HeavyJob {
+  conclusion?: string | null;
+}
+
+/** Inspect aggregate failures separately from run conclusions: GitHub may
+ * report `failure` for a run whose cancelled jobs are the only red signal. */
+async function classifyFailureJobs(
+  gh: GhRunner,
+  cwd: string,
+  run: HeavyRun,
+): Promise<Pick<PostMergeRegression, 'jobError'>> {
+  const command = `gh run view ${run.databaseId} --json jobs`;
+  const unverifiable = (jobError: string): Pick<PostMergeRegression, 'jobError'> => {
+    // Failure to obtain this evidence is itself incomplete verification: it
+    // must never select a fix-or-revert ticket without a known failed job.
+    run.verificationReason = 'job metadata could not be inspected; no failed job establishes a regression; verification is incomplete';
+    return { jobError };
+  };
+  let result;
+  try {
+    result = await gh(['run', 'view', String(run.databaseId), '--json', 'jobs'], { cwd });
+  } catch (error) {
+    return unverifiable(`${command} failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (result.exitCode !== 0) {
+    return unverifiable(`${command} failed (exit ${result.exitCode}): ${(result.stderr || result.stdout).trim() || 'no diagnostics returned'}`);
+  }
+  try {
+    const parsed: unknown = JSON.parse(result.stdout);
+    if (typeof parsed !== 'object' || parsed === null || !Array.isArray((parsed as { jobs?: unknown }).jobs)) {
+      throw new Error('response does not contain a jobs array');
+    }
+    const jobs = (parsed as { jobs: unknown[] }).jobs;
+    const counts = new Map<string, number>();
+    for (const job of jobs) {
+      if (typeof job !== 'object' || job === null) throw new Error('job is not an object');
+      const conclusion = (job as HeavyJob).conclusion;
+      if (conclusion !== undefined && conclusion !== null && typeof conclusion !== 'string') {
+        throw new Error('job conclusion is not a string');
+      }
+      const normalized = (conclusion ?? 'not reported').toLowerCase();
+      counts.set(normalized, (counts.get(normalized) ?? 0) + 1);
+    }
+    if ((counts.get('failure') ?? 0) > 0) return {};
+    const summary = [...counts].map(([conclusion, count]) => `${count} ${conclusion}`).join(', ');
+    run.verificationReason = jobs.length === 0
+      ? 'completed without any reported jobs; no failed job establishes a regression'
+      : `completed with no failed job (${summary}); verification is incomplete`;
+    return {};
+  } catch (error) {
+    return unverifiable(`${command} returned invalid job metadata: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 const INCOMPLETE_CONCLUSIONS = new Set(['failure', 'cancelled', 'timed_out', 'startup_failure']);
@@ -72,20 +130,30 @@ export async function collectRegressions(
   const incomplete = runs.filter((run) => INCOMPLETE_CONCLUSIONS.has((run.conclusion ?? '').toLowerCase()));
   const out: PostMergeRegression[] = [];
   for (const run of incomplete) {
-    const log = await gh(['run', 'view', String(run.databaseId), '--log-failed'], { cwd });
-    const text = (log.stdout || log.stderr || '').trim();
-    const noFailedLogs = /\bno failed jobs (?:were )?found\b/i.test(text);
+    const jobDiagnostic = (run.conclusion ?? '').toLowerCase() === 'failure'
+      ? await classifyFailureJobs(gh, cwd, run)
+      : {};
     let logError: string | undefined;
-    if (log.exitCode !== 0 && !noFailedLogs) {
-      logError = `gh run view ${run.databaseId} --log-failed failed (exit ${log.exitCode}): ${text || 'no diagnostics returned'}`;
+    let text = '';
+    try {
+      const log = await gh(['run', 'view', String(run.databaseId), '--log-failed'], { cwd });
+      text = (log.stdout || log.stderr || '').trim();
+      if (log.exitCode !== 0) {
+        // A path/permission error can itself contain "no failed jobs": only
+        // the command's exit status determines whether log retrieval failed.
+        const diagnostics = [log.stderr.trim(), log.stdout.trim()].filter(Boolean).join('\n');
+        logError = `gh run view ${run.databaseId} --log-failed failed (exit ${log.exitCode}): ${diagnostics || 'no diagnostics returned'}`;
+      }
+    } catch (error) {
+      logError = `gh run view ${run.databaseId} --log-failed failed: ${error instanceof Error ? error.message : String(error)}`;
     }
-    out.push({ run, logTail: text.slice(-(options.logTailChars ?? 2000)), ...(logError ? { logError } : {}) });
+    out.push({ run, logTail: text.slice(-(options.logTailChars ?? 2000)), ...jobDiagnostic, ...(logError ? { logError } : {}) });
   }
   return out;
 }
 
 function requiresVerification(run: HeavyRun): boolean {
-  return (run.conclusion ?? '').toLowerCase() !== 'failure';
+  return (run.conclusion ?? '').toLowerCase() !== 'failure' || run.verificationReason !== undefined;
 }
 
 export function regressionTicketTitle(run: HeavyRun): string {
@@ -109,9 +177,20 @@ export function regressionTicketDescription(regression: PostMergeRegression): st
     `- Run: ${run.url ?? `id ${run.databaseId}`} (id ${run.databaseId})`,
     `- Conclusion: ${run.conclusion ?? 'not reported'}`,
     `- Finished: ${run.updatedAt}`,
+    ...(run.verificationReason ? [`- Job evidence: ${run.verificationReason}.`] : []),
     '',
-    ...(regression.logError
-      ? ['## Log capture warning', '', '```text', regression.logError, '```', '']
+    ...(regression.logError || regression.jobError
+      ? [
+          '## CI evidence warnings',
+          '',
+          incompleteVerification
+            ? 'Without failed-job evidence, the run requires verification rather than a revert.'
+            : 'A failed job establishes a regression, but some CI evidence could not be collected; inspect these diagnostics before reverting.',
+          '```text',
+          ...[regression.logError, regression.jobError].filter((error): error is string => Boolean(error)),
+          '```',
+          '',
+        ]
       : []),
     '## Log tail',
     '',

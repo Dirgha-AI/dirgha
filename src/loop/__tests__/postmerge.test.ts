@@ -25,7 +25,12 @@ afterEach(async () => {
 
 const SHA = 'abcdef1234567890abcdef1234567890abcdef12';
 
-function fakeGh(conclusion = 'failure', logResult?: Pick<CommandResult, 'exitCode' | 'stdout' | 'stderr'>): GhRunner {
+function fakeGh(
+  conclusion = 'failure',
+  logResult?: Pick<CommandResult, 'exitCode' | 'stdout' | 'stderr'>,
+  jobs: Array<Record<string, string>> = [{ name: 'unit', conclusion: 'failure', status: 'completed' }],
+  jobResult?: Pick<CommandResult, 'exitCode' | 'stdout' | 'stderr'>,
+): GhRunner {
   return async (args) => {
     if (args[0] === 'run' && args[1] === 'list') {
       return {
@@ -52,6 +57,13 @@ function fakeGh(conclusion = 'failure', logResult?: Pick<CommandResult, 'exitCod
         ]),
       };
     }
+    if (args[0] === 'run' && args[1] === 'view' && args.includes('--json')) {
+      return jobResult ?? {
+        exitCode: 0,
+        stderr: '',
+        stdout: JSON.stringify({ jobs }),
+      };
+    }
     if (args[0] === 'run' && args[1] === 'view') {
       return logResult ?? {
         exitCode: conclusion === 'cancelled' ? 1 : 0,
@@ -68,6 +80,8 @@ describe('loop post-merge regression intake', () => {
     const regressions = await collectRegressions(fakeGh(), dir, { workflow: 'ci-heavy.yml', limit: 5 });
     expect(regressions).toHaveLength(1);
     expect(regressions[0]!.run.headSha).toBe(SHA);
+    expect(regressionTicketTitle(regressions[0]!.run)).toContain('post-merge regression');
+    expect(regressions[0]!.run.verificationReason).toBeUndefined();
     expect(regressions[0]!.logTail).toContain('AssertionError');
     expect(regressionTicketTitle(regressions[0]!.run)).toContain('abcdef12');
     expect(regressionTicketDescription(regressions[0]!)).toContain(`Revert commit: ${SHA}`);
@@ -97,6 +111,98 @@ describe('loop post-merge regression intake', () => {
     expect(result.created[0]!.priority).toBe(1);
   });
 
+  it('classifies an aggregate failure with only cancelled jobs as incomplete', async () => {
+    const [regression] = await collectRegressions(fakeGh('failure', {
+      exitCode: 1,
+      stdout: '',
+      stderr: 'No failed jobs were found',
+    }, [
+      { name: 'linux', conclusion: 'success', status: 'completed' },
+      { name: 'macos', conclusion: 'cancelled', status: 'completed' },
+    ]), dir);
+    expect(regression?.run.conclusion).toBe('failure');
+    expect(regression?.run.verificationReason).toContain('1 cancelled');
+    expect(regressionTicketTitle(regression!.run)).toContain('verification incomplete');
+    expect(regressionTicketDescription(regression!)).toContain('Job evidence:');
+    expect(regressionTicketDescription(regression!)).not.toContain('Revert commit:');
+    const filed = await fileRegressionTickets({
+      source: createLocalTicketSource({ cwd: dir }), regressions: [regression!],
+    });
+    expect(filed.created[0]?.labels).toEqual([
+      'p0', 'post-merge-verification-incomplete', 'exact-sha-rerun', 'needs-human',
+    ]);
+  });
+
+  it.each(['failure', 'startup_failure', 'timed_out'])('requires verification when %s has no jobs', async (conclusion) => {
+    const [regression] = await collectRegressions(fakeGh(conclusion, undefined, []), dir);
+    expect(regression?.run.conclusion).toBe(conclusion);
+    if (conclusion === 'failure') {
+      expect(regression?.run.verificationReason).toContain('without any reported jobs');
+      expect(regressionTicketDescription(regression!)).toContain('no failed job establishes a regression');
+    } else {
+      expect(regressionTicketDescription(regression!)).toContain('did not complete for `main`');
+    }
+    expect(regressionTicketTitle(regression!.run)).toContain('verification incomplete');
+    expect(regressionTicketDescription(regression!)).not.toContain('Revert commit:');
+  });
+
+  it('retains regression semantics for real failures mixed with cancellations', async () => {
+    const [regression] = await collectRegressions(fakeGh('failure', undefined, [
+      { name: 'linux', conclusion: 'success', status: 'completed' },
+      { name: 'macos', conclusion: 'cancelled', status: 'completed' },
+      { name: 'windows', conclusion: 'failure', status: 'completed' },
+    ]), dir);
+    expect(regression?.run.verificationReason).toBeUndefined();
+    expect(regressionTicketTitle(regression!.run)).toContain('post-merge regression');
+    expect(regressionTicketDescription(regression!)).toContain(`Revert commit: ${SHA}`);
+  });
+
+  it('requires incomplete verification when job metadata is unavailable', async () => {
+    const [regression] = await collectRegressions(fakeGh('failure', {
+      exitCode: 1, stdout: '', stderr: 'gh: HTTP 403: log access denied',
+    }, undefined, {
+      exitCode: 1, stdout: '', stderr: 'gh: HTTP 403: job access denied',
+    }), dir);
+    expect(regression?.logError).toContain('log access denied');
+    expect(regression?.jobError).toContain('job access denied');
+    expect(regression?.run.verificationReason).toContain('verification is incomplete');
+    const description = regressionTicketDescription(regression!);
+    expect(description).toContain('CI evidence warnings');
+    expect(description).toContain('log access denied');
+    expect(description).toContain('job access denied');
+    expect(description).not.toContain(`Revert commit: ${SHA}`);
+    expect(regressionTicketTitle(regression!.run)).toContain('post-merge verification incomplete');
+  });
+
+  it.each(['{"jobs":"unavailable"}', '{"jobs":[{"conclusion":42}]}', '{'])(
+    'requires incomplete verification on invalid job metadata: %s',
+    async (stdout) => {
+      const [regression] = await collectRegressions(fakeGh('failure', undefined, undefined, {
+        exitCode: 0, stdout, stderr: '',
+      }), dir);
+      expect(regression?.jobError).toContain('invalid job metadata');
+      expect(regression?.run.verificationReason).toContain('verification is incomplete');
+      expect(regressionTicketTitle(regression!.run)).toContain('post-merge verification incomplete');
+      expect(regressionTicketDescription(regression!)).not.toContain(`Revert commit: ${SHA}`);
+    },
+  );
+
+  it('captures a thrown job query without aborting intake', async () => {
+    const normal = fakeGh();
+    const gh: GhRunner = async (args, options) => {
+      if (args[0] === 'run' && args[1] === 'view' && args.includes('--json')) {
+        throw new Error('job metadata unavailable');
+      }
+      return normal(args, options);
+    };
+    const [regression] = await collectRegressions(gh, dir);
+    expect(regression?.jobError).toContain('job metadata unavailable');
+    expect(regression?.run.verificationReason).toContain('verification is incomplete');
+    expect(regression?.logTail).toContain('AssertionError');
+    expect(regressionTicketTitle(regression!.run)).toContain('post-merge verification incomplete');
+    expect(regressionTicketDescription(regression!)).not.toContain(`Revert commit: ${SHA}`);
+  });
+
   it('does not throw when a published run has no conclusion', async () => {
     const regression = (await collectRegressions(fakeGh(), dir))[0]!;
     regression.run.conclusion = null;
@@ -119,19 +225,45 @@ describe('loop post-merge regression intake', () => {
       stderr: 'gh: HTTP 403: Resource not accessible by integration',
     }), dir);
     expect(regression?.logError).toContain('HTTP 403');
-    expect(regressionTicketDescription(regression!)).toContain('Log capture warning');
+    expect(regressionTicketDescription(regression!)).toContain('CI evidence warnings');
     expect(regressionTicketDescription(regression!)).toContain('HTTP 403');
   });
 
-  it.each(['cancelled', 'timed_out', 'startup_failure'])('accepts no failed logs for incomplete %s runs', async (conclusion) => {
+  it.each(['cancelled', 'timed_out', 'startup_failure'])('retains no failed logs for incomplete %s runs without a thrown error', async (conclusion) => {
     const [regression] = await collectRegressions(fakeGh(conclusion, {
-      exitCode: 1,
+      exitCode: 0,
       stdout: '',
       stderr: 'gh: no failed jobs were found',
     }), dir);
     expect(regression?.logError).toBeUndefined();
+    expect(regression?.logTail).toContain('no failed jobs');
     expect(regressionTicketTitle(regression!.run)).toContain('verification incomplete');
     expect(regressionTicketDescription(regression!)).toContain('Complete exact-SHA post-merge CI');
+  });
+
+  it('does not mistake a failing log query containing no-failed-jobs text for success', async () => {
+    const [regression] = await collectRegressions(fakeGh('cancelled', {
+      exitCode: 1,
+      stdout: '',
+      stderr: 'gh: invalid log path: no failed jobs were found',
+    }), dir);
+    expect(regression?.logError).toContain('invalid log path');
+    expect(regressionTicketDescription(regression!)).toContain('CI evidence warnings');
+  });
+
+  it('retains stderr when a failed log query also returns stdout', async () => {
+    const [regression] = await collectRegressions(fakeGh('failure', {
+      exitCode: 1,
+      stdout: 'partial log output',
+      stderr: 'gh: HTTP 403: log access denied',
+    }), dir);
+    expect(regression?.logTail).toBe('partial log output');
+    expect(regression?.logError).toContain('log access denied');
+    expect(regression?.logError).toContain('partial log output');
+    const description = regressionTicketDescription(regression!);
+    expect(description).toContain('A failed job establishes a regression');
+    expect(description).not.toContain('Without failed-job evidence');
+    expect(description).toContain(`Revert commit: ${SHA}`);
   });
 
   it('retains other failed runs after a per-run log-query error', async () => {
@@ -144,14 +276,26 @@ describe('loop post-merge regression intake', () => {
       if (args[0] === 'run' && args[1] === 'list') {
         return { exitCode: 0, stderr: '', stdout: JSON.stringify(rows) };
       }
+      if (args[1] === 'view' && args.includes('--json')) {
+        if (args[2] === '123') {
+          return { exitCode: 1, stdout: '', stderr: 'gh: HTTP 403: temporary job-query denial' };
+        }
+        return { exitCode: 0, stdout: JSON.stringify({ jobs: [{ conclusion: 'failure' }] }), stderr: '' };
+      }
       if (args[1] === 'view' && args[2] === '123') {
-        return { exitCode: 1, stdout: '', stderr: 'gh: HTTP 403: temporary log-query denial' };
+        throw new Error('temporary log-query denial');
       }
       return { exitCode: 0, stdout: '', stderr: 'gh: no failed jobs found' };
     };
     const regressions = await collectRegressions(gh, dir);
     expect(regressions).toHaveLength(2);
-    expect(regressions[0]?.logError).toContain('HTTP 403');
+    expect(regressions[0]?.logError).toContain('temporary log-query denial');
+    expect(regressions[1]?.logError).toBeUndefined();
+    expect(regressionTicketTitle(regressions[1]!.run)).toContain('post-merge regression');
+    expect(regressions[0]?.jobError).toContain('temporary job-query denial');
+    expect(regressions[0]?.run.verificationReason).toContain('verification is incomplete');
+    expect(regressions.slice(1).map((regression) => regression.jobError))
+      .toEqual([undefined]);
     expect(regressions[1]?.logTail).toContain('no failed jobs');
   });
 
