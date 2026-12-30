@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -77,15 +78,15 @@ describe("workspace paths", () => {
 
   it("derives and persists a sha256 workspace id", async () => {
     const cwd = await tempWorkspace();
-    const expected = canonicalWorkspace(cwd);
-    expect(auditWorkspaceId(cwd)).toMatch(/^[a-f0-9]{64}$/);
+    const expectedId = crypto.createHash("sha256").update(canonicalWorkspace(cwd)).digest("hex");
+    expect(auditWorkspaceId(cwd)).toBe(expectedId);
     fs.mkdirSync(path.join(cwd, "data", "keys"), { recursive: true, mode: 0o700 });
     const persisted = ensureAuditWorkspaceId(cwd);
-    expect(persisted).toMatch(/^[a-f0-9]{64}$/);
-    expect(auditWorkspaceId(cwd)).toBe(persisted);
+    expect(persisted).toBe(expectedId);
+    expect(auditWorkspaceId(cwd)).toBe(expectedId);
     const idPath = workspaceAuditPath(cwd, ["data", "keys", AUDIT_WORKSPACE_ID_FILE]);
     expect(fs.existsSync(idPath)).toBe(true);
-    expect(expected.length).toBeGreaterThan(0);
+    expect(fs.readFileSync(idPath, "utf8")).toBe(expectedId);
   });
 
   it("detects existing and missing path entries", async () => {

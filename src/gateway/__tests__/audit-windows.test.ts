@@ -86,5 +86,8 @@ describe("assertWindowsAuditHandleIdentity", () => {
     expect(() =>
       assertWindowsAuditHandleIdentity(link, { volume: "1", index: "2", size: "3" }),
     ).toThrow(/not a regular non-reparse file/);
+    expect(() =>
+      assertWindowsAuditHandleIdentity(dir, { volume: "1", index: "2", size: "3" }),
+    ).toThrow(/not a regular non-reparse file/);
   });
 });

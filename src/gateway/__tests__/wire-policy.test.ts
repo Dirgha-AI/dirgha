@@ -100,6 +100,15 @@ describe("handleRouterFailure", () => {
     );
     expect(unavailable.calls.writeHead[0]?.[0]).toBe(503);
 
+    const timeout = fakeRes();
+    handleRouterFailure(
+      new ProviderRouterError("network", "request timed out", { attempts: 1 }),
+      timeout.res,
+      "test",
+    );
+    expect(timeout.calls.writeHead[0]?.[0]).toBe(504);
+    expect(JSON.parse(timeout.calls.end[0]!)).toMatchObject({ error: "Upstream Timeout" });
+
     const generic = fakeRes();
     handleRouterFailure(new Error("unexpected"), generic.res, "test");
     expect(generic.calls.writeHead[0]?.[0]).toBe(502);
