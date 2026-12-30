@@ -2,7 +2,7 @@
 
 <!-- evidence: scripts/__tests__/trust-artifacts.test.mjs -->
 
-**Release pointer:** `CHANGELOG.md` 2.2.9 (2026-12-27).
+**Release pointer:** `CHANGELOG.md` 2.2.10 (2026-12-30).
 
 > **Draft. Not submitted. Not a certification.** STAR for AI is a Cloud Security Alliance
 > program; a public entry exists only after CSA publishes the submission. Until then this file is

@@ -1,8 +1,10 @@
 # Hybrid KEM plan: X25519 + ML-KEM-768 inside Noise `XXhfs` (T-292 follow-up)
 
-**Status:** plan + runnable proof of concept. No channel transport code changed, no crate
-added to the workspace, nothing merged into `dirgha-channel`. Decision gate G2 (wait for
-upstream snow vs minimal snow fork) is recorded in §3 and still open.
+**Status:** shipped — decision gate G2 closed to **option B** (minimal snow fork + channel
+wiring, 2026-12-30). The classical `Noise_XX_25519_ChaChaPoly_BLAKE2s` suite is replaced by
+`Noise_XXhfs_25519+MlKem768_ChaChaPoly_BLAKE2s`, with an ML-DSA-65 authentication leg on the
+static channel keys; relay preamble `DIRGHA-RELAY/2`. The original plan and PoC below are
+kept as the record of the appraisal; §7 records what was actually built and measured.
 **Builds on:** `docs/PQC-KEM-ASSESSMENT.md` (the assessment), T-290 (signed `alg`
 dispatch) and T-291 (`fips204` ML-DSA).
 
@@ -46,10 +48,12 @@ chaining key through snow's own HFS `mix_key` (BLAKE2s for
 
 - **Closed:** harvest-now-decrypt-later for channel session confidentiality (breaking the
   session needs X25519 *and* ML-KEM-768).
-- **Not closed:** post-quantum authentication. Static channel keys stay X25519; an active
-  CRQC at handshake time could impersonate a host or orchestrator. The accurate claim is
-  "post-quantum confidentiality (hybrid key exchange); authentication remains classical
-  X25519 pending PQ channel authentication".
+- **Closed since the plan was written (shipped):** post-quantum authentication too. Static
+  channel keys are now hybrid X25519 + ML-DSA-65, and each side signs the handshake transcript
+  with its ML-DSA-65 key (§7). The accurate claim is "hybrid X25519 + ML-KEM-768 key exchange
+  and hybrid X25519 + ML-DSA-65 channel authentication, fail-closed, single suite".
+- **Still open:** third-party cryptographic review of the `ml-kem` / `fips204` paths; the
+  cluster transport is still plaintext (out of scope).
 - **Downgrade:** no dual-suite window. One compiled-in suite name, fail-closed.
 
 ## 3. Decision gate: wait for upstream snow, or a minimal fork
@@ -60,9 +64,11 @@ chaining key through snow's own HFS `mix_key` (BLAKE2s for
 | **B — minimal snow fork** | Add `KemChoice::MlKem768`, parse `25519+MlKem768`, default resolver backed by RustCrypto `ml-kem`; carry as `[patch]`. | 5–10 d + ongoing rebase tax. | Approved only if A stalls past the date. |
 | **C — PoC only** | This branch. Not shippable (the pattern name would lie). | Done. | Today. |
 
-The gate needs one ruling from Salik: **A-or-B (and the 2027-03-31 review date), plus
-accepting that hybrid KEM gives PQ confidentiality only (G1) and the hard cutover (G3).**
-Default if unanswered: stay on A, keep this plan and PoC as the appraisal record.
+**Ruling (2026-12-30): option B** — build the minimal snow fork and wire it in, together with
+the post-quantum authentication leg (ML-DSA-65 on the static keys). The 2027-03-31 date is
+kept as the upstream re-check date for replacing the fork with an upstream snow ML-KEM choice
+(`vendor/snow/FORK.md`). The hard cutover (G3, `DIRGHA-RELAY/2`) is accepted; there is no
+dual-suite window.
 
 ## 4. Exact implementation plan (option B shape; A is the same minus the fork diff)
 
@@ -121,3 +127,37 @@ is the Noise handshake suite and the relay preamble version.
 - The three preamble constants pinned to `DIRGHA-RELAY/2` by one test.
 - PoC numbers reproduced or superseded by in-tree measurements.
 - Docs state the hybrid-confidentiality / classical-authentication limit verbatim.
+
+## 7. Shipped implementation (2026-12-30)
+
+| Piece | Where |
+|---|---|
+| Minimal snow fork (`KemChoice::MlKem768`, FIPS 203 via RustCrypto `ml-kem = "=0.2.3"`, `Kem::encapsulate` takes the handshake RNG) | `vendor/snow/` + `[patch.crates-io]` in the workspace `Cargo.toml`; diff and rebase policy in `vendor/snow/FORK.md` |
+| One compiled-in suite: `Noise_XXhfs_25519+MlKem768_ChaChaPoly_BLAKE2s`; both secrets mixed into the chaining key through snow's own `mix_key` (BLAKE2s) | `crates/dirgha-channel/src/noise.rs` (`NOISE_PATTERN`) |
+| Hybrid static identity: X25519 + ML-DSA-65 keypair; fingerprint `BLAKE3(label ‖ x25519_pub ‖ ml_dsa65_pub)`; legacy 32-byte key JSON refused | `crates/dirgha-channel/src/noise.rs` (`ChannelKey`) |
+| ML-DSA-65 authentication leg: one Noise transport message per side carrying `pk 1952 B ‖ sig 3309 B` over `label ‖ role ‖ handshake_hash ‖ statics ‖ signer_pq_pub`, verified before any frame | `crates/dirgha-channel/src/noise.rs` (`exchange_auth`) |
+| Relay preamble hard cutover `DIRGHA-RELAY/1` → `DIRGHA-RELAY/2` | `crates/dirgha-channel/src/lib.rs`, `crates/dirgha-relay/src/lib.rs`, `crates/dirgha-relay/tests/opaque.rs` |
+| Docs | `docs/host-transport.md` (§ Post-quantum handshake), `docs/security/CRYPTO-AGILITY.md`, this file |
+
+Measured wire sizes (`crates/dirgha-channel/tests/hybrid.rs`):
+
+| Message | Bytes | Contents |
+|---|---|---|
+| msg1 (host → orchestrator) | 1216 | `e` 32 + `e1` (ML-KEM-768 ek) 1184 |
+| msg2 (orchestrator → host) | 1200 | `e` 32 + `ekem1` 1088 + 16 tag + `s` 32 + 16 tag + payload tag 16 |
+| msg3 (host → orchestrator) | 64 | `s` 32 + 16 tag + payload tag 16 |
+| auth (each direction) | 5277 | ML-DSA-65 pk 1952 + sig 3309 + AEAD tag 16 |
+
+Tests:
+
+- `cargo test --manifest-path vendor/snow/Cargo.toml --no-default-features --features
+  "default-resolver,hfs,use-ml-kem768,use-curve25519,use-chacha20poly1305,use-blake2,use-getrandom"` —
+  21 unit tests: ACVP FIPS 203 ML-KEM-768 keyGen KAT (tcId 26), round trip, implicit rejection.
+- `cargo test -p dirgha-channel -p dirgha-hostd -p dirgha-relay` — existing suites plus
+  `tests/hybrid.rs`: suite name and preamble pinning, message sizes, hybrid handshake with both
+  ML-DSA keys authenticated, tampered `e1`, tampered `ekem1`, tampered ML-DSA signature, a
+  classical-only peer refused, a classical-only key file refused, fingerprint covering both halves.
+
+Honesty limit now: **hybrid confidentiality and hybrid authentication (X25519 + ML-KEM-768,
+X25519 + ML-DSA-65), single suite, fail-closed, no third-party cryptographic review yet**;
+cluster transport remains plaintext.

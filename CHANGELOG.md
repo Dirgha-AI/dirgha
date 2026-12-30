@@ -1,9 +1,100 @@
 # Changelog
 
+- **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
+  `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
+  directly and covers help, JSON and human summaries, `--out` writing,
+  `--dry-run` (without writing), `--include-tests`, secret-path skipping and
+  the fail-closed error path.
+
+- **Parity ledger: direct tests for the Spend Authority key file (D-SPND-002).**
+  `src/spend/__tests__/keyfile.test.ts` imports the key-file module directly
+  and covers key creation, 0600 load-or-create, public-key derivation,
+  malformed key files and offline public-key reading.
+
 ## [Unreleased]
+
+## [2.2.10] - 2026-12-30
+
+Release train 2.2.10: `@dirgha/code` 2.2.10 on npm (`v2.2.10` tag) and the
+unsigned Dirgha Desktop preview `desktop-preview-v2.2.10`. The root package,
+desktop package, Tauri config and Cargo manifest and lockfile are aligned at
+`2.2.10`.
+
+### Fixed
+
+- **Headless runs report the right stop reason.** A final answer on the last
+  allowed turn is `end_turn` (exit 0); a run cut off with tool calls still
+  pending is `max_turns` (exit 75) (#619).
+- **`shell` resolves a relative `cwd` against the workspace** instead of
+  `process.cwd()`, so `cwd: "."` or `sub` runs inside the workspace (#619).
+- **`search_grep` accepts a file as `path`** instead of failing with
+  `spawn ENOTDIR`; the node fallback scans a single file (#619).
+- **Headless run transcripts persist**, so `dirgha sessions list` shows the
+  messages and `dirgha resume` can continue an interrupted run (#622).
+- **TUI frames diff-render** instead of full-clearing on overflow, which
+  removes the prompt flicker (#626).
+- **Desktop reports an unreachable local service** as a typed connection error
+  (#600) and asks before trusting a folder from the command palette (#613).
+- **Hybrid Ed25519 + ML-DSA receipt signatures both verify** (#625); new
+  receipt roots default to ML-DSA-44 while Ed25519 still verifies (#617).
+- **Control plane**: SIEM delivery and deletion-receipt verification (#596),
+  per-plan quotas (G-08, #437), versioned signing keys and passkey sign-in
+  (#558); CLI `ask` flag validation (#592), machine-readable `models --json`
+  (#593) and a run result document on early JSON failures (#587).
 
 ### Added
 
+- **Orchestrator**: durable DAG node import and atomic path-leased claim
+  (P1-01, #582), priority queues, evidence bundles, outbox, timers and signed
+  signals (P1-03, #591), content-addressed artifact storage (P1-04, #610),
+  per-lease sandbox policy and 10 GiB preflight floor (P1-05, #609), Gitea
+  merge car rail (P1-08, #607).
+- **Wave 1**: observe-only auto-review classifier (W1-01), durable steering
+  queue with `/plan` and `/background` (W1-02), cron automations (W1-03),
+  repository codemaps (W1-05), PR routing and review MCP adapter (W1-06),
+  issue-to-PR action (W1-07), work submit plan and status sync (W1-08),
+  desktop needs-attention queue model (W1-09).
+- **Robotics** ROS 2 export checks, 27-DoF ACT contract and 100-step chunks
+  (SANC-491, #578). ML-DSA did:key multicodecs behind the PQC flag (#621),
+  hybrid X25519 + ML-KEM-768 Noise HFS plan and PoC (#623), and the
+  enterprise crypto-agility page (#624).
+
+### Added
+
+- **Channel: hybrid post-quantum handshake shipped (X25519 + ML-KEM-768, ML-DSA-65
+  authentication).** `dirgha-channel` now speaks one compiled-in suite,
+  `Noise_XXhfs_25519+MlKem768_ChaChaPoly_BLAKE2s`, backed by a minimal vendored snow fork
+  (`vendor/snow`, `KemChoice::MlKem768` over RustCrypto `ml-kem =0.2.3`, both shared
+  secrets mixed into the chaining key through snow's own `mix_key`; fork diff and rebase
+  policy in `vendor/snow/FORK.md`). The static channel key is now hybrid (X25519 +
+  ML-DSA-65): after the handshake each side proves its ML-DSA-65 key over the handshake
+  transcript inside the Noise transport, and the fingerprint covers both public keys.
+  The relay preamble moves `DIRGHA-RELAY/1` → `DIRGHA-RELAY/2` with no classical
+  fallback; a classical-only peer or key file is refused. Wire sizes measured: msg1
+  1216 B, msg2 1200 B, msg3 64 B, auth 5277 B each way. Docs:
+  `docs/host-transport.md`, `docs/PQC-HYBRID-KEM-PLAN.md` §7,
+  `docs/security/CRYPTO-AGILITY.md`. Tests: `cargo test -p dirgha-channel -p dirgha-hostd
+  -p dirgha-relay` (incl. `crates/dirgha-channel/tests/hybrid.rs`: 9 passed) and the snow
+  fork unit tests (21 passed, incl. ACVP FIPS 203 ML-KEM-768 keyGen KAT).
+
+
+
+- **Parity ledger: direct tests for the receipts trust store, Identity did:key and package release/deploy assets (D-RCPT-010, D-IDN-003, D-PKG-007, D-PKG-014).**
+  `src/receipts/__tests__/trust-store.test.ts` covers strict RFC 3339 clock
+  parsing, key validity/revocation precedence, resolver helpers, document
+  validation codes and add/revoke round-trips.
+  `src/identity/__tests__/did-key.test.ts` covers the Ed25519 did:key vector,
+  multibase normalization, DID-document resolution and every rejection path.
+  `src/__tests__/package-release-assets.test.ts` verifies the desktop release
+  workflow (three OS targets, signing/notarization, draft release, updater
+  manifest) and the Docker/Compose/Helm/cloud deploy assets.
+- **Parity ledger: direct tests for the Identity trust store and control-plane shared-projects modules (D-IDN-006, D-CP-038).**
+  `src/identity/__tests__/trust-store.test.ts` covers add/lookup/find-by-DID,
+  rotation and revocation chains, verification resolution windows, 0600 save/load, v1-compatible export and validation error codes.
+  `packages/control-plane/test/shared-projects-modules.test.ts` imports the
+  store, event journal and route registration directly and covers comments,
+  steer queue/delivery, presence expiry, audit listing, run snapshots and the
+  registered route table.
 - **Docs: enterprise crypto-agility page (algorithm ids, rotation, PQC timeline).**
   `docs/security/CRYPTO-AGILITY.md` documents every `alg` identifier in use
   (`ed25519`, `ml-dsa-44`, `ml-dsa-65`, `hybrid-ed25519-ml-dsa-44/-65`, the ML-DSA
@@ -195,6 +286,8 @@
 - **Desktop: needs-attention queue model for run states (W1-09).** `desktop/src/features/execution/attention/attentionModel.ts` adds pure run-state transitions for the desktop attention queue: phases `running`, `waiting-approval`, `waiting-input`, `error`, `canceled`, `killed`, `done`; `buildAttentionQueue` orders runs needing a human decision (error → approval → input, then newest first) with running/terminal counts; `transitionRun` / `applyRunEvent` enforce legal transitions (approve/answer/error/done/restart), make cancel and kill idempotent, and refuse illegal moves with a reason instead of mutating state. Tests: `desktop/src/features/execution/attention/attentionModel.test.ts` (5).
 
 - **Issue-to-PR composite GitHub Action (W1-07).** `.github/actions/dirgha-issue-to-pr/action.yml` wraps `dirgha pr from-issue` in dry-run-by-default mode. `scripts/ci/issue-to-pr-action.mjs` validates inputs before anything runs (positive integer issue number, owner/name repo, safe base branch, delivery id, issue title/body size and control characters, closed-issue refusal, fork-PR refusal, `base`/`head` mismatch, missing `GITHUB_TOKEN` when applying), writes a `dirgha.issue-to-pr-action.v1` receipt with the exact argv (values passed via env, never interpolated into a shell), and records delivery ids in `.dirgha-action/deliveries.json` so a repeated delivery is skipped idempotently. Docs: `docs/github-action.md` (least-privilege scopes). Tests: `scripts/__tests__/issue-to-pr-action.test.mjs` (5).
+
+- **Durable background jobs, attach/detach watchers and a remote job view (W1-10).** `src/agents/durable.ts` adds manifest-owned background jobs (`~/.dirgha/agents/jobs/<id>.json` plus an append-only `<id>.events.jsonl`): every event advances `checkpointSeq`; a single-writer lease refuses a second live supervisor (`lease-held`) and lets an expired lease resume from the exact checkpoint (`resumed`); a supervisor that lost its lease stops writing. `src/agents/remote.ts` adds a fail-closed read-only federation client over Arniko HTTP job contracts (`credentials-unavailable`, `scope-denied`, `invalid-response`, `unavailable`) and `buildFederationView`. CLI: `dirgha agents watch <id> [--from=<seq>] [--follow]`, `attach <id> [--watcher] [--label]`, `detach <id> <watcherId>`, `federation [--json]`. Lease claims, event appends, lease renewals and watcher attach/detach run under an interprocess job lock file, the driver heartbeats the lease on a timer so a long quiet run is not reclaimed, and a resumed run's request carries the prior checkpoint, session id, usage and event history (`resume`). Tests: `src/agents/__tests__/durable.test.ts` (10), `src/agents/__tests__/remote.test.ts` (3), `src/cli/subcommands/__tests__/agents-durable.test.ts` (5).
 
 - **Explicit receipted memory ledger: `dirgha memory remember|recall|forget|verify` (W1-04).** `src/context/memory-ledger.ts` adds an append-only, hash-chained JSONL ledger at `~/.dirgha/memory/ledger.jsonl` (schema `dirgha.memory-entry.v1`). Every `remember` carries provenance (actor, `user`/`project` scope, optional workspace, source, timestamp); text is redacted through the shared memory redactor and secret-shaped values (private keys, common token prefixes) are refused. Identical repeated capture is idempotent; different content under a live key is refused rather than overwritten. `forget` appends a tombstone with actor and reason and the key never resurrects; `recall` filters by scope/workspace/actor and never returns tombstoned entries; `verify` recomputes the hash chain offline and reports the first broken record. Corrupt ledger lines fail closed. Writes take a token-owned interprocess lock file (atomic hard-link acquire, rename-based stale reclamation, owner-checked release) and reload the ledger under it before appending, so concurrent processes cannot fork the chain or lose a record; every persisted field refuses secret-shaped values, deduplication uses a content digest, `verify` re-reads from disk and reports the first broken record as a structured result, and every line is fully validated (shape, types, sequence continuity, chain) on load. Tests: `src/context/__tests__/memory-ledger.test.ts` (12), `src/cli/subcommands/__tests__/memory-ledger-cli.test.ts` (5).
 
@@ -621,6 +714,24 @@
   `app_server/test_savvy.py`, `desktop/src/features/computer/ComputerUseSetup.test.tsx`.
 
 ### Fixed
+
+- **Desktop: model setup no longer aborts the app on a missing rustls provider.**
+  On the 2.2.9 preview, clicking **Configure provider** (first-run) or opening
+  Settings → Agent config killed the whole process: `tauri-plugin-updater`
+  enables reqwest's `rustls-no-provider` feature, and reqwest 0.13 panics in
+  `Client::builder().build()` unless a rustls crypto provider is already
+  installed (`No rustls crypto provider is configured`). The desktop now
+  installs the ring provider once at start-up and a unit test builds a reqwest
+  client after the install. Files: `desktop/src-tauri/src/lib.rs`,
+  `desktop/src-tauri/Cargo.toml`.
+
+- **TUI prompt placeholder stays readable under the block cursor (SANC-607
+  C2).** `ink-text-input` painted the inverse cursor over the placeholder's
+  first glyph, rendering "Ask dirgha anything…" as "sk dirgha anything…". The
+  build patch now renders the cursor block before the full placeholder. The
+  strict `ask`/`run` flag validation (SANC-607 C1) already landed on main in
+  #592; no further CLI flag change was needed. Tests:
+  `src/tui/ink/__tests__/patch-ink-text-input.test.ts`.
 
 - **Desktop command palette asks before trusting a folder.** Choosing
   "Trust this folder" from the command palette called `project/update`

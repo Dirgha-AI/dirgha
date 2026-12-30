@@ -4,7 +4,7 @@
 //! one line in the clear:
 //!
 //! ```text
-//! DIRGHA-RELAY/1 <slot> <host|orchestrator>
+//! DIRGHA-RELAY/2 <slot> <host|orchestrator>
 //! ```
 //!
 //! The slot is a routing token the two sides agreed on when the host was provisioned. When both
@@ -29,7 +29,7 @@ use std::time::Duration;
 use thiserror::Error;
 
 /// The preamble line this relay accepts.
-pub const RELAY_PREAMBLE: &str = "DIRGHA-RELAY/1";
+pub const RELAY_PREAMBLE: &str = "DIRGHA-RELAY/2";
 /// The role a host connection declares.
 pub const ROLE_HOST: &str = "host";
 /// The role an orchestrator connection declares.
@@ -141,7 +141,7 @@ fn register(mut stream: TcpStream, slots: &Mutex<Slots>, log: &RelayLog, counter
         Err(error) => {
             counters.refused.fetch_add(1, Ordering::Relaxed);
             (log)(&format!("relay: refused {peer}: {error}"));
-            let _ = stream.write_all(b"DIRGHA-RELAY/1 REFUSED\n");
+            let _ = stream.write_all(b"DIRGHA-RELAY/2 REFUSED\n");
             return;
         }
     };
@@ -224,7 +224,7 @@ fn read_preamble(stream: &mut TcpStream) -> Result<Preamble, RelayError> {
     let text = text.strip_suffix('\r').unwrap_or(&text);
     let mut parts = text.split(' ');
     let (Some(magic), Some(slot), Some(role), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
-        return Err(RelayError::Preamble("expected 'DIRGHA-RELAY/1 <slot> <role>'".to_string()));
+        return Err(RelayError::Preamble("expected 'DIRGHA-RELAY/2 <slot> <role>'".to_string()));
     };
     if magic != RELAY_PREAMBLE {
         return Err(RelayError::Preamble(format!("unknown protocol '{magic}'")));
