@@ -135,8 +135,7 @@ def test_chunk_and_object_dedup(state, conn):
 def test_atomic_writes_leave_no_temp_files_and_failed_stream_is_invisible(state, conn):
     with pytest.raises(RuntimeError):
         cas.put_stream(conn, state, FailingStream(b"partial-chunk"[:8]), chunk_size=8)
-    assert count_objects(state) == 0
-    assert not temp_files(state)
+    assert count_objects(state) == 0 and chunk_files(state) == [] and not temp_files(state)
     assert cas.object_manifest(conn, cas.put_stream(conn, state, io.BytesIO(b"complete"[:8]), chunk_size=8)["sha256"])["byte_length"] == 8
     assert not temp_files(state)
 
@@ -162,7 +161,7 @@ def test_truncated_and_mismatched_content_rejected(state, conn, tmp_path):
         cas.put_file(conn, state, source, expected_size=20)
     assert exc.value.code == "truncated_content" and count_objects(state) == 0
     error = err(state, "artifact", "put", "--file", str(source), "--size", "20")
-    assert error["code"] == "truncated_content" and count_objects(state) == 0
+    assert error["code"] == "truncated_content" and count_objects(state) == 0 and chunk_files(state) == []
 
 
 def test_corrupt_or_missing_chunk_rejected_on_read(state, conn):
@@ -173,6 +172,11 @@ def test_corrupt_or_missing_chunk_rejected_on_read(state, conn):
     with pytest.raises(DagError) as exc:
         cas.read_page(conn, state, put["sha256"])
     assert exc.value.code == "artifact_corrupt"
+    same_length = b"y" * len(files[1].read_bytes())
+    files[1].write_bytes(same_length)
+    repaired = cas.put_stream(conn, state, io.BytesIO(bytes(range(20))), chunk_size=8)
+    assert repaired["sha256"] == put["sha256"]
+    assert b"".join(cas.iter_artifact(conn, state, put["sha256"])) == bytes(range(20))
     files[0].unlink()
     with pytest.raises(DagError) as exc:
         cas.verify_artifact(conn, state, put["sha256"])
@@ -226,6 +230,9 @@ def test_cli_artifact_put_get_and_freeze_flow(state, tmp_path):
     assert err(state, "artifact", "get", put["sha256"])["code"] == "validation_error"
     assert err(state, "artifact", "stat", "sha256:" + "0" * 64)["code"] == "artifact_not_found"
     assert err(state, "artifact", "put", "--file", str(tmp_path / "absent"))["code"] == "file_not_found"
+    blocker = tmp_path / "blocker"
+    blocker.write_bytes(b"x")
+    assert err(state, "artifact", "get", put["sha256"], "--out", str(blocker / "child"))["code"] == "io_error"
 
 
 def test_invalid_digest_and_page_bounds(state, conn):
