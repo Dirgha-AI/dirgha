@@ -195,6 +195,19 @@
   never merges and refuses `apply`). Every tool validates its arguments,
   returns JSON text content and fails closed with `isError: true`.
 
+- **`dirgha work metrics` — Dirgha loop metrics from receipts.** Computes
+  issue-to-PR time, PR cycle time, receipt coverage, findings fixed, cost per
+  merged PR, weekly throughput and current WIP from local work items
+  (`.dirgha/work/items.json`), the activity log
+  (`.dirgha/work/activity.jsonl`) and signed `pr.review` /
+  `pr.merge.decision` / `pr.dossier` receipts read from the workspace evidence
+  ledger, `.dirgha/receipts/*.json` and repeatable `--receipts <file|dir>`
+  paths (files written by `pr review --receipt-out`, `merge check --out` and
+  `pr receipt create --out`). Receipts are deduplicated by `payload_sha256`.
+  Supports `--since <ISO date>` and `--json` (`{ window, totals, items }`),
+  prints a compact text table by default, and degrades to zeros on missing or
+  malformed files without throwing.
+
 - **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to
   read tools plus `submit_report` (writes, edits and shell calls are denied by

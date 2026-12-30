@@ -30,6 +30,7 @@
  *   dirgha work tui [filters]
  *   dirgha work search <query> [filters] [--json]
  *   dirgha work activity [<id>] [--limit N] [--json]
+ *   dirgha work metrics [--since <ISO date>] [--receipts <file|dir>]... [--json]
  *   dirgha work next [filters] [--json]
  *   dirgha work agent [<id>] --command <cmd> [--base main] [--pr <n>]
  *                   [--apply] [--keep-open] [--no-branch] [--json]
@@ -59,6 +60,7 @@ import {
   branchNameForWorkItem,
   buildBoard,
   buildSubmitPlan,
+  collectWorkMetrics,
   createWorkItemProvider,
   defaultOrderForSort,
   parseIntegerFlag,
@@ -72,6 +74,7 @@ import {
   workDecisionSummary,
   queryWorkItems,
   renderBoard,
+  renderWorkMetrics,
   runWorkItemAgentSession,
   runWorkTui,
   workItemFileStem,
@@ -162,6 +165,12 @@ Commands:
       c comment, / search, ? help, q quit.
   search <query> [filters] [--json]
   activity [<id>] [--limit N] [--json]
+  metrics [--since <ISO date>] [--receipts <file|dir>]... [--json]
+      Loop metrics from local work items, activity and signed receipts
+      (workspace evidence ledger, .dirgha/receipts/*.json and any --receipts
+      files or directories): issue-to-PR time, PR cycle time, receipt
+      coverage, findings fixed, cost per merged PR, weekly throughput and
+      current WIP.
   next [filters] [--json]
       Pick the next ready item (urgent first, then most recently updated).
   agent [<id>] --command <cmd> [--base main] [--pr <n>] [--apply]
@@ -178,6 +187,10 @@ Options:
   --status <status>     ${WORK_ITEM_STATUSES.join(' | ')}
   --sort <field>        ${WORK_SORT_FIELDS.join(' | ')}
   --order <order>       asc | desc
+  --since <iso>         Reporting window start for work metrics (ISO date).
+  --receipts <path>     Signed receipt JSON file or directory for work metrics
+                        (repeatable; .dirgha/receipts and the workspace
+                        evidence ledger are read automatically).
   --json                Machine-readable output.
   --help, -h            Show this help.
 `;
@@ -228,6 +241,28 @@ function asProjectStatus(value: string | boolean | undefined): WorkProject['stat
     throw new Error(`Unknown project status '${value}'. Use ${PROJECT_STATUSES.join(', ')}.`);
   }
   return value as WorkProject['status'];
+}
+
+/** Collect every value for a repeatable value flag (`--name v`, `--name=v`). */
+function repeatedFlagValues(argv: readonly string[], name: string): string[] {
+  const values: string[] = [];
+  const exact = `--${name}`;
+  const prefix = `--${name}=`;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]!;
+    if (arg === '--') break;
+    if (arg === exact) {
+      const next = argv[index + 1];
+      if (next !== undefined && !next.startsWith('-')) {
+        values.push(next);
+        index += 1;
+      }
+    } else if (arg.startsWith(prefix)) {
+      const value = arg.slice(prefix.length);
+      if (value.trim() !== '') values.push(value);
+    }
+  }
+  return values;
 }
 
 function buildFilter(flags: Record<string, string | boolean>): WorkItemFilter {
@@ -294,6 +329,8 @@ export interface WorkCliDeps {
   runCommand?: WorkAgentCommandRunner;
   /** Injectable provider factory for tests. */
   createProvider?: typeof createWorkItemProvider;
+  /** Injectable clock for deterministic `work metrics` windows in tests. */
+  now?: () => Date;
 }
 
 export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
@@ -914,6 +951,34 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     return 0;
   }
 
+  async function runMetrics(
+    flags: Record<string, string | boolean>,
+    cwd: string,
+    argv: readonly string[],
+  ): Promise<number> {
+    const sinceRaw = flags.since;
+    if (sinceRaw === true) throw new Error('work metrics --since requires an ISO date.');
+    if (sinceRaw !== undefined && typeof sinceRaw !== 'string') {
+      throw new Error('work metrics --since requires an ISO date.');
+    }
+    if (sinceRaw !== undefined && sinceRaw.trim() !== '' && Number.isNaN(Date.parse(sinceRaw))) {
+      throw new Error(`--since must be an ISO date (got '${sinceRaw}').`);
+    }
+    const receiptPaths = repeatedFlagValues(argv, 'receipts');
+    if (flags.receipts === true && receiptPaths.length === 0) {
+      throw new Error('work metrics --receipts requires a file or directory path.');
+    }
+    const report = await collectWorkMetrics({
+      cwd,
+      ...(sinceRaw && sinceRaw.trim() !== '' ? { since: sinceRaw } : {}),
+      ...(receiptPaths.length > 0 ? { receiptPaths } : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+    });
+    if (flags.json) stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    else stdout.write(renderWorkMetrics(report));
+    return 0;
+  }
+
   async function runNext(flags: Record<string, string | boolean>, cwd: string): Promise<number> {
     const source = asSource(flags.provider) ?? 'local';
     const provider = makeProvider({ source, ...providerOptions(flags, cwd) });
@@ -1087,6 +1152,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
           'board',
           'tui',
           'agent',
+          'metrics',
         ],
       },
       {
@@ -1157,6 +1223,8 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
             return await runSearch(positionals.slice(1), flags, cwd);
           case 'activity':
             return await runActivity(positionals.slice(1), flags, cwd);
+          case 'metrics':
+            return await runMetrics(flags, cwd, argv);
           case 'next':
             return await runNext(flags, cwd);
           case 'agent':
