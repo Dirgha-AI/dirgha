@@ -94,13 +94,13 @@ export function openApiPath(pattern: string): string {
 }
 
 /** Stable, unique-per-(method,path) operation id, safe for SDK generators. */
-function operationId(method: HttpMethod, path: string): string {
+export function operationId(method: HttpMethod, path: string): string {
   const slug = path.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   return `${method.toLowerCase()}_${slug}`;
 }
 
 /** Group key for SDK clients: the slice name after `/api/v1`, else the first segment. */
-function tagFor(path: string): string {
+export function tagFor(path: string): string {
   const segments = path.split("/").filter(Boolean);
   const name = segments[0] === "api" && segments[1] === "v1" ? segments[2] : segments[0];
   return name ?? "root";
