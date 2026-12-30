@@ -66,6 +66,12 @@ export function validateRetentionPolicyInput(input: unknown): WorkspaceRetention
     throw new RetentionPolicyError("Retention policy must be a JSON object");
   }
   const record = input as Record<string, unknown>;
+  const known = new Set<string>(DAY_FIELDS.map((field) => field.key));
+  for (const key of Object.keys(record)) {
+    if (!known.has(key)) {
+      throw new RetentionPolicyError(`Unknown retention policy field "${key}"`);
+    }
+  }
   const out: WorkspaceRetentionPolicyInput = {};
   for (const field of DAY_FIELDS) {
     const value = record[field.key];
@@ -79,6 +85,9 @@ export function validateRetentionPolicyInput(input: unknown): WorkspaceRetention
       );
     }
     out[field.key] = value;
+  }
+  if (Object.keys(out).length === 0) {
+    throw new RetentionPolicyError("Retention policy must set at least one field");
   }
   return out;
 }

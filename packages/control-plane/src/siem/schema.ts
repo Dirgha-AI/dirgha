@@ -133,7 +133,7 @@ export function classifyEvent(type: string, payload: Record<string, unknown>): E
 // ── redaction ──────────────────────────────────────────────────────────────
 
 const SECRET_KEY =
-  /(pass(word|phrase)?|secret|token|authorization|cookie|csrf|api[_-]?key|private[_-]?key|credential|session[_-]?id|totp|recovery[_-]?code)/i;
+  /(pass(word|phrase)?|secret|token|authorization|cookie|csrf|api[_-]?key|private[_-]?key|access[_-]?key|signing[_-]?key|encryption[_-]?key|master[_-]?key|credential|session[_-]?id|totp|recovery[_-]?code|jwt|bearer)/i;
 
 /**
  * Raw restricted inputs: tool input, prompts, transcripts, command lines,
@@ -167,6 +167,12 @@ const RESTRICTED_KEYS: ReadonlySet<string> = new Set([
   "secret",
   "secrets",
 ]);
+
+const RESTRICTED_KEYS_LOWER: ReadonlySet<string> = new Set([...RESTRICTED_KEYS].map((key) => key.toLowerCase()));
+
+function isRestrictedKey(key: string): boolean {
+  return RESTRICTED_KEYS.has(key) || RESTRICTED_KEYS_LOWER.has(key.toLowerCase()) || SECRET_KEY.test(key);
+}
 
 const MAX_STRING_LENGTH = 512;
 const MAX_DEPTH = 6;
@@ -205,7 +211,7 @@ function redactValue(value: unknown, path: string, depth: number, redacted: Set<
     const keys = Object.keys(source).sort();
     for (const key of keys.slice(0, MAX_OBJECT_KEYS)) {
       const childPath = path.length === 0 ? key : `${path}.${key}`;
-      if (SECRET_KEY.test(key) || RESTRICTED_KEYS.has(key)) {
+      if (isRestrictedKey(key)) {
         out[key] = "[redacted]";
         redacted.add(childPath);
         continue;
@@ -224,7 +230,7 @@ export function redactPayload(payload: unknown): RedactionResult {
   const source = recordOf(payload);
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(source).sort()) {
-    if (SECRET_KEY.test(key) || RESTRICTED_KEYS.has(key)) {
+    if (isRestrictedKey(key)) {
       out[key] = "[redacted]";
       redacted.add(key);
       continue;
@@ -400,7 +406,11 @@ function syslogSeverity(event: SiemEvent): number {
 
 /** RFC 5424 SD-PARAM value escaping: `\`, `"` and `]` must be backslash-escaped. */
 function sdParamValue(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\]/g, "\\]");
+  return value
+    .replace(/[\x00-\x1f\x7f]/g, " ")
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\]/g, "\\]");
 }
 
 /** Format one event as an RFC 5424 syslog message (facility 13 = log audit, PRI 104-110). */

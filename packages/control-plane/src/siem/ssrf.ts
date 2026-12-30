@@ -12,8 +12,10 @@
  *
  * Hostnames are resolved before delivery and every answer is checked, so a
  * DNS record that changes to an internal address after configuration is
- * refused instead of followed. Link-local and reserved answers are refused
- * unless the resolved IP/CIDR itself is allowlisted, even when the hostname is.
+ * refused instead of followed. The validated addresses are returned so the
+ * caller can pin the delivery connection to them. Link-local and reserved
+ * answers are refused unless the resolved IP/CIDR itself is allowlisted, even
+ * when the hostname is.
  */
 
 import { isIP } from "node:net";
