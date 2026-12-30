@@ -1075,7 +1075,7 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
               void cfg.session.append({
                 type: 'compaction',
                 ts: keptFrom,
-                keptFrom,
+                keptFrom: { kind: 'ts', ts: keptFrom },
                 summary: `auto-compaction at turn ${turnIndex}: dropped ${droppedCount} message(s)`,
                 trigger: 'overflow',
                 ledger: cfg.progressLedger?.snapshot(),

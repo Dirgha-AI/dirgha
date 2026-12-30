@@ -15,6 +15,13 @@
 
 ### Fixed
 
+- **Typed compaction markers with legacy migration (SANC-640 D5).** Compaction
+  entries stored `keptFrom` as `last-N-messages`, a numeric index, or an ISO
+  timestamp while replay compared it lexicographically as a timestamp, so a
+  snapshot-less resume of a compacted session dropped every message. Markers
+  are now `{ kind: "ts" | "index" | "suffix" }`, all three legacy string shapes
+  are parsed into the same contract on read, and auto-, threshold- and
+  offline-compaction write typed markers.
 - **Provider stalls and timeouts are retried instead of ending the run as a
   user cancellation (SANC-640 D4).** A provider stream that went quiet, a
   connect timeout, or the per-turn stream timeout used to surface as

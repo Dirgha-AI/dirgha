@@ -27,13 +27,21 @@
  */
 
 import type { Message, UsageTotal } from '../kernel/types.js';
-import type { SessionEntry } from './session.js';
+import {
+  formatKeptFrom,
+  keptFromKeepsMessage,
+  parseKeptFrom,
+  type CompactionKeptFrom,
+  type SessionEntry,
+} from './session.js';
 
 export class ConversationProjection {
-  private _messages: Array<{ ts: string; message: Message }> = [];
+  private _messages: Array<{ ts: string; message: Message; entryIndex: number }> = [];
   private _title: string | null = null;
   private _usage: UsageTotal = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 };
   private _compactionThreshold: string | null = null;
+  private _compactionMarker: CompactionKeptFrom | null = null;
+  private _messageCountAtCompaction = 0;
   private _entries: SessionEntry[] = [];
 
   /** Apply a single SessionEntry to this projection. */
@@ -41,10 +49,16 @@ export class ConversationProjection {
     this._entries.push(entry);
     switch (entry.type) {
       case 'message':
-        this._messages.push({ ts: entry.ts, message: entry.message });
+        this._messages.push({
+          ts: entry.ts,
+          message: entry.message,
+          entryIndex: this._entries.length - 1,
+        });
         break;
       case 'compaction':
-        this._compactionThreshold = entry.keptFrom;
+        this._compactionMarker = parseKeptFrom(entry.keptFrom, entry.ts);
+        this._messageCountAtCompaction = this._messages.length;
+        this._compactionThreshold = formatKeptFrom(entry.keptFrom, entry.ts);
         break;
       case 'title':
         this._title = entry.title;
@@ -71,11 +85,16 @@ export class ConversationProjection {
     }
   }
 
-  /** Get all visible messages — those with ts >= compactionThreshold. */
+  /** Get all visible messages — those that survive the latest compaction marker. */
   getMessages(): Message[] {
-    const t = this._compactionThreshold;
     return this._messages
-      .filter((m) => !t || m.ts >= t)
+      .filter((m, messageIndex) =>
+        keptFromKeepsMessage(
+          this._compactionMarker,
+          { messageIndex, entryIndex: m.entryIndex, ts: m.ts },
+          this._messageCountAtCompaction,
+        ),
+      )
       .map((m) => m.message);
   }
 

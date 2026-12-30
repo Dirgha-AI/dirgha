@@ -30,6 +30,91 @@ import {
   redactMessageForRead,
 } from "./session-read-gate.js";
 
+/**
+ * Compaction marker contract. New writers emit a typed marker:
+ *   - ts:     keep message entries at or after this timestamp
+ *   - index:  keep message entries whose JSONL entry index is >= index
+ *   - suffix: keep the last `count` messages before the compaction entry
+ * Legacy string markers (ISO timestamp, numeric index, `last-N-messages`)
+ * are parsed into the same shapes on read so old sessions replay correctly.
+ */
+export type CompactionKeptFrom =
+  | { kind: "ts"; ts: string }
+  | { kind: "index"; index: number }
+  | { kind: "suffix"; count: number };
+
+export type SessionEntryKeptFrom = string | CompactionKeptFrom;
+
+export function parseKeptFrom(
+  value: SessionEntryKeptFrom | undefined,
+  fallbackTs: string,
+): CompactionKeptFrom {
+  if (value && typeof value === "object") {
+    if (value.kind === "ts" && typeof value.ts === "string") {
+      return { kind: "ts", ts: value.ts };
+    }
+    if (value.kind === "index" && Number.isFinite(value.index)) {
+      return { kind: "index", index: Math.max(0, Math.floor(value.index)) };
+    }
+    if (value.kind === "suffix" && Number.isFinite(value.count)) {
+      return { kind: "suffix", count: Math.max(0, Math.floor(value.count)) };
+    }
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (/^\d+$/.test(trimmed)) return { kind: "index", index: Number(trimmed) };
+    const suffix = /^last-(\d+)-messages$/.exec(trimmed);
+    if (suffix) return { kind: "suffix", count: Number(suffix[1]) };
+    return { kind: "ts", ts: value };
+  }
+  return { kind: "ts", ts: fallbackTs };
+}
+
+/** Canonical string form of a marker (used by the threshold API and labels). */
+export function formatKeptFrom(
+  value: SessionEntryKeptFrom | undefined,
+  fallbackTs = "",
+): string {
+  const parsed = parseKeptFrom(value, fallbackTs);
+  switch (parsed.kind) {
+    case "ts":
+      return parsed.ts;
+    case "index":
+      return String(parsed.index);
+    case "suffix":
+      return `last-${parsed.count}-messages`;
+  }
+}
+
+export interface KeptMessagePosition {
+  /** Zero-based position among the message entries seen so far. */
+  messageIndex: number;
+  /** Zero-based position among all JSONL entries. */
+  entryIndex: number;
+  ts: string;
+}
+
+/**
+ * Whether a message survives the latest compaction marker.
+ * `messageCountAtCompaction` is the number of message entries up to the
+ * compaction entry (used by the suffix rule).
+ */
+export function keptFromKeepsMessage(
+  marker: CompactionKeptFrom | null,
+  position: KeptMessagePosition,
+  messageCountAtCompaction: number,
+): boolean {
+  if (!marker) return true;
+  switch (marker.kind) {
+    case "ts":
+      return position.ts >= marker.ts;
+    case "index":
+      return position.entryIndex >= marker.index;
+    case "suffix":
+      return position.messageIndex >= messageCountAtCompaction - marker.count;
+  }
+}
+
 export type SessionEntry =
   | { type: "message"; ts: string; message: Message }
   | { type: "usage"; ts: string; usage: UsageTotal }
@@ -37,7 +122,7 @@ export type SessionEntry =
   | {
       type: "compaction";
       ts: string;
-      keptFrom: string;
+      keptFrom: SessionEntryKeptFrom;
       summary: string;
       trigger?: "threshold" | "overflow" | "manual";
       tokensBefore?: number;
@@ -436,13 +521,15 @@ class SessionImpl implements Session {
   }
 
   async getCompactionThreshold(): Promise<string | null> {
-    // Returns the keptFrom timestamp of the LATEST compaction entry, or null if none.
+    // Canonical string form of the LATEST compaction marker, or null if none.
     // Reads raw entries on purpose: only the threshold metadata is used, and a
     // poisoned summary must not be able to hide it (which would replay the
     // whole pre-compaction history).
     let latest: string | null = null;
     for await (const entry of this.replayTrusted()) {
-      if (entry.type === 'compaction') latest = entry.keptFrom;
+      if (entry.type === 'compaction') {
+        latest = formatKeptFrom(entry.keptFrom, entry.ts);
+      }
     }
     return latest;
   }
@@ -468,14 +555,35 @@ class SessionImpl implements Session {
     }
 
     // No snapshot: fall back to compaction-aware full replay. Two passes:
-    // 1) find the latest compaction threshold, 2) yield messages with
-    // ts >= threshold.
-    const threshold = await this.getCompactionThreshold();
-    const out: Message[] = [];
+    // 1) find the latest compaction marker and how many messages preceded it,
+    // 2) keep the messages that survive that marker.
+    let marker: CompactionKeptFrom | null = null;
+    let messageCountAtCompaction = 0;
+    let seenMessages = 0;
     for await (const entry of this.replayTrusted()) {
-      if (entry.type !== 'message') continue;
-      if (threshold && entry.ts < threshold) continue;
-      out.push(entry.message);
+      if (entry.type === 'message') seenMessages += 1;
+      else if (entry.type === 'compaction') {
+        marker = parseKeptFrom(entry.keptFrom, entry.ts);
+        messageCountAtCompaction = seenMessages;
+      }
+    }
+    const out: Message[] = [];
+    let entryIndex = 0;
+    let messageIndex = 0;
+    for await (const entry of this.replayTrusted()) {
+      if (entry.type === 'message') {
+        if (
+          keptFromKeepsMessage(
+            marker,
+            { messageIndex, entryIndex, ts: entry.ts },
+            messageCountAtCompaction,
+          )
+        ) {
+          out.push(entry.message);
+        }
+        messageIndex += 1;
+      }
+      entryIndex += 1;
     }
     return out;
   }

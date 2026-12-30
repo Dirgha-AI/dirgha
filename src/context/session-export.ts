@@ -16,6 +16,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { formatKeptFrom } from './session.js';
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ContentPart, Message } from "../kernel/types.js";
@@ -105,7 +106,7 @@ function renderEntry(entry: SessionEntry): string {
     case "model_change":
       return `<div class="entry meta"><span class="kind">model</span> ${escapeHtml(entry.from)} → ${escapeHtml(entry.to)}</div>`;
     case "compaction":
-      return `<details class="entry fold compaction"><summary>compaction · kept from ${escapeHtml(entry.keptFrom)}</summary><pre>${escapeHtml(entry.summary)}</pre></details>`;
+      return `<details class="entry fold compaction"><summary>compaction · kept from ${escapeHtml(formatKeptFrom(entry.keptFrom, entry.ts))}</summary><pre>${escapeHtml(entry.summary)}</pre></details>`;
     case "branch":
       return `<div class="entry meta"><span class="kind">branch</span> ${escapeHtml(entry.name)} → parent ${escapeHtml(entry.parentId)}</div>`;
     case "title":

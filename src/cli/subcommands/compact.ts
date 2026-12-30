@@ -114,7 +114,7 @@ export const compactSubcommand: Subcommand = {
     await session.append({
       type: 'compaction',
       ts: new Date().toISOString(),
-      keptFrom: String(keepFrom),
+      keptFrom: { kind: 'index', index: keepFrom },
       summary: `offline compact: ${saved} tokens elided; ledger revision ${ledger.revision}`,
       trigger: 'manual',
       tokensBefore: beforeTokens,
