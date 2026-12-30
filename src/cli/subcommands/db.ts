@@ -43,11 +43,15 @@ key, row count and row digest.
 Options:
   --sqlite <path>        Source SQLite database (default ~/.dirgha/dirgha.db)
   --postgres-url <url>   Target PostgreSQL URL, or set DIRGHA_POSTGRES_URL
-  --dry-run              Report the diff only (default unless --apply)
+  --dry-run              Report the diff only (default unless --apply;
+                         combining --apply and --dry-run is a usage error)
   --apply                Run the migration and the verification pass
   --out <file>           Write the migration plan JSON to this file
   --receipt-out <file>   Write the signed db.migration receipt here
-                         (default .dirgha/receipts/<payload_sha256>.json)
+                         (default .dirgha/receipts/<payload_sha256>.json);
+                         every completed migration (dry run or apply) writes
+                         one, while a failure before a plan (unopenable SQLite
+                         file, psql error) exits 1 without a receipt
   --json                 Machine-readable output
   --help, -h             Show this help
 
@@ -83,26 +87,44 @@ export function offlinePostgresTarget(label: string): PostgresTarget {
   };
 }
 
-async function runMigrate(
-  positionals: string[],
+/** `--postgres-url` wins; otherwise `DIRGHA_POSTGRES_URL`; otherwise empty. */
+export function resolvePostgresUrl(
   flags: Record<string, string | boolean>,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  if (typeof flags['postgres-url'] === 'string' && flags['postgres-url'].trim() !== '') {
+    return flags['postgres-url'].trim();
+  }
+  return (env.DIRGHA_POSTGRES_URL ?? '').trim();
+}
+
+export interface DbMigrateDeps {
+  /** Injectable target for tests; defaults to the psql target for the URL. */
+  target?: PostgresTarget;
+}
+
+export async function runDbMigrate(
+  argv: string[],
   cwd: string,
+  deps: DbMigrateDeps = {},
 ): Promise<number> {
+  const { flags, positionals } = parseFlags(argv);
   const directionRaw = positionals[1] ?? 'sqlite->postgres';
   const direction = normalizeDirection(directionRaw);
   if (!direction) {
     stderr.write(`Unknown migration direction '${directionRaw}'. Only sqlite→postgres is supported.\n`);
     return 2;
   }
+  if (flags.apply === true && flags['dry-run'] === true) {
+    stderr.write('--apply and --dry-run cannot be combined.\n');
+    return 2;
+  }
   const sqlitePath = resolve(
     cwd,
     typeof flags.sqlite === 'string' ? flags.sqlite : join(homedir(), '.dirgha', 'dirgha.db'),
   );
-  const url =
-    typeof flags['postgres-url'] === 'string'
-      ? flags['postgres-url']
-      : process.env.DIRGHA_POSTGRES_URL ?? '';
-  const apply = flags.apply === true && flags['dry-run'] !== true;
+  const url = resolvePostgresUrl(flags);
+  const apply = flags.apply === true;
   const json = flags.json === true;
 
   let db;
@@ -114,7 +136,8 @@ async function runMigrate(
     );
     return 1;
   }
-  const target = url ? createPsqlTarget(url, { cwd }) : offlinePostgresTarget('not configured');
+  const target =
+    deps.target ?? (url ? createPsqlTarget(url, { cwd }) : offlinePostgresTarget('not configured'));
   let result: MigrationResult;
   try {
     result = await migrateSqliteToPostgres({ db, target, dryRun: !apply });
@@ -205,7 +228,7 @@ export const dbSubcommand: Subcommand = {
       return 0;
     }
     const sub = positionals[0];
-    if (sub === 'migrate') return runMigrate(positionals, flags, cwd);
+    if (sub === 'migrate') return runDbMigrate(argv, cwd);
     stderr.write(`Unknown db command '${sub}'. Run 'dirgha db migrate --help'.\n`);
     return 2;
   },
