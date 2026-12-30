@@ -18,6 +18,18 @@
   authentication stays classical X25519. Tests:
   `cargo test --manifest-path tools/pqc_hybrid_kem_poc/Cargo.toml` (5 passed).
 
+- **PQC identity keys: ML-DSA did:key multicodecs behind a flag (fail-closed).**
+  `src/identity/did-key.ts` gains the FIPS 204 multicodecs ML-DSA-44 (`0x1211`)
+  and ML-DSA-65 (`0x1212`) with `encodeMlDsaDidKey`, `mlDsaPublicKeyMultibase`
+  and `decodeDidKey`, gated behind `DIRGHA_IDENTITY_PQC=1` or
+  `{ allowPqc: true }`. With the flag off an ML-DSA DID fails closed with
+  `pqc_disabled`; the Ed25519-only `decodeEd25519DidKey` and unknown
+  multicodecs (e.g. `0x1213`) keep failing closed with `unsupported_multicodec`
+  exactly as before. `resolveDidKeyDocument` resolves ML-DSA DIDs when the flag
+  is on. Docs: `docs/identity.md`. Tests:
+  `src/identity/__tests__/identity.test.ts` ("ML-DSA did:key multicodecs behind
+  the PQC flag").
+
 
 - **PQC: hybrid receipts — Ed25519 + ML-DSA signatures, both must verify.**
   `Receipt::seal_hybrid(body, ed_key, ml_key)` seals a receipt under
@@ -342,6 +354,31 @@
   `README.md`, `SECURITY.md`.
 
 - **Drift gate workflow.** `.github/workflows/drift-gate.yml` calls the org-wide reusable gate (`Dirgha-AI/.github/.github/workflows/drift-gate.yml`, pinned to a commit SHA) on every pull request and push to `main`; it fails on version, manifest, naming and doc drift for this repository.
+
+
+- **Gateway audit and wire policy: direct tests for the 6 untested Gateway modules (D-GW-001, 002, 004, 005, 006, 013).**
+  Covers `audit-chain` (ledger hashing, signed tips, high-water persistence,
+  ledger inspection), `audit-keypair` (workspace Ed25519 creation/reuse, seed
+  decoding), `audit-lock` (exclusive workspace lock, timeout refusal, stale
+  recovery, process identity), `audit-storage` (path rules, workspace id,
+  public-key normalisation), `audit-windows` (identity parts, read flags,
+  handle-identity assertions) and `wire-policy` (route resolution, credential
+  selection, upstream failure mapping, response-injection policy). Tests:
+  `src/gateway/__tests__/audit-chain.test.ts`, `audit-keypair.test.ts`,
+  `audit-lock.test.ts`, `audit-storage.test.ts`, `audit-windows.test.ts`,
+  `wire-policy.test.ts`.
+
+- **Guard policy modules: direct tests for the 5 untested Guard files (D-POL-010, 011, 016, 020, 022 and D-GRD-002, 003, 008, 012, 014).**
+  One suite per `src/safety/guard/` module: `call-inputs` (masked call
+  material, `s2_critical` folding), `decision-log-lock` (exclusive lock,
+  timeout, stale-lock reclaim, token-checked release, owner parsing),
+  `explain` (notes/fails/full step selection, deterministic trace hashing,
+  tamper refusal), `masking` (secrets, emails, PAN/Aadhaar/cards/phones/OTP,
+  truncation, cycle/depth/item caps, key matching) and `tool-allowlist`
+  (default allowlist, trim, fail-closed unknown tools). Tests:
+  `src/safety/guard/__tests__/call-inputs.test.ts`,
+  `decision-log-lock.test.ts`, `explain.test.ts`, `masking.test.ts`,
+  `tool-allowlist.test.ts`.
 
 ### Changed
 
@@ -1709,6 +1746,14 @@
   `src/cli/subcommands/__tests__/evidence-release.test.ts`; docs are in
   `docs/evidence-release-dossier.md`. No legal conformance, certification or
   trusted time is claimed.
+
+- **Desktop keyboard and target-size browser evidence.** The desktop evidence
+  harness drives the real `App` in Chromium through native keyboard input,
+  measures effective target geometry and focus paint, and writes a reproducible
+  report with screenshots. Keyboard fixes cover closed-disclosure focus order,
+  Session-tree roving entry, nested provider-editor scrolling and undersized
+  targets. The evidence is bounded browser observation, not a WCAG conformance
+  certificate.
 
 - **Lab console accessibility capture now produces required raw browser evidence.**
   The root capture workflow builds the local console, repairs its signed fixture
