@@ -108,6 +108,15 @@ const VALUE_FLAGS = new Set<string>([
   "overlap",
   "missed",
   "max-retries",
+
+  // dirgha pr route/train: changed files, author, owner map, rules and plan.
+  "files",
+  "author",
+  "owners",
+  "rules",
+
+  // dirgha work submit: optional explicit PR URL evidence.
+  "pr-url",
   // dirgha robot: dataset/episode input, the sidecar interpreter, a named task
   // and the licence-checked model registry.
   "dataset",
