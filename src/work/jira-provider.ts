@@ -19,6 +19,7 @@ import {
   type WorkItemStatus,
   type WorkItemUpdateInput,
 } from './types.js';
+import { resolveSort, sortWorkItems } from './query.js';
 
 export interface JiraWorkProviderOptions {
   /** Jira site root, e.g. https://example.atlassian.net. */
@@ -253,7 +254,15 @@ export class JiraWorkItemProvider implements WorkItemProvider {
     const query = filter.query?.trim() || filter.q?.trim();
     if (query) clauses.push(`text ~ "${escapeJql(query)}"`);
     if (filter.assignee) clauses.push(`assignee = "${escapeJql(filter.assignee)}"`);
-    const priorities = [...new Set([...(filter.priorities ?? []), ...(filter.priority !== undefined ? [filter.priority] : [])])];
+    // A singular priority is an additional constraint, not an OR branch.
+    // Local post-filtering narrows broad Jira status categories similarly.
+    const priorities = [...new Set(filter.priorities ?? [])];
+    let conflictingPriorities = false;
+    if (filter.priority !== undefined) {
+      conflictingPriorities = priorities.length > 0 && !priorities.includes(filter.priority);
+      priorities.length = 0;
+      if (!conflictingPriorities) priorities.push(filter.priority);
+    }
     if (priorities.length === 1) clauses.push(`priority = "${priorityName(priorities[0]!)}"`);
     else if (priorities.length > 1) clauses.push(`priority IN (${priorities.map((value) => `"${priorityName(value)}"`).join(', ')})`);
     const statuses = filter.status ? [filter.status] : filter.statuses ?? [];
@@ -270,12 +279,14 @@ export class JiraWorkItemProvider implements WorkItemProvider {
       throw new WorkItemError('Jira list limit must be an integer between 1 and 500.');
     }
     const items: WorkItem[] = [];
+    // Conflicting priority constraints match nothing, without any network I/O.
+    if (conflictingPriorities) return [];
     // Sorting that Jira cannot reproduce (status/title/normalized priority) is
     // applied after retrieving the full bounded candidate set, not just its
     // first page. This keeps the requested top N correct across all fields.
     const retrievalLimit = filter.sort !== undefined || filter.order !== undefined ? 500 : limit;
     const matchesFilter = (item: WorkItem) =>
-      (!filter.status || item.status === filter.status) && (!filter.statuses || filter.statuses.includes(item.status));
+      (!filter.status || item.status === filter.status) && (!filter.statuses?.length || filter.statuses.includes(item.status));
     const filteredItems = () => items.filter(matchesFilter);
     const pageTokens = new Set<string>();
     let nextPageToken: string | undefined;
@@ -463,7 +474,9 @@ export class JiraWorkItemProvider implements WorkItemProvider {
       });
       status = response.status;
       if (isRedirectStatus(status)) throw new WorkItemError('Jira redirected an authenticated request; refusing to forward credentials.');
-      text = response.text();
+      // safeFetch.text() intentionally truncates error bodies. Parse the full
+      // fetched body instead so ordinary issue and search responses survive.
+      text = response.body.toString('utf8');
     }
     if (status < 200 || status >= 300) {
       let detail = text.trim();

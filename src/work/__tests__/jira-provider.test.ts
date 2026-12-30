@@ -82,6 +82,8 @@ function body(call: { init: RequestInit }): Record<string, unknown> {
 }
 
 describe('Jira work provider', () => {
+  const originalFetch = globalThis.fetch;
+
   it('wires credentials through the neutral factory and parses canonical references', () => {
     const transport = fakeTransport((url) => json(fixtureIssue(url.pathname.split('/').at(-1))));
     const work = createWorkItemProvider({
@@ -260,6 +262,46 @@ describe('Jira work provider', () => {
       expect(String(error)).not.toContain('test-token-not-a-secret');
       expect(String(error)).not.toContain(Buffer.from('agent@example.com:test-token-not-a-secret').toString('base64'));
     }
+  });
+
+  it('parses full safe-fetch response bodies instead of truncated text previews', async () => {
+    const fetchMock = vi.hoisted(() => vi.fn(async (_url: string, _init?: RequestInit) => {
+      const response = json({ issues: [], isLast: true });
+      Object.defineProperty(response, 'body', {
+        value: Buffer.from(JSON.stringify({ issues: [fixtureIssue()], isLast: true })),
+      });
+      Object.defineProperty(response, 'text', { value: async () => '{"issues":[]' });
+      return response;
+    }));
+    vi.doMock('../../utils/safe-fetch.js', () => ({ safeFetch: fetchMock }));
+    try {
+      vi.resetModules();
+      const { createWorkItemProvider: safeFetchFactory } = await import('../index.js');
+      const p = safeFetchFactory({
+        source: 'jira',
+        jira: { baseUrl, email: 'agent@example.com', apiToken: 'secret' },
+      });
+      await expect(p.list()).resolves.toHaveLength(1);
+    } finally {
+      vi.doUnmock('../../utils/safe-fetch.js');
+      vi.resetModules();
+    }
+  });
+
+  it('filters priorities across pages and treats empty status arrays as no constraint', async () => {
+    const medium = fixtureIssue('ENG-1');
+    medium.fields.priority = { name: 'Medium' };
+    const high = fixtureIssue('ENG-2');
+    high.fields.priority = { name: 'High' };
+    const transport = fakeTransport((_url, _init, call) => json(call === 1
+      ? { issues: [medium], nextPageToken: 'next' }
+      : { issues: [high] }));
+    const p = provider(transport.fetchImpl);
+    await expect(p.list({ priority: 2, priorities: [3] })).resolves.toEqual([]);
+    await expect(p.list({ statuses: [] })).resolves.toHaveLength(2);
+    await expect(p.list({ priority: 2, priorities: [3, 4], sort: 'priority', limit: 1 })).resolves.toMatchObject([
+      { id: 'jira:ENG-2', priority: 2 },
+    ]);
   });
 
   it('fails closed for unsupported mutations, missing projects, and unavailable transitions', async () => {
