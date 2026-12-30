@@ -65,7 +65,7 @@
 
 ### Added
 
-- **Independent read-only audit session (Ling-Harness port, P1).**
+- **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to
   read tools plus `submit_report` (writes, edits and shell calls are denied by
   the permission engine), validates the report mechanically (verbatim quotes
@@ -75,7 +75,6 @@
   round, aborts with `AUDIT_MUTATION` if the workspace digest changed, and
   saves the `dirgha.audit/1` report under `~/.dirgha/audits/<id>.json`. Opt-in
   `audit_session` tool factory for callers that hold a provider registry.
-  Clean-room port (inclusionAI/Ling-Harness@de6a149, MIT).
 
 - **Task dependencies and throttled reminders.**
   `task_create` accepts `depends_on`; `task_update` accepts `depends_on` and

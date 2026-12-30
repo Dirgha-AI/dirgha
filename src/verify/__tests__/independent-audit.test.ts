@@ -1,5 +1,5 @@
 /**
- * Independent read-only audit session (Ling-Harness port, P1).
+ * Independent read-only audit session.
  */
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -48,7 +48,9 @@ function toolProvider(
   return provider;
 }
 
-const REQUEST = "The config loader must reject missing keys and never silently continue.";
+const REQUEST =
+  "The config loader must reject missing keys and never silently continue. " +
+  "Reproduce with: echo hello-audit";
 
 function validReport(): AuditSubmission {
   return {
@@ -239,5 +241,28 @@ describe("runIndependentAudit", () => {
     writeFileSync(join(cwd, "a.txt"), "two", "utf8");
     const after = await workspaceDigest(cwd);
     expect(before).not.toBe(after);
+  });
+});
+
+describe("witness and authority guards", () => {
+  it("rejects a witness command that is not quoted from the request", () => {
+    const report = validReport();
+    report.findings[0]!.witness = { command: "rm -rf /tmp/anything", expectedExitCode: 0 };
+    const issues = validateAuditReport(report, { request: REQUEST, changeSet: ["src/config.ts"] });
+    expect(issues.map((issue) => issue.code)).toContain("witness_not_in_request");
+  });
+
+  it("rejects a git-show authority whose path is in the change set", () => {
+    const report = validReport();
+    report.findings[0]!.authority = "git show main:src/config.ts";
+    const issues = validateAuditReport(report, { request: REQUEST, changeSet: ["src/config.ts"] });
+    expect(issues.map((issue) => issue.code)).toContain("authority_in_changeset");
+  });
+
+  it("accepts a git-show authority outside the change set", () => {
+    const report = validReport();
+    report.findings[0]!.authority = "git show main:docs/architecture.md";
+    const issues = validateAuditReport(report, { request: REQUEST, changeSet: ["src/config.ts"] });
+    expect(issues).toEqual([]);
   });
 });

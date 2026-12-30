@@ -1,5 +1,5 @@
 /**
- * Independent read-only audit session (Ling-Harness port, P1).
+ * Independent read-only audit session.
  *
  * Spawns an in-process, read-only child session (fs_read / fs_ls /
  * search_grep / search_glob + submit_report only; every write/edit/shell call
@@ -7,8 +7,9 @@
  * tool. The harness then validates the report mechanically:
  *   - every finding quote must appear verbatim in the audit request
  *   - every authority citation must point outside the change set
- *   - witness commands are re-run by the harness and matched against the
- *     claimed output with a three-tier matcher
+ *   - a witness command must be quoted verbatim from the audit request, then
+ *     is re-run by the harness and matched against the claimed output with a
+ *     three-tier matcher
  *   - the workspace is fingerprinted before and after; any mutation aborts
  *     the audit with AUDIT_MUTATION
  * One rework round is allowed for a report that fails validation. Reports are
@@ -155,6 +156,12 @@ export function matchWitnessOutput(
   return { matched: false, tier: "none" };
 }
 
+/** Path portion of a `git show <ref>:<path>` authority, or null when absent. */
+function gitShowTargetPath(authority: string): string | null {
+  const match = /^git show\s+[^\s:]+:(.+)$/.exec(authority);
+  return match ? match[1]!.replace(/^\.\//, "") : null;
+}
+
 /** Mechanical report validation: verbatim quotes and authority outside the change set. */
 export function validateAuditReport(
   submission: AuditSubmission,
@@ -188,11 +195,26 @@ export function validateAuditReport(
       });
     }
     if (typeof finding?.authority === "string" && finding.authority.length > 0) {
-      const authority = finding.authority.replace(/^\.\//, "");
-      if (!/^git show\s/.test(authority) && changeSet.has(authority)) {
+      const authority = finding.authority.trim().replace(/^\.\//, "");
+      const targetPath = gitShowTargetPath(authority);
+      if (targetPath !== null ? changeSet.has(targetPath) : changeSet.has(authority)) {
         issues.push({
           code: "authority_in_changeset",
           message: `finding ${index}: authority ${finding.authority} is inside the change set`,
+        });
+      }
+    }
+    const witness = finding?.witness;
+    if (witness !== undefined && witness !== null) {
+      if (typeof witness.command !== "string" || witness.command.trim().length === 0) {
+        issues.push({
+          code: "missing_witness_command",
+          message: `finding ${index}: witness.command must be a non-empty string`,
+        });
+      } else if (!opts.request.includes(witness.command)) {
+        issues.push({
+          code: "witness_not_in_request",
+          message: `finding ${index}: witness command must appear verbatim in the audit request`,
         });
       }
     }
@@ -246,10 +268,17 @@ async function runWitnessCommand(
   timeoutMs: number,
 ): Promise<{ exitCode: number | null; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn("/bin/sh", ["-c", command], {
-      cwd,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const child =
+      process.platform === "win32"
+        ? spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", command], {
+            cwd,
+            stdio: ["ignore", "pipe", "pipe"],
+            windowsHide: true,
+          })
+        : spawn("/bin/sh", ["-c", command], {
+            cwd,
+            stdio: ["ignore", "pipe", "pipe"],
+          });
     let output = "";
     const append = (chunk: Buffer) => {
       if (output.length < 64_000) output += chunk.toString("utf8");
@@ -447,6 +476,7 @@ export async function runIndependentAudit(
     if (!witness || typeof witness.command !== "string" || witness.command.trim().length === 0) {
       continue;
     }
+    if (!opts.request.includes(witness.command)) continue;
     const { exitCode, output } = await runWitnessCommand(
       witness.command,
       opts.cwd,
