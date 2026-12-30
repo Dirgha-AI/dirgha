@@ -13,6 +13,20 @@
 
 ## [Unreleased]
 
+### Security
+
+- **Patched dependency floors for the open Dependabot alerts.** The pnpm
+  lockfile pinned `tar@7.5.24`, `protobufjs@6.11.6`, `sharp@0.32.6` and
+  `sharp@0.34.5`, and the npm lockfile pinned `tar@8.1.2` and
+  `minimatch@11.0.13`; every one of those versions falls inside an advisory
+  range. `package.json` keeps matching `overrides` for npm and
+  `pnpm-workspace.yaml` carries the same floors for pnpm: `tar >=8.2.2 <9`,
+  `protobufjs >=7.6.6 <8`, `sharp ^0.35.5`, and `minimatch@^11.0.0
+  >=11.0.25 <12` (the `minimatch@3` line pulled in by `glob@7` stays at
+  3.1.5, which no current advisory covers). The refreshed lockfiles resolve
+  tar 8.2.3, protobufjs 7.6.6, sharp 0.35.5 (npm) / 0.35.6 (pnpm) and
+  minimatch 11.0.31 (npm) / 11.0.27 (pnpm).
+
 ### Fixed
 
 - **Desktop bridge frame limit negotiated with the App Server, plus automatic
@@ -65,6 +79,36 @@
 
 ### Added
 
+- **SwarmSpec v1 YAML schema with `dag swarm validate` and `dag swarm plan`.**
+  `packages/orchestrator/src/dag_ctl/swarm_spec.py` validates a SwarmSpec v1
+  document against `schemas/swarm-spec-v1.schema.json` plus semantic checks
+  (role/route/model allowlist, scope globs, action shapes, acyclic node graph,
+  stop-rule ranges), fills the contract defaults, and returns the normalised
+  spec with a canonical `spec_sha256`. `plan_spec` computes longest-path waves,
+  per-route caps, concurrency, comms ceilings and the cost ceiling, and refuses
+  overruns with `budget_exceeded` per metric. `cmd_swarm.py` adds
+  `dag swarm validate SPEC` and `dag swarm plan SPEC` and discovers optional
+  `swarm_cmd_*.py` sibling subcommands. Example spec:
+  `fixtures/swarm-spec-v1.example.yaml`.
+- **Swarm pre-write edit gate and red/green check.**
+  `packages/orchestrator/src/dag_ctl/swarm_gate.py` adds `validate_edit`
+  (path normalisation, symlink-escape detection under a worktree root, scope
+  globs, deny-list, byte cap and secret scan, first failure wins),
+  `apply_edit` (atomic temp-file + `os.replace` write only on allow, raises
+  `edit_denied` on deny) and `red_green` (runs a command in the base and head
+  directories and passes only when base exits non-zero and head exits 0).
+  Every gate decision lands in `swarm_gate_decisions` and the receipt log;
+  every check lands in `swarm_checks` and the receipt log
+  (`migrations/0008_swarm_gates.sql`, `swarm_cmd_gate.py` exposing
+  `dag swarm gate edit` and `dag swarm check red-green`).
+
+- **Swarm message log with atomic send budgets and bounded reads.** The
+  `dag swarm msg` subcommands (`init`, `send`, `read`, `digest`) back a new
+  append-only `swarm_messages` table with per-root send and read budgets in
+  `swarm_send_budgets`, so an over-budget send rolls back without writing a
+  message or receipt, and reads clamp to a bounded page size with an explicit
+  read budget. `swarm_messages.message_log_digest` defines the shared message
+  log digest used by the swarm export verifier.
 - **Swarm per-route in-flight caps and stable replica assignment.**
   `packages/orchestrator` gains `swarm_routes` (migration
   `0009_swarm_routes.sql`) and `dag swarm route init|acquire|release|status`.
