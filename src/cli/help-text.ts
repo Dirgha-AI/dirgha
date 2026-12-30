@@ -92,6 +92,11 @@ Control:
                                       explain trace and decision-log verify
 
 Automation:
+  automations <list|add|remove|pause|resume|run|tick>
+                                      Durable scheduled automations (cron + timezone)
+
+  codemap [--json] [--out <file>] [--dry-run]
+                                      Deterministic repository map (modules, edges, tests)
   release <plan|approve|execute>      Dry-run release plan, risk flags and
                                       approval-gated tag/push/publish/deploy
   orchestra <up|list|attach|kill>     Multi-agent task orchestration
