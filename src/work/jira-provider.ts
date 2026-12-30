@@ -7,7 +7,8 @@
  * Copyright 2026 Dirgha Authors. Licensed under Apache-2.0.
  */
 
-import { isRedirectStatus, resolveSafeFetchTarget, safeFetch } from '../utils/safe-fetch.js';
+import { isRedirectStatus, safeFetch } from '../utils/safe-fetch.js';
+import { resolveSafeFetchTarget } from '../utils/url-guard.js';
 import {
   WorkItemError,
   extractAcceptance,
@@ -17,10 +18,7 @@ import {
   type WorkItemProvider,
   type WorkItemStatus,
   type WorkItemUpdateInput,
-  defaultOrderForSort,
-  resolveSort,
-  sortWorkItems,
-} from './query.js';
+} from './types.js';
 
 export interface JiraWorkProviderOptions {
   /** Jira site root, e.g. https://example.atlassian.net. */
