@@ -625,6 +625,14 @@
 
 ### Fixed
 
+- **TUI prompt placeholder stays readable under the block cursor (SANC-607
+  C2).** `ink-text-input` painted the inverse cursor over the placeholder's
+  first glyph, rendering "Ask dirgha anything…" as "sk dirgha anything…". The
+  build patch now renders the cursor block before the full placeholder. The
+  strict `ask`/`run` flag validation (SANC-607 C1) already landed on main in
+  #592; no further CLI flag change was needed. Tests:
+  `src/tui/ink/__tests__/patch-ink-text-input.test.ts`.
+
 - **Desktop command palette asks before trusting a folder.** Choosing
   "Trust this folder" from the command palette called `project/update`
   immediately, skipping the confirmation that names the access preset, the
