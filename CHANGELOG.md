@@ -15,7 +15,12 @@
 
 ### Fixed
 
-- **Token accounting on OpenAI-compatible endpoints that report usage on every
+- **Duplicate session persistence on interactive and resume turns.** The kernel
+  loop already appends assistant and tool messages to the session; the
+  interactive CLI, `dirgha resume` and the Ink TUI appended the same results a
+  second time, so every resumed transcript doubled on disk and every later
+  prompt paid for the duplicate history. The loop is now the single writer.
+- - **Token accounting on OpenAI-compatible endpoints that report usage on every
   streamed chunk** (StepFun, for one). The first chunk's partial counters
   (`completion_tokens: 0`) used to win, so every turn recorded zero output
   tokens. Usage is now merged across the stream and emitted once at the end.

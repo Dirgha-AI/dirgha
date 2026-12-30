@@ -585,11 +585,8 @@ let activeSessionId: string = sessionId;
         message: { role: "user", content: line },
       });
 
-      const initialCount = history.length;
       // Set when the automatic 75 %-threshold compaction fires during this
-      // turn. The transform also replaces `history` with the compacted view;
-      // afterwards only the messages the model produced are appended, so the
-      // next turn does not re-summarise the same prefix.
+      // turn. The transform also replaces `history` with the compacted view.
       const compactedThisTurn = { value: false };
 
       const permission = createRuntimePermissionEngine({
@@ -746,13 +743,6 @@ let activeSessionId: string = sessionId;
         } else {
           history.length = 0;
           history.push(...result.messages.filter((m) => m.role !== "system"));
-        }
-        for (const msg of result.messages.slice(initialCount)) {
-          await activeSession.append({
-            type: "message",
-            ts: new Date().toISOString(),
-            message: msg,
-          });
         }
         const turnUsage = turnMeter.lastTurn();
         if (turnUsage) {
