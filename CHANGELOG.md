@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Docs: enterprise crypto-agility page (algorithm ids, rotation, PQC timeline).**
+  `docs/security/CRYPTO-AGILITY.md` documents every `alg` identifier in use
+  (`ed25519`, `ml-dsa-44`, `ml-dsa-65`, `hybrid-ed25519-ml-dsa-44/-65`, the ML-DSA
+  `did:key` multicodecs behind `DIRGHA_IDENTITY_PQC`, and the planned hybrid KEM
+  suite), the fail-closed dispatch rules, rotation via the trust store and receipt
+  roots, and the post-quantum timeline from NIST IR 8547 final (2026-10-27),
+  EO 14412 / OMB M-26-15 federal dates, the NSA 2026-12-01 release and the NIST
+  2026-12-03 statement, with a today / next / target map and the claims the page
+  does not make.
+
 - **PQC hybrid KEM: X25519 + ML-KEM-768 Noise HFS plan and runnable PoC.**
   `docs/PQC-HYBRID-KEM-PLAN.md` is the exact plan for the ephemeral hybrid key
   exchange inside `Noise_XXhfs` (X25519 + ML-KEM-768), with the snow-fork-vs-wait
