@@ -12,7 +12,6 @@ import type { Tool, ToolContext } from "./registry.js";
 import type { ToolResult } from "../kernel/types.js";
 import {
   createTask,
-  updateTask,
   updateTasksBatch,
   listTasks,
   deleteTask,
