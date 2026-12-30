@@ -359,6 +359,8 @@ Roles: `owner` > `admin` > `approver` > `viewer`.
 | POST | `/api/v1/traces/ingest` | approver | Store a trace bundle, with a real verification result. |
 | POST | `/api/v1/traces/verify` | any | Verify an uploaded bundle offline. |
 | GET | `/api/v1/traces?workspaceId=` | viewer | Ledger with valid/invalid counts. |
+| POST | `/v1/receipts:append` | approver | Sign a canonical `dirgha.receipt/v1` with the workspace key and append it to the per-root hash chain (idempotent on `eventId`). |
+| GET | `/v1/receipts:verify?workspaceId=&root_dag_id=` | viewer | Re-verify the stored receipt chain for one root; `include=receipts` returns the chain. |
 | GET | `/api/v1/traces/export?workspaceId=` | admin | Audit bundle in JSON or NDJSON, with `x-dirgha-bundle-digest`. |
 | GET | `/api/v1/workspaces/:id/keys` | viewer | Active signing key plus every key version (public material only). |
 | POST | `/api/v1/workspaces/:id/keys/rotate` | admin | Retire the active key and mint a new version; old receipts keep verifying. |
