@@ -102,6 +102,8 @@ const BOOLEAN_FLAGS = new Set<string>([
  * ...). Only these consume the following token when written without `=`.
  */
 const VALUE_FLAGS = new Set<string>([
+  // dirgha work submit: optional explicit PR URL evidence.
+  "pr-url",
   // dirgha robot: dataset/episode input, the sidecar interpreter, a named task
   // and the licence-checked model registry.
   "dataset",
