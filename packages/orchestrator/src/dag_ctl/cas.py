@@ -30,16 +30,40 @@ def _chunk_path(state_dir, chunk_digest):
     return Path(state_dir) / "cas" / "chunks" / value[:2] / value
 
 
+def _sync_directory(path):
+    """A file fsync does not make a later hard-link or rename crash-durable."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _durable_mkdir(path):
+    """Persist every newly-created ancestor, not merely the leaf directory."""
+    path, missing, candidate = Path(path), [], Path(path)
+    while not candidate.exists():
+        missing.append(candidate)
+        candidate = candidate.parent
+    path.mkdir(parents=True, exist_ok=True)
+    for directory in reversed(missing):
+        _sync_directory(directory)
+    if missing:
+        _sync_directory(candidate)
+    return path
+
+
 def _atomic_write(path, data):
     path, tmp = Path(path), None
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        _durable_mkdir(path.parent)
         fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, path)
+        _sync_directory(path.parent)
         tmp = None
     except OSError as exc:
         fail("io_error", f"cannot write {path}: {exc}")
@@ -80,7 +104,10 @@ def iter_chunks(stream, chunk_size=MAX_CHUNK_BYTES):
 def _existing_chunk_ok(state_dir, chunk_digest, size):
     path = _chunk_path(state_dir, chunk_digest)
     try:
-        return path.is_file() and path.stat().st_size == size and digest_bytes(path.read_bytes()) == chunk_digest
+        if not path.is_file() or path.stat().st_size != size or digest_bytes(path.read_bytes()) != chunk_digest:
+            return False
+        _sync_directory(path.parent)
+        return True
     except OSError as exc:
         fail("io_error", f"cannot verify existing chunk {chunk_digest}: {exc}", chunk_sha256=chunk_digest)
 
@@ -91,8 +118,11 @@ def _stage_chunk(staging, chunk_digest, data):
 
 def _publish_chunk(staged, final):
     try:
-        final.parent.mkdir(parents=True, exist_ok=True)
+        _durable_mkdir(final.parent)
         os.replace(staged, final)
+        _sync_directory(final.parent)
+        _sync_directory(final.parent.parent)
+        _sync_directory(Path(staged).parent)
     except OSError as exc:
         fail("io_error", f"cannot publish artifact chunk {final}: {exc}")
 
@@ -239,8 +269,13 @@ def extract_to(conn, state_dir, sha256, dest):
                 handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp, dest)
-        tmp = None
+        # Linking publishes atomically without replacing a pre-existing file.
+        os.link(tmp, dest)
+        _sync_directory(dest.parent)
+    except FileExistsError as exc:
+        if dest.exists():
+            fail("export_exists", "artifact extraction refuses to replace an existing path", path=str(dest))
+        fail("io_error", f"cannot extract artifact to {dest}: {exc}")
     except OSError as exc:
         fail("io_error", f"cannot extract artifact to {dest}: {exc}")
     finally:
