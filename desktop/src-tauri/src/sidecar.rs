@@ -37,6 +37,9 @@ const MAX_MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 const AUTO_RESTART_MAX_ATTEMPTS: u32 = 5;
 const AUTO_RESTART_BASE_DELAY: Duration = Duration::from_millis(500);
 const AUTO_RESTART_MAX_DELAY: Duration = Duration::from_secs(15);
+/// How long a sidecar must stay ready before the crash-restart counter resets,
+/// so an immediate crash loop still exhausts `AUTO_RESTART_MAX_ATTEMPTS`.
+const AUTO_RESTART_HEALTHY_UPTIME: Duration = Duration::from_secs(60);
 
 type PendingResult = Result<Value, BridgeError>;
 
@@ -233,7 +236,7 @@ impl RpcBridge {
         );
         match handshake {
             Ok(server_info) => {
-                self.reset_restart_attempts();
+                self.arm_restart_attempt_reset(generation);
                 self.update_status(SidecarStatus {
                     phase: SidecarPhase::Ready,
                     message: None,
@@ -567,6 +570,22 @@ impl RpcBridge {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = 0;
     }
 
+    /// Clear the crash-restart counter only after the sidecar has stayed ready
+    /// for a sustained stretch; a crash loop never reaches this point.
+    fn arm_restart_attempt_reset(self: &Arc<Self>, generation: u64) {
+        let bridge = Arc::clone(self);
+        let _ = thread::Builder::new()
+            .name("deepcode-sidecar-healthy".into())
+            .spawn(move || {
+                thread::sleep(AUTO_RESTART_HEALTHY_UPTIME);
+                if bridge.is_current_generation(generation)
+                    && matches!(bridge.status().phase, SidecarPhase::Ready)
+                {
+                    bridge.reset_restart_attempts();
+                }
+            });
+    }
+
     /// After an unexpected crash, restart the App Server with bounded
     /// exponential backoff so a long session recovers without a manual click.
     fn schedule_auto_restart(self: &Arc<Self>) {
@@ -588,12 +607,15 @@ impl RpcBridge {
             return;
         }
         let delay = auto_restart_delay(attempt);
+        let generation = self.generation.load(Ordering::Acquire);
         let bridge = Arc::clone(self);
         let _ = thread::Builder::new()
             .name("deepcode-sidecar-restart".into())
             .spawn(move || {
                 thread::sleep(delay);
-                if !matches!(bridge.status().phase, SidecarPhase::Crashed) {
+                if !bridge.is_current_generation(generation)
+                    || !matches!(bridge.status().phase, SidecarPhase::Crashed)
+                {
                     return;
                 }
                 bridge.force_kill();
