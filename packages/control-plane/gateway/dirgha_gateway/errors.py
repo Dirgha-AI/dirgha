@@ -18,5 +18,3 @@ def identity_unavailable(message: str = "The identity provider is unavailable") 
 
 def forbidden(code: str, message: str) -> GatewayError:
     return GatewayError(403, code, message)
-
-
