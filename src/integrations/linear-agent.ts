@@ -6,6 +6,8 @@
  *   - `Linear-Signature` is the hex HMAC-SHA256 of the raw request body with
  *     the webhook signing secret; `webhookTimestamp` (the signed body field,
  *     UNIX milliseconds) must be within 60 seconds of now.
+ *   - `agentSessionCreateOnIssue` and `agentSessionCreateOnComment`
+ *     proactively start sessions for the authenticated agent application.
  *   - `agentActivityCreate` emits `thought`, `action`, `elicitation`,
  *     `response` and `error` activities on an AgentSession.
  *   - `agentSessionUpdate` sets `externalUrls` (for example the pull request
@@ -38,9 +40,24 @@ export interface LinearExternalUrl {
   url: string;
 }
 
-export interface LinearAgentClient {
+export interface LinearAgentActivityClient {
   createActivity(input: { agentSessionId: string; content: LinearActivityContent }): Promise<void>;
   updateSession(input: { agentSessionId: string; externalUrls: LinearExternalUrl[] }): Promise<void>;
+}
+
+export interface LinearAgentCreatedSession {
+  sessionId: string;
+}
+
+export interface LinearAgentClient extends LinearAgentActivityClient {
+  createSessionOnIssue(input: {
+    issueId: string;
+    externalUrls?: LinearExternalUrl[];
+  }): Promise<LinearAgentCreatedSession>;
+  createSessionOnComment(input: {
+    commentId: string;
+    externalUrls?: LinearExternalUrl[];
+  }): Promise<LinearAgentCreatedSession>;
 }
 
 export interface LinearAgentClientOptions {
@@ -63,18 +80,41 @@ const AGENT_SESSION_UPDATE = `mutation AgentSessionUpdate($id: String!, $input: 
   }
 }`;
 
+const AGENT_SESSION_CREATE_ON_ISSUE = `mutation AgentSessionCreateOnIssue($input: AgentSessionCreateOnIssue!) {
+  agentSessionCreateOnIssue(input: $input) {
+    success
+    agentSession { id }
+  }
+}`;
+
+const AGENT_SESSION_CREATE_ON_COMMENT = `mutation AgentSessionCreateOnComment($input: AgentSessionCreateOnComment!) {
+  agentSessionCreateOnComment(input: $input) {
+    success
+    agentSession { id }
+  }
+}`;
+
 export function createLinearAgentClient(options: LinearAgentClientOptions): LinearAgentClient {
   const token = options.accessToken ?? options.apiKey;
   if (!token) throw new Error('Linear agent client requires an API key or OAuth access token.');
+  const authorization = options.accessToken
+    ? options.accessToken.startsWith('Bearer ')
+      ? options.accessToken
+      : `Bearer ${options.accessToken}`
+    : token;
   const endpoint = options.endpoint ?? LINEAR_GRAPHQL_ENDPOINT;
   const fetchImpl = options.fetchImpl ?? fetch;
 
-  async function graphql(field: string, query: string, variables: Record<string, unknown>): Promise<void> {
+  async function graphql<T extends { success?: boolean }>(
+    field: string,
+    query: string,
+    variables: Record<string, unknown>,
+  ): Promise<T> {
     const response = await fetchImpl(endpoint, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        authorization: token as string,
+        authorization,
       },
       body: JSON.stringify({ query, variables }),
     });
@@ -89,10 +129,24 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
       const detail = payload.errors.map((entry) => entry.message ?? 'unknown error').join('; ');
       throw new Error(`Linear GraphQL error: ${detail}`);
     }
-    const result = payload.data?.[field] as { success?: boolean } | undefined;
+    const result = payload.data?.[field] as T | undefined;
     if (!result || result.success !== true) {
       throw new Error(`Linear ${field} did not succeed.`);
     }
+    return result;
+  }
+
+  async function createSession(
+    field: 'agentSessionCreateOnIssue' | 'agentSessionCreateOnComment',
+    query: string,
+    input: Record<string, unknown>,
+  ): Promise<LinearAgentCreatedSession> {
+    const result = await graphql<{ success?: boolean; agentSession?: { id?: string } }>(field, query, { input });
+    const sessionId = result.agentSession?.id;
+    if (typeof sessionId !== 'string' || sessionId.length === 0) {
+      throw new Error(`Linear ${field} returned no agentSession.id.`);
+    }
+    return { sessionId };
   }
 
   return {
@@ -106,6 +160,12 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
         id: agentSessionId,
         input: { externalUrls },
       });
+    },
+    async createSessionOnIssue(input) {
+      return createSession('agentSessionCreateOnIssue', AGENT_SESSION_CREATE_ON_ISSUE, input);
+    },
+    async createSessionOnComment(input) {
+      return createSession('agentSessionCreateOnComment', AGENT_SESSION_CREATE_ON_COMMENT, input);
     },
   };
 }
@@ -183,7 +243,7 @@ export interface LinearAgentSessionOutcome {
 }
 
 export interface HandleAgentSessionEventDeps {
-  client: LinearAgentClient;
+  client: LinearAgentActivityClient;
   onSession: (
     context: LinearAgentSessionContext,
   ) => Promise<LinearAgentSessionOutcome> | LinearAgentSessionOutcome;

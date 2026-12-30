@@ -357,6 +357,7 @@ const VALUE_FLAGS = new Set<string>([
   "command",
   "body",
   "signature",
+  "issue",
   "now",
   "timestamp",
   "reason-code",

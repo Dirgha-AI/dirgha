@@ -1,20 +1,24 @@
 /**
- * `dirgha linear-agent` — Linear Agent platform webhook receiver.
+ * `dirgha linear-agent` — Linear Agent platform integration.
  *
  * Subcommands:
  *   dirgha linear-agent serve --port <n> [--host 127.0.0.1]
  *                             [--secret-env LINEAR_WEBHOOK_SECRET]
  *                             [--command <shell command>] [--dry-run] [--json]
+ *   dirgha linear-agent create (--issue <id> | --comment <id>)
+ *                             [--dry-run] [--json]
  *   dirgha linear-agent verify --body <payload.json> --signature <hex>
  *                              [--secret-env LINEAR_WEBHOOK_SECRET]
  *                              [--timestamp <ms>] [--now <ms>] [--json]
  *
  * `serve` verifies `Linear-Signature` (hex HMAC-SHA256 of the raw body) and
  * the 60-second timestamp window, answers 200 immediately, then emits
- * Agent Activity (`thought`, `response` or `error`) and sets the session's
- * `externalUrls` when the handler returns a pull request URL. `--dry-run`
- * records activities locally instead of calling Linear. `verify` checks a
- * captured webhook payload offline.
+ * Agent Activity (`thought`, `response` or `error`) after delegated events.
+ * `create` starts sessions proactively on issues or root comments. `serve`
+ * sets the session's `externalUrls` when the handler returns a pull request
+ * URL. `create --dry-run` records the intended mutation locally; serve
+ * `--dry-run` records activities locally instead of calling Linear. `verify`
+ * checks a captured webhook payload offline.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -31,6 +35,7 @@ import {
   verifyLinearSignature,
   verifyLinearTimestamp,
   type HandleAgentSessionEventResult,
+  type LinearAgentActivityClient,
   type LinearAgentClient,
   type LinearAgentSessionContext,
   type LinearAgentSessionEvent,
@@ -39,14 +44,15 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-const HELP = `Usage: dirgha linear-agent <serve|verify> [options]
+const HELP = `Usage: dirgha linear-agent <serve|create|verify> [options]
 
-Linear Agent platform webhook receiver. Verifies Linear-Signature
-(HMAC-SHA256 of the raw body) and the 60-second timestamp window, emits
-Agent Activity, and attaches pull request URLs to the session.
+Linear Agent platform integration. Verifies Linear-Signature (HMAC-SHA256
+of the raw body) and the 60-second timestamp window, proactively creates
+sessions, emits Agent Activity, and attaches pull request URLs to sessions.
 
 Commands:
   serve                    Start the webhook receiver.
+  create                   Create a session on an issue or root comment.
   verify                   Verify a captured webhook payload offline.
 
 Options for serve:
@@ -64,6 +70,13 @@ Options for serve:
   --dry-run                Record activities locally instead of calling Linear.
   --json                   Machine-readable output (JSON lines).
 
+Options for create:
+  --issue <id>             Issue UUID or identifier (for example ENG-123).
+  --comment <id>           UUID of an unarchived root issue comment.
+                           Exactly one of --issue or --comment is required.
+  --dry-run                Log the intended mutation without calling Linear.
+  --json                   Machine-readable output.
+
 Options for verify:
   --body <file>            Raw webhook payload file (required).
   --signature <hex>        Linear-Signature header value (required).
@@ -74,6 +87,8 @@ Options for verify:
 
 Environment for serve:
   LINEAR_WEBHOOK_SECRET    Signing secret (or the variable named by --secret-env).
+
+Environment for serve and create:
   LINEAR_ACCESS_TOKEN      Linear OAuth access token for an agent application.
   LINEAR_API_KEY           Linear API key (alternative to the access token).
 
@@ -120,7 +135,7 @@ export function createShellSessionHandler(
   };
 }
 
-function createDryRunClient(log: (event: Record<string, unknown>, line: string) => void): LinearAgentClient {
+function createDryRunClient(log: (event: Record<string, unknown>, line: string) => void): LinearAgentActivityClient {
   return {
     async createActivity({ agentSessionId, content }) {
       log(
@@ -151,10 +166,22 @@ function createEchoSessionHandler(): (context: LinearAgentSessionContext) => Lin
 
 export interface LinearAgentCliDeps {
   env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
 }
 
 export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subcommand {
   const env = deps.env ?? process.env;
+
+  function createAuthenticatedClient(): LinearAgentClient {
+    if (!env.LINEAR_ACCESS_TOKEN && !env.LINEAR_API_KEY) {
+      throw new Error('Missing Linear credentials: set LINEAR_ACCESS_TOKEN or LINEAR_API_KEY, or pass --dry-run.');
+    }
+    return createLinearAgentClient({
+      ...(env.LINEAR_ACCESS_TOKEN ? { accessToken: env.LINEAR_ACCESS_TOKEN } : {}),
+      ...(env.LINEAR_API_KEY ? { apiKey: env.LINEAR_API_KEY } : {}),
+      ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+    });
+  }
 
   function readSecret(flags: Record<string, string | boolean>): string {
     const secretEnv = typeof flags['secret-env'] === 'string' ? flags['secret-env'] : 'LINEAR_WEBHOOK_SECRET';
@@ -178,17 +205,11 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       else stdout.write(`${line}\n`);
     };
 
-    let client: LinearAgentClient;
+    let client: LinearAgentActivityClient;
     if (dryRun) {
       client = createDryRunClient(log);
     } else {
-      if (!env.LINEAR_ACCESS_TOKEN && !env.LINEAR_API_KEY) {
-        throw new Error('Missing Linear credentials: set LINEAR_ACCESS_TOKEN or LINEAR_API_KEY, or pass --dry-run.');
-      }
-      client = createLinearAgentClient({
-        ...(env.LINEAR_ACCESS_TOKEN ? { accessToken: env.LINEAR_ACCESS_TOKEN } : {}),
-        ...(env.LINEAR_API_KEY ? { apiKey: env.LINEAR_API_KEY } : {}),
-      });
+      client = createAuthenticatedClient();
     }
 
     const onSession =
@@ -231,6 +252,50 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       process.once('SIGTERM', resolve);
     });
     await server.close();
+    return 0;
+  }
+
+  async function runCreate(flags: Record<string, string | boolean>): Promise<number> {
+    for (const flag of Object.keys(flags)) {
+      if (!['issue', 'comment', 'dry-run', 'json'].includes(flag)) {
+        throw new Error(`Unknown option for linear-agent create: --${flag}.`);
+      }
+    }
+    const readBoolean = (name: string): boolean => {
+      const value = flags[name];
+      if (value === undefined || value === false || value === 'false') return false;
+      if (value === true || value === 'true') return true;
+      throw new Error(`--${name} must be true or false.`);
+    };
+    const issueId = typeof flags.issue === 'string' ? flags.issue.trim() : '';
+    const commentId = typeof flags.comment === 'string' ? flags.comment.trim() : '';
+    if ((issueId.length === 0) === (commentId.length === 0)) {
+      throw new Error('linear-agent create requires exactly one of --issue <id> or --comment <id>.');
+    }
+    const json = readBoolean('json');
+    const mutation = issueId ? 'agentSessionCreateOnIssue' : 'agentSessionCreateOnComment';
+    const input = issueId ? { issueId } : { commentId };
+    const log = (event: Record<string, unknown>, line: string) => {
+      if (json) stdout.write(`${JSON.stringify(event)}\n`);
+      else stdout.write(`${line}\n`);
+    };
+
+    if (readBoolean('dry-run')) {
+      log(
+        { event: 'session_create', dry_run: true, mutation, input },
+        `[dry-run] ${mutation}: ${JSON.stringify(input)}`,
+      );
+      return 0;
+    }
+
+    const client = createAuthenticatedClient();
+    const created = issueId
+      ? await client.createSessionOnIssue({ issueId })
+      : await client.createSessionOnComment({ commentId });
+    log(
+      { event: 'session_created', mutation, session_id: created.sessionId, input },
+      `Created Linear agent session ${created.sessionId} (${mutation}).`,
+    );
     return 0;
   }
 
@@ -286,7 +351,7 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
 
   return {
     name: 'linear-agent',
-    description: 'Linear Agent platform webhook receiver (AgentSessionEvent, Agent Activity)',
+    description: 'Linear Agent platform integration (proactive sessions, webhooks and Agent Activity)',
     async run(argv: string[], _ctx: SubcommandCtx): Promise<number> {
       const { flags, positionals } = parseFlags(argv);
       if (flags.help === true || flags.h === true || positionals.length === 0) {
@@ -296,6 +361,7 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       const sub = positionals[0];
       try {
         if (sub === 'serve') return await runServe(flags);
+        if (sub === 'create') return await runCreate(flags);
         if (sub === 'verify') return await runVerify(flags);
         stderr.write(`Unknown linear-agent command '${sub}'. Run 'dirgha linear-agent --help'.\n`);
         return 1;

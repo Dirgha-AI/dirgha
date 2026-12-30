@@ -79,6 +79,17 @@
 
 ### Added
 
+- **Proactive Linear Agent sessions (C6).** `dirgha linear-agent create`
+  starts an authenticated agent session on an issue (`--issue <id>`) or an
+  unarchived root comment (`--comment <id>`) through Linear's
+  `agentSessionCreateOnIssue` or `agentSessionCreateOnComment` mutation. The
+  client returns Linear's real session ID, supports optional external URLs,
+  and rejects successful-looking responses without one. Raw OAuth tokens use
+  the required `Bearer` scheme without changing API keys. `--dry-run` (or
+  `--dry-run=true`) logs the intended mutation without credentials, network
+  access or a fabricated ID; unknown options and invalid boolean values are
+  rejected before a request can run.
+
 - **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to
   read tools plus `submit_report` (writes, edits and shell calls are denied by

@@ -128,6 +128,84 @@ describe('dirgha linear-agent CLI', () => {
     expect(await badPort.run(['serve', '--dry-run', '--port', '99999'], {})).toBe(1);
     expect(output.stderr).toContain('--port must be an integer');
   });
+
+  it('dry-runs issue session creation without credentials or a fabricated session id', async () => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const sub = createLinearAgentSubcommand({ env: {}, fetchImpl });
+    const code = await sub.run(['create', '--issue', 'ENG-123', '--dry-run', '--json'], {});
+    expect(code).toBe(0);
+    expect(JSON.parse(output.stdout)).toEqual({
+      event: 'session_create',
+      dry_run: true,
+      mutation: 'agentSessionCreateOnIssue',
+      input: { issueId: 'ENG-123' },
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('honors --dry-run=true even when credentials are configured', async () => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const sub = createLinearAgentSubcommand({ env: { LINEAR_ACCESS_TOKEN: 'token-1' }, fetchImpl });
+    expect(await sub.run(['create', '--issue', 'ENG-123', '--dry-run=true', '--json'], {})).toBe(0);
+    expect(JSON.parse(output.stdout)).toMatchObject({ event: 'session_create', dry_run: true });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each(['--dryr-un', '--dryr-un=true', '--dry-run=yes'])(
+    'rejects an unsafe or unsupported create option before any request: %s',
+    async (option) => {
+      const fetchImpl = vi.fn() as unknown as typeof fetch;
+      const sub = createLinearAgentSubcommand({ env: { LINEAR_ACCESS_TOKEN: 'token-1' }, fetchImpl });
+      expect(await sub.run(['create', '--issue', 'ENG-123', option], {})).toBe(1);
+      expect(output.stderr).toMatch(/Unknown option|--dry-run must be true or false/);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    },
+  );
+
+  it('creates a session on a root comment through the authenticated client', async () => {
+    const calls: Array<{ init: RequestInit }> = [];
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ init: init ?? {} });
+      return new Response(
+        JSON.stringify({
+          data: { agentSessionCreateOnComment: { success: true, agentSession: { id: 'session-new' } } },
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+    const sub = createLinearAgentSubcommand({ env: { LINEAR_ACCESS_TOKEN: 'token-1' }, fetchImpl });
+    const code = await sub.run(['create', '--comment', 'comment-uuid', '--dry-run=false', '--json'], {});
+    expect(code).toBe(0);
+    expect(JSON.parse(output.stdout)).toEqual({
+      event: 'session_created',
+      mutation: 'agentSessionCreateOnComment',
+      session_id: 'session-new',
+      input: { commentId: 'comment-uuid' },
+    });
+    expect(calls).toHaveLength(1);
+    expect((calls[0].init.headers as Record<string, string>).authorization).toBe('Bearer token-1');
+    const request = JSON.parse(String(calls[0].init.body)) as {
+      query: string;
+      variables: { input: { commentId: string } };
+    };
+    expect(request.query).toContain('agentSessionCreateOnComment');
+    expect(request.variables).toEqual({ input: { commentId: 'comment-uuid' } });
+  });
+
+  it('requires one creation target and credentials for a real mutation', async () => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const sub = createLinearAgentSubcommand({ env: { LINEAR_ACCESS_TOKEN: 'token-1' }, fetchImpl });
+    expect(await sub.run(['create'], {})).toBe(1);
+    expect(output.stderr).toContain('requires exactly one of --issue');
+    expect(await sub.run(['create', '--issue', 'ENG-123', '--comment', 'comment-uuid'], {})).toBe(1);
+    expect(output.stderr).toContain('requires exactly one of --issue');
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    const noCreds = createLinearAgentSubcommand({ env: {}, fetchImpl });
+    expect(await noCreds.run(['create', '--issue', 'ENG-123'], {})).toBe(1);
+    expect(output.stderr).toContain('Missing Linear credentials');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
 });
 
 describe('createShellSessionHandler', () => {
