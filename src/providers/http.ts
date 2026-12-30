@@ -87,15 +87,28 @@ function buildJsonHeaders(
   return headers;
 }
 
+interface LinkedSignal {
+  signal: AbortSignal;
+  /** True when the connect/headers timer fired (never true for an external abort). */
+  timedOut: () => boolean;
+  /** Stop the connect/headers timer once response headers are in. */
+  disarm: () => void;
+  cancel: () => void;
+}
+
 function linkedSignal(
   timeoutMs: number,
   external?: AbortSignal,
-): { signal: AbortSignal; cancel: () => void } {
+): LinkedSignal {
   const controller = new AbortController();
-  const timer = setTimeout(
-    () => controller.abort(new Error(`Request timed out after ${timeoutMs}ms`)),
-    timeoutMs,
-  );
+  let timedOut = false;
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort(new Error(`Request timed out after ${timeoutMs}ms`));
+        }, timeoutMs)
+      : null;
   const onExternal = () => controller.abort((external as AbortSignal).reason);
   if (external) {
     if (external.aborted) controller.abort(external.reason);
@@ -103,11 +116,29 @@ function linkedSignal(
   }
   return {
     signal: controller.signal,
+    timedOut: () => timedOut,
+    disarm: () => {
+      if (timer) clearTimeout(timer);
+    },
     cancel: () => {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       if (external) external.removeEventListener("abort", onExternal);
     },
   };
+}
+
+/**
+ * A provider timeout or a stalled stream is a transient transport failure:
+ * retryable, and classified as `timeout` (HTTP 408) so the agent loop backs
+ * off and retries instead of ending the run as a user cancellation.
+ */
+function timeoutError(providerName: string, timeoutMs: number): ProviderError {
+  return new ProviderError(
+    `Request timed out after ${timeoutMs}ms`,
+    providerName,
+    408,
+    true,
+  );
 }
 
 /**
@@ -119,10 +150,9 @@ export async function* streamSSE(req: SseRequest): AsyncIterable<string> {
   assertNetworkAllowed(req.url);
   const hasBody = req.body !== undefined && req.body !== null;
   const headers = buildSseHeaders(req.apiKey, hasBody, req.extraHeaders, req.auth ?? "bearer");
-  const { signal, cancel } = linkedSignal(
-    req.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-    req.signal,
-  );
+  const timeoutMs = req.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const linked = linkedSignal(timeoutMs, req.signal);
+  const { signal, cancel } = linked;
 
   let response: Response;
   try {
@@ -134,12 +164,20 @@ export async function* streamSSE(req: SseRequest): AsyncIterable<string> {
     });
   } catch (err) {
     cancel();
+    // A genuine user cancellation propagates unchanged so callers see it as
+    // an abort; our own connect/headers timer is a retryable timeout.
+    if (req.signal?.aborted) throw err;
+    if (linked.timedOut()) throw timeoutError(req.providerName, timeoutMs);
     const msg = (err as Error)?.message ?? String(err);
     const hint = /fetch failed|ENOTFOUND|ECONNREFUSED/i.test(msg)
       ? ` — check your internet connection (target: ${req.url})`
       : '';
     throw new ProviderError(`Network error: ${msg}${hint}`, req.providerName, undefined, true);
   }
+  // Headers are in. The connect/headers timeout no longer governs the SSE
+  // body: byte flow is covered by the stall timeout and the caller's total
+  // per-turn budget, so a long but healthy generation is never cut off.
+  linked.disarm();
 
   if (!response.ok) {
     const text = await safeReadText(response);
@@ -167,14 +205,20 @@ export async function* streamSSE(req: SseRequest): AsyncIterable<string> {
       stallTimer = undefined;
       let result: { value?: Uint8Array; done: boolean };
       if (stallMs > 0) {
+        const pendingRead = reader.read();
+        // Swallow a late rejection when the stall timer wins the race.
+        void pendingRead.catch(() => {});
         result = await Promise.race([
-          reader.read(),
+          pendingRead,
           new Promise<never>((_, reject) => {
             stallTimer = setTimeout(
               () =>
                 reject(
-                  new Error(
+                  new ProviderError(
                     `Stream stalled: no bytes received in ${stallMs}ms`,
+                    req.providerName,
+                    408,
+                    true,
                   ),
                 ),
               stallMs,
@@ -226,10 +270,9 @@ export async function postJSON<T>(req: JsonRequest): Promise<T> {
   assertNetworkAllowed(req.url);
   const hasBody = req.body !== undefined && req.body !== null;
   const headers = buildJsonHeaders(req.apiKey, hasBody, req.extraHeaders, req.auth ?? "bearer");
-  const { signal, cancel } = linkedSignal(
-    req.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-    req.signal,
-  );
+  const timeoutMs = req.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const linked = linkedSignal(timeoutMs, req.signal);
+  const { signal, cancel } = linked;
 
   let response: Response;
   try {
@@ -241,6 +284,8 @@ export async function postJSON<T>(req: JsonRequest): Promise<T> {
     });
   } catch (err) {
     cancel();
+    if (req.signal?.aborted) throw err;
+    if (linked.timedOut()) throw timeoutError(req.providerName, timeoutMs);
     const msg = (err as Error)?.message ?? String(err);
     const hint = /fetch failed|ENOTFOUND|ECONNREFUSED/i.test(msg)
       ? ` — check your internet connection (target: ${req.url})`

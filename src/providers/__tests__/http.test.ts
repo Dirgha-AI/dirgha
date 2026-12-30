@@ -213,7 +213,96 @@ describe("streamSSE", () => {
       })
     ).catch((e: unknown) => e);
 
-    expect(err).toBeInstanceOf(Error);
+    expect(err).toBeInstanceOf(ProviderError);
     expect((err as Error).message).toContain("Stream stalled");
+    expect((err as ProviderError).status).toBe(408);
+    expect((err as ProviderError).retryable).toBe(true);
+  });
+
+  it("classifies the connect/headers timeout as a retryable ProviderError", async () => {
+    const fetchMock = vi.fn().mockImplementation(
+      (_url: string, init: RequestInit) =>
+        new Promise<never>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+            once: true,
+          });
+        })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const err = await collect(
+      streamSSE({
+        url: "https://api.example/v1",
+        apiKey: "k",
+        body: {},
+        timeoutMs: 20,
+        providerName: "example",
+      })
+    ).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ProviderError);
+    expect((err as ProviderError).status).toBe(408);
+    expect((err as ProviderError).retryable).toBe(true);
+    expect((err as Error).message).toContain("Request timed out after 20ms");
+  });
+
+  it("propagates a user abort instead of wrapping it as a timeout or network error", async () => {
+    const fetchMock = vi.fn().mockImplementation(
+      (_url: string, init: RequestInit) =>
+        new Promise<never>((_resolve, reject) => {
+          init.signal?.addEventListener(
+            "abort",
+            () => reject(new Error("cancelled by user")),
+            { once: true }
+          );
+        })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new Error("cancelled by user")), 5);
+
+    const err = await collect(
+      streamSSE({
+        url: "https://api.example/v1",
+        apiKey: "k",
+        body: {},
+        timeoutMs: 5_000,
+        signal: controller.signal,
+        providerName: "example",
+      })
+    ).catch((e: unknown) => e);
+
+    expect(err).not.toBeInstanceOf(ProviderError);
+    expect((err as Error).message).toContain("cancelled by user");
+  });
+
+  it("keeps reading a healthy stream whose body outlives the connect timeout", async () => {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for (let i = 0; i < 4; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          controller.enqueue(encoder.encode(`data: chunk-${i}\n`));
+        }
+        controller.close();
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(body, { status: 200 }))
+    );
+
+    const payloads = await collect(
+      streamSSE({
+        url: "https://api.example/v1",
+        apiKey: "k",
+        body: {},
+        timeoutMs: 20,
+        stallTimeoutMs: 100,
+        providerName: "example",
+      })
+    );
+
+    expect(payloads).toEqual(["chunk-0", "chunk-1", "chunk-2", "chunk-3"]);
   });
 });
