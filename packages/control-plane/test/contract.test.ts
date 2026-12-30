@@ -72,7 +72,7 @@ describe("contract extraction", () => {
     const body = tokens.requestBody as { content: { "application/json": { schema: { required: string[] } } } };
     assert.deepEqual(body.content["application/json"].schema.required, ["name", "workspaceId"]);
     const responses = tokens.responses as Record<string, { content?: { "application/json": { schema: { required: string[] } } } }>;
-    assert.deepEqual(responses["200"]?.content?.["application/json"].schema.required, ["id", "token"]);
+    assert.deepEqual(responses["200"]?.content?.["application/json"].schema.required, ["token", "tokenRecord"]);
     assert.ok(responses["403"], "declared forbidden keeps its documented 403");
     const health = document.paths["/api/v1/health"]?.get;
     assert.equal(health?.security, undefined, "public routes carry no security requirement");
@@ -142,7 +142,8 @@ describe("live contract and CLI", () => {
       const head: ApiContract = { ...contract, routes: contract.routes.filter((route) => route.pattern !== "/api/v1/health") };
       writeFileSync(headPath, JSON.stringify({ data: head }));
       const diff = executeContractCommand(["diff", basePath, headPath]);
-      assert.equal(diff.exitCode, 0);
+      assert.equal(diff.exitCode, 1);
+      assert.equal(diff.envelope.code, "breaking");
       const result = diff.envelope.data as { breaking: boolean; changes: Array<{ code: string }> };
       assert.equal(result.breaking, true);
       assert.ok(result.changes.some((change) => change.code === "route_removed"));

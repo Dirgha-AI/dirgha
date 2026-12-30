@@ -77,7 +77,12 @@ export const ROUTE_DECLARATIONS: Record<string, ContractDeclaration> = {
         name: { type: "string" },
       },
     },
-    response: { user: { type: "object", required: true } },
+    response: {
+      user: { type: "object", required: true },
+      csrfToken: { type: "string", required: true },
+      expiresAt: { type: "string", required: true },
+    },
+    errors: ["conflict"],
     effects: ["writes:users"],
   },
   "POST /api/v1/auth/login": {
@@ -103,10 +108,10 @@ export const ROUTE_DECLARATIONS: Record<string, ContractDeclaration> = {
       body: {
         workspaceId: { type: "string", required: true },
         name: { type: "string", required: true },
-        role: { type: "string", enum: ["admin", "approver", "viewer"] },
+        role: { type: "string", enum: ["owner", "admin", "approver", "viewer"] },
       },
     },
-    response: { token: { type: "string", required: true }, id: { type: "string", required: true } },
+    response: { token: { type: "string", required: true }, tokenRecord: { type: "object", required: true } },
     errors: ["forbidden"],
     effects: ["writes:tokens"],
   },
@@ -227,10 +232,12 @@ export function explainRoute(contract: ApiContract, query: string): ExplainResul
     (!hasMethod || route.method === method),
   );
   if (matches.length === 0) return { found: false, code: "route_not_found" };
-  if (matches.length > 1 && !hasMethod) {
-    return { found: false, code: "ambiguous", candidates: matches.map((route) => contractKey(route.method, route.pattern)) };
+  const literal = matches.filter((route) => route.path === normalized || route.pattern === normalized);
+  const pool = literal.length > 0 ? literal : matches;
+  if (pool.length > 1 && !hasMethod) {
+    return { found: false, code: "ambiguous", candidates: pool.map((route) => contractKey(route.method, route.pattern)) };
   }
-  return { found: true, code: "ok", route: matches[0] };
+  return { found: true, code: "ok", route: pool[0] };
 }
 
 function schemaOf(spec: FieldSpec): Record<string, unknown> {
@@ -300,7 +307,14 @@ export function contractToOpenApi(contract: ApiContract): Record<string, unknown
       summary: route.summary,
       tags: [route.tag],
       ...(parameters.length > 0 ? { parameters } : {}),
-      ...(body ? { requestBody: { required: true, content: { "application/json": { schema: body } } } } : {}),
+      ...(body
+        ? {
+            requestBody: {
+              required: Object.values(route.request.body ?? {}).some((spec) => spec.required === true),
+              content: { "application/json": { schema: body } },
+            },
+          }
+        : {}),
       ...(security ? { security: security.map((name) => ({ [name]: [] })) } : {}),
       responses,
       "x-dirgha-auth": route.auth,
@@ -351,7 +365,25 @@ export interface ContractChange {
   detail: string;
 }
 
-const AUTH_STRENGTH: Record<AuthMode, number> = { public: 0, webhook: 1, "session-or-token": 2, session: 2, token: 2 };
+const AUTH_CREDENTIALS: Record<Exclude<AuthMode, "webhook">, string[]> = {
+  public: [],
+  session: ["cookie"],
+  token: ["bearer"],
+  "session-or-token": ["cookie", "bearer"],
+};
+
+function authRelation(before: AuthMode, after: AuthMode): "same" | "tightened" | "loosened" | "changed" {
+  if (before === after) return "same";
+  if (before === "public") return "tightened";
+  if (after === "public") return "loosened";
+  if (before === "webhook" || after === "webhook") return "changed";
+  const was = new Set(AUTH_CREDENTIALS[before as Exclude<AuthMode, "webhook">]);
+  const now = new Set(AUTH_CREDENTIALS[after as Exclude<AuthMode, "webhook">]);
+  const accepts = (superset: Set<string>, subset: Set<string>) => [...subset].every((credential) => superset.has(credential));
+  if (accepts(was, now)) return "tightened";
+  if (accepts(now, was)) return "loosened";
+  return "changed";
+}
 
 /** Compare two extracted contracts and report breaking changes first, in a stable order. */
 export function diffContracts(base: ApiContract, head: ApiContract): { breaking: boolean; changes: ContractChange[] } {
@@ -366,21 +398,24 @@ export function diffContracts(base: ApiContract, head: ApiContract): { breaking:
       push("breaking", "route_removed", `${key} was removed`);
       continue;
     }
-    if (AUTH_STRENGTH[after.auth] > AUTH_STRENGTH[before.auth]) {
-      push("breaking", "auth_tightened", `${key} now requires ${after.auth} (was ${before.auth})`);
-    } else if (AUTH_STRENGTH[after.auth] < AUTH_STRENGTH[before.auth]) {
-      push("compatible", "auth_loosened", `${key} now requires ${after.auth} (was ${before.auth})`);
-    }
-    for (const [field, spec] of Object.entries(after.request.body ?? {})) {
-      const was = before.request.body?.[field];
-      if (!was) {
-        push(spec.required ? "breaking" : "compatible", spec.required ? "required_request_field_added" : "optional_request_field_added", `${key} body.${field}`);
-      } else if (was.type !== spec.type) {
-        push("breaking", "request_field_type_changed", `${key} body.${field}: ${was.type} -> ${spec.type}`);
+    const relation = authRelation(before.auth, after.auth);
+    if (relation === "tightened") push("breaking", "auth_tightened", `${key} now requires ${after.auth} (was ${before.auth})`);
+    else if (relation === "loosened") push("compatible", "auth_loosened", `${key} now requires ${after.auth} (was ${before.auth})`);
+    else if (relation === "changed") push("breaking", "auth_changed", `${key} now requires ${after.auth} (was ${before.auth})`);
+    for (const part of ["body", "query"] as const) {
+      const beforeFields = before.request[part] ?? {};
+      const afterFields = after.request[part] ?? {};
+      for (const [field, spec] of Object.entries(afterFields)) {
+        const was = beforeFields[field];
+        if (!was) {
+          push(spec.required ? "breaking" : "compatible", spec.required ? "required_request_field_added" : "optional_request_field_added", `${key} ${part}.${field}`);
+        } else if (was.type !== spec.type) {
+          push("breaking", "request_field_type_changed", `${key} ${part}.${field}: ${was.type} -> ${spec.type}`);
+        }
       }
-    }
-    for (const field of Object.keys(before.request.body ?? {})) {
-      if (!after.request.body?.[field]) push("compatible", "request_field_removed", `${key} body.${field}`);
+      for (const field of Object.keys(beforeFields)) {
+        if (!afterFields[field]) push("compatible", "request_field_removed", `${key} ${part}.${field}`);
+      }
     }
     for (const [field, spec] of Object.entries(before.response)) {
       const now = after.response[field];

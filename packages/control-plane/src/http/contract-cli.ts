@@ -7,7 +7,8 @@
  *   contract-cli diff <base.json> <head.json> [--json]
  *
  * Every command prints one JSON envelope (`schema_version`, `ok`, `code`,
- * `message`, `data`) and exits 0 on success, 1 on refusal, 2 on usage.
+ * `message`, `data`) and exits 0 on success, 1 on refusal (including a
+ * breaking `diff`), 2 on usage.
  */
 
 import { readFileSync } from "node:fs";
@@ -89,10 +90,10 @@ export function executeContractCommand(args: string[]): { exitCode: number; enve
       const head = readContractFile(positional[1] as string);
       const diff = diffContracts(base, head);
       return {
-        exitCode: 0,
+        exitCode: diff.breaking ? 1 : 0,
         envelope: envelope(
-          true,
-          "ok",
+          !diff.breaking,
+          diff.breaking ? "breaking" : "ok",
           `${diff.changes.length} change(s), ${diff.breaking ? "breaking" : "compatible"}`,
           diff,
         ),
