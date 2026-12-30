@@ -15,6 +15,10 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runAgentLoop } from "../kernel/agent-loop.js";
 import { createEventStream, type EventStream } from "../kernel/event-stream.js";
 import { extractText } from "../kernel/message.js";
@@ -40,10 +44,23 @@ import {
 } from "./host-client.js";
 import { writeFleetState } from "./state.js";
 import {
+  DagPlane,
+  buildFleetNodeDoc,
+  buildSandboxPolicy,
+  ensureWorkerIdentity,
+  fleetNodeId,
+  fleetRootId,
+  localBoxId,
+  sealWorkerEvidence,
+  slugifyNodeId,
+  stableRepoId,
+} from "./dag-plane.js";
+import {
   AGENT_TYPE_TOOLS,
   type AgentType,
   type FleetAgent,
   type FleetConfig,
+  type FleetDagConfig,
   type FleetEvent,
   type FleetResult,
   type FleetSubtask,
@@ -149,6 +166,16 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
   const agents: FleetAgent[] = [];
   const goalSlug = slug(config.goal);
 
+  const dag = config.dag
+    ? await prepareFleetDag({
+        dag: config.dag,
+        runId,
+        goalSlug,
+        subtasks,
+        repoRoot,
+      })
+    : undefined;
+
   // Shared scratchpad + ledger scope for the entire fleet run.
   const scratchpad = await openScratchpad(repoRoot, goalSlug);
   const ledgerScope = fleetLedgerScope(goalSlug);
@@ -218,6 +245,7 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
     goalSlug,
     fleetConfig: config,
     allAgents: agents,
+    dag,
   });
 
   await runHostAgents(
@@ -254,6 +282,17 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
     await Promise.allSettled(worktrees.map((wt) => destroyWorktree(wt)));
   }
 
+  let dagSummary: FleetResult["dag"];
+  if (dag) {
+    const verified = await dag.plane.verifyReceipts(dag.rootId);
+    dagSummary = {
+      rootId: dag.rootId,
+      nodes: Object.fromEntries(dag.nodes),
+      evidenceIds: [...dag.evidenceIds],
+      receiptsVerified: verified.verified === true,
+    };
+  }
+
   return {
     goal: config.goal,
     agents,
@@ -265,7 +304,132 @@ export async function runFleet(config: FleetConfig): Promise<FleetResult> {
     failed: agents.filter(
       (a) => a.status === "failed" || a.status === "cancelled" || a.status === "lost",
     ),
+    ...(dagSummary ? { dag: dagSummary } : {}),
   };
+}
+
+/* ---------------------- Task DAG front end ----------------------- */
+
+export interface FleetDagRuntime {
+  plane: DagPlane;
+  rootId: string;
+  box: string;
+  policyPath: string;
+  ttlSeconds: number;
+  /** subtask id → DAG node id */
+  nodes: Map<string, string>;
+  evidenceIds: string[];
+}
+
+export function fleetWorkerId(goalSlug: string, subtaskId: string): string {
+  return slugifyNodeId(`${goalSlug}-${subtaskId}`).slice(0, 64).replace(/-+$/, "") || "worker";
+}
+
+async function ensurePolicyFile(stateDir: string): Promise<string> {
+  const path = join(stateDir, "fleet-sandbox-policy.json");
+  mkdirSync(stateDir, { recursive: true });
+  if (!existsSync(path)) writeFileSync(path, JSON.stringify(buildSandboxPolicy()), { mode: 0o600 });
+  return path;
+}
+
+/** Import one DAG node per subtask and preflight the box before any worker runs. */
+export async function prepareFleetDag(args: {
+  dag: FleetDagConfig;
+  runId: string;
+  goalSlug: string;
+  subtasks: FleetSubtask[];
+  repoRoot: string;
+}): Promise<FleetDagRuntime> {
+  const plane = new DagPlane({ stateDir: args.dag.stateDir, ...(args.dag.exec ? { exec: args.dag.exec } : {}) });
+  await plane.init();
+  const box = args.dag.box ?? localBoxId();
+  await plane.preflight(box, args.dag.preflightPath ?? args.repoRoot);
+  const policyPath = await ensurePolicyFile(args.dag.stateDir);
+  const repoId = args.dag.repoId ?? stableRepoId(args.repoRoot);
+  const nodes = new Map<string, string>();
+  for (const sub of args.subtasks) {
+    const nodeId = fleetNodeId(args.goalSlug, `${sub.id}-${args.runId}`);
+    const doc = buildFleetNodeDoc({
+      nodeId,
+      title: sub.title,
+      kind: sub.type === "research" ? "research" : "build",
+      repoId,
+      scopePath: `fleet/${args.goalSlug}/${sub.id}/`,
+      box,
+    });
+    const dir = await mkdtemp(join(tmpdir(), "dirgha-fleet-node-"));
+    const file = join(dir, "node.json");
+    await writeFile(file, JSON.stringify(doc), "utf8");
+    await plane.addNode(file);
+    nodes.set(sub.id, nodeId);
+  }
+  return {
+    plane,
+    rootId: args.dag.rootId ?? fleetRootId(args.goalSlug, args.runId),
+    box,
+    policyPath,
+    ttlSeconds: args.dag.ttlSeconds ?? 300,
+    nodes,
+    evidenceIds: [],
+  };
+}
+
+/** Claim the worker's node under its per-worker did:key; fail closed on refusal. */
+export async function claimWorkerLease(dag: FleetDagRuntime, agent: FleetAgent, goalSlug: string): Promise<void> {
+  const nodeId = dag.nodes.get(agent.id);
+  if (!nodeId) return;
+  const workerId = fleetWorkerId(goalSlug, agent.id);
+  const identity = ensureWorkerIdentity(workerId);
+  const lease = await dag.plane.claim({
+    workerId,
+    nodeId,
+    box: dag.box,
+    policyPath: dag.policyPath,
+    ttlSeconds: dag.ttlSeconds,
+  });
+  agent.dag = {
+    rootId: dag.rootId,
+    nodeId,
+    workerId,
+    did: identity.did,
+    leaseId: lease.lease_id,
+    fenceToken: lease.fence_token,
+  };
+}
+
+/** Seal the worker's evidence bundle, then release its lease under the same fence. */
+export async function settleWorkerLease(dag: FleetDagRuntime, agent: FleetAgent): Promise<void> {
+  const record = agent.dag;
+  if (!record) return;
+  try {
+    const identity = ensureWorkerIdentity(record.workerId);
+    const evidence = await sealWorkerEvidence(dag.plane, {
+      rootDagId: record.rootId,
+      nodeId: record.nodeId,
+      identity,
+      command: agent.subtask.task,
+      output: agent.output || agent.error || "(no output)",
+      headCommit: "",
+      baseTreeSha256: `sha256:${"0".repeat(64)}`,
+      patchSha256: `sha256:${"0".repeat(64)}`,
+      result: agent.status === "completed" ? "pass" : "fail",
+    });
+    record.evidenceId = evidence.evidence_id;
+    dag.evidenceIds.push(evidence.evidence_id);
+    if (record.leaseId !== undefined && record.fenceToken !== undefined) {
+      await dag.plane.release(
+        record.leaseId,
+        record.fenceToken,
+        agent.status === "completed" ? "review" : "queued",
+      );
+      record.leaseReleased = true;
+    }
+  } catch (error) {
+    agent.status = agent.status === "completed" ? "failed" : agent.status;
+    agent.error = `${agent.error ? `${agent.error}; ` : ""}${
+      error instanceof Error ? error.message : String(error)
+    }`;
+  }
 }
 
 /* --------------------------- host dispatch ---------------------------- */
@@ -369,6 +533,7 @@ interface RunOptions {
   goalSlug: string;
   fleetConfig: FleetConfig;
   allAgents: FleetAgent[];
+  dag?: FleetDagRuntime;
 }
 
 async function runWithConcurrency(
@@ -400,6 +565,25 @@ async function runOneAgent(agent: FleetAgent, opts: RunOptions): Promise<void> {
 
   const sessionId = `fleet-${agent.id}-${Date.now().toString(36)}`;
   agent.sessionId = sessionId;
+
+  if (opts.dag) {
+    try {
+      await claimWorkerLease(opts.dag, agent, opts.goalSlug);
+    } catch (error) {
+      agent.status = "failed";
+      agent.error = error instanceof Error ? error.message : String(error);
+      agent.completedAt = Date.now();
+      opts.onAgent?.(agent);
+      emitFleetEvent(opts.events, {
+        type: "fleet_agent_end",
+        agentId: agent.id,
+        status: agent.status,
+        error: agent.error,
+        usage: agent.usage,
+      });
+      return;
+    }
+  }
 
   // Create a persistent session for crash-safe audit + resume.
   const sessions = createSessionStore();
@@ -504,6 +688,7 @@ async function runOneAgent(agent: FleetAgent, opts: RunOptions): Promise<void> {
   }
 
   agent.completedAt = Date.now();
+  if (opts.dag) await settleWorkerLease(opts.dag, agent);
   opts.onAgent?.(agent);
   emitFleetEvent(opts.events, {
     type: "fleet_agent_end",
