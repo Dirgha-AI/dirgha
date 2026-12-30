@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **256**
-- Risky flows: **138**
+- Scanned files: **257**
+- Risky flows: **139**
 - Dry-run covered: **12**
-- Accepted risk: **126** (104 from documented root defaults)
+- Accepted risk: **127** (105 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -64,6 +64,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:jobs-cli-common` | shared CLI helpers for jobs/wallet/market/receipts: service resolution, flag parsing and the requireYes gate | spend | Shared helper module only: resolves the mock or HTTP service and parses flags; it declares no transport, spend or mutation path of its own. | registry-entry |
 | `cli:kb` | kb.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:keys` | keys.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:kiln` | kiln.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:linear-agent` | linear-agent.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:login` | login.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:logout` | logout.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
