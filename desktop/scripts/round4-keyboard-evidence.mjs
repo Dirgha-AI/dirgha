@@ -1424,6 +1424,12 @@ async function traverse(
       ),
     );
     const before = await active(page);
+    await page.evaluate(() => {
+      const current = document.activeElement;
+      if (current instanceof HTMLElement && current !== document.body) {
+        current.focus({ preventScroll: true });
+      }
+    });
     await dispatchKey(page, scenario, key);
     await settle(page);
     const arrival = (seen) =>
