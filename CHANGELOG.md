@@ -17,8 +17,9 @@
 - **CLI verbs `dirgha call` and `dirgha review`.** `call <METHOD> <path>` calls
   the control-plane HTTP API using the `dirgha login` server/token (or
   `--url`/`--token`); `--fresh` boots a throwaway control plane on a new
-  database and `--copy` boots it on a copy of the configured database so
-  mutations are discarded. `review <patch>` runs `git apply --check`
+  database and `--copy` boots it on a SQLite snapshot (`VACUUM INTO`) of the
+  configured database so mutations are discarded; both need a repo checkout
+  for the control-plane server source. `review <patch>` runs `git apply --check`
   (read-only), lists touched files by area and flags the gate each area needs
   (migrations → `dirgha db plan`, contract → contract diff, safety → human
   review). Both take `--json` and exit 0/1/2.

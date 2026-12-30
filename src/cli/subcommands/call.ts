@@ -13,10 +13,12 @@
  */
 
 import { spawn } from "node:child_process";
-import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { stdout } from "node:process";
 import { emitJson, fail, isJsonFlag, ok } from "../json.js";
@@ -50,13 +52,6 @@ export interface CallArgs {
 export function parseCallArgs(argv: string[]): CallArgs | string {
   const positionals: string[] = [];
   const parsed: CallArgs = { method: "", path: "", fresh: false, copy: false, json: isJsonFlag(argv) };
-  const flagValue = (name: string, index: number): [string | undefined, number] => {
-    const arg = argv[index] as string;
-    const prefix = `--${name}=`;
-    if (arg.startsWith(prefix)) return [arg.slice(prefix.length), index];
-    if (arg === `--${name}`) return [argv[index + 1], index + 1];
-    return [undefined, index];
-  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] as string;
     if (arg === "--json") continue;
@@ -70,14 +65,13 @@ export function parseCallArgs(argv: string[]): CallArgs | string {
     }
     let matched = false;
     for (const name of ["body", "url", "token", "db"] as const) {
-      const [value, next] = flagValue(name, i);
-      if (value !== undefined) {
-        if (value.length === 0) return `--${name} needs a value`;
-        parsed[name] = value;
-        i = next;
-        matched = true;
-        break;
-      }
+      if (arg !== `--${name}` && !arg.startsWith(`--${name}=`)) continue;
+      const value = arg === `--${name}` ? argv[i + 1] : arg.slice(name.length + 3);
+      if (value === undefined || value.length === 0) return `--${name} needs a value`;
+      parsed[name] = value;
+      if (arg === `--${name}`) i += 1;
+      matched = true;
+      break;
     }
     if (matched) continue;
     if (arg.startsWith("--")) return `unknown option ${arg}`;
@@ -115,10 +109,28 @@ function repoRoot(): string {
   return fileURLToPath(new URL("../../..", import.meta.url));
 }
 
+/** Consistent SQLite snapshot (includes WAL content), never touches the source. */
+function snapshotSqlite(source: string, target: string): void {
+  if (!existsSync(source)) throw new Error(`cannot copy database ${source}: no such file`);
+  const db = new DatabaseSync(source, { readOnly: true });
+  try {
+    db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+  } catch (error) {
+    throw new Error(`cannot copy database ${source}: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    db.close();
+  }
+}
+
 /** Start the control plane as a child process against `dbPath` and wait for health. */
 async function startScratchServer(dbPath: string): Promise<{ url: string; stop(): Promise<void> }> {
   const port = await freePort();
   const entry = process.env.DIRGHA_CP_ENTRY ?? join(repoRoot(), "packages", "control-plane", "src", "server.ts");
+  if (!existsSync(entry)) {
+    throw new Error(
+      `scratch control plane entry not found at ${entry}; --fresh/--copy need a repo checkout (or set DIRGHA_CP_ENTRY)`,
+    );
+  }
   const nodeMajor = Number.parseInt(process.versions.node.split(".")[0] ?? "0", 10);
   const nodeArgs = entry.endsWith(".ts") && nodeMajor < 23 ? ["--experimental-strip-types", entry] : [entry];
   const child = spawn(process.execPath, nodeArgs, {
@@ -137,6 +149,10 @@ async function startScratchServer(dbPath: string): Promise<{ url: string; stop()
   });
   let exited = false;
   child.once("exit", () => {
+    exited = true;
+  });
+  child.on("error", (error: Error) => {
+    stderr += error.message;
     exited = true;
   });
   const url = `http://127.0.0.1:${port}`;
@@ -224,6 +240,15 @@ export async function runCall(argv: string[]): Promise<number> {
 
   let scratchDir: string | undefined;
   let stop: (() => Promise<void>) | undefined;
+  const onSignal = (): void => {
+    void (async () => {
+      await stop?.();
+      if (scratchDir) await rm(scratchDir, { recursive: true, force: true });
+      process.exit(130);
+    })();
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
   try {
     let target = parsed.url;
     let token = parsed.token;
@@ -232,9 +257,7 @@ export async function runCall(argv: string[]): Promise<number> {
       const dbPath = join(scratchDir, "control-plane.sqlite");
       if (parsed.copy) {
         const source = parsed.db ?? process.env.DIRGHA_DB_PATH ?? "data/control-plane.sqlite";
-        await copyFile(source, dbPath).catch((error: unknown) => {
-          throw new Error(`cannot copy database ${source}: ${error instanceof Error ? error.message : String(error)}`);
-        });
+        snapshotSqlite(source, dbPath);
       }
       const scratch = await startScratchServer(dbPath);
       target = scratch.url;
@@ -276,6 +299,8 @@ export async function runCall(argv: string[]): Promise<number> {
     else stdout.write(`call failed: ${message}\n`);
     return 1;
   } finally {
+    process.removeListener("SIGINT", onSignal);
+    process.removeListener("SIGTERM", onSignal);
     await stop?.();
     if (scratchDir) await rm(scratchDir, { recursive: true, force: true });
   }

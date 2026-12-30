@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -72,6 +73,7 @@ describe("dirgha call", () => {
     expect(parseCallArgs(["GET", "/x", "--fresh", "--copy"])).toBe("--fresh and --copy are mutually exclusive");
     expect(parseCallArgs(["GET"])).toBe("call needs <METHOD> <path>");
     expect(parseCallArgs(["GET", "/x", "--bogus"])).toBe("unknown option --bogus");
+    expect(parseCallArgs(["GET", "/x", "--body"])).toBe("--body needs a value");
   });
 
   it("calls a configured URL with a bearer token and reports non-2xx responses", async () => {
@@ -84,6 +86,8 @@ describe("dirgha call", () => {
     expect(envelope.ok).toBe(true);
     expect(envelope.data.status).toBe(200);
     expect(envelope.data.body.url).toBe("/api/v1/health");
+    expect(health.out).not.toContain("drg_test_token");
+    expect(health.err).not.toContain("drg_test_token");
 
     const denied = await capture(() =>
       callSubcommand.run(["GET", "/api/v1/denied", "--url", url, "--json"], { cwd: process.cwd() }),
@@ -110,11 +114,14 @@ describe("dirgha call", () => {
     expect(data.body.dbPath).toContain("dirgha-call-");
   });
 
-  it("--copy runs against a copy and leaves the source database untouched", async () => {
+  it("--copy snapshots the source database and leaves it untouched", async () => {
     process.env.DIRGHA_CP_ENTRY = await fixtureEntry();
     const dir = await tempDir();
     const source = join(dir, "source.sqlite");
-    await writeFile(source, "original-bytes", "utf8");
+    const db = new DatabaseSync(source);
+    db.exec("CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1);");
+    db.close();
+    const before = await readFile(source);
     const res = await capture(() =>
       callSubcommand.run(["POST", "/api/v1/things", "--body", '{"name":"x"}', "--copy", "--db", source, "--json"], {
         cwd: process.cwd(),
@@ -124,6 +131,21 @@ describe("dirgha call", () => {
     const body = (JSON.parse(res.out) as { data: { body: { dbPath: string; method: string } } }).data.body;
     expect(body.method).toBe("POST");
     expect(body.dbPath).not.toBe(source);
-    expect(await readFile(source, "utf8")).toBe("original-bytes");
+    expect(body.dbPath).toContain("dirgha-call-");
+    expect((await readFile(source)).equals(before)).toBe(true);
+  });
+
+  it("--copy fails cleanly when the source database is missing", async () => {
+    process.env.DIRGHA_CP_ENTRY = await fixtureEntry();
+    const dir = await tempDir();
+    const res = await capture(() =>
+      callSubcommand.run(["GET", "/api/v1/health", "--copy", "--db", join(dir, "missing.sqlite"), "--json"], {
+        cwd: process.cwd(),
+      }),
+    );
+    expect(res.code).toBe(1);
+    const envelope = JSON.parse(res.out) as { ok: boolean; error: { message: string } };
+    expect(envelope.ok).toBe(false);
+    expect(envelope.error.message).toContain("cannot copy database");
   });
 });

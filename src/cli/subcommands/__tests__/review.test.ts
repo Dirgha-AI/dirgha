@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -41,6 +41,10 @@ describe("dirgha review", () => {
       ["src/safety/policy.ts", "safety"],
     ]);
     expect(files.find((file) => file.area === "safety")?.additions).toBe(1);
+    const comment = parsePatch(
+      `diff --git a/migrations/0001.sql b/migrations/0001.sql\n--- a/migrations/0001.sql\n+++ b/migrations/0001.sql\n@@ -1,2 +1,1 @@\n--- old comment\n-CREATE TABLE t (id INTEGER);\n`,
+    );
+    expect(comment.map((file) => [file.path, file.deletions])).toEqual([["migrations/0001.sql", 2]]);
   });
 
   it("reviews an applying patch without modifying the working tree", async () => {
@@ -58,6 +62,9 @@ describe("dirgha review", () => {
     expect(envelope.data.verdict).toBe("ready");
     expect(envelope.data.files[0]).toMatchObject({ path: "packages/control-plane/src/http/contract.ts", area: "api-contract" });
     expect(envelope.data.notes.join(" ")).toContain("contract");
+    expect(await readFile(join(dir, "packages/control-plane/src/http/contract.ts"), "utf8")).toBe(
+      "export const contract = {};\n",
+    );
   });
 
   it("blocks a patch that does not apply cleanly", async () => {

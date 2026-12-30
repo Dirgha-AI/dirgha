@@ -51,24 +51,31 @@ export function parsePatch(patch: string): PatchFile[] {
     files.set(path, entry);
     return entry;
   };
+  let inHunk = false;
   for (const line of patch.split(/\r?\n/)) {
-    if (line.startsWith("--- ")) {
+    if (line.startsWith("diff --git ")) {
+      inHunk = false;
+      current = undefined;
+      pendingOld = undefined;
+      continue;
+    }
+    if (line.startsWith("@@")) {
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk && line.startsWith("--- ")) {
       pendingOld = line.slice(4).replace(/^a\//, "").split("\t")[0];
       continue;
     }
-    if (line.startsWith("+++ ")) {
+    if (!inHunk && line.startsWith("+++ ")) {
       const next = line.slice(4).replace(/^b\//, "").split("\t")[0] as string;
       current = next === "/dev/null" ? pendingOld : next;
       if (current) ensure(current);
       continue;
     }
-    if (!current || line.startsWith("diff --git")) {
-      if (line.startsWith("diff --git")) current = undefined;
-      continue;
-    }
-    if (line.startsWith("@@")) continue;
-    if (line.startsWith("+") && !line.startsWith("+++")) ensure(current).additions += 1;
-    else if (line.startsWith("-") && !line.startsWith("---")) ensure(current).deletions += 1;
+    if (!current) continue;
+    if (line.startsWith("+")) ensure(current).additions += 1;
+    else if (line.startsWith("-")) ensure(current).deletions += 1;
   }
   return [...files.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
