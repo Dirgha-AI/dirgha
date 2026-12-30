@@ -7,6 +7,13 @@
  *   dirgha agents commands [--json]  Markdown/TOML-defined slash commands
  *   dirgha agents stop <id>          Request a run to stop
  *   dirgha agents validate [--json]  Validate every definition file
+ *   dirgha agents watch <id> [--from=<seq>] [--follow] [--interval=<ms>] [--json]
+ *                                     Durable job checkpoint and event log
+ *   dirgha agents attach <id> [--watcher=<id>] [--label=<text>] [--json]
+ *                                     Register a watcher on a durable job
+ *   dirgha agents detach <id> <watcherId> [--json]
+ *                                     Remove a watcher registration
+ *   dirgha agents federation [--json] Local durable jobs plus the remote view
  *
  * Runs are mirrored to `~/.dirgha/agents/runs.json` by the owning session,
  * so `status` shows the last persisted snapshot from any process. `stop`
@@ -28,6 +35,21 @@ import {
   renderAgentDashboard,
 } from "../../agents/background.js";
 import {
+  attachWatcher,
+  detachWatcher,
+  FileBackgroundJobStore,
+  getJobSnapshot,
+  isTerminalDurableState,
+  type BackgroundJobEvent,
+  type BackgroundJobStore,
+  type JobCheckpoint,
+} from "../../agents/durable.js";
+import {
+  buildFederationView,
+  createArnikoJobsClient,
+  type ArnikoJobsClient,
+} from "../../agents/remote.js";
+import {
   agentBoardJson,
   buildAgentBoard,
   renderAgentBoard,
@@ -47,6 +69,13 @@ Usage:
   dirgha agents commands [--json]   Custom commands from .dirgha/commands
   dirgha agents stop <id>           Request a background run to stop
   dirgha agents validate [--json]   Validate all definition files
+  dirgha agents watch <id> [--from=<seq>] [--follow] [--interval=<ms>] [--json]
+                                    Durable job checkpoint and event log
+  dirgha agents attach <id> [--watcher=<id>] [--label=<text>] [--json]
+                                    Register a watcher on a durable job
+  dirgha agents detach <id> <watcherId> [--json]
+                                    Remove a watcher registration
+  dirgha agents federation [--json] Local durable jobs plus the remote view
 
 Agent files are Markdown with frontmatter:
   .dirgha/agents/<name>.md   project agents
@@ -59,7 +88,44 @@ function knownToolNames(): string[] {
   return builtInTools.map((tool) => tool.name);
 }
 
-export async function runAgents(argv: string[], ctx?: SubcommandCtx): Promise<number> {
+export interface AgentsCtx extends SubcommandCtx {
+  /** Directory holding durable job manifests and event logs (tests). */
+  stateDir?: string;
+  jobStore?: BackgroundJobStore;
+  remoteJobs?: ArnikoJobsClient;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+function jobStoreFor(ctx?: AgentsCtx): BackgroundJobStore {
+  if (ctx?.jobStore) return ctx.jobStore;
+  return new FileBackgroundJobStore(ctx?.stateDir ? { dir: ctx.stateDir } : {});
+}
+
+function renderEvent(event: BackgroundJobEvent): string {
+  const prefix = `#${event.seq} ${event.type}`;
+  switch (event.type) {
+    case "created":
+    case "state":
+    case "output":
+      return `${prefix} ${event.state} — ${event.lastLine}`;
+    case "progress": {
+      const parts: string[] = [];
+      if (event.lastLine !== undefined) parts.push(event.lastLine);
+      if (event.usage) parts.push(`tokens ${event.usage.inputTokens}/${event.usage.outputTokens}`);
+      if (event.sessionId) parts.push(`session ${event.sessionId}`);
+      return `${prefix} ${parts.join(" · ") || "(update)"}`;
+    }
+    case "resumed":
+      return `${prefix} attempt ${event.attempt} from checkpoint #${event.fromSeq} by ${event.owner}`;
+  }
+}
+
+function renderCheckpoint(checkpoint: JobCheckpoint, name: string): string {
+  return `job ${checkpoint.jobId} [${checkpoint.state}] checkpoint #${checkpoint.seq} · ${name} — ${checkpoint.lastLine || "-"}`;
+}
+
+export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number> {
   const [action, ...rest] = argv;
   const cwd = ctx?.cwd ?? process.cwd();
   if (!action || action === "help" || action === "--help" || action === "-h") {
@@ -168,6 +234,149 @@ export async function runAgents(argv: string[], ctx?: SubcommandCtx): Promise<nu
         for (const error of errors) stdout.write(`  ${error.path}: ${error.message}\n`);
       }
       return errors.length === 0 ? EXIT_OK : EXIT_FAILED;
+    }
+    case "watch": {
+      const id = parsed.positionals[0];
+      if (!id) {
+        stdout.write("usage: dirgha agents watch <id> [--from=<seq>] [--follow] [--interval=<ms>] [--json]\n");
+        return EXIT_FAILED;
+      }
+      const fromFlag = parsed.flags.from;
+      const from = typeof fromFlag === "string" ? Number.parseInt(fromFlag, 10) : 0;
+      if (!Number.isFinite(from) || from < 0) {
+        stdout.write(`invalid --from value "${String(fromFlag)}"\n`);
+        return EXIT_FAILED;
+      }
+      const store = jobStoreFor(ctx);
+      const snapshot = getJobSnapshot(store, id, from);
+      if (!snapshot) {
+        stdout.write(`No durable background job matches "${id}".\n`);
+        return EXIT_FAILED;
+      }
+      const follow = parsed.flags.follow === true;
+      if (json && !follow) {
+        stdout.write(
+          `${JSON.stringify({ job: snapshot.manifest, checkpoint: snapshot.checkpoint, events: snapshot.events }, null, 2)}\n`,
+        );
+        return EXIT_OK;
+      }
+      if (json) {
+        stdout.write(
+          `${JSON.stringify({ type: "snapshot", checkpoint: snapshot.checkpoint, events: snapshot.events })}\n`,
+        );
+      } else {
+        stdout.write(`${renderCheckpoint(snapshot.checkpoint, snapshot.manifest.name)}\n`);
+        for (const event of snapshot.events) stdout.write(`${renderEvent(event)}\n`);
+      }
+      if (!follow) return EXIT_OK;
+      let after = snapshot.events.length > 0 ? snapshot.events[snapshot.events.length - 1]!.seq : from;
+      const intervalFlag = parsed.flags.interval;
+      const rawInterval = typeof intervalFlag === "string" ? Number.parseInt(intervalFlag, 10) : 1000;
+      const interval = Number.isFinite(rawInterval) ? Math.min(60_000, Math.max(10, rawInterval)) : 1000;
+      const sleep = ctx?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+      for (;;) {
+        const fresh = store.readEvents(id, after);
+        for (const event of fresh) {
+          stdout.write(json ? `${JSON.stringify(event)}\n` : `${renderEvent(event)}\n`);
+          after = event.seq;
+        }
+        const current = store.loadManifest(id);
+        if (!current) return EXIT_OK;
+        if (fresh.length === 0 && isTerminalDurableState(current.state)) return EXIT_OK;
+        await sleep(interval);
+      }
+    }
+    case "attach": {
+      const id = parsed.positionals[0];
+      if (!id) {
+        stdout.write("usage: dirgha agents attach <id> [--watcher=<id>] [--label=<text>] [--json]\n");
+        return EXIT_FAILED;
+      }
+      const watcherFlag = parsed.flags.watcher;
+      const labelFlag = parsed.flags.label;
+      const result = attachWatcher(jobStoreFor(ctx), id, {
+        ...(typeof watcherFlag === "string" && watcherFlag.length > 0 ? { watcherId: watcherFlag } : {}),
+        ...(typeof labelFlag === "string" ? { label: labelFlag } : {}),
+        ...(ctx?.now ? { now: ctx.now() } : {}),
+      });
+      if (!result.ok) {
+        stdout.write(`No durable background job matches "${id}".\n`);
+        return EXIT_FAILED;
+      }
+      if (json) {
+        stdout.write(
+          `${JSON.stringify(
+            {
+              job: result.manifest,
+              watcherId: result.watcherId,
+              attached: result.attached,
+              checkpoint: result.checkpoint,
+            },
+            null,
+            2,
+          )}\n`,
+        );
+      } else {
+        stdout.write(
+          `${result.attached ? "Attached" : "Already attached"} watcher ${result.watcherId} to ${id} at checkpoint #${result.checkpoint.seq} (${result.checkpoint.state}).\n`,
+        );
+      }
+      return EXIT_OK;
+    }
+    case "detach": {
+      const id = parsed.positionals[0];
+      const watcherFlag = parsed.flags.watcher;
+      const watcherId =
+        typeof watcherFlag === "string" && watcherFlag.length > 0 ? watcherFlag : parsed.positionals[1];
+      if (!id || !watcherId) {
+        stdout.write("usage: dirgha agents detach <id> <watcherId> [--json]\n");
+        return EXIT_FAILED;
+      }
+      const result = detachWatcher(jobStoreFor(ctx), id, watcherId, ctx?.now ? { now: ctx.now() } : {});
+      if (!result.ok) {
+        stdout.write(`No durable background job matches "${id}".\n`);
+        return EXIT_FAILED;
+      }
+      if (json) {
+        stdout.write(
+          `${JSON.stringify(
+            { job: result.manifest, watcherId, removed: result.removed, checkpoint: result.checkpoint },
+            null,
+            2,
+          )}\n`,
+        );
+      } else if (result.removed) {
+        stdout.write(
+          `Detached watcher ${watcherId} from ${id}; job stays ${result.checkpoint.state} at checkpoint #${result.checkpoint.seq}.\n`,
+        );
+      } else {
+        stdout.write(`Watcher ${watcherId} was not attached to ${id}.\n`);
+      }
+      return EXIT_OK;
+    }
+    case "federation": {
+      const store = jobStoreFor(ctx);
+      const local = store.listManifests();
+      const remote = await (ctx?.remoteJobs ?? createArnikoJobsClient()).listJobs();
+      const view = buildFederationView(local, remote);
+      if (json) {
+        stdout.write(`${JSON.stringify(view, null, 2)}\n`);
+        return EXIT_OK;
+      }
+      if (view.jobs.length === 0) stdout.write("No background jobs.\n");
+      for (const job of view.jobs) {
+        const checkpoint = "checkpointSeq" in job && job.checkpointSeq !== undefined ? `#${job.checkpointSeq}` : "#-";
+        const watchers = "watchers" in job ? ` watchers=${job.watchers}` : "";
+        stdout.write(
+          `[${job.source}] ${job.id.padEnd(14)} ${job.state.padEnd(10)} ${checkpoint.padEnd(5)}${watchers} ${job.name} — ${job.lastLine || "-"}\n`,
+        );
+      }
+      if (view.remote.ok) {
+        stdout.write(`remote: ${view.remote.count} job(s)\n`);
+      } else {
+        stdout.write(`remote: ${view.remote.reason}${view.remote.detail ? ` (${view.remote.detail})` : ""}\n`);
+      }
+      return EXIT_OK;
     }
     default:
       stdout.write(`agents: unknown subcommand "${action}"\n`);
