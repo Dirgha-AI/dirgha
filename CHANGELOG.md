@@ -4,6 +4,20 @@
 
 ### Added
 
+- **PQC hybrid KEM: X25519 + ML-KEM-768 Noise HFS plan and runnable PoC.**
+  `docs/PQC-HYBRID-KEM-PLAN.md` is the exact plan for the ephemeral hybrid key
+  exchange inside `Noise_XXhfs` (X25519 + ML-KEM-768), with the snow-fork-vs-wait
+  decision gate (option A default, review date 2027-03-31, option B fallback),
+  the file-level change list, test matrix and acceptance criteria.
+  `tools/pqc_hybrid_kem_poc/` is the standalone PoC crate (not in the workspace,
+  not shipped) implementing the HFS message shape with RustCrypto `ml-kem`
+  0.2.3 and `x25519-dalek` 2.0.1: msg1 1216 B, msg2 1120 B, both sides derive
+  the same hybrid secret, a tampered ciphertext changes it, and timings are
+  printed (~38 µs keygen, ~82 µs respond, ~90 µs finish). The plan records the
+  honesty limit: hybrid KEM gives post-quantum confidentiality only,
+  authentication stays classical X25519. Tests:
+  `cargo test --manifest-path tools/pqc_hybrid_kem_poc/Cargo.toml` (5 passed).
+
 - **Control plane: per-plan request, run, concurrency and storage quotas (G-08).**
   A single per-plan limit map (`community`, `pilot`, `team`, `enterprise`;
   unknown plans fall back to community, no tier unlimited) is enforced with
