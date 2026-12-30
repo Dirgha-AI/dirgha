@@ -295,15 +295,16 @@ async function runAttempt(task, variant) {
     }
   }
 
-  // The site server must know its port before fixtures render the page.
+  // The site server must know its port before fixtures render the page. The
+  // page lives outside the workspace so the agent has to fetch it over HTTP.
   const hasSite = Object.keys(spec.files ?? {}).some((k) => k.startsWith('site/'));
   let server = { port: null, requests: [], close: async () => {} };
   let prompt = task.prompt;
   if (hasSite) {
-    // Pre-write the site directory with a placeholder port, then re-render after listen.
-    writeFiles(workspaceDir, spec.files, vars);
-    server = await startSiteServer(join(workspaceDir, 'site'));
-    writeFiles(workspaceDir, spec.files, { ...vars, PORT: server.port });
+    const webroot = join(rootDir, 'webroot');
+    writeFiles(webroot, spec.files, vars);
+    server = await startSiteServer(join(webroot, 'site'));
+    writeFiles(webroot, spec.files, { ...vars, PORT: server.port });
     prompt = prompt.replaceAll('{{PORT}}', String(server.port));
   } else {
     writeFiles(workspaceDir, spec.files, vars);
