@@ -117,6 +117,7 @@ export interface BgShellManagerOptions {
   maxActive?: number;
   ttlMs?: number;
   lingerPollMs?: number;
+  lingerMaxWaitMs?: number;
 }
 
 export class BgShellManager {
@@ -124,6 +125,7 @@ export class BgShellManager {
   private readonly maxActive: number;
   private readonly ttlMs: number;
   private readonly lingerPollMs: number;
+  private readonly lingerMaxWaitMs: number;
   private readonly tasks = new Map<string, BgShellTask>();
   private sweptSessions = new Set<string>();
 
@@ -132,6 +134,7 @@ export class BgShellManager {
     this.maxActive = options.maxActive ?? MAX_BG_SHELLS;
     this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
     this.lingerPollMs = options.lingerPollMs ?? LINGER_POLL_MS;
+    this.lingerMaxWaitMs = options.lingerMaxWaitMs ?? LINGER_MAX_WAIT_MS;
   }
 
   trackedCount(): number {
@@ -268,9 +271,13 @@ export class BgShellManager {
             task.lingerTimer = undefined;
             task.state = task.exitCode === 0 ? "done" : "failed";
             this.finalize(task);
-          } else if (Date.now() - started > LINGER_MAX_WAIT_MS) {
+          } else if (Date.now() - started > this.lingerMaxWaitMs) {
+            // Stop waiting on a runaway grandchild: kill the group so the
+            // concurrency slot is released instead of lingering forever.
             if (task.lingerTimer) clearInterval(task.lingerTimer);
             task.lingerTimer = undefined;
+            if (task.pid !== undefined) killGroup(task.pid, "SIGKILL");
+            task.state = "stopped";
             this.finalize(task);
           }
         }, this.lingerPollMs);

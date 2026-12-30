@@ -206,3 +206,17 @@ describe("shell_bg resource bounds", () => {
     expect(m.trackedCount()).toBeLessThanOrEqual(256);
   });
 });
+
+describe("shell_bg linger bound", () => {
+  it("stops waiting on a lingering group once the linger cap elapses", async () => {
+    const m = new BgShellManager({ baseDir: tempDir(), lingerPollMs: 10, lingerMaxWaitMs: 40 } as never);
+    m.start({
+      sessionId: "bg-linger",
+      command: "sleep 30 & echo started",
+      cwd: process.cwd(),
+    });
+    await waitFor(() => m.activeCount() === 0, "lingering task to be reaped", 5_000);
+    const [notice] = m.drainNotifications("bg-linger");
+    expect(notice).toContain("stopped");
+  });
+});
