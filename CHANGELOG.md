@@ -4,6 +4,31 @@
 
 ### Added
 
+- **Provider model catalogues: offline contract tests for the 12 untested catalogue rows (D-PROV-001, 004, 005, 007, 017, 019, 025, 030, 034, 036, 037, 038).**
+  Each provider catalogue test pins the model list, default, deprecations,
+  token windows, pricing and thinking configuration, and runs shared invariants
+  (unique ids, by-id index resolves every entry, output ceiling within the
+  context window, deprecated entries point at a live replacement). Tests:
+  `src/providers/__tests__/*-catalogue.test.ts`, `catalogues.test.ts` (aggregate
+  provider list and `isProviderConfigured`: unknown ids are not configured,
+  keyless providers, whitespace keys, the `GLM_API_KEY` fallback) and
+  `stop-reason.test.ts` (OpenAI, Anthropic and Gemini finish-reason mapping,
+  including unknown and missing inputs).
+
+- **Evidence verifiers: direct contract tests for the 7 untested verification modules (D-EVD-001, 003, 005, 012, 017, 018, 019).**
+  Each `src/evidence/*-verify.ts` module now has its own offline suite
+  importing it directly: `verify-common` (check collector, verification-clock
+  resolution, timestamp parsing, base64url signature decoding, Ed25519
+  sign/verify), `ai-governance-verify`, `ai-incident-verify` (incident and
+  controlled log export), `authority-verify` (attestation, release authority
+  and combined release verification), `incident-verify`, `vulnerability-verify`
+  and `release-verify`. Suites cover the valid fixture, tampered/unsigned
+  refusals, incomplete packs, malformed input errors and the text renderers.
+  Tests: `src/evidence/__tests__/verify-common.test.ts`,
+  `ai-governance-verify.test.ts`, `ai-incident-verify.test.ts`,
+  `authority-verify.test.ts`, `incident-verify.test.ts`,
+  `vulnerability-verify.test.ts`, `release-verify.test.ts`.
+
 - **Control plane: per-plan request, run, concurrency and storage quotas (G-08).**
   A single per-plan limit map (`community`, `pilot`, `team`, `enterprise`;
   unknown plans fall back to community, no tier unlimited) is enforced with
@@ -37,6 +62,13 @@
   `src/receipts/__tests__/record.test.ts`; docs: `docs/receipts.md`.
 - **Control plane: canonical `dirgha.receipt/v1` signer and per-root receipt ledger.** `POST /v1/receipts:append` signs an unsigned canonical receipt with the workspace Ed25519 key (AES-256-GCM custody under `DIRGHA_MASTER_KEY`), assigns a chain-local sequence, hash-links it to the previous receipt for the same workspace and root DAG, and enforces idempotency on `event_id` (same content replays the stored receipt; changed kind or payload is `409 receipt_event_conflict`). `GET /v1/receipts:verify?workspaceId=...&root_dag_id=...` re-verifies sequence continuity, hash links, payload digests and Ed25519 signatures and reports every failure in `errors` (optional `include=receipts`). Both routes accept the existing `drg_live_...` bearer token (approver for append, viewer for verify); a missing master key fails closed with `503 master_key_unconfigured`. Tests: `packages/control-plane/test/receipts.test.ts`.
 
+- **Auto-review classifier: observe-only deterministic policy classification and finding triage (W1-01).** `src/safety/classifier.ts` classifies a tool action, path or diff against the merged Guard policy and returns `dirgha.classifier.result.v1` (`allow` / `ask` / `deny`, rationale, rule ids, policy version, trace id). Default mode is `observe`; malformed input, unknown tools and engine errors fail closed to `deny`, and a model advisory can escalate but never lower a verdict (`combineWithModelAdvisory`). SARIF 2.1.0 and JSON findings import with size/schema checks, source digest attribution and per-entry rejections; triage transitions (`open`/`acknowledged`/`dismissed`/`resolved`) require actor and reason and never mutate source fields. CLI: `dirgha policy classify`, `dirgha policy findings import|list|triage`. Docs: `docs/GUARD.md`. Tests: `src/safety/__tests__/classifier.test.ts` (19 tests).
+
+- **Durable in-flight steering queue and `/plan` + `/background` slash commands (W1-02).** `src/tui/steer-queue.ts` adds a bounded, run-scoped, file-persisted steering queue (`dirgha.steer-queue.v1`): `enqueue` rejects blank text, deduplicates by idempotency key and refuses when full instead of dropping older items; `claimSteers` marks steer-mode items delivered on disk before returning so a restart or repeated step boundary never injects the same steer twice; queue-mode items stay queued; `cancel` cancels queued items only; corrupt files and run-id mismatches fail closed. The interactive slash index gains `/plan [on|off|status]` (toggles the existing read-only plan mode through `ctx.setMode` + `saveMode`) and `/background [list|attach <id>|cancel <id>]` (reads the persisted `~/.dirgha/agents/runs.json` dashboard and writes a stop request through the owning store). Tests: `src/tui/__tests__/steer-queue.test.ts`, `src/cli/slash/__tests__/plan-background.test.ts`.
+
+- **Durable scheduled automations: `dirgha automations` (W1-03).** `src/automations/service.ts` stores automations in an atomically written JSON file (`~/.dirgha/automations/automations.json`) and evaluates five-field cron schedules in a persisted UTC/IANA timezone (DST-aware next-run calculation, invalid zones and never-firing expressions rejected). Each record carries `overlap` (`skip` default, or `queue`), `missedRun` (`skip` default, or `run-once`), bounded `maxRetries`, and a deterministic run id per scheduled slot (`run_<id>_<slot>`) reused across retries; a corrupt store fails closed. The CLI adds `dirgha automations list|add|remove|pause|resume|run|tick`, with `run --dry-run --json` reporting the expected run and session id without writing or invoking a runner. Tests: `src/automations/__tests__/service.test.ts` (9), `src/cli/subcommands/__tests__/automations.test.ts` (3).
+
+- **Deterministic repository codemaps: `dirgha codemap` (W1-05).** `src/repos/codemaps.ts` builds `dirgha.repomap.v1` from the files on disk: sorted modules (path, language, LOC, exports, definitions, imports), resolved relative-import edges, entry points (from `package.json` main/bin plus shallow index/main/cli/server/app modules), a module → test map, cycles, and explicit `misses` for unresolved relative imports (never a guessed target). Secret-shaped paths (`.env`, `*.pem`, `*.key`, `id_rsa`, `credentials`) are never read and are listed under `skipped`; heavy trees (node_modules, .git, dist, build, coverage, .dirgha, .cache, target) are skipped before any read. Output is byte-deterministic for a fixed clock and commit, carries provenance (`generatedAt`, `commit`), and is bounded by `maxFiles`/`maxFileBytes`. CLI: `dirgha codemap [--json] [--out <file>] [--dry-run] [--include-tests]` (alias `repomap`). Tests: `src/repos/__tests__/codemaps.test.ts` (3).
 - **Robotics: ROS 2 export checks, 27-DoF ACT policy contract and 100-step LeRobot chunks (SANC-491).** `dirgha robotics ros2-check --package <dir> [--expect-dof 27] [--json]` checks an exported ROS 2 / MoveIt 2 package: `package.xml` metadata and an `ament_` build tool dependency, `project()` and `ament_package()`, URDF joint limits with `lower < upper` and positive effort and velocity, duplicate joints, links and mimic targets, SRDF references against the URDF, controller joints, and enabled `joint_limits` bounds with no disabled velocity or effort limit; a missing URDF, SRDF, controller YAML or `joint_limits` block is a finding. `dirgha robotics policy-check --policy <id-or-path> [--expect-dof <n>] [--expect-horizon <n>] [--json]` validates a `dirgha.robot_policy/v1` contract without importing a backend and reports the SHA-256 of `policy.py` and `policy.json`. `data/robots/policies/dex_arm_01_act/policy.json` holds the DEX ARM 01 ACT contract (27-DoF joint positions, `observation.state` `[27]`, `observation.environment_state` `[7]`, 100-step chunks at 30 Hz, backend `lerobot`, checkpoint `checkpoints/act`). The sidecar raises the `chunk_horizon` cap from 64 to 128, the LeRobot adapter returns the full `[horizon, dof]` chunk via `predict_action_chunk` or a `select_action` loop, and the native receipt accepts `chunk_horizon` up to 128. `dirgha robotics` is registered in the subcommand manifest and `--help`; `docs/CLI-REFERENCE.md` is regenerated. `src/cli/subcommands/__tests__/robotics.test.ts` and `plugins/robotics-physical-ai/tests/test_dex_arm_01_policy.py` cover both checks, the cap and the refusal reasons; `docs/robotics.md` documents both commands.
 
 - **Integrations: InstaBox compute sandbox provider for heavy processing.**
@@ -435,6 +467,18 @@
   `app_server/test_savvy.py`, `desktop/src/features/computer/ComputerUseSetup.test.tsx`.
 
 ### Fixed
+
+- **Desktop web host reports an unreachable local service as a typed
+  connection error.** `BrowserRuntime.http` let a browser `fetch` rejection
+  (`TypeError: Failed to fetch`, timeout) escape untyped, so a read request
+  during a service outage rejected with a raw `TypeError` and the runtime
+  status carried the browser string. Fetch failures are now wrapped as
+  `CONNECTION_LOST` (`retryable: true`) with an actionable message naming
+  `dirgha web` (a timeout says the service did not answer in time), and
+  `connectionErrorText` maps browser fetch failure strings (`Failed to
+  fetch`, `NetworkError`, `Load failed`, …) to the existing unreachable /
+  local-runtime sentences. Tests: `desktop/src/rpc/browserRuntime.test.ts`,
+  `desktop/src/app/errorText.test.ts`.
 
 - **`dirgha models --json` stays one machine-readable envelope.** `models
   refresh --json` printed the human `fetching N providers…` line on stdout
