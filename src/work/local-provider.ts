@@ -324,7 +324,8 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         updated.status = input.status;
         activity.push({ type: 'status_changed', detail: `${current.status} -> ${input.status}` });
         if (input.status === 'done' || input.status === 'canceled') {
-          updated.completedAt = timestamp;
+          assertDate('completed-at', input.completedAt);
+          updated.completedAt = input.completedAt ?? timestamp;
         } else {
           delete updated.completedAt;
         }
@@ -380,6 +381,27 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         if (estimate === undefined) delete updated.estimate;
         else updated.estimate = estimate;
         activity.push({ type: 'estimate_changed', detail: estimate === undefined ? 'none' : String(estimate) });
+      }
+    }
+    if (input.previewUrl !== undefined) {
+      const previewUrl = input.previewUrl.trim() || undefined;
+      if (previewUrl !== current.previewUrl) {
+        if (previewUrl === undefined) delete updated.previewUrl;
+        else updated.previewUrl = previewUrl;
+        activity.push({ type: 'updated', detail: 'preview_url' });
+      }
+    }
+    if (input.linkedPrs !== undefined) {
+      const linkedPrs = [...new Set(input.linkedPrs.filter((n) => Number.isInteger(n) && n > 0))].sort(
+        (a, b) => a - b,
+      );
+      if (JSON.stringify(linkedPrs) !== JSON.stringify(current.linkedPrs ?? [])) {
+        if (linkedPrs.length === 0) delete updated.linkedPrs;
+        else updated.linkedPrs = linkedPrs;
+        activity.push({
+          type: 'updated',
+          detail: `linked_prs: ${linkedPrs.map((n) => `#${n}`).join(', ')}`,
+        });
       }
     }
     if (input.cycle !== undefined) {

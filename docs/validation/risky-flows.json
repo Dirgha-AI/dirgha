@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 259,
-    "riskyFlows": 141,
+    "scannedFiles": 260,
+    "riskyFlows": 142,
     "dryRunCovered": 12,
-    "acceptedRisk": 129,
-    "acceptedRiskFromDefaults": 107,
+    "acceptedRisk": 130,
+    "acceptedRiskFromDefaults": 108,
     "unclassified": 0
   },
   "flows": [
@@ -923,12 +923,12 @@
       "riskCategories": [
         "mutation"
       ],
-      "entryPoint": "dirgha work agent/start/link (dry-run by default; --apply executes)",
+      "entryPoint": "dirgha work agent/start/link/submit/sync (dry-run by default; --apply executes)",
       "dryRun": {
         "mode": "supported",
         "flag": "apply",
         "guard": "runWorkItemAgentSession",
-        "test": "src/work/__tests__/linear-like.test.ts"
+        "test": "src/cli/subcommands/__tests__/work-sync.test.ts"
       },
       "classificationSource": "registry-entry"
     },
@@ -1337,6 +1337,19 @@
         "network"
       ],
       "entryPoint": "linear-agent.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "integration:linear-oauth",
+      "file": "src/integrations/linear-oauth.ts",
+      "riskCategories": [
+        "network"
+      ],
+      "entryPoint": "linear-oauth.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
