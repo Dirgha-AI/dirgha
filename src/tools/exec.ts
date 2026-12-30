@@ -489,70 +489,90 @@ async function runTool(
 
   // Link caller AbortSignal to a per-call AbortController so that tool timeouts
   // also abort underlying child processes / HTTP requests cleanly.
-  const callAbort = new AbortController();
-  const forwardAbort = () => callAbort.abort();
-  if (ctx.signal) {
-    if (ctx.signal.aborted) {
-      callAbort.abort();
-    } else {
-      ctx.signal.addEventListener("abort", forwardAbort, { once: true });
-    }
+  const cancellation = (kind: 'aborted' | 'timeout', message: string, cause?: unknown): ToolResult => {
+    const fatal = kind === 'aborted';
+    const result = toolError(kind, message, {
+      durationMs: Date.now() - started,
+      fatal_to_loop: fatal,
+      cause,
+    });
+    // A tool's own deadline is an ordinary per-tool failure for the model to
+    // observe. Only cancellation by the run-owned signal is fatal to the run.
+    result.metadata = { aborted: fatal, fatal_to_loop: fatal };
+    return result;
+  };
+  if (ctx.signal?.aborted) {
+    return cancellation('aborted', `Tool "${tool.name}" aborted before start.`);
   }
+  const callAbort = new AbortController();
+  let abortRequested = false;
+  const forwardAbort = () => {
+    abortRequested = true;
+    callAbort.abort();
+  };
+  ctx.signal?.addEventListener("abort", forwardAbort, { once: true });
   const effectiveCtx: ToolContext = {
     ...ctx,
     signal: callAbort.signal,
   };
 
-  const abortPromise = ctx.signal
-    ? new Promise<ToolResult>((resolve) => {
-        if (ctx.signal!.aborted) {
-          resolve(toolError('aborted', `Tool "${tool.name}" aborted before start.`));
-          return;
-        }
-        ctx.signal!.addEventListener(
-          "abort",
-          () => {
-            resolve(toolError('aborted', `Tool "${tool.name}" aborted by user (signal).`, { durationMs: Date.now() - started }));
-          },
-          { once: true },
-        );
-      })
-    : new Promise<ToolResult>(() => {
-        /* never resolves — caller passed no AbortSignal */
-      });
+  // Cooperative cancellation is awaited, not raced against an already
+  // resolved result. The grace covers shell's own 2s termination timeout;
+  // shims may override it for focused executor tests.
+  const configuredGrace = Number(process.env.DIRGHA_ABORT_SETTLE_MS);
+  const settleMs = Number.isFinite(configuredGrace) && configuredGrace > 0
+    ? configuredGrace
+    : 2_500;
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  let resolveLate: (result: ToolResult) => void = () => {};
+  const late = new Promise<ToolResult>((resolve) => { resolveLate = resolve; });
+  const beginSettlement = () => {
+    if (settleTimer !== undefined) return;
+    const kind = abortRequested || !timedOut ? 'aborted' : 'timeout';
+    const message = kind === 'timeout'
+      ? `Tool "${tool.name}" did not settle after its ${deadlineMs}ms timeout.`
+      : `Tool "${tool.name}" did not settle within ${settleMs}ms of cancellation.`;
+    const failure = cancellation(kind, message);
+    settleTimer = setTimeout(() => resolveLate(failure), settleMs);
+  };
+  callAbort.signal.addEventListener("abort", beginSettlement, { once: true });
 
-  let result: ToolResult;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    if (deadlineMs > 0) {
-      result = await Promise.race([
-        tool.execute(input, effectiveCtx),
-        abortPromise,
-        new Promise<ToolResult>((resolve) => {
-          timer = setTimeout(() => {
-            callAbort.abort();
-            resolve(toolError('timeout', `Tool "${tool.name}" timed out after ${deadlineMs}ms.`, { durationMs: deadlineMs }));
-          }, deadlineMs);
-          ctx.signal?.addEventListener("abort", () => {
-            if (timer) clearTimeout(timer);
-          }, { once: true });
-        }),
-      ]);
-    } else {
-      result = await Promise.race([tool.execute(input, effectiveCtx), abortPromise]);
+    const deadline = deadlineMs > 0
+      ? setTimeout(() => { timedOut = true; callAbort.abort(); }, deadlineMs)
+      : undefined;
+    try {
+      const raw = await Promise.race([tool.execute(input, effectiveCtx), late]);
+      const durationMs = raw.durationMs ?? Date.now() - started;
+      const localDeadlineAbort = timedOut && !abortRequested && raw.isError === true &&
+        raw.error?.kind === 'aborted';
+      const result = (raw.isError === false && (callAbort.signal.aborted || abortRequested)) || localDeadlineAbort
+        ? cancellation(
+            abortRequested || !timedOut ? 'aborted' : 'timeout',
+            abortRequested || !timedOut
+              ? `Tool "${tool.name}" aborted by user (signal).`
+              : `Tool "${tool.name}" timed out after ${deadlineMs}ms.`,
+          )
+        : raw;
+      const wrapped = wrapLegacyResult(result, 'external');
+      wrapped.durationMs = durationMs;
+      if (abortRequested && wrapped.isError) {
+        wrapped.metadata = { ...wrapped.metadata, aborted: true, fatal_to_loop: true };
+        if (wrapped.error) wrapped.error.fatal_to_loop = true;
+      }
+      return distillToolResult(wrapped, callId);
+    } finally {
+      if (deadline !== undefined) clearTimeout(deadline);
+      if (settleTimer !== undefined) clearTimeout(settleTimer);
+      callAbort.signal.removeEventListener("abort", beginSettlement);
+      ctx.signal?.removeEventListener("abort", forwardAbort);
     }
-  } finally {
-    if (timer) clearTimeout(timer);
-    if (ctx.signal) {
-      ctx.signal.removeEventListener("abort", forwardAbort);
-    }
+  } catch (error) {
+    if (!callAbort.signal.aborted) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    return cancellation(abortRequested || !timedOut ? 'aborted' : 'timeout', message, error);
   }
-  const finalDuration = result.durationMs ?? Date.now() - started;
-  // Canonicalise: every result reaches the agent loop as a v2 ToolResult
-  // with `ok` field set, regardless of which shape the tool returned.
-  const wrapped = wrapLegacyResult(result, 'external');
-  if (wrapped.durationMs === undefined) wrapped.durationMs = finalDuration;
-  return distillToolResult(wrapped, callId);
 }
 
 function closestMatches(needle: string, haystack: string[], k: number): string[] {

@@ -1426,7 +1426,9 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
       } finally {
         // Clean up per-turn stream timeout resources. The timer and race
         // signal must be disposed every turn regardless of success/failure
-        // to prevent timer leaks across long autonomous sprints.
+        // to prevent timer leaks across long autonomous sprints. The catch
+        // path owns thrown-abort turn completion; normal provider completion
+        // is checked below so each turn emits exactly one terminal event.
         if (streamTimer) clearTimeout(streamTimer);
         cancelStreamRace();
       }
@@ -1882,6 +1884,19 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         const pattern = _localLoopGuard.pattern() ?? "repeated_tool_call";
         const reason = _localLoopGuard.reason() ?? "loop detected";
         await stopForLoop(pattern, reason, turnId, turnIndex);
+        break;
+      }
+
+      const aborted = cfg.signal?.aborted === true || toolResults.some((r) =>
+        r.result.isError === true &&
+        (r.result.metadata?.aborted === true || r.result.error?.kind === "aborted"));
+      if (aborted) {
+        stopReason = "aborted";
+        events.emit({ type: "turn_end", turnId, stopReason });
+        try {
+          await cfg.hooks?.afterTurn?.(turnIndex, totals);
+        } catch {}
+        void flushAuditEntries(cfg.sessionId);
         break;
       }
 

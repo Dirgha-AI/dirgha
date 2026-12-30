@@ -174,7 +174,7 @@ Options: `--output-format <text|json|stream-json>`, `--json`, `-m/--model`,
 `--cwd <dir>`, `--max-identical-refusals <n>`, `--max-identical-errors <n>`,
 `--max-repeated-tool-calls <n>`, `--max-identical-content-repeats <n>`,
 `--max-turns-without-progress <n>`, `--max-no-progress-turns <n>`,
-`--provider-timeout-ms <ms>`, `--no-mcp`, `--help`.
+`--provider-timeout-ms <ms>`, `--max-wall-clock-ms <ms>`, `--no-mcp`, `--help`.
 
 `dirgha run` uses the fail-closed headless permission engine and the same
 lifecycle hooks as the interactive CLI (including `session_start` and
@@ -209,6 +209,30 @@ providers keep their own defaults) and is configurable with
 `--provider-timeout-ms <ms>`, `DIRGHA_PROVIDER_TIMEOUT_MS`, or
 `providerTimeoutMs` in config.
 
+`--max-wall-clock-ms <ms>` bounds the agent run and propagates cancellation to
+the active provider or tool instead of abandoning that work with a promise race.
+The value must be a positive integer no greater than 2147483647, Node's maximum
+unclamped timer value. Lifecycle-hook subprocesses are still awaited and are not
+independently cancellable by this timer. A run interrupted by this deadline
+(or the `HeadlessRunOptions.signal`) returns `status: "interrupted"`,
+`stopReason: "timeout"` (or `"interrupted"`), error code `RUN_STOPPED`, and
+exit `3`. A caller that is already interrupted exits before constructing a
+provider. Ordinary completed results and normal error output retain their
+existing contracts. The terminal JSON result / `run_end` is held until MCP
+shutdown, pending-write draining, session close, and lifecycle flushing finish;
+live progress events continue to stream. Ancillary session/audit writes retain a
+two-second best-effort drain bound.
+
+Cancellation is cooperative: a tool that ignores its `AbortSignal`, or work
+inside a delegated `task`, cannot be force-stopped by the executor. The shell
+sends `SIGTERM` to its process group, escalates to `SIGKILL`, and does not claim
+cleanup of descendants that detach from that group. MCP stdio close waits for
+the server process to exit; it is direct-child cleanup, not recursive detached-
+descendant cleanup. MCP initialization also is not currently linked to the run
+stop signal: its existing per-request timeout (30 seconds by default, or the
+server's configured `timeoutMs`) bounds startup before run cancellation is
+observed.
+
 ### `stream-json` event envelope
 
 One JSON object per line:
@@ -239,7 +263,7 @@ consumers.
 ```
 
 On failure `ok` is `false` and `error: { code, message }` is present
-(`HOOK_BLOCKED`, `MAX_TURNS`, `EMPTY_OUTPUT`, `RUN_FAILED`). `error.message`
+(`HOOK_BLOCKED`, `MAX_TURNS`, `EMPTY_OUTPUT`, `RUN_FAILED`, `RUN_STOPPED`). `error.message`
 carries the last `error` event message when the run emitted one (for example a
 provider timeout), not only the generic failure text. A loop-guard stop with no
 assistant text is an error: `status: "error"`, `error.code: "EMPTY_OUTPUT"`,

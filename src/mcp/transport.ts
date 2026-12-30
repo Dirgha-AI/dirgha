@@ -38,6 +38,8 @@ export class StdioTransport implements Transport {
   private buffer = "";
   private closedByUser = false;
   private respawnTimes: number[] = [];
+  private closeNotified = false;
+  private closePromise: Promise<void> | undefined;
   private ready: Promise<void>;
 
   constructor(private opts: StdioTransportOptions) {
@@ -68,18 +70,28 @@ export class StdioTransport implements Transport {
         child.stdin.on("error", () => {
           /* swallow EPIPE / ECONNRESET */
         });
-        child.on("error", (err) => reject(err));
+        child.on("error", (err) => {
+          // A spawn failure has no child to reap and need not emit `exit`.
+          // Clear the handle so loader cleanup cannot wait for that event.
+          if (child.pid === undefined) {
+            if (this.child === child) this.child = null;
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+            if (this.closedByUser) this.notifyClosed();
+          }
+          reject(err);
+        });
         child.on("exit", () => {
           this.child = null;
           if (this.closedByUser) {
-            for (const cb of this.closeHandlers) cb();
+            this.notifyClosed();
             return;
           }
           const now = Date.now();
           this.respawnTimes = this.respawnTimes.filter((t) => now - t < 60_000);
           if (this.respawnTimes.length >= 3) {
             process.stderr.write(`[mcp:${this.opts.command}] exceeded respawn limit; marking dead\n`);
-            for (const cb of this.closeHandlers) cb();
+            this.notifyClosed();
             return;
           }
           this.respawnTimes.push(now);
@@ -129,13 +141,59 @@ export class StdioTransport implements Transport {
     this.closeHandlers.push(handler);
   }
 
-  async close(): Promise<void> {
-    this.closedByUser = true;
-    if (this.child && !this.child.killed) {
-      this.child.kill();
-      this.child = null;
-    }
+  private notifyClosed(): void {
+    if (this.closeNotified) return;
+    this.closeNotified = true;
     for (const cb of this.closeHandlers) cb();
+  }
+
+  close(): Promise<void> {
+    this.closedByUser = true;
+    this.closePromise ??= this.closeChild();
+    return this.closePromise;
+  }
+
+  private async closeChild(): Promise<void> {
+    const child = this.child;
+    if (!child) {
+      this.notifyClosed();
+      return;
+    }
+    if (child.exitCode !== null || child.signalCode !== null) {
+      this.child = null;
+      this.notifyClosed();
+      return;
+    }
+    // A kill request is not shutdown evidence. Give stdin first, then SIGTERM
+    // and SIGKILL; resolve only after this exact child has actually exited.
+    await new Promise<void>((resolve) => {
+      let sigterm: NodeJS.Timeout | undefined;
+      let sigkill: NodeJS.Timeout | undefined;
+      let settled = false;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        if (sigterm) clearTimeout(sigterm);
+        if (sigkill) clearTimeout(sigkill);
+        child.off("exit", finish);
+        child.off("error", onError);
+        if (this.child === child) this.child = null;
+        resolve();
+      };
+      const onError = (): void => {
+        if (child.pid === undefined) finish();
+      };
+      child.once("exit", finish);
+      child.on("error", onError);
+      child.stdin?.end();
+      sigterm = setTimeout(() => child.kill("SIGTERM"), 50);
+      sigkill = setTimeout(() => child.kill("SIGKILL"), 250);
+      // Keep the shutdown driver alive while a child ignores both stdin EOF
+      // and SIGTERM. An unref'd timer cannot guarantee a bounded close.
+    });
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    this.notifyClosed();
   }
 }
 
