@@ -31,6 +31,12 @@ import {
   ProjectMemoryError,
 } from '../../project/project-memory.js';
 import type { Subcommand } from './index.js';
+import {
+  MemoryLedger,
+  MemoryLedgerError,
+  type MemoryScope,
+  type MemorySource,
+} from '../../context/memory-ledger.js';
 
 const VALID_TYPES: MemoryType[] = ['user', 'feedback', 'project', 'reference'];
 
@@ -52,6 +58,12 @@ const HELP = [
   'Project primer file (DIRGHA.md/CLAUDE.md/AGENTS.md, nearest wins):',
   '  dirgha memory project show [<path>]        Dump the project primer file',
   '  dirgha memory project path                 Print the project primer file path',
+  '',
+  'Explicit receipted memory ledger (append-only, hash-chained, tombstones):',
+  '  dirgha memory remember <key> <text...> --actor <who> [--scope user|project] [--workspace <id>] [--source cli|turn|api|import] [--json]',
+  '  dirgha memory recall [<query>] [--scope user|project] [--workspace <id>] [--actor <who>] [--limit <n>] [--json]',
+  '  dirgha memory forget <key> --actor <who> --reason <why> [--scope user|project] [--workspace <id>] [--json]',
+  '  dirgha memory verify [--json]              Verify the ledger hash chain offline',
 ].join('\n');
 
 interface ProjectArgs {
@@ -162,6 +174,131 @@ async function runProjectMemory(args: string[], cwd: string): Promise<number> {
   }
 }
 
+const LEDGER_VALUE_FLAGS = new Set([
+  'actor',
+  'scope',
+  'workspace',
+  'source',
+  'reason',
+  'limit',
+]);
+
+function parseLedgerArgs(args: string[]): {
+  positionals: string[];
+  flags: Record<string, string | boolean>;
+} {
+  const positionals: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--json') {
+      flags.json = true;
+    } else if (arg.startsWith('--')) {
+      const eq = arg.indexOf('=');
+      const name = eq > 0 ? arg.slice(2, eq) : arg.slice(2);
+      if (eq > 0) flags[name] = arg.slice(eq + 1);
+      else if (LEDGER_VALUE_FLAGS.has(name) && args[i + 1] !== undefined) flags[name] = args[++i]!;
+      else flags[name] = true;
+    } else {
+      positionals.push(arg);
+    }
+  }
+  return { positionals, flags };
+}
+
+function ledgerFlag(flags: Record<string, string | boolean>, name: string): string | undefined {
+  const value = flags[name];
+  return typeof value === 'string' ? value : undefined;
+}
+
+function runMemoryLedger(op: string, args: string[]): number {
+  const { positionals, flags } = parseLedgerArgs(args);
+  const asJson = flags.json === true;
+  const emit = (data: unknown, text: string): number => {
+    if (asJson) emitJson(ok(data));
+    else stdout.write(text + '\n');
+    return 0;
+  };
+  const failWith = (message: string, usage = false): number => {
+    if (asJson) emitJson(fail('INVALID_ARGUMENT', message));
+    else stderr.write(message + '\n' + (usage ? HELP + '\n' : ''));
+    return usage ? 2 : 1;
+  };
+  let ledger: MemoryLedger;
+  try {
+    ledger = new MemoryLedger();
+  } catch (error) {
+    return failWith(error instanceof Error ? error.message : String(error));
+  }
+  try {
+    if (op === 'remember') {
+      const key = positionals[0];
+      const text = positionals.slice(1).join(' ');
+      const actor = ledgerFlag(flags, 'actor');
+      if (!key || !text || !actor) {
+        return failWith(
+          'Usage: dirgha memory remember <key> <text...> --actor <who> [--scope user|project] [--workspace <id>] [--source cli|turn|api|import] [--json]',
+          true,
+        );
+      }
+      const { entry, deduplicated } = ledger.remember(key, text, {
+        actor,
+        scope: ledgerFlag(flags, 'scope') as MemoryScope | undefined,
+        workspace: ledgerFlag(flags, 'workspace'),
+        source: ledgerFlag(flags, 'source') as MemorySource | undefined,
+      });
+      return emit(
+        { entry, deduplicated },
+        deduplicated
+          ? `${entry.id} ${entry.key} unchanged (idempotent)`
+          : `${entry.id} remembered ${entry.key} (${entry.scope}${entry.workspace ? `/${entry.workspace}` : ''})`,
+      );
+    }
+    if (op === 'recall') {
+      const limitFlag = ledgerFlag(flags, 'limit');
+      const limit = limitFlag !== undefined ? Number.parseInt(limitFlag, 10) : undefined;
+      if (limitFlag !== undefined && (!Number.isInteger(limit) || limit! < 1)) {
+        return failWith('--limit must be a positive integer');
+      }
+      const results = ledger.recall(positionals.join(' '), {
+        scope: ledgerFlag(flags, 'scope') as MemoryScope | undefined,
+        workspace: ledgerFlag(flags, 'workspace'),
+        actor: ledgerFlag(flags, 'actor'),
+        ...(limit !== undefined ? { limit } : {}),
+      });
+      const text = results.length === 0
+        ? 'No memories match.'
+        : results.map((m) => `${m.id}  ${m.key}  [${m.scope}]  ${m.actor}  ${m.createdAt}\n  ${m.text}`).join('\n');
+      return emit({ results }, text);
+    }
+    if (op === 'forget') {
+      const key = positionals[0];
+      const actor = ledgerFlag(flags, 'actor');
+      const reason = ledgerFlag(flags, 'reason');
+      if (!key || !actor || !reason) {
+        return failWith('Usage: dirgha memory forget <key> --actor <who> --reason <why> [--scope user|project] [--workspace <id>] [--json]', true);
+      }
+      const tombstone = ledger.forget(key, {
+        actor,
+        reason,
+        scope: ledgerFlag(flags, 'scope') as MemoryScope | undefined,
+        workspace: ledgerFlag(flags, 'workspace'),
+      });
+      return emit({ tombstone }, `Tombstoned ${tombstone.key} (seq ${tombstone.seq})`);
+    }
+    if (op === 'verify') {
+      const result = ledger.verify();
+      return asJson
+        ? (emitJson(ok(result)), result.valid ? 0 : 1)
+        : (stdout.write(result.valid ? `Memory ledger valid (${result.records} records, head ${result.head})\n` : `Memory ledger INVALID: ${result.error}\n`), result.valid ? 0 : 1);
+    }
+    return failWith(`Unknown memory command: ${op}`, true);
+  } catch (error) {
+    if (error instanceof MemoryLedgerError) return failWith(error.message);
+    throw error;
+  }
+}
+
 export const memorySubcommand: Subcommand = {
   name: 'memory',
   description: 'Inspect or edit long-term memory',
@@ -177,6 +314,10 @@ export const memorySubcommand: Subcommand = {
 
     if (op === 'project') {
       return runProjectMemory(argv.slice(1), ctx.cwd);
+    }
+
+    if (op === 'remember' || op === 'recall' || op === 'forget' || op === 'verify') {
+      return runMemoryLedger(op, argv.slice(1));
     }
 
     const store = createMemoryStore({ policy });
