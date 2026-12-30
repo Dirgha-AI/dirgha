@@ -65,6 +65,14 @@
 
 ### Added
 
+- **Swarm attempt receipts with offline-verifiable export bundles (swarm increment 1, item E).**
+  `packages/orchestrator/src/dag_ctl/swarm_receipts.py` adds `mint_attempt_receipt`
+  (writes a `dirgha.receipt/v1` receipt bound to a message log digest),
+  `export_bundle` (writes `receipts.jsonl`, `messages.jsonl` without raw bodies, and
+  `manifest.json`) and `verify_export` (offline chain, file-digest, message-log and
+  per-attempt prefix-digest checks that fail closed with `export_verify_failed`).
+  `swarm_cmd_receipt.py` registers `dag swarm export` and `dag swarm verify`.
+
 - **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to
   read tools plus `submit_report` (writes, edits and shell calls are denied by
