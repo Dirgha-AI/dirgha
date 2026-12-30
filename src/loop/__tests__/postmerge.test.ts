@@ -100,8 +100,9 @@ describe('loop post-merge regression intake', () => {
   it('does not throw when a published run has no conclusion', async () => {
     const regression = (await collectRegressions(fakeGh(), dir))[0]!;
     regression.run.conclusion = null;
-    expect(regressionTicketTitle(regression.run)).toContain('post-merge regression');
-    expect(regressionTicketDescription(regression)).toContain(`Revert commit: ${SHA}`);
+    expect(regressionTicketTitle(regression.run)).toContain('post-merge verification incomplete');
+    expect(regressionTicketDescription(regression)).toContain('Complete exact-SHA post-merge CI');
+    expect(regressionTicketDescription(regression)).toContain('Conclusion: not reported');
   });
 
   it('declares cancellation labels in code and repository setup', async () => {
@@ -111,12 +112,86 @@ describe('loop post-merge regression intake', () => {
     }
   });
 
-  it.each(['cancelled', 'failure'])('surfaces log-query errors for %s runs', async (conclusion) => {
-    await expect(collectRegressions(fakeGh(conclusion, {
+  it.each(['cancelled', 'failure'])('preserves log-query diagnostics for %s runs', async (conclusion) => {
+    const [regression] = await collectRegressions(fakeGh(conclusion, {
       exitCode: 1,
       stdout: '',
       stderr: 'gh: HTTP 403: Resource not accessible by integration',
-    }), dir)).rejects.toThrow(/gh run view 123 --log-failed failed \(exit 1\).*HTTP 403/);
+    }), dir);
+    expect(regression?.logError).toContain('HTTP 403');
+    expect(regressionTicketDescription(regression!)).toContain('Log capture warning');
+    expect(regressionTicketDescription(regression!)).toContain('HTTP 403');
+  });
+
+  it.each(['cancelled', 'timed_out', 'startup_failure'])('accepts no failed logs for incomplete %s runs', async (conclusion) => {
+    const [regression] = await collectRegressions(fakeGh(conclusion, {
+      exitCode: 1,
+      stdout: '',
+      stderr: 'gh: no failed jobs were found',
+    }), dir);
+    expect(regression?.logError).toBeUndefined();
+    expect(regressionTicketTitle(regression!.run)).toContain('verification incomplete');
+    expect(regressionTicketDescription(regression!)).toContain('Complete exact-SHA post-merge CI');
+  });
+
+  it('retains other failed runs after a per-run log-query error', async () => {
+    const rows = [123, 124].map((databaseId) => ({
+      databaseId, headSha: databaseId === 123 ? SHA : 'e'.repeat(40),
+      conclusion: 'failure', createdAt: '2026-12-28T09:00:00Z',
+      updatedAt: '2026-12-28T09:20:00Z', workflowName: 'ci-heavy.yml',
+    }));
+    const gh: GhRunner = async (args) => {
+      if (args[0] === 'run' && args[1] === 'list') {
+        return { exitCode: 0, stderr: '', stdout: JSON.stringify(rows) };
+      }
+      if (args[1] === 'view' && args[2] === '123') {
+        return { exitCode: 1, stdout: '', stderr: 'gh: HTTP 403: temporary log-query denial' };
+      }
+      return { exitCode: 0, stdout: '', stderr: 'gh: no failed jobs found' };
+    };
+    const regressions = await collectRegressions(gh, dir);
+    expect(regressions).toHaveLength(2);
+    expect(regressions[0]?.logError).toContain('HTTP 403');
+    expect(regressions[1]?.logTail).toContain('no failed jobs');
+  });
+
+  it('does not suppress a real failure behind a titled incomplete ticket', async () => {
+    const sha = 'f'.repeat(40);
+    const existing = createLocalTicketSource({ cwd: dir });
+    await existing.create({
+      title: `fix(regression): run 42 failed on main @ ${sha}`,
+      description: 'post-merge verification incomplete: this is a legacy title',
+      labels: [DEFAULT_LABELS.postMergeRegression], priority: 1,
+    });
+    const regression = (await collectRegressions(fakeGh(), dir))[0]!;
+    regression.run.headSha = sha;
+    const result = await fileRegressionTickets({ source: existing, regressions: [regression] });
+    expect(result.created).toHaveLength(1);
+    expect(regressionTicketDescription(regression)).toContain(`Revert commit: ${sha}`);
+  });
+
+  it('allows a real failure after an incomplete ticket at the same SHA', async () => {
+    const source = createLocalTicketSource({ cwd: dir });
+    const incomplete = await fileRegressionTickets({
+      source, regressions: await collectRegressions(fakeGh('cancelled'), dir),
+    });
+    expect(incomplete.created).toHaveLength(1);
+    const failure = await fileRegressionTickets({
+      source, regressions: await collectRegressions(fakeGh(), dir),
+    });
+    expect(failure.created).toHaveLength(1);
+    expect(failure.created[0]!.labels).toEqual(expect.arrayContaining([
+      'post-merge-regression', 'revert', 'auto-merge',
+    ]));
+    expect(failure.created[0]!.description).toContain(`Revert commit: ${SHA}`);
+    const repeatedIncomplete = await fileRegressionTickets({
+      source, regressions: await collectRegressions(fakeGh('cancelled'), dir),
+    });
+    expect(repeatedIncomplete.created).toHaveLength(0);
+    const repeatedFailure = await fileRegressionTickets({
+      source, regressions: await collectRegressions(fakeGh(), dir),
+    });
+    expect(repeatedFailure.created).toHaveLength(0);
   });
 
   it('files a P0 ticket once and dedupes by commit SHA', async () => {

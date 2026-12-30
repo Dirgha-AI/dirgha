@@ -24,6 +24,8 @@ export interface HeavyRun {
 export interface PostMergeRegression {
   run: HeavyRun;
   logTail: string;
+  /** A per-run diagnostic; log-query failures must not abort other intake. */
+  logError?: string;
 }
 
 const INCOMPLETE_CONCLUSIONS = new Set(['failure', 'cancelled', 'timed_out', 'startup_failure']);
@@ -72,44 +74,45 @@ export async function collectRegressions(
   for (const run of incomplete) {
     const log = await gh(['run', 'view', String(run.databaseId), '--log-failed'], { cwd });
     const text = (log.stdout || log.stderr || '').trim();
-    const noFailedLogs = isCancelled(run)
-      && /\bno failed jobs (?:were )?found\b/i.test(text);
+    const noFailedLogs = /\bno failed jobs (?:were )?found\b/i.test(text);
+    let logError: string | undefined;
     if (log.exitCode !== 0 && !noFailedLogs) {
-      throw new Error(
-        `gh run view ${run.databaseId} --log-failed failed (exit ${log.exitCode}): ${text || 'no diagnostics returned'}`,
-      );
+      logError = `gh run view ${run.databaseId} --log-failed failed (exit ${log.exitCode}): ${text || 'no diagnostics returned'}`;
     }
-    out.push({ run, logTail: text.slice(-(options.logTailChars ?? 2000)) });
+    out.push({ run, logTail: text.slice(-(options.logTailChars ?? 2000)), ...(logError ? { logError } : {}) });
   }
   return out;
 }
 
-function isCancelled(run: HeavyRun): boolean {
-  return (run.conclusion ?? '').toLowerCase() === 'cancelled';
+function requiresVerification(run: HeavyRun): boolean {
+  return (run.conclusion ?? '').toLowerCase() !== 'failure';
 }
 
 export function regressionTicketTitle(run: HeavyRun): string {
   const workflow = run.workflowName ?? 'ci-heavy';
-  const cancelled = isCancelled(run);
-  return cancelled
+  const incompleteVerification = requiresVerification(run);
+  return incompleteVerification
     ? `P0 post-merge verification incomplete: ${workflow} on ${run.headSha.slice(0, 8)}`
     : `P0 post-merge regression: ${workflow} failed on ${run.headSha.slice(0, 8)}`;
 }
 
 export function regressionTicketDescription(regression: PostMergeRegression): string {
   const { run, logTail } = regression;
-  const cancelled = isCancelled(run);
+  const incompleteVerification = requiresVerification(run);
   return [
-    cancelled
+    incompleteVerification
       ? 'Post-merge heavy verification did not complete for `main`.'
       : 'Post-merge heavy verification failed on `main`.',
     '',
     '- Exact-SHA verification is required before this commit can be called green; later green runs do not establish its result.',
     `- Commit: \`${run.headSha}\``,
     `- Run: ${run.url ?? `id ${run.databaseId}`} (id ${run.databaseId})`,
-    `- Conclusion: ${run.conclusion}`,
+    `- Conclusion: ${run.conclusion ?? 'not reported'}`,
     `- Finished: ${run.updatedAt}`,
     '',
+    ...(regression.logError
+      ? ['## Log capture warning', '', '```text', regression.logError, '```', '']
+      : []),
     '## Log tail',
     '',
     '```text',
@@ -119,8 +122,8 @@ export function regressionTicketDescription(regression: PostMergeRegression): st
     '## Scope',
     '- **',
     '',
-    cancelled ? '## Required verification' : '## Revert',
-    cancelled
+    incompleteVerification ? '## Required verification' : '## Revert',
+    incompleteVerification
       ? `Complete exact-SHA post-merge CI for ${run.headSha} before deciding whether a fix or revert is required.`
       : `Revert commit: ${run.headSha}`,
   ].join('\n');
@@ -129,7 +132,8 @@ export function regressionTicketDescription(regression: PostMergeRegression): st
 export interface FileRegressionsOptions {
   source: TicketSource;
   regressions: readonly PostMergeRegression[];
-  /** Skip filing when an open ticket already mentions the commit SHA. */
+  /** Preserve duplicates within a failure/verification class, but allow a
+   * cancelled commit to file a regression ticket when its rerun fails. */
   dedupe?: boolean;
 }
 
@@ -145,12 +149,20 @@ export async function fileRegressionTickets(options: FileRegressionsOptions): Pr
   const seen = new Set<string>();
   for (const regression of options.regressions) {
     const sha = regression.run.headSha;
-    if (seen.has(sha)) {
-      skipped.push({ sha, reason: 'duplicate in this batch' });
+    const incompleteVerification = requiresVerification(regression.run);
+    const dedupeKey = `${sha}:${incompleteVerification ? 'verification' : 'regression'}`;
+    if (seen.has(dedupeKey)) {
+      skipped.push({ sha, reason: 'duplicate in this batch for this verification class' });
       continue;
     }
-    seen.add(sha);
-    if (existing.some((ticket) => `${ticket.title}\n${ticket.description}`.includes(sha))) {
+    seen.add(dedupeKey);
+    const existingSameClass = existing.some((ticket) => {
+      if (!`${ticket.title}\n${ticket.description}`.includes(sha)) return false;
+      const source = `${ticket.title}\n${ticket.description}`.toLowerCase();
+      const incomplete = source.includes('post-merge verification incomplete:');
+      return incomplete === incompleteVerification;
+    });
+    if (existingSameClass) {
       skipped.push({ sha, reason: 'open ticket already mentions this commit' });
       continue;
     }
@@ -159,7 +171,7 @@ export async function fileRegressionTickets(options: FileRegressionsOptions): Pr
       description: regressionTicketDescription(regression),
       labels: [
         DEFAULT_LABELS.p0,
-        ...(isCancelled(regression.run)
+        ...(incompleteVerification
           ? [
               DEFAULT_LABELS.postMergeVerificationIncomplete,
               DEFAULT_LABELS.exactShaRerun,

@@ -48,10 +48,13 @@ cancelled post-merge CI must not be counted as passing verification.
 The accompanying narrow change makes post-merge regression intake treat
 cancelled heavy runs as incomplete. Its tickets require exact-SHA verification,
 are marked `needs-human`, and do not request a revert or carry `auto-merge`.
-The expected no-failed-logs response for a cancelled run is retained as a
-diagnostic; real log-query failures are reported rather than mistaken for logs.
-SHA-based deduplication is unchanged. The change does not infer a pass from a
-later green commit or turn a historical cancellation green.
+An expected no-failed-logs response for a cancelled run is retained as a
+diagnostic. Real log-query failures retain the run-class description and raise
+an intake warning, rather than being mistaken for logs or aborting collection
+of other runs. Incomplete verification and actual failure findings are
+deduplicated by separate keys, so a cancelled ticket cannot hide a later
+failure at the same SHA. The change does not infer a pass from a later green
+commit or turn a historical cancellation green.
 
 Changing the scheduling of the busy current main branch is deliberately outside
 this verification patch: naive serialization can create an unbounded heavy-CI
