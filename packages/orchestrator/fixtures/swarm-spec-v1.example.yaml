@@ -1,0 +1,51 @@
+schema: dirgha.swarm/v1
+id: swarm-demo
+root_dag_id: root-demo
+adapter: shared-host
+budget: { max_tokens: 100000, max_cost_usd: 0, max_calls: 20, max_messages: 100, max_in_flight: 4 }
+comms:
+  default: deny
+  roles:
+    maker: { can_send_to: [checker, lead], max_sends: 20, max_recipients: 2, max_chars: 2000, max_reads: 50 }
+    checker: { can_send_to: [lead], max_sends: 5, max_recipients: 1, max_chars: 2000, max_reads: 50 }
+    lead: { can_send_to: ["*"], max_sends: 50, max_recipients: 8, max_chars: 4000, max_reads: 200 }
+routes:
+  models:
+    local-fast: { provider: local, model: local-echo, cost_per_1k_tokens_usd: 0, max_in_flight: 2, replicas: 2 }
+    local-review: { provider: local, model: local-review, cost_per_1k_tokens_usd: 0, max_in_flight: 1, replicas: 1 }
+  role_routes:
+    maker: [local-fast]
+    checker: [local-review]
+    lead: [local-fast]
+  allowed_models:
+    maker: [local-echo]
+    checker: [local-review]
+nodes:
+  - id: n01
+    title: write first file
+    role: maker
+    scope: [out/n01.txt]
+    action: { kind: write, path: out/n01.txt, content: "hello\n" }
+    expected_calls: 1
+    expected_tokens: 1000
+  - id: n02
+    title: write second file
+    role: maker
+    depends_on: [n01]
+    scope: [out/n02.txt]
+    action: { kind: write, path: out/n02.txt, content: "world\n" }
+    expected_calls: 1
+    expected_tokens: 1000
+  - id: n03
+    title: check outputs
+    role: checker
+    depends_on: [n01, n02]
+    scope: [out/**]
+    action: { kind: sleep, seconds: 0.1 }
+    notify: { to: lead, body: "n03 done" }
+    expected_calls: 2
+    expected_tokens: 500
+gates:
+  edit: { deny_paths: ["**/.env", "**/.env.*", "**/secrets*", ".git/**"], max_bytes: 1048576, secrets: true }
+  red_green: null
+  review: { family_disjoint: true, max_review_rounds: 2 }
