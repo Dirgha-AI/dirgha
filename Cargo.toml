@@ -14,6 +14,7 @@ members = [
     "crates/dirgha-channel",
     "crates/dirgha-relay",
     "crates/dirgha-run",
+    "crates/dirgha-dbplan",
 ]
 resolver = "2"
 

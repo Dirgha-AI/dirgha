@@ -13,6 +13,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **SQLite migration planner (`dirgha-dbplan`, `dirgha db plan`).** New
+  `crates/dirgha-dbplan` crate runs every migration on an in-memory scratch
+  database, diffs the result against the live schema, and classifies pending
+  statements as `safe`, `caution`, `unknown` or `destructive`. The plan is
+  hashed (target, history, SQL, risks, diff) and `dirgha db plan --approve
+  <hash>` applies pending migrations in one transaction only on a matching
+  hash. `ensure_current` is the startup guard and refuses while a migration is
+  pending, a file was edited after apply, or the schema drifted; `dirgha db
+  check` exposes it with stable JSON codes.
+
 ### Security
 
 - **Patched dependency floors for the open Dependabot alerts.** The pnpm
@@ -101,6 +113,13 @@
   every check lands in `swarm_checks` and the receipt log
   (`migrations/0008_swarm_gates.sql`, `swarm_cmd_gate.py` exposing
   `dag swarm gate edit` and `dag swarm check red-green`).
+- **Swarm attempt receipts with offline-verifiable export bundles (swarm increment 1, item E).**
+  `packages/orchestrator/src/dag_ctl/swarm_receipts.py` adds `mint_attempt_receipt`
+  (writes a `dirgha.receipt/v1` receipt bound to a message log digest),
+  `export_bundle` (writes `receipts.jsonl`, `messages.jsonl` without raw bodies, and
+  `manifest.json`) and `verify_export` (offline chain, file-digest, message-log and
+  per-attempt prefix-digest checks that fail closed with `export_verify_failed`).
+  `swarm_cmd_receipt.py` registers `dag swarm export` and `dag swarm verify`.
 
 - **Swarm message log with atomic send budgets and bounded reads.** The
   `dag swarm msg` subcommands (`init`, `send`, `read`, `digest`) back a new
