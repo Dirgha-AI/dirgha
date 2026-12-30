@@ -130,6 +130,8 @@
   flex-direction: column;
   gap: 4px;
   overflow-y: auto;
+  /* Native focus reveal must clear the scrollport boundary by a whole control. */
+  scroll-padding-block: 32px;
   padding: 12px 8px;
   border-right: 1px solid var(--border-subtle);
   background: color-mix(in srgb, var(--surface-sidebar) 40%, var(--surface-raised));
@@ -201,6 +203,8 @@
 .content {
   min-height: 0;
   overflow-y: auto;
+  /* Native focus reveal must clear the scrollport boundary by a whole control. */
+  scroll-padding-block: 32px;
   padding: 16px 20px;
 }
 

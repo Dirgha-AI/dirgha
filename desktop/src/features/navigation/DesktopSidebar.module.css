@@ -60,11 +60,17 @@
 
 .destinations {
   display: grid;
+  flex: 0 1 auto;
+  /* Preserve the reference-height navigation allocation, including the pinned
+     Settings row (38px), so taller windows give their extra space to Sessions. */
+  max-height: 431px;
   min-height: 0;
   gap: 2px;
   margin: 8px 0 10px;
   padding-bottom: 10px;
   overflow-y: auto;
+  /* Stay clear of fractional flex/scrollport edges after native focus scrolls. */
+  scroll-padding-block: 32px;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 76%, transparent);
@@ -172,6 +178,7 @@
 
 .search input {
   min-width: 0;
+  min-height: 24px;
   border: 0;
   outline: 0;
   background: transparent;
@@ -235,10 +242,14 @@
 }
 
 .projectList {
-  min-height: 0;
   flex: 1;
+  /* One padded open-project state (even wrapped at thin-scrollbar width) or at
+     least two Session rows. */
+  min-height: 96px;
   padding: 0 0 12px;
   overflow-y: auto;
+  /* Reserve two scrollable Session rows when destinations need more height. */
+  scroll-padding-block: 32px;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }

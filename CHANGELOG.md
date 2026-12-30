@@ -1713,6 +1713,14 @@
   `docs/evidence-release-dossier.md`. No legal conformance, certification or
   trusted time is claimed.
 
+- **Desktop keyboard and target-size browser evidence.** The desktop evidence
+  harness drives the real `App` in Chromium through native keyboard input,
+  measures effective target geometry and focus paint, and writes a reproducible
+  report with screenshots. Keyboard fixes cover closed-disclosure focus order,
+  Session-tree roving entry, nested provider-editor scrolling and undersized
+  targets. The evidence is bounded browser observation, not a WCAG conformance
+  certificate.
+
 - **Lab console accessibility capture now produces required raw browser evidence.**
   The root capture workflow builds the local console, repairs its signed fixture
   to use the server's top-level `hmacKey` option, and proves verification through
