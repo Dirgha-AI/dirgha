@@ -15,6 +15,20 @@
   `stop-reason.test.ts` (OpenAI, Anthropic and Gemini finish-reason mapping,
   including unknown and missing inputs).
 
+- **Evidence verifiers: direct contract tests for the 7 untested verification modules (D-EVD-001, 003, 005, 012, 017, 018, 019).**
+  Each `src/evidence/*-verify.ts` module now has its own offline suite
+  importing it directly: `verify-common` (check collector, verification-clock
+  resolution, timestamp parsing, base64url signature decoding, Ed25519
+  sign/verify), `ai-governance-verify`, `ai-incident-verify` (incident and
+  controlled log export), `authority-verify` (attestation, release authority
+  and combined release verification), `incident-verify`, `vulnerability-verify`
+  and `release-verify`. Suites cover the valid fixture, tampered/unsigned
+  refusals, incomplete packs, malformed input errors and the text renderers.
+  Tests: `src/evidence/__tests__/verify-common.test.ts`,
+  `ai-governance-verify.test.ts`, `ai-incident-verify.test.ts`,
+  `authority-verify.test.ts`, `incident-verify.test.ts`,
+  `vulnerability-verify.test.ts`, `release-verify.test.ts`.
+
 - **Control plane: per-plan request, run, concurrency and storage quotas (G-08).**
   A single per-plan limit map (`community`, `pilot`, `team`, `enterprise`;
   unknown plans fall back to community, no tier unlimited) is enforced with
