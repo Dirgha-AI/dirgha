@@ -1003,13 +1003,11 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
         if (notices.length > 0) {
           const noticeMessage: Message = { role: "user", content: notices.join("\n") };
           history.push(noticeMessage);
-          if (cfg.session) {
-            void cfg.session.append({
-              type: "message",
-              ts: runtime.iso(),
-              message: noticeMessage,
-            });
-          }
+          persistMessage({
+            type: "message",
+            ts: runtime.iso(),
+            message: noticeMessage,
+          });
         }
       }
 

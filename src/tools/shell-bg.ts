@@ -67,7 +67,9 @@ function defaultBaseDir(): string {
 }
 
 function safeSegment(value: string): string {
-  return value.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80) || "session";
+  const cleaned = value.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80);
+  if (cleaned.length === 0 || /^\.+$/.test(cleaned)) return "session";
+  return cleaned;
 }
 
 function processGroupAlive(pid: number): boolean {
