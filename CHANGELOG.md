@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
+  `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
+  directly and covers help, JSON and human summaries, `--out` writing,
+  `--dry-run` (without writing), `--include-tests`, secret-path skipping and
+  the fail-closed error path.
 - **PQC: hybrid receipts — Ed25519 + ML-DSA signatures, both must verify.**
   `Receipt::seal_hybrid(body, ed_key, ml_key)` seals a receipt under
   `hybrid-ed25519-ml-dsa-44` or `hybrid-ed25519-ml-dsa-65`: `alg` names the pair
