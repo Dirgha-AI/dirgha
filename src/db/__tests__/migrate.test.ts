@@ -1,41 +1,25 @@
 /**
- * SQLite → PostgreSQL migration core: plan, apply, verify and the psql SQL
- * builders.
+ * SQLite → PostgreSQL migration core: plan, apply and verify.
  *
- * A real SQLite database (better-sqlite3, in memory) is driven against an
- * in-memory target that honours the same `PostgresTarget` contract as
- * `createPsqlTarget`: schema statements + row copies in one transaction, and
- * catalog inspection for verification.
+ * A real SQLite database (better-sqlite3, in memory) is driven against the
+ * in-memory `PostgresTarget` in ./support/memory-target.ts.
  */
 
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
-import {
-  createPsqlTarget,
-  describePostgresUrl,
-  insertStatements,
-  migrateSqliteToPostgres,
-  sequenceStatement,
-  type PostgresCopy,
-  type PostgresForeignKey,
-  type PostgresSequence,
-  type PostgresTarget,
-  type PostgresTargetInfo,
-  type SqliteQueryable,
-} from '../index.js';
+import { migrateSqliteToPostgres, type SqliteQueryable } from '../index.js';
+import { MemoryPostgres } from './support/memory-target.js';
 
 const _require = createRequire(import.meta.url);
+type MemoryDb = SqliteQueryable & {
+  close(): void;
+  exec(sql: string): void;
+  prepare(sql: string): { run(...params: unknown[]): unknown };
+};
+const openMemory = (): MemoryDb => new (_require('better-sqlite3') as new (file: string) => MemoryDb)(':memory:');
 
 function seedSqlite(): { db: SqliteQueryable; close: () => void } {
-  const Database = _require('better-sqlite3') as new (
-    file: string,
-    options?: { readonly?: boolean },
-  ) => SqliteQueryable & {
-    close(): void;
-    exec(sql: string): void;
-    prepare(sql: string): { run(...params: unknown[]): unknown; all(...params: unknown[]): unknown[] };
-  };
-  const db = new Database(':memory:');
+  const db = openMemory();
   db.exec(`
     CREATE TABLE sessions (
       id TEXT PRIMARY KEY,
@@ -96,98 +80,6 @@ function seedSqlite(): { db: SqliteQueryable; close: () => void } {
   return { db, close: () => db.close() };
 }
 
-interface MemoryTable {
-  columns: string[];
-  rows: Array<Record<string, unknown>>;
-  foreignKeys: PostgresForeignKey[];
-}
-
-class MemoryPostgres implements PostgresTarget {
-  readonly tables = new Map<string, MemoryTable>();
-  applyCalls = 0;
-  dropOneRowOf: string | null = null;
-
-  describe(): string {
-    return 'memory://postgres';
-  }
-
-  parseStatement(statement: string): void {
-    const create = /^CREATE TABLE IF NOT EXISTS "((?:[^"]|"")+)" \(([\s\S]*)\);$/.exec(statement.trim());
-    if (create) {
-      const name = create[1].replace(/""/g, '"');
-      const columns: string[] = [];
-      const foreignKeys: PostgresForeignKey[] = [];
-      for (const rawLine of create[2].split(/,\n/)) {
-        const line = rawLine.trim().replace(/,$/, '');
-        const fk = /^CONSTRAINT\s+"((?:[^"]|"")+)"\s+FOREIGN KEY\s*\(([^)]+)\)\s+REFERENCES\s+"((?:[^"]|"")+)"\s*\(([^)]+)\)/i.exec(
-          line,
-        );
-        if (fk) {
-          const cols = fk[2].split(',').map((value) => value.trim().replace(/^"|"$/g, ''));
-          const refCols = fk[4].split(',').map((value) => value.trim().replace(/^"|"$/g, ''));
-          foreignKeys.push({
-            table: name,
-            columns: cols,
-            referencedTable: fk[3].replace(/""/g, '"'),
-            referencedColumns: refCols,
-          });
-          continue;
-        }
-        const column = /^"((?:[^"]|"")+)"\s/.exec(line);
-        if (column) columns.push(column[1].replace(/""/g, '"'));
-      }
-      this.tables.set(name, { columns, rows: [], foreignKeys });
-      return;
-    }
-    if (/^CREATE (UNIQUE )?INDEX /i.test(statement.trim())) return;
-    throw new Error(`memory target cannot apply statement: ${statement.slice(0, 80)}`);
-  }
-
-  async inspect(): Promise<PostgresTargetInfo> {
-    const tables: PostgresTargetInfo['tables'] = {};
-    const foreignKeys: PostgresForeignKey[] = [];
-    for (const [name, table] of this.tables) {
-      tables[name] = { columns: [...table.columns], rowCount: table.rows.length };
-      foreignKeys.push(...table.foreignKeys);
-    }
-    return { tables, foreignKeys };
-  }
-
-  async apply(
-    statements: string[],
-    copies: PostgresCopy[],
-    _sequences: PostgresSequence[],
-  ): Promise<void> {
-    this.applyCalls += 1;
-    for (const statement of statements) this.parseStatement(statement);
-    for (const copy of copies) {
-      const table = this.tables.get(copy.table);
-      if (!table) throw new Error(`no table ${copy.table}`);
-      for (const row of copy.rows) {
-        const record: Record<string, unknown> = {};
-        copy.columns.forEach((column, index) => {
-          record[column] = row[index];
-        });
-        table.rows.push(record);
-      }
-    }
-  }
-
-  async readRows(table: string, columns: string[]): Promise<Array<Record<string, unknown>>> {
-    const target = this.tables.get(table);
-    if (!target) return [];
-    let rows = target.rows;
-    if (this.dropOneRowOf === table && rows.length > 0) rows = rows.slice(0, -1);
-    return rows.map((row) => {
-      const out: Record<string, unknown> = {};
-      for (const column of columns) out[column] = row[column];
-      return out;
-    });
-  }
-
-  async close(): Promise<void> {}
-}
-
 describe('migrateSqliteToPostgres', () => {
   it('dry run reports the diff and writes nothing to the target', async () => {
     const seeded = seedSqlite();
@@ -228,6 +120,27 @@ describe('migrateSqliteToPostgres', () => {
     expect(result.verification?.foreignKeys.source).toBe(3);
     expect(target.tables.get('messages')?.rows).toHaveLength(3);
     expect(String(target.tables.get('messages')?.rows[2].content)).toBe("O'Brien line");
+    expect(target.sequences).toContainEqual({ table: 'messages', column: 'id' });
+    expect(target.sequences).toContainEqual({ table: 'blobs', column: 'id' });
+  });
+
+  it('migrates a reference cycle and a self-reference (foreign keys deferred)', async () => {
+    const db = openMemory();
+    db.exec(`
+      CREATE TABLE a (id TEXT PRIMARY KEY, b_id TEXT REFERENCES b(id));
+      CREATE TABLE b (id TEXT PRIMARY KEY, a_id TEXT REFERENCES a(id));
+      CREATE TABLE tree (id TEXT PRIMARY KEY, parent_id TEXT REFERENCES tree(id));
+    `);
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.prepare('INSERT INTO tree (id, parent_id) VALUES (?, ?)').run('child', 'root');
+    db.prepare('INSERT INTO tree (id, parent_id) VALUES (?, ?)').run('root', null);
+    const target = new MemoryPostgres();
+    const result = await migrateSqliteToPostgres({ db, target });
+    db.close();
+    expect(result.verification?.ok).toBe(true);
+    expect(result.verification?.foreignKeys.source).toBe(3);
+    expect(result.verification?.foreignKeys.target).toBe(3);
+    expect(result.plan.statements.filter((s) => s.startsWith('ALTER TABLE'))).toHaveLength(3);
   });
 
   it('reports a failure when a target row is missing and names the table', async () => {
@@ -243,6 +156,27 @@ describe('migrateSqliteToPostgres', () => {
     expect(messages?.equal).toBe(false);
   });
 
+  it('reports a missing foreign key by name', async () => {
+    const seeded = seedSqlite();
+    const target = new MemoryPostgres();
+    const originalInspect = target.inspect.bind(target);
+    let first = true;
+    target.inspect = async () => {
+      const info = await originalInspect();
+      if (first) {
+        first = false;
+        return info;
+      }
+      return { ...info, foreignKeys: info.foreignKeys.filter((fk) => fk.table !== 'messages') };
+    };
+    const result = await migrateSqliteToPostgres({ db: seeded.db, target });
+    seeded.close();
+
+    expect(result.verification?.ok).toBe(false);
+    expect(result.verification?.foreignKeys.missing).toEqual(['messages(session_id)->sessions(id)']);
+    expect(result.verification?.issues.join('\n')).toContain('messages(session_id)->sessions(id)');
+  });
+
   it('reports a second dry run against an up-to-date target as equal', async () => {
     const seeded = seedSqlite();
     const target = new MemoryPostgres();
@@ -252,38 +186,5 @@ describe('migrateSqliteToPostgres', () => {
     seeded.close();
     expect(second.plan.diff.upToDate).toBe(true);
     expect(second.plan.diff.tables.every((diff) => diff.targetRows === diff.sourceRows)).toBe(true);
-  });
-});
-
-describe('psql target SQL builders', () => {
-  it('quotes literals and batches inserts for psql', () => {
-    const statements = insertStatements(
-      {
-        table: 'messages',
-        columns: ['id', 'content', 'payload'],
-        rows: [
-          [1, "it's fine", Buffer.from('abc')],
-          [2, null, null],
-        ],
-      },
-      1,
-    );
-    expect(statements).toHaveLength(2);
-    expect(statements[0]).toContain("'it''s fine'");
-    expect(statements[0]).toContain("'\\x616263'::bytea");
-    expect(statements[1]).toContain('NULL, NULL');
-    expect(sequenceStatement({ table: 'messages', column: 'id' })).toContain(
-      'pg_get_serial_sequence(\'"messages"\', \'id\')',
-    );
-  });
-
-  it('never prints credentials in the target label', () => {
-    expect(describePostgresUrl('postgres://user:secret@db.example.test:5433/dirgha')).toBe(
-      'db.example.test:5433/dirgha',
-    );
-    expect(describePostgresUrl('postgresql://u:p@localhost/dirgha')).toBe('localhost:5432/dirgha');
-    expect(describePostgresUrl('not a url')).toBe('postgres (unparseable connection string)');
-    const target = createPsqlTarget('postgres://user:secret@localhost:5432/dirgha');
-    expect(target.describe()).toBe('localhost:5432/dirgha');
   });
 });

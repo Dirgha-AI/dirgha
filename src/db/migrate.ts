@@ -14,6 +14,8 @@ import {
   digestRows,
   readSqliteRows,
   readSqliteTables,
+  sqliteAffinity,
+  type PgAffinity,
   type SqliteQueryable,
   type SqliteTable,
 } from './sqlite-schema.js';
@@ -43,6 +45,8 @@ export interface PostgresTargetInfo {
 export interface PostgresCopy {
   table: string;
   columns: string[];
+  /** Column affinities, so the target can encode values for a typed column. */
+  affinities?: PgAffinity[];
   rows: unknown[][];
 }
 
@@ -227,7 +231,9 @@ function verifyMigration(
   const sourceKeys = new Set(tables.flatMap((table) => table.foreignKeys.map(foreignKeyKey)));
   const targetKeys = new Set(targetInfo.foreignKeys.map(foreignKeyKey));
   const missing = [...sourceKeys].filter((key) => !targetKeys.has(key)).sort();
-  if (missing.length > 0) issues.push(`${missing.length} foreign key(s) missing at the target`);
+  if (missing.length > 0) {
+    issues.push(`${missing.length} foreign key(s) missing at the target: ${missing.join('; ')}`);
+  }
 
   return {
     ok: issues.length === 0,
@@ -264,6 +270,7 @@ export async function migrateSqliteToPostgres(options: {
   const copies: PostgresCopy[] = ordered.map((table) => ({
     table: table.name,
     columns: table.columns.map((column) => column.name),
+    affinities: table.columns.map((column) => sqliteAffinity(column.type)),
     rows: (rows.get(table.name) ?? []).map((row) =>
       table.columns.map((column) => row[column.name] ?? null),
     ),

@@ -14,14 +14,15 @@
 ## [Unreleased]
 
 ### Added
-- **SQLite → PostgreSQL migration core (`src/db/migrate.ts`, `src/db/postgres-psql.ts`).**
+- **SQLite → PostgreSQL migration core (`src/db/migrate.ts`).**
   Plan / apply / verify over a `PostgresTarget`: a dry run reports the diff
   (new tables, missing or extra columns, row counts) and the exact DDL without
-  writing; `--apply` runs the schema, batched inserts and identity `setval` in
-  one `psql --single-transaction`; verification checks every table (column
-  set, row count, row-content digest) and every foreign key at the target.
-  The psql target never prints credentials — the label is `host:port/database`.
-  Tests: `src/db/__tests__/migrate.test.ts`.
+  writing; applying runs the schema, row copies (with per-column affinities so
+  the target encodes values for a typed column) and identity sequences;
+  verification checks every table (column set, row count, row-content digest)
+  and every foreign key at the target, naming the table or key that differs.
+  Tests: `src/db/__tests__/migrate.test.ts` with the in-memory target in
+  `src/db/__tests__/support/memory-target.ts`.
 - **SQLite → PostgreSQL migration planner (`src/db/sqlite-schema.ts`, `src/db/postgres-plan.ts`).**
   Reads a SQLite store's tables, columns, primary keys (in key order),
   foreign keys, indexes and row counts — skipping `sqlite_*` housekeeping and

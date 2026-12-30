@@ -47,10 +47,3 @@ export {
   type TableDiff,
   type TableVerification,
 } from './migrate.js';
-export {
-  createPsqlTarget,
-  describePostgresUrl,
-  insertStatements,
-  sequenceStatement,
-  type PsqlTargetOptions,
-} from './postgres-psql.js';
