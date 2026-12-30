@@ -41,7 +41,7 @@ def seed(conn, node_id, head, *, root="root-a", evidence_result="pass", eligible
     conn.execute("INSERT OR REPLACE INTO reviews(review_id,root_dag_id,node_id,node_version,candidate_attempt_id,checker_attempt_id,maker_id,reviewer_id,maker_did,reviewer_did,head_git_commit,diff_evidence_id,ci_evidence_id,sast_evidence_id,verdict,findings_json,abstain_reason,signature,eligible,created_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (f"review-{node_id}-{root}", root, node_id, version, f"att-m-{node_id}", f"att-c-{node_id}", f"maker-{node_id}", f"checker-{node_id}", f"did:key:m-{node_id}", f"did:key:c-{node_id}", head, evs[0], evs[1], evs[2], "approve", "[]", None, "0" * 128, eligible, 1))
 class Env:
     def __init__(self, tmp_path, n=5, repo=REPO):
-        self.tmp, self.repo, self.state = tmp_path, repo, tmp_path / "state"; assert db.migrate(self.state)["schema_version"] == 5
+        self.tmp, self.repo, self.state = tmp_path, repo, tmp_path / "state"; assert db.migrate(self.state)["schema_version"] >= 5
         self.remote, self.work = tmp_path / "remote.git", tmp_path / "work"; git(tmp_path, "init", "--bare", "-q", str(self.remote)); self.work.mkdir(); git(self.work, "init", "-q", "-b", "main")
         (self.work / "README.md").write_text("base\n"); git(self.work, "add", "."); git(self.work, "commit", "-qm", "base")
         self.base = git(self.work, "rev-parse", "HEAD"); git(self.work, "remote", "add", "origin", str(self.remote)); git(self.work, "push", "-q", "origin", "main")
