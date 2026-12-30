@@ -373,3 +373,166 @@ def test_raw_import_cannot_interleave_initial_claim(state, conn, monkeypatch):
     expect("artifact_not_found", artifact_store.get_manifest, conn, "run/output")
     assert not artifact_store.list_versions(conn, "run/output")
     artifact_store.abort_upload(conn, uid, state)
+
+
+def test_claimed_raw_object_can_be_recovered_after_idle_reclaim(state, conn, monkeypatch):
+    """A final-manifest crash must not permanently reserve a content digest."""
+    data = b"claimed-object-needs-fresh-multipart-recovery"
+    upload = start(conn, state, data)
+    uid = upload["upload_id"]
+    for offset in range(0, len(data), 8):
+        part = data[offset:offset + 8]
+        artifact_store.upload_part(conn, state, uid, offset // 8, io.BytesIO(part), digest(part))
+
+    def crash_after_raw_commit(*args):
+        raise RuntimeError("injected crash after verified raw-object creation")
+
+    monkeypatch.setattr(cas, "verify_artifact", crash_after_raw_commit)
+    with pytest.raises(RuntimeError, match="injected crash"):
+        artifact_store.complete_upload(conn, state, uid)
+    orphan = conn.execute("SELECT * FROM artifact_uploads WHERE upload_id=?", (uid,)).fetchone()
+    assert orphan["prepared_sha256"] == digest(data) and orphan["status"] == "uploading"
+    expect("artifact_not_found", artifact_store.get_manifest, conn, "run/output")
+    artifact_store.reap_uploads(conn, state, idle_before_ms=2**63 - 1)
+    assert artifact_store.resume_upload(conn, uid)["status"] == "aborted"
+    assert not artifact_store._spool_path(state, uid).exists()
+    monkeypatch.undo()
+
+    # A retained claim cannot be used to change the artifact's classification.
+    mismatched = start(conn, state, data, content_class="secret")
+    for offset in range(0, len(data), 8):
+        part = data[offset:offset + 8]
+        artifact_store.upload_part(conn, state, mismatched["upload_id"], offset // 8,
+                                   io.BytesIO(part), digest(part))
+    expect("retention_conflict", artifact_store.complete_upload, conn, state, mismatched["upload_id"])
+    artifact_store.abort_upload(conn, mismatched["upload_id"], state)
+
+    # This is not a generic CAS import: only the retained, exactly matching
+    # publication claim may authorize recovery. Its missing spool is rebuilt
+    # through ordinary bounded, digest-verified multipart retransmission.
+    retry = start(conn, state, data)
+    for offset in range(0, len(data), 8):
+        part = data[offset:offset + 8]
+        artifact_store.upload_part(conn, state, retry["upload_id"], offset // 8, io.BytesIO(part), digest(part))
+    manifest = artifact_store.complete_upload(conn, state, retry["upload_id"])
+    assert manifest["sha256"] == digest(data)
+    assert b"".join(cas.iter_artifact(conn, state, manifest["sha256"])) == data
+    assert len(artifact_store.list_versions(conn, "run/output")) == 1
+    assert conn.execute("SELECT COUNT(*) FROM artifact_objects").fetchone()[0] == 1
+
+
+def test_admission_does_not_rescan_history_and_lock_files_are_bounded(state, conn, monkeypatch):
+    cleanup = []
+    monkeypatch.setattr(artifact_store, "_reap_terminal", lambda *args, **kwargs: cleanup.append(args))
+    upload = start(conn, state, b"bounded-admission-cost")
+    assert cleanup == []
+    locks = {artifact_store._lock_path(state, f"historical-upload-{index}") for index in range(4096)}
+    assert len(locks) <= artifact_store.LOCK_SLOTS
+    assert {path.parent for path in locks} == {state / "cas" / "upload-locks"}
+    artifact_store.abort_upload(conn, upload["upload_id"], state)
+    assert len(cleanup) == 1 and cleanup[0][2] == upload["upload_id"]
+
+
+def test_raw_creator_not_preparation_order_controls_recovery(state, conn, monkeypatch):
+    """A claim that failed before CAS must not veto the actual raw creator."""
+    data = b"creator-order-differs-from-claim-order"
+    attempts = []
+    for artifact, retention in (("run/first-claim", "mission-evidence"), ("run/raw-creator", "temporary")):
+        upload = start(conn, state, data, artifact=artifact, retention_class=retention)
+        for offset in range(0, len(data), 8):
+            part = data[offset:offset + 8]
+            artifact_store.upload_part(conn, state, upload["upload_id"], offset // 8,
+                                       io.BytesIO(part), digest(part))
+        attempts.append(upload["upload_id"])
+    first, creator = attempts
+    real_put = cas.put_stream
+    monkeypatch.setattr(cas, "put_stream", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("before raw commit")))
+    with pytest.raises(RuntimeError, match="before raw commit"):
+        artifact_store.complete_upload(conn, state, first)
+    monkeypatch.setattr(cas, "put_stream", real_put)
+    monkeypatch.setattr(cas, "verify_artifact", lambda *args: (_ for _ in ()).throw(DagError("artifact_missing", "after raw commit")))
+    expect("artifact_missing", artifact_store.complete_upload, conn, state, creator)
+    assert conn.execute("SELECT upload_id FROM artifact_object_origins WHERE sha256=?",
+                        (digest(data),)).fetchone()[0] == creator
+    monkeypatch.undo()
+    assert artifact_store.complete_upload(conn, state, creator)["artifact_id"] == "run/raw-creator"
+    expect("retention_conflict", artifact_store.complete_upload, conn, state, first)
+    expect("artifact_not_found", artifact_store.get_manifest, conn, "run/first-claim")
+
+
+def test_reaper_rechecks_activity_without_deleting_a_fresh_spool(state, conn, monkeypatch):
+    data = b"fresh-upload-survives-reaper"
+    uid = start(conn, state, data)["upload_id"]
+    part = data[:8]
+    artifact_store.upload_part(conn, state, uid, 0, io.BytesIO(part), digest(part))
+    conn.execute("UPDATE artifact_uploads SET updated_at_ms=0 WHERE upload_id=?", (uid,))
+    conn.commit()
+    real_write_tx = artifact_store.write_tx
+    @contextmanager
+    def fresh_activity(tx):
+        # A part committed after candidate selection but before the idle abort.
+        conn.execute("UPDATE artifact_uploads SET updated_at_ms=2 WHERE upload_id=?", (uid,))
+        conn.commit()
+        with real_write_tx(tx):
+            yield tx
+    monkeypatch.setattr(artifact_store, "write_tx", fresh_activity)
+    assert artifact_store.reap_uploads(conn, state, idle_before_ms=1)["count"] == 0
+    resumed = artifact_store.resume_upload(conn, uid)
+    assert resumed["status"] == "uploading" and resumed["received_bytes"] == 8
+    assert artifact_store._part_path(state, uid, 0).read_bytes() == part
+
+
+def test_terminal_cleanup_journal_survives_reaper_filesystem_failure(state, conn, monkeypatch):
+    data = b"retry-terminal-cleanup"
+    uid = start(conn, state, data)["upload_id"]
+    part = data[:8]
+    artifact_store.upload_part(conn, state, uid, 0, io.BytesIO(part), digest(part))
+    conn.execute("UPDATE artifact_uploads SET updated_at_ms=0 WHERE upload_id=?", (uid,))
+    conn.commit()
+    real_reap = artifact_store._reap_terminal
+    monkeypatch.setattr(artifact_store, "_reap_terminal",
+                        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("filesystem still unavailable")))
+    assert artifact_store.reap_uploads(conn, state, idle_before_ms=1)["abandoned"] == [uid]
+    assert artifact_store.resume_upload(conn, uid)["status"] == "aborted"
+    assert conn.execute("SELECT 1 FROM artifact_upload_cleanup WHERE upload_id=?", (uid,)).fetchone()
+    assert artifact_store._spool_path(state, uid).exists()
+    monkeypatch.setattr(artifact_store, "_reap_terminal", real_reap)
+    assert artifact_store.reap_uploads(conn, state, idle_before_ms=1)["count"] == 0
+    assert not artifact_store._spool_path(state, uid).exists()
+    assert conn.execute("SELECT 1 FROM artifact_upload_cleanup WHERE upload_id=?", (uid,)).fetchone() is None
+
+
+def test_activity_after_reaper_selection_is_not_reported_abandoned(state, conn, monkeypatch):
+    data = b"writer-finishes-before-idle-reaper-acquires-lock"
+    uid = start(conn, state, data, chunk_size=len(data))["upload_id"]
+    conn.execute("UPDATE artifact_uploads SET updated_at_ms=1 WHERE upload_id=?", (uid,))
+    original = artifact_store._locked
+    refreshed = threading.Event()
+    worker_done = threading.Event()
+
+    @contextmanager
+    def wait_for_fresh_activity(connection, directory, upload_id):
+        with original(connection, directory, upload_id):
+            if threading.current_thread() is threading.main_thread():
+                assert refreshed.wait(60)
+            yield
+    monkeypatch.setattr(artifact_store, "_locked", wait_for_fresh_activity)
+
+    def append():
+        connection = db.open_db(state)
+        try:
+            artifact_store.upload_part(connection, state, uid, 0, io.BytesIO(data), digest(data))
+            refreshed.set()
+        finally:
+            worker_done.set()
+            connection.close()
+
+    worker = threading.Thread(target=append)
+    worker.start()
+    try:
+        assert artifact_store.reap_uploads(conn, state, idle_before_ms=10) == {"abandoned": [], "count": 0}
+    finally:
+        worker.join(60)
+        assert worker_done.is_set()
+    assert artifact_store.resume_upload(conn, uid)["status"] == "uploading"
+    assert (state / "cas" / "multipart" / uid / f"{0:012d}.part").read_bytes() == data

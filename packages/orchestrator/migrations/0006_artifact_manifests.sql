@@ -20,6 +20,13 @@ CREATE TABLE artifact_uploads (
     CHECK((status = 'complete') = (completed_sha256 IS NOT NULL))
 );
 CREATE INDEX artifact_upload_backpressure ON artifact_uploads(status,expected_size);
+CREATE TABLE artifact_object_origins (
+    sha256 TEXT PRIMARY KEY REFERENCES artifact_objects(sha256) ON DELETE RESTRICT,
+    upload_id TEXT NOT NULL UNIQUE REFERENCES artifact_uploads(upload_id) ON DELETE RESTRICT
+);
+CREATE TABLE artifact_upload_cleanup (
+    upload_id TEXT PRIMARY KEY REFERENCES artifact_uploads(upload_id) ON DELETE RESTRICT
+);
 CREATE TABLE artifact_upload_parts (
     upload_id TEXT NOT NULL REFERENCES artifact_uploads(upload_id) ON DELETE RESTRICT,
     ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
@@ -42,6 +49,8 @@ CREATE TRIGGER artifact_upload_parts_no_update BEFORE UPDATE ON artifact_upload_
 CREATE TRIGGER artifact_upload_parts_no_delete BEFORE DELETE ON artifact_upload_parts BEGIN SELECT RAISE(ABORT, 'upload part history is retained'); END;
 CREATE TRIGGER artifact_versions_no_update BEFORE UPDATE ON artifact_versions BEGIN SELECT RAISE(ABORT, 'artifact manifest is immutable'); END;
 CREATE TRIGGER artifact_versions_no_delete BEFORE DELETE ON artifact_versions BEGIN SELECT RAISE(ABORT, 'artifact manifest is retained'); END;
+CREATE TRIGGER artifact_object_origin_no_update BEFORE UPDATE ON artifact_object_origins BEGIN SELECT RAISE(ABORT, 'multipart object origin is immutable'); END;
+CREATE TRIGGER artifact_object_origin_no_delete BEFORE DELETE ON artifact_object_origins BEGIN SELECT RAISE(ABORT, 'multipart object origin is retained'); END;
 CREATE TRIGGER artifact_objects_no_update BEFORE UPDATE ON artifact_objects BEGIN SELECT RAISE(ABORT, 'artifact object metadata is immutable'); END;
 CREATE TRIGGER artifact_objects_no_delete BEFORE DELETE ON artifact_objects BEGIN SELECT RAISE(ABORT, 'artifact object is retained'); END;
 CREATE TRIGGER artifact_chunks_no_update BEFORE UPDATE ON artifact_chunks BEGIN SELECT RAISE(ABORT, 'artifact chunk manifest is immutable'); END;

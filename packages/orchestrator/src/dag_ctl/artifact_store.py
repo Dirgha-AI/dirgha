@@ -24,6 +24,7 @@ MANIFEST_VALIDATOR = Draft202012Validator(MANIFEST_SCHEMA)
 MAX_MANIFEST_PARTS = 4096
 MAX_ACTIVE_UPLOADS = 32
 MAX_PENDING_BYTES = 256 * 1024 * 1024
+LOCK_SLOTS = 256
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 CONTENT_CLASSES = {"public", "private", "secret"}
 
@@ -88,13 +89,19 @@ def _sync_directory(path):
     cas._sync_directory(path)
 
 
+def _lock_path(state_dir, upload_id):
+    """Bounded striped locks: collisions serialize safely without per-ID files."""
+    slot = hashlib.sha256(_identifier(upload_id, "upload_id").encode("utf-8")).digest()[0]
+    return Path(state_dir) / "cas" / "upload-locks" / f"{slot:02x}.lock"
+
+
 @contextmanager
 def _locked(conn, state_dir, upload_id):
     """Serialize completion, cancellation and reaping per upload, across processes."""
     _upload(conn, upload_id)
-    directory = Path(state_dir) / "cas" / "upload-locks"
-    cas._durable_mkdir(directory)
-    lock = os.open(directory / (_identifier(upload_id, "upload_id") + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    path = _lock_path(state_dir, upload_id)
+    cas._durable_mkdir(path.parent)
+    lock = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
@@ -127,16 +134,18 @@ def _spool_path(state_dir, upload_id):
     return Path(state_dir) / "cas" / "multipart" / upload_id
 
 
-def _reap_terminal(conn, state_dir, only=None, locked=False):
-    """Reclaim only task-owned terminal spools after their last writer finishes."""
-    rows = conn.execute("SELECT upload_id FROM artifact_uploads WHERE status<>'uploading'" + (" AND upload_id=?" if only else ""),
-                        (only,) if only else ()).fetchall()
-    for row in rows:
-        if only or locked:
-            _reap_one(state_dir, row["upload_id"])
-        else:
-            with _locked(conn, state_dir, row["upload_id"]):
-                _reap_one(state_dir, row["upload_id"])
+def _reap_terminal(conn, state_dir, upload_id, locked=False):
+    """Clear a terminal upload's durable cleanup journal after spool removal."""
+    row = _upload(conn, upload_id)
+    if row["status"] == "uploading":
+        return False
+    if not locked:
+        with _locked(conn, state_dir, upload_id):
+            return _reap_terminal(conn, state_dir, upload_id, True)
+    _reap_one(state_dir, upload_id)
+    with write_tx(conn):
+        conn.execute("DELETE FROM artifact_upload_cleanup WHERE upload_id=?", (upload_id,))
+    return True
 
 
 def _reap_one(state_dir, upload_id):
@@ -144,7 +153,8 @@ def _reap_one(state_dir, upload_id):
     try:
         shutil.rmtree(path)
     except FileNotFoundError:
-        return
+        pass
+    # A crash may remove the spool before its parent-directory entry is durable.
     _sync_directory(path.parent)
 
 
@@ -231,7 +241,6 @@ def start_upload(conn, state_dir, *, artifact_id, expected_sha256, expected_size
         _integer(retain_until_ms, "retain_until_ms", 1)
     _integer(max_active_uploads, "max_active_uploads", 1)
     _integer(max_pending_bytes, "max_pending_bytes", 1)
-    _reap_terminal(conn, state_dir)
     upload_id = uuid.uuid4().hex
     with write_tx(conn):
         active, pending = conn.execute(
@@ -358,6 +367,11 @@ def _manifest(row, stored, version, created_at_ms):
     return body
 
 
+def _claim_policy(row):
+    return (row["artifact_id"], row["retention_class"], row["retain_until_ms"],
+            int(row["legal_hold"]), row["content_class"], row["content_type"], row["uploader_did"])
+
+
 def _dedup_compatible(conn, upload, sha256):
     """Reject mixed confidentiality and ambiguous imported-object policies."""
     raw = conn.execute("SELECT * FROM artifact_objects WHERE sha256=?", (sha256,)).fetchone()
@@ -379,29 +393,30 @@ def _dedup_compatible(conn, upload, sha256):
             if actual != expected:
                 fail("retention_conflict", "deduplication cannot change immutable object policy or classification")
         return
-    # A stranded raw object has no export classification. Only the multipart
-    # upload that durably claimed publication may recover it; raw imports alone
-    # cannot establish a public or less-restrictive policy.
-    if upload["prepared_sha256"] != sha256:
-        fail("retention_conflict", "unversioned object has no matching multipart publication claim")
+    # The raw object and typed creator claim commit together in put_stream.
+    # Competing preparation order never relabels another upload's raw object.
+    origin = conn.execute(
+        "SELECT u.* FROM artifact_object_origins o JOIN artifact_uploads u ON u.upload_id=o.upload_id WHERE o.sha256=?",
+        (sha256,),
+    ).fetchone()
+    if origin is None or _claim_policy(origin) != _claim_policy(upload):
+        fail("retention_conflict", "raw object has no matching multipart creator claim")
 
 
 def complete_upload(conn, state_dir, upload_id):
-    # Hold the per-upload lock through cleanup if possible. Cleanup happens
-    # after durable publication and never turns a committed version into an
-    # upload failure; explicit/admission-time reaping retries a deferred spool.
+    # Both fresh publication and an already-complete retry reclaim deferred spools.
     with _locked(conn, state_dir, upload_id):
         manifest = _complete_upload_locked(conn, state_dir, upload_id)
         _safe_reap_terminal(conn, state_dir, upload_id, locked=True)
-    return manifest
+        return manifest
 
 
-def _safe_reap_terminal(conn, state_dir, only=None, locked=False):
+def _safe_reap_terminal(conn, state_dir, upload_id, locked=False):
     try:
-        _reap_terminal(conn, state_dir, only, locked)
+        _reap_terminal(conn, state_dir, upload_id, locked)
     except OSError as exc:
         logging.getLogger(__name__).warning("deferred multipart cleanup: %s", exc)
-    return resume_upload(conn, only) if only is not None else None
+    return resume_upload(conn, upload_id)
 
 
 def _complete_upload_locked(conn, state_dir, upload_id):
@@ -433,6 +448,7 @@ def _complete_upload_locked(conn, state_dir, upload_id):
         conn, state_dir, _Parts(paths), expected_sha256=row["expected_sha256"],
         expected_size=row["expected_size"], content_type=row["content_type"],
         retention_class=row["retention_class"], uploader_did=row["uploader_did"], chunk_size=row["chunk_size"],
+        origin_upload_id=upload_id,
     )
     cas.verify_artifact(conn, state_dir, stored["sha256"])
     with write_tx(conn):
@@ -458,49 +474,55 @@ def _complete_upload_locked(conn, state_dir, upload_id):
             "UPDATE artifact_uploads SET status='complete',completed_version=?,completed_sha256=?,updated_at_ms=? WHERE upload_id=?",
             (version, stored["sha256"], created, upload_id),
         )
-    _safe_reap_terminal(conn, state_dir, upload_id, locked=True)
+        # The cleanup journal survives a crash after the version's commit.
+        conn.execute("INSERT INTO artifact_upload_cleanup(upload_id) VALUES (?)", (upload_id,))
     return body
 
 
-def abort_upload(conn, upload_id, state_dir):
-    """Abort only after in-flight publication/appends finish; retain history."""
-    _upload(conn, upload_id)
+def abort_upload(conn, upload_id, state_dir, *, idle_before_ms=None):
+    """Abort under lock, rechecking freshness and retaining cleanup retries."""
+    if idle_before_ms is not None:
+        _integer(idle_before_ms, "idle_before_ms")
+        row = _upload(conn, upload_id)
+        if row["status"] != "uploading" or row["updated_at_ms"] > idle_before_ms:
+            return None
     with _locked(conn, state_dir, upload_id):
         row = _upload(conn, upload_id)
+        if row["status"] == "uploading" and idle_before_ms is not None and row["updated_at_ms"] > idle_before_ms:
+            return None
         if row["status"] == "uploading":
-            with write_tx(conn):
-                conn.execute("UPDATE artifact_uploads SET status='aborted',updated_at_ms=? WHERE upload_id=?",
-                             (now_ms(conn), upload_id))
-        _reap_terminal(conn, state_dir, upload_id, locked=True)
-    return resume_upload(conn, upload_id)
-
-
-def reap_uploads(conn, state_dir, *, idle_before_ms):
-    """Explicitly expire idle sessions under their locks, then reclaim spools.
-
-    Publication keeps the lock across read-back and the manifest commit, so a
-    reaper cannot turn an uploading row into an aborted, already-published one.
-    """
-    _integer(idle_before_ms, "idle_before_ms")
-    rows = conn.execute(
-        "SELECT upload_id FROM artifact_uploads WHERE status='uploading' AND updated_at_ms<=?",
-        (idle_before_ms,),
-    ).fetchall()
-    expired = []
-    for item in rows:
-        upload_id = item["upload_id"]
-        with _locked(conn, state_dir, upload_id):
-            # Activity between selection and lock acquisition must survive.
             with write_tx(conn):
                 changed = conn.execute(
                     "UPDATE artifact_uploads SET status='aborted',updated_at_ms=? "
                     "WHERE upload_id=? AND status='uploading' AND updated_at_ms<=?",
-                    (now_ms(conn), upload_id, idle_before_ms),
+                    (now_ms(conn), upload_id, idle_before_ms if idle_before_ms is not None else row["updated_at_ms"]),
                 ).rowcount
-            if changed:
-                expired.append(upload_id)
-            _reap_terminal(conn, state_dir, upload_id, locked=True)
-    return {"abandoned": expired, "count": len(expired)}
+                if changed:
+                    conn.execute("INSERT INTO artifact_upload_cleanup(upload_id) VALUES (?)", (upload_id,))
+            if not changed:
+                return None
+        _safe_reap_terminal(conn, state_dir, upload_id, locked=True)
+    row = _upload(conn, upload_id)
+    return resume_upload(conn, upload_id) if row["status"] != "uploading" else None
+
+
+def reap_uploads(conn, state_dir, *, idle_before_ms):
+    """Retry bounded terminal cleanup work and expire genuinely idle sessions."""
+    _integer(idle_before_ms, "idle_before_ms")
+    # The journal contains pending filesystem work, not retained upload history.
+    pending = conn.execute(
+        "SELECT upload_id FROM artifact_upload_cleanup ORDER BY upload_id LIMIT 64"
+    ).fetchall()
+    for item in pending:
+        _safe_reap_terminal(conn, state_dir, item["upload_id"])
+    rows = conn.execute(
+        "SELECT upload_id FROM artifact_uploads WHERE status='uploading' AND updated_at_ms<=?",
+        (idle_before_ms,),
+    ).fetchall()
+    expired = [upload_id for item in rows
+               if (upload_id := abort_upload(conn, item["upload_id"], state_dir,
+                                             idle_before_ms=idle_before_ms)) is not None]
+    return {"abandoned": [item["upload_id"] for item in expired], "count": len(expired)}
 
 
 def _checked_manifest(body):
