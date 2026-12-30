@@ -53,6 +53,8 @@ pub const PR_REVIEW_RECEIPT_SCHEMA: &str = "dirgha.pr.review-receipt/v1";
 pub const PR_MERGE_DECISION_SCHEMA: &str = "dirgha.pr.merge-decision/v1";
 /// `src/pr/receipt.ts` — PR_DOSSIER_SCHEMA.
 pub const PR_DOSSIER_SCHEMA: &str = "dirgha.pr.dossier/v1";
+/// `src/db/receipt.ts` — DB_MIGRATION_SCHEMA.
+pub const DB_MIGRATION_SCHEMA: &str = "dirgha.db.migration/v1";
 
 /// Kind used for the signed `dirgha.guard.decision-log.head.v1` pin file.
 pub const GUARD_DECISION_LOG_HEAD_KIND: &str = "guard.decision-log.head";
@@ -174,6 +176,10 @@ fn pr_merge_decision(payload: &Map<String, Value>) -> bool {
 
 fn pr_dossier(payload: &Map<String, Value>) -> bool {
     string_is(payload, "schema", PR_DOSSIER_SCHEMA)
+}
+
+fn db_migration(payload: &Map<String, Value>) -> bool {
+    string_is(payload, "schema", DB_MIGRATION_SCHEMA)
 }
 
 fn verify_attempt(payload: &Map<String, Value>) -> bool {
@@ -448,6 +454,13 @@ static KIND_SPECS: &[ReceiptKindSpec] = &[
         counts: &[("evidence_count", "evidence")],
     },
     ReceiptKindSpec {
+        kind: "db.migration",
+        title: "Store migration (sqlite→postgres)",
+        matches: Some(db_migration),
+        pick_fields: &["migration", "dry_run", "diff", "verification"],
+        counts: &[],
+    },
+    ReceiptKindSpec {
         kind: "inference.generation",
         title: "Inference generation receipt",
         matches: Some(inference_generation),
@@ -562,6 +575,7 @@ mod tests {
                 "pr.review",
                 "pr.merge.decision",
                 "pr.dossier",
+                "db.migration",
                 "inference.generation",
                 "guard.decision-log.head",
                 "decision",
@@ -631,6 +645,7 @@ mod tests {
             ("pr.review", json!({"schema": PR_REVIEW_RECEIPT_SCHEMA})),
             ("pr.merge.decision", json!({"schema": PR_MERGE_DECISION_SCHEMA})),
             ("pr.dossier", json!({"schema": PR_DOSSIER_SCHEMA})),
+            ("db.migration", json!({"schema": DB_MIGRATION_SCHEMA})),
             (
                 "inference.generation",
                 json!({"schema": INFERENCE_RECEIPT_SCHEMA}),
@@ -663,6 +678,7 @@ mod tests {
             "pr.review",
             "pr.merge.decision",
             "pr.dossier",
+            "db.migration",
             "inference.generation",
         ] {
             assert_eq!(

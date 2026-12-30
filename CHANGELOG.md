@@ -14,6 +14,13 @@
 ## [Unreleased]
 
 ### Added
+- **Signed receipt for store migrations (`db.migration`, `dirgha.db.migration/v1`).**
+  `src/db/receipt.ts` builds, signs and verifies a `dirgha.receipt/v1` of kind
+  `db.migration` binding the source fingerprint, the safe target label, the
+  diff summary and the verification verdict; a non-dry-run receipt cannot
+  claim `verification.ok` unless verification passed. Registered in the
+  TypeScript and Rust receipt kind registries with a kind-binding conformance
+  vector. Tests: `src/db/__tests__/receipt.test.ts`.
 - **SQLite → PostgreSQL migration core (`src/db/migrate.ts`, `src/db/postgres-psql.ts`).**
   Plan / apply / verify over a `PostgresTarget`: a dry run reports the diff
   (new tables, missing or extra columns, row counts) and the exact DDL without

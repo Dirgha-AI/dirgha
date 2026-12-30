@@ -398,6 +398,47 @@
       "nonce": "00112233445566778899aabbccddeeff",
       "signature": "jKSPOiS3TCbCZRcBF6M1QWozDQzE4K6zPCoIkphbtbI43I9fQWHU9eTHOPRSyJKNJ1s8NXNh3X7q1I8lzqYHAg=="
     },
+    "db_migration": {
+      "schema": "dirgha.receipt/v1",
+      "kind": "db.migration",
+      "key_id": "contextdesk-2026-01",
+      "algorithm": "Ed25519",
+      "payload": {
+        "schema": "dirgha.db.migration/v1",
+        "migration": "sqlite_to_postgres",
+        "source": {
+          "tables": 1,
+          "rows": 2,
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "target": {
+          "label": "localhost:5432/dirgha",
+          "tables": 1,
+          "rows": 2
+        },
+        "dry_run": false,
+        "diff": {
+          "tables": 1,
+          "up_to_date": false,
+          "changes": 1
+        },
+        "verification": {
+          "ok": true,
+          "tables": 1,
+          "rows": 2,
+          "digests_equal": true,
+          "foreign_keys": {
+            "source": 0,
+            "target": 0,
+            "ok": true
+          }
+        }
+      },
+      "payload_sha256": "f5c172ebeebc744ee2c51df683cc2b73669ac47d166a4ffbd4c75ac5e70e1ab7",
+      "issued_at": "2026-12-22T00:00:00Z",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "signature": "jWVlWT9niL93o5Kqei6zCtnnnKuXSlwBy27/k26QlX1ZkwmsscuQdkewQI+Lb5RdskO2psAtsxs4ZHj4nZEfDA=="
+    },
     "guard_decision_log_head": {
       "schema": "dirgha.receipt/v1",
       "kind": "guard.decision-log.head",
@@ -602,6 +643,12 @@
       "ok": true,
       "reason": "ok",
       "kind": "inference.generation",
+      "kind_known": true
+    },
+    "db_migration": {
+      "ok": true,
+      "reason": "ok",
+      "kind": "db.migration",
       "kind_known": true
     },
     "guard_decision_log_head": {

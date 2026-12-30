@@ -53,3 +53,12 @@ export {
   sequenceStatement,
   type PsqlTargetOptions,
 } from './postgres-psql.js';
+export {
+  DB_MIGRATION_KIND,
+  DB_MIGRATION_SCHEMA,
+  buildDbMigrationReceiptPayload,
+  signDbMigrationReceipt,
+  verifyDbMigrationReceipt,
+  type DbMigrationReceiptInput,
+  type DbMigrationReceiptPayload,
+} from './receipt.js';
