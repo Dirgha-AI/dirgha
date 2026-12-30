@@ -369,6 +369,21 @@ const VALUE_FLAGS = new Set<string>([
   "board",
   "worker",
   "workflow",
+  // dirgha kiln: recipe/offer/harness inputs, licence record and live trainer.
+  "recipe",
+  "offer",
+  "partner-id",
+  "partner-public-key",
+  "harness-run",
+  "price-ceiling",
+  "licences",
+  "output-dir",
+  "trainer-script",
+  "receipt-out",
+  "provider-id",
+  "price",
+  "terms-url",
+  "region",
 ]);
 /**
  * Single-letter flags callers read as strings (-m model, -t temperature,

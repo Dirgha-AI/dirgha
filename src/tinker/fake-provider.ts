@@ -2,10 +2,9 @@
  * tinker/fake-provider.ts — the provider port, and its fake implementation.
  *
  * `TrainingProvider` is the only way the recipe runner reaches training
- * capacity. A live implementation (RunPod, Modal, Hugging Face) would run a
- * maintained trainer (Unsloth/Axolotl/TRL) behind this port in a later
- * milestone; none is shipped or installed here, and this milestone makes no
- * provider call.
+ * capacity. The live implementation (`KilnTrainingProvider` in
+ * `kiln-provider.ts`) runs TRL SFTTrainer on the local box behind this port;
+ * this module remains its deterministic, offline counterpart.
  *
  * `FakeTrainingProvider` is deterministic and offline: it derives a
  * training log of step losses and eval metrics from the recipe and dataset
@@ -41,21 +40,24 @@ export interface TrainingRunInput {
 }
 
 export interface TrainingRunResult {
-  providerId: "fake";
-  stamp: typeof FAKE_TRAINING_PROVIDER_STAMP;
+  /** `fake` for the offline provider, `kiln` for the live trainer adapter. */
+  providerId: string;
+  /** `synthetic-fake-provider` (fake) or `kiln-trl-<version>` (live). */
+  stamp: string;
   /** Claimed artifact digest (`sha256:<64 hex>`), deterministic in the inputs. */
   artifactDigest: string;
   trainingLog: TrainingLogStep[];
   evalResults: EvalMetricResult[];
-  /** Fake metered GPU-seconds, from the recipe's low estimate. */
+  /** Metered GPU-seconds (fake: from the recipe's low estimate). */
   gpuSeconds: number;
   startedAt: string;
   endedAt: string;
 }
 
 /**
- * The provider port shape a RunPod/Modal/HF implementation would satisfy
- * later. `live` is false for every implementation in this milestone.
+ * The provider port. `live` is true only for a provider that executes a
+ * real trainer (kiln); the fake provider is always offline and unstamped
+ * as anything but fake.
  */
 export interface TrainingProvider {
   readonly id: string;
