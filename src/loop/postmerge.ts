@@ -158,8 +158,13 @@ export async function fileRegressionTickets(options: FileRegressionsOptions): Pr
     seen.add(dedupeKey);
     const existingSameClass = existing.some((ticket) => {
       if (!`${ticket.title}\n${ticket.description}`.includes(sha)) return false;
-      const source = `${ticket.title}\n${ticket.description}`.toLowerCase();
-      const incomplete = source.includes('post-merge verification incomplete:');
+      const hasVerificationLabel = ticket.labels.includes(DEFAULT_LABELS.postMergeVerificationIncomplete);
+      const hasRegressionLabel = ticket.labels.includes(DEFAULT_LABELS.postMergeRegression);
+      // Explicit metadata takes precedence. Log tails are arbitrary CI output
+      // and must never change the ticket's verification/regression class.
+      const incomplete = hasVerificationLabel !== hasRegressionLabel
+        ? hasVerificationLabel
+        : ticket.title.toLowerCase().includes('post-merge verification incomplete:');
       return incomplete === incompleteVerification;
     });
     if (existingSameClass) {

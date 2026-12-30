@@ -155,19 +155,33 @@ describe('loop post-merge regression intake', () => {
     expect(regressions[1]?.logTail).toContain('no failed jobs');
   });
 
-  it('does not suppress a real failure behind a titled incomplete ticket', async () => {
+  it('keeps failure tickets separate from legacy verification titles without labels', async () => {
     const sha = 'f'.repeat(40);
     const existing = createLocalTicketSource({ cwd: dir });
     await existing.create({
-      title: `fix(regression): run 42 failed on main @ ${sha}`,
-      description: 'post-merge verification incomplete: this is a legacy title',
-      labels: [DEFAULT_LABELS.postMergeRegression], priority: 1,
+      title: `P0 post-merge verification incomplete: ci-heavy timed out @ ${sha}`,
+      description: 'Legacy ticket predates verification-class labels',
+      labels: [DEFAULT_LABELS.p0, DEFAULT_LABELS.needsHuman], priority: 1,
     });
     const regression = (await collectRegressions(fakeGh(), dir))[0]!;
     regression.run.headSha = sha;
     const result = await fileRegressionTickets({ source: existing, regressions: [regression] });
     expect(result.created).toHaveLength(1);
     expect(regressionTicketDescription(regression)).toContain(`Revert commit: ${sha}`);
+  });
+
+  it('uses labels instead of captured log text when deduplicating', async () => {
+    const existing = createLocalTicketSource({ cwd: dir });
+    await existing.create({
+      title: `P0 post-merge regression: ci-heavy failed on ${SHA}`,
+      description: 'Captured log: P0 post-merge verification incomplete: an unrelated test message',
+      labels: [DEFAULT_LABELS.postMergeRegression], priority: 1,
+    });
+    const result = await fileRegressionTickets({
+      source: existing, regressions: await collectRegressions(fakeGh('cancelled'), dir),
+    });
+    expect(result.created).toHaveLength(1);
+    expect(result.created[0]!.labels).toContain(DEFAULT_LABELS.postMergeVerificationIncomplete);
   });
 
   it('allows a real failure after an incomplete ticket at the same SHA', async () => {
