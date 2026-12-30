@@ -434,22 +434,69 @@ export class SessionStore {
   }
 }
 
-class SessionImpl implements Session {
-  constructor(
-    readonly id: string,
-    readonly path: string,
-  ) {}
+/**
+ * Serialized writer for one session JSONL file. Concurrent appends are
+ * buffered in call order and flushed as one write + one fsync per batch, so
+ * lines never interleave and a long run does not pay one fsync per message.
+ * If a previous process was killed mid-write the file may end in a partial
+ * line without a trailing newline; the first flush emits a leading newline so
+ * the new entry stays on its own line and the truncated tail is ignored on
+ * replay.
+ */
+class SessionFileWriter {
+  private readonly buffer: string[] = [];
+  private readonly waiters: Array<{
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  }> = [];
+  private flushQueued = false;
 
-  async append(entry: SessionEntry): Promise<void> {
-    // Crash-safe append: one write + fsync. If a previous process was
-    // killed mid-write the file may end in a partial line without a
-    // trailing newline; emit a leading newline so the new entry stays on
-    // its own line and the truncated tail is ignored on replay.
-    const line = `${JSON.stringify(entry)}\n`;
+  constructor(private readonly path: string) {}
+
+  enqueue(line: string): Promise<void> {
+    const result = new Promise<void>((resolve, reject) => {
+      this.waiters.push({ resolve, reject });
+      this.buffer.push(line);
+    });
+    if (!this.flushQueued) {
+      this.flushQueued = true;
+      queueMicrotask(() => {
+        void this.flush();
+      });
+    }
+    return result;
+  }
+
+  private async flush(): Promise<void> {
+    try {
+      while (this.buffer.length > 0) {
+        const batch = this.buffer.splice(0, this.buffer.length);
+        const batchWaiters = this.waiters.splice(0, this.waiters.length);
+        try {
+          await this.writeBatch(batch.join(""));
+          for (const waiter of batchWaiters) waiter.resolve();
+        } catch (error) {
+          for (const waiter of batchWaiters) waiter.reject(error);
+        }
+      }
+    } finally {
+      this.flushQueued = false;
+      if (this.buffer.length > 0) {
+        this.flushQueued = true;
+        queueMicrotask(() => {
+          void this.flush();
+        });
+      }
+    }
+  }
+
+  private async writeBatch(text: string): Promise<void> {
     const fh = await open(this.path, "a");
     try {
-      const info = await fh.stat();
+      // Check the file's last byte on every flush: a crash (or another writer
+      // appending a partial line) leaves a tail without a trailing newline.
       let prefix = "";
+      const info = await fh.stat();
       if (info.size > 0) {
         const reader = await open(this.path, "r");
         try {
@@ -460,16 +507,45 @@ class SessionImpl implements Session {
           await reader.close();
         }
       }
-      await fh.write(`${prefix}${line}`);
+      await fh.write(`${prefix}${text}`);
       await fh.sync();
     } finally {
       await fh.close();
     }
+  }
+}
+
+const sessionWriters = new Map<string, SessionFileWriter>();
+
+function writerFor(path: string): SessionFileWriter {
+  let writer = sessionWriters.get(path);
+  if (!writer) {
+    writer = new SessionFileWriter(path);
+    sessionWriters.set(path, writer);
+  }
+  return writer;
+}
+
+class SessionImpl implements Session {
+  private readonly writer: SessionFileWriter;
+
+  constructor(
+    readonly id: string,
+    readonly path: string,
+  ) {
+    this.writer = writerFor(path);
+  }
+
+  async append(entry: SessionEntry): Promise<void> {
+    const written = this.writer.enqueue(`${JSON.stringify(entry)}\n`);
     if (entry.type === "message") {
-      void Promise.resolve().then(() =>
-        dbAppendMessage(this.id, entry.message),
-      );
+      void written
+        .then(() => dbAppendMessage(this.id, entry.message))
+        .catch(() => {
+          /* the SQLite mirror is best-effort; JSONL is the source of truth */
+        });
     }
+    await written;
   }
 
   close(): void {

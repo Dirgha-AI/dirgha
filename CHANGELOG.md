@@ -15,6 +15,12 @@
 
 ### Fixed
 
+- **Serialized session log writes (SANC-640 D2).** Concurrent `Session.append`
+  calls raced on the same JSONL file and paid one open/read-tail/write/fsync
+  per message, so tool results could land before their assistant message.
+  Appends now go through one ordered per-file writer that buffers concurrent
+  entries into a single write and fsync and repairs a truncated tail once at
+  first flush.
 - **Typed compaction markers with legacy migration (SANC-640 D5).** Compaction
   entries stored `keptFrom` as `last-N-messages`, a numeric index, or an ISO
   timestamp while replay compared it lexicographically as a timestamp, so a
