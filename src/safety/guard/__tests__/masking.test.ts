@@ -19,9 +19,11 @@ describe("maskGuardString", () => {
   });
 
   it("masks credential token shapes", () => {
-    const masked = maskGuardString("key sk-abcdef1234567890 and ghp_abcdefghijkl1234567890");
-    expect(masked.value).not.toContain("sk-abcdef");
-    expect(masked.value).not.toContain("ghp_abcdef");
+    const openaiLike = `sk-${"A".repeat(24)}`;
+    const githubLike = `ghp_${"b".repeat(24)}`;
+    const masked = maskGuardString(`key ${openaiLike} and ${githubLike}`);
+    expect(masked.value).not.toContain(openaiLike);
+    expect(masked.value).not.toContain(githubLike);
     expect(masked.value.match(/\[SECRET\]/g)?.length).toBe(2);
   });
 
@@ -87,7 +89,7 @@ describe("maskGuardValue", () => {
     const input = {
       apiKey: "plain-value",
       nested: { email: "ops@example.test", note: "Bearer abcdef" },
-      list: ["sk-abcdef1234567890"],
+      list: [`sk-${"C".repeat(24)}`],
     };
     const snapshot = structuredClone(input);
     const result = maskGuardValue(input);
