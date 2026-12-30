@@ -4,6 +4,20 @@
 
 ### Added
 
+- **PQC: new receipt roots default to ML-DSA-44; Ed25519 receipts still verify.**
+  `dirgha_core::host::ReceiptRootKey` is the signing identity at the root of a
+  receipt chain. `ReceiptRootKey::generate()` draws a 32-byte FIPS 204 seed from
+  the OS CSPRNG and creates an ML-DSA-44 root (`DEFAULT_RECEIPT_ROOT_ALG`);
+  `ReceiptRootKey::from_ed25519(key)` wraps an existing Ed25519 root so legacy
+  chains keep sealing and verifying under their original primitive.
+  `ReceiptRootKey::seal(body)` dispatches on the root's algorithm, and
+  `public_key()` returns the `SignaturePublicKey` trust anchor a verifier needs.
+  Verification is unchanged: dispatch is on the signed `alg` field, Ed25519
+  receipts and legacy receipts without `alg` verify exactly as before, and an
+  Ed25519 anchor never verifies an ML-DSA receipt or the reverse. Tests:
+  `crates/dirgha-core/src/host.rs` (`new_receipt_roots_default_to_ml_dsa_44`,
+  `ed25519_receipt_roots_still_seal_and_verify`).
+
 - **Control plane: per-plan request, run, concurrency and storage quotas (G-08).**
   A single per-plan limit map (`community`, `pilot`, `team`, `enterprise`;
   unknown plans fall back to community, no tier unlimited) is enforced with

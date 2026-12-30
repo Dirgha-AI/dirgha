@@ -617,6 +617,78 @@ impl Receipt {
     }
 }
 
+/// Signature algorithm used for every newly created receipt root: ML-DSA-44 (FIPS 204).
+///
+/// Existing Ed25519 roots and their receipts keep verifying exactly as before (dispatch is
+/// on the signed `alg` field); only *new* receipt roots default to ML-DSA.
+pub const DEFAULT_RECEIPT_ROOT_ALG: SignatureAlg = SignatureAlg::MlDsa44;
+
+/// The signing identity at the root of a receipt chain.
+///
+/// A receipt root seals the first receipt of a chain (and every later one made under the same
+/// key). [`ReceiptRootKey::generate`] creates a new root under
+/// [`DEFAULT_RECEIPT_ROOT_ALG`] (ML-DSA-44). [`ReceiptRootKey::from_ed25519`] wraps an
+/// existing Ed25519 root so legacy chains keep sealing and verifying under their original
+/// primitive; verification of either kind goes through [`Receipt::verify_signature_with_key`]
+/// and never falls back across algorithms.
+#[derive(Clone)]
+pub enum ReceiptRootKey {
+    Ed25519(SigningKey),
+    MlDsa(crate::ml_dsa::MlDsaSigningKey),
+}
+
+impl ReceiptRootKey {
+    /// Generate a fresh receipt root under the default post-quantum algorithm (ML-DSA-44).
+    ///
+    /// The 32-byte FIPS 204 seed comes from the same OS CSPRNG every other dirgha-core key
+    /// uses; a failure to read it is an error, never a zero-filled seed.
+    pub fn generate() -> Result<Self, HostError> {
+        let mut seed = [0u8; 32];
+        crate::fill_os_random_bytes(&mut seed)
+            .map_err(|e| HostError::InvalidKey(format!("OS CSPRNG unavailable for a receipt root: {e}")))?;
+        Ok(ReceiptRootKey::MlDsa(crate::ml_dsa::MlDsaSigningKey::from_seed(DEFAULT_RECEIPT_ROOT_ALG, &seed)?))
+    }
+
+    /// Wrap an existing Ed25519 receipt-root key (legacy chains, and callers that still
+    /// choose Ed25519 explicitly).
+    pub fn from_ed25519(key: SigningKey) -> Self {
+        ReceiptRootKey::Ed25519(key)
+    }
+
+    /// The algorithm this root seals and verifies receipts under.
+    pub fn alg(&self) -> SignatureAlg {
+        match self {
+            ReceiptRootKey::Ed25519(_) => SignatureAlg::Ed25519,
+            ReceiptRootKey::MlDsa(key) => key.alg(),
+        }
+    }
+
+    /// The trust-anchor public key a verifier needs for receipts this root seals.
+    pub fn public_key(&self) -> SignaturePublicKey {
+        match self {
+            ReceiptRootKey::Ed25519(key) => SignaturePublicKey::Ed25519(key.verifying_key()),
+            ReceiptRootKey::MlDsa(key) => {
+                let anchor = match key.alg() {
+                    SignatureAlg::MlDsa44 => SignaturePublicKey::ml_dsa_44(key.public_key_bytes()),
+                    SignatureAlg::MlDsa65 => SignaturePublicKey::ml_dsa_65(key.public_key_bytes()),
+                    SignatureAlg::Ed25519 => {
+                        unreachable!("an ML-DSA signing key never carries the ed25519 identifier")
+                    }
+                };
+                anchor.expect("an ML-DSA signing key's public key always has its parameter-set length")
+            }
+        }
+    }
+
+    /// Seal a receipt under this root, dispatching on the root's algorithm.
+    pub fn seal(&self, body: ReceiptBody) -> Result<Receipt, HostError> {
+        match self {
+            ReceiptRootKey::Ed25519(key) => Ok(Receipt::seal(body, key)),
+            ReceiptRootKey::MlDsa(key) => Receipt::seal_ml_dsa(body, key),
+        }
+    }
+}
+
 /// The Observation half of the runtime contract: what the host saw when it ran the Action,
 /// carrying the receipt that proves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1073,5 +1145,48 @@ mod tests {
 
         // The existing chain hash is untouched by this additive helper.
         assert_eq!(receipt.compute_hash(), receipt.entry_hash);
+    }
+
+    #[test]
+    fn new_receipt_roots_default_to_ml_dsa_44() {
+        let (host, _ed_key) = host_and_key();
+        let root = ReceiptRootKey::generate().expect("OS CSPRNG must yield an ML-DSA-44 root");
+        assert_eq!(root.alg(), DEFAULT_RECEIPT_ROOT_ALG);
+        assert_eq!(root.alg(), SignatureAlg::MlDsa44);
+
+        let receipt = root
+            .seal(receipt_body(&host.id, "a0", 0, GENESIS_HASH))
+            .expect("a freshly generated root seals receipts");
+        assert_eq!(receipt.alg.as_deref(), Some(SIGNATURE_ALG_ML_DSA_44));
+        assert_eq!(receipt.ed25519_sig_hex.len(), crate::ml_dsa::ML_DSA_44_SIGNATURE_LEN * 2);
+
+        // The root's public key is the trust anchor a verifier needs; the receipt verifies
+        // under it and refuses any other primitive's anchor (no cross-algorithm fallback).
+        let anchor = root.public_key();
+        assert_eq!(anchor.alg(), SignatureAlg::MlDsa44);
+        receipt.verify_signature_with_key(&anchor).unwrap();
+        assert!(verify_receipt_chain_with_key(&[receipt.clone()], &anchor).is_ok());
+        assert!(receipt.verify_signature(&_ed_key.verifying_key()).is_err());
+
+        // Two generated roots are distinct keys.
+        let other = ReceiptRootKey::generate().unwrap();
+        assert_ne!(other.public_key().as_bytes(), anchor.as_bytes());
+    }
+
+    #[test]
+    fn ed25519_receipt_roots_still_seal_and_verify() {
+        let (host, key) = host_and_key();
+        let root = ReceiptRootKey::from_ed25519(key.clone());
+        assert_eq!(root.alg(), SignatureAlg::Ed25519);
+
+        let receipt = root.seal(receipt_body(&host.id, "a0", 0, GENESIS_HASH)).unwrap();
+        assert_eq!(receipt.alg.as_deref(), Some(SIGNATURE_ALG_ED25519));
+        assert!(receipt.verify_signature(&key.verifying_key()).is_ok());
+        assert!(verify_receipt_chain(&[receipt.clone()], &key.verifying_key()).is_ok());
+
+        // A legacy Ed25519 receipt (sealed before roots had an algorithm choice) still verifies.
+        let legacy = Receipt::seal(receipt_body(&host.id, "a1", 1, &receipt.entry_hash), &key);
+        receipt.verify_signature_with_key(&root.public_key()).unwrap();
+        assert!(verify_receipt_chain(&[receipt, legacy], &key.verifying_key()).is_ok());
     }
 }
