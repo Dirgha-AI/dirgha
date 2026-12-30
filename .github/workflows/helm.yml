@@ -47,21 +47,28 @@ jobs:
           ! grep -q 'DIRGHA_DATABASE_URL' /tmp/rendered-enterprise.yaml
           ! grep -q 'kind: HorizontalPodAutoscaler' /tmp/rendered-enterprise.yaml
           ! grep -q 'kind: PodDisruptionBudget' /tmp/rendered-enterprise.yaml
-      - name: Chart rejects Postgres and multi-replica values
+      - name: Chart guards Postgres secret wiring and multi-replica values
         run: |
-          if helm template dirgha deploy/helm/dirgha --set database.type=postgres > /tmp/pg.yaml 2> /tmp/pg.err; then  # must fail: Postgres is not implemented
-            echo "expected database.type=postgres to fail"; exit 1
+          if helm template dirgha deploy/helm/dirgha --set database.type=postgres > /tmp/pg.yaml 2> /tmp/pg.err; then  # must fail: DSN Secret missing
+            echo "expected database.type=postgres without existingSecret to fail"; exit 1
           fi
-          grep -q 'SQLite only' /tmp/pg.err
-          if helm template dirgha deploy/helm/dirgha --set replicaCount=3 > /tmp/ha.yaml 2> /tmp/ha.err; then  # must fail: single-writer SQLite
+          grep -q 'existingSecret' /tmp/pg.err
+          if helm template dirgha deploy/helm/dirgha --set database.type=mysql > /tmp/bad.yaml 2> /tmp/bad.err; then  # must fail: unknown store type
+            echo "expected database.type=mysql to fail"; exit 1
+          fi
+          grep -q 'not supported' /tmp/bad.err
+          helm template dirgha deploy/helm/dirgha --set database.type=postgres --set database.existingSecret=dirgha-postgres > /tmp/pg-ok.yaml
+          grep -q 'DIRGHA_DATABASE_URL' /tmp/pg-ok.yaml
+          grep -q 'name: dirgha-postgres' /tmp/pg-ok.yaml
+          if helm template dirgha deploy/helm/dirgha --set replicaCount=3 > /tmp/ha.yaml 2> /tmp/ha.err; then  # must fail: single active writer, no HA
             echo "expected replicaCount=3 to fail"; exit 1
           fi
-          grep -q 'single-writer' /tmp/ha.err
-          if helm template dirgha deploy/helm/dirgha --set hpa.enabled=true --set hpa.maxReplicas=3 > /tmp/hpa.yaml 2> /tmp/hpa.err; then  # must fail: single-writer SQLite
+          grep -q 'not HA' /tmp/ha.err
+          if helm template dirgha deploy/helm/dirgha --set hpa.enabled=true --set hpa.maxReplicas=3 > /tmp/hpa.yaml 2> /tmp/hpa.err; then  # must fail: single active writer, no HA
             echo "expected hpa.maxReplicas=3 to fail"; exit 1
           fi
-          grep -q 'single-writer' /tmp/hpa.err
-          if helm template dirgha deploy/helm/dirgha --set hpa.enabled=true --set hpa.minReplicas=3 --set hpa.maxReplicas=1 > /tmp/hpa-min.yaml 2> /tmp/hpa-min.err; then  # must fail: single-writer SQLite
+          grep -q 'not HA' /tmp/hpa.err
+          if helm template dirgha deploy/helm/dirgha --set hpa.enabled=true --set hpa.minReplicas=3 --set hpa.maxReplicas=1 > /tmp/hpa-min.yaml 2> /tmp/hpa-min.err; then  # must fail: single active writer, no HA
             echo "expected hpa.minReplicas=3 to fail"; exit 1
           fi
-          grep -q 'single-writer' /tmp/hpa-min.err
+          grep -q 'not HA' /tmp/hpa-min.err
