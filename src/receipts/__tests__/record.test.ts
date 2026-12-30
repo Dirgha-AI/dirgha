@@ -189,7 +189,9 @@ describe("verify-test-receipts", () => {
     const heavy = readFileSync(resolve(process.cwd(), ".github/workflows/ci-heavy.yml"), "utf8");
     expect(fast).toContain("DIRGHA_RECEIPT_RECORD_DIR: ${{ runner.temp }}/dirgha-receipts");
     expect(fast).toContain('node scripts/verify-test-receipts.mjs --dir "$RUNNER_TEMP/dirgha-receipts" --json');
-    expect(heavy).toContain("DIRGHA_RECEIPT_RECORD_DIR:");
+    expect(heavy).toContain(
+      "DIRGHA_RECEIPT_RECORD_DIR: ${{ runner.os == 'Linux' && format('{0}/dirgha-receipts', runner.temp) || '' }}",
+    );
     expect(heavy).toContain("control-plane-receipts:");
     expect(heavy).toContain('node scripts/verify-test-receipts.mjs --dir "$RUNNER_TEMP/dirgha-receipts" --json');
   });

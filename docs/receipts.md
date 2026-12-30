@@ -471,7 +471,9 @@ It checks every recorded receipt:
 Zero recorded receipts fails the gate. Kind/payload binding is left to the
 verifier tests because several suites emit mislabelled receipts on purpose to
 prove the verifier rejects them. The recorder is a no-op when the variable is
-unset.
+unset. The log is self-attested: the public key is recorded beside the receipt
+and the chain is unkeyed, so the gate catches broken or tampered emitters in
+the run rather than a forged log.
 
 Run the same check locally after `npm run build`:
 
