@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 258,
-    "riskyFlows": 140,
+    "scannedFiles": 259,
+    "riskyFlows": 141,
     "dryRunCovered": 12,
-    "acceptedRisk": 128,
-    "acceptedRiskFromDefaults": 106,
+    "acceptedRisk": 129,
+    "acceptedRiskFromDefaults": 107,
     "unclassified": 0
   },
   "flows": [
@@ -1324,6 +1324,19 @@
         "network"
       ],
       "entryPoint": "linear-agent.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "integration:linear-oauth",
+      "file": "src/integrations/linear-oauth.ts",
+      "riskCategories": [
+        "network"
+      ],
+      "entryPoint": "linear-oauth.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "Integration client dialling through SSRF-safe fetch; mutating deploy calls are guarded."
