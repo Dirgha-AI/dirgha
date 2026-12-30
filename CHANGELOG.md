@@ -346,6 +346,19 @@
   `src/gateway/__tests__/audit-chain.test.ts`, `audit-keypair.test.ts`,
   `audit-lock.test.ts`, `audit-storage.test.ts`, `audit-windows.test.ts`,
   `wire-policy.test.ts`.
+
+- **Guard policy modules: direct tests for the 5 untested Guard files (D-POL-010, 011, 016, 020, 022 and D-GRD-002, 003, 008, 012, 014).**
+  One suite per `src/safety/guard/` module: `call-inputs` (masked call
+  material, `s2_critical` folding), `decision-log-lock` (exclusive lock,
+  timeout, stale-lock reclaim, token-checked release, owner parsing),
+  `explain` (notes/fails/full step selection, deterministic trace hashing,
+  tamper refusal), `masking` (secrets, emails, PAN/Aadhaar/cards/phones/OTP,
+  truncation, cycle/depth/item caps, key matching) and `tool-allowlist`
+  (default allowlist, trim, fail-closed unknown tools). Tests:
+  `src/safety/guard/__tests__/call-inputs.test.ts`,
+  `decision-log-lock.test.ts`, `explain.test.ts`, `masking.test.ts`,
+  `tool-allowlist.test.ts`.
+
 ### Changed
 
 - **docs-truth runs in the ci-fast `drift` job.** `node scripts/docs-truth.mjs` now runs on every pull request beside the doc-path and public-docs checks, and the `drift` checkout fetches full history so the `Latest tag vX.Y.Z` claims resolve against real tags. Renaming a workflow or moving a file no longer lands on main before a docs gate sees it; the post-merge `docs-freeze` job keeps the full gate set.
