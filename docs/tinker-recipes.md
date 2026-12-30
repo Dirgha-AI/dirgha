@@ -1,5 +1,7 @@
 # Tinker Lab recipes — fine-tuning with a receipt, not a trainer
 
+<!-- evidence: src/tinker/__tests__/tinker-recipe-runner.test.ts -->
+
 Tinker Lab (`src/tinker/`) is the recipe + routing + receipt layer for
 fine-tuning runs. It does not train anything itself, it does not ship a
 trainer, and in this milestone it cannot spend money: the only training

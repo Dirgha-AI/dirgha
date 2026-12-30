@@ -1,7 +1,7 @@
 {
   "name": "@dirgha/desktop",
   "private": true,
-  "version": "2.2.8",
+  "version": "2.2.9",
   "description": "Dirgha 2.0 Desktop execution workbench",
   "type": "module",
   "scripts": {
@@ -16,6 +16,7 @@
     "test:widths": "node scripts/run-width-matrix.mjs",
     "test:ux:round4:keyboard": "node --test scripts/round4-keyboard-evidence.test.mjs",
     "evidence:ux:round4:keyboard": "node scripts/round4-keyboard-evidence.mjs --run",
+    "test:telemetry-consent": "node scripts/telemetry-consent-dry-run.mjs",
     "tauri": "tauri",
     "tauri:build": "tauri build",
     "screenshots": "node scripts/desktop-screenshots.mjs"

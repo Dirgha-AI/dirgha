@@ -624,6 +624,13 @@
   font-size: var(--text-micro);
 }
 
+.connectionReason {
+  margin: 4px 0 0;
+  color: var(--danger);
+  font-size: var(--text-micro);
+  line-height: 1.4;
+}
+
 .modelPicker {
   display: grid;
   max-height: 218px;

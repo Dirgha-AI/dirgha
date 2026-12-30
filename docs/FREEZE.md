@@ -1,5 +1,7 @@
 # Freeze checklist (UN11)
 
+<!-- evidence: scripts/docs-truth.test.mjs scripts/evidence-index.test.mjs scripts/module-manifest-check.test.mjs -->
+
 Purpose: stop adding surface area and finish what exists. This file is the
 gate list for the freeze; the owner signs off at the bottom. It complements
 the decision record in `DECISIONS/2026-12-19-singular-vision.md` §2.5.
@@ -16,7 +18,7 @@ this branch, not a promise about future trees.
 | Evidence index current | `node scripts/evidence-index.mjs --check` | green: 198 docs, 111 orphans (budget 111), 0 broken pointers (2026-12-20) |
 | Module manifest backed | `node scripts/module-manifest-check.mjs` | green: 2 modules, docs + tests each (2026-12-20) |
 | Doc tooling tests | `node --test scripts/docs-truth.test.mjs scripts/evidence-index.test.mjs scripts/module-manifest-check.test.mjs` | green: 22 tests (2026-12-20) |
-| Docs gates in CI | `npm run docs:gates` | wired: `docs-freeze` job in `.github/workflows/ci.yml` |
+| Docs gates in CI | `npm run docs:gates` | wired: `docs-freeze` job in `.github/workflows/ci-heavy.yml` |
 | Offline test suite | `npm test` | not run in UN11 on this host; CI gate |
 | SBOM | `npm run sbom` and `npm run lab:sbom:check` | owner/CI gate |
 | Licence registers | `npm run licences:reference` plus the npm licence register in `docs/licences.md` | owner/CI gate |

@@ -24,12 +24,15 @@
  *
  * The allowlist is JSON: { "entries": [ { "file": "docs/x.md",
  * "contains": "distinctive excerpt", "reason": "...", "expires": "YYYY-MM-DD" } ] }.
- * `file` may be "*". Entries that no longer match anything, or that have
- * expired, are reported too: an allowlist that silently rots is the same
- * problem as a stale claim.
+ * `file` may be "*". The allowlist only suppresses qualitative-claim
+ * findings: a version, tag, link, file or evidence finding always fails,
+ * even when the same line carries an allowlisted phrase. Entries that no
+ * longer match anything, or that have expired, are reported too: an
+ * allowlist that silently rots is the same problem as a stale claim.
  *
- * Code fences are ignored. CHANGELOG.md is only checked for links, the head
- * version and markers: older entries are history and must not be rewritten.
+ * Code fences are ignored. CHANGELOG.md and docs/release/** are historical
+ * records: they are only checked for links and markers (plus the CHANGELOG
+ * head version), because older entries are history and must not be rewritten.
  *
  * Usage:
  *   node scripts/docs-truth.mjs [--root <dir>] [--allowlist <path>] [--json]
@@ -199,6 +202,7 @@ export function checkDocument({ root, file, text, version, tags = null }) {
   const markers = parseMarkers(masked);
   const evidenceLines = new Set(markers.filter((m) => m.kind === "evidence").map((m) => m.line));
   const isChangelog = path.posix.basename(file) === "CHANGELOG.md";
+  const isHistorical = isChangelog || file.startsWith("docs/release/");
 
   const push = (line, kind, message) => findings.push({ file, line, kind, message });
 
@@ -240,7 +244,7 @@ export function checkDocument({ root, file, text, version, tags = null }) {
       }
     }
 
-    if (!isChangelog) {
+    if (!isHistorical) {
       for (const match of line.matchAll(VERSION_MENTION)) {
         if (match[1] !== version) {
           push(lineNumber, "version", `mentions Dirgha ${match[1]}, package.json says ${version}`);
@@ -255,7 +259,7 @@ export function checkDocument({ root, file, text, version, tags = null }) {
       }
     }
 
-    if (isChangelog) return;
+    if (isHistorical) return;
     const qualitative = [...line.matchAll(QUALITATIVE)];
     if (qualitative.length === 0) return;
     const hasEvidence = [0, 1, 2].some((back) => evidenceLines.has(lineNumber - back));
@@ -333,7 +337,10 @@ export function checkDocs({
     const lines = text.split("\n");
     for (const finding of checkDocument({ root, file, text, version, tags })) {
       const lineText = lines[finding.line - 1] ?? "";
-      const verdict = allowlistFinding(finding, lineText, allow.entries, used, today);
+      const verdict =
+        finding.kind === "qualitative"
+          ? allowlistFinding(finding, lineText, allow.entries, used, today)
+          : { allowed: false };
       if (verdict.allowed) {
         allowed.push(finding);
         continue;

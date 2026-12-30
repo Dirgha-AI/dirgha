@@ -1,5 +1,7 @@
 # Session tree, export and sharing
 
+<!-- evidence: src/cli/subcommands/__tests__/sessions.test.ts -->
+
 Sessions live in `~/.dirgha/sessions/<id>.jsonl` as append-only JSONL logs.
 That file is the source of truth: the SQLite mirror under `~/.dirgha/dirgha.db`
 is a derived view, and `dirgha resume` replays the JSONL.

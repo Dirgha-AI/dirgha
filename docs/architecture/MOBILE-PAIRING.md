@@ -1,5 +1,7 @@
 # Mobile pairing and device management
 
+<!-- evidence: mobile/test/pairing-client.test.ts mobile/test/pairing-protocol.test.ts packages/control-plane/test/pairing-routes.test.ts -->
+
 Status: implemented in `packages/control-plane/src/pairing` and
 `mobile/src/pairing` (M8). This document describes the protocol, the security
 properties the tests pin, and the ports a native shell has to fill.

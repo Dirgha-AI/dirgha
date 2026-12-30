@@ -50,6 +50,12 @@ export { DeepSeekProvider } from "./deepseek.js";
 export { DirghaProvider } from "./dirgha.js";
 
 export interface ProviderRegistryConfig {
+  /**
+   * Default request timeout in milliseconds applied to every provider whose
+   * own config does not set `timeoutMs`. Set from `--provider-timeout-ms`,
+   * `DIRGHA_PROVIDER_TIMEOUT_MS`, or `config.providerTimeoutMs`.
+   */
+  timeoutMs?: number;
   nvidia?: ProviderConfig;
   openrouter?: ProviderConfig & { appName?: string; appUrl?: string };
   openai?: ProviderConfig & { organization?: string };
@@ -104,7 +110,18 @@ export class ProviderRegistry {
       const custom = CUSTOM_PROVIDERS.get(prefix);
       if (custom) return custom;
     }
-    const id = routeModel(modelId);
+    let id = routeModel(modelId);
+    // `deepseek/<model>` is also an OpenRouter model id. Without a native
+    // DeepSeek key, fall back to OpenRouter when that key is configured
+    // instead of failing on the missing native credential.
+    if (
+      id === "deepseek" &&
+      modelId.startsWith("deepseek/") &&
+      !(this.config.deepseek?.apiKey ?? process.env.DEEPSEEK_API_KEY ?? "").trim() &&
+      (this.config.openrouter?.apiKey ?? process.env.OPENROUTER_API_KEY ?? "").trim()
+    ) {
+      id = "openrouter";
+    }
     const cached = this.cache.get(id);
     if (cached) {
       const cachedAt = this.cacheTime.get(id);
@@ -128,48 +145,57 @@ export class ProviderRegistry {
     return withRateLimit(provider, this.config.rateLimit);
   }
 
+  private withDefaultTimeout<T extends ProviderConfig>(config: T): T {
+    if (this.config.timeoutMs === undefined || config.timeoutMs !== undefined) {
+      return config;
+    }
+    return { ...config, timeoutMs: this.config.timeoutMs };
+  }
+
   private construct(id: ProviderId): Provider {
     switch (id) {
       case "nvidia":
-        return new NvidiaProvider(this.config.nvidia ?? {});
+        return new NvidiaProvider(this.withDefaultTimeout(this.config.nvidia ?? {}));
       case "openrouter":
-        return new OpenRouterProvider(this.config.openrouter ?? {});
+        return new OpenRouterProvider(
+          this.withDefaultTimeout(this.config.openrouter ?? {}),
+        );
       case "openai":
-        return new OpenAIProvider(this.config.openai ?? {});
+        return new OpenAIProvider(this.withDefaultTimeout(this.config.openai ?? {}));
       case "anthropic":
-        return new AnthropicProvider(this.config.anthropic ?? {});
+        return new AnthropicProvider(this.withDefaultTimeout(this.config.anthropic ?? {}));
       case "gemini":
-        return new GeminiProvider(this.config.gemini ?? {});
+        return new GeminiProvider(this.withDefaultTimeout(this.config.gemini ?? {}));
       case "ollama":
-        return new OllamaProvider(this.config.ollama ?? {});
+        return new OllamaProvider(this.withDefaultTimeout(this.config.ollama ?? {}));
       case "llamacpp":
-        return new LlamaCppProvider(this.config.llamacpp ?? {});
+        return new LlamaCppProvider(this.withDefaultTimeout(this.config.llamacpp ?? {}));
       case "fireworks":
-        return new FireworksProvider(this.config.fireworks ?? {});
+        return new FireworksProvider(this.withDefaultTimeout(this.config.fireworks ?? {}));
       case "deepseek":
-        return new DeepSeekProvider(this.config.deepseek ?? {});
+        return new DeepSeekProvider(this.withDefaultTimeout(this.config.deepseek ?? {}));
       case "mistral":
-        return new MistralProvider(this.config.mistral ?? {});
+        return new MistralProvider(this.withDefaultTimeout(this.config.mistral ?? {}));
       case "cohere":
-        return new CohereProvider(this.config.cohere ?? {});
+        return new CohereProvider(this.withDefaultTimeout(this.config.cohere ?? {}));
       case "cerebras":
-        return new CerebrasProvider(this.config.cerebras ?? {});
+        return new CerebrasProvider(this.withDefaultTimeout(this.config.cerebras ?? {}));
       case "together":
-        return new TogetherProvider(this.config.together ?? {});
+        return new TogetherProvider(this.withDefaultTimeout(this.config.together ?? {}));
       case "perplexity":
-        return new PerplexityProvider(this.config.perplexity ?? {});
+        return new PerplexityProvider(this.withDefaultTimeout(this.config.perplexity ?? {}));
       case "xai":
-        return new XaiProvider(this.config.xai ?? {});
+        return new XaiProvider(this.withDefaultTimeout(this.config.xai ?? {}));
       case "groq":
-        return new GroqProvider(this.config.groq ?? {});
+        return new GroqProvider(this.withDefaultTimeout(this.config.groq ?? {}));
       case "zai":
-        return new ZaiProvider(this.config.zai ?? {});
+        return new ZaiProvider(this.withDefaultTimeout(this.config.zai ?? {}));
       case "machine1":
-        return new Machine1Provider(this.config.machine1 ?? {});
+        return new Machine1Provider(this.withDefaultTimeout(this.config.machine1 ?? {}));
       case "cluster":
-        return new ClusterProvider(this.config.cluster ?? {});
+        return new ClusterProvider(this.withDefaultTimeout(this.config.cluster ?? {}));
       case "dirgha":
-        return new DirghaProvider(this.config.dirgha ?? {});
+        return new DirghaProvider(this.withDefaultTimeout(this.config.dirgha ?? {}));
     }
   }
 }

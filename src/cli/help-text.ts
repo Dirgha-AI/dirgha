@@ -8,6 +8,8 @@
  */
 export const CLI_HELP = `dirgha — coding agent CLI
 
+Start here: dirgha init → dirgha login → dirgha models default <id> → dirgha status → dirgha chat
+
 Usage:
   dirgha                              Interactive REPL
   dirgha "prompt"                     One-shot non-interactive (equivalent to dirgha ask)
@@ -17,64 +19,32 @@ Usage:
                                       Headless JSONL stream (schema-validated)
 
 Subcommands:
+Work:
   ask "<prompt>"                      Headless agent (tools, --max-turns 30 default)
   run "<prompt>" [--output-format text|json|stream-json]
                                       Headless agent with schema-validated JSON/JSONL
                                       output and stable exit codes (--json = stream-json)
   chat "<prompt>"                     Pure LLM call, no tools
-  doctor [--json]                     Environment diagnostics
-  status [--json]                     Account / model / providers / sessions
-  stats [today|week|month|all]        Usage aggregates
-  audit [list|tail|search <q>|export] Local audit log (+ offline export)
   init [path] [--force]               Scaffold DIRGHA.md
-  keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
-  identity <show|list|create|import|export|verify|rotate|revoke|attest>
-                                      Dirgha ID: did:key identity, trust store,
-                                      rotation/revocation, attestation hook
-  models <list|default|info> ...      Model catalogue + default
-  modules [list|show <id>] [--json]   Dirgha module map, versions, licences
-                                      and local presence (alias: --modules)
   memory <list|show|add|remove> ...   Long-term memory in ~/.dirgha/memory
                                       (project subcommands use .dirgha/memory)
   wiki build [--json]                 Static repo wiki in .dirgha/wiki
   knowledge <validate|list|search|attach>
                                       Project knowledge cards in .dirgha/knowledge
-  rules <validate|list|resolve>       Scoped rules in .dirgha/rules
   avatar <list|create|show|...>       Local Avatars: versioned instructions,
                                       role templates, portable export/import
-  team <list|show|members|roles> <id> Workspace teams, members and roles from
-                                      the control plane (--url/--token/--workspace)
-  release <plan|approve|execute>      Dry-run release plan, risk flags and
-                                      approval-gated tag/push/publish/deploy
-  digest [--json] [--fixture|--file]  Engineering Chief of Staff digest: PRs,
-                                      runs, approvals, budgets, open questions
-  skills <list|show|where|install>    Loadable skill packs + security scan
   desktop [--port=<n>] [--dev]        Desktop workbench (aliases: ui, workbench)
   history [query]                     Browse + search local chat history
   hunks [patch-file]                  Review a diff hunk by hunk, apply a subset
   undo [n] [--session <id>]           Roll back the last N turns of a session
-  cost [today|week|all|ledger] [--json]
-                                      Token spend from the audit log; ledger
-                                      exports per-run/per-session cost summary
-  spend <status|authorize|commit|release|verify|...>
-                                      Shared spend ledger (dry-run default)
-  orchestra <up|list|attach|kill>     Multi-agent task orchestration
-  cluster <init|join|status|run>      P2P distributed inference / VRAM pooling
-  fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
-  triage ci <log> [--json] [--stage] Analyze CI failures; stage approval-gated fixups
   agent <send|inbox|read> ...        Durable messages between local sessions
   verify "<goal>" --accept "<cmd>"    Run goal then gate on shell exit 0
   formal <check|counterexample|apply> Formal verifier: Lean proof tasks and
                                       approval-gated counterexample drafts
-  receipt verify --in <file> [--key <pem>] [--trust-store <json>]
-                                      Offline-verify canonical receipts/ledgers
-  receipts <list|verify|export> ...   Receipt refs, offline verify alias, export
   jobs <post|list|show|bid|accept|fund|deliver|verify|pay|dispute> ...
                                       Canonical dirgha.job.v1 work protocol
-  wallet <balance|caps|approvals> ... Wallet balance, caps and approvals
   market <workers|providers|worker|reputation> ...
                                       Worker directory, GPU providers, reputation
-  eval <run|gate|report|replay>      Evaluate suites, gate reports, replay trajectories
   compact [sessionId]                 Force-compact a session on disk
   export-session <id> [path|-]        Dump session JSON
   import-session <path>               Load session JSON or JSONL into the store
@@ -82,25 +52,36 @@ Subcommands:
                                       Session lineage tree, JSONL/HTML export
                                       bundles + manifest, share file
   import --from <claude|codex|opencode>  Import an agent session off disk
-  login / logout / setup              Auth + first-run wizard
-  update [--check] [--yes]            Check for + install latest @dirgha/code
-  telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
-  savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
-  plugin <install|list|enable|...>    Install and manage declarative plugins
-  mcp serve                           Expose Dirgha tools as an MCP stdio server
   browser-qa <run|approve|apply|push>
                                       Real-browser journey QA, evidence,
                                       regression tests, approval-gated fixes
-  lsp <status|diagnostics|definition|references|code-actions|enable|disable>
-                                      Opt-in language-server diagnostics and navigation
-  monitor <triage|propose|approve|apply>
-                                      On-call log triage, PII redaction,
-                                      root-cause grouping, approval-gated fixes
   submit-paper <doi>                  Fetch Crossref metadata, emit JSON
   scaffold "<prompt>" [--serve]      Spin up a new project from a prompt
   gpu <list|providers|submit|certify|budget|jobs>
                                       Open GPU Cloud Market & provider onboarding
   scan [--sarif] [--scanners=...]     Opt-in Arniko security scan (OASIS SARIF 2.1)
+  web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
+                                      cost / ledger), never binds 0.0.0.0
+  kb <status|ingest|query>            Project knowledge base compiled from docs
+  voice [prompt|--list]               Record, transcribe and optionally send as an ask prompt
+  resume [<session-id>] [prompt]      Resume a stored session or open the picker
+  robot <replay|model|verify-receipt> Robot replay, model registry and receipt checks
+  robotics <ros2-check|policy-check>  ROS 2 / MoveIt 2 export checks and policy contract checks
+  science <verb> [...args]            Launcher for the Dirgha Science engine
+  lab <command> [...args]             Launcher for the Dirgha Lab SDK
+  agents <status|...>                 Custom agent definitions and background runs
+  computer [--json]                   Opt-in computer-use bridge (needs native host)
+  pr <open|review|ship|...>           Stacked pull requests and guided diff review
+  work <create|list|update|...>       Native local-first work items for the issue -> PR loop
+  merge check --pr <number> [options] Deterministic merge gate for agent-authored PRs
+  loop <plan|tick|start|stop|...>     Autonomous Build -> Test -> Auto-Merge pipeline
+  audit-codebase [options]            Read-only audit sub-agent per top-level directory
+
+Control:
+  rules <validate|list|resolve>       Scoped rules in .dirgha/rules
+  spend <status|authorize|commit|release|verify|...>
+                                      Shared spend ledger (dry-run default)
+  wallet <balance|caps|approvals> ... Wallet balance, caps and approvals
   policy <keygen|init|sign|verify|approve|evidence>
                                       Sign, verify and approve Lokahi/Ahimsa
                                       policy manifests; run 'dirgha policy --help'
@@ -109,14 +90,83 @@ Subcommands:
                                       verify the queue (--json supported)
   guard <check|explain|verify-log>    Dirgha Guard deny-wins policy check,
                                       explain trace and decision-log verify
+
+Automation:
+  release <plan|approve|execute>      Dry-run release plan, risk flags and
+                                      approval-gated tag/push/publish/deploy
+  orchestra <up|list|attach|kill>     Multi-agent task orchestration
+  fleet <launch|list|merge|...> ...   Parallel agents in git worktrees
+  triage ci <log> [--json] [--stage] Analyze CI failures; stage approval-gated fixups
+  monitor <triage|propose|approve|apply>
+                                      On-call log triage, PII redaction,
+                                      root-cause grouping, approval-gated fixes
+  redteam <catalog|self-audit|campaign|verify|archive>
+                                      Offline RedTeam self-audit and campaign tooling
+  stack <resolve|plan|...>            Stack manifest resolution, lockfile and release
+
+Connect:
+  keys <list|set|get|clear> ...       BYOK key store (~/.dirgha/keys.json)
+  identity <show|list|create|import|export|verify|rotate|revoke|attest>
+                                      Dirgha ID: did:key identity, trust store,
+                                      rotation/revocation, attestation hook
+  models <list|default|info> ...      Model catalogue + default (list: type to filter)
+  team <list|show|members|roles> <id> Workspace teams, members and roles from
+                                      the control plane (--url/--token/--workspace)
+  skills <list|show|where|install>    Loadable skill packs + security scan
+  cluster <init|join|status|run>      P2P distributed inference / VRAM pooling
+  login / logout / setup / auth <login|logout|whoami>
+                                      Auth + first-run wizard
+  connect [options]                   Outbound machine bridge to a Dirgha control plane
+  gateway [--port <n>] [--host <addr>] [--engine typescript|native]
+                                      Loopback gateway for Anthropic/OpenAI-wire agents
+                                      (alias: proxy)
+  savvy <status|enable|disable>      Opt-in Savvy computer-use MCP (default: OFF)
+  plugin <install|list|enable|...>    Install and manage declarative plugins
+  mcp serve                           Expose Dirgha tools as an MCP stdio server
+  lsp <status|diagnostics|definition|references|code-actions|enable|disable>
+                                      Opt-in language-server diagnostics and navigation
+  register [--manifest <path>]        Register this agent from dirgha-agent.yaml
+  node <start|stop>                   Node daemon for clustered/local compute
+  integrations <command>              Governed third-party integrations
+  hooks <list|test|...>               Inspect and test lifecycle hooks (command and HTTP)
+  linear-agent <serve|verify>         Linear Agent platform webhook receiver
+
+Evidence:
+  receipt verify --in <file> [--key <pem>] [--trust-store <json>]
+                                      Offline-verify canonical receipts/ledgers
+  receipts <list|verify|export> ...   Receipt refs, offline verify alias, export
+  eval <run|gate|report|replay>      Evaluate suites, gate reports, replay trajectories
+  ledger <tail|add|...>               Project goal / decision ledger
+  teleop verify <bundle>              Verify a teleoperation capture bundle
+  evidence <export|verify|path|...>   Canonical evidence bundles, dossiers and verification
+
+Diagnostics:
+  doctor [--json] [--verbose]         Check that Dirgha is ready to use
+  status [--json]                     Account / model / providers / sessions
+  stats [today|week|month|all]        Usage aggregates
+  audit [list|tail|search <q>|export] Local audit log (+ offline export)
+  digest [--json] [--fixture|--file]  Engineering Chief of Staff digest: PRs,
+                                      runs, approvals, budgets, open questions
+  cost [today|week|all|ledger] [--json]
+                                      Token spend from the audit log; ledger
+                                      exports per-run/per-session cost summary
+  update [--check] [--yes]            Check for + install latest @dirgha/code
+  telemetry <status|enable|...>      Anonymous usage opt-in (default: OFF)
+  hardware [--json]                   Detect machine specs and recommend local models
+  state [--session <id>]              Query unified session state (checkpoints, cron)
+  ping                                Send a minimal chat completion and measure latency
+  optimize <bench|...>                Performance and optimisation benches
+  support bundle [--out <path>]       Collect a redacted diagnostic support bundle
+
+Reference:
+  modules [list|show <id>] [--json]   Dirgha module map, versions, licences
+                                      and local presence (alias: --modules)
   demo [--keep] [--json]              Zero-key proof: signed Lokahi manifest,
                                       real policy verdicts, verified trace
-  web [--port=<n>] [--json]           Read-only localhost dashboard (audit /
-                                      cost / ledger), never binds 0.0.0.0
-  completion <bash|zsh|fish>          Print a shell completion script
+  completion <bash|zsh|fish>          Print a shell completion script (verbs + model ids)
 
 Options:
-  -m, --model <id>                    Model id (default from config)
+  -m, --model <id>                    Model id, alias, or unique partial id (default from config)
   -t, --temperature <n>               Sampling temperature
   -s, --system <text>                 System prompt
       --max-turns <n>                 Max agent turns
@@ -153,7 +203,8 @@ Options:
                                       memory, hooks, skills; isolated home
       --offline                       Refuse all network calls (same as
                                       DIRGHA_OFFLINE=1)
-  -h, --help                          This help
+  -h, --help                          This help (also: dirgha help [<verb>])
+  -V, --version                       Print the package version (also: dirgha version)
 
 Accessibility:
   NO_COLOR disables ANSI colour; TERM=dumb implies plain mode.
@@ -170,6 +221,10 @@ Environment:
   DIRGHA_SANDBOX_NETWORK (allow|deny), DIRGHA_OFFLINE, DIRGHA_CLEAN,
   DIRGHA_LSP, DIRGHA_OBSERVABILITY (1 = local spans),
   DIRGHA_OTEL_EXPORTER (file|console), DIRGHA_OTEL_SPANS_FILE
+  DIRGHA_TOOL_DISTILL_DISABLE (1 = keep full tool output),
+  DIRGHA_TOOL_DISTILL_MAX_CHARS (default 20000),
+  DIRGHA_TOOL_DISTILL_HEAD_CHARS (default 6000),
+  DIRGHA_TOOL_DISTILL_TAIL_CHARS (default 2000)
   NO_COLOR, TERM, DIRGHA_THEME, DIRGHA_PLAIN, DIRGHA_REDUCED_MOTION
   NVIDIA_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY,
   GEMINI_API_KEY / GOOGLE_API_KEY

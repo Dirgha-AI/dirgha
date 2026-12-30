@@ -9,6 +9,9 @@
 # Pin the image by digest in any real deployment (see deploy/README.md):
 #   --set image.digest=sha256:<digest>
 
+# Single writer: the control plane store is SQLite (node:sqlite). The chart
+# rejects replicaCount > 1 until the Postgres HA design is implemented
+# (docs/design/store-ha-design.md).
 replicaCount: 1
 
 image:
@@ -108,14 +111,12 @@ config:
   DIRGHA_DB_PATH: /data/dirgha.db
   DIRGHA_REQUIRE_DEPLOY_ENV: "1"
 
-# Database: SQLite on the /data volume by default. For Postgres, set
-# database.type: postgres and point dsnSecretRef at a Secret holding the DSN
-# (injected as DIRGHA_DATABASE_URL); no DSN value lives in values.
+# Database: SQLite on the /data volume. This is the only store the control
+# plane has today (node:sqlite, one active writer). Postgres is roadmap only:
+# the chart rejects any database.type other than sqlite until a driver exists
+# (docs/design/store-ha-design.md).
 database:
   type: sqlite
-  dsnSecretRef:
-    name: dirgha-db-dsn
-    key: dsn
 
 # Secret references. Only names/keys appear here; values come from the
 # cluster Secret store (External Secrets, Sealed Secrets, cloud secret
@@ -171,6 +172,9 @@ networkPolicy:
         - protocol: UDP
           port: 53
 
+# Autoscaling is disabled: the control plane is single-writer SQLite, so
+# replicas cannot be scaled until the Postgres HA design lands. The chart
+# rejects hpa.enabled with maxReplicas > 1.
 hpa:
   enabled: false
   minReplicas: 1

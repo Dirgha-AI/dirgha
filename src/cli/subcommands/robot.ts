@@ -413,7 +413,7 @@ function verifyEpisodeReceipt(value: unknown): ReceiptVerification {
     value.action_min > value.action_max ||
     !Number.isInteger(value.chunk_horizon) ||
     (value.chunk_horizon as number) < 1 ||
-    (value.chunk_horizon as number) > 64 ||
+    (value.chunk_horizon as number) > 128 ||
     !isFiniteNumber(value.control_hz) ||
     value.control_hz <= 0 ||
     value.control_hz > 1000 ||

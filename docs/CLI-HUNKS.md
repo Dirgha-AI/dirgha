@@ -1,5 +1,7 @@
 # CLI Hunk Review (`dirgha hunks` / `/hunks`)
 
+<!-- evidence: src/cli/slash/__tests__/hunks.test.ts src/cli/subcommands/__tests__/hunks.test.ts -->
+
 `hunks` reviews a unified diff hunk by hunk and applies only the accepted
 subset. It works from the `dirgha hunks` subcommand (keyboard review in a
 terminal) and from the `/hunks` slash command inside the REPL / Ink TUI

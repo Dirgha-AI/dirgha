@@ -9,21 +9,21 @@ Last reviewed against the repository: 26 December 2026.
 
 ## Desktop RPC surface
 
-All 94 methods the desktop calls are implemented by the app server. The
+All 95 methods the desktop calls are implemented by the app server. The
 executable inventory (`python app_server/inventory_methods.py`, see
-[`docs/PROTOCOL.md`](PROTOCOL.md)) measured on 2026-12-26:
+[`docs/PROTOCOL.md`](PROTOCOL.md)) measured on 2026-12-27:
 
-- 136 quoted declared methods (plus the unquoted `initialize` / `shutdown`
+- 137 quoted declared methods (plus the unquoted `initialize` / `shutdown`
   lifecycle methods),
-- 94 detected called methods in non-test desktop sources,
-- 106 implemented app-server methods,
+- 95 detected called methods in non-test desktop sources,
+- 107 implemented app-server methods,
 - 0 detected called methods delegated to the pinned upstream app-server
   dispatcher,
 - 0 detected called methods explicitly unsupported,
 - 0 detected called methods missing a disposition,
 - 0 undeclared dispositions and 0 overlapping dispositions.
 
-The 33 Dirgha-local methods (including the 9 `marketplace/*` methods bridged by
+The 37 Dirgha-local methods (including the 9 `marketplace/*` methods bridged by
 `app_server/marketplace.py`) are artifact storage, browser proofs, plugins,
 checkpoints, editor completion, `workflow/start`, the git panel/worktree reads,
 Savvy, telemetry consent and the marketplace bridge. The 70 methods that used to delegate to the pinned upstream
@@ -88,7 +88,7 @@ namespaces it needs (`app_server/_upstream/core/harness/sandbox.py`,
 when the binary is installed. If the probe fails, commands run approval-first
 without the command sandbox instead of every command failing, and the
 degradation is logged. `app_server/test_sandbox_probe.py` pins the probe with
-mocks and runs in CI (`.github/workflows/ci.yml`).
+mocks and runs in CI (`.github/workflows/ci-heavy.yml`).
 
 The probe is a heuristic with a five-second timeout, cached for the process
 lifetime, and no test exercises a real `bwrap`. When namespaces are denied,
@@ -152,23 +152,25 @@ durable runner's lease-expiry path deterministically: a `DurableRunner`
 against the durable-run store with an injected fake clock (no sleeps),
 covering an abandoned lease, inline reclaim, checkpoint reuse and a completed
 step that runs exactly once. `packages/control-plane/package.json` exposes it
-as `test:runner`, and the `.github/workflows/ci.yml` `control-plane-runner-tests`
+as `test:runner`, and the `.github/workflows/ci-heavy.yml` `control-plane-runner-tests`
 job runs `npm run test:runner` plus `test/slo.test.ts` and
 `test/observability.test.ts` (commits `a56b6fcd`, `6d69af8d`).
 
 `packages/control-plane/package.json` also exposes `test:security`, and the
-`.github/workflows/ci.yml` `control-plane-security-tests` job runs it: approval
+`.github/workflows/ci-heavy.yml` `control-plane-security-tests` job runs it: approval
 quorum and approver tickets (`approval-quorum.test.ts`,
 `approval-quorum-ticket.test.ts`), session step-up and the injected step-up
 verifier (`approval-step-up.test.ts`, `approval-stepup-verifier.test.ts`),
 failed-login lockout (`auth-lockout.test.ts`), persisted rate limits
-(`rate-limit-retention.test.ts`) and retention coverage
-(`retention-coverage.test.ts`). Between the two jobs ten security-critical
-files are gated, and `scripts/__tests__/ci-control-plane-security-gate.test.mjs`
-fails if any of them stops being run by a workflow.
+(`rate-limit-retention.test.ts`), retention coverage
+(`retention-coverage.test.ts`), SIEM export (`siem-export.test.ts`) and
+workspace TTL purge (`retention-purge.test.ts`). Between the two jobs fourteen
+security-critical files are gated, and
+`scripts/__tests__/ci-control-plane-security-gate.test.mjs` fails if any of
+them stops being run by a workflow.
 
 The full `npm run test:control-plane` glob (112 `*.test.ts` files at the time
-of writing) now runs in CI: the `.github/workflows/ci.yml`
+of writing) now runs in CI: the `.github/workflows/ci-heavy.yml`
 `control-plane-full-suite` job is an 8-shard matrix driven by
 `packages/control-plane/scripts/run-test-shards.mjs`, which enumerates
 `test/**/*.test.ts`, sorts it stably and deals it round-robin, and
@@ -179,6 +181,43 @@ demo and e2e slices skip with the machine-readable `needs_built_cli` reason,
 which `test/skip-allowlist.test.ts` permits; and there is no chaos or
 fault-injection test against a real process kill, and no multi-host failover:
 recovery is lease expiry on one host with one SQLite writer.
+
+## Enterprise integrations (ENT-INTEGRATIONS)
+
+Implemented in the control plane and tested offline: SIEM export (webhook and
+RFC 5424 syslog over TCP/UDP/TLS, JSON and CEF, HMAC-signed webhook, replay-safe
+checkpoint, dead-letter queue and replay, and an SSRF destination allowlist) and
+per-workspace TTL retention/purge with legal hold, journaled batches, signed
+deletion receipts chained by `previousReceiptDigest` (including a
+restored-backup purge), optional post-commit `VACUUM` and WAL truncation.
+
+Limits that remain: SIEM delivery is at-least-once (receivers deduplicate on
+`id`/`sequence`), redaction is key-pattern based rather than content
+classification, and TLS syslog is implemented but not exercised by a CI
+integration test (TCP, UDP and HTTP are). The export checkpoint is a monotonic
+per-workspace `seq` (not a rowid), so a purge cannot stall it; events an enabled
+sink has not exported yet are skipped by the event retention sweep, so the
+`events` table can grow during an outage longer than `DIRGHA_RETENTION_EVENT_DAYS`
+until the sink catches up. Dead letters are capped at 500 rows per workspace
+(oldest dropped); `POST …/siem/test` events are out-of-band (`sequence: 0`,
+`prevDigest: null`). SIEM destinations are loopback/private/link-local/reserved
+blocked by default and public destinations require HTTPS or TLS; hostnames are
+resolved and checked before every delivery, so a DNS answer that changes to an
+internal address is refused and the checkpoint is held. The TTL purge covers
+`traces`, `evidence_bundles`, `run_records` (with cascaded
+`run_shares`/`run_comments` counted and journaled), `scans` and
+`desktop_evidence`; append-only audit chains, billing, pilot records, users and
+policies are not removed by it, and there is still no
+`DELETE /api/v1/workspaces/:id`. Default retention values are display-only
+until a policy is stored — the scheduler only purges workspaces with a stored
+policy — and the purge's `source` field is caller-supplied and signed as
+claimed. Deletion receipts verify against the workspace's current signing key;
+key rotation with retired-key verification and KMS/HSM custody are not part of
+this change. `VACUUM` runs after the purge transaction commits (SQLite refuses
+it inside a transaction) and is opt-in per purge; every purge truncates the WAL
+with `PRAGMA wal_checkpoint(TRUNCATE)`. Not in this change: outbound SCIM,
+RFC 3161 TSA timestamps, ticketing/ITSM connectors, signed desktop installers
+and the Rust SBOM.
 
 ## Observability and the SLO window
 
@@ -196,8 +235,13 @@ process-wide (and `status` evaluates them); the workspace-scoped response adds
 series are bounded (LRU cap and per-workspace latency cap) and absent for
 unauthenticated or unattributed requests, and they are not exposed on `/metrics`;
 latency quantiles cover the bounded retained window, which can be shorter than
-`windowSeconds`; and no live SLO deployment, dashboard or alerting record is in
-this repository. The endpoint is a snapshot, not a tenant SLA report.
+`windowSeconds`. The repository ships a synthetic probe and burn-rate alert
+script (`scripts/slo-synthetic.mjs`), a static status-page generator
+(`scripts/status-page.mjs`) and a 30-day burn simulator
+(`scripts/slo-burn-simulate.mjs`), but no hosted probe deployment, hosted
+status page or live alerting record is in this repository; the scheduled
+workflow skips until `DIRGHA_SYNTHETIC_ENABLED` is set. The endpoint is a
+snapshot, not a tenant SLA report.
 
 ## Runtime conversion to Rust
 
@@ -290,7 +334,7 @@ unavailable. The full tree with the Python sidecar was 286.6 MB there, so the
 full-session idle target is still unmet and the active state was not
 re-measured.
 `scripts/soak-memory.mjs` can sample the desktop process tree for drift, but CI
-runs only its `--self-test` (`.github/workflows/ci.yml` `smoke-scripts`) and no
+runs only its `--self-test` (`.github/workflows/ci-heavy.yml` `smoke-scripts`) and no
 soak report is committed. The memory ratchet
 (`desktop/scripts/check-memory-budget.mjs`) runs on hosted `ubuntu-latest` in
 `.github/workflows/desktop-memory.yml`, which builds the binary, launches it

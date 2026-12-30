@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Dirgha-AI/dirgha/blob/main/benchmarks/releases/schema.json",
+  "title": "Dirgha benchmark release report",
+  "type": "object",
+  "required": ["schema", "tag", "version", "commit", "released_at", "generated_at", "source_pins", "rows", "release_notes", "verification", "markdown_sha256"],
+  "properties": {
+    "schema": { "const": "dirgha.benchmark-release/1" },
+    "tag": { "type": "string", "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "commit": { "type": "string", "minLength": 7 },
+    "released_at": { "type": "string", "minLength": 10 },
+    "generated_at": { "type": "string", "minLength": 10 },
+    "source_pins": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["repo", "path", "sha256"],
+        "properties": {
+          "repo": { "type": "string" },
+          "path": { "type": "string" },
+          "commit": { "type": ["string", "null"] },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "rows": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "figure", "corpus", "configuration", "date"],
+        "properties": {
+          "id": { "type": "string" },
+          "figure": { "type": "string" },
+          "corpus": { "type": "string" },
+          "configuration": { "type": "string" },
+          "command": { "type": "string" },
+          "date": { "type": "string" },
+          "engine": { "type": "string" },
+          "record": { "type": "string" }
+        }
+      }
+    },
+    "real_repo": { "type": ["object", "null"] },
+    "toolchain": { "type": ["object", "null"] },
+    "release_notes": { "type": "string", "minLength": 1 },
+    "verification": { "type": "object" },
+    "markdown_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "signature": { "type": ["object", "null"] }
+  }
+}

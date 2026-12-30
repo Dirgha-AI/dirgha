@@ -27,7 +27,17 @@ export interface TaskExecution {
   trajectory?: TrajectoryRecord;
 }
 
-export type TaskExecutor = (task: EvalTask) => Promise<TaskExecution>;
+/**
+ * Per-task context the runner hands to the executor. `cwd` is the working
+ * directory the runner prepared for the task (for example the sandbox a
+ * terminal-bench task runs in); an executor that can honour it runs the agent
+ * there instead of its own default directory.
+ */
+export interface TaskContext {
+  cwd?: string;
+}
+
+export type TaskExecutor = (task: EvalTask, context?: TaskContext) => Promise<TaskExecution>;
 
 export interface RunEvalOptions {
   suiteName: string;

@@ -170,7 +170,25 @@ export const verifySubcommand: Subcommand = {
     const { flags, positionals } = parseFlags(argv);
     if (flags.help === true || flags.h === true) {
       stdout.write(
-        'usage: dirgha verify "<goal>" --accept "<shell command>" [--cwd <dir>] [--max-attempts N]\n',
+        `usage: dirgha verify "<goal>" --accept "<shell command>" [options]
+
+Runs the goal, then requires the acceptance command to exit 0 before the run
+is recorded as a success. On failure the command output is fed back to the
+agent and the attempt is retried (up to --max-attempts).
+
+Options:
+  -a, --accept <cmd>       Acceptance shell command (required)
+  -m, --model <id>         Model id (default from config)
+      --cwd <dir>          Working directory for the agent and the command
+      --max-turns <n>      Max agent turns per attempt
+      --max-attempts <n>   Attempts (default 1)
+      --retries <n>        Alias for --max-attempts
+      --accept-timeout <ms> Acceptance command timeout in ms (default 60000)
+      --json               Emit NDJSON events, then the result JSON
+  -h, --help               Show this help
+
+Exit codes: 0 agent finished and acceptance passed, 1 failed, 2 usage error.
+`,
       );
       return 0;
     }
@@ -183,7 +201,7 @@ export const verifySubcommand: Subcommand = {
           : "";
     if (!goal || !accept) {
       stderr.write(
-        'usage: dirgha verify "<goal>" --accept "<shell command>" [--cwd <dir>] [--max-attempts N]\n',
+        'usage: dirgha verify "<goal>" --accept "<shell command>" [--cwd <dir>] [--max-attempts N] [--retries N] [--accept-timeout <ms>] [--json]\n',
       );
       return 2;
     }
@@ -204,13 +222,24 @@ export const verifySubcommand: Subcommand = {
 
     const config = await loadConfig(cwd);
     const { resolveModelAlias } = await import("../../intelligence/prices.js");
-    const rawModel =
+    const explicitModel =
       typeof flags.model === "string"
         ? flags.model
         : typeof flags.m === "string"
           ? flags.m
-          : config.model;
-    const model = resolveModelAlias(rawModel);
+          : undefined;
+    let model: string;
+    if (explicitModel !== undefined) {
+      const { resolveModelFlag } = await import("../model-flag.js");
+      const resolved = resolveModelFlag(explicitModel);
+      if (resolved.error) {
+        stderr.write(`${resolved.error}\n`);
+        return 2;
+      }
+      model = resolved.model;
+    } else {
+      model = resolveModelAlias(config.model);
+    }
     const maxTurns =
       typeof flags["max-turns"] === "string"
         ? Number.parseInt(flags["max-turns"], 10)
@@ -232,7 +261,11 @@ export const verifySubcommand: Subcommand = {
         : 60_000;
     const json = flags.json === true;
 
-    const providers = new ProviderRegistry();
+    const providers = new ProviderRegistry(
+      config.providerTimeoutMs !== undefined
+        ? { timeoutMs: config.providerTimeoutMs }
+        : {},
+    );
     const registry = createToolRegistry(builtInTools);
 
     const { SubagentDelegator } = await import("../../subagents/delegator.js");
@@ -333,6 +366,9 @@ export const verifySubcommand: Subcommand = {
         provider: resolvedProvider,
         toolExecutor: executor,
         events,
+        ...(config.loopGuard && Object.keys(config.loopGuard).length > 0
+          ? { loopGuard: config.loopGuard }
+          : {}),
       }).catch((err) => ({
         stopReason: "error" as const,
         messages,

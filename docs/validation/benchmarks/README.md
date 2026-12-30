@@ -1,5 +1,7 @@
 # Safety & receipts micro-benchmarks
 
+<!-- evidence: src/safety/__tests__/lokahi-runtime.test.ts -->
+
 AgentDojo artifacts in this directory: `agentdojo-2026-12-21.json` (deterministic
 scripted-driver harness smoke, not an LLM score) and two small-subset LLM runs,
 `agentdojo-llm-2026-12-22.json` (hosted DeepSeek route) and
@@ -8,6 +10,12 @@ artifacts cover 20 workspace pairs, record per-call Guard verdicts, and state
 that neither model obeyed the injection on that subset: they evidence gate
 availability and utility retention, not ASR reduction. See
 `integrations/agentdojo/README.md` for the harness and exact commands.
+
+The canonical latency note is [`LATENCY.md`](LATENCY.md). It defines every
+latency number quoted from this repository, with its component and measurement
+boundary. The rows below are in-process `@dirgha/code` measurements (Node into
+the WASM gate; TypeScript receipt verifier), not the native Rust `lokahi-gate`
+microbenchmark or a subprocess or HTTP measurement.
 
 `scripts/bench-safety.mjs` measures the latency of two Guard paths that previously
 had no harness:
@@ -134,7 +142,8 @@ A measured baseline is committed as `bench-safety-2026-12-21.json` (schema
 **"measured on this host"** — a single run, not an averaged set.
 
 **Host:** AMD EPYC 9354P 32-Core Processor, 2 vCPUs, 7941 MB RAM, Node
-v22.23.5, linux x64, git `488cc123`.
+v22.23.5, linux x64, git `488cc123`. These are in-process `@dirgha/code`
+measurements; see [`LATENCY.md`](LATENCY.md) for the boundary and the other rows.
 
 | Result id | p50 | p95 |
 |---|---|---|
@@ -167,7 +176,7 @@ and commit the resulting file together with the host metadata it contains.
 
 ## CI wiring
 
-The bench and the regression gate run in `.github/workflows/ci.yml`, in the
+The bench and the regression gate run in `.github/workflows/ci-heavy.yml`, in the
 `typescript` job (`TypeScript CLI (ubuntu-latest|macos-latest)`) on the Linux
 leg only:
 

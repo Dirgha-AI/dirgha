@@ -1,5 +1,7 @@
 # Screens and flows atlas
 
+<!-- evidence: desktop/src/app/i18n.test.ts packages/control-plane/test/observability-workspace-metrics.test.ts packages/control-plane/test/observability.test.ts -->
+
 Grounded inventory of every surface's screens/destinations and the canonical flows
 across them. Every name below is read from source in this worktree on 2026-12-21;
 paths are repository-relative. Where evidence is rendered (screenshot matrix) or
@@ -125,7 +127,8 @@ describes that instead of calling it missing (`settingsSearch.ts`).
 | Trust folder | `features/thread/TrustFolderDialog.tsx` + inline trust notice | gates `agentExecutionEnabled` |
 | Onboarding launchpad | `features/onboarding/OnboardingLaunchpad.tsx` | shown when no project is open |
 | Onboarding checklist | `features/onboarding/OnboardingChecklist.tsx` | 3 live-state steps; `onboarding` screenshot scene |
-| Telemetry consent | `features/telemetry/TelemetryConsentPrompt.tsx` | mounted at shell level in `desktopMain.tsx` |
+| Telemetry consent | `features/telemetry/TelemetryConsentPrompt.tsx` | mounted at shell level in `desktopMain.tsx`; compact dialog with a pinned footer and the event list behind a disclosure |
+| Voice input (dictation) settings | `features/settings/DictationSettingsCard.tsx` | Settings → General; enable, endpoint, model, language hint, API key env var, timeout, max recording, test microphone; writes the user-scoped `dictation` block through `settings/update`; the composer microphone appears after saving (`DictationSettingsCard.test.tsx`, `useDictation.test.ts`) |
 | Full-access confirm | `features/settings/sections/PermissionCard.tsx` | "Use Full access by default?" acknowledgement before saving `full_access` |
 | Handoff | `features/handoff/HandoffDialog.tsx` | send/receive/cloud panels; continues into a new Session |
 | Rename session | `features/navigation/RenameThreadDialog.tsx` | |
@@ -335,7 +338,7 @@ worktree.
 | Surface | Entry point | Key states | Evidence |
 |---|---|---|---|
 | Desktop | Launchpad (no project) → checklist dock | 3 live-state steps — provider-key, workspace, first-message; "Skip for now" persisted; progress survives restart | V: `OnboardingChecklist.test.tsx`, `desktopJourneys.test.tsx` scenarios "onboarding: …", screenshots `docs/validation/screenshots/desktop/320/onboarding.png`, `docs/validation/screenshots/desktop/768/onboarding.png`, `docs/validation/screenshots/desktop/1440/onboarding.png` |
-| Desktop | Telemetry consent at shell start | ask once, persisted decision, preview before opt-in | V: `TelemetryConsentPrompt.test.tsx`, `telemetryJourney.test.tsx` |
+| Desktop | Telemetry consent at shell start | ask once, persisted decision, preview before opt-in; compact dialog, pinned answers, event list behind a disclosure | V: `TelemetryConsentPrompt.test.tsx`, `telemetryJourney.test.tsx`, `desktop/scripts/telemetry-consent-dry-run.mjs` (Chromium dry run at 1440×900, 1152×720, 1024×640, 360×680, 360×560) |
 | CLI | `dirgha setup` / first-run | wizard writes config; clean mode `--clean` ignores it | V: `src/cli/setup.ts`, `src/cli/first-run.ts` exist; no rendered evidence |
 | TUI | First REPL start | KeySetOverlay / ProviderPicker overlay | Partial: `KeySetOverlay.tsx` exists; no first-run journey test found |
 | Web console | — | account creation lives in auth routes (`auth/routes.ts`, `registerAuthRoutes`) | GAP (no console UI in repo) |

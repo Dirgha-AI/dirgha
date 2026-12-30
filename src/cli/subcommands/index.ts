@@ -108,6 +108,7 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("demo", async () => (await import("./demo.js")).demoSubcommand),
   entry("teleop", async () => (await import("./teleop.js")).teleopSubcommand),
   entry("robot", async () => (await import("./robot.js")).robotSubcommand),
+  entry("robotics", async () => (await import("./robotics.js")).roboticsSubcommand),
   entry("desktop", async () => (await import("./desktop.js")).desktopSubcommand, ["ui", "workbench"]),
   entry("science", async () => (await import("./science.js")).scienceSubcommand, ["sci"]),
   entry("lab", async () => (await import("./lab.js")).labSubcommand, ["wetlab"]),
@@ -136,6 +137,11 @@ export const SUBCOMMAND_MANIFEST: readonly SubcommandManifestEntry[] = [
   entry("mcp", async () => (await import("./mcp.js")).mcpSubcommand),
   entry("computer", async () => (await import("./computer.js")).computerSubcommand),
   entry("pr", async () => (await import("./pr.js")).prSubcommand),
+  entry("hooks", async () => (await import("./hooks.js")).hooksSubcommand),
+  entry("work", async () => (await import("./work.js")).workSubcommand),
+  entry("merge", async () => (await import("./merge.js")).mergeSubcommand),
+  entry("loop", async () => (await import("./loop.js")).loopSubcommand),
+  entry("linear-agent", async () => (await import("./linear-agent.js")).linearAgentSubcommand),
   entry("lsp", async () => (await import("./lsp.js")).lspSubcommand),
   entry("modules", async () => (await import("./modules.js")).modulesSubcommand, ["module"]),
   entry("monitor", async () => (await import("./monitor.js")).monitorSubcommand),
@@ -178,8 +184,21 @@ export async function loadAllSubcommands(): Promise<Subcommand[]> {
  */
 export const findSubcommand = loadSubcommand;
 
-// Verbs dispatched directly in main.ts before loadSubcommand is called.
-const TOP_LEVEL_VERBS = ['login', 'logout', 'setup', 'auth', 'fleet', 'orchestra', 'submit-paper'];
+// Verbs dispatched directly in main.ts / the launcher before loadSubcommand.
+const TOP_LEVEL_VERBS = [
+  'login',
+  'logout',
+  'setup',
+  'auth',
+  'fleet',
+  'orchestra',
+  'submit-paper',
+  'help',
+  'version',
+  'gateway',
+  'proxy',
+  'connect',
+];
 
 function levenshtein(a: string, b: string): number {
   const m = a.length, n = b.length;
@@ -196,9 +215,12 @@ function levenshtein(a: string, b: string): number {
 
 /**
  * Returns the closest known command name if the given verb is an unrecognised
- * typo with edit distance ≤ 2 to any known subcommand name, alias, or top-level
- * verb. Returns undefined if the verb is an exact match (caller handles it) or
- * if no close-enough candidate exists.
+ * typo: edit distance ≤ 1 for short words, ≤ 2 for words of 5+ characters (so
+ * a transposition like `udpate` still suggests `update`, while short prompts
+ * such as `test` or `hi` are not "corrected" into `cost` or `kb`). The pool
+ * holds canonical names and top-level verbs only — never hidden aliases.
+ * Returns undefined if the verb is an exact match (caller handles it) or
+ * nothing is close enough.
  *
  * Manifest-only (T-395): this runs on EVERY invocation with a verb, before
  * dispatch, so it must not load any subcommand module. The candidate pool is
@@ -210,10 +232,12 @@ export function suggestCommand(verb: string): string | undefined {
   if (findSubcommandManifest(verb)) return undefined;
   if (TOP_LEVEL_VERBS.includes(verb)) return undefined;
 
-  // Build the candidate pool: all subcommand names + aliases + top-level verbs.
+  // Candidate pool: canonical subcommand names + top-level verbs only.
+  // Hidden/short aliases (`h`, `ui`, `cl`, …) are excluded so a stray word
+  // like `hi` or `fix` is not "corrected" into an alias the user never typed.
   const candidates: string[] = [
     ...TOP_LEVEL_VERBS,
-    ...SUBCOMMAND_MANIFEST.flatMap(e => [e.name, ...(e.aliases ?? [])]),
+    ...SUBCOMMAND_MANIFEST.map(e => e.name),
   ];
 
   let best: string | undefined;
@@ -226,5 +250,6 @@ export function suggestCommand(verb: string): string | undefined {
     }
   }
 
-  return bestDist <= 2 ? best : undefined;
+  const maxDistance = verb.length >= 5 ? 2 : 1;
+  return bestDist <= maxDistance ? best : undefined;
 }

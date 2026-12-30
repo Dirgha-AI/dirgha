@@ -1,9 +1,13 @@
-name: CI
+name: ci-heavy
 
+# Post-merge heavy verification (Tier 2): runs on main after merge, nightly
+# and on demand. The blocking PR gate is ci-fast.yml.
 on:
   push:
     branches: [main]
-  pull_request:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -59,8 +63,18 @@ jobs:
         run: npm run lint
       - name: Typecheck
         run: npm run typecheck
+      - name: SOC 2 evidence bundle self-test (clean tree, before build)
+        if: runner.os == 'Linux'
+        run: |
+          node --test scripts/__tests__/soc2-evidence-bundle.test.mjs
+          node scripts/soc2-evidence-bundle.mjs --repo . --out "$RUNNER_TEMP/soc2-evidence-bundle.zip"
       - name: Build
         run: npm run build
+      - name: Crypto-review harness self-test (built receipts module)
+        if: runner.os == 'Linux'
+        run: |
+          node --test scripts/__tests__/crypto-review-harness.test.mjs
+          node scripts/crypto-review-harness.mjs --repo . --out "$RUNNER_TEMP/audit-out" --skip-rust
       - name: CLI smoke (help and module map)
         if: runner.os == 'Linux'
         env:
@@ -98,6 +112,15 @@ jobs:
         run: node scripts/run-eval-ci.mjs --suite governed-workflows
       - name: Offline unit, gateway and launcher tests
         run: npm test
+      - name: Upload test artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-heavy-test-artifacts
+          path: |
+            bench-safety.json
+            coverage/
+          if-no-files-found: ignore
       - name: Coverage gate (safety, auth, providers)
         run: npm run test:coverage
       - name: Public package hygiene
@@ -122,6 +145,10 @@ jobs:
         run: npm ci
       - name: Backup and restore drill
         run: node scripts/backup-restore-drill.mjs --json
+      - name: Ops script tests (SLO, status page, kill/restore drill, vuln window)
+        run: npm run test:ops
+      - name: 30-day synthetic SLO burn simulation
+        run: node scripts/slo-burn-simulate.mjs
       - name: Soak memory self-test
         run: node scripts/soak-memory.mjs --self-test
 
@@ -142,10 +169,22 @@ jobs:
         run: node scripts/design-conformance.mjs --check
       - name: Docs truth
         run: node scripts/docs-truth.mjs
+      - name: Release truth (version, manifest, naming, security pack)
+        run: node scripts/release-truth.mjs
+      - name: Store claims (SQLite single-writer truth)
+        run: node scripts/check-store-claims.mjs
       - name: Doc paths exist
         run: node scripts/check-doc-paths.mjs
       - name: Public docs clean
         run: node scripts/check-public-docs.mjs
+      - name: Vulnerability response window
+        run: node scripts/check-vuln-window.mjs
+      - name: Docs truth and freeze gate (banned words, em dash, category, one-liner, inline metrics)
+        run: node scripts/docs-freeze-gate.mjs --repo . --name dirgha
+      - name: Docs freeze gate tests
+        run: node --test scripts/__tests__/docs-freeze-gate.test.mjs
+      - name: Benchmark release tests
+        run: node --test scripts/__tests__/benchmark-release.test.mjs
       - name: Docs and freeze gates
         run: npm run docs:gates
 
@@ -158,7 +197,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           # verifier/BUILD.txt records go1.24.7 output; pin it so the
           # byte-equality gate (checker exit 6) is reproducible.
@@ -270,6 +309,9 @@ jobs:
       # X11 hosts without a DRM render node.
       - name: Linux memory env default tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib linux_
+      # The 15 s startup handshake timeout and its actionable error code.
+      - name: Sidecar startup timeout test
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib startup_timeout
       # Stdlib-only: the sidecar bundle rules, including the Rust kernel copy.
       - name: Sidecar build script tests
         run: python3 -m unittest scripts/test_build_sidecar.py -v
@@ -316,6 +358,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: App Server stale-lock cleanup and SIGTERM handling
+        run: python -m unittest app_server.test_startup_locks -v
       # The two modules are stdlib-only themselves, but importing them walks the
       # pinned upstream harness chain, which needs these runtime deps:
       # harness.sandbox -> loguru; core.config -> pydantic, pydantic-settings,
@@ -325,6 +369,8 @@ jobs:
         run: python -m pip install --disable-pip-version-check loguru pydantic pydantic-settings pyyaml httpx aiohttp mcp pytest
       - name: Env scrub, state dir, kernel, sandbox probe, policy decision, sensitive paths, inventory, RPC parity and gate receipts
         run: python -m unittest app_server.test_env_scrub app_server.test_state_dir app_server.test_kernel app_server.test_sandbox_probe app_server.test_policy_decision app_server.test_sensitive_paths app_server.test_inventory app_server.test_rpc_parity app_server.test_gate -v
+      - name: Dictation settings round-trip and user-scope guard
+        run: python -m pytest app_server/test_upstream.py -k "dictation or editor_inline" -q
 
   control-plane-runner-tests:
     name: Control-plane crash recovery and SLO tests
@@ -393,3 +439,91 @@ jobs:
         run: npm run test:shard -- --verify --shard=${{ matrix.shard }}/8
       - name: Run shard ${{ matrix.shard }}/8
         run: npm run test:shard -- --shard=${{ matrix.shard }}/8
+
+  # The ACP slice runs the CLI's real built policy engine from dist/. The
+  # sharded full-suite job installs only the control-plane package, so those
+  # tests skip with needs_built_cli there. This job builds the CLI first and
+  # fails if the ACP slice skips or loses a test, so the gate is covered in CI.
+  control-plane-acp-built-cli:
+    name: Control-plane ACP slice (built CLI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Install root dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build the CLI
+        run: npm run build
+      - name: Install control-plane dependencies
+        working-directory: packages/control-plane
+        run: npm ci --no-audit --no-fund
+      - name: Run the ACP slice against the built CLI
+        working-directory: packages/control-plane
+        run: |
+          node --test --test-reporter=tap test/acp.test.ts test/skip-allowlist.test.ts > "$RUNNER_TEMP/acp.tap"
+          node -e '
+            const fs = require("node:fs");
+            const tap = fs.readFileSync(process.env.RUNNER_TEMP + "/acp.tap", "utf8");
+            const count = (label) => {
+              const match = new RegExp("^# " + label + " (\\d+)$", "m").exec(tap);
+              return match ? Number(match[1]) : null;
+            };
+            const pass = count("pass");
+            const fail = count("fail");
+            const skipped = count("skipped");
+            console.log(JSON.stringify({ pass, fail, skipped }));
+            if (pass === null || pass < 14 || fail !== 0 || skipped !== 0) {
+              console.error("ACP slice must run every test without skips (needs_built_cli is not a pass)");
+              process.exit(1);
+            }
+          '
+
+  # Tier 2: a failed heavy run on main becomes a P0 regression issue with the
+  # failing commit SHA and the failed log tail. `dirgha loop postmerge --apply`
+  # ingests it into the native tracker / board.jsonl and dispatches a fix or
+  # revert worker.
+  open-regression-issue:
+    name: Open P0 regression issue
+    needs:
+      - rust
+      - wasm
+      - typescript
+      - smoke-scripts
+      - docs-freeze
+      - receipt-conformance
+      - desktop
+      - desktop-rust-tests
+      - desktop-release-contract
+      - app-server-python
+      - control-plane-runner-tests
+      - control-plane-security-tests
+      - control-plane-full-suite
+      - control-plane-acp-built-cli
+    if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Open or update the P0 regression issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="P0 post-merge regression: ci-heavy failed on ${SHA:0:8}"
+          LOG=$(gh run view "${{ github.run_id }}" --log-failed 2>/dev/null | tail -c 2000 || true)
+          BODY=$(printf 'Post-merge heavy verification failed on main.\n\n- Commit: `%s`\n- Run: %s\n\n## Log tail\n\n```text\n%s\n```\n\n## Scope\n- **\n\n## Revert\nRevert commit: %s\n' "$SHA" "$RUN_URL" "$LOG" "$SHA")
+          EXISTING=$(gh issue list --label post-merge-regression --state open --search "$SHA" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY" --label post-merge-regression --label p0
+          fi

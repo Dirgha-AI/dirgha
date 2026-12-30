@@ -1,5 +1,7 @@
 # Coordinated vulnerability disclosure — Dirgha
 
+<!-- evidence: scripts/__tests__/release-truth.test.mjs -->
+
 > **Private reporting route.** Do **not** report a vulnerability through a
 > public GitHub issue. Report privately as described in §1. This page
 > copies the route, targets and bounds from the repository's existing
@@ -25,7 +27,7 @@
 
 | Version line | Status (per this repository) |
 |---|---|
-| Current release (see `CHANGELOG.md`: `2.2.3`, 2026-12-19) <!-- claim: version=2.2.3 --> | **Supported.** Security fixes ship here. Release artefacts are the npm package, cross-platform native-host binaries and the WASM gate, each with SHA-256 checksums, SBOMs and keyless signatures (`.github/workflows/publish.yml`). |
+| Current release (see `CHANGELOG.md`: `2.2.9`, 2026-12-27) <!-- claim: version=2.2.9 --> | **Supported.** Security fixes ship here. Release artefacts are the npm package, cross-platform native-host binaries and the WASM gate, each with SHA-256 checksums, SBOMs and keyless signatures (`.github/workflows/publish.yml`). |
 | Older `2.1.x` releases (see `CHANGELOG.md`) | **No separate support window is published in this tree.** The repository documents fixes on the current release and does not promise backports to older releases. If you cannot upgrade, say so in the report and state the exact version you are on; maintainers will confirm whether your build is affected. |
 | Source builds (`npm ci && npm run build` from a checkout instead of the npm release) | Supported **only** at a tagged release commit. Builds from untagged commits are not covered by the release verification (checksum / SBOM / signature pipeline) and should be treated as unsupported for security purposes. (`README.md` "Install".) |
 | Anything outside this repository (forks, unofficial mirrors) | Not covered by this policy. |
@@ -38,12 +40,12 @@
 
 ## 3. Response targets
 
-Per `SECURITY.md` §1:
+Per `SECURITY.md` §1, the response targets are acknowledgement within 48 hours and a remediation status update within 14 days.
 
 | Step | Target |
 |---|---|
-| Acknowledgement | within **48 hours** of receipt |
-| Remediation status update | within **14 days** |
+| Acknowledgement | within 48 hours of receipt |
+| Remediation status update | within 14 days |
 | Patch, CVE, and CSAF publication | **No fixed deadline is guaranteed.** Timing depends on severity, reproducibility, and maintainer capacity. |
 
 What these targets cover: acknowledgement of receipt and a status update

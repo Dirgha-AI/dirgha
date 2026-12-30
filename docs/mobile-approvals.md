@@ -1,5 +1,7 @@
 # Mobile approval round-trip
 
+<!-- evidence: mobile/src/approvals/decide.test.ts mobile/src/approvals/sheet.test.ts mobile/src/approvals/outbox.test.ts -->
+
 The M7 slice of Dirgha Mobile: a push or notification action opens an
 approval sheet, the person decides, and the agent continues once the SSE ack
 arrives. The code lives in `mobile/src/approvals/` and is deliberately

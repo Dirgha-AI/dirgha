@@ -1,5 +1,9 @@
 # Dirgha modules
 
+> Every agent action gets a rule, an owner, and a receipt.
+
+security, control and payment infrastructure for enterprise agents and robots.
+
 **Dirgha** is the single product name. Every other product is a module of
 Dirgha; its repository name remains as the implementation alias for provenance
 and community continuity.
@@ -15,34 +19,36 @@ cross-checks recorded versions against this repository.
 
 | ID | Module | Repo alias | Status | Version | Licence | Install hint |
 |---|---|---|---|---|---|---|
-| `dirgha` | Dirgha | `dirgha` | built-in | 2.2.8 | Apache-2.0 | `npm install -g @dirgha/code` |
-| `avatars` | Dirgha Avatars | `dirgha` | built-in | 2.2.8 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha avatar --help`, `dirgha team --help`) |
-| `guard` | Dirgha Guard (Lokahi) | `lokahi` | bundled | 1.3.3 | Apache-2.0 | Pinned gate WASM in `@dirgha/code`; standalone source `github.com/Dirgha-AI/lokahi` |
-| `witness` | Dirgha Witness (Hetu) | `hetu` | separate | unknown | Apache-2.0 | Source install from `github.com/Dirgha-AI/Hetu` |
-| `receipts` | Dirgha Receipts | `dirgha` | built-in | 2.2.8 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha evidence verify`) |
-| `jobs` | Dirgha Jobs | `dirgha` | built-in | 2.2.8 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha jobs --help`, `dirgha wallet --help`, `dirgha market --help`, `dirgha receipts --help`) |
-| `pay` | Dirgha Pay (Abundance) | `abundance` | separate | 0.1.1 | Apache-2.0 | Source install from `github.com/Dirgha-AI/abundance` (`abundance` CLI) |
-| `mail` | Dirgha Mail (Machine Mail / MIMP) | `machine-mail` | separate | unknown | MIT OR Apache-2.0 | Source install from `github.com/Dirgha-AI/machine-mail` (`postboxd`) |
-| `scan` | Dirgha Scan (Arniko) | `arniko` | separate | 0.2.3 | Apache-2.0 OR MPL-2.0 | Build from `github.com/Dirgha-AI/arniko` (`pnpm link --global`) |
-| `computer-use` | Dirgha Computer Use (Savvy) | `savvy` | separate | unknown | Apache-2.0 | `pip install dirgha-savvy` then `dirgha savvy enable` |
-| `health` | Dirgha Health (Sancho) | `sancho` | separate | unknown | Apache-2.0 | Source install from `github.com/Dirgha-AI/sancho` (vertical showcase) |
+| `dirgha` | Dirgha | `dirgha` | built-in | 2.2.9 | Apache-2.0 | `npm install -g @dirgha/code` |
+| `avatars` | Dirgha Avatars | `dirgha` | built-in | 2.2.9 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha avatar --help`, `dirgha team --help`) |
+| `guard` | Dirgha Guard (Lokahi) | `lokahi` | bundled | 1.3.3 | Apache-2.0 | Pinned gate WASM in `@dirgha/code`; standalone source `github.com/Dirgha-AI/lokahi` (PyPI `lokahi` 1.3.3) |
+| `witness` | Dirgha Witness (Hetu) | `hetu` | separate | 0.1.0 | Apache-2.0 | Source install from `github.com/Dirgha-AI/Hetu` (`dirgha-witness` CLI; no package index install published; PyPI `hetu` is unrelated) |
+| `receipts` | Dirgha Receipts | `dirgha` | built-in | 2.2.9 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha evidence verify`) |
+| `jobs` | Dirgha Jobs | `dirgha` | built-in | 2.2.9 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha jobs --help`, `dirgha wallet --help`, `dirgha market --help`, `dirgha receipts --help`) |
+| `pay` | Dirgha Pay (Abundance) | `abundance` | separate | 0.1.1 | Apache-2.0 | Source install from `github.com/Dirgha-AI/abundance` (`abundance` CLI; `@dirgha/abundance` not yet published) |
+| `mail` | Dirgha Mail (Machine Mail / MIMP) | `machine-mail` | separate | 0.1.1 | MIT OR Apache-2.0 | Source install from `github.com/Dirgha-AI/machine-mail` (`postboxd`; no public package) |
+| `scan` | Dirgha Scan (Arniko) | `arniko` | separate | 0.3.0 | Apache-2.0 OR MPL-2.0 | Source install from `github.com/Dirgha-AI/arniko` (`pnpm link --global`); `@dirgha/arniko` 0.3.0 npm package prepared, publish pending |
+| `computer-use` | Dirgha Computer Use (Savvy) | `savvy` | separate | 0.2.0 | Apache-2.0 | `dirgha computer setup` (installs `dirgha-savvy` 0.2.0, records the model, enables, smoke tests) |
+| `health` | Dirgha Health (Sancho) | `sancho` | separate | 0.2.2 | Apache-2.0 | Source install from `github.com/Dirgha-AI/sancho` (vertical showcase; package private) |
 | `science` | Dirgha Science | `science` | separate | 0.1.0-snapshot.f4d7a9a0 | Apache-2.0 | Source install from `github.com/Dirgha-AI/science` (`dirgha-science` CLI, `python -m dirgha_science.cli`); `dirgha science` prefers the installed engine and falls back to the vendored `packages/science-kit` snapshot with a warning |
-| `lab` | Dirgha Lab | `dirgha` | built-in | 0.1.0 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha lab --help`, `@dirgha/lab-sdk`) |
+| `lab` | Dirgha Lab | `dirgha` | built-in | 0.1.0 | Apache-2.0 | Bundled with `@dirgha/code` (`dirgha lab --help`; `@dirgha/lab-sdk` is bundled, not separately published) |
 
 Status values:
 
-- **built-in** — implemented and shipped inside `@dirgha/code`.
-- **bundled** — an upstream module artifact is pinned and shipped inside
+- **built-in**: implemented and shipped inside `@dirgha/code`.
+- **bundled**: an upstream module artifact is pinned and shipped inside
   `@dirgha/code` while the standalone repository continues separately.
-- **separate** — installed independently from its repository or package; Dirgha
+- **separate**: installed independently from its repository or package; Dirgha
   does not auto-install or start it.
 
 `unknown` means no version is verified in this repository; the manifest records
 `version: null` and `source: null` rather than guessing. A recorded version
-always carries its `source` and `verifiedAt` date. Known drift is kept visible:
-Dirgha Guard's package (1.3.3) is ahead of its latest tag (v1.3.2), and Dirgha
-Scan's package (0.2.3), Cargo workspace (0.2.0) and latest tag (v0.3.0-pilot.1)
-do not agree. The tested combination lives in
+always carries its `source` and `verifiedAt` date. No module version drift is
+recorded as of 27 December 2026: Dirgha Guard 1.3.3 is tagged v1.3.3, and
+Dirgha Scan 0.3.0 agrees across `package.json`, `Cargo.toml` and the
+compatibility manifest. PyPI names `hetu`, `abundance` and `savvy` belong to
+unrelated packages; Dirgha publishes under its own names (`dirgha-*`, `lokahi`) or
+scoped npm names. The tested combination lives in
 [`docs/compatibility/README.md`](compatibility/README.md).
 
 How these modules compose is a separate question from what is installed:
@@ -85,6 +91,9 @@ schema, projections, receipt kinds and exit codes.
   repository aliases require a naming-map decision before they are added.
 - CLI aliases that predate the naming decision (`dirgha arniko` for
   `dirgha scan`, `dirgha lokahi` for `dirgha policy`) continue to work.
+- Never publish under `hetu`, `abundance` or `savvy` on PyPI: those names belong
+  to unrelated packages. Use `dirgha-witness`, `dirgha-savvy` and scoped npm
+  names such as `@dirgha/abundance`.
 
 ## Deprecation policy for old repository and brand names
 

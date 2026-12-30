@@ -62,6 +62,23 @@ async function main(): Promise<void> {
   const rawArgs = argv.slice(2);
   // `dirgha --modules` is a convenience alias for the `modules` subcommand.
   if (rawArgs[0] === "--modules") rawArgs[0] = "modules";
+  // Universal CLI verbs: `dirgha help [<verb>]` and `dirgha version` are
+  // aliases for `--help` / `--version`. Handled before the first-run wizard
+  // and before any config, key or provider load, so a stuck user always gets
+  // help and no verb can be mistaken for a prompt.
+  if (rawArgs[0] === "help") {
+    const topic = rawArgs[1];
+    if (!topic || topic.startsWith("-")) {
+      stdout.write(CLI_HELP);
+      exit(0);
+    }
+    rawArgs.splice(0, rawArgs.length, topic, "--help");
+    argv.splice(2, argv.length - 2, topic, "--help");
+  }
+  if (rawArgs[0] === "version") {
+    stdout.write(`dirgha ${PKG_VERSION}\n`);
+    exit(0);
+  }
   const isBareInvocation = rawArgs.length === 0;
   // If offline mode is already requested through the environment, install
   // the fetch guard before any startup probe or first-run detection.
@@ -103,7 +120,8 @@ async function main(): Promise<void> {
       const suggestion = suggestCommand(verb);
       if (suggestion) {
         process.stderr.write(
-          `dirgha: unknown command "${verb}"\n\nDid you mean "${suggestion}"?\n\n  dirgha ${suggestion} --help\n\n`
+          `dirgha: unknown command "${verb}"\n\nDid you mean "${suggestion}"?\n\n  dirgha ${suggestion} --help\n\n` +
+            `To send it as a prompt instead: dirgha ask "${verb}"\n\n`
         );
         exit(1);
       }
@@ -349,20 +367,29 @@ if (flags.otel === true) {
     const { fleetCommand } = await import("../fleet/cli-command.js");
     const { loadConfig } = await import("./config.js");
     const { resolveModelAlias } = await import("../intelligence/prices.js");
+    const { resolveModelFlag } = await import("./model-flag.js");
     const config = await loadConfig(cwd());
     const verbIdx = rawArgs.indexOf("fleet");
     const tail =
       verbIdx >= 0 ? rawArgs.slice(verbIdx + 1) : positionals.slice(1);
+    const explicitFleetModel =
+      typeof flags.model === "string"
+        ? flags.model
+        : typeof flags.m === "string"
+          ? flags.m
+          : undefined;
+    const fleetModel =
+      explicitFleetModel !== undefined
+        ? resolveModelFlag(explicitFleetModel)
+        : { model: resolveModelAlias(config.model) };
+    if (fleetModel.error) {
+      process.stderr.write(`${fleetModel.error}\n`);
+      exit(2);
+    }
     const code = await fleetCommand(tail, {
       cwd: cwd(),
       config,
-      model: resolveModelAlias(
-        typeof flags.model === "string"
-          ? flags.model
-          : typeof flags.m === "string"
-            ? flags.m
-            : config.model,
-      ),
+      model: fleetModel.model,
       json: flags.json === true,
       verbose: flags.verbose === true,
       maxTurns:
@@ -447,9 +474,9 @@ if (flags.otel === true) {
       try {
         code = await cmd.run(tail, { cwd: cwd() });
       } catch (err) {
-        process.stderr.write(
-          `[${verb}] ${err instanceof Error ? err.message : String(err)}\n`,
-        );
+        const { enrichProviderKeyError } = await import("./provider-defaults.js");
+        const message = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`[${verb}] ${enrichProviderKeyError(message)}\n`);
       }
       // Telemetry — only sends when user opted in via `dirgha telemetry
       // enable`. We cap the wait at 1s so a slow Posthog response (cold
@@ -568,6 +595,27 @@ if (flags.otel === true) {
   if (config.localBaseUrl && !process.env["LLAMACPP_URL"]) {
     process.env["LLAMACPP_URL"] = config.localBaseUrl;
   }
+  {
+    const { parseLoopGuardFlags, parseProviderTimeoutFlag } = await import(
+      "./headless-options.js"
+    );
+    const loopGuardFlags = parseLoopGuardFlags(flags);
+    for (const message of loopGuardFlags.errors) {
+      process.stderr.write(`[dirgha] warn: ${message}; ignoring\n`);
+    }
+    if (Object.keys(loopGuardFlags.loopGuard).length > 0) {
+      config.loopGuard = {
+        ...(config.loopGuard ?? {}),
+        ...loopGuardFlags.loopGuard,
+      };
+    }
+    const providerTimeoutFlag = parseProviderTimeoutFlag(flags);
+    if (providerTimeoutFlag.error) {
+      process.stderr.write(`[dirgha] warn: ${providerTimeoutFlag.error}; ignoring\n`);
+    } else if (providerTimeoutFlag.timeoutMs !== undefined) {
+      config.providerTimeoutMs = providerTimeoutFlag.timeoutMs;
+    }
+  }
 
   // Accessibility & theme resolution. `--theme` is validated here so a
   // typo fails loudly instead of silently falling back to dark. Plain and
@@ -660,13 +708,26 @@ if (flags.otel === true) {
     config.mode = flags.mode as Mode;
     process.env["DIRGHA_MODE"] = flags.mode as Mode;
   }
-  const rawModel =
+  const explicitModel =
     typeof flags.model === "string"
       ? flags.model
       : typeof flags.m === "string"
         ? flags.m
-        : config.model;
-  const model = resolveModelAlias(rawModel);
+        : undefined;
+  const { resolveModelFlag } = await import("./model-flag.js");
+  const resolvedModel =
+    explicitModel !== undefined
+      ? resolveModelFlag(explicitModel)
+      : { model: resolveModelAlias(config.model) };
+  if (resolvedModel.error) {
+    process.stderr.write(`${resolvedModel.error}\n`);
+    exit(2);
+  }
+  const model = resolvedModel.model;
+  if (explicitModel !== undefined) {
+    const { recordRecentModel } = await import("../intelligence/recent-models.js");
+    void recordRecentModel(model).catch(() => undefined);
+  }
   // Propagate the resolved --model flag back into config so that the Ink
   // TUI (which reads props.config.model for its initial state, status bar,
   // and remote-config hasDefault guard) uses the CLI-supplied model rather
@@ -705,7 +766,11 @@ if (flags.otel === true) {
   };
   const hasBudgetCaps = Object.keys(budgetCaps).length > 0;
 
-  const providers = new ProviderRegistry();
+  const providers = new ProviderRegistry(
+    config.providerTimeoutMs !== undefined
+      ? { timeoutMs: config.providerTimeoutMs }
+      : {},
+  );
   const sessions = createSessionStore();
 
   // Load MCP servers lazily: defer spawning child processes until the first
@@ -723,58 +788,16 @@ if (flags.otel === true) {
   const lazyLoadMcp = async (): Promise<void> => {
     if (mcpLazyLoaded) return;
     mcpLazyLoaded = true;
+    if (flags["no-mcp"] === true) return;
     try {
-      const { isCleanMode } = await import("./clean-mode.js");
-      if (isCleanMode()) return;
-      const { loadMcpConfig, loadProjectMcpServers } = await import("../mcp/mcp-config.js");
-      const persistedEntries = await loadMcpConfig();
-      const persistedSpecs: Record<string, import("../mcp/loader.js").McpServerSpec> = {};
-      for (const [n, entry] of Object.entries(persistedEntries)) {
-        if (entry.type === "stdio" && entry.command) {
-          persistedSpecs[n] = {
-            command: entry.command,
-            ...(entry.args !== undefined ? { args: entry.args } : {}),
-            ...(entry.env !== undefined ? { env: entry.env } : {}),
-            ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
-          };
-        } else if (entry.type === "http" && entry.url) {
-          persistedSpecs[n] = {
-            url: entry.url,
-            ...(entry.bearerToken !== undefined ? { bearerToken: entry.bearerToken } : {}),
-            ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
-          };
-        }
-      }
-      const projectEntries = await loadProjectMcpServers(cwd());
-      const projectSpecs: Record<string, import("../mcp/loader.js").McpServerSpec> = {};
-      for (const [n, entry] of Object.entries(projectEntries)) {
-        if (entry.type === "stdio" && entry.command) {
-          projectSpecs[n] = {
-            command: entry.command,
-            ...(entry.args !== undefined ? { args: entry.args } : {}),
-            ...(entry.env !== undefined ? { env: entry.env } : {}),
-            ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
-          };
-        } else if (entry.type === "http" && entry.url) {
-          projectSpecs[n] = {
-            url: entry.url,
-            ...(entry.bearerToken !== undefined ? { bearerToken: entry.bearerToken } : {}),
-            ...(entry.timeoutMs !== undefined ? { timeoutMs: entry.timeoutMs } : {}),
-          };
-        }
-      }
-      const merged = { ...persistedSpecs, ...projectSpecs, ...(config.mcpServers ?? {}) };
-      // Opt-in Savvy MCP (default OFF): inject only when the user enabled
-      // it in ~/.dirgha/config.json, no explicit `savvy` server exists, and
-      // the executable is present. Missing binary warns but never crashes.
-      const { applySavvyMcpInjection, readSavvyEnabled } = await import("../mcp/savvy-mcp.js");
-      const savvyResult = applySavvyMcpInjection(merged, {
-        enabled: readSavvyEnabled(),
+      const { resolveConfiguredMcpSpecs } = await import("./headless-mcp.js");
+      const { specs, warnings } = await resolveConfiguredMcpSpecs({
+        cwd: cwd(),
+        config,
       });
-      if (savvyResult.warning) {
-        process.stderr.write(`warning: ${savvyResult.warning}\n`);
+      for (const warning of warnings) {
+        process.stderr.write(`warning: ${warning}\n`);
       }
-      const specs = savvyResult.specs;
       if (Object.keys(specs).length > 0) {
         const { loadMcpServers } = await import("../mcp/loader.js");
         const mcp = await loadMcpServers(specs, {
@@ -1344,6 +1367,9 @@ if (flags.otel === true) {
     session,
     progressLedger,
     ...(hasBudgetCaps ? { budget: budgetCaps } : {}),
+    ...(config.loopGuard && Object.keys(config.loopGuard).length > 0
+      ? { loopGuard: config.loopGuard }
+      : {}),
     ...(tracer !== null ? { tracer } : {}),
     ledger,
     runId: sessionId,
@@ -1540,8 +1566,15 @@ main().catch(async (err: unknown) => {
     err.name === "ProviderError" &&
     message.includes("_API_KEY is required")
   ) {
-    const { firstRunHint } = await import("./first-run.js");
-    stdout.write(`\nFatal: ${message}\n${firstRunHint()}\n`);
+    const { enrichProviderKeyError, authenticatedProviderEnvs } =
+      await import("./provider-defaults.js");
+    const enriched = enrichProviderKeyError(message);
+    if (authenticatedProviderEnvs().length > 0) {
+      stdout.write(`\nFatal: ${enriched}\n`);
+    } else {
+      const { firstRunHint } = await import("./first-run.js");
+      stdout.write(`\nFatal: ${enriched}\n${firstRunHint()}\n`);
+    }
   } else {
     stdout.write(`\nFatal: ${message}\n`);
   }

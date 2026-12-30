@@ -1,5 +1,7 @@
 # What Dirgha is now
 
+<!-- evidence: desktop/src/rpc/contract-inventory.test.ts -->
+
 **Date:** 21 December 2026 · **Scope:** as-built snapshot of this repository.
 Every claim cites a repo path; targets are labelled **target**; no internal status,
 pricing, or private evidence is included here (see `docs/PUBLIC-PRIVATE-POLICY.md`).
@@ -97,7 +99,7 @@ From `docs/KNOWN-LIMITS.md`, `README.md`, `docs/desktop/RELEASE.md` and
   desktop-control tool ships enabled by default.
 - **Eval harness:** foundation only (`src/eval/`); SWE-Bench Lite and Terminal-Bench loaders
   exist behind an injected executor; no benchmark numbers are claimed.
-- **State / HA:** single-writer SQLite on one host; no HA/failover; no Postgres path.
+- **State:** single-writer SQLite on one host; no HA/failover; no Postgres path (design note: `docs/design/store-ha-design.md`, not implemented).
 - **Compliance:** pre-audit — no SOC 2/ISO certification, no independent penetration test.
 - **Surface parity:** web-console React screens live in a separate project; mobile has no
   rendered matrix and no send-turn/BYOK flow; TUI/CLI lack end-to-end journey tests;

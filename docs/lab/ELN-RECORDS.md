@@ -1,5 +1,7 @@
 # ELN/LIMS records and Part 11-ready primitives
 
+<!-- evidence: packages/lab-sdk/tests/eln-cli.test.ts -->
+
 **Status:** implemented and tested controls slice. **This feature supports
 controls; it is not validated and is not GxP or 21 CFR Part 11 compliant.**
 The package provides tamper-evident primitives and role separation that a

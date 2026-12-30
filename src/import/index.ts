@@ -15,6 +15,7 @@ import { parseClaudeSession, parseCodexSession, parseOpencodeSession } from "./a
 import type { ImportAgent, ImportedThread } from "./document.js";
 
 export * from "./document.js";
+export * from "./config.js";
 
 /** A single session larger than this is refused, not truncated: a half transcript lies. */
 export const MAX_SESSION_BYTES = 64 * 1024 * 1024;

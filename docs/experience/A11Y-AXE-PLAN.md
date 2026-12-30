@@ -41,7 +41,7 @@ the axe evidence), [`docs/experience/INDUSTRY-STANDARDS.md`](INDUSTRY-STANDARDS.
 - `desktop/vite.config.ts`: Vitest `environment: "jsdom"`,
   `exclude: ["node_modules/**", "e2e/**"]`,
   `setupFiles: ["./src/app/i18n-test-setup.ts"]`.
-- `.github/workflows/ci.yml` `desktop` job: runs from `desktop/` with Node 24
+- `.github/workflows/ci-heavy.yml` `desktop` job: runs from `desktop/` with Node 24
   and npm 11 (`npm ci`, `npm run typecheck`, `npm test`, `npm run build:web`).
   `npm test` is `vitest run`, so the new test and its artifact write run in CI
   with no workflow change.

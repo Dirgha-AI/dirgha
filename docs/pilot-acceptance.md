@@ -1,5 +1,7 @@
 # Pilot acceptance checklist
 
+<!-- evidence: packages/control-plane/test/pilot.test.ts -->
+
 Pilot acceptance is defined in advance so both sides can say "pass" or
 "fail" against the same list. [proof:G16.C8] The checklist is exercised by
 one command: `dirgha demo --offline` (no network, no account, no API key)

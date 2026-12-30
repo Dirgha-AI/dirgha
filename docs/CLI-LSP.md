@@ -1,5 +1,7 @@
 # Opt-in Language Server Integration
 
+<!-- evidence: src/cli/subcommands/__tests__/lsp.test.ts -->
+
 Dirgha can query language servers for diagnostics, symbol navigation and code
 actions. The feature is **off by default**: no server process is spawned until
 you opt in.

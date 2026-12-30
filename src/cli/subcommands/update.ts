@@ -15,6 +15,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync, statSync, type Dirent } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +26,39 @@ import { style, defaultTheme } from '../../tui/theme.js';
 import type { Subcommand } from './index.js';
 
 export const PKG = '@dirgha/code';
+
+/**
+ * True when this process is the standalone single-file executable (Node SEA)
+ * rather than an npm install. `dirgha update --self` cannot replace that file
+ * through npm, so it prints the release asset to download instead.
+ */
+export function isStandaloneExecutable(): boolean {
+  try {
+    const req = createRequire(import.meta.url);
+    const sea = req('node:sea') as { isSea?: () => boolean };
+    return typeof sea.isSea === 'function' && sea.isSea();
+  } catch {
+    return false;
+  }
+}
+
+/** Release asset name for the standalone executable on this platform. */
+export function standaloneAssetName(
+  version: string,
+  platform: string = process.platform,
+  arch: string = process.arch,
+): string {
+  return `dirgha-${version}-${platform}-${arch}${platform === 'win32' ? '.exe' : ''}`;
+}
+
+/** Release download URL for the standalone executable of `version`. */
+export function standaloneReleaseUrl(
+  version: string,
+  platform: string = process.platform,
+  arch: string = process.arch,
+): string {
+  return `https://github.com/Dirgha-AI/dirgha/releases/download/v${version}/${standaloneAssetName(version, platform, arch)}`;
+}
 
 interface VersionCheck {
   current: string;
@@ -179,6 +213,12 @@ async function runUpgradeSelf(yes: boolean): Promise<number> {
     return 0;
   }
   stdout.write(style(defaultTheme.accent, `Update available: ${current} → ${check.latest}\n`));
+  if (isStandaloneExecutable()) {
+    stdout.write(
+      `This is the standalone dirgha executable. Download the new release asset and replace this file:\n  ${standaloneReleaseUrl(check.latest ?? current)}\n`,
+    );
+    return 0;
+  }
   if (!yes && !await confirm(`Run \`npm i -g ${PKG}@latest\`?`)) {
     stdout.write(style(defaultTheme.muted, 'aborted.\n'));
     return 0;

@@ -1,5 +1,5 @@
 /**
- * Staged, digest-pinned artifact metadata for the arniko module.
+ * Digest-pinned, signed artifact metadata for the arniko module.
  *
  * Follows the stack artifact signing pattern from L1
  * (`signStackArtifact` / `verifyStackArtifacts` in `src/stack/artifacts.ts`):
@@ -7,13 +7,12 @@
  * `sha256:<hex>` digest of those exact bytes, and signing produces an
  * Ed25519 signature plus the signer reference.
  *
- * Lane L4 stages the metadata only. No release private key ships in this
- * repo and nothing here is published: the arniko publish remains
- * founder-gated until an independent verifier signs off, at which point
- * `stageArnikoArtifactSigning` is run with the release key and the
- * resulting `{digest, signatureRef, signature}` triple is what a stack
- * lock pins. Until then `ARNIKO_STAGED_ARTIFACT.signature` is null and
- * any consumer can (and should) treat the module as not yet publishable.
+ * The 0.3.0 release artifact is signed with the `arniko-release-2026-12`
+ * Ed25519 key. Its public key is pinned in
+ * `profiles/arniko-release-2026-12.pub.pem` and listed in
+ * `profiles/artifact-keyring.json`; no release private key ships in this
+ * repo. The `{digest, signatureRef, signature}` triple is what a stack
+ * lock pins.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -25,15 +24,14 @@ import {
   ARNIKO_SCAN_PROFILES,
 } from "./scan-profile.js";
 
-/** Signer reference recorded before a release key is assigned. */
-export const ARNIKO_STAGED_SIGNATURE_REF = "arniko-release-unassigned" as const;
+/** Signer reference recorded for the signed arniko release artifact. */
+export const ARNIKO_RELEASE_SIGNATURE_REF = "arniko-release-2026-12" as const;
 
-export interface ArnikoStagedArtifact {
+export interface ArnikoReleaseArtifact {
   readonly digest: string;
   readonly signatureRef: string;
-  /** Null until a release key signs the staged bytes at publish time. */
-  readonly signature: string | null;
-  readonly staged: true;
+  /** Base64url Ed25519 signature over the artifact bytes. */
+  readonly signature: string;
   readonly bytesLength: number;
 }
 
@@ -68,22 +66,22 @@ export function buildArnikoArtifactBytes(): Buffer {
   return Buffer.from(canonicalizeJcs(manifest), "utf8");
 }
 
-/** Digest (stack form `sha256:<hex>`) of the staged artifact bytes. */
+/** Digest (stack form `sha256:<hex>`) of the artifact bytes. */
 export function arnikoArtifactDigest(bytes: Uint8Array): string {
   return `sha256:${sha256Hex(bytes)}`;
 }
 
-/** The staged artifact metadata pinned in this repo. Publish NOTHING from this alone. */
-export const ARNIKO_STAGED_ARTIFACT: ArnikoStagedArtifact = Object.freeze({
+/** The signed artifact metadata pinned in this repo. */
+export const ARNIKO_RELEASE_ARTIFACT: ArnikoReleaseArtifact = Object.freeze({
   digest: arnikoArtifactDigest(buildArnikoArtifactBytes()),
-  signatureRef: ARNIKO_STAGED_SIGNATURE_REF,
-  signature: null,
-  staged: true,
+  signatureRef: ARNIKO_RELEASE_SIGNATURE_REF,
+  signature:
+    "9jOTbQNa7mDbDzOeLTkYMNCHlT_OsKjmKe16Apa1odnCwQ_2OOY3OipghQVQh4BscI0pSAywSzYDgGAf9y-vAQ",
   bytesLength: buildArnikoArtifactBytes().length,
 });
 
 /**
- * Sign the staged bytes with a release Ed25519 key, following the L1 stack
+ * Sign the artifact bytes with a release Ed25519 key, following the L1 stack
  * pattern. The returned triple is lock-ready metadata; it does not publish
  * anything. Caller supplies the key — no key material lives in this repo.
  */

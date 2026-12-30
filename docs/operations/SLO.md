@@ -172,6 +172,13 @@ existing surfaces without inventing measurements:
 The existing alert state machine maps a target breach to `breach`, missing data
 to `warn`, and an in-target value past its early-warning edge to `warn`.
 
+The repository also ships the synthetic layer: `scripts/slo-synthetic.mjs`
+probes the targets in `ops/synthetic-checks.json` and evaluates multi-window
+burn-rate alerts ([`SLO-BURN-PLAN.md`](SLO-BURN-PLAN.md)), and
+`scripts/status-page.mjs` renders a static status page from the probe report
+([`STATUS-PAGE.md`](STATUS-PAGE.md)). Neither is deployed by this repository;
+the scheduled workflow skips until `DIRGHA_SYNTHETIC_ENABLED` is set.
+
 ## What is not measured
 
 This snapshot does not measure:

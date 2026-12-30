@@ -1,5 +1,6 @@
 /**
- * `dirgha pr` — stacked pull requests and guided diff review.
+ * `dirgha pr` — stacked pull requests, guided diff review, bounded autofix
+ * and the one-command ship loop.
  *
  * Subcommands:
  *   dirgha pr stack status [--base=<branch>] [--from=<file>] [--json]
@@ -7,10 +8,23 @@
  *   dirgha pr review [--step] [--base=<branch>] [--head=<branch>]
  *                    [--diff=<file>] [--annotations=<file>]
  *                    [--out=<file>] [--md=<file>] [--json]
+ *                    [--post] [--pr=<n>] [--dry-run]
+ *   dirgha pr from-issue <n> [--base=<branch>] [--branch=<name>]
+ *                           [--issue-file=<file>] [--apply] [--json]
+ *   dirgha pr open [--base=<branch>] [--head=<branch>] [--title=<t>]
+ *                  [--body=<b>] [--summary=<s>] [--apply] [--json]
+ *   dirgha pr autofix (--from=<review.json> | --base=<branch> [--annotations=<file>])
+ *                     [--model=<m>] [--max-attempts=<n>] [--apply] [--yes]
+ *                     [--out=<file>] [--json]
+ *   dirgha pr ship [--base=<branch>] [--head=<branch>] [--title=<t>]
+ *                  [--body=<b>] [--summary=<s>] [--annotations=<file>]
+ *                  [--no-post] [--apply] [--json]
  *
- * Restack is dry-run unless --apply is passed. Review reads annotations from
- * a JSON file; in an interactive terminal `--step` also prompts after each
- * hunk for an optional annotation JSON line.
+ * Every command that changes a remote or the working tree is dry-run by
+ * default: `pr open`, `pr autofix` and `pr ship` plan and print the exact
+ * argv without pushing, opening a PR, writing a patch or posting a comment
+ * until `--apply` is passed. `pr review --post` posts only when `--post` is
+ * passed (add `--dry-run` to print the command instead).
  */
 
 import { readFile, writeFile } from 'node:fs/promises';
@@ -18,26 +32,59 @@ import { stdin, stdout, stderr } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import type { Subcommand, SubcommandCtx } from './index.js';
 import { parseFlags } from '../flags.js';
+import { runPrReceipt } from './pr-receipt.js';
 import { execCommandRunner } from '../../git/runner.js';
+import { draftPullRequest, submitPullRequest } from '../../git/pr.js';
+import { loadConfig } from '../config.js';
+import { redactSecretsInText } from '../../security/builtin-secret-scanner.js';
+import { ProviderRegistry } from '../../providers/index.js';
 import {
+  applyPatchWithGit,
+  buildModelReviewPrompt,
+  buildPrReviewReceiptPayload,
   buildReviewArtifact,
+  createIssueBranch,
+  draftIssuePr,
+  fetchIssue,
+  IssueDraftError,
+  parseIssueDetails,
+  type IssueDetails,
+  type IssueGhRunner,
+  type IssueGitRunner,
   collectReviewDiff,
-  deriveStacks,
+  createModelFixProposer,
+  createModelReReview,
   defaultGhRunner,
+  deriveStacks,
   fetchPullRequests,
+  formatCommand,
+  formatProposalDiff,
   parsePullRequestRecords,
   parseUnifiedDiff,
+  postPullRequestComment,
   renderReviewMarkdown,
+  renderShipResult,
   renderStackStatus,
+  resolvePullRequestNumber,
   restackStacks,
+  runAutofixLoop,
+  runModelReview as runBugFinderReview,
+  runSecurityReview,
+  runShip,
+  type CompleteFn,
+  signPrReviewReceipt,
   type FindingInput,
+  type ReviewArtifact,
   type StackPullRequest,
 } from '../../pr/index.js';
+import { loadReviewCriteria, reviewClientFromEnv, runModelReview } from '../../pr/review-adapter.js';
+import { providerForRef, type WorkItem } from '../../work/index.js';
+import { prFixSubcommand } from './pr-fix.js';
 
 function printPrHelp(): void {
   stdout.write(`Usage: dirgha pr <command> [options]
 
-Stacked pull requests and guided diff review.
+Stacked pull requests, guided diff review, bounded autofix and ship.
 
 Commands:
   stack status [--base=<branch>] [--from=<file>] [--json]
@@ -47,8 +94,48 @@ Commands:
       Dry-run by default; --apply refuses dirty worktrees and stops on conflict.
   review [--step] [--base=<branch>] [--head=<branch>] [--diff=<file>]
          [--annotations=<file>] [--out=<file>] [--md=<file>] [--json]
+         [--post] [--pr=<n>] [--dry-run]
+         [--model=<m>] [--bug-finder=<m>] [--max-findings=<n>]
+         [--security] [--security-external]
       Walk the diff hunk by hunk, accept annotations, and emit a deterministic
-      JSON + Markdown review artifact.
+      JSON + Markdown review artifact. --post posts the Markdown as a PR
+      comment (--pr=<n> or the current branch's PR); --dry-run prints the
+      command instead of posting. --model runs the model review adapter
+      (requires DIRGHA_REVIEW_BASE_URL or OPENAI_BASE_URL and
+      DIRGHA_REVIEW_MODEL). --bug-finder runs a model-backed bug finder over
+      the diff through the provider registry and adds its findings to the
+      artifact (source: model, never auto-applied); --bug-finder --dry-run
+      prints the prompt without calling the model. --security runs the
+      built-in secret scanner over every added line (source: security,
+      secrets redacted); --security-external also runs the local external
+      scanners and keeps findings on added diff lines.
+  from-issue <n> [--base=<branch>] [--branch=<name>] [--issue-file=<file>]
+               [--apply] [--json]
+      Draft a branch name and PR title/body (with Closes #<n>) from an issue
+      read with gh issue view or --issue-file=<json>. Dry-run by default;
+      --apply creates the branch with git switch -c and prints next steps.
+  open [--base=<branch>] [--head=<branch>] [--title=<t>] [--body=<b>]
+       [--summary=<s>] [--apply] [--json]
+      Draft a pull request from the branch's commits and diffstat. Dry-run by
+      default; --apply runs gh pr create.
+  autofix (--from=<review.json> | --base=<branch> [--annotations=<file>])
+          [--model=<m>] [--max-attempts=<n>] [--apply] [--yes]
+          [--out=<file>] [--json]
+      Ask the model for a bounded unified-diff fix per finding, re-review
+      after every accepted patch, and never commit or push. Preview by
+      default; --apply writes a patch only after approval (--yes or the
+      interactive prompt).
+  ship [--base=<branch>] [--head=<branch>] [--title=<t>] [--body=<b>]
+       [--summary=<s>] [--annotations=<file>] [--no-post] [--apply] [--json]
+      One command for the PR loop: push -> open -> review -> post. Dry-run by
+      default; --apply performs the steps. Never merges.
+  receipt <create|verify|dossier> [options]
+      Signed, offline-verifiable PR receipts (pr.review, pr.merge.decision,
+      pr.dossier). Run 'dirgha pr receipt help'.
+  fix --artifact <review.json> [--proposals <file> | --proposer model]
+      [--approve <all|ids>] [--apply] [--max-attempts <n>] [--json]
+      Bounded autofix for review findings with an approval gate (dry-run by
+      default). Run 'dirgha pr fix --help'.
 `);
 }
 
@@ -82,6 +169,41 @@ async function readAnnotations(flags: Record<string, string | boolean>): Promise
   }
   if (!Array.isArray(raw)) throw new Error('Annotations file must contain a JSON array.');
   return raw as FindingInput[];
+}
+
+async function readReviewArtifact(path: string): Promise<ReviewArtifact> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await readFile(path, 'utf8'));
+  } catch (error) {
+    throw new Error(
+      `Could not read review artifact from '${path}': ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { findings?: unknown }).findings)) {
+    throw new Error(`'${path}' is not a review artifact (missing findings array).`);
+  }
+  return raw as ReviewArtifact;
+}
+
+function createModelComplete(model: string): CompleteFn {
+  const registry = new ProviderRegistry();
+  const provider = registry.forModel(model);
+  return async (prompt, options) => {
+    const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
+    if (options?.system) messages.push({ role: 'system', content: options.system });
+    messages.push({ role: 'user', content: prompt });
+    let text = '';
+    for await (const event of provider.stream({
+      model,
+      messages,
+      maxTokens: options?.maxTokens ?? 2048,
+    })) {
+      if (event.type === 'text_delta') text += event.delta;
+      else if (event.type === 'error') throw new Error(event.message);
+    }
+    return text;
+  };
 }
 
 async function runStack(
@@ -137,9 +259,10 @@ async function runStack(
   }
 }
 
-async function runReview(
+export async function runReview(
   flags: Record<string, string | boolean>,
   cwd: string,
+  deps: { complete?: CompleteFn } = {},
 ): Promise<number> {
   try {
     const base = typeof flags.base === 'string' ? flags.base : 'main';
@@ -162,6 +285,15 @@ async function runReview(
     }
 
     const annotations = await readAnnotations(flags);
+    if (typeof flags.security === 'string' && flags.security !== 'true') {
+      throw new Error('--security is a switch and takes no value.');
+    }
+    if (typeof flags['security-external'] === 'string' && flags['security-external'] !== 'true') {
+      throw new Error('--security-external is a switch and takes no value.');
+    }
+    const securityFlag = flags.security === true || flags.security === 'true';
+    const securityExternal =
+      flags['security-external'] === true || flags['security-external'] === 'true';
     const stepMode = flags.step === true;
     const interactive = stepMode && !flags.json && Boolean(stdin.isTTY);
     if (stepMode && !flags.json) {
@@ -176,7 +308,7 @@ async function runReview(
         for (let i = 0; i < hunks.length; i += 1) {
           const entry = hunks[i]!;
           stdout.write(`\n── Step ${i + 1}/${hunks.length} · ${entry.file} · hunk ${entry.hunk} ──\n`);
-          stdout.write(`${entry.patch}\n`);
+          stdout.write(`${securityFlag || securityExternal ? redactSecretsInText(entry.patch) : entry.patch}\n`);
           if (rl) {
             const answer = (await rl.question('Annotation JSON (Enter to skip): ')).trim();
             if (answer) {
@@ -194,17 +326,529 @@ async function runReview(
       }
     }
 
-    const artifact = buildReviewArtifact({ diffText, base, head, findings: annotations });
+    if (flags['bug-finder'] === true) {
+      throw new Error('--bug-finder requires a value (for example --bug-finder=<provider/model>).');
+    }
+    if (flags['max-findings'] === true) {
+      throw new Error('--max-findings requires a value.');
+    }
+    const bugFinderFlag = typeof flags['bug-finder'] === 'string' ? flags['bug-finder'] : undefined;
+    if (bugFinderFlag !== undefined && bugFinderFlag.trim() === '') {
+      throw new Error('--bug-finder requires a non-empty value.');
+    }
+
+    let securityReview:
+      | {
+          builtin: { findings: number; scannedFiles: number; scannedLines: number };
+          external?: {
+            requested: string[];
+            completed: string[];
+            skipped: string[];
+            failed: string[];
+            findings: number;
+            warnings: string[];
+          };
+        }
+      | undefined;
+    if (securityFlag || securityExternal) {
+      const result = await runSecurityReview({
+        diffText,
+        ...(securityExternal ? { external: { cwd } } : {}),
+      });
+      annotations.push(...result.findings);
+      securityReview = {
+        builtin: result.builtin,
+        ...(result.external ? { external: result.external } : {}),
+      };
+      if (flags.json !== true) {
+        const externalNote = result.external
+          ? `; external: ${result.external.completed.join(', ') || 'none completed'}${
+              result.external.skipped.length > 0 ? `, skipped: ${result.external.skipped.join(', ')}` : ''
+            }${result.external.failed.length > 0 ? `, failed: ${result.external.failed.join(', ')}` : ''}${
+              result.external.warnings.length > 0
+                ? `, ${result.external.warnings.length} warning(s)`
+                : ''
+            }`
+          : '';
+        stderr.write(
+          `Security review: ${result.findings.length} finding(s) across ${result.builtin.scannedLines} added line(s) in ${result.builtin.scannedFiles} file(s)${externalNote}\n`,
+        );
+        for (const warning of result.external?.warnings ?? []) {
+          stderr.write(`  security warning: ${warning}\n`);
+        }
+      }
+    }
+
+    let modelReview:
+      | {
+          model: string;
+          findings: number;
+          dropped: Array<{ index?: number; reason: string }>;
+          truncated: boolean;
+        }
+      | undefined;
+    if (bugFinderFlag !== undefined) {
+      const maxFindings =
+        typeof flags['max-findings'] === 'string' ? Number(flags['max-findings']) : undefined;
+      if (maxFindings !== undefined && (!Number.isInteger(maxFindings) || maxFindings < 1)) {
+        throw new Error('--max-findings must be a positive integer.');
+      }
+      if (flags['dry-run'] === true) {
+        const built = buildModelReviewPrompt(
+          diffText,
+          maxFindings !== undefined ? { maxFindings } : {},
+        );
+        const withPost = flags.post === true;
+        const target = withPost ? stderr : stdout;
+        if (flags.json === true && !withPost) {
+          target.write(
+            `${JSON.stringify(
+              { dryRun: true, model: bugFinderFlag, system: built.system, prompt: built.prompt, truncated: built.truncated },
+              null,
+              2,
+            )}\n`,
+          );
+        } else {
+          target.write(
+            `Dry run: model review prompt for ${bugFinderFlag} (nothing was sent).\n\n[system]\n${built.system}\n\n[user]\n${built.prompt}\n`,
+          );
+        }
+        if (!withPost) return 0;
+      } else {
+        const complete = deps.complete ?? createModelComplete(bugFinderFlag);
+        const result = await runBugFinderReview({
+          diffText,
+          complete,
+          ...(maxFindings !== undefined ? { maxFindings } : {}),
+        });
+        annotations.push(...result.findings);
+        modelReview = {
+          model: bugFinderFlag,
+          findings: result.findings.length,
+          dropped: result.dropped,
+          truncated: result.truncated,
+        };
+        if (flags.json !== true) {
+          stderr.write(
+            `Model review (${bugFinderFlag}): ${result.findings.length} finding(s)${result.dropped.length > 0 ? `, ${result.dropped.length} dropped` : ''}${result.truncated ? ' (diff truncated)' : ''}\n`,
+          );
+        }
+      }
+    }
+
+    const workItemRef = typeof flags['work-item'] === 'string' ? flags['work-item'] : undefined;
+    let workItem: WorkItem | undefined;
+    if (workItemRef) {
+      const resolved = providerForRef(workItemRef, undefined, { cwd });
+      workItem = await resolved.provider.get(resolved.id);
+    }
+    const modelName = typeof flags.model === 'string' ? flags.model : undefined;
+    let artifact;
+    let reviewer: { kind: 'human' | 'model' | 'agent'; name: string; model?: string; provider?: string };
+    if (modelName) {
+      const configured = reviewClientFromEnv(process.env, { model: modelName });
+      if (!configured) {
+        throw new Error('--model requires DIRGHA_REVIEW_BASE_URL (or OPENAI_BASE_URL) and DIRGHA_REVIEW_MODEL.');
+      }
+      const criteria = await loadReviewCriteria(cwd, typeof flags.criteria === 'string' ? flags.criteria : undefined);
+      const reviewed = await runModelReview({
+        diffText,
+        base,
+        head,
+        workItem,
+        criteria,
+        client: configured.client,
+        reviewer: modelName,
+        model: configured.model,
+        provider: configured.provider,
+      });
+      artifact =
+        annotations.length > 0
+          ? buildReviewArtifact({ diffText, base, head, findings: [...annotations, ...reviewed.findings] })
+          : reviewed.artifact;
+      reviewer = reviewed.reviewer;
+    } else {
+      artifact = buildReviewArtifact({ diffText, base, head, findings: annotations });
+      reviewer = { kind: 'human', name: typeof flags.reviewer === 'string' ? flags.reviewer : 'human' };
+    }
+    if (securityFlag || securityExternal) {
+      for (const step of artifact.steps) {
+        step.patch = step.patch
+          .split('\n')
+          .map((line) => redactSecretsInText(line))
+          .join('\n');
+      }
+    }
+    if (typeof flags['receipt-out'] === 'string') {
+      if (typeof flags.key !== 'string' || typeof flags['key-id'] !== 'string') {
+        throw new Error('--receipt-out requires --key <private.pem> and --key-id <id>.');
+      }
+      const payload = buildPrReviewReceiptPayload({
+        artifact,
+        workItem: workItem
+          ? {
+              source: workItem.source,
+              id: workItem.externalId,
+              external_id: workItem.externalId,
+              title: workItem.title,
+              ...(workItem.url ? { url: workItem.url } : {}),
+            }
+          : undefined,
+        repo: typeof flags.repo === 'string' ? flags.repo : undefined,
+        headSha: typeof flags['head-sha'] === 'string' ? flags['head-sha'] : undefined,
+        reviewer,
+        costUsd: typeof flags['cost-usd'] === 'string' ? Number(flags['cost-usd']) : undefined,
+      });
+      const receipt = signPrReviewReceipt(payload, await readFile(flags.key, 'utf8'), { keyId: flags['key-id'] });
+      await writeFile(flags['receipt-out'], `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
+    }
     const jsonText = `${JSON.stringify(artifact, null, 2)}\n`;
     const markdown = renderReviewMarkdown(artifact);
+
+    let postResult:
+      | { posted: boolean; dryRun: boolean; pr: number; command: string[]; detail?: string }
+      | undefined;
+    if (flags.post === true) {
+      const explicitPr = typeof flags.pr === 'string' ? Number(flags.pr) : undefined;
+      if (explicitPr !== undefined && (!Number.isInteger(explicitPr) || explicitPr < 1)) {
+        throw new Error('--pr must be a positive integer.');
+      }
+      const dryRun = flags['dry-run'] === true;
+      if (dryRun && explicitPr === undefined) {
+        postResult = {
+          posted: false,
+          dryRun: true,
+          pr: 0,
+          command: ['pr', 'comment', '<pr>', '--body-file', '<body.md>'],
+          detail: 'pass --pr=<n> to resolve the number',
+        };
+      } else {
+        const pr = await resolvePullRequestNumber(defaultGhRunner, cwd, explicitPr);
+        postResult = await postPullRequestComment(defaultGhRunner, cwd, {
+          pr,
+          body: markdown,
+          dryRun,
+        });
+      }
+    }
 
     const wroteJson = typeof flags.out === 'string';
     const wroteMd = typeof flags.md === 'string';
     if (wroteJson) await writeFile(flags.out as string, jsonText, 'utf8');
     if (wroteMd) await writeFile(flags.md as string, markdown, 'utf8');
 
-    if (flags.json) stdout.write(jsonText);
-    else if (!(wroteJson && wroteMd)) stdout.write(markdown);
+    if (flags.json) {
+      if (postResult || modelReview || securityReview) {
+        stdout.write(
+          `${JSON.stringify(
+            {
+              artifact,
+              ...(securityReview ? { securityReview } : {}),
+              ...(modelReview ? { modelReview } : {}),
+              ...(postResult ? { post: postResult } : {}),
+            },
+            null,
+            2,
+          )}\n`,
+        );
+      } else {
+        stdout.write(jsonText);
+      }
+    } else if (!(wroteJson && wroteMd)) {
+      stdout.write(markdown);
+    }
+    if (postResult) {
+      if (postResult.posted) {
+        stderr.write(
+          `Posted review comment to PR #${postResult.pr}${postResult.detail ? `: ${postResult.detail}` : ''}\n`,
+        );
+      } else {
+        stderr.write(
+          `Dry run: would run gh ${postResult.command.join(' ')} (drop --dry-run to post).\n`,
+        );
+      }
+    }
+    return 0;
+  } catch (error) {
+    stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+}
+
+export async function runFromIssue(
+  flags: Record<string, string | boolean>,
+  positionals: string[],
+  cwd: string,
+  deps: {
+    ghRunner?: IssueGhRunner;
+    gitRunner?: IssueGitRunner;
+    readFile?: (path: string) => Promise<string>;
+  } = {},
+): Promise<number> {
+  try {
+    if (flags['issue-file'] === true) {
+      throw new IssueDraftError('--issue-file requires a value.');
+    }
+    if (flags.branch === true) {
+      throw new IssueDraftError('--branch requires a value.');
+    }
+    if (flags.base === true) {
+      throw new IssueDraftError('--base requires a value.');
+    }
+    if (typeof flags.apply === 'string' && flags.apply !== 'true') {
+      throw new IssueDraftError('--apply is a switch and takes no value.');
+    }
+    const issueFile = typeof flags['issue-file'] === 'string' ? flags['issue-file'] : undefined;
+    if (issueFile !== undefined && positionals[0] !== undefined) {
+      throw new IssueDraftError('Pass either an issue number or --issue-file, not both.');
+    }
+    let issue: IssueDetails;
+    if (issueFile !== undefined) {
+      const text = await (deps.readFile ?? ((path: string) => readFile(path, 'utf8')))(issueFile);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text) as unknown;
+      } catch {
+        throw new IssueDraftError(`Issue file '${issueFile}' is not valid JSON.`);
+      }
+      issue = parseIssueDetails(parsed);
+    } else {
+      const issueArg = positionals[0];
+      const number = Number(issueArg);
+      if (!issueArg || !Number.isInteger(number) || number < 1) {
+        throw new IssueDraftError(
+          'Usage: dirgha pr from-issue <number> [--base=<branch>] [--branch=<name>] [--issue-file=<file>] [--apply] [--json]',
+        );
+      }
+      issue = await fetchIssue(deps.ghRunner ?? defaultGhRunner, cwd, number);
+    }
+    const draft = draftIssuePr(issue, {
+      ...(typeof flags.base === 'string' ? { base: flags.base } : {}),
+      ...(typeof flags.branch === 'string' ? { branch: flags.branch } : {}),
+    });
+    const apply = (flags.apply === true || flags.apply === 'true') && flags['dry-run'] !== true;
+    let branchCreated: { created: boolean; detail: string } | undefined;
+    if (apply) {
+      branchCreated = await createIssueBranch(deps.gitRunner ?? execCommandRunner, cwd, draft.branch);
+    }
+    if (flags.json === true) {
+      stdout.write(
+        `${JSON.stringify(
+          {
+            issue,
+            draft,
+            applied: apply,
+            ...(branchCreated ? { branchCreated } : {}),
+          },
+          null,
+          2,
+        )}\n`,
+      );
+      return 0;
+    }
+    stdout.write(`Issue #${issue.number}: ${issue.title}\n`);
+    stdout.write(`Branch: ${draft.branch} (base ${draft.base})\n`);
+    stdout.write(`PR title: ${draft.title}\n\n${draft.body}\n`);
+    if (apply) {
+      stdout.write(`Applied: ${branchCreated!.detail}\n`);
+      stdout.write(`Next steps:\n${draft.nextSteps.map((step) => `  ${step}`).join('\n')}\n`);
+    } else {
+      stdout.write('Dry run: nothing was created. Commands that would run:\n');
+      stdout.write(`  git switch -c ${draft.branch}\n`);
+      stdout.write(`Next steps:\n${draft.nextSteps.map((step) => `  ${step}`).join('\n')}\n`);
+      stdout.write('Re-run with --apply to create the branch.\n');
+    }
+    return 0;
+  } catch (error) {
+    stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+}
+
+async function runOpen(
+  flags: Record<string, string | boolean>,
+  cwd: string,
+): Promise<number> {
+  try {
+    const base = typeof flags.base === 'string' ? flags.base : 'main';
+    const draft = await draftPullRequest({
+      cwd,
+      base,
+      branch: typeof flags.head === 'string' ? flags.head : undefined,
+      title: typeof flags.title === 'string' ? flags.title : undefined,
+      body: typeof flags.body === 'string' ? flags.body : undefined,
+      summary: typeof flags.summary === 'string' ? flags.summary : undefined,
+      gitRunner: execCommandRunner,
+    });
+    const apply = flags.apply === true && flags['dry-run'] !== true;
+    if (!apply) {
+      if (flags.json === true) {
+        stdout.write(`${JSON.stringify({ dryRun: true, draft }, null, 2)}\n`);
+      } else {
+        stdout.write(
+          `Dry run: would open a pull request for '${draft.head}' -> '${draft.base}'.\n\nTitle: ${draft.title}\n\n${draft.body}\n\nCommand: gh ${formatCommand(draft.command)}\n\nRe-run with --apply to open it.\n`,
+        );
+      }
+      return 0;
+    }
+    const result = await submitPullRequest(draft, defaultGhRunner, { cwd, dryRun: false });
+    if (result.dryRun) throw new Error('submitPullRequest returned a dry-run result during --apply.');
+    if (flags.json === true) {
+      stdout.write(`${JSON.stringify({ dryRun: false, url: result.url, draft }, null, 2)}\n`);
+    } else {
+      stdout.write(`Opened pull request: ${result.url}\n`);
+    }
+    return 0;
+  } catch (error) {
+    stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+}
+
+async function runAutofix(
+  flags: Record<string, string | boolean>,
+  cwd: string,
+): Promise<number> {
+  try {
+    let artifact: ReviewArtifact;
+    if (typeof flags.from === 'string') {
+      artifact = await readReviewArtifact(flags.from);
+    } else if (typeof flags.base === 'string' || typeof flags.head === 'string') {
+      const base = typeof flags.base === 'string' ? flags.base : 'main';
+      const collected = await collectReviewDiff({
+        gitRunner: execCommandRunner,
+        cwd,
+        base,
+        head: typeof flags.head === 'string' ? flags.head : undefined,
+      });
+      artifact = buildReviewArtifact({
+        diffText: collected.diffText,
+        base,
+        head: collected.head,
+        findings: await readAnnotations(flags),
+      });
+    } else {
+      throw new Error(
+        'pr autofix needs --from <review.json> or --base <branch> (with optional --annotations <file>).',
+      );
+    }
+
+    const config = await loadConfig(cwd);
+    const model = typeof flags.model === 'string' ? flags.model : config.model;
+    const maxAttempts =
+      typeof flags['max-attempts'] === 'string' ? Number(flags['max-attempts']) : 3;
+    if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+      throw new Error('--max-attempts must be a positive integer.');
+    }
+    const apply = flags.apply === true && flags['dry-run'] !== true;
+    const yes = flags.yes === true;
+    const complete = createModelComplete(model);
+    const proposer = createModelFixProposer({ complete, cwd });
+    const reReview = createModelReReview({ complete, cwd });
+    const interactive = apply && !yes && flags.json !== true && Boolean(stdin.isTTY);
+    const rl = interactive ? createInterface({ input: stdin, output: stdout }) : undefined;
+    const approve = async (proposal: { findingId: string }, finding: { id: string; file: string; line: number }) => {
+      if (!apply) return false;
+      if (yes) return true;
+      if (!rl) return false;
+      const answer = (
+        await rl.question(`Apply this patch for ${finding.id} (${finding.file}:${finding.line})? [y/N] `)
+      )
+        .trim()
+        .toLowerCase();
+      return answer === 'y' || answer === 'yes';
+    };
+
+    try {
+      const result = await runAutofixLoop({
+        artifact,
+        proposer,
+        approve,
+        reReview,
+        gitRunner: execCommandRunner,
+        cwd,
+        maxAttempts,
+        applyPatch: applyPatchWithGit,
+        onProposal: (proposal) => {
+          if (flags.json !== true) stderr.write(`${formatProposalDiff(proposal)}\n`);
+        },
+      });
+      const report = {
+        dryRun: !apply,
+        model,
+        maxAttempts: result.maxAttempts,
+        totalAttempts: result.totalAttempts,
+        appliedCount: result.appliedCount,
+        reReviews: result.reReviews,
+        outcomes: result.outcomes.map((outcome) => ({
+          findingId: outcome.findingId,
+          status: outcome.status,
+          attempts: outcome.attempts.map((attempt) => ({
+            attempt: attempt.attempt,
+            decision: attempt.decision,
+            detail: attempt.detail,
+          })),
+        })),
+        remainingFindings: result.finalArtifact.findings.length,
+      };
+      const jsonText = `${JSON.stringify(report, null, 2)}\n`;
+      if (typeof flags.out === 'string') await writeFile(flags.out, jsonText, 'utf8');
+      if (flags.json === true) {
+        stdout.write(jsonText);
+      } else {
+        stdout.write(
+          `Autofix ${apply ? 'applied' : 'preview'} (model ${model}, max ${result.maxAttempts} attempt(s) per finding)\n`,
+        );
+        for (const outcome of result.outcomes) {
+          stdout.write(
+            `  ${outcome.findingId}  ${outcome.status}  (${outcome.attempts.length} attempt(s))\n`,
+          );
+        }
+        stdout.write(
+          `Applied ${result.appliedCount} patch(es); ${result.reReviews} re-review(s); ${result.finalArtifact.findings.length} finding(s) remain.\n`,
+        );
+        if (!apply) {
+          stdout.write(
+            'Preview only: nothing was written. Re-run with --apply (and --yes, or answer the prompt) to apply approved patches.\n',
+          );
+        } else if (!yes && !interactive) {
+          stdout.write('No approval given (non-interactive without --yes): nothing was written.\n');
+        }
+      }
+      return 0;
+    } finally {
+      rl?.close();
+    }
+  } catch (error) {
+    stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+}
+
+async function runShipCli(
+  flags: Record<string, string | boolean>,
+  cwd: string,
+): Promise<number> {
+  try {
+    const annotations = await readAnnotations(flags);
+    const result = await runShip({
+      cwd,
+      base: typeof flags.base === 'string' ? flags.base : undefined,
+      head: typeof flags.head === 'string' ? flags.head : undefined,
+      title: typeof flags.title === 'string' ? flags.title : undefined,
+      body: typeof flags.body === 'string' ? flags.body : undefined,
+      summary: typeof flags.summary === 'string' ? flags.summary : undefined,
+      apply: flags.apply === true && flags['dry-run'] !== true,
+      postReview: flags['no-post'] !== true,
+      annotations,
+      gitRunner: execCommandRunner,
+      ghRunner: defaultGhRunner,
+    });
+    if (flags.json === true) {
+      stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else {
+      stdout.write(renderShipResult(result));
+    }
     return 0;
   } catch (error) {
     stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
@@ -214,7 +858,7 @@ async function runReview(
 
 export const prSubcommand: Subcommand = {
   name: 'pr',
-  description: 'Stacked pull requests and guided diff review',
+  description: 'Stacked pull requests, guided diff review, bounded autofix and ship',
   async run(argv: string[], ctx: SubcommandCtx): Promise<number> {
     const { flags, positionals } = parseFlags(argv);
     const cwd = ctx?.cwd ?? process.cwd();
@@ -229,6 +873,18 @@ export const prSubcommand: Subcommand = {
     const sub = positionals[0];
     if (sub === 'stack') return runStack(positionals.slice(1), flags, cwd);
     if (sub === 'review') return runReview(flags, cwd);
+    if (sub === 'from-issue') return runFromIssue(flags, positionals.slice(1), cwd);
+    if (sub === 'open') return runOpen(flags, cwd);
+    if (sub === 'autofix') return runAutofix(flags, cwd);
+    if (sub === 'ship') return runShipCli(flags, cwd);
+    if (sub === 'receipt') return runPrReceipt(positionals.slice(1), flags, cwd);
+    if (sub === 'fix') {
+      const fixIndex = argv.indexOf('fix');
+      return prFixSubcommand.run(
+        fixIndex >= 0 ? [...argv.slice(0, fixIndex), ...argv.slice(fixIndex + 1)] : argv,
+        ctx,
+      );
+    }
     stderr.write(`Unknown pr command '${sub}'. Run 'dirgha pr --help'.\n`);
     return 1;
   },

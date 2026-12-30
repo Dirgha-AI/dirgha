@@ -1,4 +1,4 @@
-# Dirgha Desktop (v2.2.8)
+# Dirgha Desktop (v2.2.9)
 
 Dirgha Desktop is the native **Tauri v2 workbench** for Dirgha. It provides an interactive visual client for Dirgha agents, sessions, models, skills, git review, terminal execution, and Lokahi capability gate approvals.
 
@@ -29,6 +29,7 @@ Desktop is a visual client that connects directly to the Dirgha daemon and nativ
 * **Lokahi Gate & Human Approvals:** Visual popups for human-in-the-loop `S2` approval tickets and irreversible action confirmations from one configured trusted approver.
 * **Notifications & Tray:** Local notification center for approvals, finished runs and errors, with per-category switches, quiet hours and deep links back to the exact thread; the native tray coordinates background Sessions while the window is hidden.
 * **Provider Switcher:** Switch between supported LLM providers, BYOK endpoints, or local Ollama / GGUF models.
+* **One-click local model setup:** Settings → Models checks RAM, cores and GPU, detects Ollama / llama.cpp / LM Studio, recommends the strongest model that fits, downloads it with progress and cancellation, verifies the connection and makes it the default agent model — or explains the next step (install Ollama, start it, connect an existing server, or use a cloud key).
 * **Settings Search & Navigation:** Cross-section search across section labels, card descriptions, keywords, and setting keys, with results grouped by section, arrow/Enter keyboard navigation, an explicit empty state, breadcrumbs, and hash deep links. `Ctrl+,` / `Cmd+,` opens Settings from anywhere; `/` focuses the search field unless you are already typing in a control. Unavailable sections remain indexed and land on their honest placeholder.
 
 ### Settings search and deep links
@@ -177,7 +178,7 @@ ID/notarization or Linux GPG/AppImage signature). First-run steps:
   `xattr -d com.apple.quarantine /Applications/Dirgha.app`.
 - **Linux:** the AppImage needs FUSE 2 (`fusermount` from `libfuse2`; on
   Debian 13 trixie the package is `libfuse2t64`). Without it, run
-  `./Dirgha_2.2.8_amd64.AppImage --appimage-extract-and-run`. The app-server
+  `./Dirgha_2.2.9_amd64.AppImage --appimage-extract-and-run`. The app-server
   state lives in `${XDG_DATA_HOME:-~/.local/share}/ai.dirgha.desktop/state`
   and persists across launches in both modes.
 

@@ -26,7 +26,7 @@ One-command install, then two verifications:
 # bash
 npm install -g @dirgha/code
 dirgha demo     # zero-key offline proof — no account or API key needed
-dirgha doctor   # exits 0 when the CLI and gate are healthy
+dirgha doctor   # exits 0 when ready; add --json for the machine report
 ```
 
 ```powershell
@@ -532,9 +532,12 @@ logs and tickets.
 
 Telemetry is off by default. Nothing is sent until you explicitly opt in, and
 the telemetry ping never carries prompts, file contents, keys, or file paths.
-Two flows are not telemetry and stay on until you stop them: a logged-in
-session pushes its audit records to the gateway dashboard (`dirgha logout`
-stops it), and the update check asks the npm registry for the latest version.
+Audit sync to a gateway is opt-in per gateway and off by default too:
+`dirgha telemetry enable` opts the current gateway (`DIRGHA_GATEWAY_URL`,
+default `https://api.dirgha.ai`) in, and while you are logged in each turn's
+audit records go to that gateway; `dirgha telemetry disable`,
+`DIRGHA_TELEMETRY=0` or `dirgha logout` stops it. The update check is not
+telemetry and stays on until you stop it (`DIRGHA_NO_UPDATE_CHECK=1`).
 Status and control:
 
 ```bash

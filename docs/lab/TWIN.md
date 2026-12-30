@@ -1,5 +1,7 @@
 # Deterministic Workcell Twin
 
+<!-- evidence: packages/lab-sim/tests/twin.test.ts -->
+
 `@dirgha/lab-sim` provides an offline, deterministic workcell twin for
 simulation and replay. It is a **synthetic bookkeeping model** for plate maps,
 well volumes, simulated time, temperature evolution, fault injection and

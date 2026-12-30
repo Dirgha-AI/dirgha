@@ -1,5 +1,7 @@
 # Custom agents and commands
 
+<!-- evidence: src/cli/subcommands/__tests__/agents.test.ts -->
+
 Define reusable agents and slash commands as files in your project or home
 directory. Both are plain Markdown (commands also accept TOML) and need no
 code or restart beyond starting a session.
@@ -105,6 +107,9 @@ Run state is mirrored to `~/.dirgha/agents/runs.json`, which backs the
 cross-process dashboard:
 
 ```bash
+dirgha agents view            # unified board: runs + custom agents + commands
+dirgha agents view --active   # only queued/running/stop-requested runs
+dirgha agents view --json     # same snapshot, machine-readable
 dirgha agents status          # table of runs, tokens, last output line
 dirgha agents status --json   # same snapshot, machine-readable
 dirgha agents stop <id>       # request a stop for a run in another process
@@ -112,6 +117,20 @@ dirgha agents list            # custom agent definitions
 dirgha agents commands        # custom command definitions
 dirgha agents validate        # validate every definition file
 ```
+
+`dirgha agents view` is the one-screen board: a summary line (running,
+queued, done, failed, canceled, custom agents, commands), the background-run
+table with each run's task, the custom agent definitions with their effective
+tools, the custom commands with their arguments, and any definition errors.
+It is read-only — it never starts or stops a run. `--json` returns
+`{ counts, runs, agents, commands, errors }`. Counts always cover every
+persisted run; `--active` only filters the runs list. Effective tools are
+resolved against the built-in tool registry when no explicit list is passed.
+`view` exits 1 when any definition error is reported (the board is still
+printed), matching `list`, `commands` and `validate`.
+
+<!-- evidence: src/agents/__tests__/board.test.ts -->
+<!-- evidence: src/cli/subcommands/__tests__/agents-view.test.ts -->
 
 A stop requested from another process is applied by the owning session the
 next time it lists or persists its runs; a stop inside the session aborts the

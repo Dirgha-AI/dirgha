@@ -1,5 +1,7 @@
 # Teleop bundles — provenance format and verifier (M1, lab)
 
+<!-- evidence: src/safety/__tests__/teleop-verifier.test.ts -->
+
 `dirgha teleop verify <bundle>` answers one question about a robot demo:
 **can this bundle prove, offline, who captured it and what control mode its
 signed telemetry claims?** It never answers "was the robot really
@@ -47,7 +49,7 @@ challenge committed in the signed manifest before capture) or both `null`.
 
 ### `telemetry.jsonl`
 
-Each row is hash-chained exactly like the lokahi trace ledger: `seq` from 1,
+Each row is hash-chained exactly like the Lokahi trace ledger: `seq` from 1,
 `prevHash` starting at `GENESIS`, and `hash` = SHA-256 over the row's
 RFC 8785 canonical JSON (hash field excluded). Reordering, deleting or
 editing a row breaks the chain.

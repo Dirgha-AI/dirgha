@@ -119,6 +119,22 @@ describe("dirgha robot verify-receipt", () => {
     }
   });
 
+  it("accepts chunk_horizon up to 128 and refuses 129 as malformed", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "dirgha-robot-receipt-horizon-"));
+    try {
+      const base = JSON.parse(await readFile(FIXTURE, "utf8")) as Record<string, unknown>;
+      for (const [horizon, reason] of [[64, "digest_mismatch"], [100, "digest_mismatch"], [128, "digest_mismatch"], [129, "receipt_malformed"]] as const) {
+        const path = join(dir, `horizon-${horizon}.json`);
+        await writeFile(path, JSON.stringify({ ...base, chunk_horizon: horizon }), "utf8");
+        const output = captureOutput();
+        expect(runRobot(["verify-receipt", path, "--json"], { cwd: dir })).toBe(1);
+        expect((JSON.parse(output.out()) as { reason: string }).reason).toBe(reason);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("requires a receipt path", () => {
     const output = captureOutput();
     const code = runRobot(["verify-receipt"], { cwd: process.cwd() });

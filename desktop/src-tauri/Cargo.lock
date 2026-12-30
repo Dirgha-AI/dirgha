@@ -817,12 +817,13 @@ dependencies = [
 
 [[package]]
 name = "dirgha-desktop"
-version = "2.2.8"
+version = "2.2.9"
 dependencies = [
  "cairo-rs",
  "dirgha-core",
  "libc",
  "png",
+ "reqwest",
  "serde",
  "serde_json",
  "tauri",

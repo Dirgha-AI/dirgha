@@ -1,0 +1,18 @@
+import os
+
+from .db import session
+from .leases import CLAIM_CLASSES, DEFAULT_TTL_S, OWNER_KINDS, claim
+
+def _cmd_claim(args):
+    worker = args.worker or os.environ.get("DAG_WORKER_ID", "")
+    with session(args.state_dir) as conn:
+        return claim(conn, owner_kind=args.owner_kind, worker_id=worker, claim_class=args.claim_class, node_id=args.node, ttl_s=args.ttl_s)
+
+def register(subparsers):
+    parser = subparsers.add_parser("claim", help="atomically claim one ready node with a path lease")
+    parser.add_argument("--owner-kind", required=True, choices=list(OWNER_KINDS))
+    parser.add_argument("--worker", help="stable local worker id (owner = owner_kind:worker; falls back to DAG_WORKER_ID)")
+    parser.add_argument("--class", dest="claim_class", default="execution", choices=list(CLAIM_CLASSES))
+    parser.add_argument("--node", help="claim this specific node id instead of the next ready node")
+    parser.add_argument("--ttl-s", type=int, default=DEFAULT_TTL_S)
+    parser.set_defaults(handler=_cmd_claim)

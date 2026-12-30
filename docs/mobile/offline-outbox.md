@@ -1,5 +1,7 @@
 # Mobile Offline Outbox & Queue (M5)
 
+<!-- evidence: mobile/src/__tests__/outbox-queue.test.ts -->
+
 A durable, dependency-free outbox for requests created while the phone is
 offline (prompts, approval decisions, any HTTP intent). It survives app
 restarts through an injectable storage adapter, replays in order when the

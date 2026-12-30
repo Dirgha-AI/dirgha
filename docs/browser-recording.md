@@ -1,5 +1,7 @@
 # Browser recording
 
+<!-- evidence: src/tools/__tests__/browserProof.test.ts -->
+
 Deterministic, redacted browser action sequences stored alongside browser
 proof manifests, plus a pure (non-executing) replay validator.
 

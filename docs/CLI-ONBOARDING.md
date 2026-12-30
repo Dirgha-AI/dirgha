@@ -1,5 +1,7 @@
 # CLI onboarding, `/connect`, safe mode, and offline mode
 
+<!-- evidence: src/cli/__tests__/clean-mode.test.ts src/cli/__tests__/onboarding.test.ts src/cli/slash/__tests__/connect.test.ts -->
+
 This page covers first-run setup, quick provider switching inside a session,
 the isolated `--clean` safe mode, and `--offline` / `DIRGHA_OFFLINE=1`.
 

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as net from "node:net";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
@@ -17,6 +17,10 @@ import {
   formatGatewayListenError,
   nativeBuildRemediation,
   isSourceCheckout,
+  detectConfiguredProviders,
+  findGitRoot,
+  providerDisplayName,
+  isSavvyComputerCommand,
 } from "./dirgha.mjs";
 import { createPolicyEngine } from "../dist/safety/policy.js";
 
@@ -467,18 +471,19 @@ test("doctor --json keeps {ok,data} and puts the same checks inside data", () =>
   assert.ok(Array.isArray(envelope.data.next_steps));
 });
 
-// A fixed report so the human summary is compared byte-for-byte without a
-// probe, a clock or a host path. Mirrors the shipped shape: one FAIL with
-// remediation, one PASS with `remediation: null`, one OPTIONAL.
-const DOCTOR_FIXTURE = {
-  status: "DEGRADED",
-  diagnosis: "TypeScript CLI is not built (run: npm run build); the core CLI check failed.",
+// Fixed reports and contexts so the human summary is compared byte-for-byte
+// without a probe, a clock or a host path. Mirrors the shipped shape: one
+// PASS/FAIL/OPTIONAL check each, plus the internal fields `--verbose` shows.
+const DOCTOR_READY_REPORT = {
+  status: "READY",
+  diagnosis:
+    "TypeScript CLI is built and ready and the portable WASM gate passes; the optional native Rust kernel is not built, so native-only verbs refuse to run.",
   checks: [
     {
       id: "coding_cli",
-      status: "FAIL",
-      detail: "dist/cli/main.js is missing",
-      remediation: "Run: npm run build (from a source checkout), then: dirgha doctor",
+      status: "PASS",
+      detail: "dist/cli/main.js is built",
+      remediation: null,
     },
     {
       id: "lokahi_wasm_gate",
@@ -494,54 +499,298 @@ const DOCTOR_FIXTURE = {
     },
   ],
   next_steps: [
-    "Fix the FAIL check above, then re-run: dirgha doctor",
     "Run the offline proof with no build step: dirgha demo",
+    "Add a provider key, then start a session: dirgha keys set OPENROUTER_API_KEY <key> && dirgha",
+  ],
+  package: "@dirgha/code@2.2.8",
+  kernel_version: "2.2.8",
+  platform: "linux-x64",
+  node_version: "v22.11.0",
+  v1_coding_cli_integrated: true,
+  v1_subcommands_count: 38,
+  v1_builtin_tools_count: 29,
+  lokahi_wasm_gate: {
+    present: true,
+    size_kb: 42.1,
+    lokahi_50_red_team: "50/50 PASS",
+    c_abi_verified: true,
+    suite_latency_us: 12.3,
+  },
+  rust_native_host: {
+    present: false,
+    optional: true,
+    binary_path: null,
+    size_mb: null,
+    under_25mb_gate: true,
+    mcp_tools_count: 24,
+  },
+  provider_router: {
+    dirgha_catalog_providers: 38,
+    authenticated_providers: ["ollama-local-gguf", "openrouter"],
+  },
+};
+
+const DOCTOR_READY_CONTEXT = {
+  providers: ["OpenRouter"],
+  localModel: null,
+  sourceCheckout: false,
+  workspace: {
+    gitRepo: true,
+    dirghaHomeWritable: true,
+    freeMb: 12345,
+    cwd: "/work/project",
+    gitRoot: "/work/project",
+  },
+};
+
+const DOCTOR_READY_TEXT = `Ready — Dirgha is set up and you can start working.
+
+  Model provider  OpenRouter connected
+  Policy gate     On
+  Tools           Available
+  Workspace       Ready
+
+Next: dirgha
+`;
+
+const DOCTOR_WARNING_TEXT = `Ready, with 1 thing to fix — Dirgha is installed, but 1 setup step still needs fixing.
+
+  Model provider  No model provider connected — run: dirgha keys set OPENROUTER_API_KEY <key>
+  Policy gate     On
+  Tools           Available
+  Workspace       Ready
+
+Next: dirgha keys set OPENROUTER_API_KEY <key>
+`;
+
+const DOCTOR_TWO_FIXES_TEXT = `Ready, with 2 things to fix — Dirgha is installed, but 2 setup steps still need fixing.
+
+  Model provider  No model provider connected — run: dirgha keys set OPENROUTER_API_KEY <key>
+  Policy gate     On
+  Tools           Available
+  Workspace       No git repository in this folder — run: git init
+
+Next: dirgha keys set OPENROUTER_API_KEY <key>
+`;
+
+const DOCTOR_NOT_READY_CLI_REPORT = {
+  ...DOCTOR_READY_REPORT,
+  status: "DEGRADED",
+  v1_coding_cli_integrated: false,
+  checks: [
+    {
+      id: "coding_cli",
+      status: "FAIL",
+      detail: "dist/cli/main.js is missing",
+      remediation: "Run: npm run build (from a source checkout), then: dirgha doctor",
+    },
+    DOCTOR_READY_REPORT.checks[1],
+    DOCTOR_READY_REPORT.checks[2],
   ],
 };
 
-const DOCTOR_FIXTURE_TEXT = `Dirgha doctor
+const DOCTOR_NOT_READY_CLI_TEXT = `Not ready — Dirgha cannot run until the problem below is fixed.
 
-  STATUS     DEGRADED
-  DIAGNOSIS  TypeScript CLI is not built (run: npm run build); the core CLI check failed.
+  Model provider  OpenRouter connected
+  Policy gate     On
+  Tools           Not available — run: npm run build
+  Workspace       Ready
 
-  CHECKS
-    FAIL      coding_cli        dist/cli/main.js is missing
-                                fix: Run: npm run build (from a source checkout), then: dirgha doctor
-    PASS      lokahi_wasm_gate  50/50 red-team PASS, C ABI verified
-    OPTIONAL  rust_native_host  optional, not built; native-only verbs refuse to run
-                                fix: Run: npm run build:native (requires Rust: https://rustup.rs)
+Next: npm run build
+`;
 
-  NEXT STEPS
-    1. Fix the FAIL check above, then re-run: dirgha doctor
-    2. Run the offline proof with no build step: dirgha demo
+const DOCTOR_NOT_READY_GATE_REPORT = {
+  ...DOCTOR_READY_REPORT,
+  status: "DEGRADED",
+  lokahi_wasm_gate: {
+    present: false,
+    size_kb: 0,
+    lokahi_50_red_team: "0/50 PASS",
+    c_abi_verified: false,
+    suite_latency_us: null,
+  },
+  checks: [
+    DOCTOR_READY_REPORT.checks[0],
+    {
+      id: "lokahi_wasm_gate",
+      status: "FAIL",
+      detail: "0/50 red-team PASS, C ABI not verified",
+      remediation:
+        "Restore the pinned module at extensions/firefox-mv3/lokahi_gate.wasm (reinstall the package or a clean checkout), then: dirgha doctor",
+    },
+    DOCTOR_READY_REPORT.checks[2],
+  ],
+};
 
-  Machine-readable report: dirgha doctor --json
+const DOCTOR_NOT_READY_GATE_TEXT = `Not ready — Dirgha cannot run until the problem below is fixed.
+
+  Model provider  OpenRouter connected
+  Policy gate     Not working — run: npm install -g @dirgha/code
+  Tools           Available
+  Workspace       Ready
+
+Next: npm install -g @dirgha/code
+`;
+
+const DOCTOR_VERBOSE_TEXT = `Ready — Dirgha is set up and you can start working.
+
+  Model provider  OpenRouter connected
+  Policy gate     On
+  Tools           Available
+  Workspace       Ready
+
+Next: dirgha
+
+Details
+  Package         @dirgha/code@2.2.8
+  Platform        linux-x64
+  Node            v22.11.0
+  Coding CLI      PASS — dist/cli/main.js is built
+  Policy gate     50/50 red-team PASS, C ABI verified; 42.1 KB; 12.3 µs
+  Native host     optional, not built; native-only verbs refuse to run
+  Commands        38 subcommands, 29 built-in tools, 24 MCP tools
+  Providers       38 catalog providers; configured: ollama-local-gguf, openrouter
+  Workspace       /work/project (git); ~/.dirgha writable; 12345 MB free
+  Checks          coding_cli PASS, lokahi_wasm_gate PASS, rust_native_host OPTIONAL
+
+Machine-readable report: dirgha doctor --json
 `;
 
 const stripAnsi = (text) => text.replace(/\u001b\[[0-9;]*m/g, "");
 
-test("doctor human summary shows the verdict, every check, remediation and next steps", () => {
-  assert.equal(renderDoctorReport(DOCTOR_FIXTURE), DOCTOR_FIXTURE_TEXT);
-
-  // Colour is opt-in and only wraps status tokens; stripping it gives the
-  // same bytes, so a NO_COLOR / piped reader sees no escape codes.
-  const colored = renderDoctorReport(DOCTOR_FIXTURE, { color: true });
-  assert.match(colored, /\u001b\[3[123]m/);
-  assert.equal(stripAnsi(colored), DOCTOR_FIXTURE_TEXT);
-
-  // Every check id, status and detail is present; a remediation is labelled
-  // `fix:` and a PASS check carries none.
-  for (const check of DOCTOR_FIXTURE.checks) {
-    assert.ok(DOCTOR_FIXTURE_TEXT.includes(check.id));
-    assert.ok(DOCTOR_FIXTURE_TEXT.includes(check.status));
-    assert.ok(DOCTOR_FIXTURE_TEXT.includes(check.detail));
+test("doctor human summary: ready state is one verdict and four plain lines", () => {
+  const text = renderDoctorReport(DOCTOR_READY_REPORT, { context: DOCTOR_READY_CONTEXT });
+  assert.equal(text, DOCTOR_READY_TEXT);
+  assert.equal(text.split("\n")[0], "Ready — Dirgha is set up and you can start working.");
+  assert.equal(text.includes("!"), false, "no exclamation marks");
+  // Internal detail stays out of the default output.
+  for (const hidden of ["not built", "50/50", "38 subcommands", "29 built-in", "24 MCP", "KB", "µs", "coding_cli", "lokahi_wasm_gate", "rust_native_host", "linux-x64", "v22.11.0"]) {
+    assert.equal(text.includes(hidden), false, `default output must hide ${hidden}`);
   }
-  assert.equal(DOCTOR_FIXTURE_TEXT.match(/fix:/g).length, 2);
-  assert.equal(DOCTOR_FIXTURE_TEXT.includes("fix: undefined"), false);
-  // A next step appears once, in order, numbered from 1.
-  assert.ok(DOCTOR_FIXTURE_TEXT.indexOf("1. Fix the FAIL check") < DOCTOR_FIXTURE_TEXT.indexOf("2. Run the offline proof"));
-  // Deterministic: no timing, no host name.
-  assert.doesNotMatch(DOCTOR_FIXTURE_TEXT, /latency|µs|\d+\.\d{3}\s*ms/);
+});
+
+test("doctor human summary: warning state names the one-line fix", () => {
+  const noProvider = {
+    ...DOCTOR_READY_REPORT,
+    provider_router: { dirgha_catalog_providers: 38, authenticated_providers: ["ollama-local-gguf"] },
+  };
+  const text = renderDoctorReport(noProvider, {
+    context: { ...DOCTOR_READY_CONTEXT, providers: [] },
+  });
+  assert.equal(text, DOCTOR_WARNING_TEXT);
+  assert.match(text, /^Ready, with 1 thing to fix — /);
+  assert.match(text, /No model provider connected — run: dirgha keys set OPENROUTER_API_KEY <key>/);
+  assert.equal(text.includes("!"), false);
+
+  const noGit = renderDoctorReport(noProvider, {
+    context: {
+      ...DOCTOR_READY_CONTEXT,
+      providers: [],
+      workspace: { ...DOCTOR_READY_CONTEXT.workspace, gitRepo: false, gitRoot: null },
+    },
+  });
+  assert.equal(noGit, DOCTOR_TWO_FIXES_TEXT);
+  assert.match(noGit, /^Ready, with 2 things to fix — /);
+  assert.match(noGit, /No git repository in this folder — run: git init/);
+});
+
+test("doctor human summary: not-ready state is explicit and names the fix", () => {
+  const cli = renderDoctorReport(DOCTOR_NOT_READY_CLI_REPORT, {
+    context: { ...DOCTOR_READY_CONTEXT, sourceCheckout: true },
+  });
+  assert.equal(cli, DOCTOR_NOT_READY_CLI_TEXT);
+  assert.match(cli, /^Not ready — Dirgha cannot run until the problem below is fixed\./);
+
+  const gate = renderDoctorReport(DOCTOR_NOT_READY_GATE_REPORT, { context: DOCTOR_READY_CONTEXT });
+  assert.equal(gate, DOCTOR_NOT_READY_GATE_TEXT);
+  assert.match(gate, /Policy gate     Not working — run: npm install -g @dirgha\/code/);
+});
+
+test("doctor human summary: colour is opt-in and strips back to the same bytes", () => {
+  const colored = renderDoctorReport(DOCTOR_READY_REPORT, {
+    color: true,
+    context: DOCTOR_READY_CONTEXT,
+  });
+  assert.match(colored, /\u001b\[32mReady\u001b\[39m/);
+  assert.equal(stripAnsi(colored), DOCTOR_READY_TEXT);
+
+  const warning = renderDoctorReport(DOCTOR_NOT_READY_GATE_REPORT, {
+    color: true,
+    context: DOCTOR_READY_CONTEXT,
+  });
+  assert.match(warning, /\u001b\[31mNot ready\u001b\[39m/);
+  assert.equal(stripAnsi(warning), DOCTOR_NOT_READY_GATE_TEXT);
+});
+
+test("doctor human summary: --verbose reveals the internal detail", () => {
+  const text = renderDoctorReport(DOCTOR_READY_REPORT, {
+    verbose: true,
+    context: DOCTOR_READY_CONTEXT,
+  });
+  assert.equal(text, DOCTOR_VERBOSE_TEXT);
+  for (const shown of ["not built", "50/50", "42.1 KB", "12.3 µs", "38 subcommands", "29 built-in tools", "24 MCP tools", "coding_cli PASS", "linux-x64", "v22.11.0"]) {
+    assert.ok(text.includes(shown), `--verbose must show ${shown}`);
+  }
+  // The clean summary still comes first.
+  assert.ok(text.startsWith(DOCTOR_READY_TEXT));
+});
+
+test("doctor human summary: source-checkout gate fix is an executable command", () => {
+  const text = renderDoctorReport(DOCTOR_NOT_READY_GATE_REPORT, {
+    context: { ...DOCTOR_READY_CONTEXT, sourceCheckout: true },
+  });
+  assert.match(
+    text,
+    /Policy gate     Not working — run: git checkout -- extensions\/firefox-mv3\/lokahi_gate\.wasm/,
+  );
+  assert.match(text, /Next: git checkout -- extensions\/firefox-mv3\/lokahi_gate\.wasm/);
+});
+
+test("doctor provider detection reads env, keys.json and keypool.json", () => {
+  const home = mkdtempSync(path.join(tmpdir(), "dirgha-doctor-home-"));
+  const savedHome = process.env.HOME;
+  const savedDeepseek = process.env.DEEPSEEK_API_KEY;
+  try {
+    process.env.HOME = home;
+    delete process.env.DEEPSEEK_API_KEY;
+    mkdirSync(path.join(home, ".dirgha"), { recursive: true });
+    writeFileSync(
+      path.join(home, ".dirgha", "keys.json"),
+      JSON.stringify({ OPENROUTER_API_KEY: "dummy-key" }),
+    );
+    writeFileSync(
+      path.join(home, ".dirgha", "keypool.json"),
+      JSON.stringify({
+        GROQ_API_KEY: [
+          { id: "1", value: "dummy", label: "a", priority: 0, addedAt: "", lastUsedAt: null, exhaustedUntil: null },
+        ],
+      }),
+    );
+    assert.deepEqual(detectConfiguredProviders(), ["Groq", "OpenRouter"]);
+    process.env.DEEPSEEK_API_KEY = "dummy";
+    assert.deepEqual(detectConfiguredProviders(), ["DeepSeek", "Groq", "OpenRouter"]);
+    assert.equal(providerDisplayName("nvidia"), "NVIDIA NIM");
+    assert.equal(providerDisplayName("openrouter"), "OpenRouter");
+  } finally {
+    if (savedHome === undefined) delete process.env.HOME;
+    else process.env.HOME = savedHome;
+    if (savedDeepseek === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = savedDeepseek;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("doctor workspace check walks up to the git root", () => {
+  const root = findGitRoot(path.join(__dirname, ".."));
+  assert.ok(root);
+  assert.ok(existsSync(path.join(root, ".git")));
+  assert.equal(findGitRoot(path.join(root, "src", "cli")), root);
+  const outside = mkdtempSync(path.join(tmpdir(), "dirgha-no-git-"));
+  try {
+    assert.equal(findGitRoot(outside), null);
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
 });
 
 test("doctor prints the human summary only on a TTY without --json", () => {
@@ -584,13 +833,36 @@ test("doctor on a real TTY prints the summary, not JSON", { skip: process.platfo
     status = error.status;
   }
   const text = stripAnsi(raw).replace(/\r/g, "");
-  assert.match(text, /^Dirgha doctor\n/);
-  assert.match(text, /\n  STATUS     (HEALTHY|READY|DEGRADED)\n/);
-  assert.match(text, /\n  CHECKS\n/);
-  assert.match(text, /\n  NEXT STEPS\n/);
+  assert.match(text, /^(Ready|Ready, with \d+ things? to fix|Not ready) — /);
+  assert.match(text, /\n  Model provider  /);
+  assert.match(text, /\n  Policy gate     /);
+  assert.match(text, /\n  Tools           /);
+  assert.match(text, /\n  Workspace       /);
+  assert.match(text, /\nNext: /);
+  assert.equal(text.includes("50/50"), false, "TTY summary hides internal gate detail");
+  assert.equal(text.includes("not built"), false, "TTY summary hides the optional native host");
   assert.equal(text.includes('"status"'), false, "TTY output must not be the JSON report");
   assert.throws(() => JSON.parse(raw), "the human summary is not JSON");
   assert.ok(status === 0 || status === 1, `unexpected exit ${status}`);
+});
+
+test("doctor --verbose on a real TTY adds the internal detail", { skip: process.platform !== "linux" }, () => {
+  let raw = "";
+  try {
+    raw = execFileSync("script", ["-qec", `${process.execPath} ${cliPath} doctor --verbose`, "/dev/null"], {
+      encoding: "utf8",
+      timeout: 120_000,
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+  } catch (error) {
+    raw = error.stdout?.toString() ?? "";
+  }
+  const text = stripAnsi(raw).replace(/\r/g, "");
+  assert.match(text, /^(Ready|Ready, with \d+ things? to fix|Not ready) — /);
+  assert.match(text, /\nDetails\n/);
+  assert.match(text, /\n  Commands        38 subcommands, 29 built-in tools, 24 MCP tools\n/);
+  assert.match(text, /\n  Native host     /);
+  assert.match(text, /\nMachine-readable report: dirgha doctor --json\n$/);
 });
 
 test("doctor --json keeps the report shape and key order unchanged", async () => {
@@ -664,4 +936,61 @@ test("dirgha demo --stack runs the zero-key proof end to end and exits 0", () =>
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("dirgha computer routes Savvy sub-verbs to the TypeScript CLI and keeps bare computer native", () => {
+  for (const verb of [
+    "setup",
+    "status",
+    "start",
+    "pause",
+    "stop",
+    "inject",
+    "respond",
+    "events",
+    "screenshot",
+    "--help",
+    "-h",
+    "help",
+  ]) {
+    assert.equal(isSavvyComputerCommand(["computer", verb]), true, verb);
+  }
+  assert.equal(isSavvyComputerCommand(["computer"]), false);
+  assert.equal(isSavvyComputerCommand(["computer", "workstation"]), false);
+  assert.equal(isSavvyComputerCommand(["status"]), false);
+});
+
+test("dirgha computer setup --dry-run --json reaches the TypeScript CLI through the launcher", () => {
+  const home = mkdtempSync(path.join(tmpdir(), "dirgha-computer-setup-home-"));
+  try {
+    const out = execFileSync(
+      process.execPath,
+      [cliPath, "computer", "setup", "--dry-run", "--json"],
+      {
+        encoding: "utf8",
+        timeout: 60_000,
+        env: { ...process.env, HOME: home, USERPROFILE: home, SAVVY_BIN: "" },
+      },
+    );
+    const envelope = JSON.parse(out.trim().split("\n").pop());
+    assert.equal(envelope.ok, true);
+    assert.equal(envelope.data.dryRun, true);
+    assert.deepEqual(
+      envelope.data.steps.map((step) => step.id),
+      ["engine", "model", "enable", "smoke"],
+    );
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("gateway --help prints usage and exits 0 without starting the server", () => {
+  const out = execFileSync(process.execPath, [cliPath, "gateway", "--help"], {
+    encoding: "utf8",
+    timeout: 20_000,
+    env: { ...process.env, NO_COLOR: "1" },
+  });
+  assert.match(out, /Usage: dirgha gateway/);
+  assert.match(out, /--port/);
+  assert.doesNotMatch(out, /Gateway active/);
 });

@@ -1,5 +1,7 @@
 # CLI render performance & replay
 
+<!-- evidence: src/__tests__/markdown-incremental.test.ts src/__tests__/tui-jitter.test.ts src/__tests__/tui-render-perf.test.ts -->
+
 This document covers the render-performance slice of the CLI TUI:
 startup/time-to-first-draw instrumentation, the per-turn usage footer,
 incremental markdown rendering, resize replay, and reduced-motion.

@@ -314,7 +314,6 @@ export function DesktopSidebar({
           ? [{ id: "command-palette" as const, label: t("sidebar.commandPalette", "Command palette"), icon: Search }]
           : []),
         ...group.destinations,
-        { id: "settings" as const, label: t("sidebar.settings", "Settings"), icon: Settings },
       ],
     };
   });
@@ -447,15 +446,12 @@ export function DesktopSidebar({
               {group.destinations.map((entry) => {
                 const Icon = entry.icon;
                 const isCommand = entry.id === "command-palette";
-                const isSettings = entry.id === "settings";
                 const isMarketplace = entry.id === "marketplace";
                 const activeSection = marketplaceRoute?.section ?? "hub";
                 const marketplaceOpen = destination === "marketplace";
-                const current = isSettings
-                  ? settingsOpen
-                  : isMarketplace
-                    ? marketplaceOpen && activeSection === "hub"
-                    : !isCommand && destination === entry.id;
+                const current = isMarketplace
+                  ? marketplaceOpen && activeSection === "hub"
+                  : !isCommand && destination === entry.id;
                 const button = (
                   <button
                     type="button"
@@ -465,11 +461,10 @@ export function DesktopSidebar({
                     aria-current={current ? "page" : undefined}
                     aria-expanded={isMarketplace ? marketplaceOpen : undefined}
                     aria-controls={isMarketplace ? "marketplace-subnav" : undefined}
-                    aria-keyshortcuts={isCommand ? paletteShortcut : isSettings ? settingsShortcut : undefined}
+                    aria-keyshortcuts={isCommand ? paletteShortcut : undefined}
                     title={isCommand ? `${modKey()}K` : undefined}
                     onClick={() => {
                       if (entry.id === "command-palette") onOpenCommandPalette?.();
-                      else if (entry.id === "settings") onOpenSettings();
                       else onDestination(entry.id);
                     }}
                   >
@@ -618,6 +613,19 @@ export function DesktopSidebar({
           })
         )}
       </nav>
+
+      <button
+        type="button"
+        className={styles.pinnedSettings}
+        data-active={settingsOpen}
+        data-destination="settings"
+        aria-current={settingsOpen ? "page" : undefined}
+        aria-keyshortcuts={settingsShortcut}
+        onClick={onOpenSettings}
+      >
+        <Settings size={16} aria-hidden={true} />
+        {t("sidebar.settings", "Settings")}
+      </button>
 
       <footer className={styles.footer}>
         <Sparkles size={14} aria-hidden="true" />

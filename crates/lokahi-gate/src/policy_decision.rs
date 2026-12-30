@@ -13,7 +13,7 @@
 //! flips that flag only after the parity corpus shows the gate is ready to
 //! deny.
 
-use crate::{evaluate_proposal_with_context, ActionProposal, GateContext, GateVerdict};
+use crate::{evaluate_proposal_with_context, ActionProposal, GateContext, GateVerdict, ToolPolicy};
 use dirgha_core::SafetyClass;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -175,9 +175,17 @@ pub fn evaluate_policy_decision_json(raw: &str) -> Result<PolicyDecision, Policy
 
 /// Evaluate the `lokahi-gate` content and S2 rules for one contract request.
 ///
-/// The gate has no `ask` outcome: an `Allow` verdict maps to `allow` and every
-/// denial (`Deny`, `DenyTimeout`, `DissentFreeze`) maps to `deny`. The returned
-/// decision is advisory-only (`advisory: true`).
+/// An `Allow` verdict maps to `allow`, an `Ask` verdict maps to `ask` (human
+/// approval required, never an automatic permit), and every denial (`Deny`,
+/// `DenyTimeout`, `DissentFreeze`) maps to `deny`. The returned decision is
+/// advisory-only (`advisory: true`).
+///
+/// This slice owns content and S2 rules only: tool-identity policy (RULE-19
+/// default-deny and the ask class) is enforced by the gate's own
+/// `evaluate_proposal` surfaces, while the shared contract leaves permission
+/// policy to the Python engine. The context therefore uses
+/// `ToolPolicy::allow_all()`; an empty tool is already rejected with
+/// `PolicyDecisionError::EmptyTool`.
 pub fn evaluate_policy_decision(
     request: &PolicyDecisionRequest,
 ) -> Result<PolicyDecision, PolicyDecisionError> {
@@ -207,7 +215,8 @@ pub fn evaluate_policy_decision(
         joint_velocity_rad_s: None,
         max_joint_velocity_limit: None,
     };
-    let verdict = evaluate_proposal_with_context(&proposal, &GateContext::without_clock(Vec::new()));
+    let context = GateContext::without_clock(Vec::new()).with_tool_policy(ToolPolicy::allow_all());
+    let verdict = evaluate_proposal_with_context(&proposal, &context);
     Ok(decision_from_verdict(&verdict))
 }
 
@@ -218,6 +227,9 @@ fn decision_from_verdict(verdict: &GateVerdict) -> PolicyDecision {
             rule_checked.clone(),
             format!("{rule_checked}: gate rules passed"),
         ),
+        GateVerdict::Ask { rule_id, reason } => {
+            (PolicyEffect::Ask, rule_id.clone(), reason.clone())
+        }
         GateVerdict::Deny { rule_id, reason } => {
             (PolicyEffect::Deny, rule_id.clone(), reason.clone())
         }

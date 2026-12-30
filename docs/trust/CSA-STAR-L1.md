@@ -2,6 +2,8 @@
 
 <!-- evidence: scripts/__tests__/trust-artifacts.test.mjs -->
 
+**Release pointer:** `CHANGELOG.md` 2.2.9 (2026-12-27).
+
 > **Draft. Not submitted. Not a certification.** A CSA STAR entry exists only after the Cloud
 > Security Alliance accepts and publishes the submission, and the public entry — not this file —
 > is the evidence. Nothing here may be described as “CSA STAR certified” or “STAR Level 1” in a
@@ -49,7 +51,7 @@ does not attach to our service model), **No** (not implemented; no claim made).
 | Infrastructure and virtualization (IVS) | Partial | Sandboxed command runs (bubblewrap on Linux, Seatbelt on macOS, container tier with network disabled and read-only mounts). No VM or microVM tier for hostile multi-tenancy. |
 | Logging and monitoring (LOG) | Partial | Structured local logs, an operator SLO endpoint and signed receipt chains. No central SIEM and no hosted correlation. |
 | Security incident management, e-discovery and cloud forensics (SEF) | Partial | Private disclosure channel with response targets and a published advisory register. No 24×7 on-call contract and no post-incident report template yet. |
-| Supply chain management, transparency and accountability (STA) | Yes | SBOMs signed on every release, a signed checksum manifest on v2.x releases, build provenance on the package, OpenSSF Scorecard in CI, SECURITY-INSIGHTS profile. |
+| Supply chain management, transparency and accountability (STA) | Yes | SBOMs signed on every release, a signed checksum manifest on every release, build provenance on the package, OpenSSF Scorecard in CI, SECURITY-INSIGHTS profile. |
 | Threat and vulnerability management (TVM) | Partial | Advisory register with reachability analysis, lock-file-only installs, bot cooldowns. No continuous fuzzing and no penetration test. |
 | Universal endpoint management (UEM) | Not applicable | No managed endpoints are issued; developer machines are the customer's or the maintainer's own. |
 
@@ -64,7 +66,7 @@ the project owner rather than a documentation gap:
 - Independent assurance: every “audit” row is answered by a self-assessment.
 - Personnel controls: screening, training and segregation of duties are not documented because
   there is no personnel function to document.
-- Regional failover and a contractual availability commitment.
+- Regional failover and a contractual availability commitment (not implemented).
 
 ## Submission checklist (for the owner, not for the repository)
 

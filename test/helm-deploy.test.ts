@@ -76,9 +76,10 @@ test("values.yaml carries the safe enterprise defaults", () => {
   assertContains(values, "serviceAccount:", "values.yaml");
   assertContains(values, "limits:", "values.yaml (resources)");
   assertContains(values, "requests:", "values.yaml (resources)");
-  // SQLite default with the DSN kept as a secret reference, never a value.
+  // SQLite is the only store: no Postgres option and no DSN reference.
   assertContains(values, "type: sqlite", "values.yaml (database.type)");
-  assertContains(values, "dsnSecretRef:", "values.yaml (database.dsnSecretRef)");
+  assert.ok(!values.includes("dsnSecretRef"), "values.yaml must not offer a database DSN reference");
+  assert.ok(!/^\s*type:\s*postgres\s*$/m.test(values), "values.yaml must not offer database.type: postgres");
   assertContains(values, "secretName: dirgha-master-key", "values.yaml (master key ref)");
 });
 
@@ -146,14 +147,37 @@ test("optional enterprise resources are guarded and typed", () => {
   assertContains(read("templates/servicemonitor.yaml"), ".Values.serviceMonitor.enabled", "servicemonitor.yaml");
 });
 
-test("values-enterprise.yaml is the HA/Postgres/OIDC overlay", () => {
+test("values-enterprise.yaml is the non-HA OIDC/SCIM overlay", () => {
   const enterprise = read("values-enterprise.yaml");
-  assertContains(enterprise, "replicaCount: 3", "values-enterprise.yaml");
-  assertContains(enterprise, "type: postgres", "values-enterprise.yaml (database.type)");
+  assertContains(enterprise, "NON-HA", "values-enterprise.yaml (header)");
+  assertContains(enterprise, "replicaCount: 1", "values-enterprise.yaml");
+  assertContains(enterprise, "type: sqlite", "values-enterprise.yaml (database.type)");
+  assert.ok(!/^\s*type:\s*postgres\s*$/m.test(enterprise), "values-enterprise.yaml must not claim Postgres");
+  assert.ok(!enterprise.includes("dsnSecretRef"), "values-enterprise.yaml must not reference a database DSN");
+  assert.ok(!/replicaCount:\s*[2-9]/.test(enterprise), "values-enterprise.yaml must stay single-replica");
   assertContains(enterprise, "secretName: dirgha-oidc", "values-enterprise.yaml (OIDC ref)");
   assertContains(enterprise, "secretName: dirgha-scim", "values-enterprise.yaml (SCIM ref)");
-  assertContains(enterprise, "enabled: true", "values-enterprise.yaml (serviceMonitor/hpa)");
   assertContains(enterprise, "serviceMonitor:", "values-enterprise.yaml");
+  assertContains(enterprise, "enabled: true", "values-enterprise.yaml (serviceMonitor)");
+  // HPA and PDB are off: one replica is the non-HA shape.
+  assert.match(enterprise, /hpa:\n\s+enabled: false/, "values-enterprise.yaml must disable HPA");
+  assert.match(enterprise, /pdb:\n\s+enabled: false/, "values-enterprise.yaml must disable PDB");
+});
+
+test("the chart rejects Postgres and multi-replica values at render time", () => {
+  const deployment = read("templates/deployment.yaml");
+  assertContains(deployment, 'ne .Values.database.type "sqlite"', "deployment.yaml (database.type guard)");
+  assertContains(deployment, "gt (int .Values.replicaCount) 1", "deployment.yaml (replicaCount guard)");
+  assertContains(deployment, "gt (int .Values.hpa.minReplicas) 1", "deployment.yaml (HPA minReplicas guard)");
+  assertContains(deployment, "gt (int .Values.hpa.maxReplicas) 1", "deployment.yaml (HPA maxReplicas guard)");
+  assertContains(deployment, "fail (printf", "deployment.yaml (render-time fail)");
+  assert.ok(
+    !deployment.includes("DIRGHA_DATABASE_URL"),
+    "deployment.yaml must not inject a Postgres DSN the server cannot use",
+  );
+  const notes = read("templates/NOTES.txt");
+  assert.ok(!/HA deployments/.test(notes), "NOTES.txt must not advertise HA deployments");
+  assert.ok(!/database DSN/.test(notes), "NOTES.txt must not ask for a database DSN");
 });
 
 test("no YAML file uses tab indentation and templates balance delimiters", () => {

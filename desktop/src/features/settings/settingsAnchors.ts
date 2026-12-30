@@ -21,6 +21,7 @@ export const SETTINGS_ANCHORS = {
   providers: "settings-providers",
   agentModel: "settings-agent-model",
   notifications: "settings-notifications",
+  telemetry: "settings-telemetry",
 } as const;
 
 export type SettingsAnchorId =

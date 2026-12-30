@@ -145,3 +145,49 @@ export async function submitPullRequest(
   const result = assertOk(await gh(draft.command, { cwd: options.cwd }), 'gh pr create');
   return { dryRun: false, url: result.stdout.trim() };
 }
+
+export interface PushBranchResult {
+  pushed: boolean;
+  dryRun: boolean;
+  branch: string;
+  remote: string;
+  command: string[];
+  detail?: string;
+}
+
+/**
+ * Push the branch to its remote (`git push -u <remote> <branch>`). Dry run
+ * by default: the command is returned without running git. Never force-pushes.
+ */
+export async function pushBranch(options: {
+  cwd: string;
+  branch?: string;
+  remote?: string;
+  gitRunner?: CommandRunner;
+  dryRun?: boolean;
+}): Promise<PushBranchResult> {
+  const git = options.gitRunner ?? execCommandRunner;
+  const remote = options.remote ?? 'origin';
+  const branch =
+    options.branch ??
+    assertOk(await git('git', ['branch', '--show-current'], { cwd: options.cwd }), 'git branch --show-current')
+      .stdout.trim();
+  if (!branch) throw new Error('Cannot push a detached HEAD; pass an explicit branch.');
+  const command = ['push', '-u', remote, branch];
+  if (options.dryRun ?? true) {
+    return { pushed: false, dryRun: true, branch, remote, command };
+  }
+  const result = await git('git', command, { cwd: options.cwd });
+  if (result.exitCode !== 0) {
+    const detail = (result.stderr || result.stdout).trim();
+    throw new Error(`git push failed (exit ${result.exitCode})${detail ? `: ${detail}` : ''}`);
+  }
+  return {
+    pushed: true,
+    dryRun: false,
+    branch,
+    remote,
+    command,
+    detail: (result.stderr || result.stdout).trim(),
+  };
+}

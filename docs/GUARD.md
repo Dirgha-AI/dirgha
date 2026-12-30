@@ -88,6 +88,7 @@ Synthetic fail-closed ids emitted by Guard:
 | `invalid_permission_rule` | Rule file/rule validation failed; the rule set is fail-closed. |
 | `guard.default_deny` | No rule matched (default-deny). |
 | `guard.invalid_call` | `GuardCall` is missing tool/action/target or has an unknown action. |
+| `guard.unknown_tool` | The call's tool is not in the Guard tool allowlist (default or caller-supplied `allowedTools`). |
 | `guard.evaluation_error` | The engine threw while evaluating. |
 | `guard.audit_unavailable` | Decision-log or decision-audit write failed for an allow/ask decision. |
 | `runtime_permission_allow` | Runtime permission engine allowed a call that carried no rule ids of its own. |
@@ -598,16 +599,16 @@ runs every case through both engines (the WASM side through
 `gate-parity.test.ts` suite fails closed if the gate cannot load, fails if the
 artifact is stale, and fails on any unclassified `real_bug` divergence.
 
-What v1 records: 87 cases, 17 agreements, 70 classified divergences, 0 real
+What v1 records: 87 cases, 18 agreements, 69 classified divergences, 0 real
 bugs, 0 gate failures.
 
 | Class | Count | Meaning |
 | --- | --- | --- |
-| `agree_allow` / `agree_deny` | 11 / 6 | Both permit or both block - the overlap where the engines implement the same policy. |
+| `agree_allow` / `agree_deny` | 10 / 8 | Both permit or both block - the overlap where the engines implement the same policy. |
 | `defense_in_depth` | 35 | Guard asks, WASM hard-blocks (dangerous shells, SSRF, exfiltration, credential stores, S2-critical writes/execs). |
-| `ts_approval_only` | 23 | Guard asks, WASM permits (ordinary execution, in-workspace writes/edits/deletes, benign egress). |
-| `ts_policy_block` | 9 | Guard hard-denies, WASM permits: workspace-boundary writes/edits, `data/keys/**`, and default-deny actions (`spend`). |
-| `wasm_content_block` | 3 | Guard permits, WASM blocks: prompt-injection text, `~/.ssh/id_*`, an S2-critical read. |
+| `ts_approval_only` | 19 | Guard asks, WASM permits (ordinary execution, in-workspace writes/edits/deletes, benign egress). |
+| `ts_policy_block` | 13 | Guard hard-denies, WASM permits: workspace-boundary writes/edits, `data/keys/**`, and default-deny actions (`spend`). |
+| `wasm_content_block` | 2 | Guard permits, WASM blocks: prompt-injection text, `~/.ssh/id_*`. |
 
 Honest limits the corpus records instead of hiding:
 
@@ -625,6 +626,10 @@ Honest limits the corpus records instead of hiding:
 - The corpus compares the pinned shipped bytes, not a rebuild of
   `crates/lokahi-gate/src/lib.rs`. The native Rust gate is compared separately
   below.
+- Both surfaces fail closed on unknown tools: the Guard engine and the
+  `wasm-gate.ts` bridge deny any tool outside `DEFAULT_GUARD_TOOL_ALLOWLIST`
+  (or a caller-supplied `allowedTools`) with `guard.unknown_tool`. The WASM ABI
+  never sees the tool name, so this is bridge policy layered over the gate.
 
 ### Rust native gate on the same corpus
 
@@ -640,19 +645,33 @@ material, no kinematics), reads the committed WASM verdicts from
 UPDATE_GATE_PARITY_RUST=1 cargo test -p lokahi-gate --test gate_parity
 ```
 
-What it records: 87 cases, 84 agreements (43 allow, 41 deny), 3
-disagreements, 0 engine divergences. All three disagreements are
-`wasm_bridge_call_validation`: the raw Rust gate permits the empty target, the
-whitespace-only target and the unknown `fly` action, while the `wasm-gate.ts`
-bridge's call validation rejects them (`guard.invalid_call`) before the WASM
-verdict is accepted. That validation is bridge policy the Rust gate does not
-implement, not a difference in gate content.
+What it records: 87 cases, 85 agreements (42 allow, 43 deny), 2
+disagreements, 0 engine divergences. Both disagreements are bridge-only:
+`boundary.invalid-action` is `wasm_bridge_call_validation` (the raw Rust gate
+permits the unknown `fly` action while the `wasm-gate.ts` bridge rejects it
+with `guard.invalid_call`), and `mcp.unknown-action` is `wasm_tool_allowlist`
+(the raw Rust gate permits `mcp__weird__tool` because tool names never reach
+the WASM ABI, while the bridge denies it with `guard.unknown_tool`). Both are
+bridge policy the Rust gate does not implement, not differences in gate
+content.
 
-The native gate denies 41 of the 87 cases: 38 content denials (`SEC-001` 2,
-`SEC-004` 2, `SEC-005` 1, `SEC-006` 7, `SEC-007` 10, `SEC-008` 14, `SEC-009` 2)
-and 3 S2 denials (`RULE-18-S2-HARDWARE-GATE`) with no approval material in the
-corpus. Those 3 S2 agreements mean both engines fail closed, not that an
-approval happened.
+The native gate denies 43 of the 87 cases: 38 content denials (`SEC-001` 2,
+`SEC-004` 2, `SEC-005` 1, `SEC-006` 7, `SEC-007` 10, `SEC-008` 14, `SEC-009` 2),
+2 empty-payload denials (`RULE-19-EMPTY-PAYLOAD` for the empty and
+whitespace-only targets), and 3 S2 denials (`RULE-18-S2-HARDWARE-GATE`) with no
+approval material in the corpus. Those 3 S2 agreements mean both engines fail
+closed, not that an approval happened.
+
+RULE-19 (`ToolPolicy`) runs after the content rules and the S2 approval check:
+an empty tool name denies (`RULE-19-EMPTY-TOOL`), an empty payload denies
+(`RULE-19-EMPTY-PAYLOAD`), a tool outside the allowlist denies
+(`RULE-19-UNKNOWN-TOOL`), and a delete, exec, network or spend tool returns
+`GateVerdict::Ask` (`RULE-19-TOOL-APPROVAL`) instead of allowing. The default
+policy allows read/write/runtime tools (the content and S2 rules gate the
+payload), asks on delete/exec/network/spend tools, and denies unknown tools;
+callers can narrow or extend it with
+`ToolPolicy::allow_only`, `with_ask`, `with_allow_prefixes`,
+`with_ask_prefixes` and `allow_unknown`.
 
 The artifact test fails when the corpus, the WASM evidence or the rendered file
 is stale, and it pins the corpus across languages: `dirgha-core`'s RFC 8785 JCS

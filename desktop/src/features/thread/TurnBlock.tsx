@@ -24,6 +24,7 @@ import type { TFunction } from "i18next";
 import { Fragment, type ReactNode, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { connectionErrorText } from "../../app/errorText";
 import type {
   Approval,
   ApprovalDecision,
@@ -598,7 +599,11 @@ const tallyLabels: Record<WorkTally, [key: string, fallback: string]> = {
  * any other failure keeps the service's message.
  */
 function turnErrorText(turn: Turn, t: TFunction): string | null {
-  if (turn.errorCode !== "AGENT_TURN_FAILED") return turn.errorMessage;
+  if (turn.errorCode !== "AGENT_TURN_FAILED") {
+    return turn.errorMessage
+      ? connectionErrorText(turn.errorMessage, {}, t)
+      : turn.errorMessage;
+  }
   switch (turn.stopReason) {
     case "error":
       return t("turn.failed.error", "The agent stopped because of an error.");
@@ -614,7 +619,9 @@ function turnErrorText(turn: Turn, t: TFunction): string | null {
         "The agent stopped: its recent tool calls kept bringing nothing new.",
       );
     default:
-      return turn.errorMessage;
+      return turn.errorMessage
+        ? connectionErrorText(turn.errorMessage, {}, t)
+        : turn.errorMessage;
   }
 }
 

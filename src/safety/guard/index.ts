@@ -7,6 +7,7 @@ export * from "./types.js";
 export * from "./masking.js";
 export * from "./explain.js";
 export * from "./engine.js";
+export * from "./tool-allowlist.js";
 export * from "./decision-log.js";
 export * from "./default-log.js";
 export * from "./decision-receipt.js";

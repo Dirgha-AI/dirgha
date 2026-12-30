@@ -1,5 +1,7 @@
 # Context compaction v2 and the anchored progress ledger
 
+<!-- evidence: src/context/__tests__/compaction.test.ts -->
+
 Long sessions need a context-reduction step that does not erase the task's
 anchor. Compaction v2 pairs a structured summary with a schema-validated
 `progress.json` ledger so a fresh agent can resume from summary + ledger

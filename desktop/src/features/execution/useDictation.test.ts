@@ -378,3 +378,32 @@ test("releases the microphone when the composer unmounts", async () => {
   expect(stream.track.stopped).toBe(true);
   expect(backend.methods).toEqual(["dictation/status"]);
 });
+
+test("re-reads the capability when the saved dictation config changes", async () => {
+  const backend = new DictationRuntime();
+  backend.status = { available: false, model: null, maxAudioSeconds: null };
+  const onTranscript = vi.fn();
+  const { result, rerender } = renderHook(
+    ({ refreshKey }: { refreshKey: string }) =>
+      useDictation({
+        runtime: backend as unknown as ClientRuntime,
+        onTranscript,
+        refreshKey,
+      }),
+    { initialProps: { refreshKey: "null" } },
+  );
+  await flush();
+  expect(result.current.available).toBe(false);
+
+  backend.status = { available: true, model: MODEL, maxAudioSeconds: 120 };
+  rerender({
+    refreshKey: JSON.stringify({
+      endpoint: "http://127.0.0.1:8000/v1",
+      model: MODEL,
+    }),
+  });
+  await flush();
+
+  expect(result.current.available).toBe(true);
+  expect(backend.methods.filter((method) => method === "dictation/status")).toHaveLength(2);
+});

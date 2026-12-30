@@ -1,5 +1,7 @@
 # Dial-out transport and the opaque relay
 
+<!-- evidence: crates/dirgha-relay/tests/opaque.rs crates/dirgha-channel/tests/session.rs -->
+
 Increment 2 of Dirgha host execution. [host-exec.md](host-exec.md) covered one host reached over
 loopback. This document covers the transport that makes a host reachable across a network without
 opening a port on it: the host dials out, one encrypted channel carries actions and observations,
