@@ -41,6 +41,7 @@ import {
   billingProviderApiError,
   type BillingProvider,
 } from "./provider.ts";
+import { planQuotaSnapshot } from "../workspaces/quotas.ts";
 
 type Provider = BillingProviderId;
 type Item = "sovereign-pilot" | "team-monthly";
@@ -935,6 +936,13 @@ export function registerBillingRoutes(router: Router, ctx: AppContext): void {
         entitlement: entitlementView(entitlement, request.now().getTime()),
         hasPaidAccess: hasPaidAccess(entitlement, request.now().getTime()),
         orders: request.repo.listBillingOrders(workspaceId).map(orderView),
+        /**
+         * Per-plan quotas, counted from rows at this instant: requests and runs
+         * for today, jobs in flight, stored bytes, and the instant the daily
+         * window rolls. The console reports these numbers and never computes
+         * them, so a limit change takes effect without a client release.
+         */
+        quota: planQuotaSnapshot(request.repo, workspaceId, request.now().toISOString()),
       },
     };
   });
