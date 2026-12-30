@@ -1,0 +1,38 @@
+[
+  {
+    "id": "nemotron-3.5-lightning",
+    "model": "nvidia/nemotron-3.5-lightning:free",
+    "provider": "openrouter",
+    "pricing": {
+      "inputPerMillion": 0,
+      "outputPerMillion": 0,
+      "cachedPerMillion": 0
+    }
+  },
+  {
+    "id": "deepseek-v4.1-flash",
+    "model": "deepseek/deepseek-v4.1-flash",
+    "provider": "deepseek-compat",
+    "env": {
+      "DEEPSEEK_BASE_URL": "https://api.stepfun.ai/step_plan/v1"
+    },
+    "pricing": {
+      "inputPerMillion": 0,
+      "outputPerMillion": 0,
+      "cachedPerMillion": 0
+    }
+  },
+  {
+    "id": "step-3.7-flash",
+    "model": "deepseek/step-3.7-flash",
+    "provider": "deepseek-compat",
+    "env": {
+      "DEEPSEEK_BASE_URL": "https://api.stepfun.ai/step_plan/v1"
+    },
+    "pricing": {
+      "inputPerMillion": 0,
+      "outputPerMillion": 0,
+      "cachedPerMillion": 0
+    }
+  }
+]

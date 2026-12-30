@@ -28,7 +28,7 @@ fn main() {
 
     match mode {
         "--help" | "-h" | "help" => {
-            println!("Usage: dirgha-native-host <command>\n\nCommands: --mcp, --native-messaging, audit, scan-repo, flywheel, benchmark, eval-robot, gateway-demo, gateway, sbom-vex, computer, cockpit, app, acceptance, live-llm, providers, --self-test\n\ncockpit options: --serve --app --port <port> --host <host> [--once] [--cockpit-token <token>]; DIRGHA_COCKPIT_TOKEN is also supported; generated loopback tokens are delivered only through a private file whose path is logged; non-loopback binds require an explicit token\ngateway options: --port <port> --host <host> [--token <token>]; non-loopback binds require --token or DIRGHA_GATEWAY_TOKEN\nsbom-vex requires DIRGHA_DTRACK_SIGNING_KEY to name an existing Ed25519 seed file outside the workspace");
+            println!("Usage: dirgha-native-host <command>\n\nCommands: --mcp, --native-messaging, audit, scan-repo, flywheel, benchmark, eval-robot, gateway-demo, gateway, sbom-vex, computer, cockpit, app, acceptance, live-llm, providers, db, --self-test\n\ndb options: plan|check [--db <path>] [--dir <migrations>] [--approve <hash>] [--json]\ncockpit options: --serve --app --port <port> --host <host> [--once] [--cockpit-token <token>]; DIRGHA_COCKPIT_TOKEN is also supported; generated loopback tokens are delivered only through a private file whose path is logged; non-loopback binds require an explicit token\ngateway options: --port <port> --host <host> [--token <token>]; non-loopback binds require --token or DIRGHA_GATEWAY_TOKEN\nsbom-vex requires DIRGHA_DTRACK_SIGNING_KEY to name an existing Ed25519 seed file outside the workspace");
         }
         "--mcp" => run_mcp_stdio_loop(),
         "--native-messaging" => run_native_messaging_loop(),
@@ -50,6 +50,7 @@ fn main() {
         "acceptance" => run_cli_acceptance(),
         "live-llm" => run_cli_live_llm(args.get(2).map(|s| s.as_str())),
         "evidence" => run_cli_evidence(&args[2..]),
+        "db" => std::process::exit(dirgha_dbplan::cli::run_cli(&args[2..])),
         "providers" => run_cli_providers(),
         "--self-test" => run_self_test_and_benchmark(),
         _ => {

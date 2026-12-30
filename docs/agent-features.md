@@ -118,7 +118,12 @@ that declares the permission. Policy can be narrowed with
 over stdio using newline-delimited JSON-RPC 2.0. It supports `initialize`,
 `ping`, `tools/list`, `tools/call`, `resources/list`, and `resources/read`,
 plus a `dirgha://workspace` resource describing the working directory and
-exposed tools.
+exposed tools. Alongside the built-in tools it serves eight workflow tools
+(`dirgha_work_list`, `dirgha_work_show`, `dirgha_work_new`,
+`dirgha_work_update`, `dirgha_work_comment`, `dirgha_work_decide`,
+`dirgha_receipt_verify`, `dirgha_merge_check`) backed by the local work
+provider, the workspace audit key and the read-only merge gate; see
+[mcp-tools.md](mcp-tools.md#workflow-tools-on-dirgha-mcp-serve).
 
 ```bash
 dirgha mcp serve

@@ -22,6 +22,7 @@ libc = "0.2"
 agent-loop = { version = "2.0.4", path = "../agent-loop" }
 arniko-audit = { version = "2.0.4", path = "../arniko-audit" }
 dirgha-core = { version = "2.0.4", path = "../dirgha-core" }
+dirgha-dbplan = { version = "2.0.4", path = "../dirgha-dbplan" }
 dtrack-rs = { version = "2.0.4", path = "../dtrack-rs" }
 flywheel-engine = { version = "2.0.4", path = "../flywheel-engine" }
 llm-router = { version = "2.0.4", path = "../llm-router" }
