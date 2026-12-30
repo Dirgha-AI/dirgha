@@ -14,6 +14,16 @@
 ## [Unreleased]
 
 ### Added
+- **Default-deny auth middleware in the control plane (`http/auth-policy.ts`).**
+  Every routed request passes through `enforceDefaultDeny` before its handler.
+  Only routes declared `public` or HMAC `webhook` in the typed contract (plus
+  the self-authenticated `/scim/v2/` prefix) are reachable without a
+  credential; every other route, including any undeclared one, requires a
+  resolved session or API-token identity and answers `401 unauthenticated`.
+  Contract declarations now cover the public probes, auth bootstrap/OAuth/SAML
+  flows, billing and automation webhooks, public artifact view, pilot intake
+  and share links.
+
 - **Swarm shared-host runtime and `dag swarm run` (`packages/orchestrator/src/dag_ctl/swarm_runtime.py`).**
   `run_swarm` prepares a worktree per worker, spawns `dag swarm worker` subprocesses, supervises them
   with lease reaping, and records the final run state; `worker_loop` claims nodes, selects a route
@@ -57,6 +67,11 @@
   minimatch 11.0.31 (npm) / 11.0.27 (pnpm).
 
 ### Fixed
+- **REPL prompt after close no longer throws an unhandled rejection.**
+  `src/cli/interactive.ts` now routes every prompt through `promptIfOpen`,
+  which skips `rl.prompt()` when the readline interface closed between the end
+  of a turn and the next prompt (the flaky error in the offline unit run).
+
 
 - **Helm workflow step name no longer trips the store-claims gate.**
   `.github/workflows/helm.yml` labelled the chart-guard step "multi-replica
