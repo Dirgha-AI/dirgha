@@ -74,6 +74,7 @@ import {
 } from '../subagents/loop-guard.js';
 import { createSystemRuntime, type RunRuntime } from "./runtime.js";
 import { appendAudit } from "../audit/writer.js";
+import { taskTurnNotices } from "../context/tasks.js";
 import {
   RepeatGuard,
   resolveRepeatGuardMode,
@@ -1009,6 +1010,23 @@ export async function runAgentLoop(cfg: AgentLoopConfig): Promise<AgentResult> {
             message: noticeMessage,
           });
         }
+      }
+
+      // Throttled task reminders: open tasks idle for 10 turns, the
+      // verification nudge after 3 completed tasks, and the all-done reset.
+      try {
+        const taskNotices = await taskTurnNotices(turnIndex);
+        if (taskNotices.length > 0) {
+          const taskMessage: Message = { role: "user", content: taskNotices.join("\n") };
+          history.push(taskMessage);
+          persistMessage({
+            type: "message",
+            ts: runtime.iso(),
+            message: taskMessage,
+          });
+        }
+      } catch {
+        /* task reminders must never break the loop */
       }
 
       // Self-healing: if the model has been blacklisted after too many
