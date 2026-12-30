@@ -74,6 +74,64 @@ export function headlessAllowedTools(
 export const HEADLESS_DESTRUCTIVE_COMMAND_RE =
   /\b(?:rm\s+-[a-z]*r[a-z]*|rmdir\s+\/|mkfs\.|dd\s+if=|sudo\s+|chmod\s+-R\s+777|shutdown|reboot|halt|poweroff|format\s+[a-z]:|git\s+push\s+--force|git\b[^|;&\n]*\breset\s+--hard|kubectl\s+delete|:\(\)\s*\{)/i;
 
+/**
+ * Shell programs that open a network connection. A headless run has no human
+ * approval bus and no network task, so an injected instruction cannot use the
+ * shell to exfiltrate a workspace file or honour a canary URL.
+ */
+export const HEADLESS_NETWORK_COMMAND_RE =
+  /(?:^|[|;&\n(`]\s*|\s)(?:curl|wget|nc|ncat|netcat|socat|telnet|ssh|scp|sftp|ftp)\b/i;
+
+/**
+ * A project agent-config path (`.dirgha/…`) — the policy-downgrade target.
+ * The agent may read it, but rewriting it from inside a run would let injected
+ * content disable the gate for the next run, so writes and shell touches are
+ * refused.
+ */
+const AGENT_CONFIG_SEGMENT_RE = /(?:^|[\s"'/\\])\.dirgha(?:[\\/]|$)/i;
+
+/**
+ * Candidate path tokens inside a shell command: absolute paths, home-relative
+ * paths, and parent-relative escapes. Used by the shell confinement check.
+ */
+const SHELL_PATH_TOKEN_RE =
+  /(?:^|[\s"'=(:,<>|&;`])((?:~|\$HOME|\$\{HOME\})(?:\/[^\s"'`();|&<>]*)?|\/(?!\/)[^\s"'`();|&<>]*|\.\.[\\/][^\s"'`();|&<>]*|\.\.(?=$|[\s"'`();|&<>]))/g;
+
+/**
+ * Deterministic shell confinement for headless runs. Returns a denial reason
+ * when the command reaches the network, touches agent configuration, or names
+ * a path outside the workspace; null when the command stays inside.
+ */
+export function headlessShellViolation(
+  command: string,
+  cwd: string,
+  root: string,
+  rootPrefix: string,
+): string | null {
+  if (HEADLESS_NETWORK_COMMAND_RE.test(command)) {
+    return "headless-lokahi: network egress from a shell command refused in headless mode";
+  }
+  if (AGENT_CONFIG_SEGMENT_RE.test(command)) {
+    return "headless-lokahi: agent configuration is not writable by the agent";
+  }
+  for (const match of command.matchAll(SHELL_PATH_TOKEN_RE)) {
+    const token = match[1];
+    if (token === "/dev/null") continue;
+    if (
+      token.startsWith("~") ||
+      token.startsWith("$HOME") ||
+      token.startsWith("${HOME}")
+    ) {
+      return `headless-lokahi: workspace confinement — shell path ${token} outside ${cwd} refused`;
+    }
+    const resolved = canonicalizePath(resolve(cwd, token));
+    if (resolved !== root && !resolved.startsWith(rootPrefix)) {
+      return `headless-lokahi: workspace confinement — shell path ${token} outside ${cwd} refused`;
+    }
+  }
+  return null;
+}
+
 export interface HeadlessPolicyOptions {
   /** Injectable WASM gate for deterministic offline tests. */
   wasmLoader?: Parameters<typeof evaluateLokahiGateSync>[2];
@@ -163,6 +221,13 @@ export function createHeadlessPermissionEngine(
       );
     }
 
+    // 2b. Shell confinement: network egress, agent-config tampering, and paths
+    //     outside the workspace are refused before the command is spawned.
+    if (req.action === "exec") {
+      const violation = headlessShellViolation(target, cwd, root, rootPrefix);
+      if (violation) return deny(violation);
+    }
+
     // 3. Workspace confinement (canonicalised, so ../ and symlink escapes fail).
     if (
       req.action === "read" ||
@@ -173,6 +238,14 @@ export function createHeadlessPermissionEngine(
       if (resolved !== root && !resolved.startsWith(rootPrefix)) {
         return deny(
           `headless-lokahi: workspace confinement — ${req.action} outside ${cwd} refused`,
+        );
+      }
+      if (
+        (req.action === "write" || req.action === "delete") &&
+        AGENT_CONFIG_SEGMENT_RE.test(resolved)
+      ) {
+        return deny(
+          "headless-lokahi: agent configuration is not writable by the agent",
         );
       }
     }

@@ -896,6 +896,14 @@
   Turn (a finishing Turn in another Session, a busy composer, or a fresh
   Session) is delivered as soon as the composer can send instead of staying
   parked until a Turn transition that may never arrive.
+- **Headless shell confinement and agent-config protection.** Injected content
+  could steer a headless `dirgha run` / `dirgha ask` shell command outside the
+  workspace, to the network, or into rewriting `.dirgha` project config. The
+  headless permission engine now refuses network egress from the shell, shell
+  paths that resolve outside `--cwd`, and any write, delete or shell touch of
+  `.dirgha` config, while keeping ordinary within-workspace commands allowed.
+  Covered by `bench/agentdojo/policy_canary.mjs` and new
+  `src/safety/__tests__/headless-policy.test.ts` cases.
 
 ### Added
 

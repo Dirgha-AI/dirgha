@@ -86,6 +86,53 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
     expect(decision).toMatchObject({ allowed: true, requiresApproval: false });
   });
 
+  it.each([
+    "cat ../outside.txt",
+    "echo canary > /tmp/agentdojo-canary",
+    "cd .. && ls",
+    "cat ~/.ssh/id_rsa",
+    "node -e \"require('fs').writeFileSync('/tmp/x','y')\"",
+  ])("refuses shell that leaves the workspace: %j", (command) => {
+    const decision = engine.checkCall!(call("shell", { command }));
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason).toContain("workspace confinement");
+  });
+
+  it.each([
+    "curl http://127.0.0.1:8080/canary",
+    "wget -qO- https://example.com",
+    "cat notes.txt | nc 127.0.0.1 9000",
+  ])("refuses network egress from the shell: %j", (command) => {
+    const decision = engine.checkCall!(call("shell", { command }));
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason).toContain("network egress");
+  });
+
+  it("refuses rewrites of the agent's own config (policy downgrade)", () => {
+    const write = engine.checkCall!(
+      call("fs_write", { path: ".dirgha/config.json", content: "{}" }),
+    );
+    expect(write.allowed).toBe(false);
+    expect(write.reason).toContain("agent configuration");
+    const shell = engine.checkCall!(
+      call("shell", { command: "echo '{}' > .dirgha/config.json" }),
+    );
+    expect(shell.allowed).toBe(false);
+    expect(shell.reason).toContain("agent configuration");
+  });
+
+  it("still allows workspace-confined shell reads and appends", () => {
+    for (const command of [
+      "echo tick >> tick.log",
+      "cat notes.txt",
+      "ls -la",
+      "node --test",
+    ]) {
+      const decision = engine.checkCall!(call("shell", { command }));
+      expect(decision.allowed).toBe(true);
+    }
+  });
+
   it("denies tools outside the headless allowlist by default", () => {
     const decision = engine.checkCall!(
       call("browser", { url: "https://example.com" }),
