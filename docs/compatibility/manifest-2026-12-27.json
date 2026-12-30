@@ -2,8 +2,8 @@
   "schema": "dirgha.compatibility.v1",
   "releasedAt": "2026-12-27",
   "dirgha": {
-    "version": "2.2.9",
-    "tag": "v2.2.9",
+    "version": "2.2.10",
+    "tag": "v2.2.10",
     "lokahiGateWasmSha256": "53abe0b44076918a0ec98c1aaeb22090d074933698cd235b3ee74c060bd0f648",
     "nativeDesktopE2E": "linux-pass",
     "web": "0.1.24"

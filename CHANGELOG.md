@@ -13,6 +13,52 @@
 
 ## [Unreleased]
 
+## [2.2.10] - 2026-12-30
+
+Release train 2.2.10: `@dirgha/code` 2.2.10 on npm (`v2.2.10` tag) and the
+unsigned Dirgha Desktop preview `desktop-preview-v2.2.10`. The root package,
+desktop package, Tauri config and Cargo manifest and lockfile are aligned at
+`2.2.10`.
+
+### Fixed
+
+- **Headless runs report the right stop reason.** A final answer on the last
+  allowed turn is `end_turn` (exit 0); a run cut off with tool calls still
+  pending is `max_turns` (exit 75) (#619).
+- **`shell` resolves a relative `cwd` against the workspace** instead of
+  `process.cwd()`, so `cwd: "."` or `sub` runs inside the workspace (#619).
+- **`search_grep` accepts a file as `path`** instead of failing with
+  `spawn ENOTDIR`; the node fallback scans a single file (#619).
+- **Headless run transcripts persist**, so `dirgha sessions list` shows the
+  messages and `dirgha resume` can continue an interrupted run (#622).
+- **TUI frames diff-render** instead of full-clearing on overflow, which
+  removes the prompt flicker (#626).
+- **Desktop reports an unreachable local service** as a typed connection error
+  (#600) and asks before trusting a folder from the command palette (#613).
+- **Hybrid Ed25519 + ML-DSA receipt signatures both verify** (#625); new
+  receipt roots default to ML-DSA-44 while Ed25519 still verifies (#617).
+- **Control plane**: SIEM delivery and deletion-receipt verification (#596),
+  per-plan quotas (G-08, #437), versioned signing keys and passkey sign-in
+  (#558); CLI `ask` flag validation (#592), machine-readable `models --json`
+  (#593) and a run result document on early JSON failures (#587).
+
+### Added
+
+- **Orchestrator**: durable DAG node import and atomic path-leased claim
+  (P1-01, #582), priority queues, evidence bundles, outbox, timers and signed
+  signals (P1-03, #591), content-addressed artifact storage (P1-04, #610),
+  per-lease sandbox policy and 10 GiB preflight floor (P1-05, #609), Gitea
+  merge car rail (P1-08, #607).
+- **Wave 1**: observe-only auto-review classifier (W1-01), durable steering
+  queue with `/plan` and `/background` (W1-02), cron automations (W1-03),
+  repository codemaps (W1-05), PR routing and review MCP adapter (W1-06),
+  issue-to-PR action (W1-07), work submit plan and status sync (W1-08),
+  desktop needs-attention queue model (W1-09).
+- **Robotics** ROS 2 export checks, 27-DoF ACT contract and 100-step chunks
+  (SANC-491, #578). ML-DSA did:key multicodecs behind the PQC flag (#621),
+  hybrid X25519 + ML-KEM-768 Noise HFS plan and PoC (#623), and the
+  enterprise crypto-agility page (#624).
+
 ### Added
 
 - **Channel: hybrid post-quantum handshake shipped (X25519 + ML-KEM-768, ML-DSA-65

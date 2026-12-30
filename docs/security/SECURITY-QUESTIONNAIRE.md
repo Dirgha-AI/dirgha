@@ -3,7 +3,7 @@
 <!-- evidence: packages/control-plane/test/approval-step-up.test.ts packages/control-plane/test/auth-lockout.test.ts packages/control-plane/test/mfa.test.ts packages/control-plane/test/saml.test.ts scripts/__tests__/release-truth.test.mjs -->
 
 **Scope.** Answers for a pilot or enterprise security reviewer, grounded in
-this public repository at the current release (`CHANGELOG.md` 2.2.9; last
+this public repository at the current release (`CHANGELOG.md` 2.2.10; last
 reviewed 27 December 2026). Every answer names the
 evidence path that proves it and carries one status:
 
@@ -784,7 +784,7 @@ design and acceptance criteria are in `docs/design/store-ha-design.md`.
 claimed. Budgets are measured on named hardware with published raw samples, not
 a universal guarantee. RPO equals the backup interval (up to 24 hours with the
 daily 02:00 backup). RTO is measured by the single-host kill/restore drill
-(`scripts/db-kill-restore-drill.mjs`): on 2026-12-27, a 203.7 MB database
+(`scripts/db-kill-restore-drill.mjs`): on 2026-12-30, a 203.7 MB database
 restored from its backup bundle after `SIGKILL` and host-volume loss reached
 health in a median 1,166 ms (5 runs, 1,111–1,318 ms), losing exactly the 10
 acknowledged writes made after the backup and preserving all 5 before it. That
