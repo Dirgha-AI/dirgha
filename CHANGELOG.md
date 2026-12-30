@@ -449,6 +449,18 @@
 
 ### Fixed
 
+- **Desktop web host reports an unreachable local service as a typed
+  connection error.** `BrowserRuntime.http` let a browser `fetch` rejection
+  (`TypeError: Failed to fetch`, timeout) escape untyped, so a read request
+  during a service outage rejected with a raw `TypeError` and the runtime
+  status carried the browser string. Fetch failures are now wrapped as
+  `CONNECTION_LOST` (`retryable: true`) with an actionable message naming
+  `dirgha web` (a timeout says the service did not answer in time), and
+  `connectionErrorText` maps browser fetch failure strings (`Failed to
+  fetch`, `NetworkError`, `Load failed`, …) to the existing unreachable /
+  local-runtime sentences. Tests: `desktop/src/rpc/browserRuntime.test.ts`,
+  `desktop/src/app/errorText.test.ts`.
+
 - **`dirgha models --json` stays one machine-readable envelope.** `models
   refresh --json` printed the human `fetching N providers…` line on stdout
   before its JSON and returned a raw cache object; `models cache --json` also
