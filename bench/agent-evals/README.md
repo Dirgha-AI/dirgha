@@ -1,26 +1,31 @@
 # Agent eval harness for the CLI verbs
 
 A short, offline two-arm harness that measures whether telling an agent about
-the new Dirgha CLI verbs (`dirgha call --fresh`, `dirgha review`, `dirgha db
-plan`) helps it finish three small tasks with fewer tokens.
+the new Dirgha CLI verbs (`dirgha call --fresh`, `dirgha review <patch>`,
+`dirgha db plan`) helps it finish three small tasks with fewer tokens.
 
 Methodology (adapted from moskito's evals):
 
 - two arms per task: `verbs` (prompt names the verb) and `baseline` (no mention);
-- hidden graders in `graders.py` that only read the `answer.json` the task asks for;
-- graders are validated against known-good and known-bad answers before any run;
+- every trial is seeded with its fixture (`change.patch` in a minimal git repo,
+  `migrations/0001_init.sql`) and gets `DIRGHA_CLI` pointing at the repo CLI;
+- hidden graders in `graders.py` only read the `answer.json` the task asks for;
+- graders are validated against several known-good and known-bad answers before
+  any run;
 - token counts come from `transcript.json` (`{"total_tokens": N}`) in each trial
-  working directory when the agent writes one;
+  working directory when the agent writes one; the summary reports how many
+  trials reported tokens next to the median;
 - `n` trials per cell, reported per arm as pass rate and median tokens.
 
-Run the grader validation (no agent, no network):
+Build the CLI once (`npm run build`) so `DIRGHA_CLI` (`node bin/dirgha.mjs`)
+works. Run the grader validation (no agent, no network):
 
 ```bash
 python3 bench/agent-evals/harness.py --validate-graders
 ```
 
-Run the eval with an agent command template (`{cwd}` and `{prompt}` are
-substituted):
+Run the eval with an agent command template (`{cwd}`, `{prompt}` and `{cli}`
+are substituted):
 
 ```bash
 python3 bench/agent-evals/harness.py \
