@@ -23,9 +23,17 @@ thiserror = { workspace = true }
 #     ring builds C.
 #   * `use-getrandom` — that backend needs `dlltool` on windows-gnu. Entropy comes from
 #     `dirgha-core` through a resolver in `src/noise.rs` instead; snow's own primitives stay.
+# Hybrid post-quantum suite: XXhfs with X25519 + ML-KEM-768 (FIPS 203). `hfs` and
+# `use-ml-kem768` come from the minimal snow fork in vendor/snow (see vendor/snow/FORK.md);
+# the pattern is pinned by NOISE_PATTERN in src/noise.rs.
 snow = { version = "0.10", default-features = false, features = [
     "default-resolver",
+    "hfs",
+    "use-ml-kem768",
     "use-curve25519",
     "use-chacha20poly1305",
     "use-blake2",
 ] }
+
+[dev-dependencies]
+dirgha-relay = { version = "2.0.4", path = "../dirgha-relay" }

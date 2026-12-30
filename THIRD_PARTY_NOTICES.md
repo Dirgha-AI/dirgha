@@ -57,3 +57,7 @@ Dirgha v2 builds upon and interoperates with the following open-source software 
     - **License:** BSD-3-Clause (`https://github.com/kpdecker/jsdiff`)
     - **Usage in Dirgha v2:** Unmodified desktop runtime dependency (`desktop/package.json`) computing expanded diff context for the Changes review surface via `structuredPatch`. Provenance is recorded in `desktop/PROVENANCE.json`; the upstream licence ships in `desktop/node_modules/diff/LICENSE`.
 
+12. **`snow` (`0.10.3`, minimal vendored fork at `vendor/snow`) and RustCrypto `ml-kem` (`0.2.3`)**
+    - **Authors:** Jake McGinty and the snow contributors (`https://github.com/mcginty/snow`, upstream commit `5916408bb44b1039dcaeb40cea08fd56fc0265b7`); RustCrypto Developers (`https://github.com/RustCrypto/KEMs`)
+    - **Licenses:** Apache-2.0 OR MIT (both, with `vendor/snow/LICENSE-APACHE` and `vendor/snow/LICENSE-MIT` shipped in the tree)
+    - **Usage in Dirgha v2:** Modified third-party code. `vendor/snow` adds `KemChoice::MlKem768` (backed by `ml-kem = "=0.2.3"`, FIPS 203) and passes the handshake RNG into `Kem::encapsulate`; exact diff and rebase policy in `vendor/snow/FORK.md`. Used only by `crates/dirgha-channel` for the `Noise_XXhfs_25519+MlKem768_ChaChaPoly_BLAKE2s` suite.

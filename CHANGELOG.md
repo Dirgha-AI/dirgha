@@ -4,6 +4,22 @@
 
 ### Added
 
+- **Channel: hybrid post-quantum handshake shipped (X25519 + ML-KEM-768, ML-DSA-65
+  authentication).** `dirgha-channel` now speaks one compiled-in suite,
+  `Noise_XXhfs_25519+MlKem768_ChaChaPoly_BLAKE2s`, backed by a minimal vendored snow fork
+  (`vendor/snow`, `KemChoice::MlKem768` over RustCrypto `ml-kem =0.2.3`, both shared
+  secrets mixed into the chaining key through snow's own `mix_key`; fork diff and rebase
+  policy in `vendor/snow/FORK.md`). The static channel key is now hybrid (X25519 +
+  ML-DSA-65): after the handshake each side proves its ML-DSA-65 key over the handshake
+  transcript inside the Noise transport, and the fingerprint covers both public keys.
+  The relay preamble moves `DIRGHA-RELAY/1` → `DIRGHA-RELAY/2` with no classical
+  fallback; a classical-only peer or key file is refused. Wire sizes measured: msg1
+  1216 B, msg2 1200 B, msg3 64 B, auth 5277 B each way. Docs:
+  `docs/host-transport.md`, `docs/PQC-HYBRID-KEM-PLAN.md` §7,
+  `docs/security/CRYPTO-AGILITY.md`. Tests: `cargo test -p dirgha-channel -p dirgha-hostd
+  -p dirgha-relay` (incl. `crates/dirgha-channel/tests/hybrid.rs`: 9 passed) and the snow
+  fork unit tests (21 passed, incl. ACVP FIPS 203 ML-KEM-768 keyGen KAT).
+
 - **Docs: enterprise crypto-agility page (algorithm ids, rotation, PQC timeline).**
   `docs/security/CRYPTO-AGILITY.md` documents every `alg` identifier in use
   (`ed25519`, `ml-dsa-44`, `ml-dsa-65`, `hybrid-ed25519-ml-dsa-44/-65`, the ML-DSA

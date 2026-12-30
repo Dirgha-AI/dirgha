@@ -23,7 +23,7 @@ a legacy object that predates the field and verifies as Ed25519 under its origin
 | `ml-dsa-65` | ML-DSA-65 (FIPS 204) | Same surfaces; higher security category | Implemented; selectable |
 | `hybrid-ed25519-ml-dsa-44` / `-65` | Ed25519 **and** ML-DSA over the same `entry_hash` | Host receipts (`Receipt::seal_hybrid`, optional `pq_pubkey_hex` / `pq_sig_hex`) | Implemented. **Both** signatures must verify (`verify_hybrid_with_keys`); the single-algorithm verifier refuses a hybrid receipt |
 | `0x1211` / `0x1212` (`did:key`) | ML-DSA-44 / ML-DSA-65 multicodecs | `src/identity/did-key.ts` | Opt-in behind `DIRGHA_IDENTITY_PQC=1`; off by default, fails closed with `pqc_disabled` |
-| Noise `XX` / `XXhfs` suite | X25519 (planned hybrid X25519 + ML-KEM-768) | `dirgha-channel` host↔orchestrator transport | Classical X25519 today. Hybrid KEM is **planned, not shipped** (`docs/PQC-KEM-ASSESSMENT.md`, `docs/PQC-HYBRID-KEM-PLAN.md`) |
+| Noise `XXhfs` suite | `Noise_XXhfs_25519+MlKem768_ChaChaPoly_BLAKE2s` (hybrid X25519 + ML-KEM-768; ML-DSA-65 static-key authentication leg) | `dirgha-channel` host↔orchestrator transport | Implemented, single compiled-in suite, fail-closed (`crates/dirgha-channel/src/noise.rs`; `docs/PQC-HYBRID-KEM-PLAN.md` §7). Relay preamble `DIRGHA-RELAY/2`; no classical fallback |
 
 Key and signature sizes (FIPS 204, hex-encoded in receipts):
 
@@ -61,9 +61,11 @@ Algorithm migration is a key-rotation operation, not a format break.
 - **Hybrid transition window** — sealing with `Receipt::seal_hybrid` lets a receipt carry
   both signatures while an enterprise migrates its verifiers and trust anchors. Because
   both signatures are mandatory, a hybrid receipt cannot downgrade to either one.
-- **Channel static keys** — fingerprints, `paired.json`, `host-pins.json` and
-  revocations are unchanged by the planned hybrid KEM (only the ephemeral key exchange
-  inside Noise `XX` changes); no trust-file migration is expected.
+- **Channel static keys** — a channel key is now hybrid: X25519 for the Noise handshake
+  plus an ML-DSA-65 key whose signature over the handshake transcript authenticates the
+  peer. The fingerprint covers both public keys. This was a hard cutover
+  (`DIRGHA-RELAY/2`): a classical-only key file is refused, so existing hosts issue a new
+  channel key and re-pair out of band.
 
 ## 3. Post-quantum timeline
 
@@ -112,12 +114,15 @@ to coordinate.
 - ML-DSA `did:key` encoding/decoding behind `DIRGHA_IDENTITY_PQC=1`.
 - Ed25519 identity keys remain the default; signing via `node:crypto` has no ML-DSA
   backend in the Node version this repository targets (22.x) yet.
+- The host↔orchestrator channel runs the hybrid suite `Noise_XXhfs_25519+MlKem768_ChaChaPoly_BLAKE2s`
+  (X25519 + ML-KEM-768 key exchange) with ML-DSA-65 authentication on the static channel
+  keys, behind one compiled-in suite name and the `DIRGHA-RELAY/2` preamble
+  (`docs/PQC-HYBRID-KEM-PLAN.md` §7). The minimal `snow` fork that carries the ML-KEM-768
+  choice is re-checked against upstream on 2027-03-31 (`vendor/snow/FORK.md`).
 
 **Next:**
 
-- Decide the hybrid KEM path for the host↔orchestrator channel (X25519 + ML-KEM-768
-  inside Noise `XXhfs`): wait for upstream snow or carry a minimal fork; review date
-  2027-03-31 (`docs/PQC-HYBRID-KEM-PLAN.md` §3).
+- Replace the vendored `snow` fork with an upstream ML-KEM `KemChoice` when it lands.
 - Wire ML-DSA signing for identity documents once a vetted ML-DSA backend is available
   to Node (or delegate to the Rust core) and promote it to the default for new keys.
 - Encrypted cluster transport, then hybrid KEM on it (`docs/PQC-KEM-ASSESSMENT.md` §6).
@@ -129,11 +134,11 @@ to coordinate.
 
 ## 5. What this page does not claim
 
-- Hybrid KEM (when shipped) gives **post-quantum confidentiality** for the channel;
-  channel **authentication** remains classical X25519 until a separate PQ/hybrid
-  authentication phase lands. A "post-quantum channel" claim must not be made before
-  both phases exist.
-- No algorithm here has had a third-party cryptographic audit.
+- The channel claim is "hybrid post-quantum key exchange (X25519 + ML-KEM-768) and
+  hybrid authentication (X25519 + ML-DSA-65)", not "post-quantum-only": an attacker
+  must break both halves of each hybrid, and there is no classical fallback.
+- No algorithm here has had a third-party cryptographic audit, including the `ml-kem`
+  and `fips204` paths the channel uses.
 - The industry-level timeline dates are NIST/NSA/US federal statements, recorded for
   planning; they are not a certification that Dirgha meets any given agency deadline.
 - SLH-DSA (FIPS 205) is not implemented; only ML-DSA and Ed25519 are.

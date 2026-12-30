@@ -47,7 +47,7 @@ impl Captured {
 fn connect(relay: &Captured, role: &str) -> TcpStream {
     let stream = TcpStream::connect(relay.relay.addr).unwrap();
     let mut writer = stream.try_clone().unwrap();
-    writer.write_all(format!("DIRGHA-RELAY/1 {SLOT} {role}\n").as_bytes()).unwrap();
+    writer.write_all(format!("DIRGHA-RELAY/2 {SLOT} {role}\n").as_bytes()).unwrap();
     writer.flush().unwrap();
     stream
 }
@@ -102,6 +102,28 @@ fn relay_refuses_a_connection_without_a_valid_preamble() {
 
     // A refused peer gets the line and then the socket goes away; on Windows that surfaces as a
     // reset rather than a clean EOF, so read until either.
+    let mut reply = Vec::new();
+    let mut buffer = [0u8; 64];
+    loop {
+        match stream.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => reply.extend_from_slice(&buffer[..read]),
+        }
+    }
+    let reply = String::from_utf8_lossy(&reply).to_string();
+    assert!(reply.contains("REFUSED"), "{reply}");
+    relay.wait_for("refused");
+    assert_eq!(relay.relay.stats().refused, 1);
+}
+
+#[test]
+fn relay_refuses_the_classical_version_one_preamble() {
+    assert_eq!(dirgha_relay::RELAY_PREAMBLE, "DIRGHA-RELAY/2");
+    let relay = start();
+    let mut stream = TcpStream::connect(relay.relay.addr).unwrap();
+    stream.write_all(format!("DIRGHA-RELAY/1 {SLOT} host\n").as_bytes()).unwrap();
+    stream.flush().unwrap();
+
     let mut reply = Vec::new();
     let mut buffer = [0u8; 64];
     loop {

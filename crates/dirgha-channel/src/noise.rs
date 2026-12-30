@@ -1,5 +1,6 @@
 use crate::{Frame, FrameKind, MAX_FRAME_BYTES};
 use serde_json::json;
+use dirgha_core::{MlDsaSigningKey, SignatureAlg};
 use snow::params::{CipherChoice, DHChoice, HashChoice, NoiseParams};
 use snow::resolvers::{BoxedCryptoResolver, CryptoResolver, DefaultResolver, FallbackResolver};
 use snow::types::{Cipher, Dh, Hash, Random};
@@ -7,8 +8,23 @@ use snow::{Builder, HandshakeState, TransportState};
 use std::io::{Read, Write};
 use thiserror::Error;
 
-/// The one handshake suite this channel speaks.
-pub const NOISE_PATTERN: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
+/// The one handshake suite this channel speaks: Noise `XXhfs` with the hybrid X25519 +
+/// ML-KEM-768 key exchange (FIPS 203) over ChaChaPoly/BLAKE2s. One compiled-in suite, no
+/// fallback: a peer speaking the old classical suite is refused at the handshake.
+pub const NOISE_PATTERN: &str = "Noise_XXhfs_25519+MlKem768_ChaChaPoly_BLAKE2s";
+/// ML-DSA parameter set for the channel's post-quantum static-key authentication.
+pub const CHANNEL_PQ_ALG: SignatureAlg = SignatureAlg::MlDsa65;
+/// Encoded ML-DSA-65 public-key length (FIPS 204 pkEncode).
+pub const CHANNEL_PQ_PUBLIC_KEY_LEN: usize = dirgha_core::ML_DSA_65_PUBLIC_KEY_LEN;
+/// Encoded ML-DSA-65 signature length (FIPS 204 sigEncode).
+pub const CHANNEL_PQ_SIGNATURE_LEN: usize = dirgha_core::ML_DSA_65_SIGNATURE_LEN;
+/// Domain label hashed into the channel identity fingerprint, so a fingerprint can never be
+/// confused with a bare X25519 key hash.
+const CHANNEL_IDENTITY_LABEL: &[u8] = b"dirgha.channel-identity/x25519+ml-dsa-65/v1";
+/// Domain label signed by each side's post-quantum authentication message.
+const CHANNEL_AUTH_LABEL: &[u8] = b"dirgha.channel-auth/x25519+ml-dsa-65/v1";
+const AUTH_ROLE_INITIATOR: &[u8] = b"initiator";
+const AUTH_ROLE_RESPONDER: &[u8] = b"responder";
 /// A single Noise message, and therefore the most plaintext one chunk can carry.
 const MAX_NOISE_MESSAGE: usize = 65_535;
 /// Chunk size: `MAX_NOISE_MESSAGE` minus the two-byte chunk header and the 16-byte tag.
@@ -26,6 +42,8 @@ pub enum ChannelError {
     Handshake(String),
     #[error("NOISE_TRANSPORT: {0}")]
     Transport(String),
+    #[error("NOISE_AUTH: {0}")]
+    Authentication(String),
     #[error("FRAME_INVALID: {0}")]
     Frame(String),
     #[error("PAIRING_REQUIRED: no pairing record names this orchestrator (observed fingerprint {observed})")]
@@ -48,25 +66,61 @@ pub fn fingerprint_of(public_key: &[u8]) -> String {
     format!("{}-{}-{}-{}", &head[0..8], &head[8..16], &head[16..24], &head[24..32])
 }
 
-/// The channel's static X25519 keypair. Not K1 and not K2: this key authenticates the transport.
+/// Fingerprint of a hybrid channel identity: BLAKE3 over a domain label followed by the
+/// X25519 static public key and the ML-DSA-65 static public key. Both halves are covered, so a
+/// paired fingerprint pins the classical and the post-quantum key together.
+pub fn fingerprint_of_hybrid(x25519_public: &[u8], pq_public: &[u8]) -> String {
+    let mut material =
+        Vec::with_capacity(CHANNEL_IDENTITY_LABEL.len() + x25519_public.len() + pq_public.len());
+    material.extend_from_slice(CHANNEL_IDENTITY_LABEL);
+    material.extend_from_slice(x25519_public);
+    material.extend_from_slice(pq_public);
+    fingerprint_of(&material)
+}
+
+/// The channel's static hybrid identity: an X25519 keypair for the Noise handshake plus an
+/// ML-DSA-65 keypair whose signature over the handshake transcript is the post-quantum
+/// authentication leg. Not K1 and not K2: this key authenticates the transport.
 #[derive(Clone)]
 pub struct ChannelKey {
     private: Vec<u8>,
     public: Vec<u8>,
+    pq_seed: [u8; 32],
+    pq_public: Vec<u8>,
 }
 
 impl ChannelKey {
     pub fn generate() -> Result<Self, ChannelError> {
         let builder = Builder::with_resolver(params()?, resolver());
         let keypair = builder.generate_keypair().map_err(|e| ChannelError::Config(e.to_string()))?;
-        Ok(Self { private: keypair.private, public: keypair.public })
+        let mut pq_seed = [0u8; 32];
+        dirgha_core::fill_os_random_bytes(&mut pq_seed)
+            .map_err(|e| ChannelError::Config(format!("OS randomness unavailable: {e}")))?;
+        let pq_public = pq_signing_key(&pq_seed)?.public_key_bytes().to_vec();
+        Self::from_parts(keypair.private, keypair.public, &pq_seed, pq_public)
     }
 
-    pub fn from_parts(private: Vec<u8>, public: Vec<u8>) -> Result<Self, ChannelError> {
+    fn from_parts(
+        private: Vec<u8>,
+        public: Vec<u8>,
+        pq_seed: &[u8; 32],
+        pq_public: Vec<u8>,
+    ) -> Result<Self, ChannelError> {
         if private.len() != 32 || public.len() != 32 {
             return Err(ChannelError::Config("channel key halves must be 32 bytes".to_string()));
         }
-        Ok(Self { private, public })
+        if pq_public.len() != CHANNEL_PQ_PUBLIC_KEY_LEN {
+            return Err(ChannelError::Config(format!(
+                "channel ML-DSA public key must be {CHANNEL_PQ_PUBLIC_KEY_LEN} bytes"
+            )));
+        }
+        let derived = pq_signing_key(pq_seed)?.public_key_bytes().to_vec();
+        if derived != pq_public {
+            return Err(ChannelError::Config(
+                "channel ML-DSA public key does not match its seed".to_string(),
+            ));
+        }
+        Ok(Self { private, public, pq_seed: *pq_seed, pq_public })
     }
 
     pub fn public(&self) -> &[u8] {
@@ -77,31 +131,51 @@ impl ChannelKey {
         &self.private
     }
 
-    pub fn fingerprint(&self) -> String {
-        fingerprint_of(&self.public)
+    /// The ML-DSA-65 public key half of the channel identity.
+    pub fn pq_public(&self) -> &[u8] {
+        &self.pq_public
     }
 
-    /// Persisted as hex halves so the host can print its fingerprint while it is at rest.
+    pub fn fingerprint(&self) -> String {
+        fingerprint_of_hybrid(&self.public, &self.pq_public)
+    }
+
+    /// Persisted as hex fields so the host can print its fingerprint while it is at rest.
     pub fn to_json(&self) -> String {
-        json!({ "private": hex::encode(&self.private), "public": hex::encode(&self.public) }).to_string()
+        json!({
+            "private": hex::encode(&self.private),
+            "public": hex::encode(&self.public),
+            "pq_seed": hex::encode(self.pq_seed),
+            "pq_public": hex::encode(&self.pq_public),
+        })
+        .to_string()
     }
 
     pub fn from_json(raw: &str) -> Result<Self, ChannelError> {
         let value: serde_json::Value = serde_json::from_str(raw).map_err(|e| ChannelError::Config(e.to_string()))?;
         let field = |name: &str| -> Result<Vec<u8>, ChannelError> {
-            let text = value
-                .get(name)
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| ChannelError::Config(format!("channel key is missing '{name}'")))?;
+            let text = value.get(name).and_then(|v| v.as_str()).ok_or_else(|| {
+                ChannelError::Config(format!(
+                    "channel key is missing '{name}' (classical-only keys are refused: issue a hybrid key)"
+                ))
+            })?;
             hex::decode(text).map_err(|e| ChannelError::Config(e.to_string()))
         };
-        Self::from_parts(field("private")?, field("public")?)
+        let pq_seed: [u8; 32] = field("pq_seed")?
+            .try_into()
+            .map_err(|_| ChannelError::Config("channel pq_seed must be 32 bytes".to_string()))?;
+        Self::from_parts(field("private")?, field("public")?, &pq_seed, field("pq_public")?)
     }
+}
+
+fn pq_signing_key(seed: &[u8; 32]) -> Result<MlDsaSigningKey, ChannelError> {
+    MlDsaSigningKey::from_seed(CHANNEL_PQ_ALG, seed).map_err(|e| ChannelError::Config(e.to_string()))
 }
 
 /// The host half of the handshake. The host dials, so it speaks first.
 pub struct HostHandshake {
     state: HandshakeState,
+    key: ChannelKey,
 }
 
 impl HostHandshake {
@@ -110,10 +184,11 @@ impl HostHandshake {
             .local_private_key(key.private())
             .map_err(handshake_err)?;
         let state = builder.build_initiator().map_err(handshake_err)?;
-        Ok(Self { state })
+        Ok(Self { state, key: key.clone() })
     }
 
-    /// Run `XX` over an already connected stream and hand back the established channel.
+    /// Run `XXhfs` over an already connected stream, then the ML-DSA authentication leg, and
+    /// hand back the established channel.
     pub fn perform<S: Read + Write>(mut self, mut io: S) -> Result<Channel<S>, ChannelError> {
         let mut buf = vec![0u8; MAX_NOISE_MESSAGE];
         let len = self.state.write_message(&[], &mut buf).map_err(handshake_err)?;
@@ -128,20 +203,31 @@ impl HostHandshake {
         self.finish(io)
     }
 
-    fn finish<S: Read + Write>(self, io: S) -> Result<Channel<S>, ChannelError> {
+    fn finish<S: Read + Write>(self, mut io: S) -> Result<Channel<S>, ChannelError> {
         let peer = self
             .state
             .get_remote_static()
             .ok_or_else(|| ChannelError::Handshake("handshake finished without a peer static key".to_string()))?
             .to_vec();
-        let transport = self.state.into_transport_mode().map_err(handshake_err)?;
-        Ok(Channel::new(io, transport, peer))
+        let handshake_hash = self.state.get_handshake_hash().to_vec();
+        let mut transport = self.state.into_transport_mode().map_err(handshake_err)?;
+        let peer_pq_public = exchange_auth(
+            &mut io,
+            &mut transport,
+            true,
+            &handshake_hash,
+            self.key.public(),
+            &peer,
+            &self.key,
+        )?;
+        Ok(Channel::new(io, transport, peer, peer_pq_public))
     }
 }
 
 /// The orchestrator half of the handshake.
 pub struct OrchestratorHandshake {
     state: HandshakeState,
+    key: ChannelKey,
 }
 
 impl OrchestratorHandshake {
@@ -150,7 +236,7 @@ impl OrchestratorHandshake {
             .local_private_key(key.private())
             .map_err(handshake_err)?;
         let state = builder.build_responder().map_err(handshake_err)?;
-        Ok(Self { state })
+        Ok(Self { state, key: key.clone() })
     }
 
     pub fn perform<S: Read + Write>(mut self, mut io: S) -> Result<Channel<S>, ChannelError> {
@@ -170,9 +256,124 @@ impl OrchestratorHandshake {
             .get_remote_static()
             .ok_or_else(|| ChannelError::Handshake("handshake finished without a peer static key".to_string()))?
             .to_vec();
-        let transport = self.state.into_transport_mode().map_err(handshake_err)?;
-        Ok(Channel::new(io, transport, peer))
+        let handshake_hash = self.state.get_handshake_hash().to_vec();
+        let mut transport = self.state.into_transport_mode().map_err(handshake_err)?;
+        let peer_pq_public = exchange_auth(
+            &mut io,
+            &mut transport,
+            false,
+            &handshake_hash,
+            &peer,
+            self.key.public(),
+            &self.key,
+        )?;
+        Ok(Channel::new(io, transport, peer, peer_pq_public))
     }
+}
+
+/// The post-quantum authentication leg run inside the Noise transport, right after the hybrid
+/// handshake and before any frame is accepted.
+///
+/// Each side sends its ML-DSA-65 public key and a signature over a transcript that binds the
+/// Noise handshake hash (which covers both X25519 static keys, both ephemerals and the ML-KEM
+/// elements), both X25519 static keys, the signer's ML-DSA key and a role tag. A party without
+/// the static ML-DSA key cannot complete the leg, and a spliced handshake has different hashes
+/// on the two halves, so signatures never verify across a man in the middle.
+fn exchange_auth<S: Read + Write>(
+    io: &mut S,
+    transport: &mut TransportState,
+    is_initiator: bool,
+    handshake_hash: &[u8],
+    initiator_static: &[u8],
+    responder_static: &[u8],
+    local: &ChannelKey,
+) -> Result<Vec<u8>, ChannelError> {
+    let local_role = if is_initiator { AUTH_ROLE_INITIATOR } else { AUTH_ROLE_RESPONDER };
+    let peer_role = if is_initiator { AUTH_ROLE_RESPONDER } else { AUTH_ROLE_INITIATOR };
+
+    let signing = pq_signing_key(&local.pq_seed)?;
+    let transcript = auth_transcript(
+        local_role,
+        handshake_hash,
+        initiator_static,
+        responder_static,
+        signing.public_key_bytes(),
+    );
+    let signature = signing
+        .sign(&transcript)
+        .map_err(|e| ChannelError::Authentication(format!("ML-DSA signing failed: {e}")))?;
+    let mut own_message = Vec::with_capacity(CHANNEL_PQ_PUBLIC_KEY_LEN + CHANNEL_PQ_SIGNATURE_LEN);
+    own_message.extend_from_slice(signing.public_key_bytes());
+    own_message.extend_from_slice(&signature);
+
+    let send = |io: &mut S, transport: &mut TransportState| -> Result<(), ChannelError> {
+        let mut buf = vec![0u8; MAX_NOISE_MESSAGE];
+        let len = transport.write_message(&own_message, &mut buf).map_err(transport_err)?;
+        write_message(io, &buf[..len])
+    };
+    let receive = |io: &mut S, transport: &mut TransportState| -> Result<Vec<u8>, ChannelError> {
+        let ciphertext = read_message(io)?;
+        let mut plain = vec![0u8; MAX_NOISE_MESSAGE];
+        let len = transport.read_message(&ciphertext, &mut plain).map_err(transport_err)?;
+        plain.truncate(len);
+        Ok(plain)
+    };
+
+    let peer_message = if is_initiator {
+        send(io, transport)?;
+        receive(io, transport)?
+    } else {
+        let message = receive(io, transport)?;
+        send(io, transport)?;
+        message
+    };
+
+    if peer_message.len() != CHANNEL_PQ_PUBLIC_KEY_LEN + CHANNEL_PQ_SIGNATURE_LEN {
+        return Err(ChannelError::Authentication(format!(
+            "authentication message is {} bytes, expected {} (ML-DSA-65 key + signature)",
+            peer_message.len(),
+            CHANNEL_PQ_PUBLIC_KEY_LEN + CHANNEL_PQ_SIGNATURE_LEN
+        )));
+    }
+    let (peer_pq_public, peer_signature) = peer_message.split_at(CHANNEL_PQ_PUBLIC_KEY_LEN);
+    let peer_transcript = auth_transcript(
+        peer_role,
+        handshake_hash,
+        initiator_static,
+        responder_static,
+        peer_pq_public,
+    );
+    if !dirgha_core::verify_ml_dsa_signature(
+        CHANNEL_PQ_ALG,
+        peer_pq_public,
+        &peer_transcript,
+        peer_signature,
+        b"",
+    ) {
+        return Err(ChannelError::Authentication(
+            "peer ML-DSA-65 signature over the handshake transcript did not verify".to_string(),
+        ));
+    }
+    Ok(peer_pq_public.to_vec())
+}
+
+fn auth_transcript(
+    role: &[u8],
+    handshake_hash: &[u8],
+    initiator_static: &[u8],
+    responder_static: &[u8],
+    signer_pq_public: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(CHANNEL_AUTH_LABEL);
+    out.push(0);
+    out.extend_from_slice(role);
+    out.push(0);
+    out.extend_from_slice(handshake_hash);
+    out.extend_from_slice(initiator_static);
+    out.extend_from_slice(responder_static);
+    out.extend_from_slice(signer_pq_public);
+    out
 }
 
 /// An established channel: everything sent through it is a Noise transport message.
@@ -180,6 +381,7 @@ pub struct Channel<S: Read + Write> {
     io: S,
     transport: TransportState,
     peer_static: Vec<u8>,
+    peer_pq_public: Vec<u8>,
     peer_fingerprint: String,
     /// Ciphertext read from the socket but not yet consumed as a message. Kept so a read that
     /// times out mid-message resumes exactly where it stopped instead of losing framing.
@@ -195,9 +397,9 @@ struct PendingFrame {
 }
 
 impl<S: Read + Write> Channel<S> {
-    fn new(io: S, transport: TransportState, peer_static: Vec<u8>) -> Self {
-        let peer_fingerprint = fingerprint_of(&peer_static);
-        Self { io, transport, peer_static, peer_fingerprint, rx: Vec::new(), pending: None }
+    fn new(io: S, transport: TransportState, peer_static: Vec<u8>, peer_pq_public: Vec<u8>) -> Self {
+        let peer_fingerprint = fingerprint_of_hybrid(&peer_static, &peer_pq_public);
+        Self { io, transport, peer_static, peer_pq_public, peer_fingerprint, rx: Vec::new(), pending: None }
     }
 
     pub fn peer_fingerprint(&self) -> &str {
@@ -206,6 +408,11 @@ impl<S: Read + Write> Channel<S> {
 
     pub fn peer_static(&self) -> &[u8] {
         &self.peer_static
+    }
+
+    /// The peer's ML-DSA-65 public key, proven by the authentication leg.
+    pub fn peer_pq_public(&self) -> &[u8] {
+        &self.peer_pq_public
     }
 
     /// The socket, for the two things a caller must set itself: a read timeout, and nothing else.
@@ -431,7 +638,8 @@ mod tests {
         let fingerprint = key.fingerprint();
         assert_eq!(fingerprint.len(), 35, "{fingerprint}");
         assert_eq!(fingerprint.matches('-').count(), 3);
-        assert_eq!(fingerprint, fingerprint_of(key.public()));
+        assert_eq!(fingerprint, fingerprint_of_hybrid(key.public(), key.pq_public()));
+        assert_eq!(key.pq_public().len(), CHANNEL_PQ_PUBLIC_KEY_LEN);
         assert_ne!(fingerprint, ChannelKey::generate().unwrap().fingerprint());
     }
 
