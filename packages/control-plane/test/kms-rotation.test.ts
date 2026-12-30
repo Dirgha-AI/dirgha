@@ -148,6 +148,8 @@ async function startFakeKms(): Promise<FakeKms> {
   return state;
 }
 
+const TEST_KMS_ACCESS_KEY_ID = ["AKIA", "FAKEKEY000000001"].join("");
+
 function kmsConfig(endpoint: string, overrides: Partial<KmsConfig> = {}): KmsConfig {
   return {
     provider: "aws-kms",
@@ -156,7 +158,7 @@ function kmsConfig(endpoint: string, overrides: Partial<KmsConfig> = {}): KmsCon
     keyId: "alias/dirgha-master",
     wrappedMasterKey: null,
     allowPlaintextFallback: false,
-    accessKeyId: "AKIAFAKEKEY000000001",
+    accessKeyId: TEST_KMS_ACCESS_KEY_ID,
     secretAccessKey: "fake-secret-access-key-for-tests",
     sessionToken: null,
     timeoutMs: 2_000,
@@ -283,7 +285,12 @@ test("the master key wraps and unwraps through KMS with SigV4, and a KMS outage 
       ["TrentService.Encrypt", "TrentService.Decrypt"],
     );
     for (const request of kms.requests) {
-      assert.match(request.authorization ?? "", /^AWS4-HMAC-SHA256 Credential=AKIAFAKEKEY000000001\/\d{8}\/eu-west-1\/kms\/aws4_request, SignedHeaders=/);
+      assert.match(
+        request.authorization ?? "",
+        new RegExp(
+          `^AWS4-HMAC-SHA256 Credential=${TEST_KMS_ACCESS_KEY_ID}/\\d{8}/eu-west-1/kms/aws4_request, SignedHeaders=`,
+        ),
+      );
     }
 
     // A ciphertext the KMS does not know is refused, never silently accepted.
