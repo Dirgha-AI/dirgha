@@ -173,9 +173,11 @@
   host-bound subtasks keep the `DIRGHA_FLEET_HOST_POLICY` environment client.
   A stopped box is terminal (`lost`) and its lease is released to `failed`,
   never re-queued; one stopped box does not abort the launch — it is skipped at
-  preflight and its worker goes `lost` without a claim. A remote host whose
-  transport cannot measure its disk is refused rather than admitted on the
-  coordinator's stats. The remote dispatch honours `--timeout-ms`.
+  preflight, its DAG node moves to terminal `failed` (`dag node fail`) and its
+  worker goes `lost` without a claim. A remote host whose transport cannot
+  measure its disk is refused rather than admitted on the coordinator's stats,
+  and a failed `df` on a reachable box is a measurement error (`HOST-MEASURE-FAILED`),
+  not a lost host. The remote dispatch honours `--timeout-ms`.
 
 - **`dirgha fleet launch` is scheduled by the Task DAG; `fleet status` reads DAG state.**
   Passing `--dag-state-dir <dir>` (or `DIRGHA_DAG_STATE_DIR`) makes a fleet

@@ -69,6 +69,17 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
+/** The box answered, but its free disk could not be measured; never treated as unreachable. */
+export class HostMeasurementError extends Error {
+  readonly code = "HOST-MEASURE-FAILED";
+  constructor(readonly hostId: string, detail: string) {
+    super(`HOST-MEASURE-FAILED: host '${hostId}' disk measurement failed: ${detail}`);
+    this.name = "HostMeasurementError";
+  }
+}
+
+export const MEASURE_TIMEOUT_MS = 30_000;
+
 export class InstaboxHostClient implements HostDispatchClient {
   private readonly exec: InstaboxExec;
 
@@ -89,6 +100,9 @@ export class InstaboxHostClient implements HostDispatchClient {
     timeoutMs?: number,
     signal?: AbortSignal,
   ): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
+    if (!this.options.hosts.includes(grant.hostId)) {
+      throw new HostDeniedError(grant.hostId);
+    }
     const argv = ["exec", grant.hostId, "--", "bash", "-lc", command];
     const result = await this.exec(argv, timeoutMs, signal);
     if (result.code !== 0 && UNREACHABLE.test(result.stderr)) {
@@ -103,11 +117,12 @@ export class InstaboxHostClient implements HostDispatchClient {
     const result = await this.dispatch(
       grant,
       `df -B1 --output=avail ${shellQuote(path)}`,
+      MEASURE_TIMEOUT_MS,
     );
     const lines = result.stdout.trim().split("\n").filter((line) => line.trim() !== "");
     const free = Number(lines[lines.length - 1]?.trim());
     if (result.exitCode !== 0 || !Number.isFinite(free) || free < 0) {
-      throw new HostUnreachableError(hostId, `could not measure free space on ${path}: ${result.stderr.trim().slice(0, 120)}`);
+      throw new HostMeasurementError(hostId, `df on ${path} exited ${String(result.exitCode)}: ${result.stderr.trim().slice(0, 120)}`);
     }
     return free;
   }
