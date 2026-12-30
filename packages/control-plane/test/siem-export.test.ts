@@ -24,6 +24,7 @@ import {
 } from "../src/lib/crypto.ts";
 import { DEFAULT_SIEM_RUNTIME, loadSiemConfig, type SiemRuntimeConfig } from "../src/siem/config.ts";
 import { flushWorkspaceSiem, sendSiemTestEvent, startSiemScheduler } from "../src/siem/exporter.ts";
+import { deliverBatch } from "../src/siem/sinks.ts";
 import {
   assertSiemDestinationAllowed,
   classifyAddress,
@@ -60,7 +61,8 @@ interface ReceivedRequest {
 interface WebhookReceiver {
   url: string;
   requests: ReceivedRequest[];
-  mode: "ok" | "fail500" | "fail400";
+  mode: "ok" | "fail500" | "fail400" | "redirect";
+  redirectTo: string | null;
   close(): Promise<void>;
 }
 
@@ -69,11 +71,17 @@ async function startWebhookReceiver(): Promise<WebhookReceiver> {
   const receiver = {
     requests,
     mode: "ok" as WebhookReceiver["mode"],
+    redirectTo: null as string | null,
   } as WebhookReceiver;
   const server: Server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
     requests.push({ headers: req.headers, body: Buffer.concat(chunks).toString("utf8") });
+    if (receiver.mode === "redirect") {
+      res.writeHead(307, { location: receiver.redirectTo ?? "http://169.254.169.254/latest/meta-data" });
+      res.end();
+      return;
+    }
     if (receiver.mode === "fail500") {
       res.writeHead(503, { "content-type": "text/plain" });
       res.end("unavailable");
@@ -135,6 +143,18 @@ async function startUdpSyslogReceiver(): Promise<UdpSyslogReceiver> {
   const messages: string[] = [];
   const socket = createSocket("udp4");
   await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", () => resolve()));
+  socket.on("message", (message) => messages.push(message.toString("utf8")));
+  return {
+    port: socket.address().port,
+    messages,
+    close: () => new Promise<void>((resolve) => socket.close(() => resolve())),
+  };
+}
+
+async function startUdp6SyslogReceiver(): Promise<UdpSyslogReceiver> {
+  const messages: string[] = [];
+  const socket = createSocket("udp6");
+  await new Promise<void>((resolve) => socket.bind(0, "::1", () => resolve()));
   socket.on("message", (message) => messages.push(message.toString("utf8")));
   return {
     port: socket.address().port,
@@ -1255,4 +1275,184 @@ test("a flush whose destination resolves to metadata holds the checkpoint and ne
   } finally {
     await server.close();
   }
+});
+
+test("webhook redirects are never followed; the batch is dead-lettered instead", async () => {
+  const server = await startTestServer({ siem: SIEM_CONFIG });
+  const redirector = await startWebhookReceiver();
+  const target = await startWebhookReceiver();
+  try {
+    const { session, workspaceId } = await fixture(server, "siem-redirect@example.test");
+    redirector.mode = "redirect";
+    redirector.redirectTo = target.url;
+    await configureWebhook(server, session, workspaceId, { url: redirector.url, secret: "s3cret" });
+    await createApproval(server, session, workspaceId, "deploy", { path: "/srv" });
+    const flushed = await api<{
+      flush: { delivered: number; deadLettered: number; failed: boolean; error: string | null; pending: number };
+    }>(server.baseUrl, "POST", `/api/v1/workspaces/${workspaceId}/siem/flush`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+    });
+    assert.equal(flushed.status, 200, JSON.stringify(flushed.body));
+    assert.equal(flushed.body.flush.delivered, 0);
+    assert.equal(flushed.body.flush.deadLettered, 2);
+    assert.equal(flushed.body.flush.failed, false);
+    assert.equal(flushed.body.flush.pending, 0);
+    assert.match(flushed.body.flush.error ?? "", /HTTP 307; redirects are not followed/);
+    assert.equal(redirector.requests.length, 1);
+    assert.equal(target.requests.length, 0, "the redirect target must never receive the signed batch");
+    const deadLetters = server.repo.listSiemDeadLetters(workspaceId);
+    assert.equal(deadLetters.length, 1);
+    assert.match(deadLetters[0]?.error ?? "", /redirects are not followed/);
+  } finally {
+    await redirector.close();
+    await target.close();
+    await server.close();
+  }
+});
+
+test("delivery connects only to the addresses the destination policy validated", async () => {
+  const server = await startTestServer({ siem: { ...SIEM_CONFIG, allowedHosts: ["siem-pinned.invalid"] } });
+  const webhook = await startWebhookReceiver();
+  const syslog = await startTcpSyslogReceiver();
+  try {
+    const { session, workspaceId } = await fixture(server, "siem-pin@example.test");
+    const pinned = async () => [{ address: "127.0.0.1", family: 4 }];
+    const webhookPort = new URL(webhook.url).port;
+
+    // The hostname does not exist in DNS: delivery can only succeed through
+    // the address the policy check validated, never a second OS lookup.
+    await configureWebhook(server, session, workspaceId, {
+      url: `http://siem-pinned.invalid:${webhookPort}/siem`,
+    });
+    await createApproval(server, session, workspaceId, "deploy", { path: "/srv" });
+    const flushedWebhook = await flushWorkspaceSiem(server.repo, server.config, workspaceId, { lookup: pinned });
+    assert.equal(flushedWebhook.failed, false, flushedWebhook.error ?? "");
+    assert.equal(flushedWebhook.delivered, 2);
+    assert.equal(webhook.requests.length, 1);
+
+    const put = await api(server.baseUrl, "PUT", `/api/v1/workspaces/${workspaceId}/siem`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+      body: { type: "syslog", host: "siem-pinned.invalid", port: syslog.port, transport: "tcp", format: "json" },
+    });
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    await createApproval(server, session, workspaceId, "deploy", { path: "/srv-2" });
+    const flushedSyslog = await flushWorkspaceSiem(server.repo, server.config, workspaceId, { lookup: pinned });
+    assert.equal(flushedSyslog.failed, false, flushedSyslog.error ?? "");
+    assert.ok(flushedSyslog.delivered >= 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(syslog.messages.length >= 1, "the pinned syslog receiver must receive the batch");
+  } finally {
+    await webhook.close();
+    await syslog.close();
+    await server.close();
+  }
+});
+
+test("syslog IPv6 hosts are normalized and delivered over the matching socket family", async () => {
+  const server = await startTestServer({ siem: { ...SIEM_CONFIG, allowedHosts: ["::1"] } });
+  const receiver = await startUdp6SyslogReceiver();
+  try {
+    const { session, workspaceId } = await fixture(server, "siem-ipv6@example.test");
+    const put = await api<{ config: { host: string } }>(
+      server.baseUrl,
+      "PUT",
+      `/api/v1/workspaces/${workspaceId}/siem`,
+      {
+        cookie: session.cookie,
+        csrf: session.csrfToken,
+        body: { type: "syslog", host: "[::1]", port: receiver.port, transport: "udp", format: "json" },
+      },
+    );
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    assert.equal(put.body.config.host, "::1");
+    await createApproval(server, session, workspaceId, "deploy", { path: "/srv" });
+    const flushed = await flushWorkspaceSiem(server.repo, server.config, workspaceId);
+    assert.equal(flushed.failed, false, flushed.error ?? "");
+    assert.equal(flushed.delivered, 2);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(receiver.messages.length, 2);
+    assert.ok(receiver.messages[0]?.startsWith("<"));
+
+    // A config saved before normalization (bracketed IPv6) still delivers.
+    server.repo.db.prepare("UPDATE siem_configs SET host = ? WHERE workspace_id = ?").run("[::1]", workspaceId);
+    await createApproval(server, session, workspaceId, "deploy", { path: "/srv-legacy" });
+    const legacy = await flushWorkspaceSiem(server.repo, server.config, workspaceId);
+    assert.equal(legacy.failed, false, legacy.error ?? "");
+    assert.ok(legacy.delivered >= 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(receiver.messages.length > 2);
+  } finally {
+    await receiver.close();
+    await server.close();
+  }
+});
+
+test("deliverBatch refuses a target whose destination was not validated", async () => {
+  const receiver = await startWebhookReceiver();
+  try {
+    const event = buildSiemEvent({
+      event: {
+        id: "evt_unvalidated",
+        workspaceId: "ws_1",
+        type: "approval.requested",
+        payloadJson: "{}",
+        createdAt: "2026-12-30T00:00:00.000Z",
+      },
+      sequence: 1,
+      prevDigest: null,
+    });
+    const result = await deliverBatch(
+      {
+        sinkType: "webhook",
+        format: "json",
+        url: receiver.url,
+        host: null,
+        port: null,
+        transport: null,
+        secret: null,
+        timeoutMs: 2_000,
+      },
+      [event],
+      "ws_1",
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.retryable, false);
+    assert.match(result.error ?? "", /not validated/);
+    assert.equal(receiver.requests.length, 0);
+  } finally {
+    await receiver.close();
+  }
+});
+
+test("redaction covers camel-case secret keys and case-varied restricted keys; syslog SD strips control characters", () => {
+  const redacted = redactPayload({
+    accessKeyId: "AKIAEXAMPLE",
+    signingKey: "sk-signing-example",
+    bearer: "opaque-bearer",
+    nested: { PROMPT: "raw prompt", ToolInput: "rm -rf /", safe: "visible" },
+  });
+  assert.equal(redacted.payload.accessKeyId, "[redacted]");
+  assert.equal(redacted.payload.signingKey, "[redacted]");
+  assert.equal(redacted.payload.bearer, "[redacted]");
+  assert.deepEqual(redacted.payload.nested, { PROMPT: "[redacted]", ToolInput: "[redacted]", safe: "visible" });
+  assert.ok(!JSON.stringify(redacted.payload).includes("AKIAEXAMPLE"));
+  assert.ok(redacted.fieldsRedacted.includes("nested.PROMPT"));
+  assert.ok(redacted.fieldsRedacted.includes("nested.ToolInput"));
+
+  const event = buildSiemEvent({
+    event: {
+      id: "evt_control",
+      workspaceId: "ws_bad\n<0>injected",
+      type: "approval.requested",
+      payloadJson: "{}",
+      createdAt: "2026-12-30T00:00:00.000Z",
+    },
+    sequence: 1,
+    prevDigest: null,
+  });
+  const message = formatSyslogRfc5424(event, { format: "json" });
+  assert.ok(!/[\r\n]/.test(message), "RFC 5424 message must stay on one line");
+  assert.match(message, /workspace="ws_bad <0>injected"/);
 });

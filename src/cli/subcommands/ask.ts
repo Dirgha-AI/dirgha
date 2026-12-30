@@ -12,6 +12,10 @@
  * `main()` with early exits, which makes it awkward to reuse as a
  * function. Keeping the one-shot pipeline here keeps the subcommand
  * composable and testable.
+ *
+ * Exit codes: 0 ok · 2 usage, provider setup failure, or a run that ended
+ * with stopReason "error". Unknown flags are rejected rather than ignored;
+ * `--output-format` belongs to `dirgha run`.
  */
 
 import { stdout, stderr } from "node:process";
@@ -36,7 +40,7 @@ import {
 import { createDefaultGuardDecisionLog } from "../../safety/guard/default-log.js";
 import { enforceMode } from "../../context/mode-enforcement.js";
 import type { AgentResult, Message } from "../../kernel/types.js";
-import { modePreamble, type Mode } from "../../context/mode.js";
+import { MODES, modePreamble, type Mode } from "../../context/mode.js";
 import type { Subcommand } from "./index.js";
 import { loadSoul } from "../../context/soul.js";
 import { loadProjectPrimer, composeSystemPrompt } from "../../context/primer.js";
@@ -56,9 +60,66 @@ import {
 } from "../headless-options.js";
 
 const DEFAULT_ASK_MAX_TURNS = 30;
+const ASK_EXIT_USAGE = 2;
 
-const ASK_USAGE =
-  'usage: dirgha ask "your prompt" [-m <model>] [-s <system>] [--mode <plan|act|verify|ask>] [--max-turns N] [--cwd <dir>] [--max-identical-refusals N] [--max-identical-errors N] [--max-repeated-tool-calls N] [--provider-timeout-ms MS] [--no-mcp] [--json]';
+/** Flags `ask` itself reads. */
+const ASK_FLAGS = new Set([
+  "help",
+  "h",
+  "json",
+  "no-mcp",
+  "lsp",
+  "no-lsp",
+  "model",
+  "m",
+  "system",
+  "s",
+  "mode",
+  "max-turns",
+  "cwd",
+  "max-identical-refusals",
+  "max-identical-errors",
+  "max-repeated-tool-calls",
+  "max-identical-content-repeats",
+  "max-turns-without-progress",
+  "max-no-progress-turns",
+  "provider-timeout-ms",
+]);
+
+/** Global switches main.ts applies before dispatching a subcommand. */
+const GLOBAL_FLAGS = new Set([
+  "offline",
+  "clean",
+  "plain",
+  "theme",
+  "sandbox",
+  "sandbox-allow-network",
+  "sandbox-deny-network",
+  "otel",
+  "animations",
+  "no-animations",
+  "debug-timing",
+]);
+
+const ASK_USAGE = [
+  'usage: dirgha ask "<prompt>" [options]',
+  "  -m, --model <id>                         Model id (default from config)",
+  "  -s, --system <text>                      Extra system prompt",
+  "  --mode <plan|act|yolo|verify|ask>        Execution mode (default: act)",
+  "  --max-turns <n>                          Max agent turns (default: 30)",
+  "  --cwd <dir>                              Workspace directory for tools",
+  "  --max-identical-refusals <n>             Loop guard: identical failing calls before abort (default 6)",
+  "  --max-identical-errors <n>               Loop guard: identical error text before abort (default 6)",
+  "  --max-repeated-tool-calls <n>            Loop guard: identical tool calls before abort (default 8)",
+  "  --max-identical-content-repeats <n>      Loop guard: identical error content before abort (default 6)",
+  "  --max-turns-without-progress <n>         Loop guard: unchanged assistant output turns (default 3)",
+  "  --max-no-progress-turns <n>              Loop guard: turns with no successful tool call (default 6)",
+  "  --provider-timeout-ms <ms>               Provider request timeout in milliseconds",
+  "  --no-mcp                                 Do not load configured MCP servers",
+  "  --lsp / --no-lsp                         Enable/disable opt-in language servers",
+  "  --json                                   NDJSON event stream (kernel events)",
+  "  --help                                   Show this help",
+].join("\n");
 
 async function buildAskSystem(opts: {
   cwd: string;
@@ -100,15 +161,54 @@ export const askSubcommand: Subcommand = {
   name: "ask",
   description: "Headless one-shot agent (with tools, --max-turns 30 default)",
   async run(argv, ctx): Promise<number> {
-    const { flags, positionals } = parseFlags(argv);
+    const { flags, positionals, unknownFlags } = parseFlags(argv);
     if (flags.help === true || flags.h === true) {
       stdout.write(`${ASK_USAGE}\n`);
       return 0;
     }
+    if (unknownFlags.length > 0) {
+      const shown = unknownFlags
+        .map((flag) => (flag.length === 1 ? `-${flag}` : `--${flag}`))
+        .join(", ");
+      stderr.write(
+        `dirgha ask: unsupported option(s) ${shown}\n${ASK_USAGE}\n`,
+      );
+      return ASK_EXIT_USAGE;
+    }
+    const unsupported = Object.keys(flags).filter(
+      (flag) => !ASK_FLAGS.has(flag) && !GLOBAL_FLAGS.has(flag),
+    );
+    if (unsupported.length > 0) {
+      const shown = unsupported
+        .map((flag) => (flag.length === 1 ? `-${flag}` : `--${flag}`))
+        .join(", ");
+      const hint =
+        unsupported.includes("output-format") || unsupported.includes("format")
+          ? '\nFor schema-validated JSON output use: dirgha run "<prompt>" --output-format json'
+          : unsupported.includes("yolo")
+            ? '\nFor yolo mode use: dirgha ask --mode yolo "<prompt>"'
+            : "";
+      stderr.write(
+        `dirgha ask: unsupported option(s) ${shown}${hint}\n${ASK_USAGE}\n`,
+      );
+      return ASK_EXIT_USAGE;
+    }
     const prompt = positionals.join(" ").trim();
     if (!prompt) {
       stderr.write(`${ASK_USAGE}\n`);
-      return 1;
+      return ASK_EXIT_USAGE;
+    }
+    for (const [key, label] of [
+      ["model", "--model"],
+      ["m", "-m"],
+      ["system", "--system"],
+      ["s", "-s"],
+      ["cwd", "--cwd"],
+    ] as const) {
+      if (flags[key] === true) {
+        stderr.write(`dirgha ask: ${label} requires a value\n${ASK_USAGE}\n`);
+        return ASK_EXIT_USAGE;
+      }
     }
     const loopGuardFlagResult = parseLoopGuardFlags(flags);
     const timeoutFlagResult = parseProviderTimeoutFlag(flags);
@@ -118,7 +218,33 @@ export const askSubcommand: Subcommand = {
     ];
     if (optionErrors.length > 0) {
       stderr.write(`${optionErrors.join("\n")}\n${ASK_USAGE}\n`);
-      return 1;
+      return ASK_EXIT_USAGE;
+    }
+    let maxTurns = DEFAULT_ASK_MAX_TURNS;
+    if (flags["max-turns"] !== undefined) {
+      const raw = flags["max-turns"];
+      const parsed =
+        typeof raw === "string" && /^\d+$/.test(raw.trim())
+          ? Number.parseInt(raw, 10)
+          : Number.NaN;
+      if (!Number.isFinite(parsed) || parsed < 1) {
+        stderr.write("dirgha ask: --max-turns must be a positive integer\n");
+        return ASK_EXIT_USAGE;
+      }
+      maxTurns = parsed;
+    }
+    let resolvedMode: Mode = "act";
+    if (flags.mode !== undefined) {
+      if (
+        typeof flags.mode !== "string" ||
+        !(MODES as readonly string[]).includes(flags.mode)
+      ) {
+        stderr.write(
+          `dirgha ask: invalid --mode (expected: ${MODES.join(" | ")})\n`,
+        );
+        return ASK_EXIT_USAGE;
+      }
+      resolvedMode = flags.mode as Mode;
     }
     // Honour --cwd so callers can scope tool calls to a specific directory
     // without spawning the whole process under that dir. Falls back to the
@@ -127,7 +253,7 @@ export const askSubcommand: Subcommand = {
     const cwd = cwdFlag ? resolve(cwdFlag) : ctx.cwd;
     if (cwdFlag && !existsSync(cwd)) {
       stderr.write(`--cwd: directory does not exist: ${cwd}\n`);
-      return 1;
+      return ASK_EXIT_USAGE;
     }
     const config = await loadConfig(cwd);
     if (flags.lsp === true) {
@@ -175,12 +301,7 @@ export const askSubcommand: Subcommand = {
         : typeof flags.s === "string"
           ? flags.s
           : undefined;
-    const maxTurns =
-      typeof flags["max-turns"] === "string"
-        ? Number.parseInt(flags["max-turns"], 10)
-        : DEFAULT_ASK_MAX_TURNS;
     const json = flags.json === true;
-    const resolvedMode = (typeof flags.mode === "string" ? flags.mode : "act") as Mode;
     const modeHooks = enforceMode(resolvedMode);
     const lspContext = await renderLspContext(cwd, {
       ...(config.lsp?.maxFiles !== undefined
@@ -285,7 +406,17 @@ export const askSubcommand: Subcommand = {
     if (system) messages.push({ role: "system", content: system });
     messages.push({ role: "user", content: prompt });
 
-    const resolvedProvider = providers.forModel(model);
+    let resolvedProvider: ReturnType<typeof providers.forModel>;
+    try {
+      resolvedProvider = providers.forModel(model);
+    } catch (err) {
+      const { enrichProviderKeyError } = await import("../provider-defaults.js");
+      const raw = err instanceof Error ? err.message : String(err);
+      const message = enrichProviderKeyError(raw);
+      if (json) events.emit({ type: "error", message, reason: "provider" });
+      stderr.write(`[ask] ${message}\n`);
+      return ASK_EXIT_USAGE;
+    }
 
     taskDelegatorRef.current = new SubagentDelegator({
       registry,
