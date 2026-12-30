@@ -62,7 +62,7 @@ def _expect_verify(path, reason):
 
 
 def _messages_table(conn):
-    conn.execute("CREATE TABLE IF NOT EXISTS swarm_messages(root_dag_id TEXT NOT NULL, seq INTEGER NOT NULL, message_id TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, worker TEXT, body TEXT NOT NULL, body_sha256 TEXT NOT NULL, chars INTEGER NOT NULL, sent_at_ms INTEGER NOT NULL, receipt_seq INTEGER, PRIMARY KEY(root_dag_id, seq), UNIQUE(root_dag_id, message_id))")
+    conn.execute("CREATE TABLE IF NOT EXISTS swarm_messages (root_dag_id TEXT NOT NULL CHECK(length(root_dag_id) > 0), seq INTEGER NOT NULL CHECK(seq > 0), message_id TEXT NOT NULL CHECK(length(message_id) > 0), sender TEXT NOT NULL CHECK(length(sender) > 0), recipient TEXT NOT NULL CHECK(length(recipient) > 0), worker TEXT, body TEXT NOT NULL CHECK(length(body) > 0), body_sha256 TEXT NOT NULL CHECK(length(body_sha256) = 71 AND substr(body_sha256, 1, 7) = 'sha256:'), chars INTEGER NOT NULL CHECK(chars > 0), sent_at_ms INTEGER NOT NULL, receipt_seq INTEGER NOT NULL CHECK(receipt_seq > 0), PRIMARY KEY(root_dag_id, seq), UNIQUE(root_dag_id, message_id))")
 
 
 def _message(conn, seq, body, *, sender="maker", recipient="lead", at_ms=None):
@@ -70,7 +70,7 @@ def _message(conn, seq, body, *, sender="maker", recipient="lead", at_ms=None):
         at_ms = 1700000000000 + seq
     digest = _sha(body.encode("utf-8"))
     conn.execute("INSERT INTO swarm_messages(root_dag_id, seq, message_id, sender, recipient, worker, body, body_sha256, chars, sent_at_ms, receipt_seq) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                 (ROOT_ID, seq, f"msg-{seq}", sender, recipient, None, body, digest, len(body), at_ms, None))
+                 (ROOT_ID, seq, f"msg-{seq}", sender, recipient, None, body, digest, len(body), at_ms, 1000 + seq))
     return {"seq": seq, "message_id": f"msg-{seq}", "sender": sender, "recipient": recipient, "chars": len(body), "body_sha256": digest, "sent_at_ms": at_ms}
 
 
