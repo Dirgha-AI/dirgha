@@ -153,6 +153,32 @@ describe("task reminders", () => {
     expect(await taskTurnNotices(1)).toEqual([]);
   });
 
+  it("counts idle turns from a fresh process instead of firing immediately", async () => {
+    await createTask({ title: "open work" });
+    expect(await taskTurnNotices(0)).toEqual([]);
+    expect(await taskTurnNotices(5)).toEqual([]);
+    expect((await taskTurnNotices(10)).join("")).toContain("[tasks]");
+  });
+
+  it("applies a combined depends_on change and new block without a stale-cycle rejection", async () => {
+    const a = await createTask({ title: "a" });
+    const b = await createTask({ title: "b" });
+    const c = await createTask({ title: "c" });
+    await updateTask(a.id, { dependsOn: [b.id] });
+    const result = await taskUpdateTool.execute({ id: a.id, depends_on: [], blocks: [c.id] }, ctx());
+    expect(result.isError).toBe(false);
+    const tasks = await listTasks();
+    expect(tasks.find((t) => t.id === c.id)?.dependsOn).toEqual([a.id]);
+  });
+
+  it("drops references to a deleted task from its dependents", async () => {
+    const a = await createTask({ title: "a" });
+    const b = await createTask({ title: "b", dependsOn: [a.id] });
+    await deleteTask(a.id);
+    const tasks = await listTasks();
+    expect(tasks.find((t) => t.id === b.id)?.dependsOn).toBeUndefined();
+  });
+
   it("keeps reminder bookkeeping across a process restart", async () => {
     const a = await createTask({ title: "implement" });
     const b = await createTask({ title: "build" });

@@ -16,7 +16,6 @@ import {
   listTasks,
   deleteTask,
   getTask,
-  dependencyError,
   blockedByTask,
   noteTaskToolActivity,
   taskSummary,
@@ -147,8 +146,8 @@ export const taskUpdateTool: Tool = {
           return { content: `❌ A task cannot block itself.`, isError: true };
         }
         const nextDeps = Array.from(new Set([...(target.dependsOn ?? []), input.id]));
-        const error = dependencyError(all, target.id, nextDeps);
-        if (error) return { content: `❌ ${error}`, isError: true };
+        // Cycle checks run inside updateTasksBatch against the projected graph
+        // (which already includes this call's own depends_on edit).
         if (nextDeps.length !== (target.dependsOn ?? []).length) {
           blockChanges.push({ id: target.id, dependsOn: nextDeps });
         }

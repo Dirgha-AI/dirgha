@@ -228,7 +228,7 @@ export async function updateTasksBatch(
 // ── Task reminders (throttled) ──────────────────────────────────────────────
 
 export const TASK_REMINDER_INTERVAL_TURNS = 10;
-const VERIFY_TASK_RE = /verify|verification|test|audit|check/i;
+const VERIFY_TASK_RE = /\b(verify|verification|test|tests|audit|check|checks)\b/i;
 
 interface ReminderClock {
   currentTurn: number;
@@ -269,6 +269,15 @@ export async function resetTaskReminderState(): Promise<void> {
  * reminder state instead of re-counting every done task.
  */
 export async function taskTurnNotices(turnIndex: number): Promise<string[]> {
+  if (turnIndex < reminderClock.currentTurn) {
+    // A new run restarted its turn counter: forget the previous run's clock so
+    // stale turn numbers cannot suppress (or trigger) reminders.
+    reminderClock.lastReminderTurn = Number.NEGATIVE_INFINITY;
+    reminderClock.lastTaskToolTurn = turnIndex;
+  } else if (reminderClock.lastTaskToolTurn === Number.NEGATIVE_INFINITY) {
+    // Fresh process: count idle turns from here, not from -Infinity.
+    reminderClock.lastTaskToolTurn = turnIndex;
+  }
   reminderClock.currentTurn = turnIndex;
   const notices: string[] = [];
   try {
@@ -338,6 +347,17 @@ export async function deleteTask(id: string): Promise<boolean> {
     const idx = data.tasks.findIndex((t) => t.id === id);
     if (idx === -1) return;
     data.tasks.splice(idx, 1);
+    // Keep dependents valid: drop references to the deleted task.
+    for (const task of data.tasks) {
+      if (task.dependsOn?.includes(id)) {
+        const next = task.dependsOn.filter((dep) => dep !== id);
+        if (next.length > 0) task.dependsOn = next;
+        else delete task.dependsOn;
+      }
+    }
+    if (data.reminders) {
+      data.reminders.seenDone = data.reminders.seenDone.filter((seen) => seen !== id);
+    }
     found = true;
   });
   return found;
