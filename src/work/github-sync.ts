@@ -183,6 +183,8 @@ export interface PrStatusSyncPlan {
   nextStatus: WorkItemStatus;
   reason: string;
   changed: boolean;
+  /** True when the activity body should be recorded on the item (status change or a new closed-unmerged notice). */
+  comment: boolean;
   completedAt?: string;
   activity: WorkSyncActivity;
 }
@@ -249,13 +251,16 @@ export function planPrStatusSync(input: PrStatusSyncInput): PrStatusSyncPlan {
 
   const changed = nextStatus !== current;
   const transition = changed ? `${current} -> ${nextStatus}` : `status already ${current}`;
+  const body = activityType === 'pr-closed' ? reason : `${reason}; ${transition}`;
+  const comment =
+    activityType === 'pr-closed' ? !(item.comments ?? []).some((entry) => entry.body === body) : changed;
   const activity: WorkSyncActivity = {
     schema: WORK_SYNC_ACTIVITY_SCHEMA,
     type: activityType,
     itemId: item.id,
     prNumber: pr.number,
     prUrl: pr.url,
-    body: `${reason}; ${transition}`,
+    body,
     at,
   };
   const plan: PrStatusSyncPlan = {
@@ -266,6 +271,7 @@ export function planPrStatusSync(input: PrStatusSyncInput): PrStatusSyncPlan {
     nextStatus,
     reason,
     changed,
+    comment,
     activity,
   };
   if (completedAt !== undefined && nextStatus === 'done') plan.completedAt = completedAt;
@@ -412,12 +418,21 @@ function firstHttpsUrl(text: string | null | undefined): string | undefined {
   return url || undefined;
 }
 
-/** First https URL in the PR body, else in the newest preview/deploy comment. */
+/**
+ * First https URL with preview/deploy context in the PR body (the line or the
+ * URL itself mentions preview/deploy), else in the newest comment mentioning
+ * preview/deploy. Arbitrary body links (issue links, docs) are ignored.
+ */
 export function extractPreviewUrl(
   pr: Pick<GitHubPrSnapshot, 'body' | 'comments'>,
 ): { url?: string; source?: 'pr-body' | 'comment' } {
-  const bodyUrl = firstHttpsUrl(pr.body);
-  if (bodyUrl) return { url: bodyUrl, source: 'pr-body' };
+  if (pr.body) {
+    for (const line of pr.body.split(/\r?\n/)) {
+      const url = firstHttpsUrl(line);
+      if (!url) continue;
+      if (/preview|deploy/i.test(line) || /preview|deploy/i.test(url)) return { url, source: 'pr-body' };
+    }
+  }
   const raw = pr.comments ?? [];
   const ordered = raw.every((comment) => typeof comment.createdAt === 'string' && comment.createdAt)
     ? [...raw].sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
@@ -453,8 +468,9 @@ export interface PrReviewStatePlan {
 
 /**
  * Build the PR review comment/activity: review decision, checks summary and
- * the preview URL (first https URL in the PR body or a preview/deploy comment).
- * `changed` is false when the identical comment is already on the item.
+ * the preview URL (first https URL with preview/deploy context in the PR
+ * body, else in the newest preview/deploy comment). `changed` is false when
+ * the identical comment is already on the item.
  */
 export function planPrReviewState(input: PrReviewStateInput): PrReviewStatePlan {
   if (!input || !input.item || !input.pr) throw new WorkItemError('planPrReviewState requires item and pr.');

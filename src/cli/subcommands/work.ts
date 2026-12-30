@@ -141,16 +141,17 @@ Commands:
       Sync a work item from its GitHub PR: draft -> in_progress, open/approved
       -> in_review, merged -> the base-branch rule (default main -> done,
       staging -> in_review; override with --rule or
-      .dirgha/work/sync-rules.json), closed unmerged -> keep status with a
-      comment unless --rule closed:<status>. Records the review decision,
-      checks summary and preview URL, and plans closing linked open PRs when
-      the item is canceled. Dry-run by default; --apply writes.
+      .dirgha/work/sync-rules.json), closed unmerged -> keep status and record
+      the closure once unless --rule closed:<status>. Records the review
+      decision, checks summary and preview URL, and plans closing linked open
+      PRs when the item is canceled. --rule is PR-only. Dry-run by default;
+      --apply writes.
   sync --issues [--direction one-way|two-way] [--repo owner/name] [--limit N]
        [--apply] [--json]
       Pull GitHub issues (gh issue list) into .dirgha/work/items.json keyed by
       externalId/source github; two-way also pushes local status, label and
-      comment changes back with gh issue edit/comment/close. Dry-run by
-      default; --apply writes.
+      comment changes back with gh issue edit/comment/close. --rule is not
+      accepted here. Dry-run by default; --apply writes.
   submit <id> [--branch <name>] [--base <branch>] [--head-sha <sha>]
          [--pr <number>] [--pr-url <url>] [--session <id>]
          [--provider ...] [--repo ...] [--apply] [--json]
@@ -810,13 +811,16 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     const commands: string[][] = [];
     if (apply) {
       const update: WorkItemUpdateInput = {};
-      if (statusPlan.changed) update.status = statusPlan.nextStatus;
+      if (statusPlan.changed) {
+        update.status = statusPlan.nextStatus;
+        if (statusPlan.nextStatus === 'done' && statusPlan.completedAt) {
+          update.completedAt = statusPlan.completedAt;
+        }
+      }
       if (linkedPrsChanged) update.linkedPrs = linkedPrs;
       if (previewChanged && reviewPlan.previewUrl) update.previewUrl = reviewPlan.previewUrl;
       if (Object.keys(update).length > 0) await provider.update(id, update);
-      if (statusPlan.changed || statusPlan.activity.type === 'pr-closed') {
-        await provider.comment(id, statusPlan.activity.body);
-      }
+      if (statusPlan.comment) await provider.comment(id, statusPlan.activity.body);
       if (reviewPlan.changed) await provider.comment(id, reviewPlan.comment);
       for (const args of cancelPlan?.commands ?? []) {
         await ghCall(args, cwd);
@@ -848,7 +852,7 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
         ? {
             applied: {
               status_changed: statusPlan.changed,
-              commented: statusPlan.changed || statusPlan.activity.type === 'pr-closed' || reviewPlan.changed,
+              commented: statusPlan.comment || reviewPlan.changed,
               preview_url: previewChanged ? reviewPlan.previewUrl ?? null : null,
               closed_prs: cancelPlan?.prs.length ?? 0,
             },
@@ -888,6 +892,9 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     if (prNumber === undefined && !issues) throw new Error('work sync requires --pr <number> or --issues.');
     if (prNumber !== undefined && issues) {
       throw new Error('work sync accepts either --pr <number> or --issues, not both.');
+    }
+    if (issues && typeof flags.rule === 'string') {
+      throw new Error('work sync --rule is only supported with --pr <number>.');
     }
     const apply = flags.apply === true;
     const now = new Date().toISOString();

@@ -123,6 +123,8 @@ export interface WorkItemUpdateInput {
   linkedPrs?: number[];
   /** Preview/deploy URL from the linked PR. */
   previewUrl?: string;
+  /** Explicit completion timestamp (e.g. a merged PR's mergedAt) when moving to done/canceled. */
+  completedAt?: string;
 }
 
 export type WorkItemSortField = 'id' | 'priority' | 'updated' | 'created' | 'title' | 'status';

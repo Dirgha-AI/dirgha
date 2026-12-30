@@ -84,21 +84,24 @@ dirgha work sync --issues --repo Dirgha-AI/dirgha --direction two-way --apply
 **PR status mapping.** Draft PRs map to `in_progress`; open PRs awaiting
 review or approved map to `in_review`; changes requested map to
 `in_progress`; merged PRs map to the base-branch rule (default
-`{ "main": "done", "staging": "in_review" }`) or `done` with `completedAt`;
-closed unmerged PRs keep the current status and record a comment unless the
-reserved `closed` rule maps them (for example `--rule closed:canceled`).
-Terminal states (`done`, `canceled`) are preserved, and an item already at
-the target status is a no-op (`changed: false`, no write). Rules are
-overridden with `--rule <base>:<status>[,<base>:<status>...]` or in
-`.dirgha/work/sync-rules.json` (`{ "rules": { "release": "done" } }` or a flat
-map).
+`{ "main": "done", "staging": "in_review" }`) or `done` with `completedAt`
+(the PR's `mergedAt`, stored as-is); closed unmerged PRs keep the current
+status and record the closure once unless the reserved `closed` rule maps
+them (for example `--rule closed:canceled`); re-applying the same closed PR
+does not repeat the comment. Terminal states (`done`, `canceled`) are
+preserved, and an item already at the target status is a no-op (`changed:
+false`, no write). Rules are overridden with `--rule
+<base>:<status>[,<base>:<status>...]` or in `.dirgha/work/sync-rules.json`
+(`{ "rules": { "release": "done" } }` or a flat map); `--rule` is accepted
+only with `--pr` (it is rejected with `--issues`).
 
 **Review state and preview links.** Each PR sync also records the review
 decision, a checks summary (passing / failing / pending from
-`statusCheckRollup`) and the preview URL: the first `https://` URL in the PR
-body, or in the newest comment mentioning `preview` or `deploy`. On `--apply`
-it is written as a comment and stored on the item as `previewUrl`; the linked
-PR number is recorded in `linkedPrs`.
+`statusCheckRollup`) and the preview URL: the first `https://` URL on a PR
+body line that mentions `preview` or `deploy` (or whose URL itself does),
+else the first `https://` URL in the newest comment mentioning `preview` or
+`deploy`. On `--apply` it is written as a comment and stored on the item as
+`previewUrl`; the linked PR number is recorded in `linkedPrs`.
 
 **Cancel linked PRs.** When an item is `canceled` (or a rule moves it to
 `canceled`), `work sync --pr` plans `gh pr close <n> --comment "Linked issue
@@ -115,8 +118,12 @@ local status, label and comment changes made since the last sync with
 `gh issue edit`, `gh issue comment`, `gh issue close` / `gh issue reopen`,
 and closes linked PRs when the item is canceled; when the remote issue also
 changed, the remote wins and the local edit is reported under `skipped`. The
-plan shape is `{ create, update, push, skipped }`; writes only happen with
-`--apply`.
+pushed `status:<state>` labels round-trip: pull maps `status:triage`,
+`status:backlog`, `status:planned`, `status:in-progress`, `status:in-review`
+and `status:canceled` back to the same statuses, and a closed issue maps to
+`done` unless it carries a canceled label (so a stale status label cannot
+undo a close). The plan shape is `{ create, update, push, skipped }`; writes
+only happen with `--apply`.
 
 ## Work metrics (`dirgha work metrics`)
 

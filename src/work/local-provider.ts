@@ -324,7 +324,8 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         updated.status = input.status;
         activity.push({ type: 'status_changed', detail: `${current.status} -> ${input.status}` });
         if (input.status === 'done' || input.status === 'canceled') {
-          updated.completedAt = timestamp;
+          assertDate('completed-at', input.completedAt);
+          updated.completedAt = input.completedAt ?? timestamp;
         } else {
           delete updated.completedAt;
         }

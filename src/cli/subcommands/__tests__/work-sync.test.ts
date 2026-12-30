@@ -222,7 +222,7 @@ describe('dirgha work sync', () => {
       linkedPrs: [123],
       previewUrl: 'https://preview.example.com/pr-123',
     });
-    expect(stored.completedAt).toBeTruthy();
+    expect(stored.completedAt).toBe('2026-12-30T10:00:00.000Z');
     expect(stored.comments?.map((entry) => entry.body)).toEqual([
       'PR #123 merged into main; in_progress -> done',
       'PR #123 (head abcdef123456) review: approved; checks: 1/1 checks passing; preview: https://preview.example.com/pr-123',
@@ -254,6 +254,21 @@ describe('dirgha work sync', () => {
     expect(keep.json.status).toMatchObject({ nextStatus: 'in_review', changed: false });
     expect(keep.json.status.activity.type).toBe('pr-closed');
     expect(keep.json.cancel_linked_prs).toBeNull();
+
+    const keepApplied = await runJson(cmd, ['sync', 'local-1', '--pr', '123', '--repo', REPO, '--apply', '--json'], directory);
+    expect(keepApplied.code).toBe(0);
+    expect(keepApplied.json.applied).toMatchObject({ status_changed: false, commented: true });
+    const afterFirstApply = (await readItems(directory))[0]!;
+    expect(afterFirstApply.status).toBe('in_review');
+    expect(afterFirstApply.comments?.filter((entry) => entry.body.includes('closed unmerged'))).toHaveLength(1);
+
+    const keepAgain = await runJson(cmd, ['sync', 'local-1', '--pr', '123', '--repo', REPO, '--apply', '--json'], directory);
+    expect(keepAgain.code).toBe(0);
+    expect(keepAgain.json.status).toMatchObject({ nextStatus: 'in_review', changed: false, comment: false });
+    expect(keepAgain.json.applied).toMatchObject({ status_changed: false, commented: false });
+    const afterSecondApply = (await readItems(directory))[0]!;
+    expect(afterSecondApply.comments?.filter((entry) => entry.body.includes('closed unmerged'))).toHaveLength(1);
+    expect(afterSecondApply.comments).toHaveLength(afterFirstApply.comments!.length);
 
     calls.length = 0;
     const dry = await runJson(
@@ -394,6 +409,10 @@ describe('dirgha work sync', () => {
     const badRule = await runJson(cmd, ['sync', '--issues', '--repo', REPO, '--rule', 'main:nope'], directory);
     expect(badRule.code).toBe(1);
     expect(badRule.stderr).toContain("Unknown status 'nope'");
+
+    const ruleWithIssues = await runJson(cmd, ['sync', '--issues', '--repo', REPO, '--rule', 'main:done'], directory);
+    expect(ruleWithIssues.code).toBe(1);
+    expect(ruleWithIssues.stderr).toContain('--rule is only supported with --pr');
 
     const badPr = await runJson(cmd, ['sync', 'local-1', '--pr', 'abc'], directory);
     expect(badPr.code).toBe(1);

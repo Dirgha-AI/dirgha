@@ -20,6 +20,7 @@ import {
   syncGithubIssues,
   type GitHubPrSnapshot,
 } from '../github-sync.js';
+import { statusFromIssue } from '../github-provider.js';
 import { WorkItemError, type WorkItem } from '../types.js';
 import type { CommandRunner } from '../../git/runner.js';
 
@@ -142,6 +143,7 @@ describe('PR status automation (D2)', () => {
     });
     expect(merged.reason).toBe('PR #123 merged into main');
     expect(merged.activity.body).toContain('in_review -> done');
+    expect(merged.comment).toBe(true);
   });
 
   it('is idempotent when the item already has the target status', () => {
@@ -193,9 +195,17 @@ describe('PR status automation (D2)', () => {
       pr: pr({ state: 'closed' }),
       now: NOW,
     });
-    expect(closed).toMatchObject({ nextStatus: 'in_review', changed: false });
+    expect(closed).toMatchObject({ nextStatus: 'in_review', changed: false, comment: true });
     expect(closed.activity.type).toBe('pr-closed');
-    expect(closed.activity.body).toContain('closed unmerged');
+    expect(closed.activity.body).toBe('PR #123 closed unmerged; status kept at in_review');
+
+    const closedAgain = planPrStatusSync({
+      item: item({ status: 'in_review', comments: [{ at: NOW, body: closed.activity.body }] }),
+      pr: pr({ state: 'closed' }),
+      now: NOW,
+    });
+    expect(closedAgain).toMatchObject({ nextStatus: 'in_review', changed: false, comment: false });
+    expect(closedAgain.activity.body).toBe(closed.activity.body);
 
     const closedRule = planPrStatusSync({
       item: item({ status: 'in_review' }),
@@ -358,6 +368,16 @@ describe('PR review state and preview links', () => {
       }),
     ).toEqual({});
     expect(extractPreviewUrl({ body: 'http://insecure.example.com' })).toEqual({});
+    expect(
+      extractPreviewUrl({
+        body: 'Fixes #12\nSee https://github.com/o/r/issues/12\nPreview: https://app-preview.example.dev/pr/123',
+      }),
+    ).toEqual({ url: 'https://app-preview.example.dev/pr/123', source: 'pr-body' });
+    expect(extractPreviewUrl({ body: 'See https://github.com/o/r/issues/12 for context' })).toEqual({});
+    expect(extractPreviewUrl({ body: 'https://deploy.example.com/build/7' })).toEqual({
+      url: 'https://deploy.example.com/build/7',
+      source: 'pr-body',
+    });
   });
 
   it('reports no checks and normalizes pending review decisions', () => {
@@ -629,6 +649,78 @@ describe('GitHub issue sync (D3)', () => {
     expect(result.plan.update[0]!.changes).toEqual(expect.arrayContaining(['title', 'status: in_progress -> planned']));
     expect(result.plan.push).toEqual([]);
     expect(result.plan.skipped[0]!.reason).toContain('conflict: remote changed since last sync');
+  });
+
+  it('round-trips status labels and closed issues without reverting the local status', async () => {
+    expect(statusFromIssue({ number: 1, title: 't', state: 'OPEN', labels: [{ name: 'status:triage' }] })).toBe('triage');
+    expect(statusFromIssue({ number: 1, title: 't', state: 'OPEN', labels: [{ name: 'status:backlog' }] })).toBe('backlog');
+    expect(statusFromIssue({ number: 1, title: 't', state: 'OPEN', labels: [{ name: 'status:planned' }] })).toBe('planned');
+    expect(statusFromIssue({ number: 1, title: 't', state: 'OPEN', labels: [{ name: 'status:canceled' }] })).toBe('canceled');
+    expect(
+      statusFromIssue({ number: 1, title: 't', state: 'CLOSED', labels: [{ name: 'status:in-progress' }] }),
+    ).toBe('done');
+    expect(
+      statusFromIssue({ number: 1, title: 't', state: 'CLOSED', labels: [{ name: 'status:canceled' }] }),
+    ).toBe('canceled');
+
+    await seedItems(directory, [
+      syncedItem(6, { status: 'triage', lastSyncedStatus: 'planned', labels: [], lastSyncedLabels: [] }),
+      syncedItem(7, { status: 'backlog', lastSyncedStatus: 'planned', labels: [], lastSyncedLabels: [] }),
+      syncedItem(8, {
+        status: 'done',
+        lastSyncedStatus: 'done',
+        labels: ['status:in-progress'],
+        lastSyncedLabels: ['status:in-progress'],
+      }),
+    ]);
+    const pushed = await syncGithubIssues({
+      cwd: directory,
+      repo: REPO,
+      direction: 'two-way',
+      apply: false,
+      now: NOW,
+      issues: [issue(6), issue(7), issue(8, { state: 'CLOSED', labels: [{ name: 'status:in-progress' }] })],
+    });
+    expect(pushed.plan.push.map((entry) => entry.commands)).toEqual([
+      [['issue', 'edit', '6', '--repo', REPO, '--add-label', 'status:triage']],
+      [['issue', 'edit', '7', '--repo', REPO, '--add-label', 'status:backlog']],
+    ]);
+
+    await seedItems(directory, [
+      syncedItem(6, { status: 'triage', lastSyncedStatus: 'triage', labels: [], lastSyncedLabels: [] }),
+      syncedItem(7, { status: 'backlog', lastSyncedStatus: 'backlog', labels: [], lastSyncedLabels: [] }),
+      syncedItem(8, {
+        status: 'done',
+        lastSyncedStatus: 'done',
+        labels: ['status:in-progress'],
+        lastSyncedLabels: ['status:in-progress'],
+      }),
+    ]);
+    const pulled = await syncGithubIssues({
+      cwd: directory,
+      repo: REPO,
+      direction: 'two-way',
+      apply: false,
+      now: '2026-12-30T13:00:00.000Z',
+      issues: [
+        issue(6, { labels: [{ name: 'status:triage' }], updatedAt: '2026-12-30T12:30:00.000Z' }),
+        issue(7, { labels: [{ name: 'status:backlog' }], updatedAt: '2026-12-30T12:30:00.000Z' }),
+        issue(8, {
+          state: 'CLOSED',
+          labels: [{ name: 'status:in-progress' }],
+          updatedAt: '2026-12-30T12:30:00.000Z',
+        }),
+      ],
+    });
+    expect(pulled.plan.push).toEqual([]);
+    expect(pulled.plan.skipped).toEqual([]);
+    const byNumber = new Map(pulled.plan.update.map((entry) => [entry.issueNumber, entry]));
+    expect(byNumber.get(6)!.item.status).toBe('triage');
+    expect(byNumber.get(6)!.changes).not.toEqual(expect.arrayContaining([expect.stringMatching(/^status:/)]));
+    expect(byNumber.get(7)!.item.status).toBe('backlog');
+    expect(byNumber.get(7)!.changes).not.toEqual(expect.arrayContaining([expect.stringMatching(/^status:/)]));
+    expect(byNumber.get(8)!.item.status).toBe('done');
+    expect(byNumber.get(8)!.changes).not.toEqual(expect.arrayContaining([expect.stringMatching(/^status:/)]));
   });
 
   it('ignores local edits in one-way mode and skips invalid input', async () => {

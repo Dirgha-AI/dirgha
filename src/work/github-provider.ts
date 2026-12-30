@@ -54,10 +54,15 @@ export function assigneeName(assignees: GhIssue['assignees']): string | undefine
 
 export function statusFromIssue(issue: GhIssue): WorkItemStatus {
   const labels = labelNames(issue.labels).map((label) => label.toLowerCase());
-  if (labels.some((label) => label === 'status:in-review' || label === 'in review')) return 'in_review';
-  if (labels.some((label) => label === 'status:in-progress' || label === 'in progress')) return 'in_progress';
-  if (labels.some((label) => label === 'triage')) return 'triage';
+  const has = (...names: string[]) => names.some((name) => labels.includes(name));
+  if (has('status:canceled', 'status:cancelled', 'canceled', 'cancelled')) return 'canceled';
   if ((issue.state ?? '').toLowerCase() === 'closed') return 'done';
+  if (has('status:in-review', 'in review')) return 'in_review';
+  if (has('status:in-progress', 'in progress')) return 'in_progress';
+  if (has('status:triage', 'triage')) return 'triage';
+  if (has('status:backlog', 'backlog')) return 'backlog';
+  if (has('status:planned', 'planned')) return 'planned';
+  if (has('status:done', 'done')) return 'done';
   return 'planned';
 }
 
