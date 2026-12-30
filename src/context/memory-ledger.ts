@@ -14,12 +14,27 @@
  *  - `forget` appends a tombstone with actor and reason; the key never
  *    resurrects (a later remember is refused) and recall never returns it;
  *  - every line records the previous line's hash, so `verify()` recomputes the
- *    chain offline after a restart and reports the first broken record.
+ *    chain offline after a restart and reports the first broken record;
+ *  - writes take an interprocess lock file, reload the ledger under the lock,
+ *    and append from the reloaded head, so concurrent processes never fork
+ *    the hash chain or lose a record;
+ *  - every line is validated for full record shape, field types, sequence
+ *    continuity and chain integrity on load; anything else fails closed.
  *
  * Licensed under the Apache License, Version 2.0.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { redactMemoryText } from "./memory-policy.js";
@@ -31,6 +46,9 @@ export const MEMORY_GENESIS_HASH = "0".repeat(64);
 
 export type MemoryScope = "user" | "project";
 export type MemorySource = "cli" | "turn" | "api" | "import";
+
+const MEMORY_SCOPES: readonly MemoryScope[] = ["user", "project"];
+const MEMORY_SOURCES: readonly MemorySource[] = ["cli", "turn", "api", "import"];
 
 export interface MemoryProvenance {
   actor: string;
@@ -96,6 +114,8 @@ export interface MemoryLedgerOptions {
   filePath?: string;
   now?: () => string;
   idFactory?: (seq: number) => string;
+  lockTimeoutMs?: number;
+  lockStaleMs?: number;
 }
 
 export class MemoryLedgerError extends Error {
@@ -106,10 +126,13 @@ export class MemoryLedgerError extends Error {
 }
 
 export function memoryLedgerPath(): string {
+  const override = process.env.DIRGHA_MEMORY_LEDGER_FILE?.trim();
+  if (override) return override;
   return join(homedir(), ".dirgha", "memory", "ledger.jsonl");
 }
 
 const KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const HEX64_PATTERN = /^[0-9a-f]{64}$/;
 const REFUSED_SECRET_PATTERNS: readonly RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\bsk-[A-Za-z0-9_-]{16,}\b/,
@@ -123,27 +146,110 @@ function identityOf(scope: MemoryScope, workspace: string | undefined, key: stri
 }
 
 function normalizeScope(value: string | undefined): MemoryScope {
-  return value === "project" ? "project" : "user";
+  if (value === undefined) return "user";
+  if (value === "user" || value === "project") return value;
+  throw new MemoryLedgerError(
+    `invalid memory scope "${value}" (expected user or project)`,
+  );
 }
 
 function normalizeSource(value: string | undefined): MemorySource {
-  return value === "turn" || value === "api" || value === "import" ? value : "cli";
+  if (value === undefined) return "cli";
+  if (value === "cli" || value === "turn" || value === "api" || value === "import") return value;
+  throw new MemoryLedgerError(
+    `invalid memory source "${value}" (expected cli, turn, api or import)`,
+  );
+}
+
+function assertNoSecretMaterial(field: string, text: string): void {
+  for (const pattern of REFUSED_SECRET_PATTERNS) {
+    if (pattern.test(text)) {
+      throw new MemoryLedgerError(`refused: memory ${field} looks like secret material`);
+    }
+  }
 }
 
 function recordHash(record: Omit<MemoryLedgerRecord, "hash">): string {
   return sha256Hex(JSON.stringify(record));
 }
 
+function validateRecordShape(parsed: unknown, lineNumber: number): MemoryLedgerRecord {
+  const where = `memory ledger line ${lineNumber}`;
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new MemoryLedgerError(`${where} is not a JSON object`);
+  }
+  const record = parsed as Record<string, unknown>;
+  if (record.schema !== MEMORY_ENTRY_SCHEMA) {
+    throw new MemoryLedgerError(`${where} has an unsupported schema`);
+  }
+  const type = record.type;
+  if (type !== "remember" && type !== "forget") {
+    throw new MemoryLedgerError(`${where} has an unsupported type`);
+  }
+  const requireString = (field: string): string => {
+    const value = record[field];
+    if (typeof value !== "string" || value.length === 0) {
+      throw new MemoryLedgerError(`${where} has an invalid ${field}`);
+    }
+    return value;
+  };
+  const requireEnum = <T extends string>(field: string, allowed: readonly T[]): T => {
+    const value = record[field];
+    if (typeof value !== "string" || !allowed.includes(value as T)) {
+      throw new MemoryLedgerError(`${where} has an invalid ${field}`);
+    }
+    return value as T;
+  };
+
+  const seq = record.seq;
+  if (typeof seq !== "number" || !Number.isInteger(seq) || seq < 1) {
+    throw new MemoryLedgerError(`${where} has an invalid seq`);
+  }
+  const prev = requireString("prev");
+  if (!HEX64_PATTERN.test(prev)) {
+    throw new MemoryLedgerError(`${where} has an invalid prev hash`);
+  }
+  const hash = requireString("hash");
+  if (!HEX64_PATTERN.test(hash)) {
+    throw new MemoryLedgerError(`${where} has an invalid hash`);
+  }
+  requireString("key");
+  requireEnum("scope", MEMORY_SCOPES);
+  requireString("actor");
+  requireString("createdAt");
+  if (record.workspace !== undefined && (typeof record.workspace !== "string" || record.workspace.length === 0)) {
+    throw new MemoryLedgerError(`${where} has an invalid workspace`);
+  }
+
+  if (type === "remember") {
+    requireString("id");
+    requireEnum("source", MEMORY_SOURCES);
+    if (typeof record.text !== "string" || record.text.length === 0) {
+      throw new MemoryLedgerError(`${where} has an invalid text`);
+    }
+    if (typeof record.redacted !== "boolean") {
+      throw new MemoryLedgerError(`${where} has an invalid redacted flag`);
+    }
+  } else {
+    requireString("reason");
+  }
+  return record as unknown as MemoryLedgerRecord;
+}
+
 export class MemoryLedger {
   private readonly filePath: string;
   private readonly now: () => string;
   private readonly idFactory: (seq: number) => string;
+  private readonly lockTimeoutMs: number;
+  private readonly lockStaleMs: number;
   private records: MemoryLedgerRecord[] = [];
 
   constructor(options: MemoryLedgerOptions = {}) {
     this.filePath = options.filePath ?? memoryLedgerPath();
     this.now = options.now ?? (() => new Date().toISOString());
     this.idFactory = options.idFactory ?? ((seq) => `mem_${String(seq).padStart(4, "0")}`);
+    this.lockTimeoutMs = options.lockTimeoutMs ?? 10_000;
+    this.lockStaleMs = options.lockStaleMs ?? 30_000;
     this.load();
   }
 
@@ -159,6 +265,7 @@ export class MemoryLedger {
     const raw = readFileSync(this.filePath, "utf8");
     const lines = raw.split("\n").filter((line) => line.trim() !== "");
     const records: MemoryLedgerRecord[] = [];
+    let prev = MEMORY_GENESIS_HASH;
     for (const [index, line] of lines.entries()) {
       let parsed: unknown;
       try {
@@ -166,30 +273,89 @@ export class MemoryLedger {
       } catch {
         throw new MemoryLedgerError(`memory ledger line ${index + 1} is not valid JSON`);
       }
-      if (
-        typeof parsed !== "object" ||
-        parsed === null ||
-        (parsed as { schema?: unknown }).schema !== MEMORY_ENTRY_SCHEMA ||
-        ((parsed as { type?: unknown }).type !== "remember" &&
-          (parsed as { type?: unknown }).type !== "forget")
-      ) {
-        throw new MemoryLedgerError(`memory ledger line ${index + 1} has an unsupported shape`);
+      const record = validateRecordShape(parsed, index + 1);
+      if (record.seq !== index + 1) {
+        throw new MemoryLedgerError(
+          `memory ledger line ${index + 1}: seq ${record.seq} breaks sequence continuity`,
+        );
       }
-      records.push(parsed as MemoryLedgerRecord);
+      if (record.prev !== prev) {
+        throw new MemoryLedgerError(`memory ledger line ${index + 1}: prev mismatch`);
+      }
+      const { hash, ...body } = record;
+      if (hash !== recordHash(body as Omit<MemoryLedgerRecord, "hash">)) {
+        throw new MemoryLedgerError(`memory ledger line ${index + 1}: hash mismatch`);
+      }
+      records.push(record);
+      prev = hash;
     }
     this.records = records;
   }
 
-  private append(record: Omit<MemoryLedgerRecord, "prev" | "hash">): MemoryLedgerRecord {
-    const prev = this.records.length === 0 ? MEMORY_GENESIS_HASH : this.records[this.records.length - 1]!.hash;
+  private sleepSync(ms: number): void {
+    const buffer = new Int32Array(new SharedArrayBuffer(4));
+    Atomics.wait(buffer, 0, 0, ms);
+  }
+
+  /**
+   * Run a read-modify-append cycle under an interprocess lock file. The ledger
+   * is reloaded inside the lock so the next seq and prev hash come from the
+   * current file, never from this instance's possibly stale snapshot.
+   */
+  private withWriteLock<T>(fn: () => T): T {
+    mkdirSync(dirname(this.filePath), { recursive: true });
+    const lockPath = `${this.filePath}.lock`;
+    const deadline = Date.now() + this.lockTimeoutMs;
+    let fd: number | undefined;
+    for (;;) {
+      try {
+        fd = openSync(lockPath, "wx");
+        writeFileSync(fd, `${process.pid}\n${Date.now()}\n`);
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "EEXIST") throw error;
+        try {
+          const stat = statSync(lockPath);
+          if (Date.now() - stat.mtimeMs > this.lockStaleMs) {
+            unlinkSync(lockPath);
+            continue;
+          }
+        } catch {
+          // The lock disappeared between open and stat; retry immediately.
+        }
+        if (Date.now() >= deadline) {
+          throw new MemoryLedgerError(
+            `timed out waiting for the memory ledger lock (${lockPath})`,
+          );
+        }
+        this.sleepSync(5 + Math.floor(Math.random() * 10));
+      }
+    }
+    try {
+      this.load();
+      return fn();
+    } finally {
+      try {
+        closeSync(fd);
+      } catch {
+        // Already closed.
+      }
+      try {
+        unlinkSync(lockPath);
+      } catch {
+        // Lock already removed as stale.
+      }
+    }
+  }
+
+  private appendUnderLock(record: Omit<MemoryLedgerRecord, "prev" | "hash">): MemoryLedgerRecord {
+    const prev =
+      this.records.length === 0 ? MEMORY_GENESIS_HASH : this.records[this.records.length - 1]!.hash;
     const withPrev = { ...record, prev } as Omit<MemoryLedgerRecord, "hash">;
     const hash = recordHash(withPrev);
     const full = { ...withPrev, hash } as MemoryLedgerRecord;
     mkdirSync(dirname(this.filePath), { recursive: true });
-    const tmpExists = existsSync(this.filePath);
-    if (!tmpExists) {
-      writeFileSync(this.filePath, "", "utf8");
-    }
     appendFileSync(this.filePath, JSON.stringify(full) + "\n", "utf8");
     this.records.push(full);
     return full;
@@ -241,45 +407,43 @@ export class MemoryLedger {
     const workspace = provenance.workspace?.trim() || undefined;
     const source = normalizeSource(provenance.source);
 
-    for (const pattern of REFUSED_SECRET_PATTERNS) {
-      if (pattern.test(trimmed)) {
-        throw new MemoryLedgerError("refused: memory text looks like secret material");
-      }
-    }
+    assertNoSecretMaterial("text", trimmed);
     const redactedText = redactMemoryText(trimmed);
     const wasRedacted = redactedText !== trimmed;
 
-    const identity = identityOf(scope, workspace, key);
-    const existing = this.liveEntries().find(
-      (entry) => identityOf(entry.scope, entry.workspace, entry.key) === identity,
-    );
-    if (existing) {
-      if (existing.text === redactedText) return { entry: existing, deduplicated: true };
-      throw new MemoryLedgerError(
-        `memory key "${key}" already exists in ${scope} scope with different content; forget it first`,
+    return this.withWriteLock(() => {
+      const identity = identityOf(scope, workspace, key);
+      const existing = this.liveEntries().find(
+        (entry) => identityOf(entry.scope, entry.workspace, entry.key) === identity,
       );
-    }
-    if (this.tombstoned(scope, workspace, key)) {
-      throw new MemoryLedgerError(
-        `memory key "${key}" is tombstoned in ${scope} scope and cannot be resurrected`,
-      );
-    }
-    const seq = this.records.length + 1;
-    const record = this.append({
-      schema: MEMORY_ENTRY_SCHEMA,
-      seq,
-      type: "remember",
-      id: this.idFactory(seq),
-      key,
-      text: redactedText,
-      redacted: wasRedacted,
-      actor,
-      scope,
-      ...(workspace !== undefined ? { workspace } : {}),
-      source,
-      createdAt: this.now(),
-    } as Omit<MemoryLedgerEntry, "prev" | "hash">);
-    return { entry: record as MemoryLedgerEntry, deduplicated: false };
+      if (existing) {
+        if (existing.text === redactedText) return { entry: existing, deduplicated: true };
+        throw new MemoryLedgerError(
+          `memory key "${key}" already exists in ${scope} scope with different content; forget it first`,
+        );
+      }
+      if (this.tombstoned(scope, workspace, key)) {
+        throw new MemoryLedgerError(
+          `memory key "${key}" is tombstoned in ${scope} scope and cannot be resurrected`,
+        );
+      }
+      const seq = this.records.length + 1;
+      const record = this.appendUnderLock({
+        schema: MEMORY_ENTRY_SCHEMA,
+        seq,
+        type: "remember",
+        id: this.idFactory(seq),
+        key,
+        text: redactedText,
+        redacted: wasRedacted,
+        actor,
+        scope,
+        ...(workspace !== undefined ? { workspace } : {}),
+        source,
+        createdAt: this.now(),
+      } as Omit<MemoryLedgerEntry, "prev" | "hash">);
+      return { entry: record as MemoryLedgerEntry, deduplicated: false };
+    });
   }
 
   recall(
@@ -291,9 +455,13 @@ export class MemoryLedger {
       limit?: number;
     } = {},
   ): MemoryRecallResult[] {
+    this.load();
     const needle = (query ?? "").trim().toLowerCase();
     let entries = this.liveEntries();
-    if (filter.scope !== undefined) entries = entries.filter((e) => e.scope === filter.scope);
+    if (filter.scope !== undefined) {
+      const scope = normalizeScope(filter.scope);
+      entries = entries.filter((e) => e.scope === scope);
+    }
     if (filter.workspace !== undefined) {
       entries = entries.filter((e) => (e.workspace ?? "") === (filter.workspace ?? ""));
     }
@@ -325,32 +493,42 @@ export class MemoryLedger {
     key: string,
     tombstone: { actor: string; reason: string; scope?: MemoryScope; workspace?: string },
   ): MemoryLedgerTombstone {
+    if (!KEY_PATTERN.test(key)) {
+      throw new MemoryLedgerError(
+        "memory key must match [A-Za-z0-9][A-Za-z0-9._-]{0,127}",
+      );
+    }
     const actor = tombstone.actor?.trim();
     const reason = tombstone.reason?.trim();
     if (!actor) throw new MemoryLedgerError("actor is required to forget a memory");
     if (!reason) throw new MemoryLedgerError("reason is required to forget a memory");
     const scope = normalizeScope(tombstone.scope);
     const workspace = tombstone.workspace?.trim() || undefined;
-    const identity = identityOf(scope, workspace, key);
-    const existing = this.liveEntries().find(
-      (entry) => identityOf(entry.scope, entry.workspace, entry.key) === identity,
-    );
-    if (!existing) {
-      throw new MemoryLedgerError(`no live memory "${key}" in ${scope} scope`);
-    }
-    const seq = this.records.length + 1;
-    const record = this.append({
-      schema: MEMORY_ENTRY_SCHEMA,
-      seq,
-      type: "forget",
-      key,
-      scope,
-      ...(workspace !== undefined ? { workspace } : {}),
-      actor,
-      reason,
-      createdAt: this.now(),
-    } as Omit<MemoryLedgerTombstone, "prev" | "hash">);
-    return record as MemoryLedgerTombstone;
+    assertNoSecretMaterial("reason", reason);
+    const redactedReason = redactMemoryText(reason);
+
+    return this.withWriteLock(() => {
+      const identity = identityOf(scope, workspace, key);
+      const existing = this.liveEntries().find(
+        (entry) => identityOf(entry.scope, entry.workspace, entry.key) === identity,
+      );
+      if (!existing) {
+        throw new MemoryLedgerError(`no live memory "${key}" in ${scope} scope`);
+      }
+      const seq = this.records.length + 1;
+      const record = this.appendUnderLock({
+        schema: MEMORY_ENTRY_SCHEMA,
+        seq,
+        type: "forget",
+        key,
+        scope,
+        ...(workspace !== undefined ? { workspace } : {}),
+        actor,
+        reason: redactedReason,
+        createdAt: this.now(),
+      } as Omit<MemoryLedgerTombstone, "prev" | "hash">);
+      return record as MemoryLedgerTombstone;
+    });
   }
 
   /** Recompute the hash chain offline and report the first broken record. */

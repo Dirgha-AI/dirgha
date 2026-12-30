@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,13 +18,24 @@ function captureStdout(): string[] {
   return out;
 }
 
+const originalLedgerFile = process.env.DIRGHA_MEMORY_LEDGER_FILE;
+
 afterEach(() => {
   vi.restoreAllMocks();
+  if (originalLedgerFile === undefined) delete process.env.DIRGHA_MEMORY_LEDGER_FILE;
+  else process.env.DIRGHA_MEMORY_LEDGER_FILE = originalLedgerFile;
 });
+
+async function isolatedCwd(): Promise<{ dir: string; ledgerFile: string }> {
+  const dir = await cwd();
+  const ledgerFile = join(dir, "ledger.jsonl");
+  process.env.DIRGHA_MEMORY_LEDGER_FILE = ledgerFile;
+  return { dir, ledgerFile };
+}
 
 describe("dirgha memory ledger CLI", () => {
   it("remembers, recalls, forgets and verifies as JSON", async () => {
-    const dir = await cwd();
+    const { dir, ledgerFile } = await isolatedCwd();
     const out = captureStdout();
 
     expect(
@@ -43,6 +55,7 @@ describe("dirgha memory ledger CLI", () => {
       actor: "salik",
     });
     expect(remembered.data.deduplicated).toBe(false);
+    expect(existsSync(ledgerFile)).toBe(true);
 
     out.length = 0;
     expect(await memorySubcommand.run(["recall", "deploy", "--json"], { cwd: dir })).toBe(0);
@@ -65,8 +78,33 @@ describe("dirgha memory ledger CLI", () => {
     expect((JSON.parse(out.join("")) as { data: { valid: boolean } }).data.valid).toBe(true);
   });
 
-  it("returns usage errors when actor or reason is missing", async () => {
-    const dir = await cwd();
+  it("writes only to the isolated file, never to a developer's home ledger", async () => {
+    const { dir, ledgerFile } = await isolatedCwd();
+    const out = captureStdout();
+    for (const key of ["first-run", "second-run"]) {
+      out.length = 0;
+      expect(
+        await memorySubcommand.run(
+          ["remember", key, `value from ${key}`, "--actor", key, "--json"],
+          { cwd: dir },
+        ),
+      ).toBe(0);
+      out.length = 0;
+      expect(
+        await memorySubcommand.run(
+          ["forget", key, "--actor", key, "--reason", "run complete", "--json"],
+          { cwd: dir },
+        ),
+      ).toBe(0);
+    }
+    expect(existsSync(ledgerFile)).toBe(true);
+    out.length = 0;
+    expect(await memorySubcommand.run(["verify", "--json"], { cwd: dir })).toBe(0);
+    expect((JSON.parse(out.join("")) as { data: { records: number } }).data.records).toBe(4);
+  });
+
+  it("returns usage errors when actor, reason, scope or source is missing or invalid", async () => {
+    const { dir } = await isolatedCwd();
     const out = captureStdout();
     expect(
       await memorySubcommand.run(["remember", "k", "text", "--json"], { cwd: dir }),
@@ -75,6 +113,24 @@ describe("dirgha memory ledger CLI", () => {
     out.length = 0;
     expect(
       await memorySubcommand.run(["forget", "k", "--actor", "a", "--json"], { cwd: dir }),
+    ).toBe(2);
+    out.length = 0;
+    expect(
+      await memorySubcommand.run(
+        ["remember", "k", "text", "--actor", "a", "--scope", "Project", "--json"],
+        { cwd: dir },
+      ),
+    ).toBe(2);
+    out.length = 0;
+    expect(
+      await memorySubcommand.run(
+        ["remember", "k", "text", "--actor", "a", "--source", "carrier-pigeon", "--json"],
+        { cwd: dir },
+      ),
+    ).toBe(2);
+    out.length = 0;
+    expect(
+      await memorySubcommand.run(["recall", "--scope", "nope", "--json"], { cwd: dir }),
     ).toBe(2);
   });
 });

@@ -3,7 +3,12 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MemoryLedger, MemoryLedgerError, MEMORY_GENESIS_HASH } from "../memory-ledger.js";
+import {
+  MemoryLedger,
+  MemoryLedgerError,
+  MEMORY_ENTRY_SCHEMA,
+  MEMORY_GENESIS_HASH,
+} from "../memory-ledger.js";
 
 async function ledgerFile(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "dirgha-memory-ledger-"));
@@ -125,12 +130,81 @@ describe("explicit memory ledger", () => {
     const raw = readFileSync(filePath, "utf8");
     const tampered = raw.replace("second", "changed");
     writeFileSync(filePath, tampered, "utf8");
-    const broken = new MemoryLedger({ filePath }).verify();
-    expect(broken.valid).toBe(false);
-    expect(broken.error).toContain("hash mismatch");
+    expect(() => new MemoryLedger({ filePath })).toThrow(/hash mismatch/);
 
     const badPath = await ledgerFile();
     writeFileSync(badPath, "{not json\n", "utf8");
     expect(() => new MemoryLedger({ filePath: badPath })).toThrow(MemoryLedgerError);
+  });
+
+  it("fails closed on shallow, ill-typed or out-of-sequence records", async () => {
+    const filePath = await ledgerFile();
+    const ledger = new MemoryLedger({ filePath });
+    ledger.remember("one", "first", { actor: "a1" });
+    ledger.remember("two", "second", { actor: "a1" });
+    const [firstLine, secondLine] = readFileSync(filePath, "utf8")
+      .split("\n")
+      .filter((line) => line.trim() !== "");
+
+    const shallow = await ledgerFile();
+    writeFileSync(
+      shallow,
+      JSON.stringify({ schema: MEMORY_ENTRY_SCHEMA, type: "remember" }) + "\n",
+      "utf8",
+    );
+    expect(() => new MemoryLedger({ filePath: shallow })).toThrow(MemoryLedgerError);
+
+    const badType = await ledgerFile();
+    const remember = JSON.parse(firstLine!) as Record<string, unknown>;
+    writeFileSync(badType, JSON.stringify({ ...remember, redacted: "yes" }) + "\n", "utf8");
+    expect(() => new MemoryLedger({ filePath: badType })).toThrow(MemoryLedgerError);
+
+    const skipSeq = await ledgerFile();
+    const renumbered = JSON.parse(secondLine!) as Record<string, unknown>;
+    renumbered.seq = 7;
+    writeFileSync(skipSeq, `${firstLine}\n${JSON.stringify(renumbered)}\n`, "utf8");
+    expect(() => new MemoryLedger({ filePath: skipSeq })).toThrow(/sequence continuity/);
+  });
+
+  it("reloads under an interprocess lock so concurrent writers never fork the chain", async () => {
+    const filePath = await ledgerFile();
+    const first = new MemoryLedger({ filePath });
+    const second = new MemoryLedger({ filePath });
+    first.remember("alpha", "one", { actor: "a1" });
+    second.remember("beta", "two", { actor: "a1" });
+    first.remember("gamma", "three", { actor: "a1" });
+
+    const reopened = new MemoryLedger({ filePath });
+    expect(reopened.verify()).toMatchObject({ valid: true, records: 3 });
+    expect(reopened.recall().map((r) => r.key).sort()).toEqual(["alpha", "beta", "gamma"]);
+
+    expect(() => second.remember("alpha", "changed", { actor: "a1" })).toThrow(/already exists/);
+    expect(second.remember("beta", "two", { actor: "a1" }).deduplicated).toBe(true);
+    expect(new MemoryLedger({ filePath }).verify().valid).toBe(true);
+  });
+
+  it("rejects invalid scope and source values and sanitises tombstone reasons", async () => {
+    const filePath = await ledgerFile();
+    const ledger = new MemoryLedger({ filePath });
+    expect(() =>
+      ledger.remember("k", "value", { actor: "a1", scope: "Project" as never }),
+    ).toThrow(/scope/);
+    expect(() =>
+      ledger.remember("k", "value", { actor: "a1", source: "pigeon" as never }),
+    ).toThrow(/source/);
+
+    ledger.remember("contact", "value", { actor: "a1" });
+    const tombstone = ledger.forget("contact", {
+      actor: "a1",
+      reason: "superseded by ada@example.com",
+    });
+    expect(tombstone.reason).not.toContain("ada@example.com");
+    expect(tombstone.reason).toContain("[REDACTED]");
+
+    ledger.remember("token", "value", { actor: "a1" });
+    expect(() =>
+      ledger.forget("token", { actor: "a1", reason: "sk-abcdefghijklmnopqrstuvwx" }),
+    ).toThrow(/secret/);
+    expect(new MemoryLedger({ filePath }).verify().valid).toBe(true);
   });
 });

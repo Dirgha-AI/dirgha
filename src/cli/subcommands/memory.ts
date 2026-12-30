@@ -211,6 +211,27 @@ function ledgerFlag(flags: Record<string, string | boolean>, name: string): stri
   return typeof value === 'string' ? value : undefined;
 }
 
+const LEDGER_SCOPES: readonly MemoryScope[] = ['user', 'project'];
+const LEDGER_SOURCES: readonly MemorySource[] = ['cli', 'turn', 'api', 'import'];
+
+function parseLedgerScope(
+  flags: Record<string, string | boolean>,
+): { scope?: MemoryScope } | { error: string } {
+  const raw = ledgerFlag(flags, 'scope');
+  if (raw === undefined) return {};
+  if ((LEDGER_SCOPES as readonly string[]).includes(raw)) return { scope: raw as MemoryScope };
+  return { error: `--scope must be one of ${LEDGER_SCOPES.join('|')} (got "${raw}")` };
+}
+
+function parseLedgerSource(
+  flags: Record<string, string | boolean>,
+): { source?: MemorySource } | { error: string } {
+  const raw = ledgerFlag(flags, 'source');
+  if (raw === undefined) return {};
+  if ((LEDGER_SOURCES as readonly string[]).includes(raw)) return { source: raw as MemorySource };
+  return { error: `--source must be one of ${LEDGER_SOURCES.join('|')} (got "${raw}")` };
+}
+
 function runMemoryLedger(op: string, args: string[]): number {
   const { positionals, flags } = parseLedgerArgs(args);
   const asJson = flags.json === true;
@@ -224,6 +245,18 @@ function runMemoryLedger(op: string, args: string[]): number {
     else stderr.write(message + '\n' + (usage ? HELP + '\n' : ''));
     return usage ? 2 : 1;
   };
+  if (op === 'remember' || op === 'forget') {
+    const scope = parseLedgerScope(flags);
+    if ('error' in scope) return failWith(scope.error, true);
+  }
+  if (op === 'remember') {
+    const source = parseLedgerSource(flags);
+    if ('error' in source) return failWith(source.error, true);
+  }
+  if (op === 'recall') {
+    const scope = parseLedgerScope(flags);
+    if ('error' in scope) return failWith(scope.error, true);
+  }
   let ledger: MemoryLedger;
   try {
     ledger = new MemoryLedger();
@@ -241,11 +274,13 @@ function runMemoryLedger(op: string, args: string[]): number {
           true,
         );
       }
+      const scope = parseLedgerScope(flags);
+      const source = parseLedgerSource(flags);
       const { entry, deduplicated } = ledger.remember(key, text, {
         actor,
-        scope: ledgerFlag(flags, 'scope') as MemoryScope | undefined,
+        scope: 'scope' in scope ? scope.scope : undefined,
         workspace: ledgerFlag(flags, 'workspace'),
-        source: ledgerFlag(flags, 'source') as MemorySource | undefined,
+        source: 'source' in source ? source.source : undefined,
       });
       return emit(
         { entry, deduplicated },
@@ -256,12 +291,16 @@ function runMemoryLedger(op: string, args: string[]): number {
     }
     if (op === 'recall') {
       const limitFlag = ledgerFlag(flags, 'limit');
-      const limit = limitFlag !== undefined ? Number.parseInt(limitFlag, 10) : undefined;
-      if (limitFlag !== undefined && (!Number.isInteger(limit) || limit! < 1)) {
-        return failWith('--limit must be a positive integer');
+      const limit = limitFlag !== undefined ? Number(limitFlag) : undefined;
+      if (
+        limitFlag !== undefined &&
+        (!/^\d+$/.test(limitFlag) || !Number.isInteger(limit) || limit! < 1)
+      ) {
+        return failWith('--limit must be a positive integer', true);
       }
+      const scope = parseLedgerScope(flags);
       const results = ledger.recall(positionals.join(' '), {
-        scope: ledgerFlag(flags, 'scope') as MemoryScope | undefined,
+        scope: 'scope' in scope ? scope.scope : undefined,
         workspace: ledgerFlag(flags, 'workspace'),
         actor: ledgerFlag(flags, 'actor'),
         ...(limit !== undefined ? { limit } : {}),
@@ -278,10 +317,11 @@ function runMemoryLedger(op: string, args: string[]): number {
       if (!key || !actor || !reason) {
         return failWith('Usage: dirgha memory forget <key> --actor <who> --reason <why> [--scope user|project] [--workspace <id>] [--json]', true);
       }
+      const scope = parseLedgerScope(flags);
       const tombstone = ledger.forget(key, {
         actor,
         reason,
-        scope: ledgerFlag(flags, 'scope') as MemoryScope | undefined,
+        scope: 'scope' in scope ? scope.scope : undefined,
         workspace: ledgerFlag(flags, 'workspace'),
       });
       return emit({ tombstone }, `Tombstoned ${tombstone.key} (seq ${tombstone.seq})`);
