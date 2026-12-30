@@ -44,6 +44,19 @@
     `docs/security/KEY-CUSTODY.md`, `docs/security/QUESTIONNAIRE.md` rows
     7/11/13, `docs/KNOWN-LIMITS.md`; the two new suites join
     `npm run test:security` and the CI security-gate pin.
+- **PQC: new receipt roots default to ML-DSA-44; Ed25519 receipts still verify.**
+  `dirgha_core::host::ReceiptRootKey` is the signing identity at the root of a
+  receipt chain. `ReceiptRootKey::generate()` draws a 32-byte FIPS 204 seed from
+  the OS CSPRNG and creates an ML-DSA-44 root (`DEFAULT_RECEIPT_ROOT_ALG`);
+  `ReceiptRootKey::from_ed25519(key)` wraps an existing Ed25519 root so legacy
+  chains keep sealing and verifying under their original primitive.
+  `ReceiptRootKey::seal(body)` dispatches on the root's algorithm, and
+  `public_key()` returns the `SignaturePublicKey` trust anchor a verifier needs.
+  Verification is unchanged: dispatch is on the signed `alg` field, Ed25519
+  receipts and legacy receipts without `alg` verify exactly as before, and an
+  Ed25519 anchor never verifies an ML-DSA receipt or the reverse. Tests:
+  `crates/dirgha-core/src/host.rs` (`new_receipt_roots_default_to_ml_dsa_44`,
+  `ed25519_receipt_roots_still_seal_and_verify`).
 
 - **Provider model catalogues: offline contract tests for the 12 untested catalogue rows (D-PROV-001, 004, 005, 007, 017, 019, 025, 030, 034, 036, 037, 038).**
   Each provider catalogue test pins the model list, default, deprecations,
@@ -509,6 +522,13 @@
 
 ### Fixed
 
+- **Desktop command palette asks before trusting a folder.** Choosing
+  "Trust this folder" from the command palette called `project/update`
+  immediately, skipping the confirmation that names the access preset, the
+  project hooks the trust approves and the extensions it loads. It now opens the
+  same Trust folder dialog as the header action, so cancelling trusts nothing.
+  Tests: `desktop/src/App.test.tsx`.
+
 - **Desktop web host reports an unreachable local service as a typed
   connection error.** `BrowserRuntime.http` let a browser `fetch` rejection
   (`TypeError: Failed to fetch`, timeout) escape untyped, so a read request
@@ -520,6 +540,21 @@
   fetch`, `NetworkError`, `Load failed`, …) to the existing unreachable /
   local-runtime sentences. Tests: `desktop/src/rpc/browserRuntime.test.ts`,
   `desktop/src/app/errorText.test.ts`.
+
+- **Interactive CLI TUI paints only changed lines and stops full-clearing
+  mid-stream (double-layer / flicker regression).** During fast output Ink
+  repainted the whole live block with erase-lines plus a full redraw on every
+  frame, and any frame taller than the terminal fell into Ink's
+  `clearTerminal` path (`ESC[2J ESC[3J ESC[H` followed by a complete repaint
+  of the accumulated transcript), which terminals that drop synchronized
+  output painted as stale lines over new ones. The TUI render now enables
+  Ink's incremental diff renderer with a ~16 ms frame budget, the live
+  streaming chunk is capped by characters and by rendered rows
+  (`splitLiveText()`), splitting overflow into committed history including
+  on `text_end`, and the alternate screen buffer is the default for the Ink
+  TUI (`alternateBuffer: false` keeps primary-screen scrollback). Tests:
+  `src/__tests__/ink-frame-diff.test.ts` (fail on the old renderer, pass on
+  the new one).
 
 - **`dirgha models --json` stays one machine-readable envelope.** `models
   refresh --json` printed the human `fetching N providers…` line on stdout

@@ -100,7 +100,7 @@ class FailingStream:
 @pytest.fixture()
 def state(tmp_path):
     state_dir = tmp_path / "state"
-    assert ok(state_dir, "db", "init")["schema_version"] == 4
+    assert ok(state_dir, "db", "init")["schema_version"] == 5
     return state_dir
 
 
