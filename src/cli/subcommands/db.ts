@@ -4,8 +4,9 @@
  * Dry-run by default: prints the schema/data diff and the exact DDL, writes
  * nothing to the target. Pass `--apply` to run the schema, rows and identity
  * sequences in one transaction, then verify every table, foreign key, row
- * count and row digest. Every run (dry run included) emits a signed
- * `dirgha.receipt/v1` of kind `db.migration`.
+ * count and row digest. Every completed migration (dry run or apply) emits a
+ * signed `dirgha.receipt/v1` of kind `db.migration`; a failure before a plan
+ * exits 1 without one.
  *
  * The Python/`psql` boundary is injectable (`createPsqlTarget`), so tests
  * drive the whole path with an in-memory target.
