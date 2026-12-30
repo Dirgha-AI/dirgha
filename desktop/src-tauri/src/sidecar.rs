@@ -587,9 +587,7 @@ impl RpcBridge {
             );
             return;
         }
-        let delay = AUTO_RESTART_BASE_DELAY
-            .saturating_mul(1u32 << (attempt - 1).min(5))
-            .min(AUTO_RESTART_MAX_DELAY);
+        let delay = auto_restart_delay(attempt);
         let bridge = Arc::clone(self);
         let _ = thread::Builder::new()
             .name("deepcode-sidecar-restart".into())
@@ -932,6 +930,14 @@ fn scrub_delta(appdir: &str, lookup: &impl Fn(&str) -> Option<String>) -> ScrubD
             .next()
             .expect("the path-list separator is a single character"),
     )
+}
+
+/// Bounded exponential backoff for the automatic sidecar restart: 500 ms,
+/// 1 s, 2 s, 4 s, 8 s, then capped at 15 s.
+fn auto_restart_delay(attempt: u32) -> Duration {
+    AUTO_RESTART_BASE_DELAY
+        .saturating_mul(1u32 << attempt.saturating_sub(1).min(5))
+        .min(AUTO_RESTART_MAX_DELAY)
 }
 
 /// Frame limit negotiated from the service's `initialize` reply. Falls back
@@ -1314,6 +1320,17 @@ mod tests {
             executed > 0,
             "no parity case matched this platform's path separator"
         );
+    }
+
+    #[test]
+    fn auto_restart_backoff_is_bounded() {
+        assert_eq!(auto_restart_delay(1), Duration::from_millis(500));
+        assert_eq!(auto_restart_delay(2), Duration::from_millis(1_000));
+        assert_eq!(auto_restart_delay(3), Duration::from_millis(2_000));
+        assert_eq!(auto_restart_delay(4), Duration::from_millis(4_000));
+        assert_eq!(auto_restart_delay(5), Duration::from_millis(8_000));
+        assert_eq!(auto_restart_delay(6), AUTO_RESTART_MAX_DELAY);
+        assert_eq!(auto_restart_delay(50), AUTO_RESTART_MAX_DELAY);
     }
 
     #[test]
