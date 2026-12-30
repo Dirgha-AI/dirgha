@@ -33,17 +33,32 @@ describe("dirgha web", () => {
     const close = vi.fn(async () => undefined);
     startWebServer.mockResolvedValueOnce({ url: "http://127.0.0.1:9000", close });
 
-    const pending = capture(() => webSubcommand.run(["--port=9000", "--json"], { cwd: process.cwd() }));
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    process.emit("SIGINT");
-    const { code, out } = await pending;
+    let sigintHandler: (() => void) | undefined;
+    const onceSpy = vi.spyOn(process, "once").mockImplementation(((
+      event: string | symbol,
+      listener: (...args: unknown[]) => void,
+    ) => {
+      if (event === "SIGINT") sigintHandler = listener as () => void;
+      return process;
+    }) as typeof process.once);
 
-    expect(startWebServer).toHaveBeenCalledWith({ port: 9000 });
-    expect(code).toBe(0);
-    expect(JSON.parse(out.trim())).toEqual({
-      url: "http://127.0.0.1:9000",
-      pages: ["/", "/cost", "/ledger"],
-    });
-    expect(close).toHaveBeenCalled();
+    try {
+      const pending = capture(() =>
+        webSubcommand.run(["--port=9000", "--json"], { cwd: process.cwd() }),
+      );
+      await vi.waitFor(() => expect(sigintHandler).toBeTypeOf("function"));
+      sigintHandler!();
+      const { code, out } = await pending;
+
+      expect(startWebServer).toHaveBeenCalledWith({ port: 9000 });
+      expect(code).toBe(0);
+      expect(JSON.parse(out.trim())).toEqual({
+        url: "http://127.0.0.1:9000",
+        pages: ["/", "/cost", "/ledger"],
+      });
+      expect(close).toHaveBeenCalled();
+    } finally {
+      onceSpy.mockRestore();
+    }
   });
 });

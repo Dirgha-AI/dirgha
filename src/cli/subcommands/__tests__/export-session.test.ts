@@ -1,11 +1,12 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { exportSessionSubcommand } from "../export-session.js";
 import { capture } from "./capture-stdio.js";
 
 const sessionsDir = () => join(homedir(), ".dirgha", "sessions");
+const dirs: string[] = [];
 
 const ENTRIES = [
   { type: "message", ts: "2026-12-27T10:00:00Z", message: { role: "user", content: "hello" } },
@@ -24,6 +25,7 @@ async function seed(): Promise<void> {
 afterEach(async () => {
   vi.restoreAllMocks();
   await rm(join(homedir(), ".dirgha", "sessions"), { recursive: true, force: true });
+  while (dirs.length > 0) await rm(dirs.pop()!, { recursive: true, force: true });
 });
 
 describe("dirgha export-session", () => {
@@ -53,10 +55,12 @@ describe("dirgha export-session", () => {
 
   it("writes a jsonl export to a file in the given cwd", async () => {
     await seed();
-    const outPath = join(homedir(), "exported.jsonl");
+    const outDir = await mkdtemp(join(tmpdir(), "dirgha-export-session-"));
+    dirs.push(outDir);
+    const outPath = join(outDir, "exported.jsonl");
     const { code, out } = await capture(() =>
       exportSessionSubcommand.run(["exp-1", "exported.jsonl", "--format=jsonl", "--no-redact"], {
-        cwd: homedir(),
+        cwd: outDir,
       }),
     );
     expect(code).toBe(0);

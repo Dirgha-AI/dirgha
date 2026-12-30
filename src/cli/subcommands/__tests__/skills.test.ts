@@ -1,12 +1,12 @@
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtemp } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { skillsSubcommand } from "../skills.js";
 import { capture } from "./capture-stdio.js";
 
 const userSkills = () => join(homedir(), ".dirgha", "skills");
+const dirs: string[] = [];
 
 const SKILL = `---
 name: demo-skill
@@ -27,6 +27,7 @@ async function seedSkill(name = "demo-skill"): Promise<void> {
 afterEach(async () => {
   vi.restoreAllMocks();
   await rm(userSkills(), { recursive: true, force: true });
+  while (dirs.length > 0) await rm(dirs.pop()!, { recursive: true, force: true });
 });
 
 describe("dirgha skills", () => {
@@ -72,6 +73,7 @@ describe("dirgha skills", () => {
 
   it("installs a local skill directory and uninstalls it", async () => {
     const source = await mkdtemp(join(tmpdir(), "dirgha-skill-src-"));
+    dirs.push(source);
     await writeFile(join(source, "SKILL.md"), SKILL.replace("demo-skill", "local-skill"), "utf8");
 
     const installed = await capture(() =>
