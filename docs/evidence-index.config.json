@@ -105,6 +105,10 @@
     {
       "glob": "docs/PQC-HYBRID-KEM-PLAN.md",
       "reason": "planning note for a future hybrid KEM suite, not a shipped feature"
+    },
+    {
+      "glob": "docs/gateway/PARITY-CONTRACTS.md",
+      "reason": "contract-test evidence guide and historical row provenance"
     }
   ]
 }

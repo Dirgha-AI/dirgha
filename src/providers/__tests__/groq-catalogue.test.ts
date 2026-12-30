@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { GroqProvider } from "../extra-providers.js";
 import {
   GROQ_ACTIVE,
   GROQ_BY_ID,
@@ -27,6 +28,27 @@ describe("Groq model catalogue", () => {
     ]);
     expect(GROQ_DEFAULT.id).toBe("llama-3.3-70b-versatile");
     expect(GROQ_ACTIVE).toEqual(GROQ_CATALOGUE);
+  });
+
+  it("gives every model an explicit thinking mode and enables it only for QwQ", () => {
+    expect(GROQ_CATALOGUE.map((m) => [m.id, m.thinkingMode])).toEqual([
+      ["llama-3.3-70b-versatile", "none"],
+      ["llama-3.1-8b-instant", "none"],
+      ["mixtral-8x7b-32768", "none"],
+      ["gemma2-9b-it", "none"],
+      ["openai/gpt-oss-120b", "none"],
+      ["qwen-qwq-32b", "always-on"],
+    ]);
+    for (const entry of GROQ_CATALOGUE) {
+      expect(entry.thinkingParam, entry.id).toBeNull();
+    }
+    const provider = new GroqProvider({ apiKey: "test-only" });
+    for (const entry of GROQ_CATALOGUE) {
+      expect(provider.supportsThinking(`groq/${entry.id}`), entry.id).toBe(
+        entry.thinkingMode !== "none",
+      );
+    }
+    expect(provider.supportsThinking("groq/not-in-the-catalogue")).toBe(false);
   });
 
   it("pins windows and pricing of the headline models", () => {

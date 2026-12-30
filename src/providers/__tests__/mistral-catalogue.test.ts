@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MistralProvider } from "../extra-providers.js";
 import {
   MISTRAL_ACTIVE,
   MISTRAL_BY_ID,
@@ -24,6 +25,25 @@ describe("Mistral model catalogue", () => {
     ]);
     expect(MISTRAL_DEFAULT.id).toBe("mistral-large-latest");
     expect(MISTRAL_ACTIVE).toEqual(MISTRAL_CATALOGUE);
+  });
+
+  it("gives every model an explicit thinking mode and enables it only for Magistral", () => {
+    expect(MISTRAL_CATALOGUE.map((m) => [m.id, m.thinkingMode])).toEqual([
+      ["mistral-large-latest", "none"],
+      ["mistral-medium-3", "none"],
+      ["codestral-latest", "none"],
+      ["magistral-medium-latest", "always-on"],
+    ]);
+    for (const entry of MISTRAL_CATALOGUE) {
+      expect(entry.thinkingParam, entry.id).toBeNull();
+    }
+    const provider = new MistralProvider({ apiKey: "test-only" });
+    for (const entry of MISTRAL_CATALOGUE) {
+      expect(provider.supportsThinking(`mistral/${entry.id}`), entry.id).toBe(
+        entry.thinkingMode !== "none",
+      );
+    }
+    expect(provider.supportsThinking("mistral/not-in-the-catalogue")).toBe(false);
   });
 
   it("pins windows and pricing per model", () => {
