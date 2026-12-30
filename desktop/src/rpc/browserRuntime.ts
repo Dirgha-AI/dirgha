@@ -367,9 +367,16 @@ export class BrowserRuntime implements ClientRuntime {
    * own 4 MiB limit so a large tool result can cross the bridge.
    */
   private frameLimit(): number {
-    return (
-      this.state.serverInfo?.capabilities.maxMessageBytes ?? 4 * 1024 * 1024
-    );
+    const advertised = this.state.serverInfo?.capabilities.maxMessageBytes;
+    if (
+      typeof advertised === "number" &&
+      Number.isFinite(advertised) &&
+      advertised >= 64 * 1024 &&
+      advertised <= 64 * 1024 * 1024
+    ) {
+      return Math.floor(advertised);
+    }
+    return 4 * 1024 * 1024;
   }
 
   /** The service's budget for the method; an older service sends none. */

@@ -97,6 +97,21 @@ afterEach(async () => {
 });
 
 describe("BrowserRuntime connection and retry contract", () => {
+  it("ignores an implausible advertised frame cap and keeps the 4 MiB default", async () => {
+    const tinyHandshake = {
+      ...handshake,
+      capabilities: { ...handshake.capabilities, maxMessageBytes: 16 },
+    };
+    handle = (socket, frame) =>
+      socket.result(
+        frame,
+        frame.method === "initialize" ? tinyHandshake : { text: "y".repeat(1024 * 1024) },
+      );
+    expect((await runtime.status()).phase).toBe("ready");
+    const result = await runtime.request("project/list" as never, {} as never);
+    expect((result as { text: string }).text).toHaveLength(1024 * 1024);
+  });
+
   it("accepts a large tool-result frame when the service sends no frame cap", async () => {
     const bareHandshake = {
       ...handshake,
