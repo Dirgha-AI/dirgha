@@ -350,12 +350,33 @@ export class SessionStore {
 }
 
 class SessionImpl implements Session {
+  /**
+   * Serialized writer queue. Every append runs after the previous one has
+   * written and fsynced, so concurrent fire-and-forget appends from the
+   * agent loop can never interleave lines or land out of call order.
+   */
+  private writeChain: Promise<void> = Promise.resolve();
+
   constructor(
     readonly id: string,
     readonly path: string,
   ) {}
 
-  async append(entry: SessionEntry): Promise<void> {
+  append(entry: SessionEntry): Promise<void> {
+    const write = this.writeChain.then(() => this.appendSerialized(entry));
+    this.writeChain = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    return write;
+  }
+
+  /** Resolves once every queued append has been flushed to disk. */
+  flush(): Promise<void> {
+    return this.writeChain;
+  }
+
+  private async appendSerialized(entry: SessionEntry): Promise<void> {
     // Crash-safe append: one write + fsync. If a previous process was
     // killed mid-write the file may end in a partial line without a
     // trailing newline; emit a leading newline so the new entry stays on
