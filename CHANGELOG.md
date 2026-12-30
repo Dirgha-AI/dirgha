@@ -13,6 +13,23 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Token accounting on OpenAI-compatible endpoints that report usage on every
+  streamed chunk** (StepFun, for one). The first chunk's partial counters
+  (`completion_tokens: 0`) used to win, so every turn recorded zero output
+  tokens. Usage is now merged across the stream and emitted once at the end.
+- **Desktop composer queue**: a message queued while the Session has no running
+  Turn (a finishing Turn in another Session, a busy composer, or a fresh
+  Session) is delivered as soon as the composer can send instead of staying
+  parked until a Turn transition that may never arrive.
+
+### Added
+
+- **Generic `custom` provider** for any OpenAI-compatible endpoint:
+  `CUSTOM_BASE_URL` (required), `CUSTOM_API_KEY` and `CUSTOM_MODEL`, addressed
+  as `custom/<model>` or bare `custom` with `CUSTOM_MODEL`.
+
 ## [2.2.10] - 2026-12-30
 
 Release train 2.2.10: `@dirgha/code` 2.2.10 on npm (`v2.2.10` tag) and the

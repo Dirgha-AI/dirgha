@@ -231,6 +231,12 @@ export function useComposerQueue(options: ComposerQueueOptions): ComposerQueue {
         return false;
       }
       update(enqueueMessage(current, { text, skillIds }));
+      // A message queued while no Turn is running is waiting only on this
+      // window (busy, a finishing Turn in another Session, or a fresh
+      // Session). Ask for a drain so it is delivered as soon as the composer
+      // can send instead of staying parked until a Turn transition that may
+      // never come. A restored queue still never sets this.
+      if (!runningTurnId) drainRequested.current = true;
       setNotice({
         text: t(
           "composer.queue.notice.queued",
@@ -240,7 +246,7 @@ export function useComposerQueue(options: ComposerQueueOptions): ComposerQueue {
       });
       return true;
     },
-    [threadId, t, update],
+    [threadId, t, update, runningTurnId],
   );
 
   const edit = useCallback(

@@ -252,7 +252,7 @@ describe("OpenAIProvider SSE → AgentEvent mapping", () => {
     });
   });
 
-  it("reports usage once, with cached tokens", async () => {
+  it("reports merged usage once, with cached tokens", async () => {
     const sent = await run(
       provider,
       [
@@ -268,7 +268,7 @@ describe("OpenAIProvider SSE → AgentEvent mapping", () => {
       { type: "text_delta", delta: "x" },
       { type: "text_end" },
       { type: "stop_reason", reason: "end_turn" },
-      { type: "usage", inputTokens: 12, outputTokens: 3, cachedTokens: 7 },
+      { type: "usage", inputTokens: 99, outputTokens: 99, cachedTokens: 7 },
     ]);
   });
 

@@ -1,22 +1,22 @@
 ### fs_write [y] -> approve_once
 
-⚠ Approve fs_write? (y/n/a=always/d=deny-all) [n]
+⚠ Approve fs_write? (y=once/a=session/n=deny/d=deny-all) [n]
   write src/new.ts
 + export const answer = 42;
 - export const answer = 41;
 >
 
-### fs_write [n] -> deny
+### fs_write [n] -> deny_once
 
-⚠ Approve fs_write? (y/n/a=always/d=deny-all) [n]
+⚠ Approve fs_write? (y=once/a=session/n=deny/d=deny-all) [n]
   write src/new.ts
 + export const answer = 42;
 - export const answer = 41;
 >
 
-### fs_write [a] -> approve_once
+### fs_write [a] -> approve_session
 
-⚠ Approve fs_write? (y/n/a=always/d=deny-all) [n]
+⚠ Approve fs_write? (y=once/a=session/n=deny/d=deny-all) [n]
   write src/new.ts
 + export const answer = 42;
 - export const answer = 41;
@@ -24,7 +24,7 @@
 
 ### fs_write [d] -> deny_always
 
-⚠ Approve fs_write? (y/n/a=always/d=deny-all) [n]
+⚠ Approve fs_write? (y=once/a=session/n=deny/d=deny-all) [n]
   write src/new.ts
 + export const answer = 42;
 - export const answer = 41;
@@ -32,48 +32,48 @@
 
 ### shell [y] -> approve_once
 
-⚠ Approve shell? (y/n/a=always/d=deny-all) [n]
+⚠ Approve shell? (y=once/a=session/n=deny/d=deny-all) [n]
   npm test -- --runInBand
 >
 
-### shell [n] -> deny
+### shell [n] -> deny_once
 
-⚠ Approve shell? (y/n/a=always/d=deny-all) [n]
+⚠ Approve shell? (y=once/a=session/n=deny/d=deny-all) [n]
   npm test -- --runInBand
 >
 
-### shell [a] -> approve_once
+### shell [a] -> approve_session
 
-⚠ Approve shell? (y/n/a=always/d=deny-all) [n]
+⚠ Approve shell? (y=once/a=session/n=deny/d=deny-all) [n]
   npm test -- --runInBand
 >
 
 ### shell [d] -> deny_always
 
-⚠ Approve shell? (y/n/a=always/d=deny-all) [n]
+⚠ Approve shell? (y=once/a=session/n=deny/d=deny-all) [n]
   npm test -- --runInBand
 >
 
 ### browser [y] -> approve_once
 
-⚠ Approve browser? (y/n/a=always/d=deny-all) [n]
+⚠ Approve browser? (y=once/a=session/n=deny/d=deny-all) [n]
   open https://example.test/docs
 >
 
-### browser [n] -> deny
+### browser [n] -> deny_once
 
-⚠ Approve browser? (y/n/a=always/d=deny-all) [n]
+⚠ Approve browser? (y=once/a=session/n=deny/d=deny-all) [n]
   open https://example.test/docs
 >
 
-### browser [a] -> approve_once
+### browser [a] -> approve_session
 
-⚠ Approve browser? (y/n/a=always/d=deny-all) [n]
+⚠ Approve browser? (y=once/a=session/n=deny/d=deny-all) [n]
   open https://example.test/docs
 >
 
 ### browser [d] -> deny_always
 
-⚠ Approve browser? (y/n/a=always/d=deny-all) [n]
+⚠ Approve browser? (y=once/a=session/n=deny/d=deny-all) [n]
   open https://example.test/docs
 >
