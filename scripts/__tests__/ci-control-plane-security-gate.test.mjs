@@ -30,12 +30,16 @@ const TEST_SECURITY_SUITES = [
   "retention-coverage.test.ts",
   "siem-export.test.ts",
   "retention-purge.test.ts",
+  "loopback-enforcement.test.ts",
+  "kms-rotation.test.ts",
+  "passkey-login.test.ts",
 ];
 
 /** Every security-critical suite that must stay gated, across all jobs. */
 const SECURITY_SUITES = [
   ...TEST_SECURITY_SUITES,
   "runner-crash-recovery.test.ts", // npm run test:runner
+  "crash-recovery.test.ts", // npm run test:runner
   "slo.test.ts", // named in the control-plane runner job
   "observability.test.ts", // named in the control-plane runner job
 ];

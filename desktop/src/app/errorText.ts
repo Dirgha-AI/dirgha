@@ -120,7 +120,7 @@ export function connectionErrorText(
   }
 
   if (
-    /ConnectError|Connection refused|Errno 111|actively refused|Failed to connect|ECONNREFUSED/i.test(
+    /ConnectError|Connection refused|Errno 111|actively refused|Failed to connect|ECONNREFUSED|Failed to fetch|NetworkError|Load failed|Network request failed|fetch failed/i.test(
       message,
     )
   ) {

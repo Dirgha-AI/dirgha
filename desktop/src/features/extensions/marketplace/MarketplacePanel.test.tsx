@@ -143,8 +143,8 @@ describe("MarketplacePanel states", () => {
     expect(screen.getByRole("button", { name: /Review tools/ })).toBeTruthy();
     finishRetry();
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    // Restoration is passive-effect cleanup, which follows DOM removal.
-    await waitFor(() => expect(document.activeElement).toBe(reload));
+    // Allow worker scheduling behind the passive cleanup during the loaded full suite.
+    await waitFor(() => expect(document.activeElement).toBe(reload), { timeout: 5000 });
     expect(client.calls).toEqual(["list", "list", "list"]);
   });
 

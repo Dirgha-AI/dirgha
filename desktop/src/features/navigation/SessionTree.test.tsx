@@ -349,6 +349,20 @@ describe("keyboard flow", () => {
     }),
   ];
 
+  it("keeps the roving entry stop when a descendant Session button receives focus", () => {
+    renderTree(threads, { selectedThreadId: "older" });
+    expect(rowFor("older").tabIndex).toBe(0);
+
+    const openNewer = screen.getByRole("button", {
+      name: "Open Session Newer child, Idle",
+    });
+    openNewer.focus();
+
+    expect(document.activeElement).toBe(openNewer);
+    expect(rowFor("newer").tabIndex).toBe(-1);
+    expect(rowFor("older").tabIndex).toBe(0);
+  });
+
   it("moves with arrows, opens and closes branches, and opens on Enter", () => {
     const { onSelectThread, rerender } = renderTree(threads);
     const parent = rowFor("parent");

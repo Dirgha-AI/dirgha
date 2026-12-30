@@ -4,13 +4,26 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details?: unknown;
+  /**
+   * Response headers the client can act on without parsing the body — today
+   * only `Retry-After` on a quota refusal. Never used for CORS or security
+   * headers, which `app.ts` sets on every response.
+   */
+  readonly headers?: Record<string, string>;
 
-  constructor(status: number, code: string, message: string, details?: unknown) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: unknown,
+    headers?: Record<string, string>,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.details = details;
+    this.headers = headers;
   }
 
   toJSON(): { error: { code: string; message: string; details?: unknown } } {

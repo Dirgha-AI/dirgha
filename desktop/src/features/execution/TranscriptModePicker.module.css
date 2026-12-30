@@ -15,6 +15,11 @@
   color: var(--text-secondary);
 }
 
+.picker:focus-within {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
 .picker select {
   field-sizing: content;
   max-width: 76px;

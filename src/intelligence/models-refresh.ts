@@ -37,11 +37,11 @@ export interface ProviderTarget {
   apiKey?: string | undefined;
 }
 
-const DEFAULT_FETCH: typeof fetch | undefined = globalThis.fetch?.bind(globalThis);
-
 /**
  * Fetch one provider's `/models` list. Always returns a result — never
- * throws — so a single broken provider can't break the others.
+ * throws — so a single broken provider can't break the others. The fetch
+ * implementation is resolved at call time so a later-installed offline guard
+ * or test stub is honoured instead of a function captured at import.
  */
 export async function fetchProviderModels(opts: {
   name: string;
@@ -49,7 +49,8 @@ export async function fetchProviderModels(opts: {
   apiKey?: string | undefined;
   fetchImpl?: typeof fetch;
 }): Promise<ResolvedProvider> {
-  const { name, baseUrl, apiKey, fetchImpl = DEFAULT_FETCH } = opts;
+  const { name, baseUrl, apiKey } = opts;
+  const fetchImpl = opts.fetchImpl ?? globalThis.fetch?.bind(globalThis);
   const fetchedAt = new Date().toISOString();
   if (!fetchImpl) return { name, baseUrl, models: [], fetchedAt, error: 'no fetch implementation available' };
   try {

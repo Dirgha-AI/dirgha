@@ -2288,6 +2288,86 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS deletion_receipts_workspace_idx
     ON deletion_receipts(workspace_id, created_at DESC);
   `,
+  `
+  -- Per-plan request meter. One row per workspace per UTC day, so the daily
+  -- request allowance is a durable fact: a restart or a new process does not
+  -- hand a runaway client a fresh window, and the row is what the Usage view
+  -- reports. Runs, concurrency and storage are counted from the tables that
+  -- already hold them, so this is the only counter that needs its own row.
+  CREATE TABLE IF NOT EXISTS workspace_request_usage (
+    workspace_id  TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    day           TEXT NOT NULL,
+    request_count INTEGER NOT NULL DEFAULT 0,
+    updated_at    TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, day)
+  );
+
+  CREATE INDEX IF NOT EXISTS workspace_request_usage_day_idx
+    ON workspace_request_usage(day);
+  `,
+  `
+  CREATE TABLE IF NOT EXISTS dag_receipt_ledger (
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    root_dag_id    TEXT NOT NULL,
+    seq            INTEGER NOT NULL,
+    event_id       TEXT NOT NULL,
+    kind           TEXT NOT NULL,
+    payload_sha256 TEXT NOT NULL,
+    prev_hash      TEXT NOT NULL,
+    receipt_hash   TEXT NOT NULL,
+    receipt_json   TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, root_dag_id, seq),
+    UNIQUE (workspace_id, root_dag_id, event_id)
+  );
+  CREATE INDEX IF NOT EXISTS dag_receipt_ledger_root_idx
+    ON dag_receipt_ledger(workspace_id, root_dag_id, seq);
+  `,
+  `
+  -- Versioned workspace signing keys. \`workspace_keys\` stays the active-key
+  -- pointer; every key ever minted gets a row here so a retired key can still
+  -- verify the receipts it signed and a revoked key cannot. Existing keys are
+  -- backfilled as version 1.
+  CREATE TABLE IF NOT EXISTS workspace_key_versions (
+    id                     TEXT PRIMARY KEY,
+    workspace_id           TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    version                INTEGER NOT NULL,
+    public_key_pem         TEXT NOT NULL,
+    private_key_ciphertext TEXT NOT NULL,
+    key_fingerprint        TEXT NOT NULL,
+    algorithm              TEXT NOT NULL,
+    custody                TEXT NOT NULL DEFAULT 'local',
+    status                 TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired','revoked')),
+    created_at             TEXT NOT NULL,
+    retired_at             TEXT,
+    revoked_at             TEXT,
+    UNIQUE (workspace_id, version),
+    UNIQUE (workspace_id, key_fingerprint)
+  );
+  CREATE INDEX IF NOT EXISTS workspace_key_versions_workspace_idx
+    ON workspace_key_versions(workspace_id, status, version);
+  INSERT OR IGNORE INTO workspace_key_versions
+    (id, workspace_id, version, public_key_pem, private_key_ciphertext, key_fingerprint, algorithm, custody, status, created_at)
+  SELECT 'wkv_' || workspace_id, workspace_id, 1, public_key_pem, private_key_ciphertext, key_fingerprint, algorithm, 'local', 'active', created_at
+  FROM workspace_keys;
+
+  -- Passkey sign-in challenges: \`login\` joins \`register\` and \`step_up\`, and a
+  -- login challenge may be unbound (discoverable credential) so \`user_id\` is
+  -- nullable. Rebuild the table; existing rows are preserved.
+  CREATE TABLE webauthn_challenges_v2 (
+    token_hash TEXT PRIMARY KEY,
+    user_id    TEXT REFERENCES users(id) ON DELETE CASCADE,
+    purpose    TEXT NOT NULL CHECK (purpose IN ('register','step_up','login')),
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  INSERT INTO webauthn_challenges_v2 (token_hash, user_id, purpose, expires_at, created_at)
+    SELECT token_hash, user_id, purpose, expires_at, created_at FROM webauthn_challenges;
+  DROP TABLE webauthn_challenges;
+  ALTER TABLE webauthn_challenges_v2 RENAME TO webauthn_challenges;
+  CREATE INDEX IF NOT EXISTS webauthn_challenges_expires_idx ON webauthn_challenges(expires_at);
+  CREATE INDEX IF NOT EXISTS webauthn_challenges_user_idx ON webauthn_challenges(user_id);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {

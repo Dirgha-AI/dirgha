@@ -60,8 +60,12 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Build the CLI (dist/cli/main.js; exit-code and verify-tool-loop suites spawn it)
         run: npm run build
-      - name: Offline unit tests
+      - name: Offline unit tests (record every canonical receipt)
+        env:
+          DIRGHA_RECEIPT_RECORD_DIR: ${{ runner.temp }}/dirgha-receipts
         run: npx vitest run --dir src --config vitest.offline.config.ts --reporter=default --reporter=json --outputFile=vitest-report.json
+      - name: Verify recorded dirgha.receipt/v1 receipts (schema, Ed25519, chain)
+        run: node scripts/verify-test-receipts.mjs --dir "$RUNNER_TEMP/dirgha-receipts" --json
       - name: Upload unit report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

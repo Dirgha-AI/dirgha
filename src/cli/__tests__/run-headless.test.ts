@@ -575,6 +575,57 @@ describe("dirgha run headless error and usage reporting", () => {
     expect(doc.error.message).toContain("provider timed out after 90000ms");
   });
 
+  it("writes one validated result document when provider setup fails in json mode", async () => {
+    const { code, out, err } = await runAndCapture({
+      providerFactory: () => {
+        throw new Error("missing API key for provider");
+      },
+      outputFormat: "json",
+    });
+    expect(code).toBe(RUN_EXIT_FAILURE);
+    expect(err).toBe("");
+    const lines = out.trim().split("\n");
+    expect(lines).toHaveLength(1);
+    const doc = JSON.parse(lines[0]!);
+    expect(validateRunResultDocument(doc).ok).toBe(true);
+    expect(doc).toMatchObject({
+      v: 1,
+      ok: false,
+      status: "error",
+      stopReason: "error",
+      turns: 0,
+      text: "",
+      error: { code: "RUN_FAILED" },
+    });
+    expect(doc.error.message).toContain("missing API key for provider");
+  });
+
+  it("writes one validated result document when session_start blocks in json mode", async () => {
+    const config = makeConfig({
+      session_start: [{ command: hookCmd(failHook), timeout: 5_000 }],
+    });
+    const { code, out } = await runAndCapture({
+      config,
+      provider: new MockProvider([{ type: "text", content: "never" }]),
+      outputFormat: "json",
+    });
+    expect(code).toBe(RUN_EXIT_HOOK_BLOCKED);
+    const lines = out.trim().split("\n");
+    expect(lines).toHaveLength(1);
+    const doc = JSON.parse(lines[0]!);
+    expect(validateRunResultDocument(doc).ok).toBe(true);
+    expect(doc).toMatchObject({
+      v: 1,
+      ok: false,
+      status: "hook_blocked",
+      stopReason: "hook_blocked",
+      turns: 0,
+      text: "",
+      error: { code: "HOOK_BLOCKED" },
+    });
+    expect(doc.error.message).toContain("session_start failed");
+  });
+
   it("treats a loop stop with no assistant text as an error", async () => {
     const out: string[] = [];
     const code = await runHeadless({

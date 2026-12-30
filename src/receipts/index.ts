@@ -73,6 +73,14 @@ export {
   type ReceiptKeyResolverInput,
 } from "./trust-store.js";
 export {
+  RECEIPT_RECORD_DIR_ENV,
+  RECEIPT_RECORD_SCHEMA,
+  recordCanonicalReceipt,
+  resetReceiptRecorder,
+  signerPublicKeyBase64,
+  type ReceiptRecord,
+} from "./record.js";
+export {
   FORMAT_CANONICAL,
   FORMAT_CONTEXTDESK,
   FORMAT_CORE,
