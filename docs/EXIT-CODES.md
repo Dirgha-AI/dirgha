@@ -55,6 +55,9 @@ that a deterministic offline test cannot provide hermetically.
 | `submit-paper` with no doi | 1, usage on stdout | `src/cli/main.ts:220-224` | executed — `exit-codes.test.ts` |
 | `run` usage errors (missing prompt, bad `--output-format`/`--mode`/`--max-turns`/`--cwd`, unknown flag) | 2, usage on stderr | `src/cli/subcommands/run.ts` | executed — `run-headless.test.ts` (in-process) |
 | `run` success / provider failure / max turns / fail-closed hook | 0 / 3 / 75 / 4 | `src/cli/headless-run.ts` | executed — `run-headless.test.ts` with deterministic mock providers and fixture hooks |
+| `ask` usage errors (missing prompt, unknown flag, invalid `--cwd`/`--mode`/`--max-turns`/loop-guard/`--provider-timeout-ms`) | 2, usage on stderr | `src/cli/subcommands/ask.ts` | executed — `exit-codes.test.ts`, `ask-flags.test.ts`, `headless-loop-guard.test.ts` |
+| `ask` provider setup failure (e.g. missing API key) | 2, `[ask] <message>` on stderr; with `--json` also an `error` event (`reason: "provider"`) on stdout | `src/cli/subcommands/ask.ts` | executed — `exit-codes.test.ts`, `ask-flags.test.ts` |
+| `ask` run ends `stopReason: "error"` | 2 | `src/cli/subcommands/ask.ts` | source-audited — needs a provider |
 | `submit-paper --help` | 0 | `src/cli/main.ts:216-219` | executed during audit (manual probe) |
 | `--print` / `--json` with no prompt, empty piped stdin | 1, help on stdout | `src/cli/main.ts:673-677` | executed — `exit-codes.test.ts` |
 | `agent --help` (generic dispatch) | 0, passed through unchanged | `src/cli/main.ts:354-413` (passthrough at `:410`) | executed — `exit-codes.test.ts` |
