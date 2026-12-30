@@ -7,6 +7,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 sys.path.insert(0, str(SRC))
 
+from dag_ctl import db, leases, sandbox  # noqa: E402
+
 REPO = "00000000-0000-4000-8000-000000000001"
 BRIEF = "sha256:b3b8aaf97dbe50feb517554592ef51f3ea99125bf22da9eb092a73ac20dc046f"
 IMAGE = "a" * 64
@@ -30,8 +32,12 @@ def node_doc(node_id="sbx.node.v1", path="sbx/work/", **overrides):
     doc.update(overrides)
     return doc
 
-def run_cli(state_dir, *args):
+def run_cli(state_dir, *args, fixture=True):
     env = {**os.environ, "PYTHONPATH": str(SRC)}
+    if fixture:
+        env["DAG_FIXTURE_PROBES"] = "1"
+    else:
+        env.pop("DAG_FIXTURE_PROBES", None)
     proc = subprocess.run([sys.executable, "-m", "dag_ctl", "--state-dir", str(state_dir), "--json", *args], capture_output=True, text=True, env=env)
     return proc.returncode, (json.loads(proc.stdout) if proc.stdout.strip() else None)
 
@@ -158,6 +164,36 @@ def test_preflight_required_fresh_and_cannot_lower_floor(state, tmp_path, policy
     assert mismatch["code"] == "preflight_mismatch"
     missing = err(state, "claim", "--owner-kind", "crew", "--worker", "w1", "--node", "sbx.node.v1", "--box", "testbox", "--policy", str(policy_file), "--preflight", "pf-missing")
     assert missing["code"] == "preflight_not_found"
+
+def test_fixture_probe_requires_explicit_test_mode(state, tmp_path, policy_file):
+    add_node(state, tmp_path, node_doc())
+    code, payload = run_cli(state, "host", "preflight", "--box", "prodb", "--path", str(tmp_path), "--probe-free-bytes", str(16 * 1024 ** 3), fixture=False)
+    assert code != 0 and payload["error"]["code"] == "fixture_probe_disabled"
+    code, payload = run_cli(state, "claim", "--owner-kind", "crew", "--worker", "w1", "--node", "sbx.node.v1", "--box", "testbox", "--policy", str(policy_file), fixture=False)
+    assert code != 0 and payload["error"]["code"] == "fixture_preflight_rejected"
+
+def test_late_claim_failure_rolls_back_policy_and_stale_destroy(state, tmp_path, policy_file, monkeypatch):
+    add_node(state, tmp_path, node_doc())
+    first = claim(state, policy_file, worker="w1")
+    execute(state, "UPDATE leases SET status='released' WHERE lease_id=?", (first["lease_id"],))
+    execute(state, "UPDATE nodes SET state='queued' WHERE id='sbx.node.v1'")
+    next_policy = copy.deepcopy(POLICY)
+    next_policy["policy_version"] = "test-2"
+    next_policy_file = write_json(tmp_path / "policy2.json", next_policy)
+    monkeypatch.setenv("DAG_FIXTURE_PROBES", "1")
+    conn = db.open_db(state)
+    try:
+        conn.execute("CREATE TRIGGER block_lease BEFORE UPDATE OF state ON nodes WHEN NEW.state='leased' BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
+        with pytest.raises(sqlite3.Error):
+            leases.claim(conn, owner_kind="crew", worker_id="w2", node_id="sbx.node.v1", box_id="testbox", policy=sandbox.load_policy(next_policy_file))
+    finally:
+        conn.close()
+    old = ok(state, "sandbox", "show", "--lease", first["lease_id"])
+    assert old["sandbox_state"] == "active" and [e["event_type"] for e in old["events"]] == ["provisioned"]
+    assert rows(state, "SELECT COUNT(*) AS n FROM leases")[0]["n"] == 1
+    assert rows(state, "SELECT COUNT(*) AS n FROM sandbox_policies")[0]["n"] == 1
+    assert rows(state, "SELECT COUNT(*) AS n FROM sandbox_events")[0]["n"] == 1
+    assert rows(state, "SELECT state FROM nodes")[0]["state"] == "queued"
 
 def test_claim_persists_policy_preflight_and_sandbox(state, tmp_path, policy_file):
     add_node(state, tmp_path, node_doc())

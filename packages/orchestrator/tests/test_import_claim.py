@@ -35,7 +35,7 @@ def node_doc(node_id="arn.errors.v1", path="arniko/parity/errors/", **overrides)
 
 def run_cli(state_dir, *args):
     args = list(args)
-    env = {**os.environ, "PYTHONPATH": str(SRC)}
+    env = {**os.environ, "PYTHONPATH": str(SRC), "DAG_FIXTURE_PROBES": "1"}
     if args and args[0] == "claim":
         if "--box" not in args: args += ["--box", "testbox"]
         if "--policy" not in args: args += ["--policy", str(Path(state_dir) / "policy.json")]

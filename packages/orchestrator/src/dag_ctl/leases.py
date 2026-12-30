@@ -80,7 +80,7 @@ def claim(conn, *, owner_kind, worker_id, claim_class="execution", node_id=None,
     if isinstance(ttl_s, bool) or not isinstance(ttl_s, int) or ttl_s <= 0 or ttl_s > MAX_TTL_S: fail("invalid_ttl", f"ttl_s must be an integer in 1..{MAX_TTL_S}", ttl_s=ttl_s)
     if policy is None: fail("sandbox_policy_required", "claim requires a validated sandbox policy")
     if box_id is None: fail("preflight_required", "claim requires a preflighted --box")
-    if "policy_sha256" not in policy: policy = sandbox.validate_policy(policy)
+    policy = sandbox.validate_policy(policy)
     failure = None
     with write_tx(conn):
         now = now_ms(conn)

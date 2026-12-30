@@ -19,6 +19,10 @@ def _bad_mount(index, message, **details):
     fail("mount_policy_invalid", message, index=index, **details)
 
 
+def _fixtures_allowed():
+    return os.environ.get("DAG_FIXTURE_PROBES") == "1"
+
+
 def _inside(target, prefix):
     return target == prefix.rstrip("/") or target.startswith(prefix)
 
@@ -188,6 +192,8 @@ def record_preflight(conn, *, box_id, filesystem, require_bytes=DISK_FLOOR_BYTES
         fail("filesystem_not_found", f"filesystem path is not a directory: {filesystem}")
     device = str(os.stat(str(fs)).st_dev)
     if probe_free_bytes is not None:
+        if not _fixtures_allowed():
+            fail("fixture_probe_disabled", "--probe-free-bytes requires DAG_FIXTURE_PROBES=1 and is for deterministic tests only")
         free, source = _check_free_bytes(probe_free_bytes, "invalid_probe", "probe_free_bytes"), "fixture"
     else:
         free, source = int(shutil.disk_usage(str(fs)).free), "statvfs"
@@ -219,6 +225,8 @@ def check_preflight(conn, box_id, preflight_id, now):
         row = conn.execute("SELECT * FROM host_preflights WHERE box_id=? AND expires_at_ms > ? ORDER BY measured_at_ms DESC, rowid DESC LIMIT 1", (box_id, now)).fetchone()
         if row is None:
             fail("preflight_required", f"no fresh host preflight for box {box_id}; run `dag host preflight`", box_id=box_id)
+    if row["source"] == "fixture" and not _fixtures_allowed():
+        fail("fixture_preflight_rejected", "fixture preflights are rejected outside DAG_FIXTURE_PROBES=1 test mode", preflight_id=row["preflight_id"])
     if not row["participating"]:
         fail("insufficient_disk", f"box {box_id} has {row['free_bytes']} free bytes, below the required {row['required_free_bytes']}", box_id=box_id, free_bytes=row["free_bytes"], required_free_bytes=row["required_free_bytes"], preflight_id=row["preflight_id"])
     return dict(row)
