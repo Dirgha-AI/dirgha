@@ -71,11 +71,13 @@ describe("dirgha completion", () => {
         continue;
       }
       if (!inSection) continue;
-      if (line.trim() === "") break;
-      expect(
-        line.startsWith("  "),
-        `indented help command or continuation: ${line}`,
-      ).toBe(true);
+      if (line.trim() === "Options:") break;
+      if (line.trim() === "") continue;
+      if (!line.startsWith("  ")) {
+        // Group header, e.g. "Work:".
+        expect(line, `group header: ${line}`).toMatch(/^[A-Z][A-Za-z]+:$/);
+        continue;
+      }
       if (line.startsWith("   ")) continue;
       const first = line.trim().split(/\s+/)[0] ?? "";
       for (const token of first.split("/")) {

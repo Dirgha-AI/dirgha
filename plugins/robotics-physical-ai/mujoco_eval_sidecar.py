@@ -588,6 +588,7 @@ POLICY_SCHEMA = "dirgha.robot_policy/v1"
 POLICY_TASK_SCHEMA = "dirgha.policy_task/v1"
 POLICY_CONFORMANCE_SCHEMA = "dirgha.policy_conformance/v1"
 POLICY_MAX_MODULE_BYTES = 2 * 1024 * 1024
+POLICY_MAX_CHUNK_HORIZON = 128
 POLICY_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 POLICY_TARGET_TOLERANCE_M = 0.08
 POLICY_SERVO_KP = 6.0
@@ -727,8 +728,11 @@ def read_policy_contract(contract_path) -> dict:
         raise PolicyError("policy_contract_invalid", f"{contract_path}: action min/max must be finite numbers with min <= max")
 
     horizon = raw["chunk_horizon"]
-    if isinstance(horizon, bool) or not isinstance(horizon, int) or not 1 <= horizon <= 64:
-        raise PolicyError("policy_contract_invalid", f"{contract_path}: chunk_horizon must be an integer between 1 and 64")
+    if isinstance(horizon, bool) or not isinstance(horizon, int) or not 1 <= horizon <= POLICY_MAX_CHUNK_HORIZON:
+        raise PolicyError(
+            "policy_contract_invalid",
+            f"{contract_path}: chunk_horizon must be an integer between 1 and {POLICY_MAX_CHUNK_HORIZON}",
+        )
     control_hz = raw["control_hz"]
     if isinstance(control_hz, bool) or not isinstance(control_hz, (int, float)) or not math.isfinite(control_hz) or not 0 < control_hz <= 1000:
         raise PolicyError("policy_contract_invalid", f"{contract_path}: control_hz must be a positive number at most 1000")
@@ -781,11 +785,31 @@ def _load_lerobot_backend(policy_dir, contract: dict):
         raise PolicyError("policy_checkpoint_missing", f"no LeRobot checkpoint at {checkpoint}")
     policy = make_policy(PreTrainedConfig.from_pretrained(str(checkpoint)), ds_meta=None)
     dof = contract["dof"]
+    horizon = contract["chunk_horizon"]
 
     def act(observation):
         batch = {key: np.asarray(observation[key], dtype=np.float32) for key in contract["observation"]["keys"]}
-        chunk = np.asarray(policy.select_action(batch), dtype=np.float64).reshape(-1)
-        return chunk[:dof].reshape(1, dof)
+        reset = getattr(policy, "reset", None)
+        if callable(reset):
+            reset()
+        predict_chunk = getattr(policy, "predict_action_chunk", None)
+        if callable(predict_chunk):
+            chunk = np.asarray(predict_chunk(batch), dtype=np.float64)
+        else:
+            chunk = np.stack(
+                [np.asarray(policy.select_action(batch), dtype=np.float64).reshape(-1) for _ in range(horizon)],
+                axis=0,
+            )
+        if chunk.ndim == 3:
+            chunk = chunk[0]
+        if chunk.ndim == 1:
+            chunk = chunk.reshape(1, -1)
+        if chunk.ndim != 2 or chunk.shape[0] < horizon or chunk.shape[1] < dof:
+            raise PolicyError(
+                "policy_action_invalid",
+                f"LeRobot backend produced shape {list(chunk.shape)}; expected at least [{horizon}, {dof}]",
+            )
+        return chunk[:horizon, :dof]
 
     return act
 
@@ -830,6 +854,35 @@ def describe_policy(policy: dict) -> dict:
         "contract_sha256": policy["contract_sha256"],
         "module": policy["module_path"],
         "contract": policy["contract"],
+    }
+
+
+def load_policy_contract(policy_ref: str, workspace_root=None) -> dict:
+    """Validate a policy contract and its checkpoint path without importing a backend."""
+    module_path = resolve_policy_module(policy_ref, workspace_root)
+    size = module_path.stat().st_size
+    if size == 0 or size > POLICY_MAX_MODULE_BYTES:
+        raise PolicyError("policy_module_invalid", f"{module_path} must be between 1 and {POLICY_MAX_MODULE_BYTES} bytes")
+    contract_path = module_path.parent / "policy.json"
+    contract = read_policy_contract(contract_path)
+    checkpoint = contract.get("checkpoint")
+    checkpoint_present = False
+    if checkpoint is not None:
+        checkpoint_path = (module_path.parent / checkpoint).resolve()
+        try:
+            checkpoint_path.relative_to(module_path.parent.resolve())
+        except ValueError:
+            raise PolicyError("policy_contract_invalid", "checkpoint must stay inside the policy directory") from None
+        checkpoint_present = checkpoint_path.exists()
+    return {
+        "ok": True,
+        "policy_id": contract["id"],
+        "policy_sha256": _sha256_file(module_path),
+        "contract_sha256": _sha256_file(contract_path),
+        "module": module_path.relative_to(_workspace_root(workspace_root)).as_posix(),
+        "contract": contract,
+        "checkpoint_present": checkpoint_present,
+        "max_chunk_horizon": POLICY_MAX_CHUNK_HORIZON,
     }
 
 
@@ -1700,7 +1753,7 @@ def main():
     parser.add_argument(
         "--mode",
         default="eval",
-        choices=["eval", "inspect", "step", "reset", "acceptance", "policy-load", "policy-infer", "policy-task", "policy-conformance"],
+        choices=["eval", "inspect", "step", "reset", "acceptance", "policy-load", "policy-contract", "policy-infer", "policy-task", "policy-conformance"],
     )
     parser.add_argument("--robot", default="dirgha_2dof_reacher")
     parser.add_argument("--site", default="Addverb_Noida_Cell_04")
@@ -1733,6 +1786,11 @@ def main():
         except PolicyError as error:
             _policy_failure(error)
         print(json.dumps(describe_policy(policy)))
+    elif args.mode == "policy-contract":
+        try:
+            print(json.dumps(load_policy_contract(args.policy)))
+        except PolicyError as error:
+            _policy_failure(error)
     elif args.mode == "policy-infer":
         try:
             observation = json.loads(args.observation)

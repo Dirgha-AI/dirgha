@@ -14,6 +14,17 @@ import { SUBCOMMAND_MANIFEST } from "../subcommands/index.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..", "..", "..");
 
+/** The seven first-level groups of the --help command index. */
+const HELP_GROUPS = [
+  "Work",
+  "Control",
+  "Automation",
+  "Connect",
+  "Evidence",
+  "Diagnostics",
+  "Reference",
+];
+
 /** Verbs main.ts / the launcher dispatch outside SUBCOMMAND_MANIFEST. */
 const TOP_LEVEL_VERBS = [
   "login",
@@ -62,6 +73,37 @@ describe("CLI --help drift guard", () => {
     ]);
     const unknown = helpVerbs().filter((verb) => !known.has(verb));
     expect(unknown).toEqual([]);
+  });
+
+  it("opens with the first-run path before Usage", () => {
+    const start = CLI_HELP.indexOf("Start here:");
+    expect(start).toBeGreaterThan(0);
+    expect(start).toBeLessThan(CLI_HELP.indexOf("Usage:"));
+    expect(CLI_HELP).toContain(
+      "Start here: dirgha init → dirgha login → dirgha models default <id> → dirgha status → dirgha chat",
+    );
+  });
+
+  it("indexes every subcommand under the seven help groups", () => {
+    const start = CLI_HELP.indexOf("Subcommands:");
+    const end = CLI_HELP.indexOf("Options:");
+    const lines = CLI_HELP.slice(start, end).split("\n").slice(1);
+    const groups = new Map<string, number>();
+    let current = "";
+    for (const line of lines) {
+      if (line.length > 0 && !line.startsWith(" ")) {
+        current = line;
+        groups.set(current, 0);
+        continue;
+      }
+      if (line.startsWith("  ") && !line.startsWith("   ")) {
+        groups.set(current, (groups.get(current) ?? 0) + 1);
+      }
+    }
+    expect([...groups.keys()]).toEqual(HELP_GROUPS.map((name) => `${name}:`));
+    for (const [name, count] of groups) {
+      expect(count, `commands in ${name}`).toBeGreaterThan(0);
+    }
   });
 
   it("documents the universal help and version verbs", () => {

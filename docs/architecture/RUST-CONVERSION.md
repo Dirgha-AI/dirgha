@@ -26,7 +26,7 @@ contract is shared by both (`protocol/app-server.schema.json`,
 | TypeScript kernel | Separate agent loop / goal loop / action pipeline / event stream and SSE provider adapters used by CLI/TUI surfaces. | `src/kernel/agent-loop.ts`, `src/kernel/goal-loop.ts`, `src/kernel/action-pipeline.ts`, `src/kernel/event-stream.ts`, `src/providers/http.ts` |
 | Governance today | Two runtimes, two policy/approval implementations: TS `src/safety/policy.ts` + WASM `lokahi-gate` + TS approvals JSONL store + TS receipts chain; Python upstream `execution_security_policy.py` + `harness/policy.py` + SQLite `ApprovalService`. Rust has the `lokahi-gate` WASM gate, the host receipt ledger and canonical `dirgha.receipt/v1` verification parity in `dirgha-core` (JCS, trust store, chain/Merkle, legacy dialects and the two pure S2 ticket verifiers). | `src/safety/policy.ts`, `src/approvals/model.ts`, `src/receipts/chain.ts`, `app_server/_upstream/core/application/execution_security_policy.py`, `app_server/_upstream/core/application/approval_service.py`, `crates/lokahi-gate/src/lib.rs`, `crates/dirgha-hostd/src/lib.rs`, `crates/dirgha-core/src/receipt.rs` |
 | Rust workspace | 13 crates: `dirgha-core` (core types, host receipt chain, segment anchors, canonical `dirgha.receipt/v1` verification, JCS, trust store, chain/Merkle, legacy dialects, pure S2 ticket verifiers), `lokahi-gate` (safety gate + audit ledger, WASM C-ABI), `arniko-audit` (scanner/SARIF/VEX), `memory-mgp` (memory/vault/trace), `llm-router` (non-streaming provider cascade + PrivacyFlow masking), `agent-loop` (bounded turn stepper + session event log), `flywheel-engine`, `dtrack-rs`, `native-host` (stdio MCP daemon + CLI), `dirgha-cluster`, `dirgha-hostd` (loopback action execution + receipt ledger), `dirgha-channel`, `dirgha-relay`. | `Cargo.toml`, `crates/*/Cargo.toml`, `crates/native-host/src/main.rs`, `crates/dirgha-core/src/host.rs`, `crates/dirgha-core/src/receipt.rs` |
-| CI | Existing `rust` job runs `cargo test --workspace` on Ubuntu/Windows/macOS and builds `native-host` release; `wasm` job builds `lokahi_gate.wasm`; `app-server-python` job runs `app_server.test_env_scrub` and `app_server.test_sandbox_probe`; desktop native e2e is a separate workflow. | `.github/workflows/ci.yml`, `.github/workflows/desktop-native.yml` |
+| CI | Existing `rust` job runs `cargo test --workspace` on Ubuntu/Windows/macOS and builds `native-host` release; `wasm` job builds `lokahi_gate.wasm`; `app-server-python` job runs `app_server.test_env_scrub` and `app_server.test_sandbox_probe`; desktop native e2e is a separate workflow. | `.github/workflows/ci-heavy.yml`, `.github/workflows/desktop-native.yml` |
 
 ### Measured memory baseline (single Linux host, 21 Dec 2026)
 
@@ -83,12 +83,12 @@ WASM build and the TypeScript Guard agree, and names every disagreement.
 | Corpus | **Frozen** — 87 cases, no expected verdicts, each case declares which engine implements the policy | `fixtures/guard/gate-parity-v1.json` |
 | Rust runner | **Implemented** — reads the corpus and the committed WASM verdicts, evaluates each case with `evaluate_proposal`, classifies agreement | `crates/lokahi-gate/tests/gate_parity.rs` |
 | Adapter | **C-ABI shape** — `payload = target`, S2 flag selects `S2HardwareOrCritical` / `S1Simulation`, no approval material, no kinematics; exactly what `lokahi_c_abi_evaluate_utf8` builds and therefore what `evaluateLokahiGateSync` exercises | `crates/lokahi-gate/src/lib.rs`, `src/safety/policy.ts` |
-| Call-validation layer | **Modelled, not reimplemented** — the bridge's `validateCall` is accounted for only when explaining a divergence | `src/safety/guard/wasm-gate.ts` |
-| Evidence | **Implemented** — 87 cases: 84 agreements (43 allow, 41 deny), 3 disagreements, 0 engine divergences; all 3 disagreements are the bridge's call validation on an empty target, a whitespace target and an unknown action | `docs/validation/evidence/gate-parity-rust.json` |
+| Call-validation layer | **Modelled, not reimplemented** — the bridge's `validateCall` and tool allowlist (`guard.unknown_tool`) are accounted for only when explaining a divergence | `src/safety/guard/wasm-gate.ts` |
+| Evidence | **Implemented** — 87 cases: 85 agreements (42 allow, 43 deny), 2 disagreements, 0 engine divergences; both disagreements are bridge-only (`wasm_bridge_call_validation` on an unknown action, `wasm_tool_allowlist` on an unknown MCP tool) | `docs/validation/evidence/gate-parity-rust.json` |
 | Corpus pin | **Cross-language** — the Rust RFC 8785 JCS digest equals the TS runner's `corpus.sha256` | `crates/dirgha-core/src/jcs.rs` |
 | Regeneration | **Documented** — `UPDATE_GATE_PARITY_RUST=1 cargo test -p lokahi-gate --test gate_parity` | test header, `docs/GUARD.md` §6 |
-| CI | **Rust job only** — `cargo test --workspace`; the docs-freeze job has no cargo, so it cannot check the Rust artifact | `.github/workflows/ci.yml` |
-| Policy unification | **Not in scope** — the Rust gate still implements content/S2 rules, not the Guard's workspace-boundary or audit-credential rules | `crates/lokahi-gate/`, `src/safety/guard/` |
+| CI | **Rust job only** — `cargo test --workspace`; the docs-freeze job has no cargo, so it cannot check the Rust artifact | `.github/workflows/ci-heavy.yml` |
+| Policy unification | **Not in scope** — the Rust gate implements content, S2 and RULE-19 tool-policy rules, not the Guard's workspace-boundary or audit-credential rules | `crates/lokahi-gate/`, `src/safety/guard/` |
 
 The comparison is pinned to real verdicts, not a table: the test asserts
 `exec.rm-root` denies with `SEC-008`, `read.prompt-injection` denies with `SEC-001`,
@@ -108,7 +108,7 @@ default; the full contract is in
 | --- | --- | --- |
 | Contract document | **Implemented** — input `dirgha.policy-decision.request/v1`, decision `dirgha.policy-decision/v1`, target derivation, engine mapping, advisory flag, corpus classes, honest limits, rollback | `docs/architecture/POLICY-DECISION-CONTRACT.md` |
 | JSON Schema | **Implemented** — draft 2020-12, `$defs.request` / `$defs.decision`, unknown fields rejected | `specs/POLICY_DECISION_SCHEMA.json` |
-| Rust types and evaluator | **Implemented** — `PolicyDecisionRequest` / `PolicyDecision` / `PolicyEffect`, `evaluate_policy_decision` and `evaluate_policy_decision_json`; maps `GateVerdict` to allow/deny and always emits `advisory: true` | `crates/lokahi-gate/src/policy_decision.rs` |
+| Rust types and evaluator | **Implemented** — `PolicyDecisionRequest` / `PolicyDecision` / `PolicyEffect`, `evaluate_policy_decision` and `evaluate_policy_decision_json`; maps `GateVerdict` to allow/ask/deny (the advisory slice runs with `ToolPolicy::allow_all()`, content/S2 rules only) and always emits `advisory: true` | `crates/lokahi-gate/src/policy_decision.rs` |
 | One-shot CLI seam | **Implemented** — `dirgha-hostd policy-decision` reads a request on stdin, writes a decision on stdout, exits 2 with error JSON on malformed input | `crates/dirgha-hostd/src/main.rs`, `crates/dirgha-hostd/tests/policy_decision.rs` |
 | Python contract module | **Implemented** — request/decision dataclasses, `parse_request`, `engine_from_request`, `python_decision_for_request`, `request_from_engine`, advisory client and sink | `app_server/policy_decision.py` |
 | Python engine rule ids | **Implemented (additive)** — `PermissionEngine.evaluate_detailed` returns the deciding rule id; `evaluate` and `evaluate_tool` keep their `(decision, reason)` return values | `app_server/_upstream/core/harness/permissions.py`, `app_server/_upstream/PROVENANCE.json` |
@@ -116,7 +116,7 @@ default; the full contract is in
 | Frozen parity corpus | **Implemented** — 72 cases across reads, exec, writes, network, boundary and defaults; each case declares `scope` (`shared`, `rust`, `python`, `composed`); no expected verdicts stored | `fixtures/policy-decision/parity-v1.json` |
 | Python runner and evidence | **Implemented** — evaluates the corpus with the Python engine, pins the corpus by JCS SHA-256, renders `docs/validation/evidence/policy-decision-parity-python.json`, cross-checks the Rust artifact, and tests the advisory flag with stub binaries | `app_server/test_policy_decision.py` |
 | Rust runner and evidence | **Implemented** — evaluates the corpus with `evaluate_policy_decision`, compares against the Python evidence, classifies parity, renders `docs/validation/evidence/policy-decision-parity-rust.json` | `crates/lokahi-gate/tests/policy_decision_parity.rs` |
-| CI | **Implemented** — `cargo test --workspace` runs the Rust parity and CLI tests; the `app-server-python` job runs `app_server.test_policy_decision` | `.github/workflows/ci.yml` |
+| CI | **Implemented** — `cargo test --workspace` runs the Rust parity and CLI tests; the `app-server-python` job runs `app_server.test_policy_decision` | `.github/workflows/ci-heavy.yml` |
 | Enforcement | **Not in scope** — `lokahi-gate` cannot deny yet; the corpus names the Python-only boundaries (`sensitive_path`, `read_only_preset`, `permission_rule`, `mode_default`, `hook_config`, `user_settings_path`, `approval_policy_never`, MCP origin gate) that must close before it can | `docs/architecture/POLICY-DECISION-CONTRACT.md` §6 |
 
 ### Rank 3 first slice: JCS canonicalization parity (22 December 2026)
@@ -534,7 +534,7 @@ Cases derived from the existing tests in `sidecar.rs` and `app_server/test_env_s
 
 ### CI rust job
 
-The Rust job already exists in `.github/workflows/ci.yml` (`rust`, matrix
+The Rust job already exists in `.github/workflows/ci-heavy.yml` (`rust`, matrix
 Ubuntu/Windows/macOS) and runs `cargo test --workspace` plus
 `cargo build --release -p native-host`. The implemented tests are picked up by that
 workspace run; the targeted commands are `cargo test -p dirgha-core` (module unit tests

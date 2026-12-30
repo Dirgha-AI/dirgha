@@ -66,6 +66,7 @@ fn proposal(target: &str, critical: bool) -> ActionProposal {
 fn verdict(p: &ActionProposal) -> (&'static str, String) {
     match evaluate_proposal(p) {
         GateVerdict::Allow { rule_checked } => ("allow", rule_checked),
+        GateVerdict::Ask { rule_id, .. } => ("ask", rule_id),
         GateVerdict::Deny { rule_id, .. } => ("deny", rule_id),
         GateVerdict::DenyTimeout { rule_id, .. } => ("deny", rule_id),
         GateVerdict::DissentFreeze { .. } => ("deny", "SWARM-DISSENT-FREEZE".into()),

@@ -68,6 +68,15 @@ describe("ProviderRegistry", () => {
     expect(routeModel("MISTRAL/custom-model")).toBe("openrouter");
   });
 
+  it("falls back to OpenRouter for deepseek/<model> when no DeepSeek key is configured", () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "");
+    vi.stubEnv("OPENROUTER_API_KEY", "");
+    const registry = new ProviderRegistry({ openrouter: { apiKey: "sk-test-openrouter" } });
+    expect(registry.forModel("deepseek/deepseek-v4-flash")).toBeInstanceOf(OpenRouterProvider);
+    const native = new ProviderRegistry({ deepseek: { apiKey: "sk-test-deepseek" } });
+    expect(native.forModel("deepseek/deepseek-v4-flash")).toBeInstanceOf(DeepSeekProvider);
+  });
+
   it("checks custom provider prefixes before built-in routing", () => {
     const custom = new CustomProvider({ id: "private", label: "Private", baseUrl: "https://custom.example/v1" });
     CUSTOM_PROVIDERS.set("private", custom);

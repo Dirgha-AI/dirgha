@@ -45,6 +45,69 @@
     7/11/13, `docs/KNOWN-LIMITS.md`; the two new suites join
     `npm run test:security` and the CI security-gate pin.
 
+- **Robotics: ROS 2 export checks, 27-DoF ACT policy contract and 100-step LeRobot chunks (SANC-491).** `dirgha robotics ros2-check --package <dir> [--expect-dof 27] [--json]` checks an exported ROS 2 / MoveIt 2 package: `package.xml` metadata and an `ament_` build tool dependency, `project()` and `ament_package()`, URDF joint limits with `lower < upper` and positive effort and velocity, duplicate joints, links and mimic targets, SRDF references against the URDF, controller joints, and enabled `joint_limits` bounds with no disabled velocity or effort limit; a missing URDF, SRDF, controller YAML or `joint_limits` block is a finding. `dirgha robotics policy-check --policy <id-or-path> [--expect-dof <n>] [--expect-horizon <n>] [--json]` validates a `dirgha.robot_policy/v1` contract without importing a backend and reports the SHA-256 of `policy.py` and `policy.json`. `data/robots/policies/dex_arm_01_act/policy.json` holds the DEX ARM 01 ACT contract (27-DoF joint positions, `observation.state` `[27]`, `observation.environment_state` `[7]`, 100-step chunks at 30 Hz, backend `lerobot`, checkpoint `checkpoints/act`). The sidecar raises the `chunk_horizon` cap from 64 to 128, the LeRobot adapter returns the full `[horizon, dof]` chunk via `predict_action_chunk` or a `select_action` loop, and the native receipt accepts `chunk_horizon` up to 128. `dirgha robotics` is registered in the subcommand manifest and `--help`; `docs/CLI-REFERENCE.md` is regenerated. `src/cli/subcommands/__tests__/robotics.test.ts` and `plugins/robotics-physical-ai/tests/test_dex_arm_01_policy.py` cover both checks, the cap and the refusal reasons; `docs/robotics.md` documents both commands.
+
+- **Integrations: InstaBox compute sandbox provider for heavy processing.**
+  `packages/integrations/catalog/providers.json` gains the `instabox` provider
+  (`https://api.instabox.sh`, `X-API-Key` auth): read tools `machines.list`,
+  `machines.get`, `usage.get`; approval-gated write tools `machines.create`,
+  `machines.exec`, `machines.suspend`, `machines.resume`, `machines.stop`,
+  `machines.start`, `machines.delete`. The gateway now supports declarative
+  per-tool request headers (`tool.headers`): `$uuid` mints a fresh
+  `Idempotency-Key` per lifecycle call and `{id}` echoes the machine id in
+  `X-Confirm-Delete` on delete; catalog validation rejects malformed header
+  names, empty values, CR/LF and headers that collide with the credential
+  header. Per-tool `timeoutMs` overrides the gateway request deadline
+  (`machines.exec` sets 630000 for InstaBox's 600 s command limit), and the
+  gateway sends `redirect: 'manual'` so a redirect is returned in-envelope
+  instead of followed with credentials attached. The `dirgha integrations` CLI
+  adapter now returns the full upstream body (the 500-character error preview
+  no longer truncates responses) and leaves the request deadline to the
+  gateway signal, so `machines.exec` can run for its full 630 s instead of
+  being cut off by a 15 s socket timer; `safeFetch` now preserves its
+  `aborted`/`timeout` error codes so the gateway classifies aborted and
+  timed-out calls as `TIMEOUT`. Catalog matrix and
+  `integrations.csv` regenerated (20 providers, 96 tools). Tests:
+  `packages/integrations/test/instabox.test.mjs`, updated catalog/server/CLI
+  count assertions.
+- **Autonomous Build -> Test -> Auto-Merge loop (`dirgha loop`).**
+  - Tier 0 dispatcher (`dirgha loop plan|tick|start|stop|status`): pulls ready
+    tickets from the native work tracker (`.dirgha/work/items.json`) or a
+    `board.jsonl` file in priority order, enforces non-overlapping declared
+    scope locks (`.dirgha/loop/locks.json`, stale locks reclaimed), creates an
+    isolated git worktree + branch per ticket, runs the worker command, runs
+    fast pre-flight checks (lint, typecheck, targeted tests), commits, pushes
+    and opens a PR with the structured template (ticket ID, touched paths,
+    declared scope, risk tier) and labels (`auto-merge`, `risk:*`).
+  - Tier 1 fast rail: `.github/workflows/ci-fast.yml` (blocking `lint`,
+    `typecheck`, `unit`, `drift`, `secret-scan`, `review-guard`),
+    `.github/workflows/auto-merge.yml` + `scripts/auto-merge-guard.mjs`
+    (deterministic diff review: scope, tests added for logic changes,
+    founder-gate paths, blast radius >15 files or >800 LOC outside fixtures;
+    `gh pr merge --auto --squash --delete-branch`; bounce with the exact
+    failing log, max 3 attempts then `needs-human`), and `dirgha loop
+    review|merge` for the `river-review` commit status.
+  - Tier 2 post-merge: `.github/workflows/ci-heavy.yml` (renamed from
+    `ci.yml`; runs on push to main, nightly and on demand; artifacts always
+    uploaded; opens a P0 `post-merge-regression` issue with the failing SHA
+    and log tail) + `dirgha loop postmerge` to file the P0 ticket and dispatch
+    a fix-or-revert worker.
+  - Tier 3 founder gate: release/publish workflows, CI merge-gate workflows,
+    security/fail-closed engines, auth/keychain/crypto, website/paper/grant
+    paths, version bumps and blast radius over the limit are never
+    auto-merged.
+  - `scripts/setup-auto-merge.sh <owner/repo>` applies the repo settings,
+    labels and branch protection required checks idempotently.
+  - Docs: `docs/autonomous-loop.md`; tests: `src/loop/__tests__/`.
+- **CLI: seven-group `--help` index.** `dirgha --help` now opens with the
+  first-run path (`Start here: dirgha init → dirgha login → dirgha models
+  default <id> → dirgha status → dirgha chat`) and lists every subcommand
+  under seven task-oriented groups — `Work`, `Control`, `Automation`,
+  `Connect`, `Evidence`, `Diagnostics`, `Reference` — instead of one flat
+  list. Commands, flags and descriptions are unchanged; `docs/CLI-REFERENCE.md`
+  is regenerated from the same `CLI_HELP` string and shell completion still
+  covers every verb.
+
 - **Control plane: SIEM export and per-workspace TTL retention/purge
   (ENT-INTEGRATIONS).**
   - **SIEM export** (`packages/control-plane/src/siem/`): one sink per workspace
@@ -162,6 +225,7 @@
 
 ### Changed
 
+- **docs-truth runs in the ci-fast `drift` job.** `node scripts/docs-truth.mjs` now runs on every pull request beside the doc-path and public-docs checks, and the `drift` checkout fetches full history so the `Latest tag vX.Y.Z` claims resolve against real tags. Renaming a workflow or moving a file no longer lands on main before a docs gate sees it; the post-merge `docs-freeze` job keeps the full gate set.
 - **Security pack re-reviewed at 2.2.8; orphan docs pruned to zero.**
   `docs/security/QUESTIONNAIRE.md` and `SECURITY-QUESTIONNAIRE.md` are
   re-reviewed against 2.2.8 (retention sweep, optional m-of-n quorum, TOTP
@@ -243,6 +307,33 @@
 
 ### Security
 
+- **Fail-closed on missing, empty and unknown tool attributes across the Rust
+  gate, TypeScript Guard and WASM gate bridge.** The L7 "absent is not false"
+  corpus (`fixtures/guard/absent_not_false_45.json`, SHA-256 pinned) showed
+  cells where a missing, null, empty or wrong-typed tool, target or action was
+  treated as "no constraint" and allowed. `crates/lokahi-gate` now runs RULE-19
+  (`ToolPolicy`) after the content rules and the S2 approval check: an empty
+  tool name denies (`RULE-19-EMPTY-TOOL`), an empty payload denies
+  (`RULE-19-EMPTY-PAYLOAD`), a tool outside the allowlist denies
+  (`RULE-19-UNKNOWN-TOOL`), and delete, exec, network or spend tools return
+  `GateVerdict::Ask` (`RULE-19-TOOL-APPROVAL`) instead of allowing; known
+  write tools are allowed subject to the content and S2 rules; callers
+  can narrow or extend the policy with `ToolPolicy::allow_only`, `with_ask`,
+  `with_allow_prefixes`, `with_ask_prefixes` and `allow_unknown`. The
+  TypeScript Guard (`src/safety/guard/engine.ts`) and the WASM bridge
+  (`src/safety/guard/wasm-gate.ts`) now trim the tool name and deny any tool
+  outside `DEFAULT_GUARD_TOOL_ALLOWLIST` (or a caller-supplied `allowedTools`)
+  with the new frozen rule id `guard.unknown_tool`; the allowlist lives in
+  `src/safety/guard/tool-allowlist.ts`. Tests:
+  `crates/lokahi-gate/tests/absent_not_false.rs` (corpus gate plus 20,000
+  deterministic and 5,000 random JSON fuzz proposals) and
+  `src/safety/guard/__tests__/absent-not-false.test.ts` (TS Guard and WASM
+  bridge corpus gate plus 8,000 fuzz calls). Evidence:
+  `docs/validation/evidence/gate-parity.json` (18 agreements, 69 classified
+  divergences, 0 real bugs) and `gate-parity-rust.json` (85 agreements, 2
+  bridge-only disagreements, 0 engine divergences) regenerated; `docs/GUARD.md`
+  and `docs/architecture/` updated.
+
 - **Open-source security audit fixes: control-plane Host header crash, Helm
   chart render, cargo-deny policy and vendored mcp pin.**
   A malformed `Host` header (for example `Host: [::1]' UNION SELECT '`) no
@@ -321,6 +412,38 @@
   `app_server/test_savvy.py`, `desktop/src/features/computer/ComputerUseSetup.test.tsx`.
 
 ### Fixed
+
+- **Standalone smoke test reads the whole streamed answer.**
+  `scripts/smoke-standalone.mjs` matched `pong` against each `text_delta`
+  event on its own, so a model that streams the word in pieces (`"p"` +
+  `"ong"`) failed the release smoke test even though the executable answered
+  correctly. The deltas are now concatenated before matching.
+- **CI references point at `ci-heavy.yml` after the workflow rename.** The autonomous-merge change renamed `.github/workflows/ci.yml` to `ci-heavy.yml` and added `ci-fast.yml`; `docs/trust/SELF-EVALUATION.md` links, `docs/security/soc2-controls.json` evidence paths, `docs/validation/desktop-gap-matrix.json`, `docs/validation/benchmarks/README.md`, `docs/release/wasm-reproducibility.md`, `docs/operations/BACKUP-RESTORE-DRILL.md`, `docs/experience/KEYBOARD-AND-A11Y.md` and `docs/experience/INDUSTRY-STANDARDS.md` still named the old file, so the docs-truth gate and the SOC 2 evidence bundle self-test failed on main; `scripts/store-claims.test.mjs` expected the old path in its scanned-file list. `docs/EVIDENCE-INDEX.md` is regenerated.
+- **Headless `dirgha run` reports errors and records usage honestly (2.2.9 dogfood).**
+  - `--output-format json` now carries the provider/loop error detail in
+    `error.message` instead of the generic "agent run ended with an error";
+    the last `error` event message is surfaced.
+  - A loop-guard stop with no assistant text is no longer reported as
+    `ok: true` / `status: "ok"`: it returns `status: "error"`,
+    `error.code: "EMPTY_OUTPUT"` and exit code 3 (stream-json emits an
+    `error` event with reason `empty_output`).
+  - Headless runs record usage like the interactive and one-shot paths: a
+    session `usage` entry (`dirgha stats`), a step-cost ledger row
+    (`dirgha cost steps`) and a `turn-end` audit entry (`dirgha cost`).
+  - Prefixed model ids price against the catalogue entry they route to
+    (`openrouter/deepseek/deepseek-v4-flash` → the OpenRouter deepseek entry,
+    `deepseek/deepseek-v4-flash` → the native deepseek entry), so
+    `usage.costUsd` is no longer 0 for paid OpenRouter runs.
+  - `deepseek/<model>` (listed under OpenRouter in `dirgha models list`) now
+    routes through OpenRouter when only `OPENROUTER_API_KEY` is configured,
+    instead of failing on the missing native `DEEPSEEK_API_KEY`; with a
+    DeepSeek key it still routes native.
+  - `dirgha --help` and `dirgha run --help` document the tool-output
+    distillation env vars (`DIRGHA_TOOL_DISTILL_DISABLE`,
+    `DIRGHA_TOOL_DISTILL_MAX_CHARS`, `DIRGHA_TOOL_DISTILL_HEAD_CHARS`,
+    `DIRGHA_TOOL_DISTILL_TAIL_CHARS`) and `DIRGHA_PROVIDER_TIMEOUT_MS`.
+  - `DIRGHA_SESSIONS_DIR` overrides the session store directory (tests and
+    isolated runners).
 
 - **The preview release manifest finds the macOS updater archive again.**
   The macOS build produces `Dirgha.app.tar.gz` (+ `.sig`), which tauri-action
@@ -4591,17 +4714,65 @@ Mobile observability and Android GA gates (M11).
   - Docs: `docs/lab/PROTOCOLS.md`.
 
 
-## [2.2.9] - 2026-12-27
+## [2.2.9] - 2026-12-28
 
-Desktop preview build `desktop-preview-v2.2.9` (unsigned preview). The train
-version is bumped to 2.2.9 so the desktop package, Tauri config, Cargo
-manifest and lockfiles stay aligned with the root release version; the
-desktop preview carries the merged fixes listed under `[Unreleased]` above
-(#522 telemetry consent dialog, #523 Windows npm CLI shim, #524 dictation
-settings UI, #509 one-click local model setup, #525 standalone `dirgha`
-executable, #527 `dirgha doctor` human output). No `v2.2.9` product tag or
-`@dirgha/code` npm publish is cut by this change; signed desktop installers
-still need a credentialed `desktop-v*` tag run.
+Release of the `@dirgha/code` CLI train: the 27–28 Dec CLI fixes and parity
+features merged since 2.2.8, plus the desktop preview build
+`desktop-preview-v2.2.9` (unsigned preview). Full descriptions of the changes
+below are under `[Unreleased]` above.
+
+### Fixed (release line)
+- **Model selection: type-to-filter fuzzy picker, partial `-m/--model` ids,
+  and model-id shell completion (#526).** Every model-selection surface shares
+  one ranked fuzzy matcher; the Ink and readline pickers filter live as you
+  type, `dirgha models list [query]` filters and ranks the catalogue, and
+  `-m/--model` accepts a partial id when it matches exactly one model.
+- **CLI first-run fixes: provider-aware default model, live onboarding
+  default, working REPL `/exit`, and honest `models` output (#531).** A stored
+  provider key now selects the default model (OpenRouter alone defaults to
+  the live free model instead of failing on `DEEPSEEK_API_KEY`), onboarding
+  validates the default against the live catalogue, `/exit` terminates the
+  REPL, and `dirgha models default --help` prints usage instead of
+  overwriting the default.
+- **CLI help, profiles and receipts now match the docs (#550).** `dirgha help
+  [<verb>]` and `dirgha version` work like `--help`/`--version`; `--help` and
+  `docs/CLI-REFERENCE.md` list every subcommand in `SUBCOMMAND_MANIFEST` with
+  a drift test; `gateway`/`proxy --help` print usage; profile presets and the
+  org lock's `profile`/`arniko` fields apply; `dirgha receipt verify --in
+  <receipt.json> --key <public.pem>` verifies the `dirgha.lokahi-trace.v1`
+  trace `dirgha demo --out` writes.
+- **Lokahi gate WASM re-pinned to the reproducible build of current source
+  (#562).** The v2.2.9 publish workflow's reproducibility gate caught that the
+  in-tree pin (`eaf7715b…`) predated the `crates/lokahi-gate` changes in #469,
+  #512 and #555. The pin, `demo/policy.json`, the offline demo digest and the
+  gate-parity/gate-matrix evidence now match the reproducible build
+  (`53abe0b4…`, rustc 1.100.1, registry remapped to `/cargo`); demo verdicts
+  and parity counts are unchanged.
+
+### Added (release line)
+- **HTTP/webhook lifecycle hooks and `dirgha hooks` (#535).** An `http` hook
+  transport alongside command hooks with optional HMAC-SHA256 signature,
+  bounded timeout, no redirects, redacted audit entries, `dirgha hooks list`
+  and `dirgha hooks test <event>`.
+- **Import configuration from another coding agent: `dirgha import config`
+  (#536).** Reads peer agent instruction files, MCP servers, skills, subagents
+  and commands and writes `DIRGHA.md`, `.mcp.json`, `.dirgha/skills/`,
+  `.dirgha/agents/` and `.dirgha/commands/`; dry-run by default.
+- **Unified agent board: `dirgha agents view [--active] [--json]` (#537).**
+  One read-only snapshot of background runs, custom agents and commands.
+- **PR review: model-backed bug finder (`dirgha pr review --bug-finder=<provider/model>`)
+  (#540).** Validated findings join the review artifact with `source: "model"`.
+- **PR review: security pass (`dirgha pr review --security [--security-external]`)
+  (#547).** Built-in secret scanner over added lines with redacted output;
+  optional local external scanners.
+- **Issue to PR: `dirgha pr from-issue <n>` (#548).** Drafts a branch name,
+  PR title and PR body from an issue; dry-run by default.
+
+Desktop preview build `desktop-preview-v2.2.9` (unsigned preview) carries the
+merged desktop fixes (#522 telemetry consent dialog, #523 Windows npm CLI
+shim, #524 dictation settings UI, #509 one-click local model setup, #525
+standalone `dirgha` executable, #527 `dirgha doctor` human output). Signed
+desktop installers still need a credentialed `desktop-v*` tag run.
 
 ## [2.2.8] - 2026-12-21
 

@@ -80,6 +80,10 @@ no identifier. The Linear Agent webhook receiver can pass it directly as
 `onSession`, so agent sessions operate on Dirgha's own work items rather than
 depending on Linear.
 
+## Autonomous loop
+
+`dirgha loop` builds on these work items to dispatch, review and auto-merge PRs; see [autonomous-loop.md](autonomous-loop.md).
+
 ## Licence note
 
 No external tracker is a dependency and no third-party code was copied. The

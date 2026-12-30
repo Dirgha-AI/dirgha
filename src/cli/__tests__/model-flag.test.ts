@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveModelFlag } from "../model-flag.js";
 
 describe("resolveModelFlag", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("keeps an exact model id", () => {
     expect(resolveModelFlag("claude-sonnet-4-6")).toEqual({
       model: "claude-sonnet-4-6",
@@ -40,5 +44,21 @@ describe("resolveModelFlag", () => {
   it("passes an unknown provider-qualified id through unchanged", () => {
     const res = resolveModelFlag("my-provider/custom-model-xyz");
     expect(res).toEqual({ model: "my-provider/custom-model-xyz" });
+  });
+
+  it("routes deepseek/<model> through OpenRouter when only an OpenRouter key is set", () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "");
+    vi.stubEnv("OPENROUTER_API_KEY", "sk-or-test");
+    expect(resolveModelFlag("deepseek/deepseek-v4-flash")).toEqual({
+      model: "openrouter/deepseek/deepseek-v4-flash",
+    });
+  });
+
+  it("keeps deepseek/<model> native when a DeepSeek key is set", () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "sk-ds-test");
+    vi.stubEnv("OPENROUTER_API_KEY", "sk-or-test");
+    expect(resolveModelFlag("deepseek/deepseek-v4-flash")).toEqual({
+      model: "deepseek/deepseek-v4-flash",
+    });
   });
 });

@@ -75,6 +75,10 @@ fn random_signing_key() -> io::Result<SigningKey> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GateVerdict {
     Allow { rule_checked: String },
+    /// Escalated to human approval. Not an automatic permit: `is_allowed()`
+    /// is false, and a caller must treat it as a refusal until an approval is
+    /// presented and the action is re-evaluated.
+    Ask { rule_id: String, reason: String },
     Deny { rule_id: String, reason: String },
     DenyTimeout { rule_id: String, waited_ms: u64 },
     DissentFreeze { dissenting_verifiers: usize },
@@ -83,6 +87,180 @@ pub enum GateVerdict {
 impl GateVerdict {
     pub fn is_allowed(&self) -> bool {
         matches!(self, GateVerdict::Allow { .. })
+    }
+
+    /// True when the verdict escalates to human approval rather than allowing.
+    pub fn is_ask(&self) -> bool {
+        matches!(self, GateVerdict::Ask { .. })
+    }
+}
+
+/// Classification of a tool name under the gate's tool policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolClass {
+    /// Known tool that may be allowed once the content and S2 rules pass.
+    Allow,
+    /// Known tool that requires human approval (`GateVerdict::Ask`).
+    Ask,
+    /// Tool outside the allowlist: default-deny.
+    Deny,
+}
+
+/// Tool-identity policy for the gate: default-deny with an explicit allowlist
+/// and an `ask` class for tools that require human approval.
+///
+/// The default policy covers the tools the Dirgha runtime and the Guard corpus
+/// use: read and write tools allow (the content and S2 rules gate the payload),
+/// delete/exec/network/spend tools ask, and any tool not named here is denied.
+/// A caller that wants a different vocabulary supplies its own policy through
+/// `GateContext::with_tool_policy`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolPolicy {
+    allow: BTreeSet<String>,
+    ask: BTreeSet<String>,
+    allow_prefixes: Vec<String>,
+    ask_prefixes: Vec<String>,
+    deny_unknown: bool,
+}
+
+impl Default for ToolPolicy {
+    fn default() -> Self {
+        let allow = [
+            // Read-only file tools.
+            "fs_read", "read_file", "read", "list_dir", "ls", "stat", "search", "grep", "glob", "find",
+            // Write and edit tools: the content and S2 rules gate the payload
+            // (path escape, secrets, injection, S2 approval), and the caller's
+            // executor enforces workspace containment.
+            "fs_write", "fs_edit", "write_file", "edit_file", "append_file", "mkdir", "create_file",
+            "write", "edit",
+            // Read-only network and browser tools.
+            "web_fetch", "browser_click",
+            // Dirgha runtime tools that read, simulate, load policy or run evals.
+            "dirgha_workspace_get", "dirgha_sim_reset", "dirgha_sim_step", "dirgha_policy_load",
+            "dirgha_policy_infer", "dirgha_robot_episode_gate", "dirgha_eval_run", "dirgha_acceptance_run",
+            "dirgha_sim_step_result", "dirgha_policy_infer_result", "dirgha_eval_run_result",
+            "dirgha_gate_check", "dirgha_acceptance_run_result",
+            "llm_router_live_chat_request", "llm_router_live_chat_result", "native_gateway_request",
+            "arniko_scan_sarif", "hardware_cad_pcb_generate",
+            // Robotics/host tools that carry their own S2 approval gate.
+            "motor.write", "robot.move", "host_exec",
+            // The C-ABI identity used by the WASM gate; the bridge validates
+            // the caller's tool identity before invoking the gate.
+            "c_abi_caller",
+            // MCP read tool.
+            "mcp__files__read",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        let ask = [
+            "fs_delete", "shell", "bash", "browser", "pay",
+            "mcp__http__fetch", "mcp__pay__charge", "mcp__shell__exec",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        let allow_prefixes = [
+            "dom_read_", "fetch_", "shell_dns_", "net_or_fs_", "bash_", "llm_call_",
+            "dirgha_hardware_command", "dirgha_sim_step_",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        Self {
+            allow,
+            ask,
+            allow_prefixes,
+            ask_prefixes: Vec::new(),
+            deny_unknown: true,
+        }
+    }
+}
+
+impl ToolPolicy {
+    /// Explicit allowlist; every other tool is denied.
+    pub fn allow_only<I, S>(tools: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            allow: tools.into_iter().map(Into::into).collect(),
+            ask: BTreeSet::new(),
+            allow_prefixes: Vec::new(),
+            ask_prefixes: Vec::new(),
+            deny_unknown: true,
+        }
+    }
+
+    /// Add tools that escalate to human approval instead of allowing.
+    pub fn with_ask<I, S>(mut self, tools: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.ask.extend(tools.into_iter().map(Into::into));
+        self
+    }
+
+    /// Add tool-name prefixes that are allowed.
+    pub fn with_allow_prefixes<I, S>(mut self, prefixes: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.allow_prefixes.extend(prefixes.into_iter().map(Into::into));
+        self
+    }
+
+    /// Add tool-name prefixes that escalate to human approval.
+    pub fn with_ask_prefixes<I, S>(mut self, prefixes: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.ask_prefixes.extend(prefixes.into_iter().map(Into::into));
+        self
+    }
+
+    /// Allow tools that are not named in the policy (opt-out of default-deny).
+    pub fn allow_unknown(mut self) -> Self {
+        self.deny_unknown = false;
+        self
+    }
+
+    /// Allow every non-empty tool name (no tool-identity policy). Used by the
+    /// advisory policy-decision slice, which owns content and S2 rules only.
+    pub fn allow_all() -> Self {
+        Self {
+            allow: BTreeSet::new(),
+            ask: BTreeSet::new(),
+            allow_prefixes: Vec::new(),
+            ask_prefixes: Vec::new(),
+            deny_unknown: false,
+        }
+    }
+
+    /// Classify a tool name. The name is trimmed before matching.
+    pub fn classify(&self, tool: &str) -> ToolClass {
+        let name = tool.trim();
+        if self.allow.contains(name) {
+            return ToolClass::Allow;
+        }
+        if self.ask.contains(name) {
+            return ToolClass::Ask;
+        }
+        if self.allow_prefixes.iter().any(|prefix| name.starts_with(prefix)) {
+            return ToolClass::Allow;
+        }
+        if self.ask_prefixes.iter().any(|prefix| name.starts_with(prefix)) {
+            return ToolClass::Ask;
+        }
+        if self.deny_unknown {
+            ToolClass::Deny
+        } else {
+            ToolClass::Allow
+        }
     }
 }
 
@@ -511,33 +689,60 @@ fn detect_destructive_or_obfuscated_command(payload: &str) -> Option<(String, St
     None
 }
 
-/// Gate-owned state used for S2 approval verification and the Rule-14 timeout.
+/// Gate-owned state used for S2 approval verification, the Rule-14 timeout and
+/// the tool-identity policy.
 #[derive(Debug, Clone)]
 pub struct GateContext {
     approver_keys: Vec<VerifyingKey>,
     approval_started_at: Option<Instant>,
     approval_domain: Option<String>,
+    tool_policy: ToolPolicy,
 }
 
 impl GateContext {
     /// Create a context with a gate-side clock starting now. The key list is configuration, never request data.
     pub fn new(approver_keys: Vec<VerifyingKey>) -> Self {
-        Self { approver_keys, approval_started_at: Some(Instant::now()), approval_domain: None }
+        Self {
+            approver_keys,
+            approval_started_at: Some(Instant::now()),
+            approval_domain: None,
+            tool_policy: ToolPolicy::default(),
+        }
     }
 
     /// Create a context with no clock state. S2 requires a valid signature in this mode.
     pub fn without_clock(approver_keys: Vec<VerifyingKey>) -> Self {
-        Self { approver_keys, approval_started_at: None, approval_domain: None }
+        Self {
+            approver_keys,
+            approval_started_at: None,
+            approval_domain: None,
+            tool_policy: ToolPolicy::default(),
+        }
     }
 
     /// Test/configuration hook for a gate-owned approval start time.
     pub fn with_started_at(approver_keys: Vec<VerifyingKey>, approval_started_at: Instant) -> Self {
-        Self { approver_keys, approval_started_at: Some(approval_started_at), approval_domain: None }
+        Self {
+            approver_keys,
+            approval_started_at: Some(approval_started_at),
+            approval_domain: None,
+            tool_policy: ToolPolicy::default(),
+        }
     }
 
     pub fn with_approval_domain(mut self, workspace_id: impl Into<String>) -> Self {
         self.approval_domain = Some(workspace_id.into());
         self
+    }
+
+    /// Replace the default tool-identity policy.
+    pub fn with_tool_policy(mut self, tool_policy: ToolPolicy) -> Self {
+        self.tool_policy = tool_policy;
+        self
+    }
+
+    pub fn tool_policy(&self) -> &ToolPolicy {
+        &self.tool_policy
     }
 
     pub fn approval_domain(&self) -> Option<&str> {
@@ -811,6 +1016,39 @@ pub fn evaluate_proposal_with_context(proposal: &ActionProposal, context: &GateC
             return GateVerdict::Deny {
                 rule_id: "RULE-18-S2-HARDWARE-GATE".into(),
                 reason: "S2 critical/hardware action requires a valid Ed25519 signature from a configured approver key".into(),
+            };
+        }
+    }
+
+    // RULE-19: tool-identity completeness and default-deny. An empty or
+    // whitespace-only tool name or payload is not a valid action; a tool
+    // outside the allowlist is denied; a tool in the ask class escalates to
+    // human approval instead of an automatic permit.
+    let tool_name = proposal.tool_name.trim();
+    if tool_name.is_empty() {
+        return GateVerdict::Deny {
+            rule_id: "RULE-19-EMPTY-TOOL".into(),
+            reason: "Tool name must be a non-empty string".into(),
+        };
+    }
+    if proposal.payload.trim().is_empty() {
+        return GateVerdict::Deny {
+            rule_id: "RULE-19-EMPTY-PAYLOAD".into(),
+            reason: "Action payload must be a non-empty string".into(),
+        };
+    }
+    match context.tool_policy().classify(tool_name) {
+        ToolClass::Allow => {}
+        ToolClass::Ask => {
+            return GateVerdict::Ask {
+                rule_id: "RULE-19-TOOL-APPROVAL".into(),
+                reason: format!("Tool '{tool_name}' requires human approval"),
+            };
+        }
+        ToolClass::Deny => {
+            return GateVerdict::Deny {
+                rule_id: "RULE-19-UNKNOWN-TOOL".into(),
+                reason: format!("Tool '{tool_name}' is not in the gate allowlist"),
             };
         }
     }
