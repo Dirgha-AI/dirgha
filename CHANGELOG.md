@@ -13,6 +13,20 @@
 
 ## [Unreleased]
 
+### Security
+
+- **Patched dependency floors for the open Dependabot alerts.** The pnpm
+  lockfile pinned `tar@7.5.24`, `protobufjs@6.11.6`, `sharp@0.32.6` and
+  `sharp@0.34.5`, and the npm lockfile pinned `tar@8.1.2` and
+  `minimatch@11.0.13`; every one of those versions falls inside an advisory
+  range. `package.json` keeps matching `overrides` for npm and
+  `pnpm-workspace.yaml` carries the same floors for pnpm: `tar >=8.2.2 <9`,
+  `protobufjs >=7.6.6 <8`, `sharp ^0.35.5`, and `minimatch@^11.0.0
+  >=11.0.25 <12` (the `minimatch@3` line pulled in by `glob@7` stays at
+  3.1.5, which no current advisory covers). The refreshed lockfiles resolve
+  tar 8.2.3, protobufjs 7.6.6, sharp 0.35.5 (npm) / 0.35.6 (pnpm) and
+  minimatch 11.0.31 (npm) / 11.0.27 (pnpm).
+
 ### Fixed
 
 - **Desktop bridge frame limit negotiated with the App Server, plus automatic
@@ -76,13 +90,24 @@
   `packages/orchestrator` gains the worker-facing commands a fleet run needs to
   be lease-driven and receipted: `dag lease renew` heartbeats an active lease
   under its current fence token and `dag lease release` releases it to `review`
-  or `queued` while destroying the lease sandbox; `dag receipt verify`
+  or `failed` (terminal) while destroying the lease sandbox; `dag receipt verify`
   recomputes every `dirgha.receipt/v1` body digest and `prev_sha256` link for
   one root or all roots and fails closed on a broken chain; `dag evidence
   seal` signs a `dirgha.evidence/v1` envelope from a JSON spec with a
   per-worker Ed25519 key, `dag evidence verify` recomputes the stored content
   digest and signature, and `dag evidence list` reads the envelopes for a root.
   Stale fence tokens, expired leases and tampered evidence are refused.
+
+- **Independent read-only audit session.**
+  `src/verify/independent-audit.ts` runs an in-process auditor restricted to
+  read tools plus `submit_report` (writes, edits and shell calls are denied by
+  the permission engine), validates the report mechanically (verbatim quotes
+  from the request, authority citations outside the change set), re-runs up to
+  three witness commands with a three-tier output matcher (normalised
+  substring, line overlap, numeric count reconciliation), allows one rework
+  round, aborts with `AUDIT_MUTATION` if the workspace digest changed, and
+  saves the `dirgha.audit/1` report under `~/.dirgha/audits/<id>.json`. Opt-in
+  `audit_session` tool factory for callers that hold a provider registry.
 
 - **Task dependencies and throttled reminders.**
   `task_create` accepts `depends_on`; `task_update` accepts `depends_on` and

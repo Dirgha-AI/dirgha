@@ -116,3 +116,10 @@ def test_lease_release_to_queued_allows_reclaim_under_a_new_fence(state, tmp_pat
     second = ok(state, "claim", "--owner-kind", "crew", "--worker", "w2", "--node", "lease.node")
     assert second["fence_token"] == first["fence_token"] + 1 and second["lease_id"] != first["lease_id"] and second["owner"] == "crew:w2"
     assert rows(state, "SELECT COUNT(*) n FROM leases WHERE node_id='lease.node' AND status='active'")[0]["n"] == 1
+
+def test_lease_release_to_failed_is_terminal(state, tmp_path):
+    assert add(state, tmp_path, node_doc())[0] == 0
+    lease = ok(state, "claim", "--owner-kind", "crew", "--worker", "w1", "--node", "lease.node", "--ttl-s", "60")
+    released = ok(state, "lease", "release", "--lease", lease["lease_id"], "--fence-token", str(lease["fence_token"]), "--state", "failed")
+    assert released["node_state"] == "failed" and ok(state, "node", "show", "lease.node")["node"]["state"] == "failed"
+    assert err(state, "claim", "--owner-kind", "crew", "--worker", "w2", "--node", "lease.node")["code"] == "node_not_queued"
