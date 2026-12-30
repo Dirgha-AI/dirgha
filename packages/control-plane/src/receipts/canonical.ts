@@ -10,6 +10,7 @@
 
 import { createPrivateKey, createPublicKey, randomBytes, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
 import { canonicalizeJcs, sha256Hex } from "../lib/crypto.ts";
+import { recordCanonicalReceipt } from "./record.ts";
 
 export const RECEIPT_SCHEMA = "dirgha.receipt/v1" as const;
 export const RECEIPT_ALGORITHM = "Ed25519" as const;
@@ -53,7 +54,9 @@ export function signCanonicalReceipt(input: SignReceiptInput): CanonicalReceipt 
     payload: input.payload, payload_sha256: payloadSha256(input.payload), issued_at: issuedAt, nonce,
   };
   const signature = cryptoSign(null, Buffer.from(canonicalizeJcs(unsigned), "utf8"), createPrivateKey(input.privateKeyPem)).toString("base64");
-  return { ...unsigned, signature };
+  const receipt: CanonicalReceipt = { ...unsigned, signature };
+  recordCanonicalReceipt(receipt, input.privateKeyPem);
+  return receipt;
 }
 
 /** Fail-closed verification of a canonical receipt against a public key. */
