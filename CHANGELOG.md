@@ -4,6 +4,15 @@
 
 ### Added
 
+- **Parity ledger: direct tests for the receipts trust store, Identity did:key and package release/deploy assets (D-RCPT-010, D-IDN-003, D-PKG-007, D-PKG-014).**
+  `src/receipts/__tests__/trust-store.test.ts` covers strict RFC 3339 clock
+  parsing, key validity/revocation precedence, resolver helpers, document
+  validation codes and add/revoke round-trips.
+  `src/identity/__tests__/did-key.test.ts` covers the Ed25519 did:key vector,
+  multibase normalization, DID-document resolution and every rejection path.
+  `src/__tests__/package-release-assets.test.ts` verifies the desktop release
+  workflow (three OS targets, signing/notarization, draft release, updater
+  manifest) and the Docker/Compose/Helm/cloud deploy assets.
 - **Docs: enterprise crypto-agility page (algorithm ids, rotation, PQC timeline).**
   `docs/security/CRYPTO-AGILITY.md` documents every `alg` identifier in use
   (`ed25519`, `ml-dsa-44`, `ml-dsa-65`, `hybrid-ed25519-ml-dsa-44/-65`, the ML-DSA
