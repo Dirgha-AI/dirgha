@@ -110,7 +110,7 @@ describe("workspace paths", () => {
     expect(fs.existsSync(path.join(outside, "audit", "entry.jsonl"))).toBe(false);
   });
 
-  it("rejects traversal and empty path components before filesystem access", async () => {
+  it("rejects traversal and empty path components", async () => {
     const cwd = await tempWorkspace();
     for (const segments of [["data", "..", "keys"], ["data", ""], ["data", "."], [cwd, "keys"]]) {
       expect(() => workspaceAuditPath(cwd, segments)).toThrow(

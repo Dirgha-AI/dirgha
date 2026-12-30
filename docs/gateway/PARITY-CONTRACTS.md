@@ -13,7 +13,8 @@ The original module-evidence gaps were closed before this follow-up:
   Windows handle checks, and wire policy.
 - [#608](https://github.com/Dirgha-AI/dirgha/pull/608) added direct tests for
   the twelve provider evidence rows, including static catalogue invariants,
-  OpenAI-compatible paths, finish reasons, and configuration lookup.
+  finish reasons, and configuration lookup; the new adapter-level assertions
+  below are specific to Groq and Mistral.
 - This follow-up records those source/test relationships and rechecks them on
   current `main`. It pins the existing Groq/Mistral thinking configurations,
   checks their `supportsThinking` capability lookup through the real provider
@@ -40,8 +41,9 @@ Every row has a directly runnable offline test. Across these tests:
   real user's signing key;
 - audit storage rejects traversal and **every** linked path component,
   including the final component, rather than resolving it outside the root;
-- Windows file operations are mocked in the offline suite. They are not
-  represented as native Windows invocation results.
+- Windows helper tests use synthetic handle-result objects and throwaway
+  local files. They do not establish native Windows invocation behavior;
+  native-only cases in the wider offline suite are platform-gated.
 
 These tests make no 100% parity claim, certify live provider APIs, or update
 a sidebar parity score. No branch-per-row workflow or status dot is asserted.
@@ -54,8 +56,8 @@ a sidebar parity score. No branch-per-row workflow or status dot is asserted.
 | Ed25519 key lifecycle | `audit/audit-keypair.ts` — `__tests__/audit-keypair.test.ts`: isolated synthetic keys, persistence, reuse, and seed validation. |
 | Workspace audit lock | `audit/audit-lock.ts` — `__tests__/audit-lock.test.ts`: exclusivity, bounded waits, stale recovery, owner identity, and liveness. |
 | Audit storage and path containment | `audit/audit-storage.ts` — `__tests__/audit-storage.test.ts`: traversal and linked-component refusal across every path position, identity persistence, and public-key edge cases. |
-| Windows file-handle identity | `audit/audit-windows.ts` — `__tests__/audit-windows.test.ts`: mocked read flags and handle identity, including reparse-path rejection. |
-| Gateway wire policy | `hardening/wire-policy.ts` and its proxy caller — `__tests__/wire-policy.test.ts`: route/credential selection, failure mapping, guard serialization, and event-injection policy. Proxy integration is additionally tested by `gateway-interception.test.ts` and `injection-e2e.test.ts`. |
+| Windows file-handle identity | `audit/audit-windows.ts` — `__tests__/audit-windows.test.ts`: read-flag selection, synthetic handle identities checked against throwaway files, identity-mismatch refusal, and platform-dependent symlink/directory rejection. |
+| Gateway wire policy | `hardening/wire-policy.ts` and its proxy caller — `__tests__/wire-policy.test.ts`: route/credential selection, failure mapping, guard serialization, and event-injection policy. Proxy integration is additionally tested by `gateway-hardening2.test.ts` and `response-injection.test.ts`. |
 
 Paths in this table are relative to [`src/gateway/`](../../src/gateway/).
 Every protocol caller does not opt out of guard checks by supplying a
