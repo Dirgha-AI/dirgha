@@ -68,6 +68,15 @@ export function loadKmsConfig(env: NodeJS.ProcessEnv): KmsConfig | undefined {
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error("DIRGHA_KMS_ENDPOINT must use http or https");
   }
+  // The Decrypt response carries the plaintext master key. Plain http is only
+  // allowed to loopback for local proxies and tests; nothing else may silently
+  // downgrade the transport of the root secret.
+  if (
+    parsed.protocol === "http:" &&
+    !["127.0.0.1", "localhost", "::1", "[::1]"].includes(parsed.hostname)
+  ) {
+    throw new Error("DIRGHA_KMS_ENDPOINT must use https (plain http is allowed only for loopback)");
+  }
   const timeoutRaw = trimmed(env.DIRGHA_KMS_TIMEOUT_MS);
   let timeoutMs = DEFAULT_KMS_TIMEOUT_MS;
   if (timeoutRaw) {

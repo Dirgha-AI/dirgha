@@ -2184,52 +2184,8 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS saml_assertions_expiry_idx ON saml_assertions(expires_at);
   `,
   `
-  -- ENT-INTEGRATIONS: key versions, passkey login challenges, SIEM export
-  -- state and per-workspace retention/purge. Additive and forward-only.
-
-  -- Versioned workspace signing keys. \`workspace_keys\` stays the active-key
-  -- pointer; every key ever minted gets a row here so a retired key can still
-  -- verify the receipts it signed and a revoked key cannot. Existing keys are
-  -- backfilled as version 1.
-  CREATE TABLE IF NOT EXISTS workspace_key_versions (
-    id                     TEXT PRIMARY KEY,
-    workspace_id           TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-    version                INTEGER NOT NULL,
-    public_key_pem         TEXT NOT NULL,
-    private_key_ciphertext TEXT NOT NULL,
-    key_fingerprint        TEXT NOT NULL,
-    algorithm              TEXT NOT NULL,
-    custody                TEXT NOT NULL DEFAULT 'local',
-    status                 TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired','revoked')),
-    created_at             TEXT NOT NULL,
-    retired_at             TEXT,
-    revoked_at             TEXT,
-    UNIQUE (workspace_id, version),
-    UNIQUE (workspace_id, key_fingerprint)
-  );
-  CREATE INDEX IF NOT EXISTS workspace_key_versions_workspace_idx
-    ON workspace_key_versions(workspace_id, status, version);
-  INSERT OR IGNORE INTO workspace_key_versions
-    (id, workspace_id, version, public_key_pem, private_key_ciphertext, key_fingerprint, algorithm, custody, status, created_at)
-  SELECT 'wkv_' || workspace_id, workspace_id, 1, public_key_pem, private_key_ciphertext, key_fingerprint, algorithm, 'local', 'active', created_at
-  FROM workspace_keys;
-
-  -- Passkey sign-in challenges: \`login\` joins \`register\` and \`step_up\`, and a
-  -- login challenge may be unbound (discoverable credential) so \`user_id\` is
-  -- nullable. Rebuild the table; existing rows are preserved.
-  CREATE TABLE webauthn_challenges_v2 (
-    token_hash TEXT PRIMARY KEY,
-    user_id    TEXT REFERENCES users(id) ON DELETE CASCADE,
-    purpose    TEXT NOT NULL CHECK (purpose IN ('register','step_up','login')),
-    expires_at TEXT NOT NULL,
-    created_at TEXT NOT NULL
-  );
-  INSERT INTO webauthn_challenges_v2 (token_hash, user_id, purpose, expires_at, created_at)
-    SELECT token_hash, user_id, purpose, expires_at, created_at FROM webauthn_challenges;
-  DROP TABLE webauthn_challenges;
-  ALTER TABLE webauthn_challenges_v2 RENAME TO webauthn_challenges;
-  CREATE INDEX IF NOT EXISTS webauthn_challenges_expires_idx ON webauthn_challenges(expires_at);
-  CREATE INDEX IF NOT EXISTS webauthn_challenges_user_idx ON webauthn_challenges(user_id);
+  -- ENT-INTEGRATIONS: SIEM export state and per-workspace retention/purge.
+  -- Additive and forward-only.
 
   -- Monotonic per-workspace event sequence for the SIEM export checkpoint.
   -- SQLite rowids are reused after deletes (and restart at 1 when the table
@@ -2349,6 +2305,51 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS dag_receipt_ledger_root_idx
     ON dag_receipt_ledger(workspace_id, root_dag_id, seq);
+  `,
+  `
+  -- Versioned workspace signing keys. \`workspace_keys\` stays the active-key
+  -- pointer; every key ever minted gets a row here so a retired key can still
+  -- verify the receipts it signed and a revoked key cannot. Existing keys are
+  -- backfilled as version 1.
+  CREATE TABLE IF NOT EXISTS workspace_key_versions (
+    id                     TEXT PRIMARY KEY,
+    workspace_id           TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    version                INTEGER NOT NULL,
+    public_key_pem         TEXT NOT NULL,
+    private_key_ciphertext TEXT NOT NULL,
+    key_fingerprint        TEXT NOT NULL,
+    algorithm              TEXT NOT NULL,
+    custody                TEXT NOT NULL DEFAULT 'local',
+    status                 TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired','revoked')),
+    created_at             TEXT NOT NULL,
+    retired_at             TEXT,
+    revoked_at             TEXT,
+    UNIQUE (workspace_id, version),
+    UNIQUE (workspace_id, key_fingerprint)
+  );
+  CREATE INDEX IF NOT EXISTS workspace_key_versions_workspace_idx
+    ON workspace_key_versions(workspace_id, status, version);
+  INSERT OR IGNORE INTO workspace_key_versions
+    (id, workspace_id, version, public_key_pem, private_key_ciphertext, key_fingerprint, algorithm, custody, status, created_at)
+  SELECT 'wkv_' || workspace_id, workspace_id, 1, public_key_pem, private_key_ciphertext, key_fingerprint, algorithm, 'local', 'active', created_at
+  FROM workspace_keys;
+
+  -- Passkey sign-in challenges: \`login\` joins \`register\` and \`step_up\`, and a
+  -- login challenge may be unbound (discoverable credential) so \`user_id\` is
+  -- nullable. Rebuild the table; existing rows are preserved.
+  CREATE TABLE webauthn_challenges_v2 (
+    token_hash TEXT PRIMARY KEY,
+    user_id    TEXT REFERENCES users(id) ON DELETE CASCADE,
+    purpose    TEXT NOT NULL CHECK (purpose IN ('register','step_up','login')),
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  INSERT INTO webauthn_challenges_v2 (token_hash, user_id, purpose, expires_at, created_at)
+    SELECT token_hash, user_id, purpose, expires_at, created_at FROM webauthn_challenges;
+  DROP TABLE webauthn_challenges;
+  ALTER TABLE webauthn_challenges_v2 RENAME TO webauthn_challenges;
+  CREATE INDEX IF NOT EXISTS webauthn_challenges_expires_idx ON webauthn_challenges(expires_at);
+  CREATE INDEX IF NOT EXISTS webauthn_challenges_user_idx ON webauthn_challenges(user_id);
   `,
 ];
 

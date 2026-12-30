@@ -211,6 +211,16 @@ test("KMS configuration fails closed on missing or malformed settings", () => {
     /DIRGHA_KMS_ENDPOINT is required/,
   );
   assert.throws(
+    () =>
+      loadKmsConfig({
+        DIRGHA_KMS_PROVIDER: "aws-kms",
+        DIRGHA_KMS_ENDPOINT: "http://kms.example.test",
+        DIRGHA_KMS_KEY_ID: "alias/k",
+      } as NodeJS.ProcessEnv),
+    /must use https/,
+    "plain http to a non-loopback KMS endpoint is refused",
+  );
+  assert.throws(
     () => loadKmsConfig({ DIRGHA_KMS_PROVIDER: "aws-kms", DIRGHA_KMS_ENDPOINT: "https://kms.example.test" } as NodeJS.ProcessEnv),
     /DIRGHA_KMS_KEY_ID is required/,
   );
@@ -740,4 +750,58 @@ test("the key-custody runbook documents the rotation drill and every sealed secr
     assert.ok(runbook.includes(table), `runbook should name ${table}`);
   }
   assert.ok(runbook.includes("DIRGHA_KMS_ALLOW_PLAINTEXT"));
+});
+
+
+test("the key-version and passkey-login migration upgrades an existing database", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { MIGRATIONS } = await import("../src/db/schema.ts");
+  const dir = mkdtempSync(join(tmpdir(), "dirgha-cp-kms-upgrade-"));
+  const dbPath = join(dir, "legacy.sqlite");
+  try {
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec("PRAGMA journal_mode = WAL");
+    legacy.exec("PRAGMA synchronous = OFF");
+    legacy.exec("PRAGMA foreign_keys = ON");
+    legacy.exec("BEGIN");
+    for (const migration of MIGRATIONS.slice(0, MIGRATIONS.length - 1)) legacy.exec(migration);
+    legacy.exec(`PRAGMA user_version = ${MIGRATIONS.length - 1}`);
+    legacy.exec("COMMIT");
+    legacy.exec(`
+      INSERT INTO users (id, email, name, password_hash, created_at) VALUES ('u_legacy', 'legacy@example.com', 'Legacy', 'x', '2026-01-01T00:00:00.000Z');
+      INSERT INTO workspaces (id, name, slug, created_by, created_at) VALUES ('ws_legacy', 'Legacy', 'legacy', 'u_legacy', '2026-01-01T00:00:00.000Z');
+      INSERT INTO workspace_keys (workspace_id, public_key_pem, private_key_ciphertext, key_fingerprint, algorithm, created_at)
+        VALUES ('ws_legacy', 'pem', 'cipher', 'fp-legacy', 'ed25519', '2026-01-01T00:00:00.000Z');
+      INSERT INTO webauthn_challenges (token_hash, user_id, purpose, expires_at, created_at)
+        VALUES ('hash-old', 'u_legacy', 'register', '2026-01-01T00:05:00.000Z', '2026-01-01T00:00:00.000Z');
+    `);
+    legacy.close();
+
+    const repo = new Repository(dbPath);
+    try {
+      assert.equal(
+        Number((repo.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version),
+        MIGRATIONS.length,
+        "the migration is a separate appended entry",
+      );
+      const version = repo.db
+        .prepare("SELECT version, status, key_fingerprint FROM workspace_key_versions WHERE workspace_id = 'ws_legacy'")
+        .get() as { version: number; status: string; key_fingerprint: string };
+      assert.equal(version.version, 1);
+      assert.equal(version.status, "active");
+      assert.equal(version.key_fingerprint, "fp-legacy");
+
+      repo.db
+        .prepare("INSERT INTO webauthn_challenges (token_hash, user_id, purpose, expires_at, created_at) VALUES ('hash-login', NULL, 'login', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z')")
+        .run();
+      const kept = repo.db
+        .prepare("SELECT COUNT(*) AS total FROM webauthn_challenges WHERE token_hash = 'hash-old'")
+        .get() as { total: number };
+      assert.equal(kept.total, 1, "existing challenges are preserved by the table rebuild");
+    } finally {
+      repo.db.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
