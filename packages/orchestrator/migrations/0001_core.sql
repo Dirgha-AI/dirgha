@@ -34,7 +34,7 @@ CREATE TABLE leases (
     paths_json TEXT NOT NULL CHECK(json_valid(paths_json)), owner TEXT NOT NULL, ttl_s INTEGER NOT NULL CHECK(ttl_s > 0),
     heartbeat_at_ms INTEGER NOT NULL, status TEXT NOT NULL CHECK(status IN ('active','released','expired','revoked')),
     fence_token INTEGER NOT NULL UNIQUE CHECK(fence_token > 0), acquired_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL,
-    released_at_ms INTEGER, sandbox_id TEXT, box_id TEXT,
+    released_at_ms INTEGER, sandbox_id TEXT, box_id TEXT, worker_did TEXT,
     CHECK(heartbeat_at_ms >= acquired_at_ms), CHECK(expires_at_ms > heartbeat_at_ms),
     CHECK(released_at_ms IS NULL OR released_at_ms >= acquired_at_ms)
 );
@@ -50,4 +50,129 @@ CREATE INDEX lease_paths_lookup ON lease_paths(repo_id, path, lease_id);
 CREATE TABLE reclaim_events (
     reclaim_seq INTEGER PRIMARY KEY AUTOINCREMENT, lease_id TEXT NOT NULL REFERENCES leases(lease_id) ON DELETE RESTRICT,
     previous_status TEXT NOT NULL, resulting_status TEXT NOT NULL, reason TEXT NOT NULL, actor TEXT NOT NULL, created_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE claim_keys (
+    idempotency_key TEXT PRIMARY KEY,
+    request_sha256 TEXT NOT NULL,
+    result_json TEXT NOT NULL CHECK(json_valid(result_json)),
+    created_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE worker_pools (
+    pool_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK(kind IN ('capy','headless','box')),
+    box_id TEXT NOT NULL,
+    route TEXT,
+    wake_authorized INTEGER NOT NULL DEFAULT 0 CHECK(wake_authorized IN (0,1)),
+    read_only INTEGER NOT NULL DEFAULT 0 CHECK(read_only IN (0,1)),
+    registered_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE checker_assignments (
+    assignment_id TEXT PRIMARY KEY,
+    node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE RESTRICT,
+    pool_id TEXT NOT NULL REFERENCES worker_pools(pool_id) ON DELETE RESTRICT,
+    maker_owner TEXT NOT NULL,
+    maker_did TEXT NOT NULL,
+    checker_did TEXT NOT NULL UNIQUE,
+    created_at_ms INTEGER NOT NULL,
+    CHECK(maker_did <> checker_did)
+);
+
+CREATE TABLE verdicts (
+    verdict_id TEXT PRIMARY KEY,
+    node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE RESTRICT,
+    assignment_id TEXT NOT NULL REFERENCES checker_assignments(assignment_id) ON DELETE RESTRICT,
+    checker_owner TEXT NOT NULL,
+    checker_did TEXT NOT NULL,
+    verdict TEXT NOT NULL CHECK(verdict IN ('approve','reject','abstain')),
+    evidence_sha256 TEXT,
+    created_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE outbox_intents (
+    intent_id TEXT PRIMARY KEY,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    request_sha256 TEXT NOT NULL,
+    effect_key TEXT NOT NULL,
+    request_json TEXT NOT NULL CHECK(json_valid(request_json)),
+    status TEXT NOT NULL CHECK(status IN ('prepared','dispatched','acknowledged','unknown','rejected','cancelled')),
+    send_count INTEGER NOT NULL DEFAULT 0 CHECK(send_count >= 0),
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE durable_timers (
+    timer_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK(kind IN ('lease_expiry','grace_expiry','worker_retry','car_timeout','effect_readback')),
+    subject_id TEXT NOT NULL,
+    due_at_ms INTEGER NOT NULL,
+    payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+    expected_epoch INTEGER NOT NULL CHECK(expected_epoch >= 0),
+    state TEXT NOT NULL CHECK(state IN ('scheduled','applied','cancelled','held')),
+    applied_at_ms INTEGER,
+    UNIQUE(kind, subject_id)
+);
+
+CREATE TABLE coordination_leases (
+    name TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    fencing_epoch INTEGER NOT NULL CHECK(fencing_epoch > 0),
+    valid_until_ms INTEGER NOT NULL,
+    version INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE owner_file_locks (
+    owner_key TEXT PRIMARY KEY,
+    lease_id TEXT NOT NULL REFERENCES leases(lease_id) ON DELETE RESTRICT,
+    fence_token INTEGER NOT NULL CHECK(fence_token > 0),
+    normalized_path TEXT NOT NULL,
+    acquired_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE signer_keys (
+    key_id TEXT PRIMARY KEY,
+    private_key_b64 TEXT NOT NULL,
+    public_key_b64 TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE receipt_ledger (
+    chain_seq INTEGER PRIMARY KEY,
+    event_id TEXT NOT NULL UNIQUE,
+    event TEXT NOT NULL,
+    subject_id TEXT,
+    body_json TEXT NOT NULL CHECK(json_valid(body_json)),
+    body_sha256 TEXT NOT NULL UNIQUE,
+    prev_body_sha256 TEXT,
+    signature TEXT NOT NULL,
+    signer_key_id TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    CHECK(prev_body_sha256 IS NOT NULL OR chain_seq = 1)
+);
+
+CREATE TRIGGER immutable_receipt_update BEFORE UPDATE ON receipt_ledger BEGIN
+    SELECT RAISE(ABORT, 'append-only receipt');
+END;
+CREATE TRIGGER immutable_receipt_delete BEFORE DELETE ON receipt_ledger BEGIN
+    SELECT RAISE(ABORT, 'append-only receipt');
+END;
+
+CREATE TABLE merge_cars (
+    car_id TEXT PRIMARY KEY,
+    base_git_commit TEXT NOT NULL,
+    integrated_commit TEXT,
+    gate_result TEXT NOT NULL CHECK(gate_result IN ('queued','pass','fail')),
+    state TEXT NOT NULL CHECK(state IN ('built','published','rolled_back')),
+    main_after TEXT,
+    created_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE merge_car_members (
+    car_id TEXT NOT NULL REFERENCES merge_cars(car_id) ON DELETE RESTRICT,
+    ordinal INTEGER NOT NULL,
+    pr_head TEXT NOT NULL,
+    paths_json TEXT NOT NULL CHECK(json_valid(paths_json)),
+    PRIMARY KEY(car_id, ordinal)
 );
