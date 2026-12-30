@@ -32,6 +32,13 @@ import { stdin, stdout, stderr } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import type { Subcommand, SubcommandCtx } from './index.js';
 import { parseFlags } from '../flags.js';
+import {
+  DEFAULT_ROUTING_RULES,
+  planMergeTrain,
+  routePullRequest,
+  type MergeTrainInput,
+  type RoutingRule,
+} from '../../pr/routing.js';
 import { runPrReceipt } from './pr-receipt.js';
 import { execCommandRunner } from '../../git/runner.js';
 import { draftPullRequest, submitPullRequest } from '../../git/pr.js';
@@ -92,6 +99,12 @@ Commands:
   stack restack [--apply] [--base=<branch>] [--from=<file>] [--json]
       Rebase each child PR branch onto its parent's updated tip.
       Dry-run by default; --apply refuses dirty worktrees and stops on conflict.
+  route --files=<a,b> [--author=<who>] [--owners=<json>] [--json]
+      Deterministically route changed files to reviewers and required
+      approvers (author excluded; unmatched files reported; no forge call).
+  train --plan=<file.json> [--json]
+      Print a non-executing ordered merge-train plan (conflicts, checks and
+      approval gaps block or order entries; nothing is merged).
   review [--step] [--base=<branch>] [--head=<branch>] [--diff=<file>]
          [--annotations=<file>] [--out=<file>] [--md=<file>] [--json]
          [--post] [--pr=<n>] [--dry-run]
@@ -856,6 +869,100 @@ async function runShipCli(
   }
 }
 
+async function runRoute(
+  flags: Record<string, string | boolean>,
+  _cwd: string,
+): Promise<number> {
+  const filesFlag = typeof flags.files === 'string' ? flags.files : '';
+  const files = filesFlag
+    .split(',')
+    .map((f) => f.trim())
+    .filter(Boolean);
+  if (files.length === 0) {
+    stderr.write("Usage: dirgha pr route --files=<a,b> [--author=<who>] [--owners=<json>] [--json]\n");
+    return 1;
+  }
+  let rules: RoutingRule[] = [...DEFAULT_ROUTING_RULES];
+  let owners: Record<string, string[]> | undefined;
+  if (typeof flags.owners === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(flags.owners);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        owners = parsed as Record<string, string[]>;
+      } else {
+        throw new Error('owners must be a JSON object');
+      }
+    } catch (error) {
+      stderr.write(`Invalid --owners JSON: ${error instanceof Error ? error.message : String(error)}\n`);
+      return 1;
+    }
+  }
+  if (typeof flags.rules === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(flags.rules);
+      if (!Array.isArray(parsed)) throw new Error('rules must be a JSON array');
+      rules = parsed as RoutingRule[];
+    } catch (error) {
+      stderr.write(`Invalid --rules JSON: ${error instanceof Error ? error.message : String(error)}\n`);
+      return 1;
+    }
+  }
+  const result = routePullRequest({
+    files,
+    rules,
+    ...(owners ? { owners } : {}),
+    ...(typeof flags.author === 'string' ? { author: flags.author } : {}),
+  });
+  if (flags.json === true) {
+    stdout.write(JSON.stringify(result, null, 2) + '\n');
+  } else {
+    stdout.write(`Reviewers: ${result.reviewers.join(', ') || '(none)'}\n`);
+    stdout.write(`Required:  ${result.required.join(', ') || '(none)'}\n`);
+    stdout.write(`Human approval required: ${result.requiredHuman ? 'yes' : 'no'}\n`);
+    if (result.unmatchedFiles.length > 0) {
+      stdout.write(`Unmatched files: ${result.unmatchedFiles.join(', ')}\n`);
+    }
+    if (result.unresolved) stdout.write('UNRESOLVED: no reviewer or required approver for matched files\n');
+  }
+  return 0;
+}
+
+async function runTrain(
+  flags: Record<string, string | boolean>,
+  cwd: string,
+): Promise<number> {
+  const planPath =
+    typeof flags.plan === 'string' ? flags.plan : typeof flags.from === 'string' ? flags.from : undefined;
+  if (!planPath) {
+    stderr.write('Usage: dirgha pr train --plan=<file.json> [--json]\n');
+    return 1;
+  }
+  let input: MergeTrainInput;
+  try {
+    const raw = await readFile(planPath.startsWith('/') ? planPath : `${cwd}/${planPath}`, 'utf8');
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as { prs?: unknown }).prs)) {
+      throw new Error('plan must be a JSON object with a prs array');
+    }
+    input = parsed as MergeTrainInput;
+  } catch (error) {
+    stderr.write(`Could not read merge-train plan: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+  const plan = planMergeTrain(input);
+  if (flags.json === true) {
+    stdout.write(JSON.stringify(plan, null, 2) + '\n');
+  } else {
+    stdout.write(`Merge train: ${plan.ordered.length} ready, ${plan.blocked.length} blocked\n`);
+    for (const entry of plan.plan) {
+      stdout.write(
+        `  ${entry.position !== null ? `#${entry.position} ` : '    '}#${entry.number} ${entry.action} — ${entry.reason}\n`,
+      );
+    }
+  }
+  return 0;
+}
+
 export const prSubcommand: Subcommand = {
   name: 'pr',
   description: 'Stacked pull requests, guided diff review, bounded autofix and ship',
@@ -872,6 +979,8 @@ export const prSubcommand: Subcommand = {
     }
     const sub = positionals[0];
     if (sub === 'stack') return runStack(positionals.slice(1), flags, cwd);
+    if (sub === 'route') return runRoute(flags, cwd);
+    if (sub === 'train') return runTrain(flags, cwd);
     if (sub === 'review') return runReview(flags, cwd);
     if (sub === 'from-issue') return runFromIssue(flags, positionals.slice(1), cwd);
     if (sub === 'open') return runOpen(flags, cwd);
