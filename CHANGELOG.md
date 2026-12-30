@@ -67,6 +67,11 @@
   minimatch 11.0.31 (npm) / 11.0.27 (pnpm).
 
 ### Fixed
+- **REPL prompt after close no longer throws an unhandled rejection.**
+  `src/cli/interactive.ts` now routes every prompt through `promptIfOpen`,
+  which skips `rl.prompt()` when the readline interface closed between the end
+  of a turn and the next prompt (the flaky error in the offline unit run).
+
 
 - **Helm workflow step name no longer trips the store-claims gate.**
   `.github/workflows/helm.yml` labelled the chart-guard step "multi-replica
