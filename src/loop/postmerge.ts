@@ -1,7 +1,7 @@
 /**
- * loop/postmerge.ts — Tier 2: turn a failed post-merge heavy run into a P0
- * ticket in the native tracker / board.jsonl, ready for a fix-or-revert
- * worker.
+ * loop/postmerge.ts — Tier 2: surface failed or incomplete post-merge heavy
+ * runs in the native tracker / board.jsonl. Failures are ready for a
+ * fix-or-revert worker; cancelled runs require exact-SHA verification.
  *
  * Licensed under the Apache License, Version 2.0.
  */
@@ -26,7 +26,7 @@ export interface PostMergeRegression {
   logTail: string;
 }
 
-const FAILED_CONCLUSIONS = new Set(['failure', 'timed_out', 'startup_failure']);
+const INCOMPLETE_CONCLUSIONS = new Set(['failure', 'cancelled', 'timed_out', 'startup_failure']);
 
 export async function listHeavyRuns(
   gh: GhRunner,
@@ -67,11 +67,18 @@ export async function collectRegressions(
   options: CollectRegressionsOptions = {},
 ): Promise<PostMergeRegression[]> {
   const runs = await listHeavyRuns(gh, cwd, options.workflow ?? 'ci-heavy.yml', options.limit ?? 10);
-  const failed = runs.filter((run) => FAILED_CONCLUSIONS.has((run.conclusion ?? '').toLowerCase()));
+  const incomplete = runs.filter((run) => INCOMPLETE_CONCLUSIONS.has((run.conclusion ?? '').toLowerCase()));
   const out: PostMergeRegression[] = [];
-  for (const run of failed) {
+  for (const run of incomplete) {
     const log = await gh(['run', 'view', String(run.databaseId), '--log-failed'], { cwd });
     const text = (log.stdout || log.stderr || '').trim();
+    const noFailedLogs = run.conclusion.toLowerCase() === 'cancelled'
+      && /\bno failed jobs (?:were )?found\b/i.test(text);
+    if (log.exitCode !== 0 && !noFailedLogs) {
+      throw new Error(
+        `gh run view ${run.databaseId} --log-failed failed (exit ${log.exitCode}): ${text || 'no diagnostics returned'}`,
+      );
+    }
     out.push({ run, logTail: text.slice(-(options.logTailChars ?? 2000)) });
   }
   return out;
@@ -79,14 +86,21 @@ export async function collectRegressions(
 
 export function regressionTicketTitle(run: HeavyRun): string {
   const workflow = run.workflowName ?? 'ci-heavy';
-  return `P0 post-merge regression: ${workflow} failed on ${run.headSha.slice(0, 8)}`;
+  const cancelled = run.conclusion.toLowerCase() === 'cancelled';
+  return cancelled
+    ? `P0 post-merge verification incomplete: ${workflow} on ${run.headSha.slice(0, 8)}`
+    : `P0 post-merge regression: ${workflow} failed on ${run.headSha.slice(0, 8)}`;
 }
 
 export function regressionTicketDescription(regression: PostMergeRegression): string {
   const { run, logTail } = regression;
+  const cancelled = run.conclusion.toLowerCase() === 'cancelled';
   return [
-    'Post-merge heavy verification failed on `main`.',
+    cancelled
+      ? 'Post-merge heavy verification did not complete for `main`.'
+      : 'Post-merge heavy verification failed on `main`.',
     '',
+    '- Exact-SHA verification is required before this commit can be called green; later green runs do not establish its result.',
     `- Commit: \`${run.headSha}\``,
     `- Run: ${run.url ?? `id ${run.databaseId}`} (id ${run.databaseId})`,
     `- Conclusion: ${run.conclusion}`,
@@ -101,8 +115,10 @@ export function regressionTicketDescription(regression: PostMergeRegression): st
     '## Scope',
     '- **',
     '',
-    '## Revert',
-    `Revert commit: ${run.headSha}`,
+    cancelled ? '## Required verification' : '## Revert',
+    cancelled
+      ? `Complete exact-SHA post-merge CI for ${run.headSha} before deciding whether a fix or revert is required.`
+      : `Revert commit: ${run.headSha}`,
   ].join('\n');
 }
 
@@ -139,9 +155,9 @@ export async function fileRegressionTickets(options: FileRegressionsOptions): Pr
       description: regressionTicketDescription(regression),
       labels: [
         DEFAULT_LABELS.p0,
-        DEFAULT_LABELS.postMergeRegression,
-        'revert',
-        DEFAULT_LABELS.autoMerge,
+        ...(regression.run.conclusion.toLowerCase() === 'cancelled'
+          ? ['post-merge-verification-incomplete', 'exact-sha-rerun', DEFAULT_LABELS.needsHuman]
+          : [DEFAULT_LABELS.postMergeRegression, 'revert', DEFAULT_LABELS.autoMerge]),
       ],
       priority: 1,
     });

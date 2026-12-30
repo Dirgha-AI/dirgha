@@ -15,7 +15,7 @@ plane, no external SaaS, no paid CI or merge-queue tiers.
 |---|---|---|
 | 0 Dispatcher | `dirgha loop plan\|tick\|start\|stop\|status` | Pulls ready tickets in priority order, enforces non-overlapping scope locks, creates an isolated worktree + branch per ticket, runs the worker, runs fast pre-flight checks (lint, typecheck, targeted tests), commits, pushes and opens a PR with the structured template and labels. |
 | 1 Fast rail | `.github/workflows/ci-fast.yml`, `auto-merge.yml`, `scripts/auto-merge-guard.mjs` | Blocking checks (`lint`, `typecheck`, `unit`, `drift`, `secret-scan`, `review-guard`) + `river-review` commit status. Eligible PRs get `gh pr merge --auto --squash --delete-branch`; failures bounce back with the exact log (max 3 attempts, then `needs-human`). |
-| 2 Post-merge | `.github/workflows/ci-heavy.yml`, `dirgha loop postmerge` | Heavy suites run on `main` after merge, always upload artifacts, and open a P0 `post-merge-regression` issue on failure. `dirgha loop postmerge --apply` files the P0 ticket in the tracker / `board.jsonl` and the dispatcher runs a fix-or-revert worker. |
+| 2 Post-merge | `.github/workflows/ci-heavy.yml`, `dirgha loop postmerge` | Heavy suites run on `main` after merge and always upload artifacts. Failures open a P0 `post-merge-regression` ticket for a fix-or-revert worker; cancelled runs open a P0 `post-merge-verification-incomplete` ticket requiring exact-SHA verification, with no automatic revert or `auto-merge`. |
 | 3 Founder gate | `src/loop/scope.ts`, `scripts/auto-merge-guard.mjs` | Release/publish workflows, CI merge-gate workflows, security/fail-closed engines, auth/keychain/crypto, website/paper/grant paths, version bumps and blast radius >15 files or >800 LOC outside fixtures are never auto-merged. |
 
 ## Ticket metadata
@@ -32,7 +32,8 @@ or `scope:<glob>` labels:
 ```
 
 Labels: `auto-merge`, `founder-gate`, `needs-human`, `risk:low|medium|high`,
-`review:approved`, `post-merge-regression`, `p0`, `revert`.
+`review:approved`, `post-merge-regression`,
+`post-merge-verification-incomplete`, `p0`, `revert`.
 
 Two tickets whose scope globs overlap cannot run at the same time: the
 dispatcher holds a scope lock in `.dirgha/loop/locks.json` from claim until the
@@ -59,7 +60,7 @@ dirgha loop review --pr 123 --apply
 # Evaluate and merge (or enable GitHub auto-merge)
 dirgha loop merge --pr 123 --apply
 
-# Tier 2: file P0 tickets for failed ci-heavy runs on main
+# Tier 2: file P0 tickets for failed or incomplete ci-heavy runs on main
 dirgha loop postmerge --apply
 
 # Apply repo settings, labels and branch protection (idempotent)
