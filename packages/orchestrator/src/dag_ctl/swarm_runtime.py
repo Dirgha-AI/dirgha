@@ -214,8 +214,8 @@ def _sleep_action(seconds, *, heartbeat=None, ttl_s=30):
         time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
 
 
-def _select_slot(conn, root, node, attempt_id, routes, ttl_s, at_ms, *, heartbeat=None):
-    slot_ttl = max(ttl_s, 60)
+def _select_slot(conn, root, node, attempt_id, routes, ttl_s, at_ms, *, heartbeat=None, slot_ttl=None):
+    slot_ttl = max(slot_ttl or 0, ttl_s, 60)
     interval = _renew_interval(ttl_s)
     last = time.monotonic()
     while True:
@@ -262,9 +262,17 @@ def _execute_claim(conn, root, claim, *, worker, workdir, ttl_s, at_ms):
     routes, gates, comms = spec["routes"], spec["gates"], spec["comms"]
 
     slot = None
+    action = node.get("action")
+    slot_ttl = max(ttl_s, 60)
+    if isinstance(action, dict) and action.get("kind") == "exec":
+        slot_ttl = max(slot_ttl, int(action.get("timeout_s", DEFAULT_EXEC_TIMEOUT_S)) + 30)
+    elif isinstance(action, dict) and action.get("kind") == "sleep":
+        seconds = action.get("seconds", 0)
+        if isinstance(seconds, (int, float)) and seconds > 0:
+            slot_ttl = max(slot_ttl, int(seconds) + 30)
     try:
         try:
-            slot = _select_slot(conn, root, node, attempt_id, routes, ttl_s, at_ms, heartbeat=lambda: _heartbeat(conn, root, lease_id, fence, ttl_s, at_ms))
+            slot = _select_slot(conn, root, node, attempt_id, routes, ttl_s, at_ms, heartbeat=lambda: _heartbeat(conn, root, lease_id, fence, ttl_s, at_ms), slot_ttl=slot_ttl)
         except DagError as exc:
             if exc.code != "stale_fence":
                 try:
@@ -279,7 +287,6 @@ def _execute_claim(conn, root, claim, *, worker, workdir, ttl_s, at_ms):
             pass
 
         try:
-            action = node.get("action")
             if isinstance(action, dict):
                 kind = action.get("kind")
                 if kind == "write":
