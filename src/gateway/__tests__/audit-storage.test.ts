@@ -86,9 +86,10 @@ describe("workspace paths", () => {
     fs.mkdirSync(path.join(outside, "keys"));
     fs.symlinkSync(outside, path.join(cwd, "linked-data"), "junction");
 
-    expect(() => workspaceAuditPath(cwd, ["linked-data", "keys", "audit.jsonl"])).toThrow(
-      /symbolic link or junction/,
-    );
+    expect(() => {
+      const auditPath = workspaceAuditPath(cwd, ["linked-data", "keys", "audit.jsonl"]);
+      fs.writeFileSync(auditPath, "this write must not reach the link target", "utf8");
+    }).toThrow(/symbolic link or junction/);
     expect(
       fs.existsSync(path.join(outside, "keys", "audit.jsonl")),
       "a rejected path must not reach the link target",
@@ -102,9 +103,11 @@ describe("workspace paths", () => {
     fs.mkdirSync(path.join(outside, "audit"));
     fs.symlinkSync(path.join(outside, "audit"), path.join(cwd, "data", "audit"), "junction");
 
-    expect(() => workspaceAuditPath(cwd, ["data", "audit"])).toThrow(
-      /symbolic link or junction/,
-    );
+    expect(() => {
+      const auditDir = workspaceAuditPath(cwd, ["data", "audit"]);
+      fs.writeFileSync(path.join(auditDir, "entry.jsonl"), "blocked", "utf8");
+    }).toThrow(/symbolic link or junction/);
+    expect(fs.existsSync(path.join(outside, "audit", "entry.jsonl"))).toBe(false);
   });
 
   it("rejects traversal and empty path components before filesystem access", async () => {

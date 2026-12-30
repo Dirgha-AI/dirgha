@@ -15,10 +15,10 @@ The original module-evidence gaps were closed before this follow-up:
   the twelve provider evidence rows, including static catalogue invariants,
   OpenAI-compatible paths, finish reasons, and configuration lookup.
 - This follow-up records those source/test relationships and rechecks them on
-  current `main`. It adds exact Groq/Mistral thinking configurations and checks
-  their `supportsThinking` capability lookup against the real provider adapters,
-  using vendor-prefixed model IDs, then directly exercises linked-path rejection
-  in workspace audit storage.
+  current `main`. It pins the existing Groq/Mistral thinking configurations,
+  checks their `supportsThinking` capability lookup through the real provider
+  adapters using vendor-prefixed model IDs, and directly exercises linked-path
+  rejection in workspace audit storage.
   Existing test cases are not replaced by reduced coverage.
 
 A passing test proves only the property stated by the test. It does not prove
@@ -101,15 +101,9 @@ modified upstream provider response merely to make a parity test pass.
 From the repository root, after installing the committed lockfile with `npm ci`:
 
 ```sh
-# The six gateway evidence modules.
-npx --no-install vitest run \
-  src/gateway/__tests__/audit-chain.test.ts \
-  src/gateway/__tests__/audit-keypair.test.ts \
-  src/gateway/__tests__/audit-lock.test.ts \
-  src/gateway/__tests__/audit-storage.test.ts \
-  src/gateway/__tests__/audit-windows.test.ts \
-  src/gateway/__tests__/wire-policy.test.ts \
-  --config vitest.offline.config.ts
+# All gateway offline suites: direct contracts and proxy integration.
+npx --no-install vitest run --dir src/gateway/__tests__ \
+  --config vitest.offline.config.ts --maxWorkers=2
 
 # The complete provider boundary, including the shared invariants.
 npx --no-install vitest run src/providers/__tests__ --config vitest.offline.config.ts
