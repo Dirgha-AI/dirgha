@@ -138,6 +138,8 @@ describe("remote background job federation", () => {
     expect(calls[1]!.url.toString()).toBe("http://127.0.0.1:3010/api/arniko/jobs/job_1");
     expect(calls[1]!.method).toBe("GET");
     expect(calls[1]!.headers.Authorization).toBe("Bearer tok");
+    expect(await client.getJob("..")).toMatchObject({ ok: false, reason: "invalid-response" });
+    expect(calls).toHaveLength(2);
     expect(await client.listJobs()).toMatchObject({ ok: false, reason: "invalid-response" });
   });
 });

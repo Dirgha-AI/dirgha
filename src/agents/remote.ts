@@ -205,7 +205,9 @@ export function createArnikoJobsClient(opts: ArnikoJobsClientOptions = {}): Arni
 
     async getJob(id: string): Promise<RemoteJobResult> {
       if (!bearerToken) return { ok: false, reason: "credentials-unavailable" };
-      if (id.trim().length === 0) return { ok: false, reason: "invalid-response", detail: "empty job id" };
+      if (id.trim().length === 0 || id === "." || id === ".." || id.includes("/") || id.includes("\\")) {
+        return { ok: false, reason: "invalid-response", detail: "invalid job id" };
+      }
       try {
         const payload = await request(`/api/arniko/jobs/${encodeURIComponent(id)}`);
         const raw =

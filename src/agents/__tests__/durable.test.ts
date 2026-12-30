@@ -426,4 +426,37 @@ describe("durable background jobs", () => {
     expect(detachWatcher(store, "../escape", "wat_x")).toEqual({ ok: false, reason: "unknown" });
     expect(getJobSnapshot(store, "../escape")).toBeUndefined();
   });
+
+  it("reconciles an event log written ahead of the manifest after a crash", async () => {
+    const store = await storeWithDir();
+    const job = createBackgroundJob(store, {
+      definition: definition(),
+      task: "crash window",
+      cwd: "/repo",
+      ownerSessionId: "ses_1",
+      knownTools: ["fs_read"],
+      now: 1000,
+    });
+    const stored = store.loadManifest(job.id)!;
+    store.appendEvent(job.id, {
+      seq: stored.checkpointSeq + 1,
+      at: 2000,
+      type: "output",
+      state: "completed",
+      lastLine: "finished before the crash",
+      usage: { inputTokens: 1, outputTokens: 2 },
+    });
+    const raw = JSON.parse(await readFile(store.manifestPath(job.id), "utf8")) as {
+      state: string;
+    };
+    expect(raw.state).toBe("queued");
+
+    const reconciled = store.loadManifest(job.id)!;
+    expect(reconciled.state).toBe("completed");
+    expect(reconciled.checkpointSeq).toBe(2);
+    expect(reconciled.lastLine).toBe("finished before the crash");
+    const claim = claimJob(store, job.id, { owner: "supervisor-b", now: 3000 });
+    expect(claim.ok).toBe(false);
+    if (!claim.ok) expect(claim.reason).toBe("terminal");
+  });
 });

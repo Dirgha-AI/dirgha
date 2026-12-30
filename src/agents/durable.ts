@@ -304,8 +304,8 @@ export class FileBackgroundJobStore implements BackgroundJobStore {
     const lockPath = join(this.dir, `${key}.lock`);
     const token = `${process.pid}-${randomUUID()}`;
     const tmpPath = `${lockPath}.${token}.tmp`;
-    const deadline = Date.now() + this.lockTimeoutMs;
-    writeFileSync(tmpPath, `${token}\n${Date.now()}\n`, { encoding: "utf8", flag: "wx" });
+    const deadline = this.now() + this.lockTimeoutMs;
+    writeFileSync(tmpPath, `${token}\n${this.now()}\n`, { encoding: "utf8", flag: "wx" });
     let acquired = false;
     try {
       for (;;) {
@@ -317,12 +317,25 @@ export class FileBackgroundJobStore implements BackgroundJobStore {
           const code = (error as NodeJS.ErrnoException).code;
           if (code !== "EEXIST") throw error;
           try {
+            const observed = readFileSync(lockPath, "utf8").split("\n")[0];
             const stat = statSync(lockPath);
-            if (Date.now() - stat.mtimeMs > this.lockStaleMs) {
+            if (this.now() - stat.mtimeMs > this.lockStaleMs) {
               const stolen = `${lockPath}.stale.${token}`;
               try {
                 renameSync(lockPath, stolen);
-                unlinkSync(stolen);
+                const moved = readFileSync(stolen, "utf8").split("\n")[0];
+                if (moved === observed) {
+                  unlinkSync(stolen);
+                } else {
+                  // The lock changed between the read and the rename: restore it
+                  // when the path is free so the new holder keeps its exclusion.
+                  try {
+                    linkSync(stolen, lockPath);
+                  } catch {
+                    // The path was re-acquired meanwhile.
+                  }
+                  unlinkSync(stolen);
+                }
               } catch {
                 // Another waiter reclaimed it first; retry the acquire.
               }
@@ -331,7 +344,7 @@ export class FileBackgroundJobStore implements BackgroundJobStore {
           } catch {
             // Lock vanished between link and stat; retry immediately.
           }
-          if (Date.now() >= deadline) {
+          if (this.now() >= deadline) {
             throw new Error(`timed out waiting for background job lock ${key}`);
           }
           sleepSync(5 + Math.floor(Math.random() * 10));
@@ -349,7 +362,14 @@ export class FileBackgroundJobStore implements BackgroundJobStore {
             renameSync(lockPath, released);
             const moved = readFileSync(released, "utf8").split("\n")[0];
             if (moved === token) unlinkSync(released);
-            else renameSync(released, lockPath);
+            else {
+              try {
+                linkSync(released, lockPath);
+              } catch {
+                // A new holder already owns the path.
+              }
+              unlinkSync(released);
+            }
           }
         } catch {
           // Lock already removed or reclaimed by another process.
@@ -378,11 +398,26 @@ export class FileBackgroundJobStore implements BackgroundJobStore {
     } catch {
       return undefined;
     }
+    let manifest: BackgroundJobManifest | undefined;
     try {
-      return normalizeManifest(JSON.parse(text) as unknown);
+      manifest = normalizeManifest(JSON.parse(text) as unknown);
     } catch {
       return undefined;
     }
+    if (!manifest) return undefined;
+    // Reconcile a crash between the event append and the manifest save: replay
+    // every event the manifest has not yet applied so a terminal outcome in the
+    // log is never lost or hidden from the next claim.
+    const unapplied = this.readEvents(id)
+      .filter((event) => event.seq > manifest!.checkpointSeq)
+      .sort((a, b) => a.seq - b.seq);
+    if (unapplied.length === 0) return manifest;
+    for (const event of unapplied) {
+      applyEventToManifest(manifest, event);
+      manifest.checkpointSeq = Math.max(manifest.checkpointSeq, event.seq);
+      if (event.at > manifest.updatedAt) manifest.updatedAt = event.at;
+    }
+    return manifest;
   }
 
   listManifests(): BackgroundJobManifest[] {
