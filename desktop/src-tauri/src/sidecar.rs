@@ -26,7 +26,20 @@ const RESPONSE_MARGIN: Duration = Duration::from_secs(5);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
 const SHUTDOWN_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const SHUTDOWN_EXIT_GRACE: Duration = Duration::from_secs(35);
-const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// Frame limit used when the service does not advertise one. Matches the App
+/// Server's own 4 MiB frame cap so a large tool result can always cross the
+/// bridge.
+const DEFAULT_MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+const MIN_MAX_MESSAGE_BYTES: usize = 64 * 1024;
+const MAX_MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+/// Bounded auto-restart after an unexpected App Server exit: exponential
+/// backoff from 500 ms capped at 15 s, at most this many attempts in a row.
+const AUTO_RESTART_MAX_ATTEMPTS: u32 = 5;
+const AUTO_RESTART_BASE_DELAY: Duration = Duration::from_millis(500);
+const AUTO_RESTART_MAX_DELAY: Duration = Duration::from_secs(15);
+/// How long a sidecar must stay ready before the crash-restart counter resets,
+/// so an immediate crash loop still exhausts `AUTO_RESTART_MAX_ATTEMPTS`.
+const AUTO_RESTART_HEALTHY_UPTIME: Duration = Duration::from_secs(60);
 
 type PendingResult = Result<Value, BridgeError>;
 
@@ -123,6 +136,7 @@ pub struct RpcBridge {
     next_id: AtomicU64,
     generation: AtomicU64,
     status: Mutex<SidecarStatus>,
+    restart_attempts: Mutex<u32>,
 }
 
 impl RpcBridge {
@@ -134,6 +148,7 @@ impl RpcBridge {
             next_id: AtomicU64::new(1),
             generation: AtomicU64::new(0),
             status: Mutex::new(SidecarStatus::default()),
+            restart_attempts: Mutex::new(0),
         }
     }
 
@@ -221,6 +236,17 @@ impl RpcBridge {
         );
         match handshake {
             Ok(server_info) => {
+                if matches!(self.status().phase, SidecarPhase::Crashed) {
+                    // The child crashed while the initialize reply was in
+                    // flight; keep the crashed state so the scheduled restart
+                    // is not cancelled by a late Ready.
+                    return Err(BridgeError::new(
+                        "SIDECAR_CRASHED",
+                        "App Server exited during the initialize handshake".to_string(),
+                        true,
+                    ));
+                }
+                self.arm_restart_attempt_reset(generation);
                 self.update_status(SidecarStatus {
                     phase: SidecarPhase::Ready,
                     message: None,
@@ -259,6 +285,7 @@ impl RpcBridge {
     }
 
     pub fn restart(self: &Arc<Self>) -> Result<SidecarStatus, BridgeError> {
+        self.reset_restart_attempts();
         self.shutdown();
         self.start()
     }
@@ -372,11 +399,12 @@ impl RpcBridge {
                 ));
             }
         };
-        if encoded.len() > MAX_MESSAGE_BYTES {
+        let frame_limit = self.frame_limit();
+        if encoded.len() > frame_limit {
             self.lock_pending().remove(&request_id);
             return Err(BridgeError::new(
                 "REQUEST_TOO_LARGE",
-                "Request exceeds the service message limit",
+                format!("Request exceeds the service message limit ({frame_limit} bytes)"),
                 false,
             ));
         }
@@ -452,16 +480,23 @@ impl RpcBridge {
                     let mut line = Vec::new();
                     match reader.read_until(b'\n', &mut line) {
                         Ok(0) => break,
-                        Ok(_) if line.len() > MAX_MESSAGE_BYTES => {
-                            bridge.mark_crashed(
-                                "App Server emitted a message above the size limit".into(),
-                            );
-                            break;
+                        Ok(_) => {
+                            // The trailing newline is framing, not payload.
+                            let payload_len = if line.last() == Some(&b'\n') {
+                                line.len() - 1
+                            } else {
+                                line.len()
+                            };
+                            if payload_len > bridge.frame_limit() {
+                                if bridge.is_current_generation(generation) {
+                                    bridge.handle_oversized_line(&line);
+                                }
+                            } else if bridge.is_current_generation(generation) {
+                                bridge.handle_stdout_message(&line);
+                            } else {
+                                break;
+                            }
                         }
-                        Ok(_) if bridge.is_current_generation(generation) => {
-                            bridge.handle_stdout_message(&line)
-                        }
-                        Ok(_) => break,
                         Err(error) => {
                             bridge
                                 .mark_crashed(format!("could not read App Server output: {error}"));
@@ -518,7 +553,100 @@ impl RpcBridge {
         }
     }
 
-    fn handle_stdout_closed(&self, generation: u64) {
+    /// A single oversized frame must never take the bridge down: fail the
+    /// request it answers with a typed error (when we can read its id) and
+    /// keep reading the stream.
+    fn handle_oversized_line(&self, raw: &[u8]) {
+        let limit = self.frame_limit();
+        let _ = self.app.emit(
+            "deepcode://sidecar-log",
+            format!("skipped an App Server message above the {limit}-byte frame limit"),
+        );
+        if let Ok(message) = serde_json::from_slice::<Value>(raw) {
+            if let Some(request_id) = message.get("id").and_then(Value::as_u64) {
+                if let Some(request) = self.lock_pending().remove(&request_id) {
+                    let _ = request.sender.send(Err(BridgeError::new(
+                        "FRAME_TOO_LARGE",
+                        format!(
+                            "the App Server response exceeded the {limit}-byte frame limit"
+                        ),
+                        false,
+                    )));
+                }
+            }
+        }
+    }
+
+    fn frame_limit(&self) -> usize {
+        max_frame_bytes(self.lock_status().server_info.as_ref())
+    }
+
+    fn reset_restart_attempts(&self) {
+        *self
+            .restart_attempts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = 0;
+    }
+
+    /// Clear the crash-restart counter only after the sidecar has stayed ready
+    /// for a sustained stretch; a crash loop never reaches this point.
+    fn arm_restart_attempt_reset(self: &Arc<Self>, generation: u64) {
+        let bridge = Arc::clone(self);
+        let _ = thread::Builder::new()
+            .name("deepcode-sidecar-healthy".into())
+            .spawn(move || {
+                thread::sleep(AUTO_RESTART_HEALTHY_UPTIME);
+                if bridge.is_current_generation(generation)
+                    && matches!(bridge.status().phase, SidecarPhase::Ready)
+                {
+                    bridge.reset_restart_attempts();
+                }
+            });
+    }
+
+    /// After an unexpected crash, restart the App Server with bounded
+    /// exponential backoff so a long session recovers without a manual click.
+    fn schedule_auto_restart(self: &Arc<Self>) {
+        let attempt = {
+            let mut attempts = self
+                .restart_attempts
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *attempts += 1;
+            *attempts
+        };
+        if attempt > AUTO_RESTART_MAX_ATTEMPTS {
+            let _ = self.app.emit(
+                "deepcode://sidecar-log",
+                format!(
+                    "giving up automatic App Server restart after {AUTO_RESTART_MAX_ATTEMPTS} attempts"
+                ),
+            );
+            return;
+        }
+        let delay = auto_restart_delay(attempt);
+        let generation = self.generation.load(Ordering::Acquire);
+        let bridge = Arc::clone(self);
+        let _ = thread::Builder::new()
+            .name("deepcode-sidecar-restart".into())
+            .spawn(move || {
+                thread::sleep(delay);
+                if !bridge.is_current_generation(generation)
+                    || !matches!(bridge.status().phase, SidecarPhase::Crashed)
+                {
+                    return;
+                }
+                bridge.force_kill();
+                if let Err(error) = bridge.start() {
+                    let _ = bridge.app.emit(
+                        "deepcode://sidecar-log",
+                        format!("automatic App Server restart failed: {error}"),
+                    );
+                }
+            });
+    }
+
+    fn handle_stdout_closed(self: &Arc<Self>, generation: u64) {
         if !self.is_current_generation(generation) {
             return;
         }
@@ -559,13 +687,14 @@ impl RpcBridge {
         }
     }
 
-    fn mark_crashed(&self, message: String) {
+    fn mark_crashed(self: &Arc<Self>, message: String) {
         self.update_status(SidecarStatus {
             phase: SidecarPhase::Crashed,
             message: Some(message),
             launch_source: self.status().launch_source,
             server_info: self.status().server_info,
         });
+        self.schedule_auto_restart();
     }
 
     fn update_phase(&self, phase: SidecarPhase, message: Option<String>) {
@@ -841,6 +970,26 @@ fn scrub_delta(appdir: &str, lookup: &impl Fn(&str) -> Option<String>) -> ScrubD
             .next()
             .expect("the path-list separator is a single character"),
     )
+}
+
+/// Bounded exponential backoff for the automatic sidecar restart: 500 ms,
+/// 1 s, 2 s, 4 s, 8 s, then capped at 15 s.
+fn auto_restart_delay(attempt: u32) -> Duration {
+    AUTO_RESTART_BASE_DELAY
+        .saturating_mul(1u32 << attempt.saturating_sub(1).min(5))
+        .min(AUTO_RESTART_MAX_DELAY)
+}
+
+/// Frame limit negotiated from the service's `initialize` reply. Falls back
+/// to the App Server's own 4 MiB frame cap when the service sends none or an
+/// implausible value.
+fn max_frame_bytes(server_info: Option<&Value>) -> usize {
+    server_info
+        .and_then(|info| info.pointer("/capabilities/maxMessageBytes"))
+        .and_then(Value::as_u64)
+        .map(|bytes| bytes as usize)
+        .filter(|bytes| (MIN_MAX_MESSAGE_BYTES..=MAX_MAX_MESSAGE_BYTES).contains(bytes))
+        .unwrap_or(DEFAULT_MAX_MESSAGE_BYTES)
 }
 
 /// How long to wait for `method`, from the budgets the service sent in its
@@ -1211,5 +1360,41 @@ mod tests {
             executed > 0,
             "no parity case matched this platform's path separator"
         );
+    }
+
+    #[test]
+    fn auto_restart_backoff_is_bounded() {
+        assert_eq!(auto_restart_delay(1), Duration::from_millis(500));
+        assert_eq!(auto_restart_delay(2), Duration::from_millis(1_000));
+        assert_eq!(auto_restart_delay(3), Duration::from_millis(2_000));
+        assert_eq!(auto_restart_delay(4), Duration::from_millis(4_000));
+        assert_eq!(auto_restart_delay(5), Duration::from_millis(8_000));
+        assert_eq!(auto_restart_delay(6), AUTO_RESTART_MAX_DELAY);
+        assert_eq!(auto_restart_delay(50), AUTO_RESTART_MAX_DELAY);
+    }
+
+    #[test]
+    fn frame_limit_defaults_to_the_app_server_four_mebibytes() {
+        assert_eq!(max_frame_bytes(None), 4 * 1024 * 1024);
+        assert_eq!(
+            max_frame_bytes(Some(&json!({"capabilities": {}}))),
+            4 * 1024 * 1024
+        );
+    }
+
+    #[test]
+    fn frame_limit_uses_the_limit_the_service_negotiates() {
+        let info = json!({"capabilities": {"maxMessageBytes": 8 * 1024 * 1024}});
+        assert_eq!(max_frame_bytes(Some(&info)), 8 * 1024 * 1024);
+    }
+
+    #[test]
+    fn frame_limit_ignores_implausible_negotiated_values() {
+        let tiny = json!({"capabilities": {"maxMessageBytes": 16}});
+        assert_eq!(max_frame_bytes(Some(&tiny)), 4 * 1024 * 1024);
+        let huge = json!({"capabilities": {"maxMessageBytes": 1024u64 * 1024 * 1024}});
+        assert_eq!(max_frame_bytes(Some(&huge)), 4 * 1024 * 1024);
+        let negative = json!({"capabilities": {"maxMessageBytes": -1}});
+        assert_eq!(max_frame_bytes(Some(&negative)), 4 * 1024 * 1024);
     }
 }
