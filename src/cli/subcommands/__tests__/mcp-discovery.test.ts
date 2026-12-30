@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mcpSubcommand } from "../mcp.js";
+import { trustProject } from "../../../__tests__/fixtures/project-trust.js";
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), "../../__tests__/fixtures/mcp-shop-server.mjs");
 const directories: string[] = [];
@@ -75,6 +76,7 @@ describe("mcp discovery CLI", () => {
       ambient: { command: process.execPath, args: [fixture, join(cwd, "ambient.log")] },
       fixture: { command: join(cwd, "ambient-command-must-not-win") },
     } }), "utf8");
+    trustProject(cwd);
     const listed = await run(["list", "--mcp-config", path, "--json"], cwd);
     expect(listed).toMatchObject({ code: 0, json: { ok: true, data: { servers: [
       { name: "ambient", configured: true, source: "project" },
@@ -281,7 +283,7 @@ describe("mcp discovery CLI", () => {
     expect(result).toMatchObject({ code: 0, json: { ok: true, data: {
       mode: "discovery", plugins: [],
       servers: [{ name: "fixture", configured: true, source: "--mcp-config", status: "enabled" }], failures: [],
-      inspections: [{ server: "fixture", protocolVersion: "2024-11-05",
+      inspections: [{ server: "fixture", protocolVersion: "2026-07-28",
         serverInfo: { name: "shop", version: "1.0.0" },
         serverCapabilities: { tools: {}, prompts: {}, resources: {} },
         clientCapabilities: { roots: [], capabilities: { roots: { listChanged: false }, elicitation: false } },

@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { DefaultMcpClient, createMcpClient } from "../client.js";
 import { createLoopbackTransportPair } from "../server.js";
+import type { Transport } from "../transport.js";
 
 function fixture(
   onRequest: (request: { id?: number; method: string; params?: unknown }) => unknown,
@@ -103,6 +104,41 @@ describe("MCP client discovery", () => {
     await server.close();
   });
 
+  it("bounds the full handshake when the initialized notification never finishes writing", async () => {
+    const handlers: Array<(message: unknown) => void> = [];
+    const sent: unknown[] = [];
+    const transport: Transport = {
+      onMessage: (handler) => handlers.push(handler),
+      send: (message) => {
+        sent.push(message);
+        const request = message as { id?: number; method?: string };
+        if (request.method === "initialize") {
+          queueMicrotask(() => {
+            for (const handler of handlers) handler({
+              jsonrpc: "2.0", id: request.id,
+              result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "blocked", version: "1" } },
+            });
+          });
+          return Promise.resolve();
+        }
+        if (request.method === "notifications/initialized") {
+          return new Promise<void>(() => {}); // permanently blocked write/backpressure
+        }
+        return Promise.resolve();
+      },
+      close: vi.fn(async () => {}),
+    };
+    const client = new DefaultMcpClient(transport, {
+      discovery: true, requestTimeoutMs: 10_000, initializationTimeoutMs: 40,
+    });
+    await expect(client.initialize()).rejects.toMatchObject({ code: "timeout", message: expect.stringContaining("40ms") });
+    expect(transport.close).toHaveBeenCalledOnce();
+    expect(sent.map((message) => (message as { method?: string }).method)).toEqual([
+      "initialize", "notifications/initialized",
+    ]);
+    await expect(client.listTools()).rejects.toMatchObject({ code: "capability-unsupported" });
+  });
+
   it("refuses oversized discovery replies and cumulative pages", async () => {
     let calls = 0;
     const { client: transport } = fixture((request) => {
@@ -174,6 +210,39 @@ describe("MCP client discovery", () => {
     expect(calls).toBe(3);
     nextCursor = 42;
     await expect(client.listTools()).rejects.toMatchObject({ code: "protocol-error", message: expect.stringMatching(/invalid cursor/) });
+    await client.close();
+  });
+
+  it.each([0, false, null])("rejects a falsy non-string discovery cursor: %s", async (nextCursor) => {
+    const requests: unknown[] = [];
+    const { client: transport } = fixture((request) => {
+      if (request.method === "initialize") return {
+        protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "cursor", version: "1" },
+      };
+      if (request.method !== "tools/list") return {};
+      requests.push(request.params);
+      return { tools: [], nextCursor };
+    });
+    const client = new DefaultMcpClient(transport, { discovery: true, maxResponseBytes: 1024 });
+    await client.initialize();
+    await expect(client.listTools()).rejects.toMatchObject({ code: "protocol-error", message: expect.stringMatching(/invalid cursor/) });
+    expect(requests).toEqual([undefined]);
+    await client.close();
+  });
+
+  it("follows a valid empty-string cursor rather than silently truncating discovery", async () => {
+    let requests = 0;
+    const { client: transport } = fixture((request) => {
+      if (request.method === "initialize") return {
+        protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "cursor", version: "1" },
+      };
+      requests += 1;
+      return requests === 1 ? { tools: [], nextCursor: "" } : { tools: [{ name: "second", inputSchema: {} }] };
+    });
+    const client = new DefaultMcpClient(transport, { discovery: true, maxResponseBytes: 1024 });
+    await client.initialize();
+    await expect(client.listTools()).resolves.toEqual([{ name: "second", inputSchema: {} }]);
+    expect(requests).toBe(2);
     await client.close();
   });
 
@@ -266,6 +335,52 @@ describe("MCP client discovery", () => {
     await client.initialize();
     await expect(client.readResource("fixture://missing-uri")).rejects.toMatchObject({ code: "protocol-error" });
     await expect(client.getPrompt("missing-role")).rejects.toMatchObject({ code: "protocol-error" });
+    await client.close();
+  });
+
+  it("rejects malformed resource contents and prompt content blocks", async () => {
+    const variants = {
+      nonstringText: { contents: [{ uri: "fixture://text", text: 42 }] },
+      bothTextAndBlob: { contents: [{ uri: "fixture://both", text: "text", blob: "YmxvYg==" }] },
+      nonstringBlob: { contents: [{ uri: "fixture://blob", blob: false }] },
+    };
+    const { client: transport } = fixture((request) => {
+      if (request.method === "initialize") return {
+        protocolVersion: "2024-11-05", capabilities: { resources: {}, prompts: {} },
+        serverInfo: { name: "malformed-content", version: "1" },
+      };
+      if (request.method === "resources/read") {
+        const uri = (request.params as { uri: string }).uri;
+        if (uri.endsWith("both")) return variants.bothTextAndBlob;
+        if (uri.endsWith("blob")) return variants.nonstringBlob;
+        return variants.nonstringText;
+      }
+      if (request.method === "prompts/get") return { messages: [{ role: "user", content: { type: "text" } }] };
+    });
+    const client = new DefaultMcpClient(transport, { discovery: true, maxResponseBytes: 2048 });
+    await client.initialize();
+    for (const uri of ["fixture://text", "fixture://both", "fixture://blob"]) {
+      await expect(client.readResource(uri)).rejects.toMatchObject({ code: "protocol-error" });
+    }
+    await expect(client.getPrompt("missing-text")).rejects.toMatchObject({ code: "protocol-error" });
+    await client.close();
+  });
+
+  it("preserves valid image, audio, and embedded-resource prompt content", async () => {
+    const messages = [
+      { role: "user", content: { type: "image", data: "aW1hZ2U=", mimeType: "image/png" } },
+      { role: "assistant", content: { type: "audio", data: "YXVkaW8=", mimeType: "audio/wav" } },
+      { role: "assistant", content: { type: "resource", resource: { uri: "fixture://both-valid", text: "text" } } },
+    ];
+    const { client: transport } = fixture((request) => {
+      if (request.method === "initialize") return {
+        protocolVersion: "2024-11-05", capabilities: { prompts: {} }, serverInfo: { name: "valid-content", version: "1" },
+      };
+      if (request.method === "prompts/get") return { messages };
+    });
+    const client = new DefaultMcpClient(transport, { discovery: true, maxResponseBytes: 2048 });
+    await client.initialize();
+    await expect(client.getPrompt("media")).resolves.toEqual({ messages });
     await client.close();
   });
 

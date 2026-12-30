@@ -712,8 +712,7 @@ export const mcpSubcommand: Subcommand = {
         stdout.write(`${usage()}\n`);
         return 0;
       }
-      if (rest.some((arg) => arg === "--mcp-config" || arg === "--strict-config" || arg === "--strict-mcp-config"
-        || arg === "--timeout-ms" || !arg.startsWith("-"))) {
+      if (rest.some((arg) => !["--json", "--no-connect"].includes(arg))) {
         return runMcpDiscovery("list", rest, ctx.cwd);
       }
       const asJson = rest.includes("--json");

@@ -161,6 +161,21 @@ describe("MCP discovery over real loopback HTTP", () => {
     }
   });
 
+  it("rejects malformed SSE discovery JSON as a protocol error", async () => {
+    const url = await fixture((_request, response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end("data: {not-json}\n\n");
+    });
+    const transport = client(url, 5_000);
+    try {
+      await expect(transport.initialize()).rejects.toMatchObject({
+        name: "McpError", code: "protocol-error", message: "MCP server returned malformed SSE JSON",
+      });
+    } finally {
+      await transport.close();
+    }
+  });
+
   it("bounds remote failure diagnostics instead of reflecting server text", async () => {
     const url = await fixture((_request, response) => {
       response.writeHead(500, { "content-type": "text/plain" });
