@@ -79,6 +79,18 @@
 
 ### Added
 
+- **SwarmSpec v1 YAML schema with `dag swarm validate` and `dag swarm plan`.**
+  `packages/orchestrator/src/dag_ctl/swarm_spec.py` validates a SwarmSpec v1
+  document against `schemas/swarm-spec-v1.schema.json` plus semantic checks
+  (role/route/model allowlist, scope globs, action shapes, acyclic node graph,
+  stop-rule ranges), fills the contract defaults, and returns the normalised
+  spec with a canonical `spec_sha256`. `plan_spec` computes longest-path waves,
+  per-route caps, concurrency, comms ceilings and the cost ceiling, and refuses
+  overruns with `budget_exceeded` per metric. `cmd_swarm.py` adds
+  `dag swarm validate SPEC` and `dag swarm plan SPEC` and discovers optional
+  `swarm_cmd_*.py` sibling subcommands. Example spec:
+  `fixtures/swarm-spec-v1.example.yaml`.
+
 - **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to
   read tools plus `submit_report` (writes, edits and shell calls are denied by
