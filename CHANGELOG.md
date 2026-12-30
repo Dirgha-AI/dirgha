@@ -418,6 +418,21 @@
 
 ### Fixed
 
+- **`dirgha ask` validates its flags and returns usage exit code 2.** Unknown
+  flags were silently ignored, so `dirgha ask --output-format json "…"`
+  produced a text stream instead of rejecting the flag (the message now points
+  at `dirgha run --output-format json`). `--max-turns` now rejects
+  non-numeric or zero values, `--mode` rejects values outside
+  `plan|act|yolo|verify|ask`, and missing prompts, unknown flags, bad
+  `--cwd`/`--mode`/`--max-turns`/loop-guard/`--provider-timeout-ms` values
+  exit 2 (was 1). A provider setup failure such as a missing API key now
+  exits 2 with `[ask] <message>` on stderr and, in `--json` mode, an `error`
+  event (`reason: "provider"`) on stdout instead of escaping as an uncaught
+  subcommand error (exit 1). `dirgha ask --help` lists every accepted flag.
+  Tests: `src/cli/__tests__/ask-flags.test.ts`,
+  `src/cli/__tests__/exit-codes.test.ts`,
+  `src/cli/__tests__/headless-loop-guard.test.ts`.
+
 - **Headless `dirgha run --output-format json` writes its result document on
   every early failure.** A provider setup failure (for example a missing API
   key), a blocked `session_start` hook, or an unavailable Guard decision log
