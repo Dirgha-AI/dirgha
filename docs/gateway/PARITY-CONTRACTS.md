@@ -15,9 +15,10 @@ The original module-evidence gaps were closed before this follow-up:
   the twelve provider evidence rows, including static catalogue invariants,
   OpenAI-compatible paths, finish reasons, and configuration lookup.
 - This follow-up records those source/test relationships and rechecks them on
-  current `main`. It adds exact Groq/Mistral thinking configurations, checks
-  them through the real provider adapters (including vendor-prefixed requests),
-  and directly exercises linked-path rejection in workspace audit storage.
+  current `main`. It adds exact Groq/Mistral thinking configurations and checks
+  their `supportsThinking` capability lookup against the real provider adapters,
+  using vendor-prefixed model IDs, then directly exercises linked-path rejection
+  in workspace audit storage.
   Existing test cases are not replaced by reduced coverage.
 
 A passing test proves only the property stated by the test. It does not prove
