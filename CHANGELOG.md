@@ -4,6 +4,17 @@
 
 ### Added
 
+- **Provider model catalogues: offline contract tests for the 12 untested catalogue rows (D-PROV-001, 004, 005, 007, 017, 019, 025, 030, 034, 036, 037, 038).**
+  Each provider catalogue test pins the model list, default, deprecations,
+  token windows, pricing and thinking configuration, and runs shared invariants
+  (unique ids, by-id index resolves every entry, output ceiling within the
+  context window, deprecated entries point at a live replacement). Tests:
+  `src/providers/__tests__/*-catalogue.test.ts`, `catalogues.test.ts` (aggregate
+  provider list and `isProviderConfigured`: unknown ids are not configured,
+  keyless providers, whitespace keys, the `GLM_API_KEY` fallback) and
+  `stop-reason.test.ts` (OpenAI, Anthropic and Gemini finish-reason mapping,
+  including unknown and missing inputs).
+
 - **Guard policy modules: direct tests for the 5 untested Guard files (D-POL-010, 011, 016, 020, 022 and D-GRD-002, 003, 008, 012, 014).**
   One suite per `src/safety/guard/` module: `call-inputs` (masked call
   material, `s2_critical` folding), `decision-log-lock` (exclusive lock,
@@ -447,6 +458,18 @@
   `app_server/test_savvy.py`, `desktop/src/features/computer/ComputerUseSetup.test.tsx`.
 
 ### Fixed
+
+- **Desktop web host reports an unreachable local service as a typed
+  connection error.** `BrowserRuntime.http` let a browser `fetch` rejection
+  (`TypeError: Failed to fetch`, timeout) escape untyped, so a read request
+  during a service outage rejected with a raw `TypeError` and the runtime
+  status carried the browser string. Fetch failures are now wrapped as
+  `CONNECTION_LOST` (`retryable: true`) with an actionable message naming
+  `dirgha web` (a timeout says the service did not answer in time), and
+  `connectionErrorText` maps browser fetch failure strings (`Failed to
+  fetch`, `NetworkError`, `Load failed`, …) to the existing unreachable /
+  local-runtime sentences. Tests: `desktop/src/rpc/browserRuntime.test.ts`,
+  `desktop/src/app/errorText.test.ts`.
 
 - **`dirgha models --json` stays one machine-readable envelope.** `models
   refresh --json` printed the human `fetching N providers…` line on stdout
