@@ -6,6 +6,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from dag_ctl import db, swarm_cmd_store, swarm_store
+from dag_ctl.models import canonical_sha256
 from dag_ctl.db import DagError, session
 
 
@@ -51,11 +52,15 @@ def test_claim_only_hands_out_nodes_whose_dependencies_are_done(state):
         expect("node_not_found", swarm_store.claim_node, conn, "root-dag", worker="w3", node_id="zzz", at_ms=1000)
         done = swarm_store.complete_node(conn, "root-dag", first["lease_id"], fence_token=first["fence_token"], outcome="succeeded", at_ms=1100)
         assert done["node_state"] == "done" and done["retry"] is False
+        receipt = json.loads(conn.execute("SELECT body_json FROM receipt_log WHERE root_dag_id=? AND event_id=?", ("root-dag", f"attempt:{first['attempt_id']}:completed")).fetchone()["body_json"])
+        assert receipt["body"]["message_log_digest"] == "sha256:" + canonical_sha256([])
+        assert receipt["body"]["message_count"] == 0 and receipt["body"]["message_seq"] == 0
         third = swarm_store.claim_node(conn, "root-dag", worker="w3", ttl_s=30, at_ms=1200, node_id="a1")
         assert third["node_id"] == "a1" and third["attempt_no"] == 1
-        status = swarm_store.run_status(conn, "root-dag")
+        status = swarm_store.run_status(conn, "root-dag", at_ms=1200)
         assert status["nodes"]["leased"] == 2 and status["nodes"]["done"] == 1 and status["nodes"]["total"] == 3
         assert len(status["active_leases"]) == 2
+        assert swarm_store.run_status(conn, "root-dag", at_ms=5_000_000)["active_leases"] == []
 
 
 def test_overlapping_scope_is_never_leased_twice(state):
@@ -71,6 +76,17 @@ def test_overlapping_scope_is_never_leased_twice(state):
         swarm_store.complete_node(conn, "root-path", first["lease_id"], fence_token=first["fence_token"], outcome="succeeded", at_ms=1100)
         later = swarm_store.claim_node(conn, "root-path", worker="w2", ttl_s=60, node_id="b", at_ms=1200)
         assert later["node_id"] == "b" and later["paths"] == ["src/main.py"]
+
+
+def test_scope_globs_reject_escapes_and_control_characters(state):
+    with session(state) as conn:
+        for index, bad_scope in enumerate([["../escape.txt"], ["/abs/path.txt"], ["out\\win.txt"], ["out/nul\x00.txt"]]):
+            expect("validation_error", swarm_store.create_run, conn, spec(f"root-bad-{index}", [node("n01", scope=bad_scope)]))
+            assert conn.execute("SELECT COUNT(*) FROM swarm_runs WHERE root_dag_id=?", (f"root-bad-{index}",)).fetchone()[0] == 0
+        ok = swarm_store.create_run(conn, spec("root-good", [node("n01", scope=["out/**/*.txt"])]))
+        assert ok["root_dag_id"] == "root-good"
+        lease = swarm_store.claim_node(conn, "root-good", worker="w1", ttl_s=30, at_ms=1000)
+        assert lease["paths"] == ["out"]
 
 
 def test_whole_worktree_glob_conflicts_with_every_path(state):
@@ -94,6 +110,10 @@ def test_renew_lease_extends_expiry_and_rejects_stale_fence(state):
         expect("stale_fence", swarm_store.renew_lease, conn, "root-renew", "lease-missing", fence_token=lease["fence_token"], ttl_s=60, at_ms=1_010_000)
         swarm_store.complete_node(conn, "root-renew", lease["lease_id"], fence_token=lease["fence_token"], outcome="failed", at_ms=1_020_000)
         expect("stale_fence", swarm_store.renew_lease, conn, "root-renew", lease["lease_id"], fence_token=lease["fence_token"], ttl_s=60, at_ms=1_020_000)
+        fresh = swarm_store.claim_node(conn, "root-renew", worker="w2", ttl_s=30, at_ms=1_030_000)
+        released = swarm_store.release_lease(conn, "root-renew", fresh["lease_id"], fence_token=fresh["fence_token"], at_ms=1_031_000)
+        assert released["status"] == "released" and released["node_state"] == "queued"
+        assert conn.execute("SELECT updated_at_ms FROM swarm_runs WHERE root_dag_id=?", ("root-renew",)).fetchone()[0] == 1_031_000
 
 
 def test_reaper_reassigns_until_max_attempts_then_orphans(state):
@@ -105,6 +125,7 @@ def test_reaper_reassigns_until_max_attempts_then_orphans(state):
         r1 = swarm_store.reap_expired(conn, "root-reap", at_ms=1_010_000)
         assert r1["orphans"] == ["once"] and r1["reassigned"] == []
         assert [entry["lease_id"] for entry in r1["reaped"]] == [first["lease_id"]]
+        assert conn.execute("SELECT updated_at_ms FROM swarm_runs WHERE root_dag_id=?", ("root-reap",)).fetchone()[0] == 1_010_000
         second = swarm_store.claim_node(conn, "root-reap", worker="w2", ttl_s=10, at_ms=1_020_000)
         assert second["node_id"] == "twice" and second["attempt_no"] == 1
         r2 = swarm_store.reap_expired(conn, "root-reap", at_ms=1_030_000)

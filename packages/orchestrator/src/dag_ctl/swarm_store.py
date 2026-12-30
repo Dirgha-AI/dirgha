@@ -7,6 +7,7 @@ from .models import canonical_sha256
 NODE_STATES = ("pending", "queued", "leased", "running", "done", "failed", "needs_human")
 TERMINAL_STATES = ("done", "failed", "needs_human")
 OUTCOMES = ("succeeded", "failed", "needs_human")
+EMPTY_LOG_DIGEST = "sha256:" + canonical_sha256([])
 _GLOB_CHARS = frozenset("*?[]{}")
 
 
@@ -31,11 +32,20 @@ def _scope_prefix(glob):
     return glob[:cut].rstrip("/")
 
 
+def _validate_glob(glob, node_id=None):
+    bad = not isinstance(glob, str) or not glob or glob.startswith("/") or "\\" in glob or any(ord(ch) < 32 for ch in glob) or ".." in glob.split("/")
+    if bad:
+        details = {"field": "scope", "glob": glob if isinstance(glob, str) else None}
+        if node_id is not None: details["node_id"] = node_id
+        fail("validation_error", "scope globs must be relative and free of '..', backslash and control characters", **details)
+    return glob
+
+
 def _lease_paths(scope):
     if not isinstance(scope, list): fail("validation_error", "node scope must be a list of globs", field="scope")
     out = []
     for glob in scope:
-        if not isinstance(glob, str) or not glob: fail("validation_error", "scope globs must be non-empty strings", field="scope")
+        _validate_glob(glob)
         prefix = _scope_prefix(glob)
         if prefix not in out: out.append(prefix)
     return out
@@ -95,8 +105,7 @@ def _normalise_nodes(nodes):
         if not isinstance(depends, list) or any(not isinstance(d, str) for d in depends): fail("validation_error", "depends_on must be a list of node ids", node_id=node_id)
         scope = raw.get("scope")
         if not isinstance(scope, list) or not scope: fail("validation_error", "scope must be a non-empty glob list", node_id=node_id)
-        for glob in scope:
-            if not isinstance(glob, str) or not glob: fail("validation_error", "scope globs must be non-empty strings", node_id=node_id)
+        for glob in scope: _validate_glob(glob, node_id)
         action, notify = raw.get("action"), raw.get("notify")
         if action is not None and not isinstance(action, dict): fail("validation_error", "action must be an object or null", node_id=node_id)
         if notify is not None and not isinstance(notify, dict): fail("validation_error", "notify must be an object or null", node_id=node_id)
@@ -195,6 +204,7 @@ def release_lease(conn, root_dag_id, lease_id, *, fence_token, node_state=None, 
         node = _node(conn, root_dag_id, lease["node_id"])
         target = node_state if node_state is not None else ("queued" if node["state"] in ("leased", "running") else node["state"])
         conn.execute("UPDATE swarm_nodes SET state=? WHERE root_dag_id=? AND node_id=?", (target, root_dag_id, node["node_id"]))
+        conn.execute("UPDATE swarm_runs SET updated_at_ms=? WHERE root_dag_id=?", (now, root_dag_id))
         receipt = intents.append_receipt(conn, root_dag_id, f"lease:{lease_id}:released", {"event": "swarm_lease_released", "lease_id": lease_id, "node_id": lease["node_id"], "attempt_id": lease["attempt_id"], "worker": lease["worker"]})
         return {"lease_id": lease_id, "node_id": lease["node_id"], "attempt_id": lease["attempt_id"], "node_state": target, "status": "released", "released_at_ms": now, "receipt_seq": receipt["seq"]}
 
@@ -219,7 +229,7 @@ def complete_node(conn, root_dag_id, lease_id, *, fence_token, outcome, edits=No
         detail_json = None if detail is None else json.dumps(detail, sort_keys=True)
         conn.execute("UPDATE swarm_nodes SET state=?, result_json=COALESCE(?, result_json) WHERE root_dag_id=? AND node_id=?", (node_state, detail_json, root_dag_id, node["node_id"]))
         digest = message_digest or {}
-        body = receipt_body if receipt_body is not None else {"event": "swarm_attempt_completed", "node_id": node["node_id"], "attempt_id": lease["attempt_id"], "role": node["role"], "worker": lease["worker"], "route": node["route"], "replica": attempt["replica"], "outcome": outcome, "edits": edits or [], "gate": gate, "message_count": digest.get("message_count", 0), "message_seq": digest.get("last_seq", 0), "message_log_digest": digest.get("digest"), "detail": detail}
+        body = receipt_body if receipt_body is not None else {"event": "swarm_attempt_completed", "node_id": node["node_id"], "attempt_id": lease["attempt_id"], "role": node["role"], "worker": lease["worker"], "route": node["route"], "replica": attempt["replica"], "outcome": outcome, "edits": edits or [], "gate": gate, "message_count": digest.get("message_count", 0), "message_seq": digest.get("last_seq", 0), "message_log_digest": digest.get("digest") or EMPTY_LOG_DIGEST, "detail": detail}
         event_id = receipt_event_id or f"attempt:{lease['attempt_id']}:completed"
         receipt = intents.append_receipt(conn, root_dag_id, event_id, body)
         conn.execute("UPDATE swarm_attempts SET state=?, ended_at_ms=?, receipt_seq=?, detail_json=? WHERE attempt_id=?", (outcome, now, receipt["seq"], detail_json, lease["attempt_id"]))
@@ -245,6 +255,7 @@ def _reap(conn, root_dag_id, now):
                 conn.execute("UPDATE swarm_nodes SET state='failed', result_json=? WHERE root_dag_id=? AND node_id=?", (json.dumps({"failure_reason": "orphaned"}), root_dag_id, node["node_id"]))
                 orphans.append(node["node_id"]); outcome = "failed"
         reaped.append({"lease_id": lease["lease_id"], "node_id": lease["node_id"], "attempt_id": lease["attempt_id"], "attempt_no": attempt["attempt_no"] if attempt else None, "worker": lease["worker"], "node_state": outcome})
+    if reaped: conn.execute("UPDATE swarm_runs SET updated_at_ms=? WHERE root_dag_id=?", (now, root_dag_id))
     return {"reaped": reaped, "reassigned": reassigned, "orphans": orphans}
 
 
@@ -257,11 +268,12 @@ def reap_expired(conn, root_dag_id, *, at_ms=None):
 
 def run_status(conn, root_dag_id, *, at_ms=None):
     run = _run(conn, root_dag_id)
+    now = _now(conn, at_ms)
     counts = {state: 0 for state in NODE_STATES}
     for row in conn.execute("SELECT state, COUNT(*) AS n FROM swarm_nodes WHERE root_dag_id=? GROUP BY state", (root_dag_id,)):
         counts[row["state"]] = row["n"]
     counts["total"] = sum(counts[state] for state in NODE_STATES)
-    active = [{"lease_id": row["lease_id"], "node_id": row["node_id"], "worker": row["worker"], "expires_at_ms": row["expires_at_ms"]} for row in conn.execute("SELECT lease_id, node_id, worker, expires_at_ms FROM swarm_leases WHERE root_dag_id=? AND status='active' ORDER BY lease_id", (root_dag_id,))]
+    active = [{"lease_id": row["lease_id"], "node_id": row["node_id"], "worker": row["worker"], "expires_at_ms": row["expires_at_ms"]} for row in conn.execute("SELECT lease_id, node_id, worker, expires_at_ms FROM swarm_leases WHERE root_dag_id=? AND status='active' AND expires_at_ms > ? ORDER BY lease_id", (root_dag_id, now))]
     receipt_count = conn.execute("SELECT COUNT(*) FROM receipt_log WHERE root_dag_id=?", (root_dag_id,)).fetchone()[0]
     return {"run_id": run["run_id"], "root_dag_id": root_dag_id, "state": run["state"], "nodes": counts, "active_leases": active, "receipt_count": receipt_count}
 
