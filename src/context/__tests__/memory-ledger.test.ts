@@ -231,13 +231,19 @@ describe("explicit memory ledger", () => {
 
     const first = ledger.remember("contact-a", "reach ada@example.com", { actor: "a1" });
     expect(first.entry.text).toContain("[REDACTED]");
+    // Redacted entries carry no raw-text digest, so a second redacted value
+    // matching the same redacted text is treated as the same capture.
     const secondEmail = ["grace", "example.com"].join("@");
-    expect(() =>
-      ledger.remember("contact-a", `reach ${secondEmail}`, { actor: "a1" }),
-    ).toThrow(/already exists/);
     expect(
-      ledger.remember("contact-a", "reach ada@example.com", { actor: "a1" }).deduplicated,
+      ledger.remember("contact-a", `reach ${secondEmail}`, { actor: "a1" }).deduplicated,
     ).toBe(true);
+    expect(
+      ledger.remember("contact-b", "reach ada@example.com", { actor: "a1" }).entry.contentDigest,
+    ).toBeUndefined();
+    // An exact non-redacted repeat still deduplicates, and different plain text is refused.
+    expect(ledger.remember("plain", "no pii here", { actor: "a1" }).entry.contentDigest).toBeDefined();
+    expect(ledger.remember("plain", "no pii here", { actor: "a1" }).deduplicated).toBe(true);
+    expect(() => ledger.remember("plain", "different text", { actor: "a1" })).toThrow(/already exists/);
   });
 
   it("identifies the ledger state through the structured verify result and reclaims stale locks", async () => {
@@ -261,5 +267,17 @@ describe("explicit memory ledger", () => {
     const broken = verifyStoredLedger(filePath);
     expect(broken.valid).toBe(false);
     expect(broken.error).toContain("hash mismatch");
+  });
+
+  it("repairs a missing trailing newline before appending and matches redacted filters", async () => {
+    const filePath = await ledgerFile();
+    const ledger = new MemoryLedger({ filePath });
+    ledger.remember("first", "value one", { actor: "ada@example.com" });
+    const raw = readFileSync(filePath, "utf8");
+    writeFileSync(filePath, raw.replace(/\n$/, ""), "utf8");
+    const reopened = new MemoryLedger({ filePath });
+    reopened.remember("second", "value two", { actor: "ada@example.com" });
+    expect(new MemoryLedger({ filePath }).verify()).toMatchObject({ valid: true, records: 2 });
+    expect(reopened.recall("value", { actor: "ada@example.com" })).toHaveLength(2);
   });
 });

@@ -34,6 +34,7 @@ import {
   renameSync,
   statSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -376,18 +377,38 @@ export class MemoryLedger {
       for (;;) {
         try {
           linkSync(tmpPath, lockPath);
+          // Refresh mtime so time spent waiting never counts toward staleness.
+          try {
+            const stamp = new Date();
+            utimesSync(lockPath, stamp, stamp);
+          } catch {
+            // Best effort; the lock is already held.
+          }
           acquired = true;
           break;
         } catch (error) {
           const code = (error as NodeJS.ErrnoException).code;
           if (code !== "EEXIST") throw error;
           try {
+            const observed = readFileSync(lockPath, "utf8").split("\n")[0];
             const stat = statSync(lockPath);
             if (Date.now() - stat.mtimeMs > this.lockStaleMs) {
               const stolen = `${lockPath}.stale.${token}`;
               try {
                 renameSync(lockPath, stolen);
-                unlinkSync(stolen);
+                const moved = readFileSync(stolen, "utf8").split("\n")[0];
+                if (moved === observed) {
+                  unlinkSync(stolen);
+                } else {
+                  // The lock changed between the read and the rename: put it back
+                  // when the path is free so the new holder keeps its exclusion.
+                  try {
+                    linkSync(stolen, lockPath);
+                  } catch {
+                    // The path was re-acquired meanwhile.
+                  }
+                  unlinkSync(stolen);
+                }
               } catch {
                 // Another waiter reclaimed it first; retry the acquire.
               }
@@ -415,7 +436,14 @@ export class MemoryLedger {
             renameSync(lockPath, released);
             const moved = readFileSync(released, "utf8").split("\n")[0];
             if (moved === token) unlinkSync(released);
-            else renameSync(released, lockPath);
+            else {
+              try {
+                linkSync(released, lockPath);
+              } catch {
+                // A new holder already owns the path.
+              }
+              unlinkSync(released);
+            }
           }
         } catch {
           // Lock already removed or reclaimed by another process.
@@ -436,6 +464,10 @@ export class MemoryLedger {
     const hash = recordHash(withPrev);
     const full = { ...withPrev, hash } as MemoryLedgerRecord;
     mkdirSync(dirname(this.filePath), { recursive: true });
+    if (existsSync(this.filePath)) {
+      const raw = readFileSync(this.filePath, "utf8");
+      if (raw.length > 0 && !raw.endsWith("\n")) appendFileSync(this.filePath, "\n", "utf8");
+    }
     appendFileSync(this.filePath, JSON.stringify(full) + "\n", "utf8");
     this.records.push(full);
     return full;
@@ -495,7 +527,8 @@ export class MemoryLedger {
     assertNoSecretMaterial("text", trimmed);
     const redactedText = redactMemoryText(trimmed);
     const wasRedacted = redactedText !== trimmed;
-    const contentDigest = sha256Hex(trimmed);
+    // Never persist a fingerprint of removed PII: only unredacted text is hashed.
+    const contentDigest = wasRedacted ? undefined : sha256Hex(redactedText);
 
     return this.withWriteLock(() => {
       const identity = identityOf(scope, workspace, key);
@@ -554,9 +587,13 @@ export class MemoryLedger {
       entries = entries.filter((e) => e.scope === scope);
     }
     if (filter.workspace !== undefined) {
-      entries = entries.filter((e) => (e.workspace ?? "") === (filter.workspace ?? ""));
+      const workspace = redactMemoryText(filter.workspace);
+      entries = entries.filter((e) => (e.workspace ?? "") === workspace);
     }
-    if (filter.actor !== undefined) entries = entries.filter((e) => e.actor === filter.actor);
+    if (filter.actor !== undefined) {
+      const actor = redactMemoryText(filter.actor);
+      entries = entries.filter((e) => e.actor === actor);
+    }
     if (needle !== "") {
       entries = entries.filter(
         (e) => e.key.toLowerCase().includes(needle) || e.text.toLowerCase().includes(needle),
