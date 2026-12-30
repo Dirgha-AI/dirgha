@@ -233,4 +233,28 @@ describe("CLI exit-code contract (executed through bin/dirgha.mjs)", () => {
     expect(status).toBe(1);
     expect(stdout).toContain("coding agent CLI");
   });
+
+  it("run --output-format json emits one result document when provider setup fails (exit 3)", () => {
+    const { status, stdout, stderr } = run([
+      "run",
+      "hi",
+      "--output-format",
+      "json",
+    ]);
+    expect(status).toBe(3);
+    expect(stderr).toBe("");
+    const lines = stdout.trim().split("\n");
+    expect(lines).toHaveLength(1);
+    const doc = JSON.parse(lines[0]!);
+    expect(doc).toMatchObject({
+      v: 1,
+      ok: false,
+      status: "error",
+      stopReason: "error",
+      turns: 0,
+      text: "",
+      error: { code: "RUN_FAILED" },
+    });
+    expect(doc.error.message.length).toBeGreaterThan(0);
+  });
 });
