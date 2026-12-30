@@ -4,13 +4,17 @@
  *
  * Delivery returns a classified result instead of throwing: a 2xx is an ack,
  * a 429/5xx/network error is retryable (the checkpoint stays put and the next
- * flush retries the same batch), and any other 4xx is permanent (the batch is
- * dead-lettered for operator replay). The exact bytes sent are the bytes the
- * optional HMAC signature covers.
+ * flush retries the same batch), and any other 4xx or a 3xx redirect is
+ * permanent (the batch is dead-lettered for operator replay). Redirects are
+ * never followed, and the connection goes only to the addresses the SSRF
+ * policy validated (`SinkTarget.addresses`), never a second DNS lookup. The
+ * exact bytes sent are the bytes the optional HMAC signature covers.
  */
 
 import { createHmac } from "node:crypto";
-import { connect as netConnect } from "node:net";
+import { request as httpRequest, type ClientRequest, type RequestOptions } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { connect as netConnect, isIP, type LookupFunction } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { createSocket } from "node:dgram";
 import { formatBatch, formatSyslogRfc5424, frameOctetCounting, type SiemEvent } from "./schema.ts";
@@ -32,17 +36,112 @@ export interface SinkTarget {
   /** Decrypted HMAC secret for webhook signatures; null when unsigned. */
   secret: string | null;
   timeoutMs: number;
+  /**
+   * Addresses validated by the SSRF policy. When present, delivery resolves
+   * the hostname only through this list (no second OS lookup), so a DNS
+   * answer that changes between the policy check and the connection cannot
+   * redirect the batch to an internal address.
+   */
+  addresses?: string[];
 }
 
 export function signSiemBody(body: string, secret: string): string {
   return `sha256=${createHmac("sha256", secret).update(body, "utf8").digest("hex")}`;
 }
 
+/** Resolve a hostname to the already-validated addresses only. */
+function pinnedLookup(addresses: string[]): LookupFunction {
+  const entries = addresses.map((address) => ({
+    address,
+    family: isIP(address) === 6 ? 6 : 4,
+  }));
+  return ((hostname: string, options: { all?: boolean }, callback: (error: Error | null, address: unknown, family?: number) => void): void => {
+    if (entries.length === 0) {
+      callback(new Error(`no validated address for ${hostname}`), "");
+      return;
+    }
+    const first = entries[0] as { address: string; family: number };
+    if (options?.all) callback(null, entries);
+    else callback(null, first.address, first.family);
+  }) as LookupFunction;
+}
+
+function classifyWebhookStatus(status: number): DeliveryResult {
+  if (status >= 200 && status < 300) return { ok: true, retryable: false, status };
+  if (status >= 300 && status < 400) {
+    // A redirect would send the signed batch to a destination the SSRF
+    // policy never checked, so it is a permanent refusal, not a retry.
+    return {
+      ok: false,
+      retryable: false,
+      status,
+      error: `webhook returned HTTP ${status}; redirects are not followed`,
+    };
+  }
+  const retryable = status === 429 || status >= 500;
+  return {
+    ok: false,
+    retryable,
+    status,
+    error: `webhook returned HTTP ${status}`,
+  };
+}
+
+function deliverWebhookRequest(
+  url: string,
+  headers: Record<string, string>,
+  body: string,
+  addresses: string[],
+  signal: AbortSignal,
+): Promise<DeliveryResult> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: DeliveryResult): void => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      finish({ ok: false, retryable: false, error: "webhook sink has an invalid url" });
+      return;
+    }
+    const options: RequestOptions = {
+      method: "POST",
+      headers: { ...headers, "content-length": String(Buffer.byteLength(body, "utf8")) },
+      signal,
+      ...(addresses.length > 0 ? { lookup: pinnedLookup(addresses) } : {}),
+    };
+    let request: ClientRequest;
+    try {
+      const send = parsed.protocol === "https:" ? httpsRequest : httpRequest;
+      request = send(parsed, options, (response) => {
+        const status = response.statusCode ?? 0;
+        response.resume();
+        finish(classifyWebhookStatus(status));
+      });
+    } catch (error) {
+      finish({
+        ok: false,
+        retryable: true,
+        error: `webhook delivery failed: ${error instanceof Error ? error.message : String(error)}`,
+      });
+      return;
+    }
+    request.on("error", (error: Error) => {
+      finish({ ok: false, retryable: true, error: `webhook delivery failed: ${error.message}` });
+    });
+    request.end(body);
+  });
+}
+
 async function deliverWebhook(
   target: SinkTarget,
   events: SiemEvent[],
   workspaceId: string,
-  fetchImpl: typeof fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<DeliveryResult> {
   if (!target.url) return { ok: false, retryable: false, error: "webhook sink has no url" };
   const formatted = formatBatch(events, target.format, workspaceId);
@@ -59,22 +158,23 @@ async function deliverWebhook(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), target.timeoutMs);
   try {
-    const response = await fetchImpl(target.url, {
-      method: "POST",
-      headers,
-      body: formatted.body,
-      signal: controller.signal,
-    });
-    if (response.status >= 200 && response.status < 300) {
-      return { ok: true, retryable: false, status: response.status };
+    if (fetchImpl) {
+      const response = await fetchImpl(target.url, {
+        method: "POST",
+        headers,
+        body: formatted.body,
+        signal: controller.signal,
+        redirect: "manual",
+      });
+      return classifyWebhookStatus(response.status);
     }
-    const retryable = response.status === 429 || response.status >= 500;
-    return {
-      ok: false,
-      retryable,
-      status: response.status,
-      error: `webhook returned HTTP ${response.status}`,
-    };
+    return await deliverWebhookRequest(
+      target.url,
+      headers,
+      formatted.body,
+      target.addresses ?? [],
+      controller.signal,
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return { ok: false, retryable: true, error: `webhook delivery failed: ${message}` };
@@ -89,6 +189,7 @@ function deliverTcp(
   messages: string[],
   timeoutMs: number,
   useTls: boolean,
+  addresses?: string[],
 ): Promise<DeliveryResult> {
   return new Promise((resolve) => {
     let settled = false;
@@ -99,14 +200,23 @@ function deliverTcp(
       socket.destroy();
       resolve(result);
     };
+    const pinned = (addresses ?? []).filter((address) => isIP(address) !== 0);
+    const lookup = pinned.length > 0 ? { lookup: pinnedLookup(pinned) } : {};
     const socket = useTls
-      ? tlsConnect({ host, port, servername: host })
-      : netConnect({ host, port });
+      ? tlsConnect({
+          host,
+          port,
+          ...lookup,
+          // SNI/certificate verification stays on the hostname; an IP literal
+          // must not be sent as SNI (RFC 6066, Node DEP0123).
+          ...(isIP(host) === 0 ? { servername: host } : {}),
+        })
+      : netConnect({ host, port, ...lookup });
     const timer = setTimeout(() => finish({ ok: false, retryable: true, error: "syslog delivery timed out" }), timeoutMs);
     socket.once("error", (error: Error) => {
       finish({ ok: false, retryable: true, error: `syslog delivery failed: ${error.message}` });
     });
-    socket.once("connect", () => {
+    socket.once(useTls ? "secureConnect" : "connect", () => {
       const payload = Buffer.concat(messages.map((message) => frameOctetCounting(message)));
       socket.write(payload, (error?: Error | null) => {
         if (error) {
@@ -119,10 +229,17 @@ function deliverTcp(
   });
 }
 
-function deliverUdp(host: string, port: number, messages: string[], timeoutMs: number): Promise<DeliveryResult> {
+function deliverUdp(
+  host: string,
+  port: number,
+  messages: string[],
+  timeoutMs: number,
+  addresses?: string[],
+): Promise<DeliveryResult> {
   return new Promise((resolve) => {
     let settled = false;
-    const socket = createSocket("udp4");
+    const targetHost = (addresses ?? []).find((address) => isIP(address) !== 0) ?? host;
+    const socket = createSocket(isIP(targetHost) === 6 ? "udp6" : "udp4");
     const finish = (result: DeliveryResult): void => {
       if (settled) return;
       settled = true;
@@ -140,7 +257,7 @@ function deliverUdp(host: string, port: number, messages: string[], timeoutMs: n
     });
     let remaining = messages.length;
     for (const message of messages) {
-      socket.send(Buffer.from(message, "utf8"), port, host, (error) => {
+      socket.send(Buffer.from(message, "utf8"), port, targetHost, (error) => {
         if (error) {
           finish({ ok: false, retryable: true, error: `syslog send failed: ${error.message}` });
           return;
@@ -156,15 +273,15 @@ async function deliverSyslog(target: SinkTarget, events: SiemEvent[]): Promise<D
   if (!target.host || !target.port) return { ok: false, retryable: false, error: "syslog sink has no host/port" };
   const messages = events.map((event) => formatSyslogRfc5424(event, { format: target.format }));
   const transport = target.transport ?? "tcp";
-  if (transport === "udp") return deliverUdp(target.host, target.port, messages, target.timeoutMs);
-  return deliverTcp(target.host, target.port, messages, target.timeoutMs, transport === "tls");
+  if (transport === "udp") return deliverUdp(target.host, target.port, messages, target.timeoutMs, target.addresses);
+  return deliverTcp(target.host, target.port, messages, target.timeoutMs, transport === "tls", target.addresses);
 }
 
 export async function deliverBatch(
   target: SinkTarget,
   events: SiemEvent[],
   workspaceId: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<DeliveryResult> {
   if (events.length === 0) return { ok: true, retryable: false };
   if (target.sinkType === "webhook") return deliverWebhook(target, events, workspaceId, fetchImpl);

@@ -477,7 +477,9 @@ Each workspace can set its own TTL policy (`GET/PUT /api/v1/workspaces/:id/reten
 must be at least 1). Defaults are 365 / 365 / 180 / 180 / 180 / 35 days. The
 defaults are display-only until a policy is stored: `GET …/retention` and an
 explicit purge use them, but the scheduler only purges workspaces with a stored
-policy, so nothing is deleted automatically until an admin saves one.
+policy, so nothing is deleted automatically until an admin saves one. A policy
+update must name at least one known field: an unknown field or an empty body
+is a `400` and stores nothing.
 
 - **Legal hold.** `POST …/retention/legal-hold` with `{ active: true, reason }`
   blocks every purge for the workspace with `409 legal_hold_active` until an
@@ -511,7 +513,12 @@ policy, so nothing is deleted automatically until an admin saves one.
   when a receipt was removed or rewritten); `GET …/retention/receipts/:id`
   returns one receipt with its verification. A tampered row fails with
   `digest_mismatch`, and a missing or rewritten link fails the chain with
-  `chain_break` or `receipt_invalid:*`.
+  `chain_break` or `receipt_invalid:*`. An unsigned receipt is refused with
+  `signature_missing` when a workspace signing key already existed at purge
+  time (stripping the signature from a signed receipt is tampering); a receipt
+  that was legitimately digest-only because no key existed then stays valid
+  after a key is minted. Receipts are listed and chained in append order, so a
+  backwards clock step does not break the chain.
 - **Restored backups.** Running the same purge against a restored database copy
   with `{ source: "restored_backup" }` removes the resurrected rows and records
   a second receipt marked `restored_backup`. `source` is supplied by the caller
@@ -555,8 +562,14 @@ One sink per workspace (`PUT /api/v1/workspaces/:id/siem`):
   sink is saved and again before every delivery, where the hostname is resolved
   and every answer is checked — a DNS record that changes to an internal
   address after configuration is refused (`siem_destination_not_allowed`) and
-  the checkpoint is held. Public destinations with plain HTTP/TCP/UDP are
-  refused with `400 siem_destination_insecure`.
+  the checkpoint is held. Delivery then connects only to those validated
+  addresses (a pinned socket `lookup`; UDP uses the matching `udp4`/`udp6`
+  family), so a second DNS answer cannot rebind the connection. Webhook
+  redirects are never followed: a 3xx response is a permanent refusal
+  (`HTTP <status>; redirects are not followed`) and the batch is dead-lettered
+  for admin replay. Syslog hosts are normalized on save (`[::1]` → `::1`).
+  Public destinations with plain HTTP/TCP/UDP are refused with `400
+  siem_destination_insecure`.
 
 Every event is a `dirgha.siem.event.v1` envelope: `id`, per-workspace
 `sequence`, `type`, `category`, `action`, `outcome`, `severity` (0–10),
@@ -575,11 +588,14 @@ purge/policy/legal hold and SIEM configuration. Unknown types export as
 
 Redaction is part of the schema: secret-shaped keys (`password`, `secret`,
 `token`, `authorization`, `cookie`, `csrf`, `apiKey`, `privateKey`,
+`accessKeyId`, `signingKey`, `encryptionKey`, `masterKey`, `jwt`, `bearer`,
 `credential`, `sessionId`, `totp`, `recoveryCode`, …) and raw restricted inputs
 (`input`, `inputJson`, `prompt`, `transcript`, `content`, `messages`, `env`,
-`stdout`, `stderr`, `command`, `args`, `diff`, `patch`, `code`, …) are replaced
-with `[redacted]` and named in `fieldsRedacted`; strings over 512 characters
-are truncated; depth, array length and key count are bounded.
+`stdout`, `stderr`, `command`, `args`, `diff`, `patch`, `code`, …; matched
+case-insensitively) are replaced with `[redacted]` and named in
+`fieldsRedacted`; strings over 512 characters are truncated; depth, array
+length and key count are bounded. RFC 5424 SD-PARAM values strip control
+characters and escape `\`, `"` and `]`.
 
 Delivery is replay-safe: the checkpoint is the monotonic per-workspace `seq`
 of the last acknowledged event plus the last envelope sequence and chain

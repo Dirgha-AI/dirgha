@@ -229,6 +229,21 @@ export function verifyDeletionReceipt(
     };
   }
   if (!signature) {
+    // A key that existed when the purge ran should have signed the receipt.
+    // An unsigned row in that workspace is a rewritten receipt, not a
+    // legitimate digest-only one (a key minted after the purge does not
+    // retroactively invalidate it).
+    const keyRow = repo.workspaceKey(row.workspaceId);
+    if (keyRow && keyRow.createdAt <= row.purgedAt) {
+      return {
+        valid: false,
+        digestValid: true,
+        signatureValid: false,
+        signatureStatus,
+        reason: "signature_missing",
+        signerFingerprint,
+      };
+    }
     return { valid: true, digestValid: true, signatureValid: null, signatureStatus, reason: "unsigned_digest_only" };
   }
   const keyRow = repo.workspaceKey(row.workspaceId);

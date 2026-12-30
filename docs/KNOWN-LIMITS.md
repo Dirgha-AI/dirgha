@@ -202,8 +202,10 @@ until the sink catches up. Dead letters are capped at 500 rows per workspace
 (oldest dropped); `POST …/siem/test` events are out-of-band (`sequence: 0`,
 `prevDigest: null`). SIEM destinations are loopback/private/link-local/reserved
 blocked by default and public destinations require HTTPS or TLS; hostnames are
-resolved and checked before every delivery, so a DNS answer that changes to an
-internal address is refused and the checkpoint is held. The TTL purge covers
+resolved and checked before every delivery and delivery connects only to those
+validated addresses (webhook redirects are never followed), so a DNS answer
+that changes to an internal address is refused and the checkpoint is held. The
+TTL purge covers
 `traces`, `evidence_bundles`, `run_records` (with cascaded
 `run_shares`/`run_comments` counted and journaled), `scans` and
 `desktop_evidence`; append-only audit chains, billing, pilot records, users and
@@ -212,8 +214,10 @@ policies are not removed by it, and there is still no
 until a policy is stored — the scheduler only purges workspaces with a stored
 policy — and the purge's `source` field is caller-supplied and signed as
 claimed. Deletion receipts verify against the workspace's current signing key;
-key rotation with retired-key verification and KMS/HSM custody are not part of
-this change. `VACUUM` runs after the purge transaction commits (SQLite refuses
+an unsigned receipt is refused when a key existed at purge time (a key minted
+later does not invalidate an earlier digest-only receipt), and receipts chain
+in append order. Key rotation with retired-key verification and KMS/HSM
+custody are not part of this change. `VACUUM` runs after the purge transaction commits (SQLite refuses
 it inside a transaction) and is opt-in per purge; every purge truncates the WAL
 with `PRAGMA wal_checkpoint(TRUNCATE)`. Not in this change: outbound SCIM,
 RFC 3161 TSA timestamps, ticketing/ITSM connectors, signed desktop installers
