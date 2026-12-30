@@ -27,7 +27,7 @@ dirgha keys set OPENROUTER_API_KEY "<new key>"
 dirgha keys get OPENROUTER_API_KEY            # masked; --raw prints the secret
 
 # Or, for a multi-key pool: add the new entry, then remove the old one by id
-dirgha keys pool add OPENROUTER_API_KEY "<new key>" --label primary --priority=1
+dirgha keys pool add OPENROUTER_API_KEY "<new key>" --label=primary --priority=1
 dirgha keys pool list OPENROUTER_API_KEY      # check the new id is live
 dirgha keys pool remove OPENROUTER_API_KEY <old-id>
 

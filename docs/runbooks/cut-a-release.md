@@ -72,11 +72,14 @@ git tag vX.Y.Z <merged-head-sha>
 git push origin vX.Y.Z
 ```
 
-`.github/workflows/publish.yml` runs on `v2.*` tags. It refuses to publish
+`.github/workflows/publish.yml` runs on `v*` tags. It refuses to publish
 when the tag and `package.json` version differ, so the tag must point at the
 commit you mean to ship. Jobs: `publish-npm` (npm trusted publishing via OIDC,
-no long-lived npm token), `github-release`, and the `build-native` / `build-wasm`
-/ `build-sbom` legs; each `build-native` leg runs `cargo test --workspace`.
+no long-lived npm token), `github-release`, `build-wasm`, `build-sbom`,
+`build-cli-standalone`, and `build-native`. The Linux `build-native` leg runs
+`cargo test --workspace`; the Windows leg builds and checksums the binary only
+(the workspace tests are skipped there with `if: matrix.label != 'windows-x64'`
+because they hung on windows-latest).
 
 Never move or re-tag a published version. To undo a bad release, cut the next
 patch version; if the package itself is wrong, `npm deprecate` it and ship the

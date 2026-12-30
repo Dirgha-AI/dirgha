@@ -8,7 +8,7 @@ after moving a doc or adding a test.
 - Test files scanned: 1499
 - Docs with at least one test: 193
 - Orphans (no test found): 0 (budget 0)
-- Excluded records: 76
+- Excluded records: 75
 - Broken evidence pointers: 0
 
 | Doc | Tests |
@@ -227,7 +227,6 @@ None.
 - `docs/adr/0004-fail-closed-wasm-policy-gate.md` — architecture decision records, not feature docs
 - `docs/adr/0005-signed-offline-verifiable-receipts.md` — architecture decision records, not feature docs
 - `docs/adr/0006-local-first-work-items.md` — architecture decision records, not feature docs
-- `docs/adr/0007-sqlite-to-postgres-migration.md` — architecture decision records, not feature docs
 - `docs/architecture/001-dependency-pinning.md` — architecture decision records, not feature docs
 - `docs/architecture/002-mesh-security.md` — architecture decision records, not feature docs
 - `docs/architecture/004-trust-levels.md` — architecture decision records, not feature docs

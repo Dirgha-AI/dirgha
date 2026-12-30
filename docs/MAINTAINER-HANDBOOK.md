@@ -29,7 +29,7 @@ is in [ARCHITECTURE.md](ARCHITECTURE.md); the short version:
 | Work items | `src/work/` | Local-first tracker under `.dirgha/work/`; see `docs/work-items.md` |
 | Control plane | `packages/control-plane/` | Accounts, workspaces, approvals, signed policy manifests |
 | Desktop | `desktop/src`, `app_server/` | Tauri app and its JSON-RPC sidecar |
-| Releases and CI | `.github/workflows/`, `scripts/`, `docs/RELEASES.md` | `ci-fast` is the blocking PR gate; `publish.yml` publishes on `v2.*` tags |
+| Releases and CI | `.github/workflows/`, `scripts/`, `docs/RELEASES.md` | `ci-fast` is the blocking PR gate; `publish.yml` publishes on `v*` tags |
 
 The repository rules for code changes are in [AGENTS.md](../AGENTS.md) and
 [CONTRIBUTING.md](../CONTRIBUTING.md). Read them before your first commit.
@@ -93,8 +93,7 @@ record.
 | [0003: billing mock isolation](adr/0003-billing-mock-isolation.md) | Billing mocks never mix with live paths | You touch billing or payments |
 | [0004: fail-closed WASM policy gate](adr/0004-fail-closed-wasm-policy-gate.md) | The gate allows only on a measured, known verdict | You change policy evaluation |
 | [0005: signed, offline-verifiable receipts](adr/0005-signed-offline-verifiable-receipts.md) | Every consequential action leaves a signed receipt | You add a new module, action or receipt kind |
-| [0006: local-first work items and workflow](adr/0006-local-first-work-items.md) | Work items are local JSON; the workflow journal is authoritative | You add a tracker connector or a state |
-| [0007: SQLite → PostgreSQL migration](adr/0007-sqlite-to-postgres-migration.md) | One-way, verified, receipted migration; SQLite stays the default | You touch the store or the migration tool |
+| [0006: local-first work items](adr/0006-local-first-work-items.md) | Work items are local JSON with seven states; trackers are optional connectors and decisions leave signed receipts | You add a tracker connector or a state |
 
 Write a new ADR when a choice constrains future maintainers: copy the
 structure of an existing record (Context, Decision, Consequences, Status) and

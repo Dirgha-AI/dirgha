@@ -23,11 +23,10 @@
   `docs/MAINTAINER-HANDBOOK.md` maps the system, explains how the fail-closed
   policy gate and signed offline-verifiable receipts fit together, indexes the
   ADRs and links the runbooks: `docs/runbooks/cut-a-release.md`,
-  `docs/runbooks/rotate-a-key.md` and `docs/runbooks/on-call.md`. Four new
-  ADRs (`docs/adr/0004`–`0007`): fail-closed WASM policy gate, signed
-  offline-verifiable receipts, local-first work items, and the SQLite →
-  PostgreSQL migration. A new maintainer can cut a release and rotate a key
-  from the handbook alone.
+  `docs/runbooks/rotate-a-key.md` and `docs/runbooks/on-call.md`. Three new
+  ADRs (`docs/adr/0004`–`0006`): fail-closed WASM policy gate, signed
+  offline-verifiable receipts, and local-first work items. A new maintainer
+  can cut a release and rotate a key from the handbook alone.
 
 - **Typed control-plane API contract (`packages/control-plane/src/http/contract.ts`).**
   `extractContract` merges the live router table with per-route declarations

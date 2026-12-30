@@ -1,8 +1,8 @@
-# ADR 0006: Work items are local-first JSON; the workflow state is authoritative
+# ADR 0006: Work items are local-first JSON with seven states
 
 - Status: accepted
 - Date: 31 December 2026
-- Scope: work tracking (`dirgha work`), connectors, the developer workflow
+- Scope: work tracking (`dirgha work`), tracker connectors, PR status sync
 - Related: [docs/work-items.md](../work-items.md), `src/work/`
 
 ## Context
@@ -16,33 +16,48 @@ state are not in the repository.
 ## Decision
 
 1. **The local provider is the default.** `dirgha work` keeps work items in
-   `.dirgha/work/items.json` (plus `cycles.json`, `projects.json`,
-   `views.json` and an append-only `activity.jsonl`). The files are plain JSON
-   so they can be reviewed, diffed and committed.
-2. **Trackers are connectors, not the source of truth.** Linear and GitHub are
-   optional providers over the same `WorkItem` shape. Imported items can be
-   accepted into the plan, and externally closed items can be cancelled, but a
-   connector never marks an item `done` on its own authority.
-3. **States are fixed.** `triage → planned → in_progress → in_review → done`,
-   plus `canceled`; the legacy tracker status `backlog` normalises to `triage`.
-   Every provider maps onto these six states.
-4. **Transitions leave receipts.** A state change is recorded with a signed
-   `dirgha.receipt/v1` (a `work.transition` / `work.review` record in the
-   workflow journal under `.dirgha/workflow/`), and the journal — not the
-   tracker — is authoritative when the two disagree. Transitions carry guards:
-   an acceptance criterion before a plan, a run id before work starts, a PR at
-   an exact head SHA before review, an approving review by a non-maker at that
-   head plus a merge decision before `done`.
-5. **Acceptance criteria live in the item description.** A heading
-   `## Acceptance criteria` with bullets is parsed into the item's acceptance
-   list, so "what done looks like" is part of the work item, not a separate
-   document.
+   `.dirgha/work/items.json`, with `cycles.json`, `projects.json`,
+   `views.json`, an append-only `activity.jsonl` and plan artifacts under
+   `plans/<item>.json`. The files are plain JSON/JSONL so they can be
+   reviewed, diffed and committed.
+2. **Trackers are connectors, not the source of truth.** Linear and GitHub
+   are optional providers over the same `WorkItem` shape. `dirgha work sync`
+   is dry-run by default and writes only with `--apply`: `--pr` maps PR state
+   onto the item's status (draft → `in_progress`, open or approved →
+   `in_review`, changes requested → `in_progress`, merged → `done` by base
+   rule; terminal states `done` and `canceled` are never moved back), and
+   `--issues` pulls GitHub issues keyed by source and issue number, with
+   `--direction two-way` pushing local status, label and comment changes
+   (the remote wins when both changed, and the local edit is reported under
+   `skipped`).
+3. **States are fixed at seven.** `triage`, `backlog`, `planned`,
+   `in_progress`, `in_review`, `done` and `canceled` (`src/work/types.ts`;
+   `WORK_ITEM_STATUSES` in `src/work/local-provider.ts`). Providers map onto
+   these seven; custom per-team state names are not implemented.
+4. **Submit is an explicit, idempotent plan.** `dirgha work submit` builds a
+   deterministic commit / push / open-or-update PR plan with
+   `Fixes <externalId>` and prints it by default; only `--apply` writes the
+   provider status and link. Its status sync never moves a terminal status
+   back and leaves a status a human edited after the last agent sync alone.
+5. **Decisions leave signed receipts.** `dirgha work decide` records a signed
+   `work.decision` decision receipt (the `dirgha.decision-receipt/1` schema)
+   in the workspace evidence ledger, and `dirgha work decisions` lists them.
+   `dirgha work metrics` reads those plus signed `pr.review`,
+   `pr.merge.decision` and `pr.dossier` receipts from the ledger and from
+   `--receipts` paths.
+6. **Acceptance criteria live on the item.** The `acceptance` array is
+   extracted or supplied explicitly and rendered under
+   `## Acceptance criteria` in the item's markdown, so "what done looks like"
+   travels with the work item.
 
 ## Consequences
 
-- An air-gapped checkout can open, plan, claim and close work with no account.
-- Automation (the agent loop, the DAG scheduler, crew workers) consumes the
-  same items and emits the same receipts.
-- A tracker outage never loses state; the journal replays it.
-- Connector authors implement a small mapping onto the six states and cannot
-  bypass the guards.
+- An air-gapped checkout can create, plan, link and close work with no
+  account: the local provider is the native, zero-dependency tracker.
+- Connector authors implement a mapping onto the seven states and the same
+  `WorkItem` shape; `work sync` and `work submit` stay dry-run until
+  `--apply`.
+- A tracker outage never loses state: the local files are the source of
+  truth, and git provides sync and review.
+- Multi-user auth, real-time sync, notifications, attachments and a
+  mobile/desktop UI are out of scope for this layer.
