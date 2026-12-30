@@ -1,4 +1,5 @@
 import hashlib, io, json, os, sqlite3, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -56,6 +57,11 @@ def chunk_files(state_dir):
 def temp_files(state_dir):
     root = Path(state_dir) / "cas"
     return sorted(p for p in root.rglob(".tmp-*")) if root.exists() else []
+
+
+def staging_entries(state_dir):
+    root = Path(state_dir) / "cas" / "staging"
+    return sorted(root.rglob("*")) if root.exists() else []
 
 
 def digest(data):
@@ -135,9 +141,31 @@ def test_chunk_and_object_dedup(state, conn):
 def test_atomic_writes_leave_no_temp_files_and_failed_stream_is_invisible(state, conn):
     with pytest.raises(RuntimeError):
         cas.put_stream(conn, state, FailingStream(b"partial-chunk"[:8]), chunk_size=8)
-    assert count_objects(state) == 0 and chunk_files(state) == [] and not temp_files(state)
+    assert count_objects(state) == 0 and chunk_files(state) == [] and not temp_files(state) and not staging_entries(state)
     assert cas.object_manifest(conn, cas.put_stream(conn, state, io.BytesIO(b"complete"[:8]), chunk_size=8)["sha256"])["byte_length"] == 8
-    assert not temp_files(state)
+    assert not temp_files(state) and not staging_entries(state)
+
+
+def test_concurrent_identical_puts_are_safe(state):
+    data = bytes(range(256)) * 1000
+
+    def worker():
+        connection = db.open_db(state)
+        try:
+            return cas.put_stream(connection, state, io.BytesIO(data))
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: worker(), range(4)))
+    assert {r["sha256"] for r in results} == {digest(data)}
+    connection = db.open_db(state)
+    try:
+        assert b"".join(cas.iter_artifact(connection, state, digest(data))) == data
+        assert connection.execute("SELECT COUNT(*) FROM artifact_objects").fetchone()[0] == 1
+    finally:
+        connection.close()
+    assert not temp_files(state) and not staging_entries(state)
 
 
 def test_truncated_and_mismatched_content_rejected(state, conn, tmp_path):

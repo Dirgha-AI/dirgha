@@ -2,7 +2,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
+import uuid
 from pathlib import Path
 
 from .db import LOCAL_ACTOR, fail, now_ms, write_tx
@@ -75,29 +77,24 @@ def iter_chunks(stream, chunk_size=MAX_CHUNK_BYTES):
         yield data
 
 
-def _put_chunk(state_dir, data):
-    chunk_digest = digest_bytes(data)
+def _existing_chunk_ok(state_dir, chunk_digest, size):
     path = _chunk_path(state_dir, chunk_digest)
     try:
-        if path.is_file() and path.stat().st_size == len(data) and digest_bytes(path.read_bytes()) == chunk_digest:
-            return chunk_digest, False
+        return path.is_file() and path.stat().st_size == size and digest_bytes(path.read_bytes()) == chunk_digest
     except OSError as exc:
         fail("io_error", f"cannot verify existing chunk {chunk_digest}: {exc}", chunk_sha256=chunk_digest)
-    _atomic_write(path, data)
-    return chunk_digest, True
 
 
-def _discard_new_chunks(conn, created):
-    for chunk_digest, path in created:
-        try:
-            referenced = conn.execute("SELECT 1 FROM artifact_chunks WHERE chunk_sha256=? LIMIT 1", (chunk_digest,)).fetchone()
-        except Exception:
-            referenced = True
-        if referenced is None:
-            try:
-                path.unlink()
-            except OSError:
-                pass
+def _stage_chunk(staging, chunk_digest, data):
+    _atomic_write(staging / chunk_digest[7:], data)
+
+
+def _publish_chunk(staged, final):
+    try:
+        final.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(staged, final)
+    except OSError as exc:
+        fail("io_error", f"cannot publish artifact chunk {final}: {exc}")
 
 
 def _object_dict(conn, row):
@@ -136,12 +133,14 @@ def put_stream(conn, state_dir, stream, *, expected_sha256=None, expected_size=N
     for label, value in (("content_type", content_type), ("retention_class", retention_class), ("uploader_did", uploader_did)):
         if not isinstance(value, str) or not value:
             fail("validation_error", f"{label} must be a non-empty string", field=label)
-    whole, total, chunks, created = hashlib.sha256(), 0, [], []
+    staging = Path(state_dir) / "cas" / "staging" / uuid.uuid4().hex
+    whole, total, chunks, publish = hashlib.sha256(), 0, [], []
     try:
         for ordinal, data in enumerate(iter_chunks(stream, chunk_size)):
-            chunk_digest, is_new = _put_chunk(state_dir, data)
-            if is_new:
-                created.append((chunk_digest, _chunk_path(state_dir, chunk_digest)))
+            chunk_digest = digest_bytes(data)
+            if not _existing_chunk_ok(state_dir, chunk_digest, len(data)):
+                _stage_chunk(staging, chunk_digest, data)
+                publish.append((staging / chunk_digest[7:], _chunk_path(state_dir, chunk_digest)))
             whole.update(data)
             total += len(data)
             chunks.append((ordinal, chunk_digest, len(data)))
@@ -151,6 +150,8 @@ def put_stream(conn, state_dir, stream, *, expected_sha256=None, expected_size=N
         content_sha256 = "sha256:" + whole.hexdigest()
         if expected_sha256 is not None and content_sha256 != expected_sha256:
             fail("digest_mismatch", "stream digest does not match expected_sha256", expected_sha256=expected_sha256, actual_sha256=content_sha256)
+        for staged, final in publish:
+            _publish_chunk(staged, final)
         with write_tx(conn):
             existing = conn.execute("SELECT * FROM artifact_objects WHERE sha256=?", (content_sha256,)).fetchone()
             if existing is not None:
@@ -167,9 +168,8 @@ def put_stream(conn, state_dir, stream, *, expected_sha256=None, expected_size=N
                 )
             row = conn.execute("SELECT * FROM artifact_objects WHERE sha256=?", (content_sha256,)).fetchone()
             return _object_dict(conn, row)
-    except BaseException:
-        _discard_new_chunks(conn, created)
-        raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def put_file(conn, state_dir, path, **kwargs):
