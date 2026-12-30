@@ -66,6 +66,7 @@ import type {
   UserRow,
   UserSettingsRow,
   WorkspaceKeyRow,
+  WorkspaceKeyVersionRow,
   SiemConfigRow,
   SiemCheckpointRow,
   SiemDeadLetterRow,
@@ -4411,6 +4412,239 @@ export class Repository {
     }));
   }
 
+  // ── workspace signing key versions ───────────────────────────────────────
+  listWorkspaceKeyVersions(workspaceId: string): WorkspaceKeyVersionRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM workspace_key_versions WHERE workspace_id = ? ORDER BY version ASC")
+      .all(workspaceId) as Row[];
+    return rows.map(toKeyVersion);
+  }
+
+  workspaceKeyVersionById(id: string): WorkspaceKeyVersionRow | undefined {
+    const row = this.db.prepare("SELECT * FROM workspace_key_versions WHERE id = ?").get(id) as Row | undefined;
+    return row ? toKeyVersion(row) : undefined;
+  }
+
+  workspaceKeyVersionByFingerprint(workspaceId: string, fingerprint: string): WorkspaceKeyVersionRow | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM workspace_key_versions WHERE workspace_id = ? AND key_fingerprint = ?")
+      .get(workspaceId, fingerprint) as Row | undefined;
+    return row ? toKeyVersion(row) : undefined;
+  }
+
+  nextWorkspaceKeyVersion(workspaceId: string): number {
+    const row = this.db
+      .prepare("SELECT COALESCE(MAX(version), 0) AS max_version FROM workspace_key_versions WHERE workspace_id = ?")
+      .get(workspaceId) as Row | undefined;
+    return num(row?.max_version) + 1;
+  }
+
+  insertWorkspaceKeyVersion(input: {
+    id: string;
+    workspaceId: string;
+    version: number;
+    publicKeyPem: string;
+    privateKeyCiphertext: string;
+    keyFingerprint: string;
+    algorithm: string;
+    custody: string;
+    status: "active" | "retired" | "revoked";
+    createdAt: string;
+  }): WorkspaceKeyVersionRow {
+    this.db
+      .prepare(
+        `INSERT INTO workspace_key_versions
+           (id, workspace_id, version, public_key_pem, private_key_ciphertext, key_fingerprint, algorithm, custody, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.workspaceId,
+        input.version,
+        input.publicKeyPem,
+        input.privateKeyCiphertext,
+        input.keyFingerprint,
+        input.algorithm,
+        input.custody,
+        input.status,
+        input.createdAt,
+      );
+    return this.workspaceKeyVersionById(input.id) as WorkspaceKeyVersionRow;
+  }
+
+  retireWorkspaceKeyVersion(workspaceId: string, id: string, at: string): boolean {
+    const result = this.db
+      .prepare(
+        "UPDATE workspace_key_versions SET status = 'retired', retired_at = ? WHERE workspace_id = ? AND id = ? AND status = 'active'",
+      )
+      .run(at, workspaceId, id);
+    return Number(result.changes) > 0;
+  }
+
+  revokeWorkspaceKeyVersion(workspaceId: string, id: string, at: string): boolean {
+    const result = this.db
+      .prepare(
+        "UPDATE workspace_key_versions SET status = 'revoked', revoked_at = ? WHERE workspace_id = ? AND id = ? AND status = 'retired'",
+      )
+      .run(at, workspaceId, id);
+    return Number(result.changes) > 0;
+  }
+
+  /**
+   * Re-encrypt every secret sealed under the master key with `rewrap` in one
+   * transaction: workspace signing keys (active pointer and version history),
+   * the SIEM sink HMAC secret, TOTP secrets, OAuth tokens, automation webhook
+   * signing secrets and sealed MCP environment values. Any ciphertext that
+   * does not decrypt under the old key throws and rolls the whole rewrap back,
+   * so the database is never left half-rotated.
+   */
+  rewrapSealedSecrets(rewrap: (ciphertext: string) => string): RewrapSealedSecretsResult {
+    return this.transaction(() => {
+      // One old ciphertext maps to one new ciphertext, so the active pointer
+      // and its version row stay byte-identical after the rewrap.
+      const memo = new Map<string, string>();
+      const rewrapOnce = (ciphertext: string): string => {
+        const cached = memo.get(ciphertext);
+        if (cached !== undefined) return cached;
+        const next = rewrap(ciphertext);
+        memo.set(ciphertext, next);
+        return next;
+      };
+      const byTable: Record<string, number> = {};
+      const count = (table: string, rows: number): void => {
+        if (rows > 0) byTable[table] = rows;
+      };
+
+      let updated = 0;
+      const versions = this.db
+        .prepare("SELECT id, private_key_ciphertext FROM workspace_key_versions")
+        .all() as Row[];
+      const updateVersion = this.db.prepare(
+        "UPDATE workspace_key_versions SET private_key_ciphertext = ? WHERE id = ?",
+      );
+      for (const row of versions) {
+        const next = rewrapOnce(str(row.private_key_ciphertext));
+        if (next !== str(row.private_key_ciphertext)) {
+          updateVersion.run(next, str(row.id));
+          updated += 1;
+        }
+      }
+      count("workspace_key_versions", updated);
+
+      updated = 0;
+      const keys = this.db.prepare("SELECT workspace_id, private_key_ciphertext FROM workspace_keys").all() as Row[];
+      const updateKey = this.db.prepare(
+        "UPDATE workspace_keys SET private_key_ciphertext = ? WHERE workspace_id = ?",
+      );
+      for (const row of keys) {
+        const next = rewrapOnce(str(row.private_key_ciphertext));
+        if (next !== str(row.private_key_ciphertext)) {
+          updateKey.run(next, str(row.workspace_id));
+          updated += 1;
+        }
+      }
+      count("workspace_keys", updated);
+
+      updated = 0;
+      const siemConfigs = this.db
+        .prepare("SELECT workspace_id, secret_ciphertext FROM siem_configs WHERE secret_ciphertext IS NOT NULL")
+        .all() as Row[];
+      const updateSiem = this.db.prepare("UPDATE siem_configs SET secret_ciphertext = ? WHERE workspace_id = ?");
+      for (const row of siemConfigs) {
+        const current = str(row.secret_ciphertext);
+        const next = rewrapOnce(current);
+        if (next !== current) {
+          updateSiem.run(next, str(row.workspace_id));
+          updated += 1;
+        }
+      }
+      count("siem_configs", updated);
+
+      updated = 0;
+      const mfaRows = this.db.prepare("SELECT user_id, secret_encrypted FROM user_mfa").all() as Row[];
+      const updateMfa = this.db.prepare("UPDATE user_mfa SET secret_encrypted = ? WHERE user_id = ?");
+      for (const row of mfaRows) {
+        const current = str(row.secret_encrypted);
+        const next = rewrapOnce(current);
+        if (next !== current) {
+          updateMfa.run(next, str(row.user_id));
+          updated += 1;
+        }
+      }
+      count("user_mfa", updated);
+
+      updated = 0;
+      const oauthRows = this.db
+        .prepare("SELECT user_id, provider, token_ciphertext FROM oauth_tokens")
+        .all() as Row[];
+      const updateOauth = this.db.prepare(
+        "UPDATE oauth_tokens SET token_ciphertext = ? WHERE user_id = ? AND provider = ?",
+      );
+      for (const row of oauthRows) {
+        const current = str(row.token_ciphertext);
+        const next = rewrapOnce(current);
+        if (next !== current) {
+          updateOauth.run(next, str(row.user_id), str(row.provider));
+          updated += 1;
+        }
+      }
+      count("oauth_tokens", updated);
+
+      updated = 0;
+      const triggerRows = this.db
+        .prepare("SELECT id, signing_secret_ciphertext FROM automation_event_triggers")
+        .all() as Row[];
+      const updateTrigger = this.db.prepare(
+        "UPDATE automation_event_triggers SET signing_secret_ciphertext = ? WHERE id = ?",
+      );
+      for (const row of triggerRows) {
+        const current = str(row.signing_secret_ciphertext);
+        const next = rewrapOnce(current);
+        if (next !== current) {
+          updateTrigger.run(next, str(row.id));
+          updated += 1;
+        }
+      }
+      count("automation_event_triggers", updated);
+
+      updated = 0;
+      const mcpRows = this.db
+        .prepare("SELECT id, env_sealed FROM mcp_servers WHERE env_sealed IS NOT NULL")
+        .all() as Row[];
+      const updateMcp = this.db.prepare("UPDATE mcp_servers SET env_sealed = ? WHERE id = ?");
+      for (const row of mcpRows) {
+        const raw = str(row.env_sealed);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          throw new Error(`mcp_servers.env_sealed for ${str(row.id)} is not valid JSON; refusing to rotate`);
+        }
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+          throw new Error(`mcp_servers.env_sealed for ${str(row.id)} is not a JSON object; refusing to rotate`);
+        }
+        let changed = false;
+        const nextSealed: Record<string, string> = {};
+        for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof value !== "string") {
+            throw new Error(`mcp_servers.env_sealed for ${str(row.id)} has a non-string value; refusing to rotate`);
+          }
+          const next = rewrapOnce(value);
+          if (next !== value) changed = true;
+          nextSealed[key] = next;
+        }
+        if (changed) {
+          updateMcp.run(JSON.stringify(nextSealed), str(row.id));
+          updated += 1;
+        }
+      }
+      count("mcp_servers", updated);
+
+      const total = Object.values(byTable).reduce((sum, value) => sum + value, 0);
+      return { total, byTable };
+    });
+  }
+
   // ── SIEM export ──────────────────────────────────────────────────────────
   siemConfig(workspaceId: string): SiemConfigRow | undefined {
     const row = this.db.prepare("SELECT * FROM siem_configs WHERE workspace_id = ?").get(workspaceId) as
@@ -4807,6 +5041,13 @@ export class Repository {
 
 }
 
+export interface RewrapSealedSecretsResult {
+  /** Total rows re-encrypted across every sealed-secret table. */
+  total: number;
+  /** Rows re-encrypted per table; tables with nothing to rewrap are omitted. */
+  byTable: Record<string, number>;
+}
+
 const SIEM_DEAD_LETTER_CAP = 500;
 
 export type WorkspacePurgeTable = "traces" | "evidence_bundles" | "run_records" | "scans" | "desktop_evidence";
@@ -4823,6 +5064,23 @@ const WORKSPACE_PURGE_TABLES: ReadonlySet<string> = new Set<WorkspacePurgeTable>
 function assertPurgeTable(table: WorkspacePurgeTable): WorkspacePurgeTable {
   if (!WORKSPACE_PURGE_TABLES.has(table)) throw new Error(`unsupported purge table: ${String(table)}`);
   return table;
+}
+
+function toKeyVersion(row: Row): WorkspaceKeyVersionRow {
+  return {
+    id: str(row.id),
+    workspaceId: str(row.workspace_id),
+    version: num(row.version),
+    publicKeyPem: str(row.public_key_pem),
+    privateKeyCiphertext: str(row.private_key_ciphertext),
+    keyFingerprint: str(row.key_fingerprint),
+    algorithm: str(row.algorithm),
+    custody: str(row.custody),
+    status: str(row.status) as WorkspaceKeyVersionRow["status"],
+    createdAt: str(row.created_at),
+    retiredAt: nullableStr(row.retired_at),
+    revokedAt: nullableStr(row.revoked_at),
+  };
 }
 
 function toSiemConfig(row: Row): SiemConfigRow {
