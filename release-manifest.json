@@ -9,7 +9,7 @@
       "displayName": "Dirgha",
       "repoAlias": "dirgha",
       "status": "built-in",
-      "version": "2.2.9",
+      "version": "2.2.10",
       "license": "Apache-2.0"
     },
     {
@@ -17,7 +17,7 @@
       "displayName": "Dirgha Avatars",
       "repoAlias": "dirgha",
       "status": "built-in",
-      "version": "2.2.9",
+      "version": "2.2.10",
       "license": "Apache-2.0"
     },
     {
@@ -41,7 +41,7 @@
       "displayName": "Dirgha Receipts",
       "repoAlias": "dirgha",
       "status": "built-in",
-      "version": "2.2.9",
+      "version": "2.2.10",
       "license": "Apache-2.0"
     },
     {
@@ -49,7 +49,7 @@
       "displayName": "Dirgha Jobs",
       "repoAlias": "dirgha",
       "status": "built-in",
-      "version": "2.2.9",
+      "version": "2.2.10",
       "license": "Apache-2.0"
     },
     {

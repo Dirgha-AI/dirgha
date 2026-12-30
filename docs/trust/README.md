@@ -2,7 +2,7 @@
 
 <!-- evidence: scripts/__tests__/release-truth.test.mjs -->
 
-**Release pointer:** `CHANGELOG.md` 2.2.9 (2026-12-27).
+**Release pointer:** `CHANGELOG.md` 2.2.10 (2026-12-30).
 
 This page is the entry point for a security reviewer. Every document below is
 part of the public repository at the release named above; nothing here is a

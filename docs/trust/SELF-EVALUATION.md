@@ -2,7 +2,7 @@
 
 <!-- evidence: scripts/__tests__/trust-artifacts.test.mjs -->
 
-**Release pointer:** `CHANGELOG.md` 2.2.9 (2026-12-27).
+**Release pointer:** `CHANGELOG.md` 2.2.10 (2026-12-30).
 
 **Status:** self-assessment. Not an audit, not a certification, not an opinion from a third
 party. Prepared from repository artefacts on **2026-12-26**, re-verified at each release, and
@@ -133,7 +133,7 @@ Three deeper documents carry the detail this report summarises:
 | Control | State | Artefact | Limit |
 |---|---|---|---|
 | Backup and restore drill | Implemented | [`docs/operations/BACKUP-RESTORE-DRILL.md`](../operations/BACKUP-RESTORE-DRILL.md), `npm run backup:drill` | Drilled against the reference deployment, not every operator's |
-| Documented recovery objective | Measured (single host) | [`docs/operations/RTO-RPO-DRILL.md`](../operations/RTO-RPO-DRILL.md), [`docs/operations/BACKUP-RESTORE-DRILL.md`](../operations/BACKUP-RESTORE-DRILL.md) | RPO = backup interval (up to 24 h); single-host kill/restore drill measured a median 1,166 ms RTO on a 203.7 MB database (5 runs, 2026-12-27); same-host measurement, not a production RTO and no contractual SLA exists |
+| Documented recovery objective | Measured (single host) | [`docs/operations/RTO-RPO-DRILL.md`](../operations/RTO-RPO-DRILL.md), [`docs/operations/BACKUP-RESTORE-DRILL.md`](../operations/BACKUP-RESTORE-DRILL.md) | RPO = backup interval (up to 24 h); single-host kill/restore drill measured a median 1,166 ms RTO on a 203.7 MB database (5 runs, 2026-12-30); same-host measurement, not a production RTO and no contractual SLA exists |
 | Multi-region failover | Not implemented | — | Single-region reference deployment |
 | Availability SLO in a contract | Not implemented | — | The SLO endpoint reports; nothing is promised contractually |
 
