@@ -448,7 +448,7 @@
   local-runtime sentences. Tests: `desktop/src/rpc/browserRuntime.test.ts`,
   `desktop/src/app/errorText.test.ts`.
 
-- **Interactive CLI TUI paints only changed lines and never full-clears
+- **Interactive CLI TUI paints only changed lines and stops full-clearing
   mid-stream (double-layer / flicker regression).** During fast output Ink
   repainted the whole live block with erase-lines plus a full redraw on every
   frame, and any frame taller than the terminal fell into Ink's
@@ -456,11 +456,10 @@
   of the accumulated transcript), which terminals that drop synchronized
   output painted as stale lines over new ones. The TUI render now enables
   Ink's incremental diff renderer with a ~16 ms frame budget, the live
-  streaming chunk is capped to what fits inside the terminal (splitting the
-  overflow into committed history in a loop, including on `text_end`), the
-  alternate screen buffer is the default for the Ink TUI, the resize debounce
-  and static replay are unchanged, and the final throttled frame is flushed
-  before the terminal is restored. Tests:
+  streaming chunk is capped by characters and by rendered rows
+  (`splitLiveText()`), splitting overflow into committed history including
+  on `text_end`, and the alternate screen buffer is the default for the Ink
+  TUI (`alternateBuffer: false` keeps primary-screen scrollback). Tests:
   `src/__tests__/ink-frame-diff.test.ts` (fail on the old renderer, pass on
   the new one).
 

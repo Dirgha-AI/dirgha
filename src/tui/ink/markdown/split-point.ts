@@ -39,6 +39,83 @@ export function liveChunkLimit(
   );
 }
 
+/**
+ * Maximum lines of live (uncommitted) streaming text that fit inside the
+ * terminal above the fixed chrome (input box, spinner, status bar, dividers).
+ * A character budget alone does not bound the frame height: logs and code
+ * are newline-dense and can render far taller than their character count.
+ */
+export function liveRowLimit(rows = process.stdout.rows ?? 24): number {
+  return Math.max(2, rows - 12);
+}
+
+/** Number of display lines in `text` (newline count + 1). */
+export function countLines(text: string): number {
+  let n = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) n++;
+  }
+  return n;
+}
+
+/**
+ * Index at which the text must be cut so the trailing piece has at most
+ * `maxLines` lines. Returns 0 when the text already fits.
+ */
+export function cutForLineLimit(text: string, maxLines: number): number {
+  const lines = text.split("\n");
+  if (lines.length <= maxLines) return 0;
+  let idx = 0;
+  const drop = lines.length - maxLines;
+  for (let i = 0; i < drop; i++) idx += lines[i]!.length + 1;
+  return idx;
+}
+
+export interface LiveTextSplit {
+  /** Older chunks to commit into <Static> history, in order. */
+  committed: string[];
+  /** Trailing chunk that stays live (fits within both limits). */
+  pending: string;
+}
+
+/**
+ * Split live streaming text into committed history plus a trailing chunk
+ * that fits the terminal — bounding both characters (`charLimit`) and rows
+ * (`maxLines`) so Ink never renders a frame taller than the viewport.
+ * Always makes progress (a forced cut when no safe boundary exists).
+ */
+export function splitLiveText(
+  content: string,
+  charLimit: number = liveChunkLimit(),
+  maxLines: number = liveRowLimit(),
+): LiveTextSplit {
+  const committed: string[] = [];
+  let pending = content;
+  let guard = 0;
+  while (
+    (pending.length > charLimit || countLines(pending) > maxLines) &&
+    guard++ < 500
+  ) {
+    let cut = 0;
+    if (pending.length > charLimit) {
+      cut = Math.min(charLimit, pending.length);
+      const safe = findLastSafeSplitPoint(pending, charLimit);
+      if (safe > 0 && safe < pending.length) cut = safe;
+    }
+    if (countLines(pending) > maxLines) {
+      const lineCut = cutForLineLimit(pending, maxLines);
+      if (lineCut > cut) cut = lineCut;
+    }
+    if (cut <= 0 || cut >= pending.length) {
+      cut = Math.min(Math.max(1, charLimit), pending.length - 1);
+    }
+    const head = pending.slice(0, cut).trimEnd();
+    pending = pending.slice(cut);
+    if (head.length > 0) committed.push(head);
+  }
+  return { committed, pending };
+}
+
 export function findLastSafeSplitPoint(
   content: string,
   limit: number = MAX_LIVE_CHUNK_CHARS,

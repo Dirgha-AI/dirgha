@@ -14,10 +14,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentEvent, UsageTotal } from "../../kernel/types.js";
 import type { EventStream } from "../../kernel/event-stream.js";
 import type { ToolStatus } from "./components/ToolBox.js";
-import {
-  findLastSafeSplitPoint,
-  liveChunkLimit,
-} from "./markdown/split-point.js";
+import { splitLiveText } from "./markdown/split-point.js";
 import { minFlushMs } from "./is-small-terminal.js";
 
 export type TranscriptItem =
@@ -225,26 +222,22 @@ export function useEventProjection(
     /**
      * Project accumulated streaming text into the live item, splitting off
      * everything beyond the viewport-sized cap into committed (<Static>)
-     * history. Loops so a burst larger than the cap never leaves more than
-     * one viewport's worth of text in the live (diff-rendered) frame — Ink
-     * clears the whole screen whenever a frame is taller than the terminal.
+     * history. `splitLiveText` bounds both characters and rows so a burst
+     * larger than the terminal never leaves more than one viewport's worth
+     * of text in the live (diff-rendered) frame — Ink clears the whole
+     * screen whenever a frame is taller than the terminal.
      */
     function pushLiveText(id: string, content: string): void {
       let pending = content;
-      const limit = liveChunkLimit();
-      if (pending.length > limit && opts.onCommitSplit) {
-        while (pending.length > limit) {
-          const splitAt = findLastSafeSplitPoint(pending, limit);
-          if (splitAt <= 0 || splitAt >= pending.length) break;
-          const committed = pending.slice(0, splitAt).trimEnd();
-          pending = pending.slice(splitAt);
-          if (committed.length > 0) {
-            opts.onCommitSplit({
-              kind: "text",
-              id: randomUUID(),
-              content: committed,
-            });
-          }
+      if (opts.onCommitSplit) {
+        const split = splitLiveText(content);
+        pending = split.pending;
+        for (const chunk of split.committed) {
+          opts.onCommitSplit({
+            kind: "text",
+            id: randomUUID(),
+            content: chunk,
+          });
         }
       }
       pendingTextRef.current = { id, content: pending };

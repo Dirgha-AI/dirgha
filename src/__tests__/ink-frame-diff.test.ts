@@ -28,9 +28,13 @@ import { createToolRegistry, builtInTools } from "../tools/index.js";
 import { createSessionStore } from "../context/session.js";
 import { SlashRegistry } from "../cli/slash.js";
 import {
+  countLines,
   findLastSafeSplitPoint,
   liveChunkLimit,
+  liveRowLimit,
+  splitLiveText,
 } from "../tui/ink/markdown/split-point.js";
+import { useEventProjection } from "../tui/ink/use-event-projection.js";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -221,4 +225,92 @@ describe("live text chunking", () => {
     expect(split).toBeGreaterThan(0);
     expect(split % 1).toBe(0);
   });
+
+  test("a fenced code block still splits down to the viewport cap", () => {
+    const body = Array.from({ length: 400 }, (_, i) => `const value_${i} = ${i};`).join("\n");
+    const content = `\`\`\`ts\n${body}\n\`\`\``;
+    const split = splitLiveText(content, 300, 10);
+    expect(split.committed.length).toBeGreaterThan(0);
+    expect(split.pending.length).toBeLessThanOrEqual(300);
+    expect(countLines(split.pending)).toBeLessThanOrEqual(10);
+    const strip = (s: string) => s.replace(/\s+/g, "");
+    expect((split.committed.join("") + split.pending).replace(/\s+/g, "")).toBe(
+      strip(content),
+    );
+  });
+
+  test("newline-dense output is bounded by rows, not just characters", () => {
+    const content = Array.from({ length: 300 }, () => "x").join("\n");
+    const split = splitLiveText(content, 5000, 10);
+    expect(split.committed.length).toBeGreaterThan(0);
+    expect(countLines(split.pending)).toBeLessThanOrEqual(10);
+    expect(liveRowLimit(30)).toBeLessThan(liveRowLimit(60));
+  });
+
+  test("every character survives the split exactly once, in order", () => {
+    const content = Array.from(
+      { length: 120 },
+      (_, i) => `line ${i} ${"z".repeat(40)}`,
+    ).join("\n\n");
+    const split = splitLiveText(content, 400, 8);
+    expect(split.committed.length).toBeGreaterThan(0);
+    expect(split.pending.length).toBeLessThanOrEqual(400);
+    expect(countLines(split.pending)).toBeLessThanOrEqual(8);
+    const squash = (s: string) => s.replace(/\s+/g, "");
+    expect(squash(split.committed.join("") + split.pending)).toBe(squash(content));
+  });
+});
+
+describe("projection keeps every token across splits", () => {
+  test("streamed tokens are split into committed history without loss", async () => {
+    const events = createEventStream();
+    const committed: string[] = [];
+    let liveText = "";
+
+    function Probe(): React.JSX.Element {
+      const projection = useEventProjection(events, {
+        onCommitSplit: (item) => {
+          if (item.kind === "text") committed.push(item.content);
+        },
+      });
+      liveText = projection.liveItems
+        .filter((it): it is Extract<typeof it, { kind: "text" }> => it.kind === "text")
+        .map((it) => it.content)
+        .join("");
+      return React.createElement(Text, null, liveText || " ");
+    }
+
+    const stdout = new CaptureStream();
+    const stdin = new FakeStdin();
+    const ink = render(React.createElement(Probe), {
+      ...INK_RENDER_OPTIONS,
+      stdout: stdout as unknown as NodeJS.WriteStream,
+      stderr: stdout as unknown as NodeJS.WriteStream,
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      patchConsole: false,
+      interactive: true,
+    });
+
+    const tokens: string[] = [];
+    events.emit({ type: "agent_start", sessionId: "split", model: "x" });
+    events.emit({ type: "turn_start", turnId: "t0", turnIndex: 0 });
+    events.emit({ type: "text_start" });
+    for (let i = 0; i < 600; i++) {
+      const delta = i % 20 === 19 ? ` tok${i}\n` : ` tok${i}`;
+      tokens.push(delta);
+      events.emit({ type: "text_delta", delta });
+    }
+    events.emit({ type: "text_end" });
+    await sleep(400);
+
+    expect(committed.length).toBeGreaterThan(0);
+    const squash = (s: string) => s.replace(/\s+/g, "");
+    expect(squash(committed.join("") + liveText)).toBe(squash(tokens.join("")));
+    expect(liveText).not.toContain("tok0 ");
+    expect(countLines(liveText)).toBeLessThanOrEqual(liveRowLimit() + 1);
+
+    ink.unmount();
+    events.close();
+    await sleep(40);
+  }, 20_000);
 });

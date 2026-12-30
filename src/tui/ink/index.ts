@@ -228,13 +228,6 @@ export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
   try {
     await instance.waitUntilExit();
   } finally {
-    // Flush any throttled frame still pending so the terminal is left
-    // showing the complete final state, never a truncated mid-stream frame.
-    try {
-      await instance.waitUntilRenderFlush?.();
-    } catch {
-      /* best-effort */
-    }
     events.close();
     // Remove the exit listener — normal teardown through waitUntilExit
     // handles cleanup here; we don't need the safety-net to fire too.
