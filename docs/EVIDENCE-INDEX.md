@@ -6,8 +6,8 @@ after moving a doc or adding a test.
 
 - Docs indexed: 185
 - Test files scanned: 1371
-- Docs with at least one test: 184
-- Orphans (no test found): 1 (budget 0)
+- Docs with at least one test: 185
+- Orphans (no test found): 0 (budget 0)
 - Excluded records: 70
 - Broken evidence pointers: 0
 
@@ -115,7 +115,7 @@ after moving a doc or adding a test.
 | `docs/gateway/SECURITY-REVIEW.md` | `src/gateway/__tests__/injection-corpus.test.ts`<br>`src/pr/__tests__/security-review.test.ts` |
 | `docs/gateway/VERIFICATION.md` | `desktop/src/features/marketplace/receiptVerification.test.ts`<br>`desktop/src/features/settings/ConnectionVerification.test.tsx` |
 | `docs/git-ide-bridge.md` | `src/gateway/__tests__/auth.test.ts` |
-| `docs/github-action.md` | **orphan** |
+| `docs/github-action.md` | `scripts/__tests__/issue-to-pr-action.test.mjs` |
 | `docs/gpu-cloud-market.md` | `src/gpu/__tests__/gpu-router.test.ts` |
 | `docs/gpu-routing.md` | `src/jobs/__tests__/gpu-adapter.test.ts` |
 | `docs/host-exec.md` | `src/tools/__tests__/host-exec.test.ts` |
@@ -201,7 +201,7 @@ after moving a doc or adding a test.
 
 ## Orphans (feature doc without a test)
 
-- `docs/github-action.md`
+None.
 
 ## Excluded records
 

@@ -57,3 +57,5 @@ an explicit admin decision.
 ## Tests
 
 `node --test scripts/__tests__/issue-to-pr-action.test.mjs`
+
+<!-- evidence: scripts/__tests__/issue-to-pr-action.test.mjs -->
