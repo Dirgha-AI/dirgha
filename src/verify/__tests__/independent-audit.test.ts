@@ -266,6 +266,20 @@ describe("witness and authority guards", () => {
     expect(issues.map((issue) => issue.code)).toContain("authority_in_changeset");
   });
 
+  it("rejects a line-numbered authority inside the change set", () => {
+    const report = validReport();
+    report.findings[0]!.authority = "src/config.ts:42";
+    const issues = validateAuditReport(report, { request: REQUEST, changeSet: ["src/config.ts"] });
+    expect(issues.map((issue) => issue.code)).toContain("authority_in_changeset");
+  });
+
+  it("rejects a finding without a valid severity", () => {
+    const report = validReport();
+    report.findings[0]!.severity = "P9" as never;
+    const issues = validateAuditReport(report, { request: REQUEST, changeSet: ["src/config.ts"] });
+    expect(issues.map((issue) => issue.code)).toContain("invalid_severity");
+  });
+
   it("accepts a git-show authority outside the change set", () => {
     const report = validReport();
     report.findings[0]!.authority = "git show main:docs/architecture.md";

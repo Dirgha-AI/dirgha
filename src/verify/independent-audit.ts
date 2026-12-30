@@ -166,6 +166,20 @@ function gitShowTargetPath(authority: string): string | null {
   return match ? normalisePath(match[1]!) : null;
 }
 
+/** Normalised path an authority citation points at (strips `:line` / `:line:col`). */
+function authorityPath(authority: string): string {
+  const fromGitShow = gitShowTargetPath(authority);
+  const raw = fromGitShow ?? normalisePath(authority);
+  return raw.replace(/:\d+(?::\d+)?$/, "");
+}
+
+function authorityInsideChangeSet(authority: string, changeSet: Set<string>): boolean {
+  const candidate = authorityPath(authority);
+  if (changeSet.has(candidate)) return true;
+  // Absolute or prefixed citations still point at the changed file.
+  return [...changeSet].some((path) => candidate.endsWith(`/${path}`));
+}
+
 /** Mechanical report validation: verbatim quotes and authority outside the change set. */
 export function validateAuditReport(
   submission: AuditSubmission,
@@ -190,6 +204,12 @@ export function validateAuditReport(
     if (typeof finding?.title !== "string" || finding.title.trim().length === 0) {
       issues.push({ code: "missing_title", message: `finding ${index}: title is required` });
     }
+    if (!["P0", "P1", "P2"].includes(finding?.severity ?? "")) {
+      issues.push({
+        code: "invalid_severity",
+        message: `finding ${index}: severity must be P0|P1|P2`,
+      });
+    }
     if (typeof finding?.quote !== "string" || finding.quote.trim().length === 0) {
       issues.push({ code: "missing_quote", message: `finding ${index}: quote is required` });
     } else if (!opts.request.includes(finding.quote)) {
@@ -200,8 +220,7 @@ export function validateAuditReport(
     }
     if (typeof finding?.authority === "string" && finding.authority.length > 0) {
       const authority = finding.authority.trim();
-      const targetPath = gitShowTargetPath(authority);
-      if (targetPath !== null ? changeSet.has(targetPath) : changeSet.has(normalisePath(authority))) {
+      if (authorityInsideChangeSet(authority, changeSet)) {
         issues.push({
           code: "authority_in_changeset",
           message: `finding ${index}: authority ${finding.authority} is inside the change set`,
@@ -229,6 +248,14 @@ export function validateAuditReport(
 async function digestDirectory(cwd: string): Promise<string> {
   const parts: string[] = [];
   const skip = new Set([".git", "node_modules", ".dirgha"]);
+  for (const marker of [".git/HEAD", ".git/index"]) {
+    try {
+      const info = await stat(join(cwd, marker));
+      parts.push(`${marker}:${info.size}:${Math.floor(info.mtimeMs)}`);
+    } catch {
+      parts.push(`${marker}:missing`);
+    }
+  }
   const walk = async (dir: string): Promise<void> => {
     let entries;
     try {
@@ -397,7 +424,7 @@ export async function runIndependentAudit(
   const changeSet = opts.changeSet ?? [];
   const sessionId = opts.sessionId ?? id;
 
-  const beforeDigest = await workspaceDigest(opts.cwd).catch(() => "");
+  const beforeDigest = await workspaceDigest(opts.cwd);
 
   const captured: { submission: AuditSubmission | null } = { submission: null };
   const registry = new ToolRegistry();
@@ -474,7 +501,7 @@ export async function runIndependentAudit(
     });
   }
 
-  let afterDigest = await workspaceDigest(opts.cwd).catch(() => "");
+  let afterDigest = await workspaceDigest(opts.cwd);
   const submission = captured.submission as AuditSubmission | null;
   if (beforeDigest && afterDigest && beforeDigest !== afterDigest) {
     error = "AUDIT_MUTATION";
@@ -518,7 +545,10 @@ export async function runIndependentAudit(
         tier = "none";
       }
     }
-    if (typeof witness.expectedExitCode !== "number" && typeof witness.expectedOutput !== "string") {
+    if (
+      typeof witness.expectedExitCode !== "number" &&
+      (typeof witness.expectedOutput !== "string" || witness.expectedOutput.length === 0)
+    ) {
       matched = false;
     }
     witnesses.push({
@@ -533,8 +563,8 @@ export async function runIndependentAudit(
     });
   }
 
-  const postWitnessDigest = await workspaceDigest(opts.cwd).catch(() => "");
-  if (beforeDigest && postWitnessDigest && beforeDigest !== postWitnessDigest) {
+  const postWitnessDigest = await workspaceDigest(opts.cwd);
+  if (beforeDigest !== postWitnessDigest) {
     afterDigest = postWitnessDigest;
     error = "AUDIT_MUTATION";
   }
