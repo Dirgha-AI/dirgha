@@ -13,7 +13,7 @@ import { isRecord, optionalString } from "../http/context.ts";
 import { ApiError, badRequest } from "../http/errors.ts";
 import { requireCsrf, requireIdentity, requireWorkspaceRole } from "../http/guards.ts";
 import type { Router } from "../http/router.ts";
-import { getOrCreateKey, loadPrivateKey } from "../policies/keys.ts";
+import { getOrCreateKey, listWorkspaceKeyVersions, loadPrivateKey } from "../policies/keys.ts";
 import { isReceiptKind, payloadSha256, RECEIPT_ALGORITHM, RECEIPT_SCHEMA } from "./canonical.ts";
 import { appendReceipt, ReceiptEventConflictError, verifyReceiptLedger } from "./ledger.ts";
 
@@ -88,6 +88,7 @@ export function registerReceiptRoutes(router: Router, _ctx: AppContext): void {
     requireWorkspaceRole(ctx, identity, workspaceId, "viewer");
     const key = ctx.repo.workspaceKey(workspaceId);
     if (!key) throw new ApiError(400, "receipt_key_required", "No signing key is stored for this workspace");
+    listWorkspaceKeyVersions(ctx.repo, workspaceId, ctx.config);
     const result = verifyReceiptLedger(ctx.repo, {
       workspaceId, rootDagId, keyId: key.keyFingerprint, publicKeyPem: key.publicKeyPem,
       includeReceipts: ctx.query.include === "receipts",
