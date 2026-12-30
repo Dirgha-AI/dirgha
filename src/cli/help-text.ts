@@ -75,6 +75,7 @@ Work:
   computer [--json]                   Opt-in computer-use bridge (needs native host)
   pr <open|review|ship|...>           Stacked pull requests and guided diff review
   work <create|list|update|...>       Native local-first work items for the issue -> PR loop
+  db migrate sqlite→postgres          SQLite store to PostgreSQL: dry-run diff, verification, receipt
   merge check --pr <number> [options] Deterministic merge gate for agent-authored PRs
   loop <plan|tick|start|stop|...>     Autonomous Build -> Test -> Auto-Merge pipeline
   audit-codebase [options]            Read-only audit sub-agent per top-level directory

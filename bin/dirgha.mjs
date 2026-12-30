@@ -1090,8 +1090,12 @@ async function main() {
   // workstation inspection.
   const canonicalComputerCommand = cmd === "computer" && isSavvyComputerCommand(args);
 
+  // `dirgha db migrate ...` is the TypeScript store-migration surface; the
+  // bare `db` verb (plan|check) stays a native-host verb.
+  const canonicalDbCommand = cmd === "db" && args[1] === "migrate";
+
   // Route v2.0 Sovereign Kernel & Physical AI verbs directly to `dirgha-native-host`
-  if (cmd && V2_KERNEL_VERBS.has(cmd) && !canonicalEvidenceCommand && !canonicalComputerCommand) {
+  if (cmd && V2_KERNEL_VERBS.has(cmd) && !canonicalEvidenceCommand && !canonicalComputerCommand && !canonicalDbCommand) {
     const nativeBin = resolveNativeBinary();
     if (nativeBin) {
       const { spawnSync } = await loadChildProcess();

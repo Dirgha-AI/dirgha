@@ -14,6 +14,19 @@
 ## [Unreleased]
 
 ### Added
+- **SQLite → PostgreSQL store migration (`dirgha db migrate sqlite→postgres`).**
+  Dry-run by default: reads the SQLite schema and rows (`src/db/sqlite-schema.ts`),
+  translates them to PostgreSQL DDL (`src/db/postgres-plan.ts` — type affinity
+  mapping, identity primary keys, foreign keys, indexes, dependency order) and
+  diffs against the target (`information_schema`). `--apply` creates the
+  schema, copies every row and resets identity sequences in one transaction
+  through the `psql` CLI, then verifies every table, foreign key, row count and
+  row content digest. Every run emits a signed `dirgha.receipt/v1` of kind
+  `db.migration` (registered in the receipt kind registry). New tests:
+  `src/db/__tests__/migrate.test.ts` (DDL, dry run, round-trip, missing-row
+  failure, receipt) and `src/cli/subcommands/__tests__/db-migrate.test.ts`.
+  Docs: `docs/DB-MIGRATION.md`.
+
 - **Typed control-plane API contract (`packages/control-plane/src/http/contract.ts`).**
   `extractContract` merges the live router table with per-route declarations
   (auth mode, request/response fields, error codes, effects); undeclared routes
