@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HostDeniedError, HostUnreachableError } from "../host-client.js";
-import { InstaboxHostClient, leaseBoundCommand, type InstaboxExec } from "../instabox-host.js";
+import { HostMeasurementError, InstaboxHostClient, leaseBoundCommand, type InstaboxExec } from "../instabox-host.js";
 import { DagPlane, type DagExec } from "../dag-plane.js";
 import { dispatchHostTask, prepareFleetDag } from "../runner.js";
 import { mkdtempSync } from "node:fs";
@@ -119,6 +119,13 @@ describe("instabox host transport", () => {
     expect(released[0][released[0].length - 1]).toBe("failed");
   });
 
+  it("refuses a forged grant whose host is not on the allowlist", async () => {
+    const client = new InstaboxHostClient({ hosts: ["box-a"], exec: async () => ({ code: 0, stdout: "ok", stderr: "" }) });
+    await expect(
+      client.dispatch({ hostId: "box-evil", ruleId: "x", manifestPath: "" }, "echo hi"),
+    ).rejects.toBeInstanceOf(HostDeniedError);
+  });
+
   it("measures the remote disk free bytes for the preflight", async () => {
     const exec: InstaboxExec = async () => ({ code: 0, stdout: "17179869184\n", stderr: "" });
     const client = new InstaboxHostClient({ hosts: ["box-a"], exec });
@@ -128,7 +135,7 @@ describe("instabox host transport", () => {
   it("fails the measurement when df itself fails instead of returning zero bytes", async () => {
     const exec: InstaboxExec = async () => ({ code: 1, stdout: "", stderr: "df: /data: No such file or directory" });
     const client = new InstaboxHostClient({ hosts: ["box-a"], exec });
-    await expect(client.measureFreeBytes("box-a")).rejects.toBeInstanceOf(HostUnreachableError);
+    await expect(client.measureFreeBytes("box-a")).rejects.toBeInstanceOf(HostMeasurementError);
   });
 
   it("keeps launching when one host box is stopped: that worker goes lost without a claim", async () => {
@@ -137,6 +144,7 @@ describe("instabox host transport", () => {
       if (command.startsWith("db init")) return ok({ schema_version: 6, applied: [] });
       if (command.startsWith("host preflight")) return ok({ preflight_id: "pf-1", participating: true, free_bytes: 16 * 1024 ** 3 });
       if (command.startsWith("node add")) return ok({ node: { id: "x" }, spec_sha256: "sha256:" + "1".repeat(64) });
+      if (command.startsWith("node fail")) return ok({ node_id: "x", state: "failed", reason: "host_unreachable" });
       if (command.startsWith("claim")) return fail("unexpected_claim", "a lost box must not be claimed");
       return fail("unknown_command", command);
     };
