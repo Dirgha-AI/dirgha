@@ -277,22 +277,27 @@
   — webhook through a pinned `lookup` on `http`/`https` request, syslog TCP/TLS
   through a pinned socket `lookup`, UDP to the validated address over the
   matching `udp4`/`udp6` family — so a DNS answer that changes between the
-  check and the connect cannot rebind to loopback/metadata; TLS keeps SNI and
-  certificate verification on the hostname (and omits SNI for IP literals,
-  clearing Node's DEP0123 warning). Syslog hosts are normalized on save
-  (`[::1]` → `::1`). Redaction adds `accessKeyId`/`signingKey`/`encryptionKey`/
+  check and the connect cannot rebind to loopback/metadata; a delivery with no
+  validated address list is refused instead of falling back to an OS lookup.
+  TLS keeps SNI and certificate verification on the hostname (and omits SNI
+  for IP literals, clearing Node's DEP0123 warning). Syslog hosts are
+  normalized on save and on read (`[::1]` → `::1`). Redaction adds
+  `accessKeyId`/`signingKey`/`encryptionKey`/
   `masterKey`/`jwt`/`bearer`-shaped keys and matches restricted input keys
   case-insensitively; RFC 5424 SD-PARAM values strip control characters. In
   retention, an unsigned deletion receipt is refused (`signature_missing`)
   when a workspace signing key existed at purge time (a key minted after the
-  purge does not invalidate an earlier digest-only receipt), receipt listing
-  and chain verification follow append (`rowid`) order so a backwards clock
-  step cannot break the chain, and `PUT …/retention` refuses unknown fields
-  and an empty body instead of silently storing defaults. Tests:
+  purge does not invalidate an earlier digest-only receipt), and a keyed
+  workspace purge that cannot sign (`DIRGHA_MASTER_KEY` missing or a key that
+  cannot be decrypted) rolls back instead of committing an unsigned receipt;
+  receipt listing and chain verification follow append (`rowid`) order so a
+  backwards clock step cannot break the chain, and `PUT …/retention` refuses
+  unknown fields and an empty body instead of silently storing defaults. Tests:
   `siem-export.test.ts` (redirect refusal and dead-letter, pinned delivery to
-  a non-resolving hostname, IPv6 UDP normalization, redaction/SD hardening)
-  and `retention-purge.test.ts` (unsigned-receipt refusal, late-key
-  compatibility, backdated-purge chain, unknown/empty policy fields).
+  a non-resolving hostname, IPv6 UDP normalization and legacy bracketed host,
+  unvalidated-target refusal, redaction/SD hardening) and
+  `retention-purge.test.ts` (unsigned-receipt refusal, fail-closed signing,
+  late-key compatibility, backdated-purge chain, unknown/empty policy fields).
 
 - **Fail-closed on missing, empty and unknown tool attributes across the Rust
   gate, TypeScript Guard and WASM gate bridge.** The L7 "absent is not false"

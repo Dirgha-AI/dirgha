@@ -29,7 +29,7 @@ import type { SiemConfigRow, SiemDeadLetterRow } from "../types.ts";
 import { DEFAULT_SIEM_RUNTIME, type SiemRuntimeConfig } from "./config.ts";
 import { buildSiemEvent, type RawEvent, type SiemEvent } from "./schema.ts";
 import { deliverBatch, type DeliveryResult, type SinkTarget } from "./sinks.ts";
-import { assertSiemDestinationAllowed, type HostLookup, type SiemDestination } from "./ssrf.ts";
+import { assertSiemDestinationAllowed, normalizeHostname, type HostLookup, type SiemDestination } from "./ssrf.ts";
 
 export interface SiemLogger {
   error?(message: string, fields?: Record<string, unknown>): void;
@@ -62,7 +62,9 @@ function sinkTarget(repo: Repository, config: AppConfig, cfg: SiemConfigRow, tim
     sinkType: cfg.sinkType,
     format: cfg.format,
     url: cfg.url,
-    host: cfg.host,
+    // Normalize on read too, so configs saved before normalization (for
+    // example a bracketed `[::1]` host) deliver and verify TLS correctly.
+    host: cfg.host === null ? null : normalizeHostname(cfg.host),
     port: cfg.port,
     transport: cfg.transport,
     secret,

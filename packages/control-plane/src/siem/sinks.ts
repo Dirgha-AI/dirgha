@@ -55,13 +55,21 @@ function pinnedLookup(addresses: string[]): LookupFunction {
     address,
     family: isIP(address) === 6 ? 6 : 4,
   }));
-  return ((hostname: string, options: { all?: boolean }, callback: (error: Error | null, address: unknown, family?: number) => void): void => {
-    if (entries.length === 0) {
+  return ((hostname: string, options: { all?: boolean; family?: number | string }, callback: (error: Error | null, address: unknown, family?: number) => void): void => {
+    const requested = options?.family;
+    const family =
+      requested === 6 || requested === "IPv6"
+        ? 6
+        : requested === 4 || requested === "IPv4"
+          ? 4
+          : undefined;
+    const candidates = family ? entries.filter((entry) => entry.family === family) : entries;
+    if (candidates.length === 0) {
       callback(new Error(`no validated address for ${hostname}`), "");
       return;
     }
-    const first = entries[0] as { address: string; family: number };
-    if (options?.all) callback(null, entries);
+    const first = candidates[0] as { address: string; family: number };
+    if (options?.all) callback(null, candidates);
     else callback(null, first.address, first.family);
   }) as LookupFunction;
 }
@@ -112,7 +120,7 @@ function deliverWebhookRequest(
       method: "POST",
       headers: { ...headers, "content-length": String(Buffer.byteLength(body, "utf8")) },
       signal,
-      ...(addresses.length > 0 ? { lookup: pinnedLookup(addresses) } : {}),
+      lookup: pinnedLookup(addresses),
     };
     let request: ClientRequest;
     try {
@@ -141,6 +149,7 @@ async function deliverWebhook(
   target: SinkTarget,
   events: SiemEvent[],
   workspaceId: string,
+  addresses: string[],
   fetchImpl?: typeof fetch,
 ): Promise<DeliveryResult> {
   if (!target.url) return { ok: false, retryable: false, error: "webhook sink has no url" };
@@ -168,13 +177,7 @@ async function deliverWebhook(
       });
       return classifyWebhookStatus(response.status);
     }
-    return await deliverWebhookRequest(
-      target.url,
-      headers,
-      formatted.body,
-      target.addresses ?? [],
-      controller.signal,
-    );
+    return await deliverWebhookRequest(target.url, headers, formatted.body, addresses, controller.signal);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return { ok: false, retryable: true, error: `webhook delivery failed: ${message}` };
@@ -189,7 +192,7 @@ function deliverTcp(
   messages: string[],
   timeoutMs: number,
   useTls: boolean,
-  addresses?: string[],
+  addresses: string[],
 ): Promise<DeliveryResult> {
   return new Promise((resolve) => {
     let settled = false;
@@ -200,18 +203,16 @@ function deliverTcp(
       socket.destroy();
       resolve(result);
     };
-    const pinned = (addresses ?? []).filter((address) => isIP(address) !== 0);
-    const lookup = pinned.length > 0 ? { lookup: pinnedLookup(pinned) } : {};
     const socket = useTls
       ? tlsConnect({
           host,
           port,
-          ...lookup,
+          lookup: pinnedLookup(addresses),
           // SNI/certificate verification stays on the hostname; an IP literal
           // must not be sent as SNI (RFC 6066, Node DEP0123).
           ...(isIP(host) === 0 ? { servername: host } : {}),
         })
-      : netConnect({ host, port, ...lookup });
+      : netConnect({ host, port, lookup: pinnedLookup(addresses) });
     const timer = setTimeout(() => finish({ ok: false, retryable: true, error: "syslog delivery timed out" }), timeoutMs);
     socket.once("error", (error: Error) => {
       finish({ ok: false, retryable: true, error: `syslog delivery failed: ${error.message}` });
@@ -234,11 +235,13 @@ function deliverUdp(
   port: number,
   messages: string[],
   timeoutMs: number,
-  addresses?: string[],
+  addresses: string[],
 ): Promise<DeliveryResult> {
   return new Promise((resolve) => {
     let settled = false;
-    const targetHost = (addresses ?? []).find((address) => isIP(address) !== 0) ?? host;
+    // Prefer an IPv4 answer when both families were validated: a UDP socket
+    // cannot fall through between families the way TCP's happy eyeballs does.
+    const targetHost = addresses.find((address) => isIP(address) === 4) ?? addresses[0] ?? host;
     const socket = createSocket(isIP(targetHost) === 6 ? "udp6" : "udp4");
     const finish = (result: DeliveryResult): void => {
       if (settled) return;
@@ -269,12 +272,16 @@ function deliverUdp(
   });
 }
 
-async function deliverSyslog(target: SinkTarget, events: SiemEvent[]): Promise<DeliveryResult> {
+async function deliverSyslog(
+  target: SinkTarget,
+  events: SiemEvent[],
+  addresses: string[],
+): Promise<DeliveryResult> {
   if (!target.host || !target.port) return { ok: false, retryable: false, error: "syslog sink has no host/port" };
   const messages = events.map((event) => formatSyslogRfc5424(event, { format: target.format }));
   const transport = target.transport ?? "tcp";
-  if (transport === "udp") return deliverUdp(target.host, target.port, messages, target.timeoutMs, target.addresses);
-  return deliverTcp(target.host, target.port, messages, target.timeoutMs, transport === "tls", target.addresses);
+  if (transport === "udp") return deliverUdp(target.host, target.port, messages, target.timeoutMs, addresses);
+  return deliverTcp(target.host, target.port, messages, target.timeoutMs, transport === "tls", addresses);
 }
 
 export async function deliverBatch(
@@ -284,6 +291,13 @@ export async function deliverBatch(
   fetchImpl?: typeof fetch,
 ): Promise<DeliveryResult> {
   if (events.length === 0) return { ok: true, retryable: false };
-  if (target.sinkType === "webhook") return deliverWebhook(target, events, workspaceId, fetchImpl);
-  return deliverSyslog(target, events);
+  const addresses = (target.addresses ?? []).filter((address) => isIP(address) !== 0);
+  // Never fall back to a fresh DNS lookup: a caller that did not pass the
+  // validated addresses would silently lose the rebinding protection. Only an
+  // injected fetch (tests, custom transports) may deliver without them.
+  if (addresses.length === 0 && (target.sinkType === "syslog" || !fetchImpl)) {
+    return { ok: false, retryable: false, error: "SIEM destination was not validated; refusing to deliver" };
+  }
+  if (target.sinkType === "webhook") return deliverWebhook(target, events, workspaceId, addresses, fetchImpl);
+  return deliverSyslog(target, events, addresses);
 }

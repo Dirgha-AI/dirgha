@@ -471,20 +471,30 @@ export function runWorkspacePurge(
     };
     const digest = sha256Hex(canonicalizeJcs(core));
 
+    // A workspace that has a signing key must never commit an unsigned
+    // receipt: verification treats an unsigned receipt in a keyed workspace
+    // as tampering, so a signing failure rolls the whole purge back instead.
+    const keyRow = repo.workspaceKey(workspaceId);
     let signature: string | null = null;
     let signerFingerprint: string | null = null;
-    try {
-      const keyRow = repo.workspaceKey(workspaceId);
-      if (keyRow && config.masterKey) {
-        const privateKeyPem = loadPrivateKey(repo, config as AppConfig, workspaceId);
-        if (privateKeyPem) {
-          signature = signCanonical({ ...core, digest }, privateKeyPem);
-          signerFingerprint = keyRow.keyFingerprint;
-        }
+    if (keyRow) {
+      if (!config.masterKey) {
+        throw new ApiError(
+          503,
+          "master_key_unconfigured",
+          "A workspace signing key exists but DIRGHA_MASTER_KEY is not configured; refusing to write an unsigned deletion receipt",
+        );
       }
-    } catch {
-      signature = null;
-      signerFingerprint = null;
+      const privateKeyPem = loadPrivateKey(repo, config as AppConfig, workspaceId);
+      if (!privateKeyPem) {
+        throw new ApiError(500, "receipt_signing_failed", "Workspace signing key is missing; purge refused");
+      }
+      try {
+        signature = signCanonical({ ...core, digest }, privateKeyPem);
+      } catch {
+        throw new ApiError(500, "receipt_signing_failed", "Deletion receipt signing failed; purge refused");
+      }
+      signerFingerprint = keyRow.keyFingerprint;
     }
 
     const row = repo.insertDeletionReceipt({

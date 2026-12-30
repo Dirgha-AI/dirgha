@@ -24,6 +24,7 @@ import {
 } from "../src/lib/crypto.ts";
 import { DEFAULT_SIEM_RUNTIME, loadSiemConfig, type SiemRuntimeConfig } from "../src/siem/config.ts";
 import { flushWorkspaceSiem, sendSiemTestEvent, startSiemScheduler } from "../src/siem/exporter.ts";
+import { deliverBatch } from "../src/siem/sinks.ts";
 import {
   assertSiemDestinationAllowed,
   classifyAddress,
@@ -1373,9 +1374,55 @@ test("syslog IPv6 hosts are normalized and delivered over the matching socket fa
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(receiver.messages.length, 2);
     assert.ok(receiver.messages[0]?.startsWith("<"));
+
+    // A config saved before normalization (bracketed IPv6) still delivers.
+    server.repo.db.prepare("UPDATE siem_configs SET host = ? WHERE workspace_id = ?").run("[::1]", workspaceId);
+    await createApproval(server, session, workspaceId, "deploy", { path: "/srv-legacy" });
+    const legacy = await flushWorkspaceSiem(server.repo, server.config, workspaceId);
+    assert.equal(legacy.failed, false, legacy.error ?? "");
+    assert.ok(legacy.delivered >= 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(receiver.messages.length > 2);
   } finally {
     await receiver.close();
     await server.close();
+  }
+});
+
+test("deliverBatch refuses a target whose destination was not validated", async () => {
+  const receiver = await startWebhookReceiver();
+  try {
+    const event = buildSiemEvent({
+      event: {
+        id: "evt_unvalidated",
+        workspaceId: "ws_1",
+        type: "approval.requested",
+        payloadJson: "{}",
+        createdAt: "2026-12-30T00:00:00.000Z",
+      },
+      sequence: 1,
+      prevDigest: null,
+    });
+    const result = await deliverBatch(
+      {
+        sinkType: "webhook",
+        format: "json",
+        url: receiver.url,
+        host: null,
+        port: null,
+        transport: null,
+        secret: null,
+        timeoutMs: 2_000,
+      },
+      [event],
+      "ws_1",
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.retryable, false);
+    assert.match(result.error ?? "", /not validated/);
+    assert.equal(receiver.requests.length, 0);
+  } finally {
+    await receiver.close();
   }
 });
 

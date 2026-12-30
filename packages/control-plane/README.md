@@ -519,8 +519,12 @@ is a `400` and stores nothing.
   `signature_missing` when a workspace signing key already existed at purge
   time (stripping the signature from a signed receipt is tampering); a receipt
   that was legitimately digest-only because no key existed then stays valid
-  after a key is minted. Receipts are listed and chained in append order, so a
-  backwards clock step does not break the chain.
+  after a key is minted. A workspace with a signing key therefore never
+  commits an unsigned receipt: if the purge cannot sign (missing
+  `DIRGHA_MASTER_KEY` → `503 master_key_unconfigured`, or an unreadable /
+  mismatched key → `500 workspace_key_unreadable`), the transaction rolls back
+  and nothing is deleted. Receipts are listed and chained in append order, so
+  a backwards clock step does not break the chain.
 - **Restored backups.** Running the same purge against a restored database copy
   with `{ source: "restored_backup" }` removes the resurrected rows and records
   a second receipt marked `restored_backup`. `source` is supplied by the caller
@@ -566,10 +570,13 @@ One sink per workspace (`PUT /api/v1/workspaces/:id/siem`):
   address after configuration is refused (`siem_destination_not_allowed`) and
   the checkpoint is held. Delivery then connects only to those validated
   addresses (a pinned socket `lookup`; UDP uses the matching `udp4`/`udp6`
-  family), so a second DNS answer cannot rebind the connection. Webhook
+  family and prefers an IPv4 answer when both families were validated), so a
+  second DNS answer cannot rebind the connection; a delivery with no validated
+  address list is refused rather than falling back to an OS lookup. Webhook
   redirects are never followed: a 3xx response is a permanent refusal
   (`HTTP <status>; redirects are not followed`) and the batch is dead-lettered
-  for admin replay. Syslog hosts are normalized on save (`[::1]` → `::1`).
+  for admin replay. Syslog hosts are normalized on save and on read (`[::1]`
+  → `::1`).
   Public destinations with plain HTTP/TCP/UDP are refused with `400
   siem_destination_insecure`.
 

@@ -860,6 +860,47 @@ test("an unsigned receipt is refused when a signing key existed at purge time", 
   }
 });
 
+test("a purge with a workspace key refuses to write an unsigned receipt when signing is unavailable", async () => {
+  const server = await startTestServer();
+  try {
+    const { session, workspaceId } = await fixture(server, "retention-nosign@example.test");
+    await mintWorkspaceKey(server, session, workspaceId);
+    seedTenantRows(server.repo, workspaceId, session.user.id);
+    await api(server.baseUrl, "PUT", `/api/v1/workspaces/${workspaceId}/retention`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+      body: { traceRetentionDays: 30, evidenceRetentionDays: 30, runRetentionDays: 30, scanRetentionDays: 30, desktopRetentionDays: 30 },
+    });
+    const journalBefore = server.repo.listRetentionJournal(20).length;
+
+    assert.throws(
+      () => runWorkspacePurge(server.repo, { masterKey: null }, workspaceId, { now: NOW, actor: "usr_admin" }),
+      (error: unknown) =>
+        error instanceof Error && "code" in error && (error as { code: string }).code === "master_key_unconfigured",
+    );
+    assert.throws(
+      () =>
+        runWorkspacePurge(
+          server.repo,
+          { masterKey: "a-different-master-key-that-cannot-unseal" },
+          workspaceId,
+          { now: NOW, actor: "usr_admin" },
+        ),
+      (error: unknown) =>
+        error instanceof Error && "code" in error && (error as { code: string }).code === "workspace_key_unreadable",
+    );
+
+    for (const table of ["traces", "evidence_bundles", "run_records", "scans", "desktop_evidence"]) {
+      assert.equal(countRows(server.repo, table, workspaceId), 2, `${table} deletes must roll back`);
+    }
+    assert.equal(server.repo.listDeletionReceipts(workspaceId).length, 0);
+    assert.equal(server.repo.listRetentionJournal(20).length, journalBefore);
+    assert.ok(!server.repo.listEvents(workspaceId, 50).some((event) => event.type === "retention.purged"));
+  } finally {
+    await server.close();
+  }
+});
+
 test("a receipt that was unsigned because no key existed stays valid after a key is minted", async () => {
   const server = await startTestServer();
   try {

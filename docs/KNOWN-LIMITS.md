@@ -215,8 +215,12 @@ until a policy is stored — the scheduler only purges workspaces with a stored
 policy — and the purge's `source` field is caller-supplied and signed as
 claimed. Deletion receipts verify against the workspace's current signing key;
 an unsigned receipt is refused when a key existed at purge time (a key minted
-later does not invalidate an earlier digest-only receipt), and receipts chain
-in append order. Key rotation with retired-key verification and KMS/HSM
+later does not invalidate an earlier digest-only receipt), a keyed workspace
+purge that cannot sign rolls back instead of committing an unsigned receipt,
+and receipts chain in append order. The unsigned-receipt check compares the
+key creation time with the purge time and is defense in depth inside the
+database trust boundary; an attacker who can rewrite the `workspace_keys`
+table can defeat it. Key rotation with retired-key verification and KMS/HSM
 custody are not part of this change. `VACUUM` runs after the purge transaction commits (SQLite refuses
 it inside a transaction) and is opt-in per purge; every purge truncates the WAL
 with `PRAGMA wal_checkpoint(TRUNCATE)`. Not in this change: outbound SCIM,
