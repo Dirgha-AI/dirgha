@@ -1,13 +1,24 @@
 # Changelog
 
-## [Unreleased]
-
-### Added
-
 - **Parity ledger: direct tests for the Spend Authority key file (D-SPND-002).**
   `src/spend/__tests__/keyfile.test.ts` imports the key-file module directly
   and covers key creation, 0600 load-or-create, public-key derivation,
   malformed key files and offline public-key reading.
+
+## [Unreleased]
+
+### Added
+
+- **Docs: enterprise crypto-agility page (algorithm ids, rotation, PQC timeline).**
+  `docs/security/CRYPTO-AGILITY.md` documents every `alg` identifier in use
+  (`ed25519`, `ml-dsa-44`, `ml-dsa-65`, `hybrid-ed25519-ml-dsa-44/-65`, the ML-DSA
+  `did:key` multicodecs behind `DIRGHA_IDENTITY_PQC`, and the planned hybrid KEM
+  suite), the fail-closed dispatch rules, rotation via the trust store and receipt
+  roots, and the post-quantum timeline from NIST IR 8547 final (2026-10-27),
+  EO 14412 / OMB M-26-15 federal dates, the NSA 2026-12-01 release and the NIST
+  2026-12-03 statement, with a today / next / target map and the claims the page
+  does not make.
+
 - **PQC hybrid KEM: X25519 + ML-KEM-768 Noise HFS plan and runnable PoC.**
   `docs/PQC-HYBRID-KEM-PLAN.md` is the exact plan for the ephemeral hybrid key
   exchange inside `Noise_XXhfs` (X25519 + ML-KEM-768), with the snow-fork-vs-wait
@@ -187,6 +198,8 @@
 - **Work-item submit plan and idempotent status sync: `dirgha work submit` (W1-08).** `src/work/submit.ts` builds `dirgha.work-submit.v1`: a deterministic plan with commit/push/open-or-update PR operations, a PR body carrying `Fixes <externalId>` and acceptance criteria, `externalUrls`, a mapped status-sync decision and a digest-bound `response` activity (`dirgha.work-activity.v1`). Existing PRs are reused idempotently (with a moved-head note); precondition errors (missing Linear token, missing GitHub auth, missing repo/branch) are reported instead of guessed. `planStatusSync` preserves terminal statuses (`done`/`canceled`) and human edits newer than the last agent sync; `mapPrStatusToWorkStatus` maps PR/review state onto work statuses. CLI: `dirgha work submit <id> [--repo owner/name] [--branch] [--base] [--head-sha] [--pr] [--pr-url] [--session] [--apply] [--json]` — dry-run by default; `--apply` syncs status and records the digest comment on the provider only when preconditions pass. Tests: `src/work/__tests__/submit.test.ts` (5), `src/cli/subcommands/__tests__/work-submit.test.ts` (2).
 
 - **Desktop: needs-attention queue model for run states (W1-09).** `desktop/src/features/execution/attention/attentionModel.ts` adds pure run-state transitions for the desktop attention queue: phases `running`, `waiting-approval`, `waiting-input`, `error`, `canceled`, `killed`, `done`; `buildAttentionQueue` orders runs needing a human decision (error → approval → input, then newest first) with running/terminal counts; `transitionRun` / `applyRunEvent` enforce legal transitions (approve/answer/error/done/restart), make cancel and kill idempotent, and refuse illegal moves with a reason instead of mutating state. Tests: `desktop/src/features/execution/attention/attentionModel.test.ts` (5).
+
+- **Issue-to-PR composite GitHub Action (W1-07).** `.github/actions/dirgha-issue-to-pr/action.yml` wraps `dirgha pr from-issue` in dry-run-by-default mode. `scripts/ci/issue-to-pr-action.mjs` validates inputs before anything runs (positive integer issue number, owner/name repo, safe base branch, delivery id, issue title/body size and control characters, closed-issue refusal, fork-PR refusal, `base`/`head` mismatch, missing `GITHUB_TOKEN` when applying), writes a `dirgha.issue-to-pr-action.v1` receipt with the exact argv (values passed via env, never interpolated into a shell), and records delivery ids in `.dirgha-action/deliveries.json` so a repeated delivery is skipped idempotently. Docs: `docs/github-action.md` (least-privilege scopes). Tests: `scripts/__tests__/issue-to-pr-action.test.mjs` (5).
 - **Robotics: ROS 2 export checks, 27-DoF ACT policy contract and 100-step LeRobot chunks (SANC-491).** `dirgha robotics ros2-check --package <dir> [--expect-dof 27] [--json]` checks an exported ROS 2 / MoveIt 2 package: `package.xml` metadata and an `ament_` build tool dependency, `project()` and `ament_package()`, URDF joint limits with `lower < upper` and positive effort and velocity, duplicate joints, links and mimic targets, SRDF references against the URDF, controller joints, and enabled `joint_limits` bounds with no disabled velocity or effort limit; a missing URDF, SRDF, controller YAML or `joint_limits` block is a finding. `dirgha robotics policy-check --policy <id-or-path> [--expect-dof <n>] [--expect-horizon <n>] [--json]` validates a `dirgha.robot_policy/v1` contract without importing a backend and reports the SHA-256 of `policy.py` and `policy.json`. `data/robots/policies/dex_arm_01_act/policy.json` holds the DEX ARM 01 ACT contract (27-DoF joint positions, `observation.state` `[27]`, `observation.environment_state` `[7]`, 100-step chunks at 30 Hz, backend `lerobot`, checkpoint `checkpoints/act`). The sidecar raises the `chunk_horizon` cap from 64 to 128, the LeRobot adapter returns the full `[horizon, dof]` chunk via `predict_action_chunk` or a `select_action` loop, and the native receipt accepts `chunk_horizon` up to 128. `dirgha robotics` is registered in the subcommand manifest and `--help`; `docs/CLI-REFERENCE.md` is regenerated. `src/cli/subcommands/__tests__/robotics.test.ts` and `plugins/robotics-physical-ai/tests/test_dex_arm_01_policy.py` cover both checks, the cap and the refusal reasons; `docs/robotics.md` documents both commands.
 
 - **Integrations: InstaBox compute sandbox provider for heavy processing.**
