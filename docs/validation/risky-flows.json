@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 259,
-    "riskyFlows": 141,
+    "scannedFiles": 260,
+    "riskyFlows": 142,
     "dryRunCovered": 12,
-    "acceptedRisk": 129,
-    "acceptedRiskFromDefaults": 107,
+    "acceptedRisk": 130,
+    "acceptedRiskFromDefaults": 108,
     "unclassified": 0
   },
   "flows": [
@@ -959,6 +959,19 @@
         "reason": "Front-end for runFleet and the mailbox; both adapters guard themselves, so the CLI cannot dispatch under DRY_RUN."
       },
       "classificationSource": "registry-entry"
+    },
+    {
+      "id": "fleet:dag-plane",
+      "file": "src/fleet/dag-plane.ts",
+      "riskCategories": [
+        "dispatch"
+      ],
+      "entryPoint": "dag-plane.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Fleet internals; dispatch and apply-back are guarded at their adapters."
+      },
+      "classificationSource": "root-default"
     },
     {
       "id": "fleet:dag",
