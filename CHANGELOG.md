@@ -65,6 +65,17 @@
 
 ### Added
 
+- **Independent read-only audit session.**
+  `src/verify/independent-audit.ts` runs an in-process auditor restricted to
+  read tools plus `submit_report` (writes, edits and shell calls are denied by
+  the permission engine), validates the report mechanically (verbatim quotes
+  from the request, authority citations outside the change set), re-runs up to
+  three witness commands with a three-tier output matcher (normalised
+  substring, line overlap, numeric count reconciliation), allows one rework
+  round, aborts with `AUDIT_MUTATION` if the workspace digest changed, and
+  saves the `dirgha.audit/1` report under `~/.dirgha/audits/<id>.json`. Opt-in
+  `audit_session` tool factory for callers that hold a provider registry.
+
 - **Task dependencies and throttled reminders.**
   `task_create` accepts `depends_on`; `task_update` accepts `depends_on` and
   `blocks`; dependency references are validated (unknown ids, self-dependencies
