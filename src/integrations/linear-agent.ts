@@ -10,14 +10,21 @@
  *     `response` and `error` activities on an AgentSession.
  *   - `agentSessionUpdate` sets `externalUrls` (for example the pull request
  *     URL) so Linear can render review artifacts in Workbench.
+ *   - `agentSessionCreateOnIssue` and `agentSessionCreateOnComment` create
+ *     agent sessions proactively on an issue or a comment.
  *   - Webhook receivers must answer within 5 seconds and emit an activity or
  *     set an external URL within 10 seconds of a `created` event.
+ *
+ * OAuth 2.0 (`actor=app`), state and app-manifest helpers live in
+ * `linear-oauth.ts` and are re-exported from this module.
  *
  * Licensed under the Apache License, Version 2.0.
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+
+export * from './linear-oauth.js';
 
 export const LINEAR_GRAPHQL_ENDPOINT = 'https://api.linear.app/graphql';
 export const LINEAR_WEBHOOK_TOLERANCE_MS = 60_000;
@@ -38,9 +45,33 @@ export interface LinearExternalUrl {
   url: string;
 }
 
+export interface LinearCreatedAgentSession {
+  sessionId: string;
+}
+
+export type LinearSessionCreateRequest =
+  | {
+      operation: 'agentSessionCreateOnIssue';
+      mutation: string;
+      variables: { input: { issueId: string; externalUrls?: LinearExternalUrl[] } };
+    }
+  | {
+      operation: 'agentSessionCreateOnComment';
+      mutation: string;
+      variables: { input: { commentId: string; externalUrls?: LinearExternalUrl[] } };
+    };
+
 export interface LinearAgentClient {
   createActivity(input: { agentSessionId: string; content: LinearActivityContent }): Promise<void>;
   updateSession(input: { agentSessionId: string; externalUrls: LinearExternalUrl[] }): Promise<void>;
+  createSessionOnIssue(
+    issueId: string,
+    options?: { externalUrls?: LinearExternalUrl[] },
+  ): Promise<LinearCreatedAgentSession>;
+  createSessionOnComment(
+    commentId: string,
+    options?: { externalUrls?: LinearExternalUrl[] },
+  ): Promise<LinearCreatedAgentSession>;
 }
 
 export interface LinearAgentClientOptions {
@@ -63,18 +94,82 @@ const AGENT_SESSION_UPDATE = `mutation AgentSessionUpdate($id: String!, $input: 
   }
 }`;
 
+export const LINEAR_AGENT_SESSION_CREATE_ON_ISSUE_MUTATION = `mutation AgentSessionCreateOnIssue($input: AgentSessionCreateOnIssue!) {
+  agentSessionCreateOnIssue(input: $input) {
+    success
+    agentSession { id }
+  }
+}`;
+
+export const LINEAR_AGENT_SESSION_CREATE_ON_COMMENT_MUTATION = `mutation AgentSessionCreateOnComment($input: AgentSessionCreateOnComment!) {
+  agentSessionCreateOnComment(input: $input) {
+    success
+    agentSession { id }
+  }
+}`;
+
+function normalizeSessionExternalUrls(
+  externalUrls: LinearExternalUrl[] | undefined,
+): LinearExternalUrl[] | undefined {
+  if (externalUrls === undefined) return undefined;
+  if (!Array.isArray(externalUrls)) {
+    throw new Error('externalUrls must be an array.');
+  }
+  if (externalUrls.length === 0) return undefined;
+  return externalUrls.map((entry) => {
+    if (!entry || typeof entry.url !== 'string' || entry.url.trim().length === 0) {
+      throw new Error('Each externalUrls entry requires a non-empty url.');
+    }
+    return { label: entry.label || 'Link', url: entry.url };
+  });
+}
+
+export function buildLinearAgentSessionCreate(input: {
+  issueId?: string;
+  commentId?: string;
+  externalUrls?: LinearExternalUrl[];
+}): LinearSessionCreateRequest {
+  const issueId = typeof input.issueId === 'string' ? input.issueId.trim() : '';
+  const commentId = typeof input.commentId === 'string' ? input.commentId.trim() : '';
+  if (issueId.length > 0 && commentId.length > 0) {
+    throw new Error('Provide either issueId or commentId, not both.');
+  }
+  if (issueId.length === 0 && commentId.length === 0) {
+    throw new Error('A non-empty issueId or commentId is required.');
+  }
+  const externalUrls = normalizeSessionExternalUrls(input.externalUrls);
+  if (issueId.length > 0) {
+    return {
+      operation: 'agentSessionCreateOnIssue',
+      mutation: LINEAR_AGENT_SESSION_CREATE_ON_ISSUE_MUTATION,
+      variables: { input: { issueId, ...(externalUrls ? { externalUrls } : {}) } },
+    };
+  }
+  return {
+    operation: 'agentSessionCreateOnComment',
+    mutation: LINEAR_AGENT_SESSION_CREATE_ON_COMMENT_MUTATION,
+    variables: { input: { commentId, ...(externalUrls ? { externalUrls } : {}) } },
+  };
+}
+
 export function createLinearAgentClient(options: LinearAgentClientOptions): LinearAgentClient {
-  const token = options.accessToken ?? options.apiKey;
-  if (!token) throw new Error('Linear agent client requires an API key or OAuth access token.');
+  const accessToken = options.accessToken;
+  const apiKey = options.apiKey;
+  if (!accessToken && !apiKey) throw new Error('Linear agent client requires an API key or OAuth access token.');
+  const authorization = accessToken ? `Bearer ${accessToken}` : (apiKey as string);
   const endpoint = options.endpoint ?? LINEAR_GRAPHQL_ENDPOINT;
   const fetchImpl = options.fetchImpl ?? fetch;
 
-  async function graphql(field: string, query: string, variables: Record<string, unknown>): Promise<void> {
+  async function graphql<T extends { success?: boolean }>(
+    field: string,
+    query: string,
+    variables: Record<string, unknown>,
+  ): Promise<T> {
     const response = await fetchImpl(endpoint, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        authorization: token as string,
+        authorization,
       },
       body: JSON.stringify({ query, variables }),
     });
@@ -89,23 +184,53 @@ export function createLinearAgentClient(options: LinearAgentClientOptions): Line
       const detail = payload.errors.map((entry) => entry.message ?? 'unknown error').join('; ');
       throw new Error(`Linear GraphQL error: ${detail}`);
     }
-    const result = payload.data?.[field] as { success?: boolean } | undefined;
+    const result = payload.data?.[field] as T | undefined;
     if (!result || result.success !== true) {
       throw new Error(`Linear ${field} did not succeed.`);
     }
+    return result;
+  }
+
+  async function createSession(request: LinearSessionCreateRequest): Promise<LinearCreatedAgentSession> {
+    const result = await graphql<{ success?: boolean; agentSession?: { id?: string } }>(
+      request.operation,
+      request.mutation,
+      request.variables,
+    );
+    const sessionId = result.agentSession?.id;
+    if (typeof sessionId !== 'string' || sessionId.length === 0) {
+      throw new Error(`Linear ${request.operation} did not return an agent session id.`);
+    }
+    return { sessionId };
   }
 
   return {
     async createActivity({ agentSessionId, content }) {
-      await graphql('agentActivityCreate', AGENT_ACTIVITY_CREATE, {
+      await graphql<{ success?: boolean }>('agentActivityCreate', AGENT_ACTIVITY_CREATE, {
         input: { agentSessionId, content },
       });
     },
     async updateSession({ agentSessionId, externalUrls }) {
-      await graphql('agentSessionUpdate', AGENT_SESSION_UPDATE, {
+      await graphql<{ success?: boolean }>('agentSessionUpdate', AGENT_SESSION_UPDATE, {
         id: agentSessionId,
         input: { externalUrls },
       });
+    },
+    async createSessionOnIssue(issueId, sessionOptions) {
+      return createSession(
+        buildLinearAgentSessionCreate({
+          issueId,
+          ...(sessionOptions?.externalUrls ? { externalUrls: sessionOptions.externalUrls } : {}),
+        }),
+      );
+    },
+    async createSessionOnComment(commentId, sessionOptions) {
+      return createSession(
+        buildLinearAgentSessionCreate({
+          commentId,
+          ...(sessionOptions?.externalUrls ? { externalUrls: sessionOptions.externalUrls } : {}),
+        }),
+      );
     },
   };
 }

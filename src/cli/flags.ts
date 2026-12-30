@@ -385,6 +385,15 @@ const VALUE_FLAGS = new Set<string>([
   "provider-id",
   "price",
   "terms-url",
+  // dirgha linear-agent: OAuth actor=app and proactive session creation.
+  "client-id",
+  "redirect-uri",
+  "scopes",
+  "state",
+  "client-secret-env",
+  "code",
+  "expected-state",
+  "issue",
   "region",
 ]);
 /**
