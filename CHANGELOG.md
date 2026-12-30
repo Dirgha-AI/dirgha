@@ -120,6 +120,18 @@
 
 ### Added
 
+- **DAG worker CLI: lease renew/release, receipt verification and signed evidence.**
+  `packages/orchestrator` gains the worker-facing commands a fleet run needs to
+  be lease-driven and receipted: `dag lease renew` heartbeats an active lease
+  under its current fence token and `dag lease release` releases it to `review`
+  or `failed` (terminal) while destroying the lease sandbox; `dag receipt verify`
+  recomputes every `dirgha.receipt/v1` body digest and `prev_sha256` link for
+  one root or all roots and fails closed on a broken chain; `dag evidence
+  seal` signs a `dirgha.evidence/v1` envelope from a JSON spec with a
+  per-worker Ed25519 key, `dag evidence verify` recomputes the stored content
+  digest and signature, and `dag evidence list` reads the envelopes for a root.
+  Stale fence tokens, expired leases and tampered evidence are refused.
+
 - **Agent-bench hardening suite and fleet runner.** `tools/agent-bench/` adds
   a zero-cost contract suite (cold start, 60-turn long-horizon, resume,
   provider timeout/stall retry, session append order), two real long-horizon
@@ -155,6 +167,25 @@
   `manifest.json`) and `verify_export` (offline chain, file-digest, message-log and
   per-attempt prefix-digest checks that fail closed with `export_verify_failed`).
   `swarm_cmd_receipt.py` registers `dag swarm export` and `dag swarm verify`.
+
+- **GitHub sync for work items (SANC-681 D2/D3).** `dirgha work sync` adds
+  event-driven PR status automation (`--pr <n>`: draft -> `in_progress`, open
+  or approved -> `in_review`, changes requested -> `in_progress`, merged ->
+  base-branch rule with defaults `main -> done` and `staging -> in_review`
+  overridable with `--rule <base>:<status>` or
+  `.dirgha/work/sync-rules.json`, closed unmerged keeps status and records the
+  closure once unless `--rule closed:<status>`; `--rule` is PR-only),
+  records the PR review decision, checks summary and preview URL (first https
+  URL with preview/deploy context in the PR body, else in the newest
+  preview/deploy comment) on the item, stores `completedAt` from the PR's
+  `mergedAt`, and closes linked open PRs with `gh pr close` when the item is
+  canceled. `--issues` pulls GitHub issues into `.dirgha/work/items.json`
+  keyed by `externalId`/`source: github` with `externalUpdatedAt` idempotency,
+  and `--direction two-way` pushes local status, label and comment changes
+  back through `gh issue edit/comment/close` only with `--apply` (status
+  labels round-trip, and closed issues map to `done` unless canceled).
+  Dry-run by default, `--json` output, pure planners in
+  `src/work/github-sync.ts`.
 
 - **Swarm message log with atomic send budgets and bounded reads.** The
   `dag swarm msg` subcommands (`init`, `send`, `read`, `digest`) back a new
@@ -208,6 +239,37 @@
   Supports `--since <ISO date>` and `--json` (`{ window, totals, items }`),
   prints a compact text table by default, and degrades to zeros on missing or
   malformed files without throwing.
+
+- **Linear Agent OAuth (`actor=app`) and proactive session creation.**
+  `src/integrations/linear-oauth.ts` (re-exported from
+  `src/integrations/linear-agent.ts`) adds `buildLinearAuthorizeUrl`
+  (`https://linear.app/oauth/authorize`, `response_type=code`, `actor=app`,
+  default scopes `read,write,app:assignable,app:mentionable`),
+  `createLinearOAuthState` / timing-safe `verifyLinearOAuthState`,
+  `exchangeLinearCode` and `refreshLinearToken` (form-encoded POST to
+  `https://api.linear.app/oauth/token`, `LinearOAuthError` on non-200,
+  missing `access_token` or invalid JSON) and `buildLinearAppManifest`
+  (`name`, `description`, `developer`, `scopes`, `redirectUris`, `actor`,
+  `webhookEvents`). `createLinearAgentClient` sends OAuth access tokens as
+  `Authorization: Bearer <token>` (API keys stay raw) and adds
+  `createSessionOnIssue` (`agentSessionCreateOnIssue`) and
+  `createSessionOnComment` (`agentSessionCreateOnComment`) with the
+  `$input: AgentSessionCreateOnIssue!` /
+  `AgentSessionCreateOnComment!` wrapper (variables
+  `{ input: { issueId | commentId, externalUrls? } }`), id validation and
+  GraphQL error surfacing. CLI: `dirgha linear-agent auth [--client-id]
+  [--redirect-uri] [--scopes] [--state] [--client-secret-env] [--code]
+  [--expected-state] [--json]` prints the authorize URL, scopes, state and
+  manifest (dry-run, no network) or verifies `--expected-state` against
+  `--state` and exchanges `--code`, printing redacted token metadata;
+  `--client-secret-env` only accepts `LINEAR_*` / `DIRGHA_LINEAR_*` names.
+  `dirgha linear-agent session create (--issue <id> | --comment <id>)
+  [--apply] [--json]` prints the mutation and variables by default and calls
+  Linear only with `--apply`. New flags are registered in
+  `src/cli/flags.ts`; docs in `docs/linear-agent.md`. Tests:
+  `src/integrations/__tests__/linear-oauth.test.ts`,
+  `src/integrations/__tests__/linear-agent.test.ts`,
+  `src/cli/subcommands/__tests__/linear-agent.test.ts`.
 
 - **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to
