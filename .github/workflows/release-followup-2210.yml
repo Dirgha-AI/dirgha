@@ -1,0 +1,126 @@
+name: Release follow-up 2.2.10 (macOS assets + Windows hang isolate)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-2210:
+    name: Build macOS native-host and darwin CLI (2.2.10)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v2.2.10
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Verify hybrid channel tests on macOS
+        timeout-minutes: 15
+        run: cargo test -p dirgha-channel --test hybrid
+
+      - name: Build release native-host binary (macOS)
+        timeout-minutes: 20
+        run: cargo build --release --target aarch64-apple-darwin -p native-host
+
+      - name: Package native-host and SHA-256
+        shell: bash
+        run: |
+          mkdir -p release-artifacts
+          cp target/aarch64-apple-darwin/release/dirgha-native-host release-artifacts/dirgha-native-host-macos-arm64
+          (cd release-artifacts && shasum -a 256 dirgha-native-host-macos-arm64 > dirgha-native-host-macos-arm64.sha256)
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+
+      - name: Use npm 11 (the lock file is written by npm 11)
+        run: npm install -g npm@11
+
+      - run: npm ci
+
+      - run: npm run build
+
+      - name: Unit tests (standalone build helpers)
+        run: node --test scripts/__tests__/standalone-cli.test.mjs
+
+      - name: Build standalone darwin CLI
+        timeout-minutes: 10
+        run: node scripts/build-standalone.mjs --output-dir release-artifacts
+
+      - name: Smoke-test the darwin executable
+        run: node scripts/smoke-standalone.mjs release-artifacts/dirgha-2.2.10-darwin-arm64
+
+      - name: List artifacts
+        run: ls -la release-artifacts
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-2210-assets
+          path: release-artifacts/*
+          if-no-files-found: error
+
+  attach-macos:
+    name: Attach macOS assets to v2.2.10
+    needs: [macos-2210]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-2210-assets
+          path: release-artifacts
+
+      - name: Verify checksums and attach to the v2.2.10 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release-artifacts
+          ls -la
+          sha256sum -c dirgha-native-host-macos-arm64.sha256
+          sha256sum -c dirgha-2.2.10-darwin-arm64.sha256
+          gh release upload v2.2.10 ./* --repo "${{ github.repository }}" --clobber
+
+  windows-hang:
+    name: Isolate Windows cargo test hang
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v2.2.10
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Compile channel test binary (timed)
+        timeout-minutes: 20
+        run: cargo test -p dirgha-channel --test hybrid --no-run
+
+      - name: Run each hybrid test individually with a 60s timeout
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          set -u
+          tests=$(cargo test -p dirgha-channel --test hybrid -- --list 2>/dev/null | sed -n 's/: test$//p')
+          echo "tests:"; echo "$tests"
+          rc=0
+          for t in $tests; do
+            echo "=== RUN $t"
+            start=$(date +%s)
+            timeout 60s cargo test -p dirgha-channel --test hybrid -- --exact "$t" --nocapture
+            code=$?
+            end=$(date +%s)
+            echo "=== $t exit=$code elapsed=$((end-start))s"
+            if [ $code -ne 0 ]; then rc=1; fi
+          done
+          exit $rc
+
+      - name: Compile whole workspace tests (timed)
+        if: always()
+        timeout-minutes: 20
+        run: cargo test --workspace --no-run
