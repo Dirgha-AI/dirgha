@@ -17,6 +17,8 @@ import {
   dbAppendMessage,
   dbCloseSession,
   dbReadSnapshotTrusted,
+  dbReadSnapshotForReplay,
+  type BoundedSnapshotRead,
 } from "../state/db.js";
 import {
   gatePersistedTextForRead,
@@ -27,7 +29,9 @@ import { redactMemoryText } from "./memory-policy.js";
 import {
   filterMessagesForRead,
   messageReadText,
-  redactMessageForRead,
+  filterPersistedRecordMetadataForRead,
+  redactContentValue,
+  plainObject,
 } from "./session-read-gate.js";
 
 /**
@@ -362,60 +366,215 @@ export function filterSessionEntriesForRead(
     dropped += 1;
     for (const rule of scanRules) if (!rules.includes(rule)) rules.push(rule);
   };
+  const validTimestamp = (value: unknown): value is string =>
+    typeof value === "string" && value.trim().length > 0 && Number.isFinite(Date.parse(value));
+  const validKeptFrom = (value: unknown): boolean =>
+    typeof value === "string"
+      ? value.trim().length > 0
+      : typeof value === "object" && value !== null &&
+        typeof (value as { kind?: unknown }).kind === "string";
 
   for (const entry of entries) {
+    if (!entry || typeof entry !== "object") {
+      record(["invalid_entry"]);
+      continue;
+    }
+    const textGate = filterPersistedRecordMetadataForRead(entry, "session entry");
+    if (textGate.dropped > 0 && entry.type !== "compaction") {
+      record(textGate.rules);
+      continue;
+    }
+    if (!validTimestamp(entry.ts)) {
+      record(["invalid_timestamp"]);
+      continue;
+    }
     if (entry.type === "message") {
-      const scan = scanPersistedMemoryForRead(messageReadText(entry.message));
-      if (!scan.allowed) {
-        record(scan.rules);
+        const filtered = filterMessagesForRead([entry.message as Message]);
+      if (filtered.dropped > 0 || filtered.kept[0] === undefined) {
+        record(filtered.rules.length > 0 ? filtered.rules : textGate.rules);
         continue;
       }
-      kept.push({ ...entry, message: redactMessageForRead(entry.message) });
+      kept.push({ type: "message", ts: entry.ts, message: filtered.kept[0] });
       continue;
     }
     if (entry.type === "compaction") {
-      const scanText = [
-        redactMemoryText(entry.summary),
-        ...(entry.ledger === undefined
-          ? []
-          : [redactMemoryText(JSON.stringify(entry.ledger))]),
-      ].join("\n");
-      const scan = scanPersistedMemoryForRead(scanText);
-      if (!scan.allowed) {
-        record(scan.rules);
-        const { summary: _summary, ledger: _ledger, ...meta } = entry;
-        kept.push({ ...meta, summary: "" });
+      if (typeof entry.summary !== "string" || !validKeptFrom(entry.keptFrom)) {
+        record(["invalid_compaction"]);
         continue;
       }
+      // Keep the documented threshold while withholding poisoned summary/anchor
+      // text. Structural fields and unknown extras still suppress the entry.
+      const { summary: _summary, pinnedAnchors: _anchors, ledger: _ledger, ...structure } = entry;
+      const structuralScan = filterPersistedRecordMetadataForRead(structure, "session compaction metadata");
+      if (structuralScan.dropped > 0) {
+        record(structuralScan.rules);
+        continue;
+      }
+      if (textGate.dropped > 0 || !scanPersistedMemoryForRead(messageReadText(entry as unknown as Message)).allowed) {
+        record(textGate.dropped > 0 ? textGate.rules : ["persisted_instruction"]);
+        kept.push({
+          type: "compaction", ts: entry.ts, keptFrom: entry.keptFrom, summary: "",
+          ...(entry.trigger !== undefined && ["threshold", "overflow", "manual"].includes(entry.trigger)
+            ? { trigger: entry.trigger } : {}),
+          ...(Number.isSafeInteger(entry.tokensBefore) ? { tokensBefore: entry.tokensBefore } : {}),
+          ...(Number.isSafeInteger(entry.tokensAfter) ? { tokensAfter: entry.tokensAfter } : {}),
+        });
+        continue;
+      }
+      // Replay only interprets the numeric threshold. No ledger/anchor is
+      // returned by this reader, regardless of whether it passed the scanner.
       kept.push({
-        ...entry,
+        type: "compaction", ts: entry.ts, keptFrom: entry.keptFrom,
         summary: redactMemoryText(entry.summary),
-        ...(entry.ledger === undefined
-          ? {}
-          : { ledger: redactLedgerForRead(entry.ledger) }),
+        ...(entry.trigger !== undefined && ["threshold", "overflow", "manual"].includes(entry.trigger)
+          ? { trigger: entry.trigger } : {}),
+        ...(Number.isSafeInteger(entry.tokensBefore) ? { tokensBefore: entry.tokensBefore } : {}),
+        ...(Number.isSafeInteger(entry.tokensAfter) ? { tokensAfter: entry.tokensAfter } : {}),
       });
       continue;
     }
     if (entry.type === "title") {
-      const redacted = redactMemoryText(entry.title);
-      const scan = scanPersistedMemoryForRead(redacted);
-      if (!scan.allowed) {
-        record(scan.rules);
+      if (typeof entry.title !== "string") {
+        record(["invalid_entry"]);
         continue;
       }
-      kept.push({ ...entry, title: redacted });
+      const title = redactMemoryText(entry.title);
+      if (!scanPersistedMemoryForRead(title).allowed) {
+        record(["persisted_instruction"]);
+        continue;
+      }
+      kept.push({ type: "title", ts: entry.ts, title });
       continue;
     }
-    kept.push(entry);
+    if (["usage", "model_change", "branch", "checkpoint", "system"].includes(entry.type)) {
+      // Internal shape for compaction thresholds; all persisted text was
+      // redacted above. Unknown and structural fields remain private.
+      const redacted = redactContentValue(entry) as SessionEntry;
+      if (entry.type === "usage" && "usage" in entry && plainObject(entry.usage)) {
+        const usage = entry.usage;
+        kept.push({
+          ...redacted,
+          usage: {
+            ...(typeof usage.inputTokens === "number" ? { inputTokens: usage.inputTokens } : {}),
+            ...(typeof usage.outputTokens === "number" ? { outputTokens: usage.outputTokens } : {}),
+            ...(typeof usage.cachedTokens === "number" ? { cachedTokens: usage.cachedTokens } : {}),
+            ...(typeof usage.costUsd === "number" ? { costUsd: usage.costUsd } : {}),
+          },
+        } as SessionEntry);
+      } else {
+        kept.push(redacted as SessionEntry);
+      }
+      continue;
+    }
+    record(["invalid_entry"]);
   }
-
   return { kept, dropped, rules };
 }
 
-function redactLedgerForRead(ledger: ProgressLedger): ProgressLedger {
-  // The ledger is JSON-shaped by contract, so a redaction round-trip keeps
-  // its structure while scrubbing every string field.
-  return JSON.parse(redactMemoryText(JSON.stringify(ledger))) as ProgressLedger;
+export interface SessionReplayOptions {
+  /** Maximum number of raw JSONL entries read into the bounded window. */
+  tail?: number;
+  /** Maximum bytes read from the end of the JSONL file. */
+  maxBytes?: number;
+}
+
+export interface SessionReplayTruncation {
+  /** The JSONL byte cap excluded an older prefix. */
+  bytes: boolean;
+  /** More JSONL records were present in the inspected suffix than were retained. */
+  entries: boolean;
+  /** Older snapshot messages were excluded by the message/entry limit. */
+  snapshot: boolean;
+}
+
+export interface ReadonlySessionReplay {
+  /** Canonical gated snapshot/compaction-aware messages; raw entries stay private. */
+  messages: Message[];
+  /** True when any source was truncated by this bounded inspection. */
+  bounded: boolean;
+  /** Explicit per-source truncation, without persisted token/path/text fields. */
+  truncation: SessionReplayTruncation;
+  /** Only raw/surviving counts: never raw event, branch, model or compaction data. */
+  counts: { entries: number; messages: number; compactions: number };
+  /** Rules are scanner-owned IDs, not text recovered from a poisoned entry. */
+  filtered: { dropped: number; rules: string[] };
+}
+
+const DEFAULT_REPLAY_TAIL = 200;
+const DEFAULT_REPLAY_MAX_BYTES = 1024 * 1024;
+
+function replayLimit(value: number | undefined, fallback: number, name: string): number {
+  const result = value ?? fallback;
+  if (!Number.isSafeInteger(result) || result <= 0) {
+    throw new RangeError(`${name} must be a positive safe integer`);
+  }
+  return result;
+}
+
+/**
+ * Read only a bounded suffix, retaining at most tail + 1 records before
+ * parsing. The look-ahead distinguishes a short transcript from a truncated
+ * window without loading or iterating the complete transcript.
+ */
+async function readSessionReplayWindow(
+  path: string,
+  tail: number,
+  maxBytes: number,
+): Promise<{ entries: SessionEntry[]; truncation: Pick<SessionReplayTruncation, "bytes" | "entries">; partial: boolean }> {
+  const handle = await open(path, "r");
+  try {
+    const info = await handle.stat();
+    const bytesTruncated = info.size > maxBytes;
+    const start = Math.max(0, info.size - maxBytes);
+    // Read the byte just before the cap as well. It distinguishes an exact
+    // row boundary from a partial first row without inspecting an older row.
+    const readStart = bytesTruncated ? Math.max(0, start - 1) : start;
+    const buffer = Buffer.alloc(info.size - readStart);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, readStart + offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    const exactBoundary = bytesTruncated && buffer[0] === 0x0a;
+    // The look-behind byte belongs to the excluded prefix, never to a row.
+    // Without a newline in the suffix, a complete JSON value may still begin
+    // exactly at maxBytes before EOF; do not discard that valid final row.
+    let content = buffer.subarray(bytesTruncated ? 1 : 0, offset).toString("utf8");
+    let partial = false;
+    if (bytesTruncated && !exactBoundary) {
+      const boundary = content.indexOf("\n");
+      if (boundary >= 0) content = content.slice(boundary + 1);
+      else {
+        try {
+          JSON.parse(content);
+        } catch {
+          content = "";
+          partial = true;
+        }
+      }
+    }
+    const terminated = content.endsWith("\n");
+    const complete = terminated ? content.slice(0, -1) : content;
+    const lines = complete ? complete.split("\n") : [];
+    const suffix = terminated ? "" : (lines.at(-1) ?? "");
+    const exactTail = !partial && !terminated && suffix.trim().length > 0;
+    const entries = parseSessionEntries(exactTail ? lines.slice(0, -1).join("\n") : complete, { strict: true });
+    if (exactTail) {
+      try {
+        entries.push(JSON.parse(suffix) as SessionEntry);
+      } catch {
+        partial = true;
+      }
+    }
+    return {
+      entries: entries.slice(-tail),
+      truncation: { bytes: bytesTruncated, entries: entries.length > tail || partial },
+      partial,
+    };
+  } finally {
+    await handle.close();
+  }
 }
 
 export class SessionStore {
@@ -505,6 +664,35 @@ export class SessionStore {
     }
     summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     return limit ? summaries.slice(0, limit) : summaries;
+  }
+
+  /**
+   * Bounded, gated, read-only inspection. Unlike open(), this neither starts
+   * SQLite reconciliation nor returns a Session whose close() could mark the
+   * live session exited. Snapshot and compaction reads preserve messages()'s
+   * canonical state for the visible suffix; a byte cap cannot reconstruct
+   * older omitted entries, so bounded reports that loss explicitly.
+   */
+  async replaySession(
+    id: string,
+    opts: SessionReplayOptions = {},
+  ): Promise<ReadonlySessionReplay | undefined> {
+    if (!isValidSessionId(id)) return undefined;
+    const tail = replayLimit(opts.tail, DEFAULT_REPLAY_TAIL, "tail");
+    const maxBytes = replayLimit(opts.maxBytes, DEFAULT_REPLAY_MAX_BYTES, "maxBytes");
+    const path = join(this.dir, `${id}.jsonl`);
+    let window: { entries: SessionEntry[]; truncation: Pick<SessionReplayTruncation, "bytes" | "entries">; partial: boolean };
+    try {
+      window = await readSessionReplayWindow(path, tail, maxBytes);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    const impl = new SessionImpl(id, path);
+    return impl.replayReadonlyWindow(
+      window.entries, tail, window.partial, window.truncation.bytes,
+      window.truncation.entries, maxBytes,
+    );
   }
 
   private async ensure(): Promise<void> {
@@ -615,6 +803,122 @@ class SessionImpl implements Session {
     this.writer = writerFor(path);
   }
 
+  private boundedReadonlySnapshot(maxBytes: number, tail: number): BoundedSnapshotRead | null {
+    // Inspection must never call getDb() through dbReadSnapshotTrusted(), even
+    // when an older index lockfile is present. The dedicated reader opens a
+    // private copy. A missing snapshot is distinct from a corrupt or unreadable
+    // one; the latter refuses the partial aggregate instead of implying no history.
+    return dbReadSnapshotForReplay(this.id, { maxBytes, maxMessages: tail });
+  }
+
+  private readonlyMergedReplay(
+    raw: readonly SessionEntry[], tail: number,
+    partial: boolean,
+    truncatedBytes: boolean,
+    truncatedEntries: boolean,
+    maxBytes: number,
+  ): ReadonlySessionReplay {
+    const snapshotRead = this.boundedReadonlySnapshot(maxBytes, tail);
+    if (snapshotRead?.unavailable) {
+      throw new Error("Session snapshot is unavailable; refusing an incomplete replay");
+    }
+    const snapshot = snapshotRead?.snapshot ?? null;
+    const fromSnapshot = snapshot?.messages.map((message) => ({
+      entry: { type: "message" as const, ts: snapshot.ts, message }, source: "snapshot" as const,
+    })) ?? [];
+    const fromTail = raw
+      .filter((entry) => !snapshot || entry.type !== "message" || entry.ts > snapshot.ts)
+      .map((entry) => ({ entry, source: "jsonl" as const }));
+    const merged: { entry: SessionEntry; source: "snapshot" | "jsonl" }[] = [...fromSnapshot, ...fromTail];
+    // One canonical entry limit applies after both sources have been merged.
+    const retained = merged.slice(-tail);
+    const snapshotKept = retained.filter((x) => x.source === "snapshot").length;
+    const snapshotTruncated = snapshotRead?.truncated === true || fromSnapshot.length > snapshotKept;
+    const kept: { entry: SessionEntry; source: "snapshot" | "jsonl" }[] = [];
+    const rules: string[] = [];
+    let filteredCount = 0;
+    // Gate one source-attributed entry at a time. Indexing `retained` with the
+    // compacted output would assign the wrong source after a poisoned drop.
+    for (const retainedItem of retained) {
+      const gated = filterSessionEntriesForRead([retainedItem.entry]);
+      filteredCount += gated.dropped;
+      for (const rule of gated.rules) if (!rules.includes(rule)) rules.push(rule);
+      for (const entry of gated.kept) kept.push({ entry, source: retainedItem.source });
+    }
+    const dropped = filteredCount + (partial ? 1 : 0);
+    if (partial && !rules.includes("invalid_message")) rules.push("invalid_message");
+    if (dropped > 0) reportMemoryRetrievalDrop("session replay", dropped, rules);
+    let marker: CompactionKeptFrom | null = null;
+    let messageCountAtCompaction = 0;
+    let seenMessages = 0;
+    for (const { entry } of kept) {
+      if (entry.type === "message") seenMessages += 1;
+      else if (entry.type === "compaction") {
+        marker = parseKeptFrom(entry.keptFrom, entry.ts);
+        messageCountAtCompaction = seenMessages;
+      }
+    }
+    const visible: typeof kept = [];
+    let entryIndex = 0;
+    let messageIndex = 0;
+    for (const item of kept) {
+      if (item.entry.type === "message") {
+        if (
+          keptFromKeepsMessage(
+            marker,
+            { messageIndex, entryIndex, ts: item.entry.ts },
+            messageCountAtCompaction,
+          )
+        ) {
+          visible.push(item);
+        }
+        messageIndex += 1;
+      } else {
+        visible.push(item);
+      }
+      entryIndex += 1;
+    }
+    // Bound the public message array after merge and redaction. Non-message
+    // slots are only internal compaction/count metadata, not raw output.
+    // Omitting a whole message is always explicit in truncation/bounded.
+    const excluded: typeof visible = [];
+    const boundedVisible: typeof visible = [];
+    let jsonBytes = 2; // []
+    let messageCount = 0;
+    for (let index = visible.length - 1; index >= 0; index--) {
+      const item = visible[index]!;
+      if (item.entry.type === "message") {
+        const bytes = Buffer.byteLength(JSON.stringify(item.entry.message), "utf8");
+        const delimiter = messageCount > 0 ? 1 : 0;
+        if (jsonBytes + bytes + delimiter > maxBytes) {
+          excluded.push(item);
+          continue;
+        }
+        jsonBytes += bytes + delimiter;
+        messageCount++;
+      }
+      boundedVisible.push(item);
+    }
+    boundedVisible.reverse();
+    const bytesBounded = truncatedBytes || excluded.length > 0;
+    const truncation = {
+      bytes: bytesBounded,
+      entries: truncatedEntries || partial || merged.length > tail,
+      snapshot: snapshotTruncated || excluded.some(({ source }) => source === "snapshot"),
+    };
+    return {
+      messages: boundedVisible.flatMap(({ entry }) => entry.type === "message" ? [entry.message] : []),
+      bounded: partial || bytesBounded || truncation.entries || truncation.snapshot,
+      truncation,
+      counts: {
+        entries: boundedVisible.length,
+        messages: boundedVisible.filter(({ entry }) => entry.type === "message").length,
+        compactions: boundedVisible.filter(({ entry }) => entry.type === "compaction").length,
+      },
+      filtered: { dropped, rules },
+    };
+  }
+
   async append(entry: SessionEntry): Promise<void> {
     const written = this.writer.enqueue(`${JSON.stringify(entry)}\n`);
     if (entry.type === "message") {
@@ -684,6 +988,23 @@ class SessionImpl implements Session {
       }
     }
     return latest;
+  }
+
+  /**
+   * Gate a bounded raw window without opening or closing a live session.
+   * Raw metadata is used internally for canonical compaction semantics only:
+   * the public response comprises gated messages, counts and scanner rule IDs.
+   */
+  /** Internal wrapper retained for focused readers; perform one canonical window. */
+  replayReadonlyWindow(
+    raw: readonly SessionEntry[],
+    tail: number,
+    partial = false,
+    truncatedBytes = false,
+    truncatedEntries = false,
+    maxBytes = DEFAULT_REPLAY_MAX_BYTES,
+  ): ReadonlySessionReplay {
+    return this.readonlyMergedReplay(raw, tail, partial, truncatedBytes, truncatedEntries, maxBytes);
   }
 
   /**
@@ -819,11 +1140,24 @@ export function createSessionStore(
  * Used by the tree/export readers so they agree with the session replay
  * semantics on what counts as an entry.
  */
-export function parseSessionEntries(content: string): SessionEntry[] {
+export function parseSessionEntries(
+  content: string,
+  opts: { strict?: boolean; tolerateTruncatedFinal?: boolean } = {},
+): SessionEntry[] {
   const entries: SessionEntry[] = [];
-  for (const line of content.split("\n")) {
+  const lines = content.split("\n");
+  for (const [index, line] of lines.entries()) {
     if (!line.trim()) continue;
-    const entry = parseSessionEntry(line);
+    let entry: SessionEntry | null;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      entry = isValidSessionEntry(parsed) ? parsed : null;
+    } catch (error) {
+      const partialFinal = opts.tolerateTruncatedFinal === true &&
+        index === lines.length - 1 && !content.endsWith("\n");
+      if (!opts.strict || partialFinal) continue;
+      throw new Error(`Invalid persisted session JSON at entry ${index + 1}`, { cause: error });
+    }
     if (entry) entries.push(entry);
   }
   return entries;

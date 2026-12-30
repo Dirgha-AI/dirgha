@@ -1,128 +1,62 @@
-/**
- * Read-only replay of a completed background agent's durable session.
- *
- * This is session inspection, not continuation: no provider, tool executor or
- * new user turn is created, and no entries are appended. Persisted content is
- * filtered through the session read gate before it is returned.
- *
- * Licensed under the Apache License, Version 2.0.
- */
-
-import {
-  createSessionStore,
-  filterSessionEntriesForRead,
-  type SessionEntry,
-  type SessionStore,
-} from "../context/session.js";
+/** Completed background inspection only; never a new turn. Apache-2.0. */
+import { createSessionStore, type ReadonlySessionReplay, type SessionStore } from "../context/session.js";
 import { reportMemoryRetrievalDrop } from "../context/memory-content-guard.js";
-import type { Message } from "../kernel/types.js";
-import type { BackgroundAgentRecord } from "./background.js";
+import {
+  publicBackgroundAgentMetadata,
+  readBackgroundAgentMetadata,
+  type BackgroundAgentRecord,
+  type PublicBackgroundMetadata,
+} from "./background.js";
 
-export type BackgroundReplayErrorCode =
-  | "not-completed"
-  | "session-not-recorded"
-  | "session-not-found"
-  | "empty-history"
-  | "replay-failed";
-
+export const BACKGROUND_REPLAY_TAIL = 200;
+export const BACKGROUND_REPLAY_MAX_BYTES = 1024 * 1024;
+export type BackgroundReplayErrorCode = "not-completed" | "session-not-recorded" | "session-not-found" | "empty-history" | "poisoned-metadata" | "invalid-metadata" | "replay-failed";
 export class BackgroundReplayError extends Error {
-  constructor(
-    readonly code: BackgroundReplayErrorCode,
-    message: string,
-    readonly cause?: unknown,
-  ) {
-    super(message);
-    this.name = "BackgroundReplayError";
+  constructor(public readonly code: BackgroundReplayErrorCode, message: string, public readonly cause?: unknown) {
+    super(message); this.name = "BackgroundReplayError";
   }
 }
-
-export interface BackgroundAgentReplay {
+export interface BackgroundReplayRun extends Omit<PublicBackgroundMetadata, "state"> { state: "completed" }
+export interface BackgroundAgentReplay extends ReadonlySessionReplay {
   operation: "replay";
   newTurn: false;
-  sessionId: string;
-  entries: SessionEntry[];
-  messages: Message[];
-  filtered: {
-    dropped: number;
-    rules: string[];
-  };
+  run: BackgroundReplayRun;
 }
 
-export interface BackgroundReplayOptions {
-  sessions?: SessionStore;
-}
-
-/** Open and gate the exact session recorded for a completed run. */
+/** All preparation is inside the typed error boundary, before session access. */
 export async function replayBackgroundAgent(
   record: BackgroundAgentRecord,
-  opts: BackgroundReplayOptions = {},
+  opts: { sessions?: SessionStore } = {},
 ): Promise<BackgroundAgentReplay> {
-  if (record.state !== "completed") {
-    throw new BackgroundReplayError(
-      "not-completed",
-      `Agent run ${record.id} is ${record.state}; only completed runs can be replayed.`,
-    );
-  }
-  const sessionId = record.sessionId?.trim();
-  if (!sessionId) {
-    throw new BackgroundReplayError(
-      "session-not-recorded",
-      `Agent run ${record.id} has no durable session id; refusing to start a new session.`,
-    );
-  }
-
-  const sessions = opts.sessions ?? createSessionStore();
-  let session;
+  let prepared: { safe: BackgroundReplayRun; sessionId: string };
   try {
-    session = await sessions.open(sessionId);
-  } catch (error) {
-    throw new BackgroundReplayError(
-      "replay-failed",
-      `Could not open session ${sessionId} for agent run ${record.id}.`,
-      error,
-    );
-  }
-  if (!session) {
-    throw new BackgroundReplayError(
-      "session-not-found",
-      `Durable session ${sessionId} for agent run ${record.id} was not found; refusing to start a new session.`,
-    );
-  }
-
-  try {
-    // This reader gates its own output, the sanctioned use of the raw entry
-    // stream. Keeping the filter result makes withheld/tainted items explicit
-    // to JSON callers instead of silently presenting a partial replay.
-    const rawEntries = await session.replayAllTrusted();
-    const filtered = filterSessionEntriesForRead(rawEntries);
-    if (filtered.dropped > 0) {
-      reportMemoryRetrievalDrop("background agent replay", filtered.dropped, filtered.rules);
+    if (record.state !== "completed") throw new BackgroundReplayError("not-completed", "Only completed runs are replayable.");
+    const read = readBackgroundAgentMetadata(record);
+    if (read.kind !== "ok") {
+      if (read.kind === "poisoned") reportMemoryRetrievalDrop("background agent run metadata", 1, read.rules);
+      const message = read.kind === "poisoned"
+        ? "Agent run has poisoned persisted metadata; refusing replay."
+        : "Agent run has invalid lifecycle metadata; refusing replay.";
+      throw new BackgroundReplayError(read.kind === "poisoned" ? "poisoned-metadata" : "invalid-metadata", message);
     }
-    const messages = filtered.kept
-      .filter((entry): entry is Extract<SessionEntry, { type: "message" }> => entry.type === "message")
-      .map((entry) => entry.message);
-    if (messages.length === 0) {
-      throw new BackgroundReplayError(
-        "empty-history",
-        `Durable session ${sessionId} for agent run ${record.id} has no replayable history.`,
-      );
-    }
-    return {
-      operation: "replay",
-      newTurn: false,
-      sessionId,
-      entries: filtered.kept,
-      messages,
-      filtered: { dropped: filtered.dropped, rules: [...filtered.rules] },
-    };
+    const sessionId = record.sessionId?.trim();
+    if (!sessionId) throw new BackgroundReplayError("session-not-recorded", "Agent run has no durable session id; refusing a new session.");
+    const projected = publicBackgroundAgentMetadata(read.metadata, true);
+    prepared = { safe: { ...projected, state: "completed" }, sessionId };
   } catch (error) {
     if (error instanceof BackgroundReplayError) throw error;
-    throw new BackgroundReplayError(
-      "replay-failed",
-      `Could not replay durable session ${sessionId} for agent run ${record.id}.`,
-      error,
-    );
-  } finally {
-    session.close();
+    throw new BackgroundReplayError("invalid-metadata", "Agent run has invalid lifecycle metadata; refusing replay.", error);
+  }
+  try {
+    const sessions = opts.sessions ?? createSessionStore();
+    const replay = await sessions.replaySession(prepared.sessionId, {
+      tail: BACKGROUND_REPLAY_TAIL, maxBytes: BACKGROUND_REPLAY_MAX_BYTES,
+    });
+    if (!replay) throw new BackgroundReplayError("session-not-found", "Durable session was not found; refusing a new session.");
+    if (replay.messages.length === 0) throw new BackgroundReplayError("empty-history", "No gated replayable messages remain in the bounded window.");
+    return { operation: "replay", newTurn: false, run: prepared.safe, ...replay };
+  } catch (error) {
+    if (error instanceof BackgroundReplayError) throw error;
+    throw new BackgroundReplayError("replay-failed", "Bounded session replay failed; no new session was started.", error);
   }
 }

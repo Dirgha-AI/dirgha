@@ -22,6 +22,8 @@ import {
   type CustomAgentDefinition,
 } from "./definitions.js";
 import type { AgentWorkspace, WorkspaceIsolator } from "./worktree.js";
+import { filterPersistedRecordMetadataForRead } from "../context/session-read-gate.js";
+import { redactMemoryText } from "../context/memory-policy.js";
 
 export type BackgroundAgentState =
   | "queued"
@@ -52,6 +54,67 @@ export interface BackgroundAgentRecord {
   createdAt: number;
   startedAt?: number;
   updatedAt: number;
+}
+
+export type BackgroundMetadataRead =
+  | { kind: "ok"; metadata: BackgroundAgentReadMetadata }
+  | { kind: "poisoned" | "invalid"; rules: string[] };
+
+export interface BackgroundAgentReadMetadata {
+  id: string;
+  name: string;
+  task: string;
+  state: BackgroundAgentState;
+  tools: string[];
+  usage: { inputTokens: number; outputTokens: number };
+  createdAt: number;
+  updatedAt: number;
+  startedAt?: number;
+  stopRequested?: boolean;
+  error?: string;
+}
+
+function publicBackgroundAgentId(value: string): string {
+  // Memory redaction deliberately preserves some word characters. An email
+  // embedded in an opaque id therefore needs this id-specific projection too.
+  // Match the raw id internally, but expose only a bounded, inert diagnostic.
+  // Keep the conventional prefix separate: the memory redactor's email match
+  // can otherwise consume it along with the local part.
+  const prefix = value.startsWith("agt_") ? "agt_" : "";
+  const redacted = prefix + redactMemoryText(value.slice(prefix.length)).replace(
+    /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
+    "[redacted-email]",
+  );
+  return /^[\w.[\]-]{1,160}$/.test(redacted)
+    ? redacted
+    : "[redacted-agent-id]";
+}
+
+function metadataTimestamp(value: unknown): value is number {
+  // JSON from another process is untyped. Bounds do not silently clamp values.
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 &&
+    value <= Date.now() + 24 * 60 * 60 * 1000;
+}
+
+function completeMetadataShape(record: BackgroundAgentRecord): boolean {
+  if (!record || typeof record !== "object" || Array.isArray(record)) return false;
+  const usage = record.usage as unknown;
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return false;
+  const counters = usage as Record<string, unknown>;
+  return typeof record.id === "string" && record.id.length > 0 && record.id.length <= 1024 &&
+    typeof record.name === "string" && typeof record.task === "string" &&
+    KNOWN_STATES.has(record.state) && Array.isArray(record.tools) &&
+    record.tools.every((tool) => typeof tool === "string") &&
+    ["inputTokens", "outputTokens"].every((key) =>
+      typeof counters[key] === "number" && Number.isSafeInteger(counters[key]) && counters[key]! >= 0) &&
+    metadataTimestamp(record.createdAt) && metadataTimestamp(record.updatedAt) &&
+    (record.startedAt === undefined || metadataTimestamp(record.startedAt)) &&
+    (record.sessionId === undefined || typeof record.sessionId === "string") &&
+    (record.sessionId === undefined || (typeof record.sessionId === "string" && record.sessionId.length <= 1024)) &&
+    (record.lastLine === undefined || (typeof record.lastLine === "string" && record.lastLine.length <= 4_194_304)) &&
+    (record.outputTail === undefined || (typeof record.outputTail === "string" && record.outputTail.length <= 4_194_304)) &&
+    (record.error === undefined || (typeof record.error === "string" && record.error.length <= 65_536)) &&
+    (record.stopRequested === undefined || typeof record.stopRequested === "boolean");
 }
 
 export interface BackgroundRunInput {
@@ -137,6 +200,43 @@ export class BackgroundAgentError extends Error {
   }
 }
 
+/** Persisted values are validated/scanned before any session or DB lookup. */
+export function readBackgroundAgentMetadata(record: BackgroundAgentRecord): BackgroundMetadataRead {
+  if (!completeMetadataShape(record)) return { kind: "invalid", rules: [] };
+  const scan = filterPersistedRecordMetadataForRead(record, "background agent run metadata");
+  if (scan.dropped > 0) return { kind: "poisoned", rules: scan.rules };
+  return {
+    kind: "ok",
+    metadata: {
+      id: publicBackgroundAgentId(record.id), name: redactMemoryText(record.name),
+      task: redactMemoryText(record.task), state: record.state,
+      tools: record.tools.map((tool) => redactMemoryText(tool)),
+      usage: {
+        inputTokens: record.usage.inputTokens,
+        outputTokens: record.usage.outputTokens,
+      },
+      createdAt: record.createdAt, updatedAt: record.updatedAt,
+      ...(record.startedAt !== undefined ? { startedAt: record.startedAt } : {}),
+      ...(record.stopRequested !== undefined ? { stopRequested: record.stopRequested } : {}),
+      ...(record.error !== undefined ? { error: redactMemoryText(record.error) } : {}),
+    },
+  };
+}
+
+/** Never returns sessionId, lastLine, outputTail, stop-control, or unknown fields. */
+export type PublicBackgroundMetadata = Omit<BackgroundAgentReadMetadata, "stopRequested" | "task"> & { task?: string };
+
+export function publicBackgroundAgentMetadata(
+  metadata: BackgroundAgentReadMetadata,
+  includeTask = false,
+): PublicBackgroundMetadata {
+  const { stopRequested: _stopRequested, ...lifecycle } = metadata;
+  const safe = { ...lifecycle, tools: [...metadata.tools], usage: { ...metadata.usage } };
+  if (includeTask) return safe;
+  const { task: _task, ...withoutTask } = safe;
+  return withoutTask;
+}
+
 const TERMINAL: ReadonlySet<BackgroundAgentState> = new Set([
   "completed",
   "failed",
@@ -159,20 +259,23 @@ export function lookupBackgroundAgent(
   records: readonly BackgroundAgentRecord[],
   id: string,
 ): BackgroundAgentLookup {
-  if (id.length === 0) return { kind: "not-found" };
+  // Match the opaque persisted id exactly; redact only diagnostic candidates.
+  // Redaction before matching could turn distinct ids into false matches.
+  if (id.length === 0 || id.length > 1024) return { kind: "not-found" };
   const exact = records.find((record) => record.id === id);
   if (exact) return { kind: "found", record: cloneRecord(exact) };
   const matches = records.filter((record) => record.id.startsWith(id));
   if (matches.length === 1) return { kind: "found", record: cloneRecord(matches[0]!) };
   if (matches.length > 1) {
-    return { kind: "ambiguous", matches: matches.map((record) => record.id) };
+    return { kind: "ambiguous", matches: matches.map((record) => publicBackgroundAgentId(record.id)) };
   }
   return { kind: "not-found" };
 }
 
 export type BackgroundAgentWaitOutcome =
-  | { status: "terminal"; record: BackgroundAgentRecord; waitedMs: number }
-  | { status: "timeout"; record: BackgroundAgentRecord | null; waitedMs: number }
+  | { status: "terminal"; record: PublicBackgroundMetadata; waitedMs: number }
+  | { status: "metadata-refused"; reason: "invalid" | "poisoned"; rules: string[]; waitedMs: number }
+  | { status: "timeout"; record: PublicBackgroundMetadata | null; waitedMs: number }
   | { status: "not-found"; waitedMs: number }
   | { status: "ambiguous"; matches: string[]; waitedMs: number };
 
@@ -206,7 +309,7 @@ export async function waitForDurableBackgroundAgent(
   }
   const started = now();
   const deadline = started + timeoutMs;
-  let latest: BackgroundAgentRecord | null = null;
+  let latest: PublicBackgroundMetadata | null = null;
 
   while (true) {
     const lookup = lookupBackgroundAgent(store.load(), id);
@@ -215,7 +318,11 @@ export async function waitForDurableBackgroundAgent(
     if (lookup.kind === "ambiguous") {
       return { status: "ambiguous", matches: lookup.matches, waitedMs };
     }
-    latest = lookup.record;
+    const read = readBackgroundAgentMetadata(lookup.record);
+    if (read.kind !== "ok") {
+      return { status: "metadata-refused", reason: read.kind, rules: read.rules, waitedMs };
+    }
+    latest = publicBackgroundAgentMetadata(read.metadata);
     if (isTerminalAgentState(latest.state)) {
       return { status: "terminal", record: latest, waitedMs };
     }

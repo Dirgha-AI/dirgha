@@ -40,6 +40,11 @@ import {
   type BackgroundAgentRecord,
 } from "../../agents/background.js";
 import { extractText } from "../../kernel/message.js";
+import type { ReadonlySessionReplay } from "../../context/session.js";
+
+import { type BackgroundReplayErrorCode } from "../../agents/replay.js";
+import { redactMemoryText } from "../../context/memory-policy.js";
+import { reportMemoryRetrievalDrop } from "../../context/memory-content-guard.js";
 import {
   attachWatcher,
   detachWatcher,
@@ -90,7 +95,7 @@ Usage:
   dirgha agents federation [--json] Local durable jobs plus the remote view
 
 Wait options:
-  --timeout <seconds>  Deadline from 0 to 86400 (default: 30)
+  --timeout <seconds>  Deadline from 0 to 86400 (default: 30; 0 checks once)
   --json               Machine-readable result
 
 resume only replays existing session history; it never starts a new turn.
@@ -199,23 +204,44 @@ function parseWaitArgs(argv: readonly string[]): WaitArgs {
       continue;
     }
     if (arg.startsWith("-")) {
-      return { json, help, timeoutMs, error: `unknown wait option ${arg}` };
+      return { json, help, timeoutMs, error: `Unknown wait option: ${arg.replace(/[^\x20-\x7e]/g, "?")}` };
     }
     positionals.push(arg);
   }
-  if (positionals.length > 1) {
-    return { json, help, timeoutMs, error: "wait accepts exactly one agent run id" };
+  if (positionals.length !== 1) {
+    return { json, help, timeoutMs, error: "Usage: dirgha agents wait <id> [--timeout seconds] [--json]" };
   }
   return { id: positionals[0], json, help, timeoutMs };
 }
 
-function writeReplayText(record: BackgroundAgentRecord, replay: {
-  sessionId: string;
-  messages: Array<Parameters<typeof extractText>[0]>;
+function truncateUtf8Bytes(text: string, limit: number): string {
+  if (Buffer.byteLength(text, "utf8") <= limit) return text;
+  let length = 0;
+  let result = "";
+  for (const character of text) {
+    const bytes = Buffer.byteLength(character, "utf8");
+    if (length + bytes > limit) break;
+    length += bytes;
+    result += character;
+  }
+  return result;
+}
+
+function jsonSafeAgentMessage(text: string): string {
+  return text.replace(/[\\"]/g, "?").replace(/[\u0000-\u001f\u007f]/g, "?");
+}
+
+function metadataRefusal(code: BackgroundReplayErrorCode, json: boolean, rules: readonly string[] = []): number {
+  if (code === "poisoned-metadata") reportMemoryRetrievalDrop("background agent run metadata", 1, rules);
+  return commandError(code, "Agent metadata refused; use a valid non-poisoned lifecycle record.", json);
+}
+
+function writeReplayText(record: Pick<BackgroundAgentRecord, "id" | "name">, replay: {
+  messages: ReadonlySessionReplay["messages"];
   filtered: { dropped: number; rules: string[] };
+  bounded: boolean;
 }): void {
   stdout.write(`Agent run ${record.id} (${record.name}) — completed\n`);
-  stdout.write(`  session : ${replay.sessionId}\n`);
   stdout.write(`  replayed: ${replay.messages.length} message(s), read-only; no new turn\n`);
   if (replay.filtered.dropped > 0) {
     stdout.write(
@@ -223,7 +249,12 @@ function writeReplayText(record: BackgroundAgentRecord, replay: {
     );
   }
   const lastAssistant = [...replay.messages].reverse().find((message) => message.role === "assistant");
-  if (lastAssistant) stdout.write(`\nLast assistant:\n${extractText(lastAssistant)}\n`);
+  const excerpt = extractText(lastAssistant ?? { role: "system", content: "" })
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "?");
+  if (excerpt) stdout.write(`\nLast assistant (bounded to 4096 bytes):\n${truncateUtf8Bytes(excerpt, 4096)}\n`);
+  if (replay.bounded) {
+    stdout.write("\nBounded replay: older entries outside the byte/tail window were omitted.\n");
+  }
 }
 
 export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number> {
@@ -317,15 +348,16 @@ export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number
         return EXIT_OK;
       }
       if (args.error) {
-        const code = args.error.includes("unknown") ? "unknown-option" : "invalid-timeout";
+        const code = args.error.startsWith("Unknown wait option") ? "unknown-option" : args.error.startsWith("Usage:") ? "usage" : "invalid-timeout";
         return commandError(code, args.error, args.json);
       }
-      if (!args.id) {
-        stdout.write("usage: dirgha agents wait <id> [--timeout <seconds>] [--json]\n");
-        return EXIT_FAILED;
+      if (!args.id) return commandError("usage", "Usage: dirgha agents wait <id> [--timeout seconds] [--json]", args.json);
+      const id = args.id;
+      if (id.length > 1024 || redactMemoryText(id) !== id) {
+        return commandError("invalid-id", "Agent run id failed the read gate.", args.json);
       }
       try {
-        const outcome = await waitForDurableBackgroundAgent(new FileDashboardStore(), args.id, {
+        const outcome = await waitForDurableBackgroundAgent(new FileDashboardStore(), id, {
           timeoutMs: args.timeoutMs,
         });
         if (outcome.status === "not-found") {
@@ -334,8 +366,14 @@ export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number
         if (outcome.status === "ambiguous") {
           return commandError(
             "ambiguous-id",
-            `Agent run id "${args.id}" is ambiguous: ${outcome.matches.join(", ")}`,
+            jsonSafeAgentMessage(`Agent run id "${args.id}" is ambiguous: ${outcome.matches.join(", ")}`),
             args.json,
+          );
+        }
+        if (outcome.status === "metadata-refused") {
+          return metadataRefusal(
+            outcome.reason === "poisoned" ? "poisoned-metadata" : "invalid-metadata",
+            args.json, outcome.rules,
           );
         }
         if (outcome.status === "timeout") {
@@ -357,16 +395,12 @@ export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number
           );
         } else {
           stdout.write(
-            `${record.id} reached ${record.state} after ${(outcome.waitedMs / 1000).toFixed(1)}s.\n${record.lastLine}\n`,
+            `${record.id} reached ${record.state} after ${(outcome.waitedMs / 1000).toFixed(1)}s.\n`,
           );
         }
         return record.state === "completed" ? EXIT_OK : EXIT_FAILED;
       } catch (error) {
-        return commandError(
-          "wait-failed",
-          `Could not wait for agent run ${args.id}: ${error instanceof Error ? error.message : String(error)}`,
-          args.json,
-        );
+        return commandError("wait-failed", "Background agent wait failed; no session was opened.", args.json);
       }
     }
     case "resume": {
@@ -390,6 +424,9 @@ export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number
           json,
         );
       }
+      if (id.length > 1024 || redactMemoryText(id) !== id) {
+        return commandError("invalid-id", "Agent run id is invalid.", json);
+      }
       const lookup = lookupBackgroundAgent(new FileDashboardStore().load(), id);
       if (lookup.kind === "not-found") {
         return commandError("not-found", `No agent run matches "${id}".`, json);
@@ -397,7 +434,7 @@ export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number
       if (lookup.kind === "ambiguous") {
         return commandError(
           "ambiguous-id",
-          `Agent run id "${id}" is ambiguous: ${lookup.matches.join(", ")}`,
+          jsonSafeAgentMessage(`Agent run id "${id}" is ambiguous: ${lookup.matches.join(", ")}`),
           json,
         );
       }
@@ -405,9 +442,9 @@ export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number
         const { replayBackgroundAgent } = await import("../../agents/replay.js");
         const replay = await replayBackgroundAgent(lookup.record);
         if (json) {
-          stdout.write(`${JSON.stringify({ ok: true, run: lookup.record, replay }, null, 2)}\n`);
+          stdout.write(`${JSON.stringify({ ok: true, run: replay.run, replay }, null, 2)}\n`);
         } else {
-          writeReplayText(lookup.record, replay);
+          writeReplayText(replay.run, replay);
         }
         return EXIT_OK;
       } catch (error) {
@@ -417,7 +454,7 @@ export async function runAgents(argv: string[], ctx?: AgentsCtx): Promise<number
         }
         return commandError(
           "replay-failed",
-          `Could not replay agent run ${id}: ${error instanceof Error ? error.message : String(error)}`,
+          `Could not replay agent run: ${error instanceof Error ? error.message : String(error)}`,
           json,
         );
       }
