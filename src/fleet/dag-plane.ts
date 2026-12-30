@@ -138,7 +138,8 @@ export class DagPlane {
 
   constructor(options: DagPlaneOptions) {
     this.stateDir = resolve(options.stateDir);
-    this.exec = options.exec ?? defaultExec(options.env ?? process.env, options.stateDir);
+    mkdirSync(this.stateDir, { recursive: true });
+    this.exec = options.exec ?? defaultExec(options.env ?? process.env, this.stateDir);
   }
 
   private async call<T>(args: string[]): Promise<T> {
@@ -172,6 +173,13 @@ export class DagPlane {
     return this.call(args);
   }
 
+  /** Record a preflight for a box whose free bytes were measured over the transport. */
+  preflightMeasured(box: string, path: string, freeBytes: number, ttlSeconds?: number): Promise<{ preflight_id: string; participating: boolean; free_bytes: number }> {
+    const args = ["host", "preflight", "--box", box, "--path", path, "--free-bytes", String(freeBytes)];
+    if (ttlSeconds !== undefined) args.push("--ttl-s", String(ttlSeconds));
+    return this.call(args);
+  }
+
   addNode(file: string): Promise<{ node: DagNodeDoc; spec_sha256: string }> {
     return this.call(["node", "add", "--file", file]);
   }
@@ -182,6 +190,11 @@ export class DagPlane {
 
   showNode(nodeId: string): Promise<{ node: DagNodeSummary; active_lease: Record<string, unknown> | null; events: Array<Record<string, unknown>> }> {
     return this.call(["node", "show", nodeId]);
+  }
+
+  /** Move a queued node to the terminal failed state (e.g. its box is stopped). */
+  failNode(nodeId: string, reason: string): Promise<{ node_id: string; state: string; reason: string }> {
+    return this.call(["node", "fail", nodeId, "--reason", reason]);
   }
 
   claim(input: {
@@ -239,6 +252,39 @@ export class DagPlane {
 
   verifyReceipts(root: string): Promise<{ root_dag_id: string; receipts: number; head_sha256: string | null; verified: boolean }> {
     return this.call(["receipt", "verify", "--root", root]);
+  }
+
+  acquireRailOwner(input: { root: string; repo: string; owner: string; ttlMs?: number }): Promise<{ fencing_epoch: number }> {
+    const args = ["rail", "acquire", "--root", input.root, "--repo", input.repo, "--owner", input.owner];
+    if (input.ttlMs !== undefined) args.push("--ttl-ms", String(input.ttlMs));
+    return this.call(args);
+  }
+
+  /** Build the merge car for approved nodes; the rail refuses without exact-head approval + evidence. */
+  buildMergeCar(input: {
+    root: string;
+    repo: string;
+    base: string;
+    expectedOldMain: string;
+    nodes: string[];
+    owner: string;
+    gitDir: string;
+    epoch: number;
+    admission?: "normal" | "rehearsal" | "emergency";
+  }): Promise<Record<string, unknown>> {
+    const args = [
+      "merge-car", "build",
+      "--root", input.root,
+      "--repo", input.repo,
+      "--base", input.base,
+      "--expected-old-main", input.expectedOldMain,
+      "--nodes", input.nodes.join(","),
+      "--owner", input.owner,
+      "--git-dir", input.gitDir,
+      "--epoch", String(input.epoch),
+    ];
+    if (input.admission) args.push("--admission", input.admission);
+    return this.call(args);
   }
 }
 

@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **260**
-- Risky flows: **142**
+- Scanned files: **263**
+- Risky flows: **144**
 - Dry-run covered: **12**
-- Accepted risk: **130** (108 from documented root defaults)
+- Accepted risk: **132** (109 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -41,6 +41,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `cli:audit` | audit.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:avatar` | avatar.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:browser-qa` | browser-qa.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
+| `cli:call` | call.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:cluster` | cluster.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:codemap` | codemap.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
 | `cli:computer-setup` | computer-setup.ts module | mutation | User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt. | root-default |
@@ -103,6 +104,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `fleet:dag-plane` | dag-plane.ts module | dispatch | Fleet internals; dispatch and apply-back are guarded at their adapters. | root-default |
 | `fleet:dag` | fleet DAG step notifications | send | Notifications go through Mailbox.send, which refuses under DRY_RUN; no external transport. | registry-entry |
 | `fleet:host-session` | authenticated host session | dispatch, send | The session enforces replay guards, bounded queues and channel pinning; there is no spend/send/deploy transport to plan. | registry-entry |
+| `fleet:instabox-host` | fleet InstaBox host transport | dispatch | Only boxes named by the host policy are granted; the dispatch is reached through runFleet's assertRealDispatchAllowed dry-run guard and a stopped box is terminal, never relocated. | registry-entry |
 | `fleet:scratchpad` | scratchpad.ts module | dispatch | Fleet internals; dispatch and apply-back are guarded at their adapters. | root-default |
 | `fleet:state` | state.ts module | dispatch | Fleet internals; dispatch and apply-back are guarded at their adapters. | root-default |
 | `fleet:tripleshot` | runTripleshot (three fleet variants) | dispatch | Runs through runFleet, which refuses under DRY_RUN; the variant loop adds no separate transport. | registry-entry |
