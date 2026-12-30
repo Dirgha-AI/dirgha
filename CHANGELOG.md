@@ -196,6 +196,37 @@
   prints a compact text table by default, and degrades to zeros on missing or
   malformed files without throwing.
 
+- **Linear Agent OAuth (`actor=app`) and proactive session creation.**
+  `src/integrations/linear-oauth.ts` (re-exported from
+  `src/integrations/linear-agent.ts`) adds `buildLinearAuthorizeUrl`
+  (`https://linear.app/oauth/authorize`, `response_type=code`, `actor=app`,
+  default scopes `read,write,app:assignable,app:mentionable`),
+  `createLinearOAuthState` / timing-safe `verifyLinearOAuthState`,
+  `exchangeLinearCode` and `refreshLinearToken` (form-encoded POST to
+  `https://api.linear.app/oauth/token`, `LinearOAuthError` on non-200,
+  missing `access_token` or invalid JSON) and `buildLinearAppManifest`
+  (`name`, `description`, `developer`, `scopes`, `redirectUris`, `actor`,
+  `webhookEvents`). `createLinearAgentClient` sends OAuth access tokens as
+  `Authorization: Bearer <token>` (API keys stay raw) and adds
+  `createSessionOnIssue` (`agentSessionCreateOnIssue`) and
+  `createSessionOnComment` (`agentSessionCreateOnComment`) with the
+  `$input: AgentSessionCreateOnIssue!` /
+  `AgentSessionCreateOnComment!` wrapper (variables
+  `{ input: { issueId | commentId, externalUrls? } }`), id validation and
+  GraphQL error surfacing. CLI: `dirgha linear-agent auth [--client-id]
+  [--redirect-uri] [--scopes] [--state] [--client-secret-env] [--code]
+  [--expected-state] [--json]` prints the authorize URL, scopes, state and
+  manifest (dry-run, no network) or verifies `--expected-state` against
+  `--state` and exchanges `--code`, printing redacted token metadata;
+  `--client-secret-env` only accepts `LINEAR_*` / `DIRGHA_LINEAR_*` names.
+  `dirgha linear-agent session create (--issue <id> | --comment <id>)
+  [--apply] [--json]` prints the mutation and variables by default and calls
+  Linear only with `--apply`. New flags are registered in
+  `src/cli/flags.ts`; docs in `docs/linear-agent.md`. Tests:
+  `src/integrations/__tests__/linear-oauth.test.ts`,
+  `src/integrations/__tests__/linear-agent.test.ts`,
+  `src/cli/subcommands/__tests__/linear-agent.test.ts`.
+
 - **Independent read-only audit session.**
   `src/verify/independent-audit.ts` runs an in-process auditor restricted to
   read tools plus `submit_report` (writes, edits and shell calls are denied by
