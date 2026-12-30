@@ -260,4 +260,14 @@ export const builtinSlashCommandManifest: BuiltinSlashCommandEntry[] = [
     description: "Drive Savvy computer-use tasks: /computer status | start | pause | stop | inject | respond | events | screenshot",
     load: () => import("./computer.js").then((m) => m.computerSlashCommand),
   },
+  {
+    name: "plan",
+    description: "Show or toggle read-only plan mode: /plan [on|off|status]",
+    load: () => import("./plan.js").then((m) => m.planCommand),
+  },
+  {
+    name: "background",
+    description: "List, attach to or cancel background agent runs: /background [list|attach <id>|cancel <id>]",
+    load: () => import("./background.js").then((m) => m.backgroundCommand),
+  },
 ];

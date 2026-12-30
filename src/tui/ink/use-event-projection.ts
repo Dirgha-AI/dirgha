@@ -14,10 +14,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentEvent, UsageTotal } from "../../kernel/types.js";
 import type { EventStream } from "../../kernel/event-stream.js";
 import type { ToolStatus } from "./components/ToolBox.js";
-import {
-  findLastSafeSplitPoint,
-  MAX_LIVE_CHUNK_CHARS,
-} from "./markdown/split-point.js";
+import { splitLiveText } from "./markdown/split-point.js";
 import { minFlushMs } from "./is-small-terminal.js";
 
 export type TranscriptItem =
@@ -218,7 +215,34 @@ export function useEventProjection(
         clearTimeout(flushTimerRef.current);
         flushTimerRef.current = null;
       }
-      setLive((prev) => upsertText(prev, p.id, p.content));
+      pushLiveText(p.id, p.content);
+      pendingTextRef.current = null;
+    }
+
+    /**
+     * Project accumulated streaming text into the live item, splitting off
+     * everything beyond the viewport-sized cap into committed (<Static>)
+     * history. `splitLiveText` bounds both characters and rows so a burst
+     * larger than the terminal never leaves more than one viewport's worth
+     * of text in the live (diff-rendered) frame — Ink clears the whole
+     * screen whenever a frame is taller than the terminal.
+     */
+    function pushLiveText(id: string, content: string): void {
+      let pending = content;
+      if (opts.onCommitSplit) {
+        const split = splitLiveText(content);
+        pending = split.pending;
+        for (const chunk of split.committed) {
+          opts.onCommitSplit({
+            kind: "text",
+            id: randomUUID(),
+            content: chunk,
+          });
+        }
+      }
+      pendingTextRef.current = { id, content: pending };
+      lastFlushedTextRef.current = pending;
+      setLive((prev) => upsertText(prev, id, pending));
     }
 
     function flushPendingThinking(): void {
@@ -343,39 +367,7 @@ export function useEventProjection(
                 const flushTarget = pendingTextRef.current;
                 if (!flushTarget) return;
 
-                // Gemini CLI message splitting: when accumulated text
-                // grows beyond MAX_LIVE_CHUNK_CHARS, find a safe split
-                // point and push the older portion to committed (Static)
-                // history, keeping only the trailing chunk dynamic.
-                if (
-                  flushTarget.content.length > MAX_LIVE_CHUNK_CHARS &&
-                  opts.onCommitSplit
-                ) {
-                  const splitAt = findLastSafeSplitPoint(flushTarget.content);
-                  if (splitAt < flushTarget.content.length) {
-                    const committed = flushTarget.content
-                      .slice(0, splitAt)
-                      .trimEnd();
-                    const pending = flushTarget.content.slice(splitAt);
-                    if (committed.length > 0) {
-                      opts.onCommitSplit({
-                        kind: "text",
-                        id: randomUUID(),
-                        content: committed,
-                      });
-                    }
-                    pendingTextRef.current = {
-                      id: flushTarget.id,
-                      content: pending,
-                    };
-                    lastFlushedTextRef.current = pending;
-                    setLive((prev) => upsertText(prev, flushTarget.id, pending));
-                    return;
-                  }
-                }
-
-                lastFlushedTextRef.current = flushTarget.content;
-                setLive((prev) => upsertText(prev, flushTarget.id, flushTarget.content));
+                pushLiveText(flushTarget.id, flushTarget.content);
               },
               flushDelay(pendingTextRef.current?.content.length ?? 0),
             );

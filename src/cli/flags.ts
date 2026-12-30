@@ -102,6 +102,12 @@ const BOOLEAN_FLAGS = new Set<string>([
  * ...). Only these consume the following token when written without `=`.
  */
 const VALUE_FLAGS = new Set<string>([
+  // dirgha automations: schedule, timezone and overlap/missed policies.
+  "schedule",
+  "timezone",
+  "overlap",
+  "missed",
+  "max-retries",
   // dirgha robot: dataset/episode input, the sidecar interpreter, a named task
   // and the licence-checked model registry.
   "dataset",
