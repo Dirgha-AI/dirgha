@@ -138,6 +138,14 @@ def test_chunk_and_object_dedup(state, conn):
     assert b"".join(cas.iter_artifact(conn, state, b["sha256"])) == second
 
 
+def test_repeated_identical_chunks_in_one_upload(state, conn):
+    data = b"A" * 16
+    put = cas.put_stream(conn, state, io.BytesIO(data), chunk_size=8)
+    assert put["chunk_count"] == 2 and len(chunk_files(state)) == 1
+    assert b"".join(cas.iter_artifact(conn, state, put["sha256"])) == data
+    assert not temp_files(state) and not staging_entries(state)
+
+
 def test_atomic_writes_leave_no_temp_files_and_failed_stream_is_invisible(state, conn):
     with pytest.raises(RuntimeError):
         cas.put_stream(conn, state, FailingStream(b"partial-chunk"[:8]), chunk_size=8)

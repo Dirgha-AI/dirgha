@@ -134,13 +134,13 @@ def put_stream(conn, state_dir, stream, *, expected_sha256=None, expected_size=N
         if not isinstance(value, str) or not value:
             fail("validation_error", f"{label} must be a non-empty string", field=label)
     staging = Path(state_dir) / "cas" / "staging" / uuid.uuid4().hex
-    whole, total, chunks, publish = hashlib.sha256(), 0, [], []
+    whole, total, chunks, publish = hashlib.sha256(), 0, [], {}
     try:
         for ordinal, data in enumerate(iter_chunks(stream, chunk_size)):
             chunk_digest = digest_bytes(data)
-            if not _existing_chunk_ok(state_dir, chunk_digest, len(data)):
+            if chunk_digest not in publish and not _existing_chunk_ok(state_dir, chunk_digest, len(data)):
                 _stage_chunk(staging, chunk_digest, data)
-                publish.append((staging / chunk_digest[7:], _chunk_path(state_dir, chunk_digest)))
+                publish[chunk_digest] = (staging / chunk_digest[7:], _chunk_path(state_dir, chunk_digest))
             whole.update(data)
             total += len(data)
             chunks.append((ordinal, chunk_digest, len(data)))
@@ -150,7 +150,7 @@ def put_stream(conn, state_dir, stream, *, expected_sha256=None, expected_size=N
         content_sha256 = "sha256:" + whole.hexdigest()
         if expected_sha256 is not None and content_sha256 != expected_sha256:
             fail("digest_mismatch", "stream digest does not match expected_sha256", expected_sha256=expected_sha256, actual_sha256=content_sha256)
-        for staged, final in publish:
+        for staged, final in publish.values():
             _publish_chunk(staged, final)
         with write_tx(conn):
             existing = conn.execute("SELECT * FROM artifact_objects WHERE sha256=?", (content_sha256,)).fetchone()
