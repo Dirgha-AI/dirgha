@@ -111,6 +111,8 @@ describe('dirgha linear-agent CLI', () => {
     const sub = createLinearAgentSubcommand({ env: {} });
     expect(await sub.run(['--help'], {})).toBe(0);
     expect(output.stdout).toContain('dirgha linear-agent');
+    expect(output.stdout).toContain('auth start');
+    expect(output.stdout).toContain('schema-version');
     expect(await sub.run(['nope'], {})).toBe(1);
     expect(output.stderr).toContain("Unknown linear-agent command 'nope'");
   });
@@ -148,12 +150,13 @@ describe('createShellSessionHandler', () => {
 
   it('strips Linear credentials and the webhook secret from the child environment', async () => {
     const handler = createShellSessionHandler(
-      'printf "%s|%s|%s" "${LINEAR_API_KEY:-none}" "${LINEAR_WEBHOOK_SECRET:-none}" "${DIRGHA_LINEAR_ISSUE_IDENTIFIER:-none}"',
+      'printf "%s|%s|%s|%s|%s" "${LINEAR_API_KEY:-none}" "${LINEAR_ACCESS_TOKEN:-none}" "${LINEAR_CLIENT_SECRET:-none}" "${LINEAR_WEBHOOK_SECRET:-none}" "${DIRGHA_LINEAR_ISSUE_IDENTIFIER:-none}"',
       {
         env: {
           PATH: process.env.PATH ?? '',
           LINEAR_API_KEY: 'secret-key',
           LINEAR_ACCESS_TOKEN: 'secret-token',
+          LINEAR_CLIENT_SECRET: 'secret-oauth-client',
           LINEAR_WEBHOOK_SECRET: 'secret-webhook',
         },
       },
@@ -164,7 +167,7 @@ describe('createShellSessionHandler', () => {
       issue: { identifier: 'ENG-9' },
       prompt: '',
     });
-    expect(outcome.summary).toBe('none|none|ENG-9');
+    expect(outcome.summary).toBe('none|none|none|none|ENG-9');
   });
 
   it('falls back to a default summary when the command prints nothing', async () => {

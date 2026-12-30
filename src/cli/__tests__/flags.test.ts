@@ -92,4 +92,18 @@ describe("parseFlags", () => {
       expect(parsed.unknownFlags).toEqual([]);
     }
   });
+
+  it("registers app OAuth and token exchange value flags", () => {
+    const parsed = parseFlags([
+      "auth", "exchange", "--state-file", "state.json", "--token-out", "token.json",
+      "--callback-url", "https://example.test/cb?code=opaque", "--schema-version=1.0.0",
+      "--distribution", "private",
+    ]);
+    expect(parsed.flags["state-file"]).toBe("state.json");
+    expect(parsed.flags["token-out"]).toBe("token.json");
+    expect(parsed.flags["callback-url"]).toBe("https://example.test/cb?code=opaque");
+    expect(parsed.flags["schema-version"]).toBe("1.0.0");
+    expect(parsed.flags.distribution).toBe("private");
+    expect(parsed.positionals).toEqual(["auth", "exchange"]);
+  });
 });

@@ -2,7 +2,9 @@
  * `dirgha linear-agent` — Linear Agent platform webhook receiver.
  *
  * Subcommands:
- *   dirgha linear-agent serve --port <n> [--host 127.0.0.1]
+ *   dirgha linear-agent auth start --client-id <id> --client-uri <url> --redirect-uri <url>
+ *   dirgha linear-agent auth exchange --state-file <file> --callback-url <url> --token-out <file>
+ *   dirgha linear-agent serve --port <n> [--host 127.0.0.1] [--token-file <file>]
  *                             [--secret-env LINEAR_WEBHOOK_SECRET]
  *                             [--command <shell command>] [--dry-run] [--json]
  *   dirgha linear-agent verify --body <payload.json> --signature <hex>
@@ -36,18 +38,42 @@ import {
   type LinearAgentSessionEvent,
   type LinearAgentSessionOutcome,
 } from '../../integrations/linear-agent.js';
+import { readLinearAppAccessToken } from '../../integrations/linear-oauth.js';
+import { runLinearAgentAuthCommand } from './linear-agent-auth.js';
 
 const execFileAsync = promisify(execFile);
 
-const HELP = `Usage: dirgha linear-agent <serve|verify> [options]
+const HELP = `Usage: dirgha linear-agent <auth|serve|verify> [options]
 
 Linear Agent platform webhook receiver. Verifies Linear-Signature
 (HMAC-SHA256 of the raw body) and the 60-second timestamp window, emits
 Agent Activity, and attaches pull request URLs to the session.
 
 Commands:
+  auth start               Generate app manifest and actor=app OAuth/PKCE parameters.
+  auth exchange            Check the callback and save an exchanged app token.
   serve                    Start the webhook receiver.
   verify                   Verify a captured webhook payload offline.
+
+Options for auth start:
+  --client-id <id>         Linear application client ID (or LINEAR_CLIENT_ID).
+  --client-uri <url>       HTTPS application/developer URL (or LINEAR_CLIENT_URI).
+  --redirect-uri <url>     Registered OAuth callback (or LINEAR_REDIRECT_URI).
+  --webhook-url <url>      Optional manifest HTTPS webhook endpoint.
+  --scopes <list>          Comma/space separated scopes (default app:assignable,app:mentionable).
+  --client-name <name>     App name; --developer-name <name> sets its developer.
+  --distribution <kind>    private (default; loopback allowed) or public (HTTPS callback).
+  --schema-version <v>     Application manifest schema version (only 1.0.0).
+  --state-file <path>      Private PKCE file (default ~/.dirgha/linear/oauth-pending.json).
+  --dry-run                Print URL, scopes and manifest; no network or file writes.
+  --json                   Stable { ok, data } success envelope.
+
+Options for auth exchange:
+  --state-file <path>      Private PKCE file created by auth start (required).
+  --callback-url <url>     Exact redirect URL returned by Linear (required).
+  --token-out <path>       Private, app-actor token output file (required).
+  --client-secret-env <v>  Optional secret variable (default LINEAR_CLIENT_SECRET).
+  --json                   Token metadata only; the access token is never printed.
 
 Options for serve:
   --port <n>               Port to listen on (default 8787; 0 picks a free port).
@@ -61,6 +87,7 @@ Options for serve:
                            pull request URL in stdout is attached to the session.
                            Linear credentials and the webhook secret are removed
                            from the child environment.
+  --token-file <path>      Read actor=app token from auth exchange (0600 file).
   --dry-run                Record activities locally instead of calling Linear.
   --json                   Machine-readable output (JSON lines).
 
@@ -76,6 +103,10 @@ Environment for serve:
   LINEAR_WEBHOOK_SECRET    Signing secret (or the variable named by --secret-env).
   LINEAR_ACCESS_TOKEN      Linear OAuth access token for an agent application.
   LINEAR_API_KEY           Linear API key (alternative to the access token).
+  LINEAR_OAUTH_TOKEN_FILE  App token file; LINEAR_ACCESS_TOKEN takes precedence.
+  LINEAR_CLIENT_ID, LINEAR_CLIENT_URI and LINEAR_REDIRECT_URI set auth start defaults.
+
+auth start never registers or installs an application; those actions remain in Linear.
 
 Exit codes: 0 ok, 1 error or invalid webhook.
 `;
@@ -85,6 +116,7 @@ const SECRET_ENV_KEYS = [
   'LINEAR_API_KEY',
   'DIRGHA_LINEAR_API_KEY',
   'DIRGHA_LINEAR_ACCESS_TOKEN',
+  'LINEAR_CLIENT_SECRET',
   'LINEAR_WEBHOOK_SECRET',
 ];
 
@@ -151,6 +183,9 @@ function createEchoSessionHandler(): (context: LinearAgentSessionContext) => Lin
 
 export interface LinearAgentCliDeps {
   env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
+  /** Production default is createLinearAgentClient; injected in offline CLI tests. */
+  createClient?: typeof createLinearAgentClient;
 }
 
 export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subcommand {
@@ -179,15 +214,23 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
     };
 
     let client: LinearAgentClient;
+    let fileAccessToken: string | undefined;
+    const tokenFile = flags['oauth-token-file'] ?? flags['token-file'] ?? env.LINEAR_OAUTH_TOKEN_FILE;
+    if (!dryRun && !env.LINEAR_ACCESS_TOKEN && typeof tokenFile === 'string') {
+      fileAccessToken = await readLinearAppAccessToken(tokenFile);
+    }
+    if (tokenFile === true) throw new Error('--token-file requires a path.');
     if (dryRun) {
       client = createDryRunClient(log);
     } else {
-      if (!env.LINEAR_ACCESS_TOKEN && !env.LINEAR_API_KEY) {
-        throw new Error('Missing Linear credentials: set LINEAR_ACCESS_TOKEN or LINEAR_API_KEY, or pass --dry-run.');
+      const accessToken = env.LINEAR_ACCESS_TOKEN ?? fileAccessToken;
+      if (!accessToken && !env.LINEAR_API_KEY) {
+        throw new Error('Missing Linear credentials: set LINEAR_ACCESS_TOKEN, LINEAR_API_KEY or --token-file, or pass --dry-run.');
       }
-      client = createLinearAgentClient({
-        ...(env.LINEAR_ACCESS_TOKEN ? { accessToken: env.LINEAR_ACCESS_TOKEN } : {}),
+      client = (deps.createClient ?? createLinearAgentClient)({
+        ...(accessToken ? { accessToken } : {}),
         ...(env.LINEAR_API_KEY ? { apiKey: env.LINEAR_API_KEY } : {}),
+        ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
       });
     }
 
@@ -295,6 +338,9 @@ export function createLinearAgentSubcommand(deps: LinearAgentCliDeps = {}): Subc
       }
       const sub = positionals[0];
       try {
+        if (sub === 'auth') {
+          return await runLinearAgentAuthCommand(argv.slice(1), { env, fetchImpl: deps.fetchImpl });
+        }
         if (sub === 'serve') return await runServe(flags);
         if (sub === 'verify') return await runVerify(flags);
         stderr.write(`Unknown linear-agent command '${sub}'. Run 'dirgha linear-agent --help'.\n`);
