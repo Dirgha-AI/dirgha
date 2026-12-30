@@ -10,10 +10,13 @@ import {
   TrustStoreError,
   buildIdentityKeyRecord,
   createAttestationHook,
+  IDENTITY_PQC_FLAG,
+  decodeDidKey,
   decodeEd25519DidKey,
   defaultAttestationHook,
   deriveKeyId,
   encodeEd25519DidKey,
+  encodeMlDsaDidKey,
   exportIdentityKey,
   generateIdentityKeypair,
   hostKeyAdapter,
@@ -105,6 +108,56 @@ describe("did:key Ed25519 W3C vectors", () => {
     const raw = Buffer.from(vectors.didKey[0]!.publicKeyHex, "hex");
     const uDid = `did:key:u${Buffer.concat([Buffer.from([0xed, 0x01]), raw]).toString("base64url")}`;
     expect(() => decodeEd25519DidKey(uDid)).toThrow(/invalid_multibase/);
+  });
+});
+
+describe("ML-DSA did:key multicodecs behind the PQC flag", () => {
+  const mlDsa44Key = Buffer.alloc(1312, 0x11);
+  const mlDsa65Key = Buffer.alloc(1952, 0x22);
+
+  it("encodes and decodes ML-DSA-44/65 DIDs only when the PQC flag is on", () => {
+    for (const [alg, key] of [
+      ["ML-DSA-44", mlDsa44Key],
+      ["ML-DSA-65", mlDsa65Key],
+    ] as const) {
+      expect(() => encodeMlDsaDidKey(key, alg)).toThrow(DidKeyError);
+      const did = encodeMlDsaDidKey(key, alg, { allowPqc: true });
+      expect(did.startsWith("did:key:z")).toBe(true);
+      expect(() => decodeDidKey(did)).toThrow(/pqc_disabled/);
+      const decoded = decodeDidKey(did, { allowPqc: true });
+      expect(decoded.algorithm).toBe(alg);
+      expect(decoded.publicKeyHex).toBe(key.toString("hex"));
+      // The Ed25519-only decoder keeps failing closed on an ML-DSA multicodec.
+      expect(() => decodeEd25519DidKey(did)).toThrow(/unsupported_multicodec/);
+      // The DID document resolves when the flag is on.
+      const doc = resolveDidKeyDocument(did, { allowPqc: true }) as {
+        verificationMethod: Array<{ publicKeyMultibase: string }>;
+      };
+      expect(doc.verificationMethod[0]!.publicKeyMultibase).toBe(decoded.publicKeyMultibase);
+    }
+  });
+
+  it("honours DIRGHA_IDENTITY_PQC=1 and still fails closed on unknown multicodecs", () => {
+    const did = encodeMlDsaDidKey(mlDsa44Key, "ML-DSA-44", { allowPqc: true });
+    const previous = process.env[IDENTITY_PQC_FLAG];
+    try {
+      process.env[IDENTITY_PQC_FLAG] = "1";
+      expect(decodeDidKey(did).algorithm).toBe("ML-DSA-44");
+      expect(() => encodeMlDsaDidKey("00".repeat(10), "ML-DSA-44")).toThrow(/invalid_public_key_length/);
+    } finally {
+      if (previous === undefined) delete process.env[IDENTITY_PQC_FLAG];
+      else process.env[IDENTITY_PQC_FLAG] = previous;
+    }
+    // An unknown multicodec (0x1213 = ml-dsa-87, not in this codec) stays unsupported even with the flag.
+    const unknown = "did:key:z4Kvjbh4zgLrs6CPVShoE5LBaB7WFdh67HtABoWiGUGiMqkt";
+    try {
+      decodeDidKey(unknown, { allowPqc: true });
+      throw new Error("expected unsupported_multicodec");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DidKeyError);
+      expect((error as DidKeyError).code).toBe("unsupported_multicodec");
+    }
+    expect(() => decodeEd25519DidKey(vectors.didKey[0]!.did)).not.toThrow();
   });
 });
 

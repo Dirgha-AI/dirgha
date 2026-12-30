@@ -261,9 +261,11 @@
 }
 
 .editor {
+  display: flex;
   width: min(650px, 100%);
   max-height: min(760px, calc(100vh - 56px));
-  overflow-y: auto;
+  flex-direction: column;
+  overflow: hidden;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
   background: var(--surface-raised);
@@ -271,9 +273,7 @@
 }
 
 .editor > header {
-  position: sticky;
-  z-index: 2;
-  top: 0;
+  flex-shrink: 0;
   display: flex;
   min-height: 68px;
   align-items: center;
@@ -318,6 +318,14 @@
 .editor > header button:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
+}
+
+.editorBody {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  overflow-y: auto;
+  scroll-padding-block: 28px;
 }
 
 .form {
@@ -414,6 +422,12 @@
   padding-top: 8px;
 }
 
+.form details > summary {
+  display: flex;
+  min-height: 24px;
+  align-items: center;
+}
+
 .form label {
   display: grid;
   gap: 7px;
@@ -499,6 +513,7 @@
 
 .editor > footer {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: flex-end;
   gap: 7px;

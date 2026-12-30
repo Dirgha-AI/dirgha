@@ -58,6 +58,7 @@ import {
   boardToJson,
   branchNameForWorkItem,
   buildBoard,
+  buildSubmitPlan,
   createWorkItemProvider,
   defaultOrderForSort,
   parseIntegerFlag,
@@ -121,6 +122,13 @@ Commands:
   link <id> --pr <number> [--provider ...] [--repo ...] [--apply] [--json]
       Comment the PR link on the work item and move it to in_review.
       Dry-run by default; --apply writes to the provider.
+  submit <id> [--branch <name>] [--base <branch>] [--head-sha <sha>]
+         [--pr <number>] [--pr-url <url>] [--session <id>]
+         [--provider ...] [--repo ...] [--apply] [--json]
+      Build the explicit submit plan (commit/push/open-or-update PR, Fixes
+      <id>, externalUrls, status sync, digest-bound response activity).
+      Dry-run by default; --apply syncs status/link on the provider and
+      preserves terminal or human-edited statuses.
   comment <id> --message <text> [--provider ...] [--repo ...] [--json]
   decide <id> --decision allow|deny|indeterminate|escalate --reason-code <code>
          [--rationale <text>] [--proposed-action <text>] [--actor <name>]
@@ -517,6 +525,76 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
     const result = { dry_run: !apply, work_item: item.id, pr: Number(pr), status: 'in_review', comment: body };
     if (flags.json) stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     else stdout.write(`${apply ? 'Linked' : 'Would link'} ${item.id} to PR #${pr}${apply ? '' : ' (dry run; pass --apply to write)'}\n`);
+    return 0;
+  }
+
+  async function runSubmit(positionals: string[], flags: Record<string, string | boolean>, cwd: string): Promise<number> {
+    const ref = positionals[0];
+    if (!ref) throw new Error('work submit requires a work item id.');
+    const { provider, id } = providerForRef(ref, asSource(flags.provider), providerOptions(flags, cwd));
+    const item = await provider.get(id);
+    let headSha = typeof flags['head-sha'] === 'string' ? flags['head-sha'] : '';
+    if (!headSha) {
+      const head = await runner('git', ['rev-parse', 'HEAD'], { cwd });
+      if (head.exitCode === 0) headSha = head.stdout.trim();
+    }
+    if (!headSha) throw new Error('work submit requires --head-sha <sha> (or a git HEAD).');
+    const repoRef = item.repo ?? (typeof flags.repo === 'string' ? flags.repo : '');
+    const [owner = '', name = ''] = repoRef.split('/');
+    const existingPr =
+      typeof flags.pr === 'string' && /^\d+$/.test(flags.pr)
+        ? {
+            number: Number.parseInt(flags.pr, 10),
+            url:
+              typeof flags['pr-url'] === 'string'
+                ? flags['pr-url']
+                : `https://github.com/${repoRef}/pull/${flags.pr}`,
+          }
+        : undefined;
+    const plan = buildSubmitPlan({
+      item,
+      repo: { owner, name },
+      ...(typeof flags.branch === 'string' ? { branch: flags.branch } : {}),
+      ...(typeof flags.base === 'string' ? { baseBranch: flags.base } : {}),
+      headSha,
+      ...(existingPr ? { existingPr } : {}),
+      ...(typeof flags.session === 'string' ? { sessionId: flags.session } : {}),
+      provider: provider.source,
+      hasToken: provider.source === 'linear' ? Boolean(process.env.LINEAR_API_KEY) : true,
+    });
+    const apply = flags.apply === true;
+    if (!apply) {
+      if (flags.json) stdout.write(`${JSON.stringify({ dry_run: true, plan }, null, 2)}\n`);
+      else {
+        stdout.write(`Submit plan for ${item.id} (${plan.branch} @ ${plan.headSha.slice(0, 12)})\n`);
+        for (const op of plan.operations) stdout.write(`  - ${op.kind}: ${op.description}\n`);
+        if (plan.preconditions.length > 0) stdout.write(`  preconditions: ${plan.preconditions.join('; ')}\n`);
+        stdout.write('Dry run; pass --apply to sync status and link on the provider.\n');
+      }
+      return 0;
+    }
+    if (plan.preconditions.length > 0) {
+      throw new Error(`work submit preconditions failed: ${plan.preconditions.join('; ')}`);
+    }
+    if (plan.statusSync.apply && plan.statusSync.next) {
+      await provider.update(id, { status: plan.statusSync.next });
+    }
+    const url = plan.externalUrls[0]?.url;
+    await provider.comment(
+      id,
+      `${plan.responseActivity.body}\n\n${plan.responseActivity.digest}${url ? `\n${url}` : ''}`,
+    );
+    const result = {
+      dry_run: false,
+      work_item: item.id,
+      branch: plan.branch,
+      head_sha: plan.headSha,
+      status_sync: plan.statusSync,
+      response_activity: plan.responseActivity,
+      external_urls: plan.externalUrls,
+    };
+    if (flags.json) stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    else stdout.write(`Submitted ${item.id}: ${plan.statusSync.apply ? `status -> ${plan.statusSync.next}` : plan.statusSync.reason}\n`);
     return 0;
   }
 
@@ -1053,6 +1131,8 @@ export function createWorkSubcommand(deps: WorkCliDeps = {}): Subcommand {
             return await runStart(positionals.slice(1), flags, cwd);
           case 'link':
             return await runLink(positionals.slice(1), flags, cwd);
+          case 'submit':
+            return await runSubmit(positionals.slice(1), flags, cwd);
           case 'comment':
             return await runComment(positionals.slice(1), flags, cwd);
           case 'decide':
