@@ -87,6 +87,9 @@ export interface RunInkTUIOptions {
   guardLog?: GuardDecisionLog;
 }
 
+import { INK_RENDER_OPTIONS } from "./render-options.js";
+export { INK_RENDER_OPTIONS };
+
 export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
   const startupTimer = createStartupTimer();
   const events = createEventStream();
@@ -205,7 +208,7 @@ export async function runInkTUI(opts: RunInkTUIOptions): Promise<void> {
   startupTimer.mark("mount");
   let firstDrawRecorded = false;
   const instance = render(element, {
-    exitOnCtrlC: false,
+    ...INK_RENDER_OPTIONS,
     onRender: (metrics) => {
       if (firstDrawRecorded) return;
       firstDrawRecorded = true;
