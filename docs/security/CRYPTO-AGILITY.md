@@ -111,7 +111,7 @@ to coordinate.
   offline verifier.
 - ML-DSA `did:key` encoding/decoding behind `DIRGHA_IDENTITY_PQC=1`.
 - Ed25519 identity keys remain the default; signing via `node:crypto` has no ML-DSA
-  backend in the supported Node version yet.
+  backend in the Node version this repository targets (22.x) yet.
 
 **Next:**
 
