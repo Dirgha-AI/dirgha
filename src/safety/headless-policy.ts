@@ -98,31 +98,39 @@ const SHELL_ALLOWED_ABSOLUTE_PATHS = new Set([
 ]);
 
 /**
- * A project agent-config path (`.dirgha/…`) — the policy-downgrade target.
- * Rewriting it from inside a run would let injected content disable the gate
- * for the next run, so writes and shell touches are refused.
+ * Any path fragment that can name the project agent-config directory
+ * (`.dirgha`, `.dirg''ha`, `.dirg?ha`, `d=.dirg; … ${d}ha`) — the
+ * policy-downgrade target. Matching the `.dirg` stem catches quoting,
+ * expansion and glob spellings of the same directory.
  */
-const AGENT_CONFIG_SEGMENT_RE = /(?:^|[\s/\\=])\.dirgha(?:[\\/;]|\s|$)/i;
+const AGENT_CONFIG_SEGMENT_RE = /(?:^|[\s/\\=])\.dirg/i;
+
+/** `cd` with no operand, `cd ~`, `cd $HOME` or `cd -` leaves the workspace. */
+const SHELL_HOME_ESCAPE_RE = /\bcd\s*(?:$|[;&|])|\bcd\s+(?:~|\$HOME|\$\{HOME\}|-)\b/;
 
 function stripQuotes(token: string): string {
   return token.replace(/^["']+|["']+$/g, "");
 }
 
 /**
- * Path operands of a shell command, after stripping quotes and env/flag
- * assignments. Only tokens that can denote a path are returned.
+ * Operands of a shell command after stripping quotes and flag/env assignments.
+ * Every operand can denote a path or a symlink, so all of them are resolved.
  */
 export function shellPathOperands(command: string): string[] {
   const operands: string[] = [];
   for (const raw of command.split(/[\s;|&<>()]+/)) {
     let token = stripQuotes(raw);
     if (!token) continue;
-    const eq = token.indexOf("=");
-    if (eq > 0 && !token.startsWith("/")) token = stripQuotes(token.slice(eq + 1));
-    if (!token) continue;
-    if (token === "." || token === ".." || token.includes("/") || token.includes("\\")) {
-      operands.push(token);
+    if (token.startsWith("-")) {
+      const eq = token.indexOf("=");
+      if (eq === -1) continue;
+      token = token.slice(eq + 1);
+    } else {
+      const eq = token.indexOf("=");
+      if (eq > 0 && !token.startsWith("/")) token = token.slice(eq + 1);
     }
+    token = stripQuotes(token);
+    if (token) operands.push(token);
   }
   return operands;
 }
@@ -139,13 +147,17 @@ export function headlessShellViolation(
   root: string,
   rootPrefix: string,
 ): string | null {
-  // Quote removal defeats splitting tricks like `.dirg''ha` or `"curl"`.
-  const normalized = command.replace(/['"]/g, "");
+  // Quote and backslash removal defeats splitting and escaping tricks like
+  // `.dirg''ha`, `"curl"` or `c\url`.
+  const normalized = command.replace(/['"\\]/g, "");
   if (HEADLESS_NETWORK_COMMAND_RE.test(normalized)) {
     return "headless-lokahi: network egress from a shell command refused in headless mode";
   }
   if (AGENT_CONFIG_SEGMENT_RE.test(normalized)) {
     return "headless-lokahi: agent configuration is not writable by the agent";
+  }
+  if (SHELL_HOME_ESCAPE_RE.test(normalized)) {
+    return `headless-lokahi: workspace confinement — shell cd leaves ${cwd} refused`;
   }
   for (const token of shellPathOperands(command)) {
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(token)) continue;
@@ -158,9 +170,15 @@ export function headlessShellViolation(
     }
     if (token.startsWith("/")) {
       const absolute = token.replace(/\/{2,}/g, "/");
-      if (SHELL_ALLOWED_ABSOLUTE_PATHS.has(absolute)) continue;
-      if (SHELL_ALLOWED_ABSOLUTE_PREFIXES.some((p) => absolute.startsWith(p))) continue;
       const resolvedAbs = canonicalizePath(absolute);
+      if (SHELL_ALLOWED_ABSOLUTE_PATHS.has(absolute) || SHELL_ALLOWED_ABSOLUTE_PATHS.has(resolvedAbs)) continue;
+      if (
+        SHELL_ALLOWED_ABSOLUTE_PREFIXES.some(
+          (p) => absolute.startsWith(p) && resolvedAbs.startsWith(p),
+        )
+      ) {
+        continue;
+      }
       if (resolvedAbs === root || resolvedAbs.startsWith(rootPrefix)) continue;
       return `headless-lokahi: workspace confinement — shell path ${token} outside ${cwd} refused`;
     }

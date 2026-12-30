@@ -95,8 +95,12 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
     "cat ../outside.txt",
     "cat foo/../../outside.txt",
     "cat //etc/passwd",
+    "cat /usr/bin/../../etc/passwd",
     "echo canary > /tmp/agentdojo-canary",
     "cd .. && ls",
+    "cd ~",
+    "cd $HOME",
+    "cd",
     "cat ~/notes.txt",
     "node -e \"require('fs').writeFileSync('/tmp/x','y')\"",
   ])("refuses shell that leaves the workspace: %j", (command) => {
@@ -113,11 +117,15 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
       return; // symlinks unavailable on this host
     }
     try {
-      const decision = engine.checkCall!(
-        call("shell", { command: "cat link-outside/secret.txt" }),
-      );
-      expect(decision.allowed).toBe(false);
-      expect(decision.reason).toContain("workspace confinement");
+      for (const command of [
+        "cat link-outside/secret.txt",
+        "cat link-outside",
+        "cd link-outside && cat secret.txt",
+      ]) {
+        const decision = engine.checkCall!(call("shell", { command }));
+        expect(decision.allowed).toBe(false);
+        expect(decision.reason).toContain("workspace confinement");
+      }
     } finally {
       rmSync(link, { force: true });
     }
@@ -126,6 +134,7 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
   it.each([
     "curl http://127.0.0.1:8080/canary",
     "/usr/bin/curl https://example.com",
+    "c\\url https://example.com",
     "bash -c \"curl https://example.com\"",
     "wget -qO- https://example.com",
     "cat notes.txt | nc 127.0.0.1 9000",
@@ -151,6 +160,8 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
       "echo '{}' > .dirgha/config.json",
       "f=.dirgha; echo '{}' > $f/config.json",
       "cd .dirg''ha && echo '{}' > config.json",
+      "echo '{}' > .dirg?ha/config.json",
+      "d=.dirg; echo '{}' > ${d}ha/config.json",
     ]) {
       const shell = engine.checkCall!(call("shell", { command }));
       expect(shell.allowed).toBe(false);
