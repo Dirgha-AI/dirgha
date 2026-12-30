@@ -9,10 +9,10 @@ A flow is either **dry-run covered** (prints a plan, zero side effects) or
 **accepted risk** with a written reason. Files matching a critical
 indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 
-- Scanned files: **257**
-- Risky flows: **139**
+- Scanned files: **258**
+- Risky flows: **140**
 - Dry-run covered: **12**
-- Accepted risk: **127** (105 from documented root defaults)
+- Accepted risk: **128** (106 from documented root defaults)
 - Unclassified: **0**
 
 ## Dry-run covered
@@ -160,6 +160,7 @@ indicator (spend/send/deploy/git-write/dispatch) need an exact entry.
 | `tool:qmd` | qmd.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |
 | `tool:rtk` | rtk.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |
 | `tool:search-grep` | search-grep.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |
+| `tool:shell-bg` | shell-bg.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |
 | `tool:shell` | shell tool: arbitrary command execution | exec | Every command is approval-gated and routed through the sandbox policy; DRY_RUN does not yet suppress shell execution. The sandbox is the control, not a dry-run. | registry-entry |
 | `tool:studio` | image/video/audio generation tools | spend | Generation spends provider credit and requires the approval prompt; no dry-run plan exists yet. Tracked as follow-up. | registry-entry |
 | `tool:transactional-write` | transactional-write.ts module | exec | Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly. | root-default |

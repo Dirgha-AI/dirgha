@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 257,
-    "riskyFlows": 139,
+    "scannedFiles": 258,
+    "riskyFlows": 140,
     "dryRunCovered": 12,
-    "acceptedRisk": 127,
-    "acceptedRiskFromDefaults": 105,
+    "acceptedRisk": 128,
+    "acceptedRiskFromDefaults": 106,
     "unclassified": 0
   },
   "flows": [
@@ -1809,6 +1809,19 @@
         "exec"
       ],
       "entryPoint": "search-grep.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "tool:shell-bg",
+      "file": "src/tools/shell-bg.ts",
+      "riskCategories": [
+        "exec"
+      ],
+      "entryPoint": "shell-bg.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "Agent tool behind the per-call approval gate; the sandbox policy bounds filesystem and network effects. Flows that spend, send, deploy or dispatch are classified explicitly."

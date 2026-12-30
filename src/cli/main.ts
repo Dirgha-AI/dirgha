@@ -552,6 +552,8 @@ if (flags.otel === true) {
   const { createSessionStore } = await import("../context/session.js");
   const { builtInTools, createToolExecutor, createToolRegistry } =
     await import("../tools/index.js");
+  const { drainBackgroundShellNotifications } =
+    await import("../tools/shell-bg.js");
   const { createCliModuleHost } = await import("../modules/runtime.js");
   const { receiptIdForToolCall, receiptInputsFromMetadata } =
     await import("../evidence/index.js");
@@ -1349,6 +1351,7 @@ if (flags.otel === true) {
   const ledger = createCostLedger({ path: defaultCostLedgerPath() });
   const agentRun = runAgentLoop({
     sessionId,
+    drainBackgroundShellNotifications: () => drainBackgroundShellNotifications(sessionId),
     model: activeModel,
     messages,
     tools: sanitized.definitions,

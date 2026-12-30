@@ -6,6 +6,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { drainBackgroundShellNotifications } from "../tools/shell-bg.js";
 import { registerSession, closeSession } from "../state/index.js";
 import { createInterface, emitKeypressEvents } from "node:readline";
 import type { Message, UsageTotal, Provider, ApprovalBus } from "../kernel/types.js";
@@ -656,6 +657,8 @@ let activeSessionId: string = sessionId;
       try {
         const result = await runAgentLoop({
           sessionId: activeSessionId,
+          drainBackgroundShellNotifications: () =>
+            drainBackgroundShellNotifications(activeSessionId),
           model: currentModel,
           messages: turnHistory,
           tools: sanitized.definitions,
