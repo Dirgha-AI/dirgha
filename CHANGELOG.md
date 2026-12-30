@@ -4,6 +4,19 @@
 
 ### Added
 
+- **CI verifies every `dirgha.receipt/v1` produced by the test suite.**
+  When `DIRGHA_RECEIPT_RECORD_DIR` is set, the CLI's `signReceipt` and the
+  control plane's `signCanonicalReceipt` append each emitted canonical receipt
+  to a per-process hash-chained JSONL log (`dirgha.receipt-record/v1`: a
+  `dirgha.receipt-chain-entry/v1` entry plus the signer's raw Ed25519 public
+  key). The `unit` job in `ci-fast.yml`, the Linux leg of the `typescript`
+  job and the `control-plane-receipts` job in `ci-heavy.yml` run
+  `scripts/verify-test-receipts.mjs` right after the tests; it validates every
+  recorded receipt against `src/receipts/schema/dirgha.receipt.v1.schema.json`,
+  recomputes `payload_sha256`, verifies the Ed25519 signature under the
+  recorded key and replays the hash chain (`seq`, `prev_hash`, `entry_hash`).
+  Zero recorded receipts fails the gate. Tests:
+  `src/receipts/__tests__/record.test.ts`; docs: `docs/receipts.md`.
 - **Control plane: canonical `dirgha.receipt/v1` signer and per-root receipt ledger.** `POST /v1/receipts:append` signs an unsigned canonical receipt with the workspace Ed25519 key (AES-256-GCM custody under `DIRGHA_MASTER_KEY`), assigns a chain-local sequence, hash-links it to the previous receipt for the same workspace and root DAG, and enforces idempotency on `event_id` (same content replays the stored receipt; changed kind or payload is `409 receipt_event_conflict`). `GET /v1/receipts:verify?workspaceId=...&root_dag_id=...` re-verifies sequence continuity, hash links, payload digests and Ed25519 signatures and reports every failure in `errors` (optional `include=receipts`). Both routes accept the existing `drg_live_...` bearer token (approver for append, viewer for verify); a missing master key fails closed with `503 master_key_unconfigured`. Tests: `packages/control-plane/test/receipts.test.ts`.
 
 - **Robotics: ROS 2 export checks, 27-DoF ACT policy contract and 100-step LeRobot chunks (SANC-491).** `dirgha robotics ros2-check --package <dir> [--expect-dof 27] [--json]` checks an exported ROS 2 / MoveIt 2 package: `package.xml` metadata and an `ament_` build tool dependency, `project()` and `ament_package()`, URDF joint limits with `lower < upper` and positive effort and velocity, duplicate joints, links and mimic targets, SRDF references against the URDF, controller joints, and enabled `joint_limits` bounds with no disabled velocity or effort limit; a missing URDF, SRDF, controller YAML or `joint_limits` block is a finding. `dirgha robotics policy-check --policy <id-or-path> [--expect-dof <n>] [--expect-horizon <n>] [--json]` validates a `dirgha.robot_policy/v1` contract without importing a backend and reports the SHA-256 of `policy.py` and `policy.json`. `data/robots/policies/dex_arm_01_act/policy.json` holds the DEX ARM 01 ACT contract (27-DoF joint positions, `observation.state` `[27]`, `observation.environment_state` `[7]`, 100-step chunks at 30 Hz, backend `lerobot`, checkpoint `checkpoints/act`). The sidecar raises the `chunk_horizon` cap from 64 to 128, the LeRobot adapter returns the full `[horizon, dof]` chunk via `predict_action_chunk` or a `select_action` loop, and the native receipt accepts `chunk_horizon` up to 128. `dirgha robotics` is registered in the subcommand manifest and `--help`; `docs/CLI-REFERENCE.md` is regenerated. `src/cli/subcommands/__tests__/robotics.test.ts` and `plugins/robotics-physical-ai/tests/test_dex_arm_01_policy.py` cover both checks, the cap and the refusal reasons; `docs/robotics.md` documents both commands.
@@ -268,6 +281,37 @@
 
 ### Security
 
+- **Control plane: harden SIEM delivery and deletion-receipt verification
+  (SANC-539).** `packages/control-plane/src/siem/sinks.ts` no longer follows
+  HTTP redirects: a 3xx from a webhook sink is a permanent refusal (the batch
+  is dead-lettered for replay) instead of a follow-up request that would carry
+  the signed batch to a destination the SSRF policy never checked. Delivery
+  now connects only to the addresses `assertSiemDestinationAllowed` validated
+  — webhook through a pinned `lookup` on `http`/`https` request, syslog TCP/TLS
+  through a pinned socket `lookup`, UDP to the validated address over the
+  matching `udp4`/`udp6` family — so a DNS answer that changes between the
+  check and the connect cannot rebind to loopback/metadata; a delivery with no
+  validated address list is refused instead of falling back to an OS lookup.
+  TLS keeps SNI and certificate verification on the hostname (and omits SNI
+  for IP literals, clearing Node's DEP0123 warning). Syslog hosts are
+  normalized on save and on read (`[::1]` → `::1`). Redaction adds
+  `accessKeyId`/`signingKey`/`encryptionKey`/
+  `masterKey`/`jwt`/`bearer`-shaped keys and matches restricted input keys
+  case-insensitively; RFC 5424 SD-PARAM values strip control characters. In
+  retention, an unsigned deletion receipt is refused (`signature_missing`)
+  when a workspace signing key existed at purge time (a key minted after the
+  purge does not invalidate an earlier digest-only receipt), and a keyed
+  workspace purge that cannot sign (`DIRGHA_MASTER_KEY` missing or a key that
+  cannot be decrypted) rolls back instead of committing an unsigned receipt;
+  receipt listing and chain verification follow append (`rowid`) order so a
+  backwards clock step cannot break the chain, and `PUT …/retention` refuses
+  unknown fields and an empty body instead of silently storing defaults. Tests:
+  `siem-export.test.ts` (redirect refusal and dead-letter, pinned delivery to
+  a non-resolving hostname, IPv6 UDP normalization and legacy bracketed host,
+  unvalidated-target refusal, redaction/SD hardening) and
+  `retention-purge.test.ts` (unsigned-receipt refusal, fail-closed signing,
+  late-key compatibility, backdated-purge chain, unknown/empty policy fields).
+
 - **Fail-closed on missing, empty and unknown tool attributes across the Rust
   gate, TypeScript Guard and WASM gate bridge.** The L7 "absent is not false"
   corpus (`fixtures/guard/absent_not_false_45.json`, SHA-256 pinned) showed
@@ -386,6 +430,21 @@
   call time so an installed offline guard is honoured. `models --help` now
   documents `refresh`, `cache` and `--json`. Tests:
   `src/cli/subcommands/__tests__/models.test.ts`.
+
+- **`dirgha ask` validates its flags and returns usage exit code 2.** Unknown
+  flags were silently ignored, so `dirgha ask --output-format json "…"`
+  produced a text stream instead of rejecting the flag (the message now points
+  at `dirgha run --output-format json`). `--max-turns` now rejects
+  non-numeric or zero values, `--mode` rejects values outside
+  `plan|act|yolo|verify|ask`, and missing prompts, unknown flags, bad
+  `--cwd`/`--mode`/`--max-turns`/loop-guard/`--provider-timeout-ms` values
+  exit 2 (was 1). A provider setup failure such as a missing API key now
+  exits 2 with `[ask] <message>` on stderr and, in `--json` mode, an `error`
+  event (`reason: "provider"`) on stdout instead of escaping as an uncaught
+  subcommand error (exit 1). `dirgha ask --help` lists every accepted flag.
+  Tests: `src/cli/__tests__/ask-flags.test.ts`,
+  `src/cli/__tests__/exit-codes.test.ts`,
+  `src/cli/__tests__/headless-loop-guard.test.ts`.
 
 - **Headless `dirgha run --output-format json` writes its result document on
   every early failure.** A provider setup failure (for example a missing API

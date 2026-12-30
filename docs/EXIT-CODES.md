@@ -58,6 +58,10 @@ that a deterministic offline test cannot provide hermetically.
 | `models default [id] --json` | 0 success (one envelope on stdout) / 2 ambiguous id (`INVALID_ARGUMENT` envelope) | `src/cli/subcommands/models.ts` | executed — `models.test.ts` |
 | `models refresh --json` | 0 fetched (one `ok(cache)` envelope) / 1 no provider keys (`AUTH_REQUIRED`) or every provider failed (`ENGINE_UNAVAILABLE`) | `src/cli/subcommands/models.ts` | executed — `models.test.ts` |
 | `models cache --json` | 0 cache read (`ok({...cache, fresh})`) / 1 no cache (`NOT_FOUND`) | `src/cli/subcommands/models.ts` | executed — `models.test.ts` |
+
+| `ask` usage errors (missing prompt, unknown flag, invalid `--cwd`/`--mode`/`--max-turns`/loop-guard/`--provider-timeout-ms`) | 2, usage on stderr | `src/cli/subcommands/ask.ts` | executed — `exit-codes.test.ts`, `ask-flags.test.ts`, `headless-loop-guard.test.ts` |
+| `ask` provider setup failure (e.g. missing API key) | 2, `[ask] <message>` on stderr; with `--json` also an `error` event (`reason: "provider"`) on stdout | `src/cli/subcommands/ask.ts` | executed — `exit-codes.test.ts`, `ask-flags.test.ts` |
+| `ask` run ends `stopReason: "error"` | 2 | `src/cli/subcommands/ask.ts` | source-audited — needs a provider |
 | `submit-paper --help` | 0 | `src/cli/main.ts:216-219` | executed during audit (manual probe) |
 | `--print` / `--json` with no prompt, empty piped stdin | 1, help on stdout | `src/cli/main.ts:673-677` | executed — `exit-codes.test.ts` |
 | `agent --help` (generic dispatch) | 0, passed through unchanged | `src/cli/main.ts:354-413` (passthrough at `:410`) | executed — `exit-codes.test.ts` |
