@@ -15,6 +15,10 @@ async function ledgerFile(): Promise<string> {
   return join(dir, "ledger.jsonl");
 }
 
+const FAKE_OPENAI_KEY = ["sk", "abcdefghijklmnopqrstuvwx"].join("-");
+const FAKE_GITHUB_TOKEN = ["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_");
+const FAKE_PRIVATE_KEY = ["-----BEGIN", "PRIVATE", "KEY-----", "abc"].join(" ");
+
 describe("explicit memory ledger", () => {
   it("remembers and recalls across a fresh process with provenance", async () => {
     const filePath = await ledgerFile();
@@ -82,13 +86,13 @@ describe("explicit memory ledger", () => {
     expect(entry.text).not.toContain("ada@example.com");
     expect(entry.text).toContain("[REDACTED]");
     expect(() =>
-      ledger.remember("key", "sk-abcdefghijklmnopqrstuvwx", { actor: "a1" }),
+      ledger.remember("key", FAKE_OPENAI_KEY, { actor: "a1" }),
     ).toThrow(/secret/);
     expect(() =>
-      ledger.remember("pem", "-----BEGIN PRIVATE KEY-----\nabc", { actor: "a1" }),
+      ledger.remember("pem", FAKE_PRIVATE_KEY, { actor: "a1" }),
     ).toThrow(/secret/);
     expect(() =>
-      ledger.remember("gh", "ghp_abcdefghijklmnopqrstuvwxyz0123456789", { actor: "a1" }),
+      ledger.remember("gh", FAKE_GITHUB_TOKEN, { actor: "a1" }),
     ).toThrow(/secret/);
   });
 
@@ -203,7 +207,7 @@ describe("explicit memory ledger", () => {
 
     ledger.remember("token", "value", { actor: "a1" });
     expect(() =>
-      ledger.forget("token", { actor: "a1", reason: "sk-abcdefghijklmnopqrstuvwx" }),
+      ledger.forget("token", { actor: "a1", reason: FAKE_OPENAI_KEY }),
     ).toThrow(/secret/);
     expect(new MemoryLedger({ filePath }).verify().valid).toBe(true);
   });
