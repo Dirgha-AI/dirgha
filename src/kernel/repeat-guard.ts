@@ -146,7 +146,10 @@ export function fingerprintToolOutput(output: unknown): string {
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<uuid>")
     .replace(/\b0x[0-9a-f]+\b/gi, "<hex>")
     .replace(/\b[0-9a-f]{12,}\b/gi, "<hex>")
-    .replace(/\b\d+(?:\.\d+)?/g, "<n>")
+    // Only fold numbers that carry a volatile unit (timings, sizes, counts
+    // with %): bare integers such as "12 passed" must keep distinct outputs
+    // distinct.
+    .replace(/\b\d+(?:\.\d+)?\s?(?:ms|s|sec|secs|m|min|h|kb|mb|gb|bytes|%)\b/gi, "<n>")
     .replace(/\s+/g, " ")
     .trim();
   return createHash("sha256").update(normalised).digest("hex");

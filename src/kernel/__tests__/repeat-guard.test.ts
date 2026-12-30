@@ -48,10 +48,16 @@ describe("repeat guard keys and fingerprints", () => {
       "at 2026-12-30T10:00:00.000Z id 3f2a9c1b-1234-4abc-9def-0123456789ab took 12.5ms (7 tests)",
     );
     const b = fingerprintToolOutput(
-      "at 2026-12-30T10:05:11.000Z id 99999c1b-1234-4abc-9def-0123456789ab took 99.1ms (8 tests)",
+      "at 2026-12-30T10:05:11.000Z id 99999c1b-1234-4abc-9def-0123456789ab took 99.1ms (7 tests)",
     );
     expect(a).toBe(b);
     expect(fingerprintToolOutput("all green")).not.toBe(fingerprintToolOutput("one failure"));
+  });
+
+  it("keeps distinct bare counts distinct", () => {
+    expect(fingerprintToolOutput("12 passed, 0 failed")).not.toBe(
+      fingerprintToolOutput("13 passed, 0 failed"),
+    );
   });
 
   it("exempts git status/log/diff/add/commit shell calls", () => {

@@ -73,7 +73,6 @@
   are templateised outside quotes, and `git status/log/diff/add/commit` are
   exempt. Every nudge, block and fuse is written to the audit log
   (`repeat_guard`). Default `enforce`; `DIRGHA_REPEAT_GUARD=off|observe`.
-  Clean-room port of the mechanism studied in inclusionAI/Ling-Harness@de6a149.
 
 - **Optional PostgreSQL store for the control plane.** Setting
   `DIRGHA_DATABASE_URL` (or Helm `database.type: postgres` with
