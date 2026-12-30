@@ -193,6 +193,40 @@ still pass through the headless permission engine and the Guard decision log
 present). `--no-mcp` disables MCP loading for a run; clean mode never loads
 MCP servers.
 
+### Read-only MCP discovery
+
+```bash
+dirgha mcp list [--json]
+dirgha mcp list <server> [tools|resources|prompts|templates] [--json]
+dirgha mcp read <server> <uri> [--json]
+```
+
+Without a server name, `mcp list` reports configured server names and sources.
+With a name, it opens the configured stdio or HTTP transport and returns the
+server's real initialization information and selected tools, resources, prompts,
+or resource templates. `read` returns only `resources/read` contents; discovery
+does not invoke a tool or render a prompt into an agent turn. The lower-level
+client also supports `prompts/get` for explicit callers. These inspection
+commands always emit one standard JSON `ok`/`error` envelope; a missing server
+is `NOT_FOUND`. Server diagnostics stay on stderr and transports close on both
+success and error.
+
+Use `--mcp-config <path>` to overlay an explicit JSON `mcpServers` file on the
+ambient registry; an explicit server entry overrides the same-named ambient
+entry. `--timeout-ms <ms>` sets a per-request deadline from 1 to 2147483647 ms,
+including response-body reading, rather than allowing a stalled stream to
+survive the request. `--strict-mcp-config` requires the config flag and excludes
+ambient persisted/project servers. Normally discovery resolves the same
+persisted, project and application configuration sources as a headless run. Sensitive configuration is not emitted.
+The client sends `notifications/initialized` and waits for its write before any
+discovery request. The client supplies no filesystem roots by default.
+
+Each discovery response and accumulated list is bounded to 64 KiB; cursors stop
+after 100 pages, and the emitted JSON envelope has the same byte ceiling.
+Oversized results fail with a bounded error instead of an unbounded JSON
+response. These discovery limits do not change persistent tool-session defaults
+or the served-tool inventory.
+
 ### Loop guard and provider timeout
 
 The loop guard's identical-failure thresholds default to 6 (`repeated_refusal`,

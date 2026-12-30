@@ -15,12 +15,13 @@ import {
   type SafeFetchStreamResponse,
   type StreamConnectorFn,
 } from "../utils/safe-fetch.js";
+import { McpError } from "./errors.js";
 
 export interface Transport {
   send(message: unknown): Promise<void>;
   onMessage(handler: (message: unknown) => void): void;
   /** Subscribe to transport-level close (server crash, pipe broken, etc.). */
-  onClose?(handler: () => void): void;
+  onClose?(handler: (reason?: McpError) => void): void;
   close(): Promise<void>;
 }
 
@@ -29,12 +30,14 @@ export interface StdioTransportOptions {
   args?: string[];
   env?: Record<string, string>;
   cwd?: string;
+  /** Maximum bytes retained across all stdout chunks, not merely one parsed line. */
+  maxMessageBytes?: number;
 }
 
 export class StdioTransport implements Transport {
   private child: ChildProcess | null = null;
   private handlers: Array<(message: unknown) => void> = [];
-  private closeHandlers: Array<() => void> = [];
+  private closeHandlers: Array<(reason?: McpError) => void> = [];
   private buffer = "";
   private closedByUser = false;
   private respawnTimes: number[] = [];
@@ -94,6 +97,19 @@ export class StdioTransport implements Transport {
   }
 
   private onData(buf: Buffer): void {
+    if (this.closedByUser) return;
+    if (this.opts.maxMessageBytes !== undefined
+      && Buffer.byteLength(this.buffer, "utf8") + buf.length > this.opts.maxMessageBytes) {
+      process.stderr.write(
+        `[mcp:${this.opts.command}] message exceeded its ${this.opts.maxMessageBytes}-byte bound; closing transport\n`,
+      );
+      this.buffer = "";
+      void this.close(new McpError(
+        `MCP response exceeded its ${this.opts.maxMessageBytes}-byte bound`,
+        "discovery-output-limit",
+      ));
+      return;
+    }
     this.buffer += buf.toString("utf8");
     let nl: number;
     while ((nl = this.buffer.indexOf("\n")) >= 0) {
@@ -125,17 +141,19 @@ export class StdioTransport implements Transport {
     this.handlers.push(handler);
   }
 
-  onClose(handler: () => void): void {
+  onClose(handler: (reason?: McpError) => void): void {
     this.closeHandlers.push(handler);
   }
 
-  async close(): Promise<void> {
+  async close(reason?: McpError): Promise<void> {
+    if (this.closedByUser) return;
     this.closedByUser = true;
+    this.buffer = "";
     if (this.child && !this.child.killed) {
       this.child.kill();
       this.child = null;
     }
-    for (const cb of this.closeHandlers) cb();
+    for (const cb of this.closeHandlers) cb(reason);
   }
 }
 
@@ -154,6 +172,8 @@ export interface HttpTransportOptions {
   headers?: Record<string, string>;
   /** Per-request timeout in ms. Default 60s. */
   timeoutMs?: number;
+  /** Optional bound for one discovery reply; persistent tool sessions keep the default. */
+  maxResponseBytes?: number;
   /**
    * Explicit, trusted policy: allow a *non-loopback* private target. Default
    * false. Loopback MCP servers are always allowed (they are the common local
@@ -194,11 +214,31 @@ function headerValue(headers: IncomingHttpHeaders, name: string): string | undef
   return Array.isArray(value) ? value[0] : value;
 }
 
-/** Drain a response stream to a UTF-8 string. */
-async function readStreamText(stream: Readable): Promise<string> {
+/** Drain a response stream to a UTF-8 string with an optional pre-parse bound. */
+async function readStreamText(stream: Readable, maxBytes?: number): Promise<string> {
   const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk as Buffer));
+  let received = 0;
+  for await (const chunk of stream) {
+    received += Buffer.byteLength(chunk as Buffer);
+    if (maxBytes !== undefined && received > maxBytes) {
+      stream.destroy();
+      throw new McpError(
+        "Discovery output exceeds the configured HTTP response byte limit",
+        "discovery-output-limit",
+      );
+    }
+    chunks.push(Buffer.from(chunk as Buffer));
+  }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+function boundedTransportError(error: unknown, message: string): McpError {
+  return McpError.from(error, message, "transport-error");
+}
+
+function isRpcNotification(message: unknown): boolean {
+  if (typeof message !== "object" || message === null) return false;
+  return "method" in message && !("id" in message);
 }
 
 /**
@@ -220,17 +260,19 @@ export class HttpTransport implements Transport {
   private handlers: Array<(message: unknown) => void> = [];
   private closed = false;
   private sessionId: string | null = null;
+  private controller: AbortController | null = null;
+  private readonly activeStreams = new Set<Readable>();
+  private closeHandlers: Array<(reason?: McpError) => void> = [];
 
   constructor(private opts: HttpTransportOptions) {}
 
-  private emitSseBlock(block: string): void {
+  private emitSseBlock(block: string, dispatch: (message: unknown) => void): void {
     for (const line of block.split("\n")) {
       if (!line.startsWith("data:")) continue;
       const payload = line.slice(5).trim();
       if (!payload) continue;
       try {
-        const parsed: unknown = JSON.parse(payload);
-        for (const h of this.handlers) h(parsed);
+        dispatch(JSON.parse(payload) as unknown);
       } catch {
         /* skip non-JSON SSE comments */
       }
@@ -255,9 +297,21 @@ export class HttpTransport implements Transport {
     if (token) headers.Authorization = `Bearer ${token}`;
 
     const ac = new AbortController();
+    this.controller = ac;
     const timeoutMs = this.opts.timeoutMs ?? 60_000;
     const timer = setTimeout(() => ac.abort(), timeoutMs);
-    let resp: SafeFetchStreamResponse;
+    timer.unref();
+    let resp: SafeFetchStreamResponse | undefined;
+    let stream: Readable | undefined;
+    let readTimedOut = false;
+    const inspectorTimeout = setTimeout(() => {
+      readTimedOut = true;
+      stream?.destroy(boundedTransportError(
+        new Error("response deadline"),
+        `MCP HTTP response exceeded its ${timeoutMs}ms deadline`,
+      ));
+    }, timeoutMs);
+    inspectorTimeout.unref();
     try {
       // Loopback is the one named policy that allows a private MCP target. Any
       // other non-public target is refused by the guard unless the caller made
@@ -276,62 +330,140 @@ export class HttpTransport implements Transport {
         timeoutMs,
         ...(this.opts.streamConnector ? { streamConnector: this.opts.streamConnector } : {}),
       });
+      if (this.closed) {
+        resp.stream.destroy();
+        throw boundedTransportError(new Error("transport closed"), "MCP HTTP transport is closed");
+      }
+      stream = resp.stream;
+      this.activeStreams.add(stream);
+
+      if (isRedirectStatus(resp.status)) {
+        resp.stream.destroy();
+        throw boundedTransportError(
+          new Error(`redirect ${resp.status}`),
+          `MCP HTTP refused redirect (status ${resp.status})`,
+        );
+      }
+      if (resp.status < 200 || resp.status >= 300) {
+        await readStreamText(resp.stream, this.opts.maxResponseBytes).catch(() => "");
+        throw boundedTransportError(new Error(`HTTP ${resp.status}`), `MCP HTTP request failed (status ${resp.status})`);
+      }
+
+      const nextSessionId = headerValue(resp.headers, "mcp-session-id");
+      if (nextSessionId) {
+        this.sessionId = nextSessionId;
+      }
+
+      const ctype = headerValue(resp.headers, "content-type") ?? "";
+      // Streamable HTTP acknowledges a notification with 202 and no JSON-RPC
+      // reply. Do not turn that acknowledgement into a bogus content-type error.
+      if (resp.status === 202 && isRpcNotification(message)) {
+        resp.stream.destroy();
+        return;
+      }
+      if (ctype.includes("application/json")) {
+        let body: unknown;
+        try {
+          body = JSON.parse(await readStreamText(resp.stream, this.opts.maxResponseBytes));
+        } catch (error) {
+          throw McpError.from(error, "MCP HTTP response was not valid bounded JSON", "protocol-error");
+        }
+        for (const h of this.handlers) h(body);
+        return;
+      }
+      if (ctype.includes("text/event-stream")) {
+        // Parse SSE: each block is `event: foo\ndata: {...}\n\n`.
+        // Normalize CRLF and flush any trailing data block at EOF (e.g. Exa MCP).
+        // Persistent tool sessions keep reading for server notifications.
+        // Read-only discovery instead owns one request per POST: once the
+        // correlated response arrives (including id 0), close only this
+        // response so a keepalive cannot outlive its request or hide an
+        // oversized tail. Other stream handlers must still see the message.
+        const requestId = typeof message === "object" && message !== null && "id" in message
+          ? (message as { id: unknown }).id
+          : undefined;
+        let replied = false;
+        const dispatch = (incoming: unknown): void => {
+          if (this.opts.maxResponseBytes !== undefined && requestId !== undefined
+            && typeof incoming === "object" && incoming !== null
+            && "id" in incoming && (incoming as { id: unknown }).id === requestId
+            && ("result" in incoming || "error" in incoming)) replied = true;
+          for (const handler of this.handlers) handler(incoming);
+        };
+        const decoder = new TextDecoder();
+        let buf = "";
+        let received = 0;
+        for await (const chunk of resp.stream) {
+          received += Buffer.byteLength(chunk as Buffer);
+          if (this.opts.maxResponseBytes !== undefined && received > this.opts.maxResponseBytes) {
+            resp.stream.destroy();
+            throw new McpError(
+              "Discovery output exceeds the configured HTTP response byte limit",
+              "discovery-output-limit",
+            );
+          }
+          buf += decoder.decode(chunk as Buffer, { stream: true }).replace(/\r\n/g, "\n");
+          let idx: number;
+          while ((idx = buf.indexOf("\n\n")) >= 0) {
+            const block = buf.slice(0, idx);
+            buf = buf.slice(idx + 2);
+            this.emitSseBlock(block, dispatch);
+            if (replied) {
+              resp.stream.destroy();
+              return;
+            }
+          }
+        }
+        if (buf.trim().length > 0) {
+          this.emitSseBlock(buf, dispatch);
+        }
+        return;
+      }
+      resp.stream.destroy();
+      throw boundedTransportError(new Error("unexpected content-type"), "MCP HTTP response has an unsupported content-type");
+    } catch (error) {
+      // These messages are produced locally by the URL/DNS policy, before a
+      // request is sent. Preserve that diagnostic; never include a peer's
+      // response body in a transport error.
+      if (error instanceof Error && error.message.startsWith("SSRF guard:")) throw error;
+      if (readTimedOut || ac.signal.aborted || this.closed) {
+        resp?.stream.destroy();
+        throw McpError.from(
+          error,
+          this.closed
+            ? "MCP HTTP transport is closed"
+            : `MCP HTTP request timed out after ${timeoutMs}ms`,
+          "transport-error",
+        );
+      }
+      throw McpError.from(error, "MCP HTTP transport failed", "transport-error");
     } finally {
       clearTimeout(timer);
+      clearTimeout(inspectorTimeout);
+      if (stream) this.activeStreams.delete(stream);
+      if (this.controller === ac) this.controller = null;
     }
-
-    if (isRedirectStatus(resp.status)) {
-      resp.stream.destroy();
-      throw new Error(
-        `MCP HTTP refused redirect (${resp.status}${resp.location ? ` -> ${resp.location}` : ""})`,
-      );
-    }
-    if (resp.status < 200 || resp.status >= 300) {
-      const text = await readStreamText(resp.stream).catch(() => "");
-      throw new Error(`MCP HTTP ${resp.status}: ${text}`);
-    }
-
-    const nextSessionId = headerValue(resp.headers, "mcp-session-id");
-    if (nextSessionId) {
-      this.sessionId = nextSessionId;
-    }
-
-    const ctype = headerValue(resp.headers, "content-type") ?? "";
-    if (ctype.includes("application/json")) {
-      const body = JSON.parse(await readStreamText(resp.stream));
-      for (const h of this.handlers) h(body);
-      return;
-    }
-    if (ctype.includes("text/event-stream")) {
-      // Parse SSE: each block is `event: foo\ndata: {...}\n\n`.
-      // Normalize CRLF and flush any trailing data block at EOF (e.g. Exa MCP).
-      const decoder = new TextDecoder();
-      let buf = "";
-      for await (const chunk of resp.stream) {
-        buf += decoder.decode(chunk as Buffer, { stream: true }).replace(/\r\n/g, "\n");
-        let idx: number;
-        while ((idx = buf.indexOf("\n\n")) >= 0) {
-          const block = buf.slice(0, idx);
-          buf = buf.slice(idx + 2);
-          this.emitSseBlock(block);
-        }
-      }
-      if (buf.trim().length > 0) {
-        this.emitSseBlock(buf);
-      }
-      return;
-    }
-    resp.stream.destroy();
-    throw new Error(`MCP HTTP unexpected content-type: ${ctype}`);
   }
 
   onMessage(handler: (message: unknown) => void): void {
     this.handlers.push(handler);
   }
 
-  async close(): Promise<void> {
+  onClose(handler: (reason?: McpError) => void): void {
+    this.closeHandlers.push(handler);
+  }
+
+  async close(reason?: McpError): Promise<void> {
+    if (this.closed) return;
     this.closed = true;
     this.sessionId = null;
+    this.controller?.abort();
+    this.controller = null;
+    for (const stream of this.activeStreams) {
+      stream.destroy(boundedTransportError(new Error("transport closed"), "MCP HTTP transport is closed"));
+    }
+    this.activeStreams.clear();
     this.handlers = [];
+    for (const cb of this.closeHandlers) cb(reason);
   }
 }
