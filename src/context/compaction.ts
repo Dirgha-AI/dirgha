@@ -541,7 +541,7 @@ export async function maybeCompact(
     await session.append({
       type: "compaction",
       ts: new Date().toISOString(),
-      keptFrom: `last-${preserveCount}-messages`,
+      keptFrom: { kind: "suffix", count: preserveCount },
       summary,
       trigger,
       tokensBefore,
