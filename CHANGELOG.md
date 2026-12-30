@@ -65,6 +65,16 @@
 
 ### Added
 
+- **Cross-turn repeat guard.** A model stuck re-issuing the same call now gets
+  a steer nudge after the third identical output, has the fourth duplicate
+  call blocked before it runs, and the run fuses after eight blocked calls; a
+  successful `fs_edit`/`fs_write` resets the streak. Volatile output fragments
+  (timestamps, ids, and unit-carrying numbers such as timings, sizes and
+  percentages) are folded before fingerprinting, shell commands
+  are templateised outside quotes, and `git status/log/diff/add/commit` are
+  exempt. Every nudge, block and fuse is written to the audit log
+  (`repeat_guard`). Default `enforce`; `DIRGHA_REPEAT_GUARD=off|observe`.
+
 - **Optional PostgreSQL store for the control plane.** Setting
   `DIRGHA_DATABASE_URL` (or Helm `database.type: postgres` with
   `database.existingSecret`) switches the control plane from the default
