@@ -13,6 +13,18 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Hybrid channel authentication no longer deadlocks on Windows.** The
+  responder verifies the initiator's ML-DSA-65 proof before sending its own
+  authentication message, so a forged initiator gets no reply and the
+  `cargo test --workspace` run no longer hangs in
+  `noise::tests::exchange_auth_rejects_a_forged_ml_dsa_signature` on the
+  4 KiB Windows pipe.
+- **Release workflows run the macOS legs and the Windows test suite again**
+  (`publish.yml`, `cli-standalone.yml`); the temporary skips from 2.2.10 are
+  removed.
+
 ## [2.2.10] - 2026-12-30
 
 Release train 2.2.10: `@dirgha/code` 2.2.10 on npm (`v2.2.10` tag) and the

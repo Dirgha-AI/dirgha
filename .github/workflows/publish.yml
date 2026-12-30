@@ -54,10 +54,6 @@ jobs:
 
   build-native:
     name: Build Rust Kernel (${{ matrix.label }})
-    # The macOS kernel job has been cancelled by runner capacity on the
-    # v2.2.10 runs; macOS is a follow-up build and must not block the Linux
-    # and Windows artifacts or the npm publish.
-    continue-on-error: ${{ matrix.label == 'macos-arm64' }}
     strategy:
       fail-fast: false
       matrix:
@@ -66,13 +62,10 @@ jobs:
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             ext: ""
-          # The macOS kernel job is cancelled by macos-latest capacity on this
-          # run (cancelled 3x on 30 Dec 2026); its native-host binary is a
-          # follow-up build and does not block the Linux and Windows artifacts.
-          # - label: macos-arm64
-          #   os: macos-latest
-          #   target: aarch64-apple-darwin
-          #   ext: ""
+          - label: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            ext: ""
           - label: windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -85,13 +78,7 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      # Windows runs the build only. `cargo test --workspace` hung on
-      # windows-latest for 40+ minutes on the v2.2.10 runs (the new
-      # dirgha-channel loopback tests are the likely trigger), while the
-      # ubuntu and macOS legs run the same suite in minutes. The Windows
-      # binary is still built and checksummed below.
       - name: Run Rust workspace test suite
-        if: matrix.label != 'windows-x64'
         timeout-minutes: 30
         run: cargo test --workspace
 
