@@ -23,7 +23,7 @@ def claim(conn, root="r", q="maker", worker="w", **kw):
     return queue.claim_next(conn, root_dag_id=root, queue_name=q, owner_kind="crew", worker_id=worker, **kw)
 @pytest.fixture()
 def state(tmp_path):
-    d = tmp_path / "state"; assert db.migrate(d)["schema_version"] == 2; return d
+    d = tmp_path / "state"; assert db.migrate(d)["schema_version"] == 5; return d
 def test_queue_priority_wave_fifo_restart_and_separate_queues(state):
     with session(state) as conn:
         queue.ensure_root(conn, "root-a", max_active=10)

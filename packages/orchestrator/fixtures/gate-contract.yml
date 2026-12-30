@@ -1,0 +1,11 @@
+# Thin gate contract for the DAG merge rail.
+# The target repository's own gate.yml owns the full affected gate; the rail
+# only binds one observed run/check identity to the exact integrated SHA/tree.
+workflow: gate.yml
+required_checks:
+  - lint
+  - typecheck
+  - unit
+  - drift
+  - secret-scan
+  - review-guard

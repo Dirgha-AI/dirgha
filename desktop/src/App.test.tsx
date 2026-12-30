@@ -3923,6 +3923,55 @@ describe("desktop command center", () => {
     expect(runtime.calls).not.toContain("project/update");
   });
 
+  it("asks before trusting a folder from the command palette", async () => {
+    const untrusted: Project = { ...project, trustState: "untrusted" };
+    const runtime = new TestRuntime([untrusted], [thread], []);
+    render(<App runtime={runtime} />);
+
+    await screen.findByRole("heading", { name: "Recovered task" });
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const palette = await screen.findByRole(
+      "dialog",
+      { name: "Command palette" },
+      { timeout: 10_000 },
+    );
+    fireEvent.change(within(palette).getByRole("combobox"), {
+      target: { value: "Trust this folder" },
+    });
+    await waitFor(
+      () => expect(within(palette).getByText("Trust this folder")).toBeTruthy(),
+      { timeout: 10_000 },
+    );
+    fireEvent.click(within(palette).getByText("Trust this folder"));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: `Trust “${project.displayName}”?`,
+    });
+    expect(runtime.calls).not.toContain("project/update");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(runtime.calls).not.toContain("project/update");
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const again = await screen.findByRole(
+      "dialog",
+      { name: "Command palette" },
+      { timeout: 10_000 },
+    );
+    fireEvent.change(within(again).getByRole("combobox"), {
+      target: { value: "Trust this folder" },
+    });
+    await waitFor(
+      () => expect(within(again).getByText("Trust this folder")).toBeTruthy(),
+      { timeout: 10_000 },
+    );
+    fireEvent.click(within(again).getByText("Trust this folder"));
+    const confirm = await screen.findByRole("alertdialog", {
+      name: `Trust “${project.displayName}”?`,
+    });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Trust folder" }));
+    await waitFor(() => expect(runtime.calls).toContain("project/update"));
+  }, 30_000);
+
   it("names the Session's own access override in the trust confirmation", async () => {
     const untrusted: Project = { ...project, trustState: "untrusted" };
     const readOnlyThread: Thread = { ...thread, accessPresetOverride: "read_only" };
