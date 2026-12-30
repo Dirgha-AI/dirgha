@@ -1175,12 +1175,6 @@
   are templateised outside quotes, and `git status/log/diff/add/commit` are
   exempt. Every nudge, block and fuse is written to the audit log
   (`repeat_guard`). Default `enforce`; `DIRGHA_REPEAT_GUARD=off|observe`.
-- **Bounded busy-retry for DAG control-plane SQLite writes** in
-  `packages/orchestrator`. A 15-worker run lost 8 of 15 tasks to
-  `database is locked` / `db_busy` when the state database sat on a shared
-  volume. Transaction open, the connection pragmas and `write_tx` now retry
-  `SQLITE_BUSY`/locked with exponential backoff (5 attempts, 50 ms base) and
-  still fail closed with the same `db_busy` error when the lock never clears.
 
 - **Optional PostgreSQL store for the control plane.** Setting
   `DIRGHA_DATABASE_URL` (or Helm `database.type: postgres` with
