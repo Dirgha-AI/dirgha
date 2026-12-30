@@ -65,6 +65,18 @@
 
 ### Added
 
+- **DAG worker CLI: lease renew/release, receipt verification and signed evidence.**
+  `packages/orchestrator` gains the worker-facing commands a fleet run needs to
+  be lease-driven and receipted: `dag lease renew` heartbeats an active lease
+  under its current fence token and `dag lease release` releases it to `review`
+  or `queued` while destroying the lease sandbox; `dag receipt verify`
+  recomputes every `dirgha.receipt/v1` body digest and `prev_sha256` link for
+  one root or all roots and fails closed on a broken chain; `dag evidence
+  seal` signs a `dirgha.evidence/v1` envelope from a JSON spec with a
+  per-worker Ed25519 key, `dag evidence verify` recomputes the stored content
+  digest and signature, and `dag evidence list` reads the envelopes for a root.
+  Stale fence tokens, expired leases and tampered evidence are refused.
+
 - **Task dependencies and throttled reminders.**
   `task_create` accepts `depends_on`; `task_update` accepts `depends_on` and
   `blocks`; dependency references are validated (unknown ids, self-dependencies
