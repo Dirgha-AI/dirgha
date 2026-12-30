@@ -209,7 +209,7 @@ describe("streamChatCompletions events", () => {
     ]);
   });
 
-  it("emits usage once with cached tokens", async () => {
+  it("emits one merged usage event with cached tokens", async () => {
     const { events } = await run([
       chunk({ content: "x" }),
       chunk({}, "stop", {
@@ -221,8 +221,38 @@ describe("streamChatCompletions events", () => {
     ]);
     const usage = events.filter((e) => e.type === "usage");
     expect(usage).toEqual([
-      { type: "usage", inputTokens: 12, outputTokens: 3, cachedTokens: 7 },
+      { type: "usage", inputTokens: 99, outputTokens: 99, cachedTokens: 7 },
     ]);
+  });
+
+  it("keeps the final token counts when every chunk carries cumulative usage", async () => {
+    const { events } = await run([
+      chunk({ content: "" }, null, {
+        prompt_tokens: 37,
+        completion_tokens: 0,
+        prompt_tokens_details: { cached_tokens: 26 },
+      }),
+      chunk({ content: "hel" }, null, {
+        prompt_tokens: 37,
+        completion_tokens: 4,
+        prompt_tokens_details: { cached_tokens: 0 },
+      }),
+      chunk({ content: "lo" }, null, {
+        prompt_tokens: 37,
+        completion_tokens: 9,
+        prompt_tokens_details: { cached_tokens: 0 },
+      }),
+      chunk({ content: "" }, "stop", {
+        prompt_tokens: 37,
+        completion_tokens: 11,
+        prompt_tokens_details: { cached_tokens: 0 },
+      }),
+    ]);
+    const usage = events.filter((e) => e.type === "usage");
+    expect(usage).toEqual([
+      { type: "usage", inputTokens: 37, outputTokens: 11, cachedTokens: 26 },
+    ]);
+    expect(events.at(-1)).toEqual(usage[0]);
   });
 
   it("finalises an unterminated stream on [DONE]", async () => {

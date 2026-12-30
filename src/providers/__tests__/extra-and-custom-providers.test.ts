@@ -59,6 +59,9 @@ afterEach(() => {
   delete process.env.ZAI_API_KEY;
   delete process.env.CUSTOM_PRIVATE_API_KEY;
   delete process.env.CUSTOM_GHOST_API_KEY;
+  delete process.env.CUSTOM_BASE_URL;
+  delete process.env.CUSTOM_API_KEY;
+  delete process.env.CUSTOM_MODEL;
   file.readFileSync.mockReset().mockImplementation(() => {
     throw new Error("file not present");
   });
@@ -296,6 +299,53 @@ describe("custom OpenAI-compatible providers", () => {
         },
       },
     ]);
+  });
+
+  it("routes custom/<model> through the generic provider configured by CUSTOM_BASE_URL and CUSTOM_API_KEY", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(sseResponse(["data: [DONE]\n\n"]));
+    vi.stubGlobal("fetch", fetchMock);
+    process.env.CUSTOM_BASE_URL = "https://step.example/step_plan/v1/";
+    process.env.CUSTOM_API_KEY = "sk-custom-env";
+
+    const registry = new ProviderRegistry();
+    const provider = registry.forModel("custom/step-3.7-flash");
+    expect(provider.id).toBe("custom");
+    await consume(provider.stream(request("custom/step-3.7-flash")));
+
+    expect(fetchMock.mock.calls[0][0]).toBe("https://step.example/step_plan/v1/chat/completions");
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer sk-custom-env");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe("step-3.7-flash");
+  });
+
+  it("uses CUSTOM_MODEL when the model is the bare custom provider id", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(sseResponse(["data: [DONE]\n\n"]));
+    vi.stubGlobal("fetch", fetchMock);
+    process.env.CUSTOM_BASE_URL = "https://step.example/step_plan/v1";
+    process.env.CUSTOM_MODEL = "step-5";
+
+    const provider = new ProviderRegistry().forModel("custom");
+    await consume(provider.stream(request("custom")));
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe("step-5");
+  });
+
+  it("refuses the custom provider without a base URL", () => {
+    delete process.env.CUSTOM_BASE_URL;
+    expect(() => new ProviderRegistry().forModel("custom/model-a")).toThrow(
+      /CUSTOM_BASE_URL is required/,
+    );
+  });
+
+  it("throws a ProviderError naming the model when neither custom/<model> nor CUSTOM_MODEL is given", async () => {
+    const provider = new CustomProvider({
+      id: "custom",
+      label: "Custom",
+      baseUrl: "https://step.example/v1",
+    });
+    await expect(consume(provider.stream(request("custom")))).rejects.toMatchObject({
+      provider: "custom",
+      message: expect.stringMatching(/CUSTOM_MODEL/),
+    });
   });
 
   it("still posts when neither an entry key nor a CUSTOM_* env key exists", async () => {
