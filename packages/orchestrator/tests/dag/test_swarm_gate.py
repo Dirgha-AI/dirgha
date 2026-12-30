@@ -175,6 +175,16 @@ def test_red_green_pass_green_on_base_red_on_head(state, tmp_path):
         assert receipts[0]["event_id"] == f"check:{rows[0]['check_id']}"
 
 
+def test_check_red_green_cli_requires_root_or_spec(state, tmp_path):
+    from types import SimpleNamespace
+    from dag_ctl import swarm_cmd_gate
+    args = SimpleNamespace(state_dir=str(state), node="n01", worktree=str(tmp_path), base=str(tmp_path),
+                           argv="python3 -c pass", spec=None, root=None, timeout_s=10, worker=None)
+    expect("validation_error", swarm_cmd_gate._cmd_check_red_green, args)
+    with session(state) as conn:
+        assert counts(conn) == (0, 0)
+
+
 def test_red_green_check_timeout_and_exec_error(state, tmp_path):
     base = tmp_path / "base"
     head = tmp_path / "head"

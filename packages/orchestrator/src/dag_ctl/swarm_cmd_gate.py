@@ -35,7 +35,8 @@ def _cmd_check_red_green(args):
         from . import swarm_spec
         spec = swarm_spec.load_spec(args.spec)
         root = root or spec["root_dag_id"]
-    root = root or "default"
+    if not root:
+        fail("validation_error", "check red-green requires --root or --spec")
     with session(args.state_dir) as conn:
         return swarm_gate.red_green(
             conn, root, node_id=args.node, argv=argv, base_dir=args.base, head_dir=args.worktree,
