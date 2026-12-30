@@ -1,0 +1,13 @@
+# pnpm settings for this repository. The overrides keep the pnpm lockfile at or
+# above the patched floors for these transitive packages; package.json carries
+# the same floors in "overrides" for npm.
+packages:
+  - .
+
+overrides:
+  cross-spawn: "^7.1.2"
+  esbuild: ">=0.25.0"
+  "minimatch@^11.0.0": ">=11.0.25 <12"
+  protobufjs: ">=7.6.6 <8"
+  sharp: "^0.35.5"
+  tar: ">=8.2.2 <9"
