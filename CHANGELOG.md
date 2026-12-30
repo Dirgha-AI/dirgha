@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Parity ledger: direct tests for the Spend Authority key file (D-SPND-002).**
+  `src/spend/__tests__/keyfile.test.ts` imports the key-file module directly
+  and covers key creation, 0600 load-or-create, public-key derivation,
+  malformed key files and offline public-key reading.
 - **PQC: hybrid receipts — Ed25519 + ML-DSA signatures, both must verify.**
   `Receipt::seal_hybrid(body, ed_key, ml_key)` seals a receipt under
   `hybrid-ed25519-ml-dsa-44` or `hybrid-ed25519-ml-dsa-65`: `alg` names the pair
