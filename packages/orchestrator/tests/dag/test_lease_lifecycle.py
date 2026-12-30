@@ -132,3 +132,14 @@ def test_remote_preflight_records_the_box_path_without_local_stat(state):
     assert row == {"filesystem": "/mnt/remote-only/data", "free_bytes": 16 * 1024 ** 3, "source": "statvfs"}
     below = ok(state, "host", "preflight", "--box", "remote-box", "--path", "/mnt/remote-only/data", "--free-bytes", str(1024))
     assert below["participating"] is False
+
+def test_node_fail_is_terminal_without_a_lease(state, tmp_path):
+    assert add(state, tmp_path, node_doc("fail.node"))[0] == 0
+    failed = ok(state, "node", "fail", "fail.node", "--reason", "host_unreachable")
+    assert failed == {"node_id": "fail.node", "state": "failed", "reason": "host_unreachable"}
+    shown = ok(state, "node", "show", "fail.node")
+    assert shown["node"]["state"] == "failed" and shown["failure_reason"] == "host_unreachable"
+    assert [e["event_type"] for e in shown["events"]] == ["imported", "failed"]
+    assert err(state, "claim", "--owner-kind", "crew", "--worker", "w1", "--node", "fail.node")["code"] == "node_not_queued"
+    assert err(state, "node", "fail", "fail.node")["code"] == "node_not_queued"
+    assert err(state, "node", "fail", "missing.node")["code"] == "node_not_found"

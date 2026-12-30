@@ -44,11 +44,14 @@
   Plan / apply / verify over a `PostgresTarget`: a dry run reports the diff
   (new tables, missing or extra columns, row counts) and the exact DDL without
   writing; applying runs the schema, row copies (with per-column affinities so
-  the target encodes values for a typed column) and identity sequences;
-  verification checks every table (column set, row count, row-content digest)
-  and every foreign key at the target, naming the table or key that differs.
-  Tests: `src/db/__tests__/migrate.test.ts` with the in-memory target in
-  `src/db/__tests__/support/memory-target.ts`.
+  the target encodes values for a typed column) and identity sequences in one
+  transaction with foreign-key checks deferred to commit (`SET CONSTRAINTS ALL
+  DEFERRED`), so cyclic and self-referencing rows load after the deferrable
+  constraints exist; verification checks every table (column set, row count,
+  row-content digest) and every foreign key at the target, naming the table or
+  key that differs. Tests: `src/db/__tests__/migrate.test.ts` with the
+  in-memory target in `src/db/__tests__/support/memory-target.ts` (it validates
+  foreign keys at commit and rejects a dangling reference).
 - **SQLite → PostgreSQL migration planner (`src/db/sqlite-schema.ts`, `src/db/postgres-plan.ts`).**
   Reads a SQLite store's tables, columns, primary keys (in key order),
   foreign keys, indexes and row counts — skipping `sqlite_*` housekeeping and
@@ -61,6 +64,16 @@
   indexes, and foreign keys as `ALTER TABLE ... ADD CONSTRAINT ... DEFERRABLE
   INITIALLY IMMEDIATE` after every table exists so reference cycles and
   self-references are valid. Tests: `src/db/__tests__/schema-plan.test.ts`.
+- **CLI verbs `dirgha call` and `dirgha review`.** `call <METHOD> <path>` calls
+  the control-plane HTTP API using the `dirgha login` server/token (or
+  `--url`/`--token`); `--fresh` boots a throwaway control plane on a new
+  database and `--copy` boots it on a SQLite snapshot (`VACUUM INTO`) of the
+  configured database so mutations are discarded; both need a repo checkout
+  for the control-plane server source. `review <patch>` runs `git apply --check`
+  (read-only), lists touched files by area and flags the gate each area needs
+  (migrations → `dirgha db plan`, contract → contract diff, safety → human
+  review). Both take `--json` and exit 0/1/2.
+
 - **Default-deny auth middleware in the control plane (`http/auth-policy.ts`).**
   Every routed request passes through `enforceDefaultDeny` before its handler.
   Only routes declared `public` or HMAC `webhook` in the typed contract (plus
@@ -220,9 +233,11 @@
   host-bound subtasks keep the `DIRGHA_FLEET_HOST_POLICY` environment client.
   A stopped box is terminal (`lost`) and its lease is released to `failed`,
   never re-queued; one stopped box does not abort the launch — it is skipped at
-  preflight and its worker goes `lost` without a claim. A remote host whose
-  transport cannot measure its disk is refused rather than admitted on the
-  coordinator's stats. The remote dispatch honours `--timeout-ms`.
+  preflight, its DAG node moves to terminal `failed` (`dag node fail`) and its
+  worker goes `lost` without a claim. A remote host whose transport cannot
+  measure its disk is refused rather than admitted on the coordinator's stats,
+  and a failed `df` on a reachable box is a measurement error (`HOST-MEASURE-FAILED`),
+  not a lost host. The remote dispatch honours `--timeout-ms`.
 
 - **`dirgha fleet launch` is scheduled by the Task DAG; `fleet status` reads DAG state.**
   Passing `--dag-state-dir <dir>` (or `DIRGHA_DAG_STATE_DIR`) makes a fleet
