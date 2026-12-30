@@ -1395,16 +1395,6 @@ if (flags.otel === true) {
       `\n[failed] ${activeModel} (turn ${result.turnCount})\n`,
     );
   }
-  // Persist every message produced by the turn (assistant turns + tool
-  // results). Skip the user + system messages we already appended above.
-  const initialCount = 2;
-  for (const msg of result.messages.slice(initialCount)) {
-    try {
-      await session.append({ type: "message", ts: sessionTs(), message: msg });
-    } catch {
-      /* swallow */
-    }
-  }
   if (result.stopReason !== "error") {
     try {
       await recordAutoMemory(

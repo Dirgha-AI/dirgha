@@ -1354,19 +1354,6 @@ export function App(props: AppProps): React.JSX.Element {
         recommendNextSteps(deriveTurnFacts(result.messages.slice(prevHistoryLen))),
       );
       setRecommendationIndex(0);
-      for (const msg of result.messages.slice(prevHistoryLen)) {
-        const session = sessionRef.current;
-        if (!session) continue;
-        try {
-          await session.append({
-            type: "message",
-            ts: new Date().toISOString(),
-            message: msg,
-          });
-        } catch {
-          /* swallow — session write failures must not crash the loop */
-        }
-      }
       if (result.stopReason !== "error") {
         try {
           await recordAutoMemory(

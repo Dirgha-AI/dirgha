@@ -489,6 +489,19 @@ export async function runHeadless(
   const messages: Message[] = [];
   if (opts.system) messages.push({ role: "system", content: opts.system });
   messages.push({ role: "user", content: opts.prompt });
+  // Append the user prompt before the turn so a crash mid-stream still leaves
+  // a recoverable transcript prefix (the loop persists the rest once).
+  if (session) {
+    try {
+      await session.append({
+        type: "message",
+        ts: now(),
+        message: { role: "user", content: opts.prompt },
+      });
+    } catch {
+      /* session append is best-effort */
+    }
+  }
 
   taskDelegatorRef.current = new SubagentDelegator({
     registry,
