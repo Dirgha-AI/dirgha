@@ -382,6 +382,27 @@ export function createLocalProvider(options: LocalProviderOptions): WorkItemProv
         activity.push({ type: 'estimate_changed', detail: estimate === undefined ? 'none' : String(estimate) });
       }
     }
+    if (input.previewUrl !== undefined) {
+      const previewUrl = input.previewUrl.trim() || undefined;
+      if (previewUrl !== current.previewUrl) {
+        if (previewUrl === undefined) delete updated.previewUrl;
+        else updated.previewUrl = previewUrl;
+        activity.push({ type: 'updated', detail: 'preview_url' });
+      }
+    }
+    if (input.linkedPrs !== undefined) {
+      const linkedPrs = [...new Set(input.linkedPrs.filter((n) => Number.isInteger(n) && n > 0))].sort(
+        (a, b) => a - b,
+      );
+      if (JSON.stringify(linkedPrs) !== JSON.stringify(current.linkedPrs ?? [])) {
+        if (linkedPrs.length === 0) delete updated.linkedPrs;
+        else updated.linkedPrs = linkedPrs;
+        activity.push({
+          type: 'updated',
+          detail: `linked_prs: ${linkedPrs.map((n) => `#${n}`).join(', ')}`,
+        });
+      }
+    }
     if (input.cycle !== undefined) {
       if (input.cycle === null || input.cycle.trim() === '') {
         if (current.cycle !== undefined) {
