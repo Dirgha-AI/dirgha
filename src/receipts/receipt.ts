@@ -27,6 +27,7 @@ import {
   type CryptoKeyInput,
 } from "./canonical.js";
 import { receiptKindBindingError } from "./kinds.js";
+import { recordCanonicalReceipt } from "./record.js";
 import {
   receiptFreshnessError,
   normalizeFreshnessPolicy,
@@ -242,7 +243,9 @@ export function signReceipt(
   const signature = encodeBase64(
     signEd25519(Buffer.from(canonicalizeJcs(unsigned), "utf8"), privateKey),
   );
-  return { ...unsigned, signature };
+  const receipt: CanonicalReceipt = { ...unsigned, signature };
+  recordCanonicalReceipt(receipt, privateKey);
+  return receipt;
 }
 
 export const emitReceipt = signReceipt;

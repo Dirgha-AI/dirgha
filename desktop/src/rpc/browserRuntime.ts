@@ -118,13 +118,28 @@ export class BrowserRuntime implements ClientRuntime {
   private async http(path: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
     if (this.session) headers.set("Authorization", `Bearer ${this.session}`);
-    const response = await fetch(path, {
-      ...init,
-      headers,
-      credentials: "omit",
-      cache: "no-store",
-      signal: AbortSignal.timeout(15000),
-    });
+    let response: Response;
+    try {
+      response = await fetch(path, {
+        ...init,
+        headers,
+        credentials: "omit",
+        cache: "no-store",
+        signal: AbortSignal.timeout(15000),
+      });
+    } catch (error) {
+      if (error instanceof BrowserRuntimeError) throw error;
+      const name = (error as { name?: unknown } | null)?.name;
+      const timedOut = name === "TimeoutError" || name === "AbortError";
+      throw new BrowserRuntimeError(
+        "CONNECTION_LOST",
+        timedOut
+          ? "The local service did not answer in time. Check that `dirgha web` is running, then reconnect."
+          : "Could not reach the local service. Check that `dirgha web` is running, then reconnect.",
+        true,
+        { cause: error instanceof Error ? error.message : String(error) },
+      );
+    }
     if (!response.ok) {
       if (response.status === 401)
         throw new BrowserRuntimeError(

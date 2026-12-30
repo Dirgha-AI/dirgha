@@ -13,6 +13,7 @@ import { createPublicKey, verify as cryptoVerify } from "node:crypto";
 import { canonicalizeJcs, sha256Hex } from "../src/lib/crypto.ts";
 import { api, startTestServer, type TestServer } from "./support.ts";
 import { createWorkspace, mintTokenOrFail, registerUser } from "./auth-helpers.ts";
+import { revokeWorkspaceKey, rotateWorkspaceKey } from "../src/policies/keys.ts";
 
 const GENESIS = "0".repeat(64);
 
@@ -252,6 +253,40 @@ test("POST /v1/receipts:append fails closed with 503 when DIRGHA_MASTER_KEY is u
     });
     assert.equal(res.status, 503);
     assert.equal(res.body.error.code, "master_key_unconfigured");
+  } finally {
+    await server.close();
+  }
+});
+
+test("GET /v1/receipts:verify accepts a chain spanning a key rotation and refuses a revoked key", async () => {
+  const server = await startTestServer();
+  try {
+    const { workspace, approverToken, viewerToken } = await seed(server);
+    const first = await api<AppendBody>(server.baseUrl, "POST", "/v1/receipts:append", {
+      token: approverToken,
+      body: { workspaceId: workspace.id, rootDagId: "root-rot", eventId: "evt-1", kind: "claim", payload: { a: 1 } },
+    });
+    assert.equal(first.status, 201);
+    const rotated = rotateWorkspaceKey(server.repo, server.config, workspace.id, new Date());
+    assert.equal(rotated.rotated, true);
+    const second = await api<AppendBody>(server.baseUrl, "POST", "/v1/receipts:append", {
+      token: approverToken,
+      body: { workspaceId: workspace.id, rootDagId: "root-rot", eventId: "evt-2", kind: "claim", payload: { a: 2 } },
+    });
+    assert.equal(second.status, 201);
+    assert.notEqual(second.body.keyId, first.body.keyId);
+
+    const verified = await api<VerifyBody>(server.baseUrl, "GET", verifyUrl(workspace.id, "root-rot"), { token: viewerToken });
+    assert.equal(verified.status, 200);
+    assert.equal(verified.body.ok, true, JSON.stringify(verified.body));
+
+    revokeWorkspaceKey(server.repo, workspace.id, first.body.keyId, new Date());
+    const afterRevoke = await api<VerifyBody>(server.baseUrl, "GET", verifyUrl(workspace.id, "root-rot"), { token: viewerToken });
+    assert.equal(afterRevoke.body.ok, false);
+    assert.ok(
+      afterRevoke.body.errors.some((error) => error.reason === "signer_key_revoked"),
+      JSON.stringify(afterRevoke.body),
+    );
   } finally {
     await server.close();
   }

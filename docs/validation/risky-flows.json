@@ -15,11 +15,11 @@
     "src/daemon"
   ],
   "counts": {
-    "scannedFiles": 254,
-    "riskyFlows": 137,
+    "scannedFiles": 256,
+    "riskyFlows": 138,
     "dryRunCovered": 12,
-    "acceptedRisk": 125,
-    "acceptedRiskFromDefaults": 103,
+    "acceptedRisk": 126,
+    "acceptedRiskFromDefaults": 104,
     "unclassified": 0
   },
   "flows": [
@@ -110,6 +110,19 @@
         "mutation"
       ],
       "entryPoint": "cluster.ts module",
+      "dryRun": {
+        "mode": "accepted-risk",
+        "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."
+      },
+      "classificationSource": "root-default"
+    },
+    {
+      "id": "cli:codemap",
+      "file": "src/cli/subcommands/codemap.ts",
+      "riskCategories": [
+        "mutation"
+      ],
+      "entryPoint": "codemap.ts module",
       "dryRun": {
         "mode": "accepted-risk",
         "reason": "User-invoked CLI verb with interactive output; external effects route through guarded adapters (deploy, GPU, mailbox) or an approval prompt."

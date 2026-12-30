@@ -819,3 +819,161 @@ test("purge with vacuum reclaims pages, truncates the WAL and keeps receipts ver
     await server.close();
   }
 });
+
+test("an unsigned receipt is refused when a signing key existed at purge time", async () => {
+  const server = await startTestServer();
+  try {
+    const { session, workspaceId } = await fixture(server, "retention-unsigned@example.test");
+    await mintWorkspaceKey(server, session, workspaceId);
+    seedTenantRows(server.repo, workspaceId, session.user.id);
+    await api(server.baseUrl, "PUT", `/api/v1/workspaces/${workspaceId}/retention`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+      body: { traceRetentionDays: 30, evidenceRetentionDays: 30, runRetentionDays: 30, scanRetentionDays: 30, desktopRetentionDays: 30 },
+    });
+    const purged = await api<{ receipt: { id: string; signatureStatus: string }; verification: { valid: boolean } }>(
+      server.baseUrl,
+      "POST",
+      `/api/v1/workspaces/${workspaceId}/retention/purge`,
+      { cookie: session.cookie, csrf: session.csrfToken, body: {} },
+    );
+    assert.equal(purged.status, 200, JSON.stringify(purged.body));
+    assert.equal(purged.body.receipt.signatureStatus, "signed");
+    assert.equal(purged.body.verification.valid, true);
+
+    // Stripping the signature keeps the digest valid (the digest never covers
+    // the signature), so only the key-existed check catches the rewrite.
+    server.repo.db
+      .prepare("UPDATE deletion_receipts SET signature = NULL, signer_fingerprint = NULL WHERE id = ?")
+      .run(purged.body.receipt.id);
+    const stripped = await api<{
+      verification: { valid: boolean; reason?: string; signatureValid: boolean | null; digestValid: boolean };
+    }>(server.baseUrl, "GET", `/api/v1/workspaces/${workspaceId}/retention/receipts/${purged.body.receipt.id}`, {
+      cookie: session.cookie,
+    });
+    assert.equal(stripped.body.verification.valid, false);
+    assert.equal(stripped.body.verification.reason, "signature_missing");
+    assert.equal(stripped.body.verification.signatureValid, false);
+    assert.equal(stripped.body.verification.digestValid, true);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a purge with a workspace key refuses to write an unsigned receipt when signing is unavailable", async () => {
+  const server = await startTestServer();
+  try {
+    const { session, workspaceId } = await fixture(server, "retention-nosign@example.test");
+    await mintWorkspaceKey(server, session, workspaceId);
+    seedTenantRows(server.repo, workspaceId, session.user.id);
+    await api(server.baseUrl, "PUT", `/api/v1/workspaces/${workspaceId}/retention`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+      body: { traceRetentionDays: 30, evidenceRetentionDays: 30, runRetentionDays: 30, scanRetentionDays: 30, desktopRetentionDays: 30 },
+    });
+    const journalBefore = server.repo.listRetentionJournal(20).length;
+
+    assert.throws(
+      () => runWorkspacePurge(server.repo, { masterKey: null }, workspaceId, { now: NOW, actor: "usr_admin" }),
+      (error: unknown) =>
+        error instanceof Error && "code" in error && (error as { code: string }).code === "master_key_unconfigured",
+    );
+    assert.throws(
+      () =>
+        runWorkspacePurge(
+          server.repo,
+          { masterKey: "a-different-master-key-that-cannot-unseal" },
+          workspaceId,
+          { now: NOW, actor: "usr_admin" },
+        ),
+      (error: unknown) =>
+        error instanceof Error && "code" in error && (error as { code: string }).code === "workspace_key_unreadable",
+    );
+
+    for (const table of ["traces", "evidence_bundles", "run_records", "scans", "desktop_evidence"]) {
+      assert.equal(countRows(server.repo, table, workspaceId), 2, `${table} deletes must roll back`);
+    }
+    assert.equal(server.repo.listDeletionReceipts(workspaceId).length, 0);
+    assert.equal(server.repo.listRetentionJournal(20).length, journalBefore);
+    assert.ok(!server.repo.listEvents(workspaceId, 50).some((event) => event.type === "retention.purged"));
+  } finally {
+    await server.close();
+  }
+});
+
+test("a receipt that was unsigned because no key existed stays valid after a key is minted", async () => {
+  const server = await startTestServer();
+  try {
+    const { session, workspaceId } = await fixture(server, "retention-late-key@example.test");
+    seedTenantRows(server.repo, workspaceId, session.user.id);
+    await api(server.baseUrl, "PUT", `/api/v1/workspaces/${workspaceId}/retention`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+      body: { traceRetentionDays: 30, evidenceRetentionDays: 30, runRetentionDays: 30, scanRetentionDays: 30, desktopRetentionDays: 30 },
+    });
+    const purged = runWorkspacePurge(server.repo, server.config, workspaceId, { now: NOW, actor: session.user.id });
+    assert.equal(purged.receipt?.signatureStatus, "unsigned-digest-only");
+    assert.equal(purged.verification?.valid, true);
+    assert.equal(purged.verification?.reason, "unsigned_digest_only");
+    await mintWorkspaceKey(server, session, workspaceId);
+    const row = server.repo.deletionReceiptById(workspaceId, purged.receipt!.id)!;
+    const verified = verifyDeletionReceipt(server.repo, row);
+    assert.equal(verified.valid, true);
+    assert.equal(verified.reason, "unsigned_digest_only");
+  } finally {
+    await server.close();
+  }
+});
+
+test("the receipt chain follows purge order when the clock steps backwards", async () => {
+  const server = await startTestServer();
+  try {
+    const { session, workspaceId } = await fixture(server, "retention-clock@example.test");
+    await mintWorkspaceKey(server, session, workspaceId);
+    await api(server.baseUrl, "PUT", `/api/v1/workspaces/${workspaceId}/retention`, {
+      cookie: session.cookie,
+      csrf: session.csrfToken,
+      body: { traceRetentionDays: 30, evidenceRetentionDays: 30, runRetentionDays: 30, scanRetentionDays: 30, desktopRetentionDays: 30 },
+    });
+    seedTenantRows(server.repo, workspaceId, session.user.id, "a");
+    const first = runWorkspacePurge(server.repo, server.config, workspaceId, { now: NOW, actor: "usr_admin" });
+    seedTenantRows(server.repo, workspaceId, session.user.id, "b");
+    const second = runWorkspacePurge(server.repo, server.config, workspaceId, {
+      now: new Date(NOW.getTime() - DAY),
+      actor: "usr_admin",
+    });
+    assert.equal(second.receipt?.previousReceiptDigest, first.receipt?.digest);
+    assert.equal(second.chain?.valid, true, JSON.stringify(second.chain));
+    assert.equal(second.chain?.checked, 2);
+    assert.equal(server.repo.latestDeletionReceipt(workspaceId)?.id, second.receipt?.id);
+    assert.equal(server.repo.listDeletionReceipts(workspaceId)[0]?.id, second.receipt?.id);
+  } finally {
+    await server.close();
+  }
+});
+
+test("retention policy updates refuse unknown fields and an empty body", async () => {
+  const server = await startTestServer();
+  try {
+    const { session, workspaceId } = await fixture(server, "retention-fields@example.test");
+    seedTenantRows(server.repo, workspaceId, session.user.id);
+    const put = (body: Record<string, unknown>) =>
+      api<{ error?: { message: string } }>(server.baseUrl, "PUT", `/api/v1/workspaces/${workspaceId}/retention`, {
+        cookie: session.cookie,
+        csrf: session.csrfToken,
+        body,
+      });
+    const typo = await put({ traceRetentionDay: 30 });
+    assert.equal(typo.status, 400);
+    assert.match(typo.body.error?.message ?? "", /Unknown retention policy field/);
+    const empty = await put({});
+    assert.equal(empty.status, 400);
+    assert.match(empty.body.error?.message ?? "", /at least one field/);
+    // Nothing was stored, so the workspace is not scheduled for automatic purge.
+    assert.equal(server.repo.workspaceRetentionPolicy(workspaceId), undefined);
+    const ok = await put({ traceRetentionDays: 30 });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  } finally {
+    await server.close();
+  }
+});

@@ -357,7 +357,12 @@ describe("bearer token required on mutating routes", () => {
     }
     for (const route of routes) {
       const key = `${route.method} ${route.pattern}`;
-      const path = route.pattern.replace(/:[A-Za-z0-9_]+/g, "dummy");
+      // Only whole `:param` segments are placeholders; `/v1/receipts:append`
+      // carries a literal colon suffix that is part of the path.
+      const path = route.pattern
+        .split("/")
+        .map((segment) => (segment.startsWith(":") ? "dummy" : segment))
+        .join("/");
       const response = await api<{ error?: { code?: string } }>(server.baseUrl, route.method, path, {
         body: route.method === "DELETE" ? undefined : {},
       });

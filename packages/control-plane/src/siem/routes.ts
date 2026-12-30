@@ -14,7 +14,7 @@ import type { Router } from "../http/router.ts";
 import { encryptSecret, newId } from "../lib/crypto.ts";
 import type { SiemConfigRow } from "../types.ts";
 import { flushWorkspaceSiem, replaySiemDeadLetter, sendSiemTestEvent, siemRuntime } from "./exporter.ts";
-import { assertSiemDestinationAllowed, isValidDestinationHost } from "./ssrf.ts";
+import { assertSiemDestinationAllowed, isValidDestinationHost, normalizeHostname } from "./ssrf.ts";
 
 interface SiemConfigDto {
   workspaceId: string;
@@ -174,7 +174,7 @@ export function registerSiemRoutes(router: Router, _ctx: AppContext): void {
       if (body.secret !== undefined && body.secret !== null) {
         throw badRequest('Field "secret" is only valid for webhook sinks');
       }
-      host = requireString(body, "host", { maxLength: 255 });
+      host = normalizeHostname(requireString(body, "host", { maxLength: 255 }));
       if (/\s/.test(host)) throw badRequest('Field "host" must not contain whitespace');
       if (!isValidDestinationHost(host)) throw badRequest('Field "host" must be a hostname or IP address');
       port = parsePort(body.port);
