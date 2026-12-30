@@ -58,6 +58,13 @@
 
 ### Fixed
 
+- **Helm workflow step name no longer trips the store-claims gate.**
+  `.github/workflows/helm.yml` labelled the chart-guard step "multi-replica
+  values", which `scripts/check-store-claims.mjs` reads as an HA claim once a
+  Postgres driver exists. The step asserts the opposite (replica counts above
+  one are refused as not HA); it is now named "single-writer replica guards"
+  and the gate passes with 0 claims.
+
 - **Headless and resume runs pass the error classifier into the agent
   loop.** `dirgha run` and `dirgha resume` called `runAgentLoop` without an
   `errorClassifier`, so after timeouts were reclassified as retryable
