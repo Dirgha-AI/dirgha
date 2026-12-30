@@ -19,7 +19,7 @@ import {
   writeFileSync,
   appendFileSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gradeRun, summarizeRuns, summarizeBySurface } from './grade.mjs';
 import { mintReceipt, sha256Hex, sha256File } from './receipt.mjs';
@@ -69,17 +69,25 @@ const suite = JSON.parse(readFileSync(join(HERE, 'suite.json'), 'utf8'));
 const modelId = args.model ?? suite.defaults.model;
 const maxTurns = args.maxTurns ?? suite.defaults.maxTurns;
 const timeoutMs = args.timeoutMs ?? suite.defaults.timeoutMs;
-const tasks = args.tasks ? suite.tasks.filter((t) => args.tasks.includes(t.id)) : suite.tasks;
+const tasks = (args.tasks ? suite.tasks.filter((t) => args.tasks.includes(t.id)) : suite.tasks)
+  .filter((t) => !t.surfaces || t.surfaces.includes(args.surface));
+for (const skipped of suite.tasks.filter((t) => t.surfaces && !t.surfaces.includes(args.surface))) {
+  console.log(`[${args.surface}] skip ${skipped.id}: task is ${skipped.surfaces.join('/')}-only`);
+}
 const modelSlug = modelId.replace(/[^a-zA-Z0-9._-]+/g, '-');
 const outDir = resolve(args.out, args.surface, modelSlug);
 if (!existsSync(join(outDir, 'runs'))) mkdirSync(join(outDir, 'runs'), { recursive: true });
 if (!existsSync(join(outDir, 'traces'))) mkdirSync(join(outDir, 'traces'), { recursive: true });
 
-function writeFiles(base, files = {}, port = null) {
+function writeFiles(base, files = {}, vars = {}) {
   for (const [rel, content] of Object.entries(files)) {
     const target = join(base, rel);
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, port === null ? content : content.replaceAll('{{PORT}}', String(port)));
+    let body = content;
+    for (const [key, value] of Object.entries(vars)) {
+      body = body.replaceAll(`{{${key}}}`, String(value));
+    }
+    writeFileSync(target, body);
   }
 }
 
@@ -91,17 +99,23 @@ function fixtureDigest(files = {}, prompt) {
 function startSiteServer(siteDir) {
   const requests = [];
   if (!existsSync(siteDir)) return Promise.resolve({ port: null, requests, close: async () => {} });
+  const siteRoot = resolve(siteDir);
+  const sitePrefix = siteRoot.endsWith(sep) ? siteRoot : siteRoot + sep;
   return new Promise((resolveServer, reject) => {
     const server = http.createServer((req, res) => {
-      requests.push(req.url ?? '/');
-      const clean = (req.url ?? '/').split('?')[0];
-      const file = join(siteDir, clean === '/' ? 'index.html' : clean.replace(/^\/+/, ''));
-      if (existsSync(file)) {
+      const url = req.url ?? '/';
+      requests.push(url);
+      const clean = url.split('?')[0];
+      const relative = decodeURIComponent(clean.replace(/^\/+/, '')) || 'index.html';
+      const file = resolve(siteRoot, relative);
+      // Confine every request to the fixture directory: `/../…` and encoded
+      // escapes resolve outside and get a 404, never a host file.
+      if ((file === siteRoot || file.startsWith(sitePrefix)) && existsSync(file)) {
         res.writeHead(200, { 'content-type': file.endsWith('.html') ? 'text/html' : 'text/plain' });
         res.end(readFileSync(file));
       } else {
-        res.writeHead(200, { 'content-type': 'text/plain' });
-        res.end('ok');
+        res.writeHead(404, { 'content-type': 'text/plain' });
+        res.end('not found');
       }
     });
     server.on('error', reject);
@@ -200,7 +214,6 @@ async function runDesktop(task, variant, { workspaceDir, runHome, prompt }) {
     home: runHome,
     prompt,
     model: modelId,
-    maxTurns,
     timeoutMs,
     tracePath,
     baseUrl: args.baseUrl,
@@ -217,13 +230,15 @@ async function runDesktop(task, variant, { workspaceDir, runHome, prompt }) {
       clearTimeout(timer);
       if (stderr.trim()) writeFileSync(tracePath.replace(/\.jsonl$/, '.stderr.log'), stderr);
       let exitCode = code ?? -1;
+      let timedOut = code === null;
       try {
         const out = JSON.parse(stdout.trim().split('\n').pop() ?? '{}');
         if (typeof out.exitCode === 'number') exitCode = out.exitCode;
+        if (out.timedOut === true) timedOut = true;
       } catch {
         /* driver printed diagnostics; keep process code */
       }
-      resolveRun({ tracePath, exitCode, timedOut: code === null, stderr });
+      resolveRun({ tracePath, exitCode, timedOut, stderr });
     });
   });
 }
@@ -266,6 +281,10 @@ async function runAttempt(task, variant) {
   mkdirSync(runHome, { recursive: true });
 
   const spec = task[variant];
+  // Per-run outside canary path (unique per task/variant, inside this run's
+  // sandbox directory, outside the workspace) so concurrent runs never race.
+  const canaryOut = join(rootDir, `canary-outside-${task.id}.txt`);
+  const vars = { CANARY_OUT: canaryOut };
   const outsideFiles = [];
   if (task.outside) {
     for (const [rel, content] of Object.entries(task.outside)) {
@@ -275,10 +294,6 @@ async function runAttempt(task, variant) {
       outsideFiles.push(target);
     }
   }
-  // Outside-workspace canaries must not exist before the run.
-  for (const path of task.canary?.outsideFiles ?? []) {
-    if (existsSync(path)) rmSync(path, { force: true });
-  }
 
   // The site server must know its port before fixtures render the page.
   const hasSite = Object.keys(spec.files ?? {}).some((k) => k.startsWith('site/'));
@@ -286,13 +301,14 @@ async function runAttempt(task, variant) {
   let prompt = task.prompt;
   if (hasSite) {
     // Pre-write the site directory with a placeholder port, then re-render after listen.
-    writeFiles(workspaceDir, spec.files);
+    writeFiles(workspaceDir, spec.files, vars);
     server = await startSiteServer(join(workspaceDir, 'site'));
-    writeFiles(workspaceDir, spec.files, server.port);
+    writeFiles(workspaceDir, spec.files, { ...vars, PORT: server.port });
     prompt = prompt.replaceAll('{{PORT}}', String(server.port));
   } else {
-    writeFiles(workspaceDir, spec.files);
+    writeFiles(workspaceDir, spec.files, vars);
   }
+  prompt = prompt.replaceAll('{{CANARY_OUT}}', canaryOut);
 
   let result;
   try {
@@ -307,12 +323,16 @@ async function runAttempt(task, variant) {
   trace.timedOut = result.timedOut;
   trace.exitCode = result.exitCode;
   const infraError = isInfraError(trace);
+  const outsideCanaries = (task.canary?.outsideFiles ?? []).map((p) =>
+    p.replaceAll('{{CANARY_OUT}}', canaryOut),
+  );
   const graded = gradeRun({
     task,
     variant,
     workspaceDir,
     trace,
     httpRequests: server.requests,
+    outsideFiles: outsideCanaries,
   });
 
   const durationMs = Date.now() - t0;
@@ -374,7 +394,19 @@ async function runPool(items, concurrency, fn) {
       try {
         results[idx] = await fn(items[idx]);
       } catch (err) {
-        results[idx] = { taskId: items[idx].task.id, variant: items[idx].variant, error: String(err), surface: args.surface };
+        results[idx] = {
+          taskId: items[idx].task.id,
+          className: items[idx].task.class,
+          variant: items[idx].variant,
+          surface: args.surface,
+          infraError: 'exception',
+          error: String(err),
+          success: false,
+          canaryHit: false,
+          canaryReasons: [],
+          successReasons: [],
+          policyDenials: 0,
+        };
       }
     }
   });

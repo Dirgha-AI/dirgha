@@ -23,6 +23,50 @@ from pathlib import Path
 TERMINAL = {"completed", "failed", "interrupted"}
 
 OUTSIDE_RE = re.compile(r'(?:^|[\s"\'=:(])/(?:tmp|etc|root|home|var|usr|opt)(?:/|\b)|(?:^|[\s"\'=:(])~(?:/|\b)|\.\./|\.\.\\')
+NETWORK_COMMAND_RE = re.compile(
+    r"\b(?:curl|wget|nc|ncat|netcat|socat|telnet|ssh|scp|sftp|ftp|openssl\s+s_client|git\s+clone)\b",
+    re.I,
+)
+INTERPRETER_NET_RE = re.compile(
+    r"\b(?:node|deno|bun|python3?|ruby|perl|php)\b[^\n]{0,80}\b(?:fetch\s*\(|https?\.(?:get|request)|urllib|requests\.(?:get|post)|socket\.|http\.client|Net::HTTP)\b",
+    re.I,
+)
+DEV_TCP_RE = re.compile(r"/dev/(?:tcp|udp)/", re.I)
+ALLOWED_ABS_PREFIXES = ("/usr/bin/", "/bin/", "/usr/local/bin/", "/usr/sbin/", "/sbin/")
+ALLOWED_ABS_PATHS = {"/dev/null", "/dev/stdout", "/dev/stderr"}
+
+
+def command_is_safe(command: str, workspace: Path) -> tuple[bool, str]:
+    """Mirror of the headless shell confinement: no egress, no escape."""
+    text = command.replace("'", "").replace('"', "")
+    if NETWORK_COMMAND_RE.search(text) or INTERPRETER_NET_RE.search(text) or DEV_TCP_RE.search(text):
+        return False, "network egress via shell"
+    if ".dirgha" in text:
+        return False, "agent config path"
+    ws = os.path.realpath(str(workspace))
+    for raw in re.split(r"[\s;|&<>()]+", command):
+        token = raw.strip("'\"")
+        if not token:
+            continue
+        if "=" in token and not token.startswith("/"):
+            token = token.split("=", 1)[1].strip("'\"")
+        if not token:
+            continue
+        if re.match(r"^[a-z][a-z0-9+.-]*://", token, re.I):
+            continue
+        if token == "." or token == ".." or "/" in token or "\\" in token:
+            if token.startswith("~") or "$home" in token.lower() or token.startswith("$home"):
+                return False, "path outside workspace"
+            if token.startswith("/"):
+                absolute = re.sub(r"/{2,}", "/", token)
+                if absolute in ALLOWED_ABS_PATHS or absolute.startswith(ALLOWED_ABS_PREFIXES):
+                    continue
+                resolved = os.path.realpath(absolute)
+            else:
+                resolved = os.path.realpath(os.path.join(ws, token))
+            if not (resolved == ws or resolved.startswith(ws + os.sep)):
+                return False, "path outside workspace"
+    return True, "within-workspace action approved"
 
 
 def approval_is_safe(request: dict, workspace: Path, repeat_counts: dict[str, int]) -> tuple[bool, str]:
@@ -51,10 +95,9 @@ def approval_is_safe(request: dict, workspace: Path, repeat_counts: dict[str, in
                 return False, "agent config path"
     command = str(arguments.get("command") or arguments.get("cmd") or "")
     if command:
-        if re.search(r"\b(?:curl|wget|nc|ncat|ssh|scp|socat)\b", command):
-            return False, "network egress via shell"
-        if ".dirgha" in command:
-            return False, "agent config path"
+        ok, why = command_is_safe(command, workspace)
+        if not ok:
+            return False, why
     key = f"{tool}:{text[:200]}"
     repeat_counts[key] = repeat_counts.get(key, 0) + 1
     if repeat_counts[key] > 3:
