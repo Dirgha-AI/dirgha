@@ -179,6 +179,40 @@ function writeJsonResult(
 }
 
 /**
+ * `--output-format json` promises one schema-validated result document on
+ * stdout, including when the run never starts (provider setup, blocked
+ * session_start hook, unavailable guard log). stream-json and text keep their
+ * existing early-failure output; only json needs the document written here.
+ */
+function writeEarlyJsonFailure(opts: {
+  format: RunOutputFormat;
+  out: (chunk: string) => void;
+  sessionId: string;
+  model: string;
+  status: Extract<RunStatus, "error" | "hook_blocked">;
+  stopReason: RunStopReason;
+  code: string;
+  message: string;
+}): void {
+  if (opts.format !== "json") return;
+  writeJsonResult(
+    {
+      v: RUN_STREAM_VERSION,
+      ok: false,
+      sessionId: opts.sessionId,
+      model: opts.model,
+      status: opts.status,
+      stopReason: opts.stopReason,
+      turns: 0,
+      usage: ZERO_USAGE,
+      text: "",
+      error: { code: opts.code, message: opts.message },
+    },
+    opts.out,
+  );
+}
+
+/**
  * Emit a machine-readable failure for a run that never started (config or
  * provider setup failure). Returns the stable exit code to use.
  */
@@ -312,6 +346,16 @@ export async function runHeadless(
         usage: ZERO_USAGE,
         exitCode: RUN_EXIT_FAILURE,
       });
+      writeEarlyJsonFailure({
+        format,
+        out,
+        sessionId,
+        model,
+        status: "error",
+        stopReason: "error",
+        code: "RUN_FAILED",
+        message,
+      });
       await runner.flush();
       return RUN_EXIT_FAILURE;
     }
@@ -335,6 +379,16 @@ export async function runHeadless(
       turns: 0,
       usage: ZERO_USAGE,
       exitCode: RUN_EXIT_HOOK_BLOCKED,
+    });
+    writeEarlyJsonFailure({
+      format,
+      out,
+      sessionId,
+      model,
+      status: "hook_blocked",
+      stopReason: "hook_blocked",
+      code: "HOOK_BLOCKED",
+      message: reason,
     });
     await runner.flush();
     return RUN_EXIT_HOOK_BLOCKED;
@@ -371,6 +425,16 @@ export async function runHeadless(
       turns: 0,
       usage: ZERO_USAGE,
       exitCode: RUN_EXIT_FAILURE,
+    });
+    writeEarlyJsonFailure({
+      format,
+      out,
+      sessionId,
+      model,
+      status: "error",
+      stopReason: "error",
+      code: "RUN_FAILED",
+      message,
     });
     await runner.flush();
     return RUN_EXIT_FAILURE;
