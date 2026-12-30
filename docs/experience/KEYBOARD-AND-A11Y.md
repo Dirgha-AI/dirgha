@@ -490,9 +490,9 @@ specified by `docs/desktop/KEYBOARD-EVIDENCE.md`, not a packaged Tauri or
 live-provider readiness test.
 
 The QA description and explicit journey registration are reconciled in
-`docs/release/desktop-onboarding-updates-qa.md`: **29 registered cases**, of
-which 28 pass and one notification-permission case is intentionally skipped
-in jsdom. The skipped case is not passing browser notification coverage.
+`docs/release/desktop-onboarding-updates-qa.md`: **28 named DOM scenarios
+plus the registration guard**. All 29 passed in this follow-up's focused run;
+those jsdom tests are not browser or packaged-provider evidence.
 
 ### C1.16 verification notes
 
@@ -511,10 +511,10 @@ in jsdom. The skipped case is not passing browser notification coverage.
 - `app/workspace/turns.ts` sends `useCurrentSelection: true` and its test pins
   that flag. The App, ModelPicker, checklist and hook suites cover the
   connected behavior. No production provider protocol changed here.
-- `desktop/src/e2e/desktopJourneys.test.tsx` has 29 registered cases: 28
-  passing scenarios plus the independent ≥20-unique-name guard; one
-  notification-permission case is skipped in jsdom. The original count of 27
-  named scenarios was stale. The suite uses fake backends, so a live provider,
+- `desktop/src/e2e/desktopJourneys.test.tsx` has 28 named scenarios plus its
+  independent ≥20-unique-name guard. All 29 passed in this follow-up's focused
+  run. The original total of 27 named scenarios was stale. Fake backends mean
+  a live provider,
   first-run broker chain, production WebSocket handoff and packaged recovery
   still require their own evidence. Broker and startup omissions remain open.
 - The Chromium focus/target evidence has five fixtures: first-run,
@@ -558,7 +558,7 @@ updates.
 | S21-1 splitter ARIA | read `d44811c5` diff and `ConversationSplitter.tsx:187-204` | `role="separator"` with `aria-orientation`, `aria-valuemin/max/now/text`; tests `ConversationSplitter.test.tsx:152, 170, 183` |
 | S21-2 tablist structure | read `ecf55c6a` diff and `TabStrip.tsx:62-109` | `role="tablist"` on the tabs-only container, new-tab `+` button outside it; test `ShellChrome.test.tsx:178` |
 | S21-3 axe fixes + re-sweep (historical capture) | read `f2e9682e` diff and `desktop/evidence/a11y/axe-browser-report.json` | all 50 `label-content-name-mismatch` nodes fixed in that fixture; historical capture: 33 runs, 0 violation nodes, 913 passes, 203 incomplete, 0 page errors, 0 horizontal overflow. The current artifact and its C1.16 fixes are recorded separately below; this row is not a fresh claim on the current branch |
-| C1.16 integrated axe and first-run follow-up | read #490, #492 and the current source/evidence after merging the original fixes | #492 fixes the workspace's non-current `aria-controls` target and workspace ARIA labelling, and makes non-contrast incomplete nodes fail the sweep. Current committed Chromium artifact: 33 runs, 0 violation nodes, 917 passes, 197 incomplete (143 gradient, 48 overlap/obscuring, six background-image color-contrast candidates), 1162 inapplicable and 0 semantic-incomplete findings; current counts alone cannot verify old S15 jsdom incompletes. #490 requires lab axe and fails closed on a missing dependency; raw lab evidence lives in `docs/lab/evidence/`. First-run DOM tests register 29 cases (28 passed, one intentionally skipped notification-permission case). The five real-keyboard fixtures include `session-overflow`, with 296 measured target contexts. These captured artifacts are not fresh browser execution on this documentation-only branch |
+| C1.16 integrated axe and first-run follow-up | read #490, #492 and the current source/evidence after merging the original fixes | #492 fixes the workspace's non-current `aria-controls` target and workspace ARIA labelling, and makes non-contrast incomplete nodes fail the sweep. Current committed Chromium artifact: 33 runs, 0 violation nodes, 917 passes, 197 incomplete (143 gradient, 48 overlap/obscuring, six background-image color-contrast candidates), 1162 inapplicable and 0 semantic-incomplete findings; current counts alone cannot verify old S15 jsdom incompletes. #490 requires lab axe and fails closed on a missing dependency; raw lab evidence lives in `docs/lab/evidence/`. First-run DOM tests register 29 cases: 28 named scenarios and the registration guard, all passing in this follow-up's focused run. These are jsdom results, not a fresh browser capture. The five real-keyboard fixtures include `session-overflow`, with 296 measured target contexts. These captured artifacts are not fresh browser execution on this documentation-only branch |
 | §1.3 table size | counted data rows between "### 1.3" and "**Approval card.**" | `48` rows |
 | LSP roving evidence | read `LspSymbolPicker.tsx` and `LspOverlay.test.tsx` | `role="tablist"`/`role="tab"` with `tabIndex={0|-1}` at `:242-266`; `role="listbox"` + `aria-activedescendant` at `:299-313`; tests at `LspOverlay.test.tsx:240` and `:310` |
 | S9/S10/S11/S13 commits present | `git log --oneline -20` at `fac85270`; S17/S18 at `ab485d4b` | `d5d547b7`, `cc5e59ba`, `8d47e344`, `46ae4cd0`, `57061d9e`, `bdea9998`, `864066bc`, `2c6a2109`, `ff545018`, `27fbbcef`, `19029d39`, `bc0fe1b1`, `b2d55fbc` all in history |

@@ -125,10 +125,9 @@ matrix at 320/768/1440 is produced separately by
 
 ## Desktop DOM e2e suite
 
-`desktop/src/e2e/desktopJourneys.test.tsx` holds **29 registered cases**: 28
-named scenarios plus a guard asserting at least 20 unique names. One
-notification-permission scenario is intentionally skipped in jsdom; it must
-not be counted as a passing browser notification test. Groups:
+`desktop/src/e2e/desktopJourneys.test.tsx` holds **28 named scenarios** plus
+a guard asserting the suite registers at least 20 unique names. All 29 cases
+pass in this follow-up's focused DOM run. Groups:
 
 | Journey | Scenarios |
 |---|---|
