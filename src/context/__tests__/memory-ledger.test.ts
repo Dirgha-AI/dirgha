@@ -216,7 +216,7 @@ describe("explicit memory ledger", () => {
     ).toThrow(/secret/);
     expect(new MemoryLedger({ filePath }).verify().valid).toBe(true);
   });
-  it("refuses secret-shaped provenance and treats redaction collisions as different content", async () => {
+  it("refuses secret-shaped provenance and never fingerprints redacted text", async () => {
     const filePath = await ledgerFile();
     const ledger = new MemoryLedger({ filePath });
     expect(() =>

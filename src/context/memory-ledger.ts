@@ -327,6 +327,7 @@ export class MemoryLedger {
   private readonly idFactory: (seq: number) => string;
   private readonly lockTimeoutMs: number;
   private readonly lockStaleMs: number;
+  private lockToken: string | undefined;
   private records: MemoryLedgerRecord[] = [];
 
   constructor(options: MemoryLedgerOptions = {}) {
@@ -425,9 +426,11 @@ export class MemoryLedger {
           this.sleepSync(5 + Math.floor(Math.random() * 10));
         }
       }
+      this.lockToken = token;
       this.load();
       return fn();
     } finally {
+      this.lockToken = undefined;
       if (acquired) {
         try {
           const current = readFileSync(lockPath, "utf8").split("\n")[0];
@@ -458,6 +461,19 @@ export class MemoryLedger {
   }
 
   private appendUnderLock(record: Omit<MemoryLedgerRecord, "prev" | "hash">): MemoryLedgerRecord {
+    // Fence the write: if another process reclaimed the lock (e.g. after a long
+    // pause), refuse to append from a stale snapshot rather than forking the chain.
+    if (this.lockToken !== undefined) {
+      let current: string | undefined;
+      try {
+        current = readFileSync(`${this.filePath}.lock`, "utf8").split("\n")[0];
+      } catch {
+        current = undefined;
+      }
+      if (current !== this.lockToken) {
+        throw new MemoryLedgerError("memory ledger lock lost before append; refusing to write");
+      }
+    }
     const prev =
       this.records.length === 0 ? MEMORY_GENESIS_HASH : this.records[this.records.length - 1]!.hash;
     const withPrev = { ...record, prev } as Omit<MemoryLedgerRecord, "hash">;
