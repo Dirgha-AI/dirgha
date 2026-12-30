@@ -9,7 +9,7 @@
  * Rules:
  *   1. Never split inside a fenced code block (``` … ```)
  *   2. Prefer paragraph breaks (\n\n) that are not inside code blocks
- *   3. Fall back to returning content.length (no split)
+ *   3. Fall back to a forced cut at the requested limit
  */
 
 // Maximum characters in the dynamic (live) trailing chunk.
@@ -103,17 +103,44 @@ export function splitLiveText(
       if (safe > 0 && safe < pending.length) cut = safe;
     }
     if (countLines(pending) > maxLines) {
-      const lineCut = cutForLineLimit(pending, maxLines);
+      let lineCut = cutForLineLimit(pending, maxLines);
+      // A cut inside a fence reopens the fence on the tail, which adds one
+      // line — leave room for it so the tail still fits `maxLines`.
+      if (lineCut > 0 && fenceOpenerAt(pending, lineCut) !== null) {
+        lineCut = cutForLineLimit(pending, Math.max(1, maxLines - 1));
+      }
       if (lineCut > cut) cut = lineCut;
     }
     if (cut <= 0 || cut >= pending.length) {
       cut = Math.min(Math.max(1, charLimit), pending.length - 1);
     }
-    const head = pending.slice(0, cut).trimEnd();
-    pending = pending.slice(cut);
+    let head = pending.slice(0, cut).trimEnd();
+    let tail = pending.slice(cut);
+    // A forced cut can land inside a fenced code block. Close the fence in
+    // the committed chunk and reopen it in the pending tail so neither half
+    // renders as broken markdown.
+    const fenceOpener = fenceOpenerAt(pending, cut);
+    if (fenceOpener !== null) {
+      const ticks = /`+/.exec(fenceOpener)?.[0] ?? "```";
+      head = `${head}\n${ticks}`;
+      tail = `${fenceOpener}\n${tail}`;
+    }
+    pending = tail;
     if (head.length > 0) committed.push(head);
   }
   return { committed, pending };
+}
+
+/**
+ * The opening fence line (e.g. "```ts") of the code block that contains
+ * `index`, or null when `index` is outside a fenced block.
+ */
+function fenceOpenerAt(content: string, index: number): string | null {
+  const start = findEnclosingCodeBlockStart(content, index);
+  if (start === -1) return null;
+  const newline = content.indexOf("\n", start);
+  const end = newline === -1 ? content.length : newline;
+  return content.slice(start, end).trimEnd();
 }
 
 export function findLastSafeSplitPoint(

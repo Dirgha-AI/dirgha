@@ -226,17 +226,20 @@ describe("live text chunking", () => {
     expect(split % 1).toBe(0);
   });
 
-  test("a fenced code block still splits down to the viewport cap", () => {
+  test("a fenced code block splits to the viewport cap with balanced fences", () => {
     const body = Array.from({ length: 400 }, (_, i) => `const value_${i} = ${i};`).join("\n");
     const content = `\`\`\`ts\n${body}\n\`\`\``;
     const split = splitLiveText(content, 300, 10);
     expect(split.committed.length).toBeGreaterThan(0);
     expect(split.pending.length).toBeLessThanOrEqual(300);
     expect(countLines(split.pending)).toBeLessThanOrEqual(10);
-    const strip = (s: string) => s.replace(/\s+/g, "");
-    expect((split.committed.join("") + split.pending).replace(/\s+/g, "")).toBe(
-      strip(content),
-    );
+    const fenceLines = (s: string) =>
+      s.split("\n").filter((l) => l.trimStart().startsWith("```")).length;
+    for (const chunk of split.committed) {
+      expect(fenceLines(chunk) % 2).toBe(0);
+    }
+    expect(fenceLines(split.pending) % 2).toBe(0);
+    expect(split.pending.startsWith("```ts")).toBe(true);
   });
 
   test("newline-dense output is bounded by rows, not just characters", () => {
