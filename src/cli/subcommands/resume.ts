@@ -24,6 +24,7 @@ import { maybeCompact } from '../../context/compaction.js';
 import { ProgressLedgerTracker, messageText } from '../../context/progress-ledger.js';
 import { appendAudit } from '../../audit/writer.js';
 import { loadConfig } from '../config.js';
+import { createErrorClassifier } from '../../intelligence/error-classifier.js';
 import { parseFlags } from '../flags.js';
 import { style, defaultTheme } from '../../tui/theme.js';
 import { createRuntimePermissionEngine } from '../../safety/lokahi-runtime.js';
@@ -201,6 +202,7 @@ export const resumeSubcommand: Subcommand = {
       toolExecutor: executor,
       autoApprove,
       events,
+      errorClassifier: createErrorClassifier(),
       session,
       progressLedger,
       contextTransform: async (msgs, callOpts) => {
