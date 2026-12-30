@@ -17,9 +17,11 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "marked": "18.4.0"
+    "marked": "18.4.0",
+    "pg": "8.13.1"
   },
   "devDependencies": {
+    "@types/pg": "8.11.10",
     "typescript": "^5.9.3"
   }
 }

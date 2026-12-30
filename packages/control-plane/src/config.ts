@@ -161,6 +161,8 @@ export interface AppConfig {
   host: string;
   port: number;
   dbPath: string;
+  /** Opt-in Postgres DSN from DIRGHA_DATABASE_URL; null keeps the default SQLite store. */
+  databaseUrl?: string | null;
   /** 32-byte AES-256-GCM key material, hex or base64. Required to sign policies. */
   masterKey: string | null;
   /**
@@ -488,12 +490,19 @@ function approvalApproverRing(value: string | undefined): ApprovalApproverKey[] 
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const corsOrigin = env.CORS_ORIGIN?.trim() || "http://localhost:5173";
+  const databaseUrl = env.DIRGHA_DATABASE_URL?.trim() || null;
+  if (databaseUrl && !/^postgres(?:ql)?:\/\//i.test(databaseUrl)) {
+    throw new Error(
+      "DIRGHA_DATABASE_URL must be a postgres:// or postgresql:// connection string (unset it to use SQLite)",
+    );
+  }
   const github = credentialPair(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET);
   const google = credentialPair(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET);
   return {
     host: env.HOST?.trim() || "127.0.0.1",
     port: intFromEnv(env.PORT, 4100),
     dbPath: env.DIRGHA_DB_PATH?.trim() || "data/control-plane.sqlite",
+    databaseUrl,
     masterKey: env.DIRGHA_MASTER_KEY?.trim() || null,
     corsOrigin,
     sessionTtlHours: intFromEnv(env.DIRGHA_SESSION_TTL_HOURS, 24 * 7),

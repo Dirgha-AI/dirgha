@@ -1,10 +1,15 @@
 <!-- store-claim: proposed-design -->
 # Postgres store and HA design (P2) — proposed, not implemented
 
-- **Status:** Proposed design note, 27 Dec 2026. No code in this change; nothing
-  here is implemented or claimed. The accepted decision remains
+- **Status:** Proposed design note for HA, 27 Dec 2026. The single-node,
+  single-connection Postgres store shipped on 30 Dec 2026
+  (`packages/control-plane/src/db/postgres/`, selected by
+  `DIRGHA_DATABASE_URL` or Helm `database.type: postgres`); SQLite remains the
+  default. Everything else here — the store port, migration tool, shared
+  process state, replicas, leader election, RLS and failover — is still
+  proposed, not implemented, and not claimed. The accepted decision remains
   [`docs/adr/0001-single-writer-sqlite.md`](../adr/0001-single-writer-sqlite.md):
-  one active SQLite writer, no HA, no Postgres driver.
+  one active writer, no HA.
 - **Scope:** the control-plane store (`packages/control-plane`), the Helm chart
   (`deploy/helm/dirgha/`), backup/restore, tenant isolation and the evidence
   needed before any Postgres or HA claim may appear in the repository.
@@ -57,6 +62,11 @@ claim until the criteria in §7 pass.
 - Any claim in docs, Helm values or comments before §7 passes.
 
 ## 3. Store port and Postgres driver
+
+> Update 30 Dec 2026: a synchronous Postgres adapter now exists under
+> `packages/control-plane/src/db/postgres/` and ships behind the existing
+> repository surface. It is single-connection and single-replica. The pool,
+> async store port, shared-state moves and HA items below remain proposed.
 
 - **Port.** Extract a `ControlPlaneStore` interface from the concrete
   `Repository` in `packages/control-plane/src/db/repository.ts`: transactions,

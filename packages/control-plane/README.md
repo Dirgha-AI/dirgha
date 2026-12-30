@@ -58,13 +58,42 @@ fails the suite if any test skips for a reason outside that allow-list. A
 release run should therefore report the exact pass/fail/skip counts from the
 summary — skips are counted separately, never silently absorbed into passes.
 
+## Postgres store (opt-in)
+
+SQLite is the default and needs no configuration. To use Postgres instead, set
+`DIRGHA_DATABASE_URL` to a `postgres://` DSN and start the server as usual:
+
+```bash
+DIRGHA_DATABASE_URL=postgres://dirgha:password@db.internal:5432/dirgha \
+  npm start
+```
+
+- The same forward-only migrations in `src/db/schema.ts` run at startup, tracked
+  in `dirgha_schema_migrations`; the Postgres schema is translated from the same
+  array, not maintained as a second copy.
+- An unreachable database is a named startup error (exit `78`). There is no
+  silent fallback to SQLite.
+- One pg connection per process, synchronous facade over the existing
+  repository. Process-local coordination (rate limits, SSE fan-out, schedulers)
+  is unchanged, so this is a single-replica store, not HA. The Helm chart still
+  rejects `replicaCount > 1`.
+- SQLite-only maintenance tooling (backup/restore drills on the SQLite file)
+  does not manage Postgres; back up Postgres with the operator's own backup and
+  PITR setup. Workspace files still live on the local `/data` volume.
+- `DIRGHA_TEST_POSTGRES_URL=postgres://...` runs the Postgres smoke test
+  (`test/postgres-smoke.test.ts`) against a disposable database; without it the
+  test skips and SQLite tests are unaffected.
+
 ## Environment
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `4100` | Listen port. |
 | `HOST` | `127.0.0.1` | Bind address. Keep it loopback for a local install. |
-| `DIRGHA_DB_PATH` | `data/control-plane.sqlite` | SQLite file. WAL mode, foreign keys on. |
+| `DIRGHA_DB_PATH` | `data/control-plane.sqlite` | SQLite file (default store). WAL mode, foreign keys on. |
+| `DIRGHA_DATABASE_URL` | *(none)* | Opt-in Postgres DSN (`postgres://` or `postgresql://`). When set, SQLite is bypassed. The server fails closed at startup if the database is unreachable; it never falls back to SQLite. One connection per process, no HA. |
+| `DIRGHA_POSTGRES_CONNECT_TIMEOUT_MS` / `DIRGHA_POSTGRES_CONNECT_ATTEMPTS` | `5000` / `3` | Postgres startup connect timeout and retry count before refusing to start. |
+| `DIRGHA_POSTGRES_STATEMENT_TIMEOUT_MS` | `15000` | `statement_timeout` for the Postgres session. |
 | `DIRGHA_MASTER_KEY` | *(none)* | AES-256-GCM key that seals workspace Ed25519 private keys, SIEM sink secrets, TOTP secrets, OAuth tokens, automation webhook signing secrets and MCP env values at rest. Accepts 64 hex chars or base64 for 32 bytes; any other string is SHA-256 derived. **Without it, policy signing refuses with `503 master_key_unconfigured`.** |
 | `DIRGHA_KMS_PROVIDER` | *(none)* | Set to `aws-kms` to unwrap the master key through a KMS/HSM instead of reading it in plaintext. Any other value is a startup refusal. |
 | `DIRGHA_KMS_ENDPOINT` | *(required with KMS)* | KMS API endpoint (`https://kms.<region>.amazonaws.com` or a local proxy). |

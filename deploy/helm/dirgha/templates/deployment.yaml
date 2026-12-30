@@ -1,11 +1,15 @@
-{{- if ne .Values.database.type "sqlite" }}
-{{- fail (printf "database.type=%v is not supported: the Dirgha control plane store is SQLite only (no Postgres driver). Postgres HA is roadmap only; see docs/design/store-ha-design.md." .Values.database.type) }}
+{{- $dbType := .Values.database.type | default "sqlite" }}
+{{- if not (or (eq $dbType "sqlite") (eq $dbType "postgres")) }}
+{{- fail (printf "database.type=%v is not supported: use sqlite (the default) or postgres." .Values.database.type) }}
+{{- end }}
+{{- if and (eq $dbType "postgres") (not .Values.database.existingSecret) }}
+{{- fail "database.type=postgres requires database.existingSecret naming a Secret that holds the Postgres DSN under database.key (default: url)" }}
 {{- end }}
 {{- if gt (int .Values.replicaCount) 1 }}
-{{- fail (printf "replicaCount=%v is not supported: the control plane is single-writer SQLite; multiple replicas against one SQLite file is a corruption path, not HA. See docs/design/store-ha-design.md." .Values.replicaCount) }}
+{{- fail (printf "replicaCount=%v is not supported: the control plane store holds one active writer per process (SQLite file or one Postgres connection); multiple replicas are not HA. See docs/design/store-ha-design.md." .Values.replicaCount) }}
 {{- end }}
 {{- if and .Values.hpa.enabled (or (gt (int .Values.hpa.minReplicas) 1) (gt (int .Values.hpa.maxReplicas) 1)) }}
-{{- fail (printf "hpa replicas (min=%v, max=%v) are not supported: the control plane is single-writer SQLite; autoscaling replicas is not HA. See docs/design/store-ha-design.md." .Values.hpa.minReplicas .Values.hpa.maxReplicas) }}
+{{- fail (printf "hpa replicas (min=%v, max=%v) are not supported: the control plane store holds one active writer per process; autoscaling replicas is not HA. See docs/design/store-ha-design.md." .Values.hpa.minReplicas .Values.hpa.maxReplicas) }}
 {{- end }}
 apiVersion: apps/v1
 kind: Deployment
@@ -61,6 +65,13 @@ spec:
             {{- range $key, $value := .Values.config }}
             - name: {{ $key }}
               value: {{ $value | quote }}
+            {{- end }}
+            {{- if eq $dbType "postgres" }}
+            - name: DIRGHA_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.existingSecret }}
+                  key: {{ .Values.database.key | default "url" }}
             {{- end }}
             - name: DIRGHA_MASTER_KEY
               valueFrom:
