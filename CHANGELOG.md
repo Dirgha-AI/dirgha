@@ -65,6 +65,13 @@
 
 ### Added
 
+- **DAG lease heartbeat and release (`dag lease renew` / `dag lease release`)**
+  in `packages/orchestrator`. Workers can now re-extend an active lease under
+  their current fence token instead of being reclaimed mid-task, and release a
+  lease to `review` or back to `queued`. Releasing destroys the lease sandbox,
+  which previously stayed `active` after a normal release. Stale fence tokens,
+  expired leases and non-active leases are refused.
+
 - **Optional PostgreSQL store for the control plane.** Setting
   `DIRGHA_DATABASE_URL` (or Helm `database.type: postgres` with
   `database.existingSecret`) switches the control plane from the default

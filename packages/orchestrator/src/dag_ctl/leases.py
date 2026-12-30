@@ -32,6 +32,28 @@ def dependencies_satisfied(conn, node):
         if artifact is not None and json.loads(row["outputs_json"]).get(artifact) != node["inputs"].get(artifact): return False
     return True
 
+def renew(conn, lease_id, *, fence_token, ttl_s=DEFAULT_TTL_S):
+    if isinstance(ttl_s, bool) or not isinstance(ttl_s, int) or ttl_s <= 0 or ttl_s > MAX_TTL_S:
+        fail("invalid_ttl", f"ttl_s must be an integer in 1..{MAX_TTL_S}", ttl_s=ttl_s)
+    with write_tx(conn):
+        now = now_ms(conn)
+        row = conn.execute("SELECT * FROM leases WHERE lease_id=?", (lease_id,)).fetchone()
+        if row is None:
+            fail("lease_not_found", f"lease {lease_id} does not exist", lease_id=lease_id)
+        if row["status"] != "active":
+            fail("lease_not_active", f"lease {lease_id} is {row['status']}, not active", lease_id=lease_id, status=row["status"])
+        if row["fence_token"] != fence_token:
+            fail("stale_fence", f"lease {lease_id} is not active under fence token {fence_token}", lease_id=lease_id, fence_token=fence_token, status=row["status"])
+        if row["expires_at_ms"] <= now:
+            fail("lease_expired", f"lease {lease_id} expired at {row['expires_at_ms']}; reclaim before renewing", lease_id=lease_id, expires_at_ms=row["expires_at_ms"])
+        expires_at_ms = now + ttl_s * 1000
+        updated = conn.execute("UPDATE leases SET heartbeat_at_ms=?, ttl_s=?, expires_at_ms=? WHERE lease_id=? AND status='active' AND fence_token=?", (now, ttl_s, expires_at_ms, lease_id, fence_token))
+        if updated.rowcount != 1:
+            fail("stale_fence", f"lease {lease_id} changed while renewing", lease_id=lease_id, fence_token=fence_token)
+        conn.execute("INSERT INTO node_events(node_id,event_type,actor,from_state,to_state,fence_token,detail_json,created_at_ms) VALUES (?,?,?,?,?,?,?,?)", (row["node_id"], "lease_renewed", row["owner"], None, None, fence_token, json.dumps({"lease_id": lease_id, "ttl_s": ttl_s}), now))
+        return {"lease_id": lease_id, "node_id": row["node_id"], "fence_token": fence_token, "heartbeat_at_ms": now, "expires_at_ms": expires_at_ms, "ttl_s": ttl_s}
+
+
 def sweep_expired(conn, now):
     rows = conn.execute("SELECT lease_id, node_id, fence_token FROM leases WHERE status='active' AND expires_at_ms <= ?", (now,)).fetchall()
     for row in rows:
