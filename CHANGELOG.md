@@ -8,6 +8,33 @@
   `src/spend/__tests__/keyfile.test.ts` imports the key-file module directly
   and covers key creation, 0600 load-or-create, public-key derivation,
   malformed key files and offline public-key reading.
+- **PQC hybrid KEM: X25519 + ML-KEM-768 Noise HFS plan and runnable PoC.**
+  `docs/PQC-HYBRID-KEM-PLAN.md` is the exact plan for the ephemeral hybrid key
+  exchange inside `Noise_XXhfs` (X25519 + ML-KEM-768), with the snow-fork-vs-wait
+  decision gate (option A default, review date 2027-03-31, option B fallback),
+  the file-level change list, test matrix and acceptance criteria.
+  `tools/pqc_hybrid_kem_poc/` is the standalone PoC crate (not in the workspace,
+  not shipped) implementing the HFS message shape with RustCrypto `ml-kem`
+  0.2.3 and `x25519-dalek` 2.0.1: msg1 1216 B, msg2 1120 B, both sides derive
+  the same hybrid secret, a tampered ciphertext changes it, and timings are
+  printed (~38 µs keygen, ~82 µs respond, ~90 µs finish). The plan records the
+  honesty limit: hybrid KEM gives post-quantum confidentiality only,
+  authentication stays classical X25519. Tests:
+  `cargo test --manifest-path tools/pqc_hybrid_kem_poc/Cargo.toml` (5 passed).
+
+- **PQC identity keys: ML-DSA did:key multicodecs behind a flag (fail-closed).**
+  `src/identity/did-key.ts` gains the FIPS 204 multicodecs ML-DSA-44 (`0x1211`)
+  and ML-DSA-65 (`0x1212`) with `encodeMlDsaDidKey`, `mlDsaPublicKeyMultibase`
+  and `decodeDidKey`, gated behind `DIRGHA_IDENTITY_PQC=1` or
+  `{ allowPqc: true }`. With the flag off an ML-DSA DID fails closed with
+  `pqc_disabled`; the Ed25519-only `decodeEd25519DidKey` and unknown
+  multicodecs (e.g. `0x1213`) keep failing closed with `unsupported_multicodec`
+  exactly as before. `resolveDidKeyDocument` resolves ML-DSA DIDs when the flag
+  is on. Docs: `docs/identity.md`. Tests:
+  `src/identity/__tests__/identity.test.ts` ("ML-DSA did:key multicodecs behind
+  the PQC flag").
+
+
 - **PQC: hybrid receipts — Ed25519 + ML-DSA signatures, both must verify.**
   `Receipt::seal_hybrid(body, ed_key, ml_key)` seals a receipt under
   `hybrid-ed25519-ml-dsa-44` or `hybrid-ed25519-ml-dsa-65`: `alg` names the pair
@@ -154,6 +181,12 @@
 - **Durable scheduled automations: `dirgha automations` (W1-03).** `src/automations/service.ts` stores automations in an atomically written JSON file (`~/.dirgha/automations/automations.json`) and evaluates five-field cron schedules in a persisted UTC/IANA timezone (DST-aware next-run calculation, invalid zones and never-firing expressions rejected). Each record carries `overlap` (`skip` default, or `queue`), `missedRun` (`skip` default, or `run-once`), bounded `maxRetries`, and a deterministic run id per scheduled slot (`run_<id>_<slot>`) reused across retries; a corrupt store fails closed. The CLI adds `dirgha automations list|add|remove|pause|resume|run|tick`, with `run --dry-run --json` reporting the expected run and session id without writing or invoking a runner. Tests: `src/automations/__tests__/service.test.ts` (9), `src/cli/subcommands/__tests__/automations.test.ts` (3).
 
 - **Deterministic repository codemaps: `dirgha codemap` (W1-05).** `src/repos/codemaps.ts` builds `dirgha.repomap.v1` from the files on disk: sorted modules (path, language, LOC, exports, definitions, imports), resolved relative-import edges, entry points (from `package.json` main/bin plus shallow index/main/cli/server/app modules), a module → test map, cycles, and explicit `misses` for unresolved relative imports (never a guessed target). Secret-shaped paths (`.env`, `*.pem`, `*.key`, `id_rsa`, `credentials`) are never read and are listed under `skipped`; heavy trees (node_modules, .git, dist, build, coverage, .dirgha, .cache, target) are skipped before any read. Output is byte-deterministic for a fixed clock and commit, carries provenance (`generatedAt`, `commit`), and is bounded by `maxFiles`/`maxFileBytes`. CLI: `dirgha codemap [--json] [--out <file>] [--dry-run] [--include-tests]` (alias `repomap`). Tests: `src/repos/__tests__/codemaps.test.ts` (3).
+
+- **PR routing, merge-train plan and read-only review MCP adapter (W1-06).** `src/pr/routing.ts` adds deterministic path/owner/policy routing (`dirgha.pr-routing.v1`): glob rules evaluated in priority/id order, required approvers, `requireHuman`, author always excluded from reviewers and approvers, unmatched files reported (with optional fallback reviewers), reviewer cap, and delivery-id deduplication. `planMergeTrain` (`dirgha.pr-merge-train.v1`) orders stacked PRs and marks each merge/block from conflicts, failed/missing/pending checks, approval state, missing parents and dependency cycles — a plan only, nothing is merged. `src/review/mcp.ts` serves `pull_request_review.list|get|route` over JSON-RPC (`initialize`, `tools/list`, `tools/call`) from injected read-only deps; write-shaped and unknown tools are refused. CLI: `dirgha pr route --files=<a,b> [--author=<who>] [--owners=<json>] [--json]` and `dirgha pr train --plan=<file.json> [--json]`. Tests: `src/pr/__tests__/routing.test.ts` (8), `src/review/__tests__/mcp.test.ts` (4), `src/cli/subcommands/__tests__/pr-route-train.test.ts` (3).
+
+- **Work-item submit plan and idempotent status sync: `dirgha work submit` (W1-08).** `src/work/submit.ts` builds `dirgha.work-submit.v1`: a deterministic plan with commit/push/open-or-update PR operations, a PR body carrying `Fixes <externalId>` and acceptance criteria, `externalUrls`, a mapped status-sync decision and a digest-bound `response` activity (`dirgha.work-activity.v1`). Existing PRs are reused idempotently (with a moved-head note); precondition errors (missing Linear token, missing GitHub auth, missing repo/branch) are reported instead of guessed. `planStatusSync` preserves terminal statuses (`done`/`canceled`) and human edits newer than the last agent sync; `mapPrStatusToWorkStatus` maps PR/review state onto work statuses. CLI: `dirgha work submit <id> [--repo owner/name] [--branch] [--base] [--head-sha] [--pr] [--pr-url] [--session] [--apply] [--json]` — dry-run by default; `--apply` syncs status and records the digest comment on the provider only when preconditions pass. Tests: `src/work/__tests__/submit.test.ts` (5), `src/cli/subcommands/__tests__/work-submit.test.ts` (2).
+
+- **Desktop: needs-attention queue model for run states (W1-09).** `desktop/src/features/execution/attention/attentionModel.ts` adds pure run-state transitions for the desktop attention queue: phases `running`, `waiting-approval`, `waiting-input`, `error`, `canceled`, `killed`, `done`; `buildAttentionQueue` orders runs needing a human decision (error → approval → input, then newest first) with running/terminal counts; `transitionRun` / `applyRunEvent` enforce legal transitions (approve/answer/error/done/restart), make cancel and kill idempotent, and refuse illegal moves with a reason instead of mutating state. Tests: `desktop/src/features/execution/attention/attentionModel.test.ts` (5).
 - **Robotics: ROS 2 export checks, 27-DoF ACT policy contract and 100-step LeRobot chunks (SANC-491).** `dirgha robotics ros2-check --package <dir> [--expect-dof 27] [--json]` checks an exported ROS 2 / MoveIt 2 package: `package.xml` metadata and an `ament_` build tool dependency, `project()` and `ament_package()`, URDF joint limits with `lower < upper` and positive effort and velocity, duplicate joints, links and mimic targets, SRDF references against the URDF, controller joints, and enabled `joint_limits` bounds with no disabled velocity or effort limit; a missing URDF, SRDF, controller YAML or `joint_limits` block is a finding. `dirgha robotics policy-check --policy <id-or-path> [--expect-dof <n>] [--expect-horizon <n>] [--json]` validates a `dirgha.robot_policy/v1` contract without importing a backend and reports the SHA-256 of `policy.py` and `policy.json`. `data/robots/policies/dex_arm_01_act/policy.json` holds the DEX ARM 01 ACT contract (27-DoF joint positions, `observation.state` `[27]`, `observation.environment_state` `[7]`, 100-step chunks at 30 Hz, backend `lerobot`, checkpoint `checkpoints/act`). The sidecar raises the `chunk_horizon` cap from 64 to 128, the LeRobot adapter returns the full `[horizon, dof]` chunk via `predict_action_chunk` or a `select_action` loop, and the native receipt accepts `chunk_horizon` up to 128. `dirgha robotics` is registered in the subcommand manifest and `--help`; `docs/CLI-REFERENCE.md` is regenerated. `src/cli/subcommands/__tests__/robotics.test.ts` and `plugins/robotics-physical-ai/tests/test_dex_arm_01_policy.py` cover both checks, the cap and the refusal reasons; `docs/robotics.md` documents both commands.
 
 - **Integrations: InstaBox compute sandbox provider for heavy processing.**
