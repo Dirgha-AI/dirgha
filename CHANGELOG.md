@@ -372,6 +372,16 @@
 
 ### Fixed
 
+- **Headless `dirgha run --output-format json` writes its result document on
+  every early failure.** A provider setup failure (for example a missing API
+  key), a blocked `session_start` hook, or an unavailable Guard decision log
+  returned exit 3/4 with empty stdout in json mode, breaking the documented
+  one-document contract. Each early failure now writes the same schema-valid
+  `{ ok: false, status, error: { code, message } }` document as a failed run
+  (`RUN_FAILED` or `HOOK_BLOCKED`); stream-json and text output are unchanged.
+  Tests: `src/cli/__tests__/run-headless.test.ts`,
+  `src/cli/__tests__/exit-codes.test.ts`.
+
 - **Standalone smoke test reads the whole streamed answer.**
   `scripts/smoke-standalone.mjs` matched `pong` against each `text_delta`
   event on its own, so a model that streams the word in pieces (`"p"` +
