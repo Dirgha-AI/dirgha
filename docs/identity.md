@@ -43,6 +43,7 @@ trust store supplies those lifecycle operations by addressing keys with a
 
 ### Post-quantum identity keys (opt-in)
 
+<!-- evidence: src/identity/__tests__/identity.test.ts -->
 ML-DSA (FIPS 204) `did:key` values are supported **behind a flag**, never by
 default. Set `DIRGHA_IDENTITY_PQC=1` (or pass `{ allowPqc: true }` to the codec
 functions) to enable them:
