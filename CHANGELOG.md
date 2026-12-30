@@ -49,11 +49,10 @@ desktop package, Tauri config and Cargo manifest and lockfile are aligned at
   signals (P1-03, #591), content-addressed artifact storage (P1-04, #610),
   per-lease sandbox policy and 10 GiB preflight floor (P1-05, #609), Gitea
   merge car rail (P1-08, #607).
-- **Wave 1**: observe-only auto-review classifier (W1-01), durable steering
-  queue with `/plan` and `/background` (W1-02), cron automations (W1-03),
-  repository codemaps (W1-05), PR routing and review MCP adapter (W1-06),
-  issue-to-PR action (W1-07), work submit plan and status sync (W1-08),
-  desktop needs-attention queue model (W1-09).
+- **Agent workflow surfaces**: observe-only auto-review classifier, durable
+  steering queue with `/plan` and `/background`, cron automations, repository
+  codemaps, PR routing and review MCP adapter, issue-to-PR action, work submit
+  plan and status sync, desktop needs-attention queue model.
 - **Robotics** ROS 2 export checks, 27-DoF ACT contract and 100-step chunks
   (SANC-491, #578). ML-DSA did:key multicodecs behind the PQC flag (#621),
   hybrid X25519 + ML-KEM-768 Noise HFS plan and PoC (#623), and the
