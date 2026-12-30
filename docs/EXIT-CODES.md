@@ -55,6 +55,9 @@ that a deterministic offline test cannot provide hermetically.
 | `submit-paper` with no doi | 1, usage on stdout | `src/cli/main.ts:220-224` | executed — `exit-codes.test.ts` |
 | `run` usage errors (missing prompt, bad `--output-format`/`--mode`/`--max-turns`/`--cwd`, unknown flag) | 2, usage on stderr | `src/cli/subcommands/run.ts` | executed — `run-headless.test.ts` (in-process) |
 | `run` success / provider failure / max turns / fail-closed hook | 0 / 3 / 75 / 4 | `src/cli/headless-run.ts` | executed — `run-headless.test.ts` with deterministic mock providers and fixture hooks |
+| `models default [id] --json` | 0 success (one envelope on stdout) / 2 ambiguous id (`INVALID_ARGUMENT` envelope) | `src/cli/subcommands/models.ts` | executed — `models.test.ts` |
+| `models refresh --json` | 0 fetched (one `ok(cache)` envelope) / 1 no provider keys (`AUTH_REQUIRED`) or every provider failed (`ENGINE_UNAVAILABLE`) | `src/cli/subcommands/models.ts` | executed — `models.test.ts` |
+| `models cache --json` | 0 cache read (`ok({...cache, fresh})`) / 1 no cache (`NOT_FOUND`) | `src/cli/subcommands/models.ts` | executed — `models.test.ts` |
 | `submit-paper --help` | 0 | `src/cli/main.ts:216-219` | executed during audit (manual probe) |
 | `--print` / `--json` with no prompt, empty piped stdin | 1, help on stdout | `src/cli/main.ts:673-677` | executed — `exit-codes.test.ts` |
 | `agent --help` (generic dispatch) | 0, passed through unchanged | `src/cli/main.ts:354-413` (passthrough at `:410`) | executed — `exit-codes.test.ts` |
@@ -98,7 +101,8 @@ that a deterministic offline test cannot provide hermetically.
 
 1. **Branch on 0 vs non-zero first.** That split is stable everywhere.
 2. **For `--json` output, the envelope is the reason; the exit code is the
-   coarse class.** `status`, `doctor`, `models list|info`, and `keys list`
+   coarse class.** `status`, `doctor`, `models list|info|default|refresh|cache`
+   (and `models route`), and `keys list`
    emit `{ "ok": true, "data": … }` or
    `{ "ok": false, "error": { "code", "message", "hint?" } }`. The launcher's
    `doctor --json` fast path uses the same envelope around its diagnostic
