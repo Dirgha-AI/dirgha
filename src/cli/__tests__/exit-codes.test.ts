@@ -196,6 +196,38 @@ describe("CLI exit-code contract (executed through bin/dirgha.mjs)", () => {
     expect(stdout).toContain("dirgha agent");
   });
 
+  it("ask usage errors exit 2 with usage on stderr", () => {
+    const missing = run(["ask"]);
+    expect(missing.status).toBe(2);
+    expect(missing.stdout).toBe("");
+    expect(missing.stderr).toContain("usage: dirgha ask");
+
+    const unknown = run(["ask", "--output-format", "json", "hi"]);
+    expect(unknown.status).toBe(2);
+    expect(unknown.stderr).toContain("unsupported option(s) --output-format");
+
+    const mode = run(["ask", "--mode", "bogus", "hi"]);
+    expect(mode.status).toBe(2);
+    expect(mode.stderr).toContain("invalid --mode");
+
+    const turns = run(["ask", "--max-turns", "abc", "hi"]);
+    expect(turns.status).toBe(2);
+    expect(turns.stderr).toContain("--max-turns must be a positive integer");
+  });
+
+  it("ask with no provider key exits 2 and names the missing key", () => {
+    const { status, stdout, stderr } = run([
+      "ask",
+      "--no-mcp",
+      "--no-lsp",
+      "hi",
+    ]);
+    expect(status).toBe(2);
+    expect(stdout).toBe("");
+    expect(stderr).toContain("[ask]");
+    expect(stderr).toContain("DEEPSEEK_API_KEY");
+  });
+
   it("--print with no prompt and empty stdin exits 1 after printing help", () => {
     const { status, stdout } = run(["--print"], "");
     expect(status).toBe(1);
