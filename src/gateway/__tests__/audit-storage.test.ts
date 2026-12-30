@@ -19,6 +19,10 @@ import {
   workspaceAuditPath,
 } from "../audit/audit-storage.js";
 
+import { assertHermeticHome } from "./hermetic-home.js";
+
+assertHermeticHome();
+
 const dirs: string[] = [];
 
 async function tempWorkspace(): Promise<string> {

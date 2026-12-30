@@ -20,6 +20,10 @@ import {
 } from "../audit/audit-chain.js";
 import { getOrCreateAuditKeyPair } from "../audit/audit-keypair.js";
 
+import { assertHermeticHome } from "./hermetic-home.js";
+
+assertHermeticHome();
+
 const dirs: string[] = [];
 
 async function tempWorkspace(): Promise<string> {
