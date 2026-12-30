@@ -30,6 +30,7 @@ import { runFleet } from "./runner.js";
 import { runTripleshot } from "./tripleshot.js";
 import { applyBack } from "./apply-back.js";
 import { parseDagSteps, runDag, DagStepParseError, type DagResult, type DagStep } from "./dag.js";
+import { DagPlane } from "./dag-plane.js";
 import { loadConfig, type DirghaConfig } from "../cli/config.js";
 import { ProviderRegistry } from "../providers/index.js";
 import { builtInTools, createToolRegistry } from "../tools/index.js";
@@ -103,6 +104,8 @@ export async function fleetCommand(
       return doDiscard(rest, opts);
     case "cleanup":
       return doCleanup(opts);
+    case "status":
+      return doStatus(rest, opts);
     default:
       process.stderr.write(`fleet: unknown subcommand "${sub}"\n`);
       printHelp();
@@ -137,10 +140,28 @@ async function doLaunch(
   let single = false;
   let branchOverride: string | undefined;
   let templateOverride: string | undefined = opts.template;
+  let dagStateDir: string | undefined = process.env.DIRGHA_DAG_STATE_DIR;
+  let dagBox: string | undefined = process.env.DIRGHA_DAG_BOX;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--single") {
       single = true;
+      continue;
+    }
+    if (a.startsWith("--dag-state-dir=")) {
+      dagStateDir = a.slice("--dag-state-dir=".length);
+      continue;
+    }
+    if (a === "--dag-state-dir") {
+      dagStateDir = argv[++i];
+      continue;
+    }
+    if (a.startsWith("--box=")) {
+      dagBox = a.slice("--box=".length);
+      continue;
+    }
+    if (a === "--box") {
+      dagBox = argv[++i];
       continue;
     }
     if (a.startsWith("--branch=")) {
@@ -193,6 +214,7 @@ async function doLaunch(
     events,
     verbose: opts.verbose,
     template: templateOverride,
+    ...(dagStateDir ? { dag: { stateDir: dagStateDir, ...(dagBox ? { box: dagBox } : {}) } } : {}),
     ...(single
       ? {
           subtasks: [
@@ -500,6 +522,59 @@ async function doDiscard(
   return 0;
 }
 
+async function doStatus(
+  argv: string[],
+  opts: FleetCommandOptions,
+): Promise<number> {
+  let stateDir = process.env.DIRGHA_DAG_STATE_DIR;
+  let root: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith("--dag-state-dir=")) stateDir = a.slice("--dag-state-dir=".length);
+    else if (a === "--dag-state-dir") stateDir = argv[++i];
+    else if (a.startsWith("--root=")) root = a.slice("--root=".length);
+    else if (a === "--root") root = argv[++i];
+  }
+  if (!stateDir) {
+    process.stderr.write("usage: dirgha fleet status --dag-state-dir <dir> [--root <id>]\n");
+    return 1;
+  }
+  try {
+    const plane = new DagPlane({ stateDir });
+    const { nodes } = await plane.listNodes();
+    const rows = [];
+    for (const node of nodes.filter((n) => n.id.startsWith("fleet-"))) {
+      const shown = await plane.showNode(node.id);
+      rows.push({ node, activeLease: shown.active_lease });
+    }
+    const receipts = root ? await plane.verifyReceipts(root) : undefined;
+    if (opts.json) {
+      process.stdout.write(`${JSON.stringify({ stateDir, nodes: rows, receipts }, null, 2)}\n`);
+      return 0;
+    }
+    if (rows.length === 0) {
+      process.stdout.write("No fleet DAG nodes.\n");
+    } else {
+      process.stdout.write(`Fleet DAG nodes (${rows.length}):\n`);
+      for (const { node, activeLease } of rows) {
+        const lease = activeLease
+          ? ` lease=${String(activeLease.lease_id)} expires=${String(activeLease.expires_at_ms)}`
+          : "";
+        process.stdout.write(`  ${node.id.padEnd(56)} ${node.state.padEnd(9)}${lease}\n`);
+      }
+    }
+    if (receipts) {
+      process.stdout.write(
+        `Receipts ${receipts.root_dag_id}: ${receipts.receipts} verified=${receipts.verified}\n`,
+      );
+    }
+    return 0;
+  } catch (error) {
+    process.stderr.write(`fleet status: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+}
+
 async function doCleanup(opts: FleetCommandOptions): Promise<number> {
   const repoRoot = await getRepoRoot(opts.cwd ?? process.cwd());
   const wts = (await listWorktrees(repoRoot)).filter((w) =>
@@ -638,6 +713,7 @@ Usage:
   dirgha fleet merge <branch>     Apply worktree diff back (3-way unstaged)
   dirgha fleet discard <branch>   Remove worktree + branch
   dirgha fleet cleanup            Remove every fleet/* worktree
+  dirgha fleet status             Read DAG node and lease state (--dag-state-dir) 
 
 Options (applicable where relevant):
   --model <id>         Model for subagents
@@ -648,6 +724,9 @@ Options (applicable where relevant):
   --session <id>       Session a dag sends from and receives replies on
   --auto-merge         Auto-apply the winner in tripleshot
   --strategy <kind>    3way (default) | merge | cherry-pick
+  --dag-state-dir <d>  Schedule the launch through the Task DAG (one node + lease per worker)
+  --box <id>           Host box id recorded on the lease (default: this hostname)
+  --root <id>          DAG root whose receipt chain fleet status verifies
   --verbose            Mirror agent text to stderr
   --json               NDJSON output to stdout
 `,

@@ -1,6 +1,6 @@
 # Native work items (`dirgha work`)
 
-<!-- evidence: src/work/__tests__/linear-like.test.ts src/cli/subcommands/__tests__/work-linear.test.ts src/work/__tests__/metrics.test.ts src/cli/subcommands/__tests__/work-metrics.test.ts -->
+<!-- evidence: src/work/__tests__/linear-like.test.ts src/cli/subcommands/__tests__/work-linear.test.ts src/work/__tests__/metrics.test.ts src/cli/subcommands/__tests__/work-metrics.test.ts src/work/__tests__/github-sync.test.ts src/cli/subcommands/__tests__/work-sync.test.ts -->
 
 Dirgha's work layer is a local-first, Linear-like tracker that lives in the
 repository under `.dirgha/work/`. It needs no external service and adds no
@@ -62,7 +62,68 @@ dirgha work agent --command "dirgha run ..." --apply
 dirgha work close local-1 --message "shipped"
 ```
 
-`start`, `link` and `agent` are dry-run by default; pass `--apply` to write.
+`start`, `link`, `agent` and `sync` are dry-run by default; pass `--apply` to write.
+
+## Sync
+
+`dirgha work sync` closes the GitHub loop in both directions. Every mode is
+dry-run by default (it prints the plan and runs no GitHub write), accepts
+`--json`, and uses the same injectable `gh` command runner as the GitHub
+provider.
+
+```bash
+# PR status automation (D2): move a work item from its PR state
+dirgha work sync local-1 --pr 123 --repo Dirgha-AI/dirgha
+dirgha work sync local-1 --pr 123 --repo Dirgha-AI/dirgha --rule release:done --apply
+
+# GitHub issue sync (D3): pull issues into .dirgha/work/items.json
+dirgha work sync --issues --repo Dirgha-AI/dirgha
+dirgha work sync --issues --repo Dirgha-AI/dirgha --direction two-way --apply
+```
+
+**PR status mapping.** Draft PRs map to `in_progress`; open PRs awaiting
+review or approved map to `in_review`; changes requested map to
+`in_progress`; merged PRs map to the base-branch rule (default
+`{ "main": "done", "staging": "in_review" }`) or `done` with `completedAt`
+(the PR's `mergedAt`, stored as-is); closed unmerged PRs keep the current
+status and record the closure once unless the reserved `closed` rule maps
+them (for example `--rule closed:canceled`); re-applying the same closed PR
+does not repeat the comment. Terminal states (`done`, `canceled`) are
+preserved, and an item already at the target status is a no-op (`changed:
+false`, no write). Rules are overridden with `--rule
+<base>:<status>[,<base>:<status>...]` or in `.dirgha/work/sync-rules.json`
+(`{ "rules": { "release": "done" } }` or a flat map); `--rule` is accepted
+only with `--pr` (it is rejected with `--issues`).
+
+**Review state and preview links.** Each PR sync also records the review
+decision, a checks summary (passing / failing / pending from
+`statusCheckRollup`) and the preview URL: the first `https://` URL on a PR
+body line that mentions `preview` or `deploy` (or whose URL itself does),
+else the first `https://` URL in the newest comment mentioning `preview` or
+`deploy`. On `--apply` it is written as a comment and stored on the item as
+`previewUrl`; the linked PR number is recorded in `linkedPrs`.
+
+**Cancel linked PRs.** When an item is `canceled` (or a rule moves it to
+`canceled`), `work sync --pr` plans `gh pr close <n> --comment "Linked issue
+<id> was cancelled"` for every open PR linked by `linkedPrs`, a `Fixes <id>`
+(or closes/resolves) body line, or a matching branch name. Dry-run prints the
+commands; `--apply` runs them.
+
+**Issue sync.** `--issues` pulls
+`gh issue list --repo <repo> --state all --limit N --json number,title,body,state,labels,assignees,updatedAt,url`
+and upserts local items keyed by `source: "github"` + `externalId` (the issue
+number), recording `externalUpdatedAt` so unchanged issues are skipped.
+One-way never pushes. Two-way (`--direction two-way`) additionally pushes
+local status, label and comment changes made since the last sync with
+`gh issue edit`, `gh issue comment`, `gh issue close` / `gh issue reopen`,
+and closes linked PRs when the item is canceled; when the remote issue also
+changed, the remote wins and the local edit is reported under `skipped`. The
+pushed `status:<state>` labels round-trip: pull maps `status:triage`,
+`status:backlog`, `status:planned`, `status:in-progress`, `status:in-review`
+and `status:canceled` back to the same statuses, and a closed issue maps to
+`done` unless it carries a canceled label (so a stale status label cannot
+undo a close). The plan shape is `{ create, update, push, skipped }`; writes
+only happen with `--apply`.
 
 ## Work metrics (`dirgha work metrics`)
 
