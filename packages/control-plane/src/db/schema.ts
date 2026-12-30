@@ -2305,6 +2305,24 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS workspace_request_usage_day_idx
     ON workspace_request_usage(day);
   `,
+  `
+  CREATE TABLE IF NOT EXISTS dag_receipt_ledger (
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    root_dag_id    TEXT NOT NULL,
+    seq            INTEGER NOT NULL,
+    event_id       TEXT NOT NULL,
+    kind           TEXT NOT NULL,
+    payload_sha256 TEXT NOT NULL,
+    prev_hash      TEXT NOT NULL,
+    receipt_hash   TEXT NOT NULL,
+    receipt_json   TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, root_dag_id, seq),
+    UNIQUE (workspace_id, root_dag_id, event_id)
+  );
+  CREATE INDEX IF NOT EXISTS dag_receipt_ledger_root_idx
+    ON dag_receipt_ledger(workspace_id, root_dag_id, seq);
+  `,
 ];
 
 export function migrate(db: DatabaseSync): void {
