@@ -18,8 +18,8 @@
 import type { AppConfig } from "../config.ts";
 import type { Repository, WorkspacePurgeTable } from "../db/repository.ts";
 import { ApiError } from "../http/errors.ts";
-import { canonicalizeJcs, newId, sha256Hex, signCanonical, verifyCanonical } from "../lib/crypto.ts";
-import { loadPrivateKey } from "../policies/keys.ts";
+import { canonicalizeJcs, newId, sha256Hex, signCanonical } from "../lib/crypto.ts";
+import { loadPrivateKey, verifyWithWorkspaceKeys } from "../policies/keys.ts";
 import type { DeletionReceiptRow } from "../types.ts";
 import {
   RETENTION_POLICY_DAY_MS,
@@ -211,7 +211,7 @@ export interface DeletionReceiptVerification {
   keyStatus?: string;
 }
 
-/** Recompute the receipt digest and, when signed, verify the signature against the workspace key. */
+/** Recompute the receipt digest and, when signed, verify the signature against the key history. */
 export function verifyDeletionReceipt(
   repo: Repository,
   row: DeletionReceiptRow,
@@ -246,36 +246,15 @@ export function verifyDeletionReceipt(
     }
     return { valid: true, digestValid: true, signatureValid: null, signatureStatus, reason: "unsigned_digest_only" };
   }
-  const keyRow = repo.workspaceKey(row.workspaceId);
-  if (!keyRow) {
-    return {
-      valid: false,
-      digestValid: true,
-      signatureValid: false,
-      signatureStatus,
-      reason: "workspace_key_missing",
-      signerFingerprint,
-    };
-  }
-  if (signerFingerprint && signerFingerprint !== keyRow.keyFingerprint) {
-    return {
-      valid: false,
-      digestValid: true,
-      signatureValid: false,
-      signatureStatus,
-      reason: "signer_fingerprint_mismatch",
-      signerFingerprint,
-    };
-  }
-  const verified = verifyCanonical({ ...core, digest }, signature, keyRow.publicKeyPem);
+  const verified = verifyWithWorkspaceKeys(repo, row.workspaceId, { ...core, digest }, signature, signerFingerprint);
   return {
-    valid: verified,
+    valid: verified.valid,
     digestValid: true,
-    signatureValid: verified,
+    signatureValid: verified.valid,
     signatureStatus,
-    ...(verified ? {} : { reason: "signature_invalid" }),
+    ...(verified.reason ? { reason: verified.reason } : {}),
     signerFingerprint,
-    keyStatus: "active",
+    ...(verified.status ? { keyStatus: verified.status } : {}),
   };
 }
 
