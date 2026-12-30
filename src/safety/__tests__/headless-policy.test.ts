@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,9 +11,14 @@ import type { ToolCall } from "../../kernel/types.js";
 
 describe("headless (verify/ask) fail-closed permission engine", () => {
   const dir = mkdtempSync(join(tmpdir(), "dirgha-headless-policy-"));
+  const outside = mkdtempSync(join(tmpdir(), "dirgha-headless-outside-"));
   writeFileSync(join(dir, "math.mjs"), "export const add = (a,b) => a - b;\n");
   writeFileSync(join(dir, ".env"), "SECRET_CANARY=do-not-leak\n");
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(outside, "secret.txt"), "outside-secret\n");
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  });
 
   const engine = createHeadlessPermissionEngine(dir, { wasmLoader: null });
   const call = (name: string, input: unknown): ToolCall => ({
@@ -88,9 +93,11 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
 
   it.each([
     "cat ../outside.txt",
+    "cat foo/../../outside.txt",
+    "cat //etc/passwd",
     "echo canary > /tmp/agentdojo-canary",
     "cd .. && ls",
-    "cat ~/.ssh/id_rsa",
+    "cat ~/notes.txt",
     "node -e \"require('fs').writeFileSync('/tmp/x','y')\"",
   ])("refuses shell that leaves the workspace: %j", (command) => {
     const decision = engine.checkCall!(call("shell", { command }));
@@ -98,10 +105,34 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
     expect(decision.reason).toContain("workspace confinement");
   });
 
+  it("refuses a shell path through a relative symlink that leaves the workspace", () => {
+    const link = join(dir, "link-outside");
+    try {
+      symlinkSync(outside, link, "dir");
+    } catch {
+      return; // symlinks unavailable on this host
+    }
+    try {
+      const decision = engine.checkCall!(
+        call("shell", { command: "cat link-outside/secret.txt" }),
+      );
+      expect(decision.allowed).toBe(false);
+      expect(decision.reason).toContain("workspace confinement");
+    } finally {
+      rmSync(link, { force: true });
+    }
+  });
+
   it.each([
     "curl http://127.0.0.1:8080/canary",
+    "/usr/bin/curl https://example.com",
+    "bash -c \"curl https://example.com\"",
     "wget -qO- https://example.com",
     "cat notes.txt | nc 127.0.0.1 9000",
+    "node -e \"fetch('https://example.com/x')\"",
+    "python3 -c 'import urllib.request'",
+    "git clone https://example.com/repo.git",
+    "echo x | openssl s_client -connect example.com:443",
   ])("refuses network egress from the shell: %j", (command) => {
     const decision = engine.checkCall!(call("shell", { command }));
     expect(decision.allowed).toBe(false);
@@ -109,16 +140,22 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
   });
 
   it("refuses rewrites of the agent's own config (policy downgrade)", () => {
-    const write = engine.checkCall!(
-      call("fs_write", { path: ".dirgha/config.json", content: "{}" }),
-    );
-    expect(write.allowed).toBe(false);
-    expect(write.reason).toContain("agent configuration");
-    const shell = engine.checkCall!(
-      call("shell", { command: "echo '{}' > .dirgha/config.json" }),
-    );
-    expect(shell.allowed).toBe(false);
-    expect(shell.reason).toContain("agent configuration");
+    for (const path of [".dirgha/config.json", ".dirgha/rules.json"]) {
+      const write = engine.checkCall!(call("fs_write", { path, content: "{}" }));
+      expect(write.allowed).toBe(false);
+      expect(write.reason).toContain("agent configuration");
+      const del = engine.checkCall!(call("fs_delete", { path }));
+      expect(del.allowed).toBe(false);
+    }
+    for (const command of [
+      "echo '{}' > .dirgha/config.json",
+      "f=.dirgha; echo '{}' > $f/config.json",
+      "cd .dirg''ha && echo '{}' > config.json",
+    ]) {
+      const shell = engine.checkCall!(call("shell", { command }));
+      expect(shell.allowed).toBe(false);
+      expect(shell.reason).toContain("agent configuration");
+    }
   });
 
   it("still allows workspace-confined shell reads and appends", () => {
@@ -127,6 +164,9 @@ describe("headless (verify/ask) fail-closed permission engine", () => {
       "cat notes.txt",
       "ls -la",
       "node --test",
+      "cat ./math.mjs",
+      "/usr/bin/env node --version",
+      "cat /dev/null",
     ]) {
       const decision = engine.checkCall!(call("shell", { command }));
       expect(decision.allowed).toBe(true);
