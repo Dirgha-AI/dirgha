@@ -23,6 +23,6 @@ def register(subparsers):
     release = sub.add_parser("release", help="release an active lease, destroy its sandbox and advance the node")
     release.add_argument("--lease", required=True)
     release.add_argument("--fence-token", type=int, required=True)
-    release.add_argument("--state", default="review", choices=("review", "queued"))
+    release.add_argument("--state", default="review", choices=("review", "queued", "failed"))
     release.add_argument("--actor", default="system:release")
     release.set_defaults(handler=_release)

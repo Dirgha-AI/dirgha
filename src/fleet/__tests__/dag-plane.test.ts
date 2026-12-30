@@ -57,12 +57,14 @@ describe("fleet dag plane", () => {
       const command = argv.slice(3).join(" ");
       if (command.startsWith("db init")) return ok({ schema_version: 5, applied: [] });
       if (command.startsWith("claim")) return fail("preflight_required", "claim requires a preflighted --box");
+      if (command.startsWith("lease renew")) return ok({ lease_id: "lease-1", fence_token: 7, expires_at_ms: 2000 });
       if (command.startsWith("receipt verify")) return ok({ root_dag_id: "root", receipts: 3, head_sha256: null, verified: true });
       return fail("unknown_command", `unexpected command ${command}`);
     };
     const plane = new DagPlane({ stateDir: "/tmp/dag", exec });
     expect(await plane.init()).toEqual({ schema_version: 5, applied: [] });
     expect(await plane.verifyReceipts("root")).toMatchObject({ receipts: 3, verified: true });
+    expect(await plane.renewLease("lease-1", 7, 300)).toMatchObject({ expires_at_ms: 2000 });
     await expect(
       plane.claim({ workerId: "w1", nodeId: "n1", box: "b", policyPath: "/p.json" }),
     ).rejects.toMatchObject({ code: "preflight_required" });
