@@ -1,5 +1,11 @@
 # Changelog
 
+- **Parity ledger: direct tests for the `dirgha codemap` subcommand (D-CLI-089).**
+  `src/cli/subcommands/__tests__/codemap.test.ts` imports the subcommand
+  directly and covers help, JSON and human summaries, `--out` writing,
+  `--dry-run` (without writing), `--include-tests`, secret-path skipping and
+  the fail-closed error path.
+
 ## [Unreleased]
 
 ### Added
