@@ -4,6 +4,24 @@
 
 ### Added
 
+- **Control plane: per-plan request, run, concurrency and storage quotas (G-08).**
+  A single per-plan limit map (`community`, `pilot`, `team`, `enterprise`;
+  unknown plans fall back to community, no tier unlimited) is enforced with
+  `429 plan_quota_exceeded`, `Retry-After` and `details.resetsAt` for the daily
+  request and run rates (real UTC-day reset) and `resetsAt: null` for the
+  concurrency and storage levels. Requests are metered in a durable
+  `workspace_request_usage` table (one row per workspace per UTC day);
+  `attributeRequestWorkspace` spends one unit before the route handler (billing
+  status, chat quota and health routes are exempt), automation trigger, webhook
+  hook and connector event admission refuse before queueing, the scheduler skips
+  a due occurrence and advances `next_run_at`, and artifact publish refuses
+  when the incoming bytes would cross `storageBytes`. `GET /api/v1/billing/status`
+  reports limits, usage, remaining amounts and exhausted dimensions. Limits are
+  stated per plan in `packages/control-plane/src/workspaces/quotas.ts` and
+  documented in `docs/security/TENANCY.md`; every tier is finite and an unknown
+  plan falls back to the community numbers. Tests:
+  `packages/control-plane/test/plan-quotas.test.ts`.
+
 - **CI verifies every `dirgha.receipt/v1` produced by the test suite.**
   When `DIRGHA_RECEIPT_RECORD_DIR` is set, the CLI's `signReceipt` and the
   control plane's `signCanonicalReceipt` append each emitted canonical receipt
