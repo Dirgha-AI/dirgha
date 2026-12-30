@@ -14,6 +14,14 @@
 ## [Unreleased]
 
 ### Added
+- **Two-arm eval harness for the CLI verbs (`bench/agent-evals/`).** A short
+  offline harness following the moskito methodology: `verbs` vs `baseline`
+  arms over three tasks (`call --fresh`, `review <patch>`, `db plan`), hidden
+  graders validated against known-good and known-bad answers before scoring,
+  and token accounting from each trial's `transcript.json`. Grader validation
+  runs with no agent and no network: `python3 bench/agent-evals/harness.py
+  --validate-graders`.
+
 - **CLI verbs `dirgha call` and `dirgha review`.** `call <METHOD> <path>` calls
   the control-plane HTTP API using the `dirgha login` server/token (or
   `--url`/`--token`); `--fresh` boots a throwaway control plane on a new
