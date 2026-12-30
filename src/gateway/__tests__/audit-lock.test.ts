@@ -66,6 +66,23 @@ describe("workspace audit lock", () => {
     expect(recoverStaleWorkspaceAuditLock(lockPath)).toBe("absent");
   });
 
+  it("recovers a stale lock left by a dead process and re-acquires it", async () => {
+    const cwd = await tempWorkspace();
+    const lockPath = path.join(cwd, "data", "gateway_audit.lock");
+    fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+    fs.writeFileSync(lockPath, "2147483600\n", "utf8");
+    expect(recoverStaleWorkspaceAuditLock(lockPath)).toBe("recovered");
+    expect(fs.existsSync(lockPath)).toBe(false);
+
+    const fd = acquireWorkspaceAuditLock(lockPath);
+    const identity = fileIdentity(fd);
+    try {
+      expect(fs.existsSync(lockPath)).toBe(true);
+    } finally {
+      releaseWorkspaceAuditLock(lockPath, fd, identity);
+    }
+  });
+
   it("writes a v1 owner record into the lock file", async () => {
     const cwd = await tempWorkspace();
     const lockPath = path.join(cwd, "data", "gateway_audit.lock");

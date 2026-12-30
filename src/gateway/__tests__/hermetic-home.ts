@@ -1,5 +1,5 @@
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 
 /**
  * The vitest setup file src/__tests__/setup/hermetic-home.ts redirects HOME
@@ -11,7 +11,9 @@ import { isAbsolute, relative } from "node:path";
 export function assertHermeticHome(): void {
   const home = homedir();
   const rel = relative(tmpdir(), home);
-  if (!home || isAbsolute(rel) || rel === ".." || rel.startsWith("../") || rel === "") {
+  const segments = rel.split(/[\\/]/);
+  const escapes = rel === "" || isAbsolute(rel) || segments[0] === ".." || segments[0] === sep;
+  if (!home || escapes) {
     throw new Error(`Expected a hermetic HOME inside ${tmpdir()}, got ${home}`);
   }
 }

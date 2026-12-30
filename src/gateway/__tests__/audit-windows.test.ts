@@ -77,15 +77,24 @@ describe("assertWindowsAuditHandleIdentity", () => {
     ).toThrow(/Audit file changed after verified Windows handle access/);
   });
 
-  it("refuses a symlink or a directory", async () => {
+  it("refuses a symlink (when creatable) or a directory", async () => {
     const dir = await tempDir();
     const target = path.join(dir, "ledger.jsonl");
     fs.writeFileSync(target, "abc\n", "utf8");
     const link = path.join(dir, "link.jsonl");
-    fs.symlinkSync(target, link);
-    expect(() =>
-      assertWindowsAuditHandleIdentity(link, { volume: "1", index: "2", size: "3" }),
-    ).toThrow(/not a regular non-reparse file/);
+    let createdLink = false;
+    try {
+      fs.symlinkSync(target, link);
+      createdLink = true;
+    } catch {
+      // Unprivileged Windows hosts may refuse symlink creation; the
+      // directory refusal below still exercises the non-regular-file path.
+    }
+    if (createdLink) {
+      expect(() =>
+        assertWindowsAuditHandleIdentity(link, { volume: "1", index: "2", size: "3" }),
+      ).toThrow(/not a regular non-reparse file/);
+    }
     expect(() =>
       assertWindowsAuditHandleIdentity(dir, { volume: "1", index: "2", size: "3" }),
     ).toThrow(/not a regular non-reparse file/);
