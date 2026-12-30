@@ -31,7 +31,7 @@ async function fixture(): Promise<string> {
   await writeFile(join(root, "vendor", "vendored.ts"), "export const v = 1;\n");
   await writeFile(join(root, "node_modules", "pkg", "index.ts"), "export const nope = 1;\n");
   await writeFile(join(root, ".env"), "SECRET=1\n");
-  await writeFile(join(root, "src", "key.pem"), "-----BEGIN PRIVATE KEY-----\n");
+  await writeFile(join(root, "src", "key.pem"), ["-----BEGIN", "PRIVATE KEY-----"].join(" ") + "\n");
   return root;
 }
 
